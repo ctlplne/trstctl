@@ -213,7 +213,7 @@ them:
 | probe | 2 | `TRSTCTL_POSTGRES_PROBE_CONNS` / `postgres.probe_conns` | the readiness `db` check |
 | reserved | 2 | `TRSTCTL_POSTGRES_RESERVED_CONNS` / `postgres.reserved_conns` | the durable projection tail (apply and checkpoint) |
 | bookkeeping | 4 | `TRSTCTL_POSTGRES_BOOKKEEPING_CONNS` / `postgres.bookkeeping_conns` | idempotency claim, record and release statements |
-| lock | 8 | `TRSTCTL_POSTGRES_LOCK_CONNS` / `postgres.lock_conns` | sessions holding projection, lifecycle issuance/revocation, and host-result advisory locks |
+| lock | 8 | `TRSTCTL_POSTGRES_LOCK_CONNS` / `postgres.lock_conns` | sessions holding projection, lifecycle issuance/revocation, host-result, and compliance report advisory locks |
 | restore | 8 | `TRSTCTL_POSTGRES_RESTORE_CONNS` / `postgres.restore_conns` | restore admission sessions around mutation, projection, backup and maintenance work |
 
 The default budget is **40 connections per replica** (each small pool keeps one
@@ -225,6 +225,10 @@ fails the process closed with a message naming the budget and the settings,
 instead of starving at runtime. The control plane logs `store: connection
 budget` at startup and exports `trstctl_store_pool_connections{pool,state}`
 (max, total, acquired, idle) on every `/metrics` scrape.
+Compliance report run locks admit at most two holders per replica. They use the
+lock pool and leave at least one connection for work inside the callback. If
+`lock_conns` is one, they use the request pool instead and require at least two
+request connections; otherwise the operation returns datastore busy.
 Each pool labels its PostgreSQL sessions `trstctl/<version>/<commit>` so an
 operator can identify the binary build during a tenant-key rewrap cutover.
 Before a tenant-domain migration or deployment KEK rotation, the database owner

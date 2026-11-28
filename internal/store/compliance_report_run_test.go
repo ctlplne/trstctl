@@ -346,6 +346,56 @@ func TestComplianceReportRunLockExcludesSameDueEdgeAcrossWorkers(t *testing.T) {
 	}
 }
 
+func TestComplianceReportRunLocksLeaveRequestPoolCapacity(t *testing.T) {
+	s := newStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	const count = 16
+	const scheduleID = "ea0f4e18-8654-4bef-8e8c-c56a75ca0401"
+	due := time.Date(2026, 10, 4, 16, 0, 0, 0, time.UTC)
+	entered := make(chan struct{}, count)
+	release := make(chan struct{})
+	done := make(chan error, count)
+	for i := range count {
+		go func() {
+			_, err := s.WithComplianceReportRunLock(ctx, tenantA, scheduleID, due.Add(time.Duration(i)*time.Minute), func() error {
+				entered <- struct{}{}
+				<-release
+				return nil
+			})
+			done <- err
+		}()
+	}
+	defer func() {
+		close(release)
+		for range count {
+			<-done
+		}
+	}()
+	wait := time.NewTimer(1500 * time.Millisecond)
+	defer wait.Stop()
+	enteredCount := 0
+collect:
+	for enteredCount < 3 {
+		select {
+		case <-entered:
+			enteredCount++
+		case <-wait.C:
+			break collect
+		}
+	}
+	if enteredCount > 2 {
+		t.Fatalf("%d report lock callbacks entered together; want at most 2", enteredCount)
+	}
+	probe, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	conn, err := s.SystemPool().Acquire(probe)
+	if err != nil {
+		t.Fatalf("request pool unavailable while report locks are held: %v", err)
+	}
+	conn.Release()
+}
+
 func reportArtifactRef(run store.ComplianceReportRun) string {
 	return fmt.Sprintf("reports/%s/%s/%s.json", run.TenantID, run.ID, run.ArtifactDigest)
 }

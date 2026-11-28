@@ -10,9 +10,21 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
+
+func reportRunLockSlots(sizes PoolSizes) int {
+	available := sizes.Lock
+	if available < 2 {
+		available = sizes.Request
+	}
+	if available < 2 {
+		return 0
+	}
+	return min(int(available-1), 2)
+}
 
 // WithComplianceReportRunLock elects one producer for an exact tenant/schedule/
 // due edge across control-plane replicas. The lock is a PostgreSQL session
@@ -31,12 +43,39 @@ func (s *Store) WithComplianceReportRunLock(ctx context.Context, tenantID, sched
 	identity := fmt.Sprintf("trstctl:compliance-report-run:v1:%s:%s:%s", tenantID, scheduleID, due.UTC().Format(time.RFC3339Nano))
 	hash := crypto.SHA256Sum([]byte(identity))
 	key := int64(binary.BigEndian.Uint64(hash[:8])) // #nosec G115 -- advisory-lock keys intentionally use all 64 hash bits, including the sign bit.
-	conn, err := s.pool.Acquire(ctx)
+	if cap(s.reportRunLockGate) == 0 {
+		return false, fmt.Errorf("%w: report lock needs a spare connection", ErrDatastoreBusy)
+	}
+	acquireCtx, cancel := context.WithTimeout(ctx, s.acquireTimeout)
+	defer cancel()
+	select {
+	case s.reportRunLockGate <- struct{}{}:
+		defer func() { <-s.reportRunLockGate }()
+	case <-acquireCtx.Done():
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("%w: report lock capacity", ErrDatastoreBusy)
+	}
+	var pool *pgxpool.Pool
+	if s.lockPool != nil && s.sizes.Lock >= 2 {
+		pool = s.lockPool
+	} else {
+		pool = s.pool
+	}
+	conn, err := pool.Acquire(acquireCtx)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return false, fmt.Errorf("%w: report lock connection", ErrDatastoreBusy)
+		}
 		return false, err
 	}
 	defer conn.Release()
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+	if err := conn.QueryRow(acquireCtx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+		_ = conn.Conn().Close(context.Background())
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return false, fmt.Errorf("%w: report lock statement", ErrDatastoreBusy)
+		}
 		return false, err
 	}
 	if !acquired {

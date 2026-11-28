@@ -85,6 +85,9 @@ type Store struct {
 	// deployment-wide PostgreSQL operation lock. Without it, maxConns local
 	// waiters can each pin a session and starve the elected callback's cutover.
 	historyRewriteOperationGate chan struct{}
+	// reportRunLockGate leaves a connection in the chosen session pool for
+	// report callbacks that need their own database and key-state work.
+	reportRunLockGate chan struct{}
 	// acquireTimeout bounds how long begin() waits for a pooled connection.
 	acquireTimeout time.Duration
 	// extraMigrations are additional migration sources registered through the
@@ -341,6 +344,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*Store, error) {
 		sizes:                       sizes,
 		acquireTimeout:              options.acquireTimeout,
 		historyRewriteOperationGate: make(chan struct{}, 1),
+		reportRunLockGate:           make(chan struct{}, reportRunLockSlots(sizes)),
 	}, nil
 }
 
