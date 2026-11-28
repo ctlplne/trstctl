@@ -38,13 +38,33 @@ type attestedProofEvidence struct {
 // so one AK gets one leaf until its challenge protocol is replaced. Neither the
 // HTTP retry key nor a changed public key can allocate another slot.
 func attestedProofKey(tenantID string, att attest.Attestation, proof []byte) (string, error) {
-	tenant, err := uuid.Parse(tenantID)
-	if err != nil || tenant == uuid.Nil || len(proof) == 0 || att.Subject == "" {
+	if len(proof) == 0 {
 		return "", api.ErrAttestedIssuanceInvalid
 	}
 	proofIdentity := crypto.SHA256Hex(proof)
-	if att.Method == "aws_iid" || att.Method == "azure_imds" || att.Method == "tpm" {
+	switch att.Method {
+	case "k8s_sat", "gcp_iit":
+		// These methods have already verified their compact JWS. The signing
+		// input identifies the signed assertion independently of how its
+		// signature segment was encoded.
+		if bytes.Count(proof, []byte{'.'}) != 2 {
+			return "", api.ErrAttestedIssuanceInvalid
+		}
+		separator := bytes.LastIndexByte(proof, '.')
+		if separator <= 0 || separator == len(proof)-1 {
+			return "", api.ErrAttestedIssuanceInvalid
+		}
+		proofIdentity = crypto.SHA256Hex(proof[:separator])
+	case "aws_iid", "azure_imds", "tpm":
 		proofIdentity = att.Subject
+	}
+	return attestedProofKeyForIdentity(tenantID, att, proofIdentity)
+}
+
+func attestedProofKeyForIdentity(tenantID string, att attest.Attestation, proofIdentity string) (string, error) {
+	tenant, err := uuid.Parse(tenantID)
+	if err != nil || tenant == uuid.Nil || att.Subject == "" || proofIdentity == "" {
+		return "", api.ErrAttestedIssuanceInvalid
 	}
 	wire, err := json.Marshal([]string{"attested-proof-v1", tenant.String(), att.Method, att.Subject, proofIdentity})
 	if err != nil {
@@ -101,6 +121,24 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 			return api.AttestedSVID{}, errors.New("server: attested proof has multiple retained certificates")
 		}
 		return s.recoverAttestedProof(ctx, tenantID, verifier, att, recovered[0], binding, ttl)
+	}
+	if att.Method == "k8s_sat" || att.Method == "gcp_iit" {
+		// Preserve an exact retry of a certificate minted before the JWT
+		// identity changed. Newly admitted proofs always use the signed input.
+		legacyKey, err := attestedProofKeyForIdentity(tenantID, att, crypto.SHA256Hex(proof))
+		if err != nil {
+			return api.AttestedSVID{}, err
+		}
+		legacy, err := recoverCertificatesByIssuanceKey(ctx, s.store, s.log, tenantID, legacyKey)
+		if err != nil {
+			return api.AttestedSVID{}, err
+		}
+		if len(legacy) != 0 {
+			if len(legacy) != 1 {
+				return api.AttestedSVID{}, errors.New("server: attested proof has multiple retained certificates")
+			}
+			return s.recoverAttestedProof(ctx, tenantID, verifier, att, legacy[0], binding, ttl)
+		}
 	}
 	journal, ok := s.caSigner.(journaledLeafSigner)
 	if !ok || s.idem == nil {
