@@ -267,15 +267,33 @@ func TestAttachedProjectorValidatesDirectEvent(t *testing.T) {
 	}
 }
 
-type admissionExtensionPreview struct{}
+type admissionExtensionPreview struct{ applied int }
 
-func (*admissionExtensionPreview) Name() string                          { return "admission-extension-preview" }
-func (*admissionExtensionPreview) Reset(context.Context) error           { return nil }
+func (*admissionExtensionPreview) Name() string { return "admission-extension-preview" }
+func (p *admissionExtensionPreview) Reset(context.Context) error {
+	p.applied = 0
+	return nil
+}
 func (*admissionExtensionPreview) ResetTx(context.Context, pgx.Tx) error { return nil }
-func (*admissionExtensionPreview) Apply(context.Context, events.Event) error {
+func (p *admissionExtensionPreview) Apply(_ context.Context, event events.Event) error {
+	if event.Type == "test.extension.created" {
+		p.applied++
+	}
 	return nil
 }
 func (*admissionExtensionPreview) ApplyTx(ctx context.Context, tx pgx.Tx, event events.Event) error {
+	if event.Type == "test.extension.created" {
+		var created struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(event.Data, &created); err != nil {
+			return err
+		}
+		if created.Name == "Refused" {
+			return errors.New("extension projection refused created data")
+		}
+		return nil
+	}
 	if event.Type != projections.EventOwnerCreated {
 		return nil
 	}
@@ -333,5 +351,59 @@ func TestStagedIngressValidatesTransactionalExtensionsBeforePublish(t *testing.T
 	owner, err := h.store.GetOwner(ctx, h.tenant, acceptedID)
 	if err != nil || owner.Name != "Expected" {
 		t.Fatalf("owner after extension preview: owner=%+v err=%v", owner, err)
+	}
+}
+
+func TestExtensionOnlyAdmissionValidatesTransactionalProjectionBeforePublish(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	appendCreated := func(name string) (events.Event, error) {
+		t.Helper()
+		data, err := json.Marshal(struct {
+			Name string `json:"name"`
+		}{Name: name})
+		if err != nil {
+			return events.Event{}, err
+		}
+		return log.Append(ctx, events.Event{Type: "test.extension.created", TenantID: h.tenant, Data: data})
+	}
+	if _, err := appendCreated("Pending"); err != nil {
+		t.Fatalf("bootstrap extension event: %v", err)
+	}
+	extension := &admissionExtensionPreview{}
+	projector := projections.New(h.store,
+		projections.WithCanonicalEventSource(log),
+		projections.WithEventProjection(extension))
+	if err := projector.ProjectCatchUp(ctx, log); err != nil {
+		t.Fatalf("catch up bootstrap extension event: %v", err)
+	}
+	if extension.applied != 1 {
+		t.Fatalf("bootstrap extension replay applied %d events, want 1", extension.applied)
+	}
+	runtime.attachAdmissionProjector(projector)
+	if _, err := appendCreated("Refused"); err == nil {
+		t.Fatal("transactional extension validation accepted a refused extension event")
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 1 {
+		t.Fatalf("source head after extension refusal = %d, err=%v, want 1", head, err)
+	}
+	accepted, err := appendCreated("Expected")
+	if err != nil {
+		t.Fatalf("admit extension event: %v", err)
+	}
+	if accepted.Sequence != 2 {
+		t.Fatalf("accepted extension event sequence = %d, want 2", accepted.Sequence)
+	}
+	if applied, err := h.store.ProjectionAppliedEventReceipt(ctx, h.tenant, accepted.ID, accepted.Sequence); err != nil || applied {
+		t.Fatalf("extension-only event has a core receipt: applied=%t err=%v", applied, err)
 	}
 }

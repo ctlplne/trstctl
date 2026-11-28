@@ -41,8 +41,19 @@ func (p *Projector) StagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 		candidate.TenantID, candidate.ID, candidate.Sequence, digest)
 }
 
-// A savepoint lets each transactional extension validate against the staged
-// core row while leaving its derived writes for ordered projection after append.
+// PreviewTransactionalExtensionsTx validates an extension-only candidate in
+// the producer's tenant transaction. It records no core receipt, so an event
+// type added to a future core projector can still build its read model.
+func (p *Projector) PreviewTransactionalExtensionsTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if p == nil || tx == nil || candidate.ID == "" || candidate.Sequence == 0 || candidate.Time.IsZero() ||
+		!OrdinaryExtensionCandidate(candidate) {
+		return errors.New("projections: incomplete extension preappend candidate")
+	}
+	return p.previewTransactionalExtensionsTx(context.WithValue(ctx, preappendPreviewContextKey{}, true), tx, candidate)
+}
+
+// A savepoint lets each transactional extension validate against the producer's
+// tenant rows while leaving derived writes for ordered projection after append.
 func (p *Projector) previewTransactionalExtensionsTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
 	var transactional []TransactionalEventProjection
 	for _, extension := range p.eventProjections {

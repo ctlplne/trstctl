@@ -27,3 +27,17 @@ func OrdinaryCoreEvent(event events.Event) bool {
 		event.Type != EventTenantEventProtectionHoldsCleared &&
 		event.Type != EventTenantEventProtectionDestroyed
 }
+
+// OrdinaryExtensionCandidate identifies tenant events that have no core
+// projection in this binary. Attached transactional extensions can validate
+// them before append, while a later binary remains free to replay their core
+// read model because admission records no core projection receipt.
+func OrdinaryExtensionCandidate(event events.Event) bool {
+	if _, err := uuid.Parse(event.TenantID); err != nil {
+		return false
+	}
+	return !CoreEventTypeKnown(event.Type) &&
+		!events.SealedBearingEvent(event) &&
+		!events.RequiresExclusiveKeyStateAdmission(event.Type) &&
+		event.Type != audit.EventTypeArchived
+}

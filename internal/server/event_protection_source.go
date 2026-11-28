@@ -24,7 +24,7 @@ import (
 )
 
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
-var errProjectionAdmissionNotReady = errors.New("server: core projection admission requires a caught-up read model")
+var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
 
 // openConfiguredEventSource creates exactly one custodian before any Open
 // recovery can read protected history. The caller closes log, then custody,
@@ -200,11 +200,14 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 		if currentProjector != nil {
 			activeProjector = currentProjector()
 		}
-		if stagedCoreIngressEligible(event) {
+		stageCore := stagedCoreIngressEligible(event)
+		// Startup recovery can record verified extension facts before catch-up.
+		// Once the served projector attaches, extension admission uses its rules.
+		if stageCore || (activeProjector != nil && projections.OrdinaryExtensionCandidate(event)) {
 			if activeProjector == nil {
 				return events.Event{}, errProjectionAdmissionNotReady
 			}
-			return admitStagedCoreEvent(admitCtx, st, activeProjector, access, event, publish)
+			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish, stageCore)
 		}
 		var published events.Event
 		err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type,
@@ -234,12 +237,12 @@ func stagedCoreIngressEligible(event events.Event) bool {
 	return projections.OrdinaryCoreEvent(event)
 }
 
-// Stage the core read model in the producer's tenant transaction, or own a
-// short projection transaction for direct producers. Both paths acquire the
-// key-state session before the transaction and retain it through SQL commit.
-func admitStagedCoreEvent(ctx context.Context, st *store.Store, projector *projections.Projector,
+// Stage the core read model or validate extension-only events in the producer's
+// tenant transaction; direct producers get a short projection transaction.
+// Both paths retain key-state admission through publication and SQL commit.
+func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *projections.Projector,
 	access func() tenantseal.Access, event events.Event,
-	publish func(context.Context) (events.Event, error),
+	publish func(context.Context) (events.Event, error), stageCore bool,
 ) (events.Event, error) {
 	var published events.Event
 	err := st.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
@@ -287,8 +290,14 @@ func admitStagedCoreEvent(ctx context.Context, st *store.Store, projector *proje
 					}
 					candidate := event
 					candidate.Sequence = position.Sequence() + 1
-					if err := projector.StagePreappendTx(ingress, tx, candidate); err != nil {
-						return store.RestoreActivityNoEffect(err)
+					var stageErr error
+					if stageCore {
+						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
+					} else {
+						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
+					}
+					if stageErr != nil {
+						return store.RestoreActivityNoEffect(stageErr)
 					}
 					published, err = events.IngressAtStreamPosition(ingress, event.TenantID, position, publish)
 					if errors.Is(err, events.ErrAppendPositionChanged) {
