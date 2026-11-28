@@ -100,7 +100,7 @@ intent, not a failure of the upgrade. Do not reach for the override first:
 There is deliberately no environment variable or flag for this: re-adoption is a
 per-version, audited write to the ledger, not a switch that can be left on.
 
-## Online execution of historical index migrations
+## Online execution of historical index and key migrations
 
 Pending migrations `0211_connector_rollback_projection_order.sql`,
 `0219_notification_delivery_routing.sql`, and `0253_pam_early_revocation.sql`
@@ -125,6 +125,15 @@ adds `ticket_source` and builds `issuance_requests_ticket_source_idx`
 concurrently. A database that already applied 0504 keeps its ledger row; it
 does not rebuild the index. Historical rows start with an empty source rather
 than an invented ticket origin.
+
+For pending migration 0530, the runner builds the notification routing policy
+`(tenant_id, id)` unique index concurrently and attaches it as the primary key
+in a short transaction with a five-second lock-wait limit. Existing policy rows
+stay intact. A database that already applied 0530 keeps its original ledger row
+and is not rewritten. If startup stops after the index build or after the key
+attachment but before the ledger insert, the next run verifies the catalog state
+and completes the same migration. The original SQL file and checksum remain
+unchanged.
 
 An interruption before the ledger insert is safe to retry. The runner checks
 column types, defaults and constraints before using a completed expansion, and

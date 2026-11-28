@@ -19,10 +19,10 @@ import (
 // digests are migrationChecksum digests, so the SPDX license line is outside
 // them (0219's was rewritten by the 2026-09-20 relicensing; its DDL was not).
 type onlineCompatibilityPlan struct {
-	name, digest, table, expandSQL, index, createSQL, predicate, validateSQL string
-	columns                                                                  []onlineCompatibilityColumn
-	indexColumns                                                             []string
-	unique                                                                   bool
+	name, digest, table, expandSQL, index, createSQL, predicate, validateSQL, attachSQL string
+	columns                                                                             []onlineCompatibilityColumn
+	indexColumns                                                                        []string
+	unique                                                                              bool
 }
 
 type onlineCompatibilityColumn struct {
@@ -117,14 +117,29 @@ func historicalOnlinePlan(name string, body []byte) (*onlineCompatibilityPlan, e
 			createSQL: `CREATE INDEX CONCURRENTLY issuance_requests_ticket_source_idx
 			 ON public.issuance_requests(tenant_id,ticket_source,ticket_ref) WHERE ticket_source <> ''`,
 		}
+	case "0530_notification_routing_tenant_identity.sql":
+		p = onlineCompatibilityPlan{
+			name: name, digest: "sha256:43a2a6b9b5f0d8577c393068c80f5c876bf695f8e058e379d5e7d89c8ebeccc2",
+			table: "public.notification_routing_policies", index: "notification_routing_policies_tenant_primary_uq",
+			unique: true, indexColumns: []string{"tenant_id", "id"},
+			createSQL: `CREATE UNIQUE INDEX CONCURRENTLY notification_routing_policies_tenant_primary_uq
+			 ON public.notification_routing_policies (tenant_id,id)`,
+			attachSQL: `-- online-safe: a valid tenant-scoped index is built concurrently before this short metadata-only primary-key attachment. The populated migration 0530 harness verifies existing rows and both tenant identities.
+			ALTER TABLE public.notification_routing_policies
+			 DROP CONSTRAINT notification_routing_policies_pkey,
+			 DROP CONSTRAINT notification_routing_policies_tenant_id_id_key,
+			 ADD CONSTRAINT notification_routing_policies_pkey
+			 PRIMARY KEY USING INDEX notification_routing_policies_tenant_primary_uq`,
+		}
 	default:
 		return nil, nil
 	}
 	if migrationChecksum(body) != p.digest {
 		return nil, fmt.Errorf("%w: online execution of %s requires its immutable shipped bytes", ErrMigrationChecksumMismatch, name)
 	}
-	// The old migration remains the ledger identity. Only its index statement is
-	// moved out of the expansion transaction; all other shipped DDL runs together.
+	// The shipped migration remains the ledger identity. The index migrations
+	// move their build out of the expansion transaction; the primary-key plan
+	// prepares its index before the short constraint attachment.
 	if name == "0416_pam_discovery_outbox.sql" || name == "0417_service_account_rotation.sql" || name == "0504_ticket_intake_source.sql" {
 		old := "CREATE INDEX " + p.index
 		if p.unique {
@@ -305,6 +320,9 @@ func (p *onlineCompatibilityPlan) indexState(ctx context.Context, conn *pgxpool.
 }
 
 func (p *onlineCompatibilityPlan) apply(ctx context.Context, conn *pgxpool.Conn) error {
+	if p.attachSQL != "" {
+		return p.applyPrimaryKeyAttachment(ctx, conn)
+	}
 	if err := p.expand(ctx, conn); err != nil {
 		return err
 	}
@@ -348,10 +366,81 @@ func (p *onlineCompatibilityPlan) apply(ctx context.Context, conn *pgxpool.Conn)
 	return nil
 }
 
+func (p *onlineCompatibilityPlan) primaryKeyColumns(ctx context.Context, q onlineCompatibilityQuery) ([]string, error) {
+	var columns []string
+	err := q.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant system migration reads only the exact table's PostgreSQL constraint columns; no tenant rows or payloads are selected (AN-1 exemption).
+		`SELECT ARRAY(SELECT a.attname::text
+		 FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum,position)
+		 JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.attnum
+		 ORDER BY k.position)
+		 FROM pg_constraint c WHERE c.conrelid=$1::regclass
+		 AND c.conname='notification_routing_policies_pkey' AND c.contype='p'`, p.table).Scan(&columns)
+	if err != nil {
+		return nil, fmt.Errorf("store: online migration %s cannot verify primary key: %w", p.name, err)
+	}
+	return columns, nil
+}
+
+func (p *onlineCompatibilityPlan) applyPrimaryKeyAttachment(ctx context.Context, conn *pgxpool.Conn) error {
+	columns, err := p.primaryKeyColumns(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if slices.Equal(columns, p.indexColumns) {
+		return nil
+	}
+	if !slices.Equal(columns, []string{"id"}) {
+		return fmt.Errorf("store: online migration %s refuses an unexpected primary key", p.name)
+	}
+	exists, valid, err := p.indexState(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if exists && !valid {
+		if _, err := conn.Exec(ctx, p.dropSQL()); err != nil {
+			return err
+		}
+	}
+	if !valid {
+		if _, err := conn.Exec(ctx, p.createSQL); err != nil {
+			return err
+		}
+	}
+	if _, valid, err := p.indexState(ctx, conn); err != nil || !valid {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("store: online migration %s primary-key index is not ready", p.name)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, p.attachSQL); err != nil {
+		return err
+	}
+	columns, err = p.primaryKeyColumns(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(columns, p.indexColumns) {
+		return fmt.Errorf("store: online migration %s did not attach the tenant primary key", p.name)
+	}
+	return tx.Commit(ctx)
+}
+
 // The original checksum still identifies the immutable shipped migration.
 // This is the ordered DDL plan, including conditional recovery steps, not a
 // claim that a retry re-executed every statement. The ledger records its digest.
 func (p *onlineCompatibilityPlan) executionSQL() string {
+	if p.attachSQL != "" {
+		return p.dropSQL() + ";\n" + p.createSQL + ";\n" + p.attachSQL + ";\n"
+	}
 	return p.expandSQL + "\n" + p.dropSQL() + ";\n" + p.createSQL + ";\n" + p.validateSQL + ";\n"
 }
 
