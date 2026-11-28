@@ -327,9 +327,17 @@ func ValidatePlan(p Plan) error {
 	if len(p.Waves) == 0 {
 		return errors.New("migration: a plan needs at least one wave")
 	}
+	if len(p.Waves) > MaxCohortPlanMembers {
+		return fmt.Errorf("migration: a plan allows at most %d waves", MaxCohortPlanMembers)
+	}
 	seenOrdinal := map[int]bool{}
 	seenMember := map[string]string{}
+	totalMembers := 0
 	for _, w := range p.Waves {
+		if len(w.Members) > MaxCohortPlanMembers-totalMembers {
+			return fmt.Errorf("migration: a plan allows at most %d members", MaxCohortPlanMembers)
+		}
+		totalMembers += len(w.Members)
 		if seenOrdinal[w.Ordinal] {
 			return fmt.Errorf("migration: two waves share ordinal %d, so their order is undefined "+
 				"and the trust-before-leaf sequence cannot be guaranteed", w.Ordinal)

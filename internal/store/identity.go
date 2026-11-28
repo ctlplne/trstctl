@@ -246,6 +246,38 @@ func (s *Store) GetIdentity(ctx context.Context, tenantID, id string) (Identity,
 	return it, err
 }
 
+// ListIdentitiesByIDs reads one bounded assessment selection in a single
+// tenant transaction. Missing IDs remain absent from the result.
+func (s *Store) ListIdentitiesByIDs(ctx context.Context, tenantID string, ids []string) ([]Identity, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []Identity
+	err := s.tenantQuery(ctx, tenantID,
+		`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
+		        status, not_before, not_after, attributes, created_at
+		   FROM identities
+		  WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, []any{tenantID, ids},
+		func(rows pgx.Rows) error {
+			for rows.Next() {
+				var (
+					it    Identity
+					kind  string
+					attrs []byte
+				)
+				if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
+					&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
+					return err
+				}
+				it.Kind = IdentityKind(kind)
+				it.Attributes = attrs
+				out = append(out, it)
+			}
+			return rows.Err()
+		})
+	return out, err
+}
+
 // FindIdentityByName returns the newest identity with this tenant-local name that
 // is not revoked or retired, so a second enrollment for the same DNS name binds the
 // identity discovery already claimed instead of minting a twin (DP2-019).

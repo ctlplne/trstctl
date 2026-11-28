@@ -4,6 +4,7 @@ package migration_test
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"trstctl.com/trstctl/internal/migration"
@@ -178,6 +179,21 @@ func TestAMemberCannotAppearInTwoWaves(t *testing.T) {
 	if err := migration.ValidatePlan(p); err == nil {
 		t.Fatal("a plan with a member in two waves validated; it would be migrated twice and the " +
 			"first wave's verification silently discarded")
+	}
+}
+
+func TestValidatePlanBoundsTotalMembersAcrossWaves(t *testing.T) {
+	t.Parallel()
+	members := make([]string, migration.MaxCohortPlanMembers+1)
+	for i := range members {
+		members[i] = "identity-" + strconv.Itoa(i)
+	}
+	plan := migration.Plan{RequireFullTrust: true, Waves: []migration.Wave{
+		{ID: "first", Ordinal: 1, Members: members[:migration.MaxCohortPlanMembers]},
+		{ID: "second", Ordinal: 2, Members: members[migration.MaxCohortPlanMembers:]},
+	}}
+	if err := migration.ValidatePlan(plan); err == nil {
+		t.Fatal("plan accepted more than the supported total member count")
 	}
 }
 

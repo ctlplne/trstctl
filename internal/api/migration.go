@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	guuid "github.com/google/uuid"
 
@@ -180,6 +181,24 @@ func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	for _, wave := range plan.Waves {
+		for _, member := range wave.Members {
+			parsed, err := guuid.Parse(member)
+			if err != nil || parsed.String() != member {
+				a.writeError(w, errStatus(http.StatusBadRequest, "assessment members must be canonical identity UUIDs"))
+				return
+			}
+		}
+	}
+	release, admitted := a.acquireMigrationAssessment(tenantID)
+	if !admitted {
+		a.writeError(w, errStatus(http.StatusTooManyRequests, "this tenant already has two migration assessments running"))
+		return
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 
 	facts, err := a.migrationFacts(r, tenantID, plan, req.RevokePredecessors)
 	if err != nil {
@@ -191,6 +210,29 @@ func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, http.StatusOK, migration.Assess(plan, facts))
+}
+
+// acquireMigrationAssessment gives each tenant two independent read slots.
+// Empty counters are removed so inactive tenants retain no capacity state.
+func (a *API) acquireMigrationAssessment(tenantID string) (func(), bool) {
+	a.migrationAssessMu.Lock()
+	if a.migrationAssessActive[tenantID] >= 2 {
+		a.migrationAssessMu.Unlock()
+		return nil, false
+	}
+	if a.migrationAssessActive == nil {
+		a.migrationAssessActive = make(map[string]int)
+	}
+	a.migrationAssessActive[tenantID]++
+	a.migrationAssessMu.Unlock()
+	return func() {
+		a.migrationAssessMu.Lock()
+		a.migrationAssessActive[tenantID]--
+		if a.migrationAssessActive[tenantID] == 0 {
+			delete(a.migrationAssessActive, tenantID)
+		}
+		a.migrationAssessMu.Unlock()
+	}, true
 }
 
 // migrationFacts gathers what is already known about each member.
@@ -217,10 +259,22 @@ func (a *API) migrationFacts(r *http.Request, tenantID string, plan migration.Pl
 		byID[t.ID] = t
 	}
 
+	memberIDs := make([]string, 0, migration.MaxCohortPlanMembers)
+	for _, wave := range plan.Waves {
+		memberIDs = append(memberIDs, wave.Members...)
+	}
+	identities, err := a.store.ListIdentitiesByIDs(r.Context(), tenantID, memberIDs)
+	if err != nil {
+		return nil, err
+	}
+	identitiesByID := make(map[string]store.Identity, len(identities))
+	for _, identity := range identities {
+		identitiesByID[identity.ID] = identity
+	}
 	for _, wv := range plan.Waves {
 		for _, m := range wv.Members {
-			ident, identErr := a.store.GetIdentity(r.Context(), tenantID, m)
-			if identErr != nil {
+			ident, found := identitiesByID[m]
+			if !found {
 				// An identity we cannot read stays ABSENT from the facts map, so
 				// Assess reports it as unknown rather than as assessed-and-fine.
 				continue

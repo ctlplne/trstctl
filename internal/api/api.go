@@ -119,6 +119,8 @@ type API struct {
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
+	migrationAssessMu        sync.Mutex
+	migrationAssessActive    map[string]int
 	denialAudit              *authzDenialAudit
 	gate                     MutationGate
 	abac                     ABACDenyEvaluator

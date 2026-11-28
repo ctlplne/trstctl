@@ -594,6 +594,10 @@ listed with the reason and is an unknown (`predecessor_not_revocable`) that bloc
 start. The Migration page assesses a switch this way and shows **Certificates this
 switch revokes** in the review; an assessment that was not a switch's does not open
 **Start migration** for one. Assessing changes nothing.
+An assessment accepts at most 1,000 identity UUIDs across its waves. It reads
+them in one tenant-scoped batch and has a 15-second deadline; at most two
+assessments per tenant run at once on each control-plane process. Split larger
+plans into reviewed cohorts before assessing them.
 
 ```sh
 trstctl migrations start -f run.json
