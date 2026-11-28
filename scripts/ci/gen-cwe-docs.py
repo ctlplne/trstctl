@@ -79,6 +79,9 @@ CWE_BY_RULE = {
 # The weaknesses that were FIXED (not waived), each with the guard that fails
 # if the weakness returns. Hand-maintained: a fix lands here in the same change.
 FIXED = [
+    ("CWE-863", "internal/crypto/intune_challenge.go",
+     "Intune SCEP challenge validation now requires a named CSR subject and an exact match for every authorized DNS and email SAN while refusing SAN forms absent from the signed claim.",
+     "TestIntuneChallengeBindsCompleteCSRIdentity (internal/mdm/challenge/intune_challenge_test.go)"),
     ("CWE-863", "internal/protocols/acme/device_attest.go",
      "TPM ACME challenge validation now matches the verified attestation certificate to an exact DNS name in the selected tenant profile before accepting the device proof.",
      "TestDeviceAttestTPMRequiresCertificateNameBinding and TestDeviceAttestTPMUsesSelectedOrderProfile (internal/protocols/acme/device_attest_internal_test.go)"),

@@ -129,6 +129,22 @@ func TestServedSCEPEndToEnd(t *testing.T) {
 		t.Fatal("SCEP GetCACert returned no cert")
 	}
 	raCertDER := scepRARecipient(t, caBody)
+	unlistedCertDER, unlistedKeyPKCS8, unlistedCSRDER := newSCEPClientWithChallengeDNS(t,
+		"device-scep-1", challenge, []string{"other-device.example.test"})
+	unlistedReqDER, err := crypto.BuildSCEPRequest(unlistedCSRDER, unlistedCertDER,
+		unlistedKeyPKCS8, raCertDER, "served-scep-txn-unlisted-name")
+	if err != nil {
+		t.Fatalf("build SCEP request with an unlisted name: %v", err)
+	}
+	unlistedResp, err := h.ts.Client().Post(h.ts.URL+"/scep?operation=PKIOperation",
+		"application/x-pki-message", bytes.NewReader(unlistedReqDER))
+	if err != nil {
+		t.Fatalf("SCEP request with an unlisted name: %v", err)
+	}
+	_ = unlistedResp.Body.Close()
+	if unlistedResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("SCEP unlisted-name status %d, want 403", unlistedResp.StatusCode)
+	}
 
 	clientCertDER, clientKeyPKCS8, csrDER := newSCEPClientWithChallenge(t, "device-scep-1", challenge)
 	reqDER, err := crypto.BuildSCEPRequest(csrDER, clientCertDER, clientKeyPKCS8, raCertDER, "served-scep-txn-1")
@@ -714,6 +730,10 @@ func newSCEPClient(t *testing.T, cn string) (certDER, keyPKCS8, csrDER []byte) {
 }
 
 func newSCEPClientWithChallenge(t *testing.T, cn, challenge string) (certDER, keyPKCS8, csrDER []byte) {
+	return newSCEPClientWithChallengeDNS(t, cn, challenge, nil)
+}
+
+func newSCEPClientWithChallengeDNS(t *testing.T, cn, challenge string, dns []string) (certDER, keyPKCS8, csrDER []byte) {
 	t.Helper()
 	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
 	if err != nil {
@@ -728,7 +748,7 @@ func newSCEPClientWithChallenge(t *testing.T, cn, challenge string) (certDER, ke
 	if err != nil {
 		t.Fatal(err)
 	}
-	csrDER, err = crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: cn, ChallengePassword: []byte(challenge)}, signer)
+	csrDER, err = crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: cn, DNSNames: dns, ChallengePassword: []byte(challenge)}, signer)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,6 +55,7 @@ func TestIntuneChallengeRejectsUntrustedSigner(t *testing.T) {
 		"exp":         now.Add(time.Minute).Unix(),
 		"nonce":       "nonce-forged",
 		"device_name": "device-1",
+		"san_dns":     []string{"device-1.example.test"},
 	}
 	if err := validator.Validate(context.Background(), mdmchallenge.IntuneChallengeRequest{
 		TenantID:  "tenant-a",
@@ -71,6 +72,7 @@ func TestIntuneChallengeRejectsUntrustedSigner(t *testing.T) {
 		"exp":         now.Add(time.Minute).Unix(),
 		"nonce":       "nonce-trusted",
 		"device_name": "device-1",
+		"san_dns":     []string{"device-1.example.test"},
 	}
 	if err := validator.Validate(context.Background(), mdmchallenge.IntuneChallengeRequest{
 		TenantID:  "tenant-a",

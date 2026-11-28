@@ -8,6 +8,8 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -241,14 +243,46 @@ func intuneClaimMatchesCSR(claim IntuneChallengeClaim, csrDER []byte) error {
 		return fmt.Errorf("%w: CSR signature: %v", ErrIntuneChallengeCSRSubject, err)
 	}
 	wantCN := firstNonEmptyString(claim.DeviceName, claim.Subject)
-	if wantCN != "" && wantCN != csr.Subject.CommonName {
+	if strings.TrimSpace(wantCN) == "" || wantCN != csr.Subject.CommonName {
 		return fmt.Errorf("%w: claim=%q csr=%q", ErrIntuneChallengeCSRSubject, wantCN, csr.Subject.CommonName)
 	}
-	if len(claim.SANDNS) > 0 && !equalNormalizedStringSets(claim.SANDNS, csr.DNSNames) {
+	var subject pkix.RDNSequence
+	if rest, err := asn1.Unmarshal(csr.RawSubject, &subject); err != nil || len(rest) != 0 ||
+		len(subject) != 1 || len(subject[0]) != 1 ||
+		!subject[0][0].Type.Equal(asn1.ObjectIdentifier{2, 5, 4, 3}) {
+		return fmt.Errorf("%w: CSR must contain only the named common name", ErrIntuneChallengeCSRSubject)
+	}
+	if signedCN, ok := subject[0][0].Value.(string); !ok || signedCN != wantCN {
+		return fmt.Errorf("%w: signed common name differs from claim", ErrIntuneChallengeCSRSubject)
+	}
+	if !equalNormalizedStringSets(claim.SANDNS, csr.DNSNames) {
 		return fmt.Errorf("%w: dns claim=%v csr=%v", ErrIntuneChallengeCSRSAN, normalizeStringSet(claim.SANDNS), normalizeStringSet(csr.DNSNames))
 	}
-	if len(claim.SANRFC822) > 0 && !equalNormalizedStringSets(claim.SANRFC822, csr.EmailAddresses) {
-		return fmt.Errorf("%w: email claim=%v csr=%v", ErrIntuneChallengeCSRSAN, normalizeStringSet(claim.SANRFC822), normalizeStringSet(csr.EmailAddresses))
+	if !equalNormalizedEmailSets(claim.SANRFC822, csr.EmailAddresses) {
+		return fmt.Errorf("%w: email claim=%v csr=%v", ErrIntuneChallengeCSRSAN, normalizeEmailSet(claim.SANRFC822), normalizeEmailSet(csr.EmailAddresses))
+	}
+	if len(csr.IPAddresses) != 0 || len(csr.URIs) != 0 {
+		return fmt.Errorf("%w: CSR has SAN types absent from the signed claim", ErrIntuneChallengeCSRSAN)
+	}
+	sanExtensions := 0
+	for _, ext := range csr.Extensions {
+		if !ext.Id.Equal(oidSubjectAltNameExt) {
+			continue
+		}
+		sanExtensions++
+		var names []asn1.RawValue
+		if rest, err := asn1.Unmarshal(ext.Value, &names); err != nil || len(rest) != 0 {
+			return fmt.Errorf("%w: invalid CSR SAN extension", ErrIntuneChallengeCSRSAN)
+		}
+		for _, name := range names {
+			if name.Class != asn1.ClassContextSpecific || name.IsCompound ||
+				(name.Tag != 1 && name.Tag != 2) {
+				return fmt.Errorf("%w: CSR SAN type has no signed claim field", ErrIntuneChallengeCSRSAN)
+			}
+		}
+	}
+	if sanExtensions > 1 {
+		return fmt.Errorf("%w: multiple CSR SAN extensions", ErrIntuneChallengeCSRSAN)
 	}
 	if len(claim.SANUPN) > 0 {
 		return fmt.Errorf("%w: UPN SAN matching is not yet supported", ErrIntuneChallengeCSRSAN)
@@ -275,8 +309,35 @@ func normalizeStringSet(in []string) []string {
 }
 
 func equalNormalizedStringSets(a, b []string) bool {
-	aa := normalizeStringSet(a)
-	bb := normalizeStringSet(b)
+	return equalSortedSets(normalizeStringSet(a), normalizeStringSet(b))
+}
+
+func normalizeEmailSet(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, value := range in {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if at := strings.LastIndexByte(value, '@'); at >= 0 {
+			value = value[:at+1] + strings.ToLower(value[at+1:])
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func equalNormalizedEmailSets(a, b []string) bool {
+	return equalSortedSets(normalizeEmailSet(a), normalizeEmailSet(b))
+}
+
+func equalSortedSets(aa, bb []string) bool {
 	if len(aa) != len(bb) {
 		return false
 	}

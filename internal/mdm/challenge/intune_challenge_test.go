@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -155,6 +156,80 @@ func TestIntuneChallengeRejectsMissingInvalidAndMismatchedClaims(t *testing.T) {
 		if err := validator.Validate(context.Background(), req); err == nil {
 			t.Fatalf("Intune request %+v must be rejected", req)
 		}
+	}
+}
+
+func TestIntuneChallengeBindsCompleteCSRIdentity(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0).UTC()
+	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(signer.Destroy)
+	trustDER, err := crypto.SelfSignedCACert(signer, "Intune Connector", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := mdmchallenge.NewIntuneChallengeValidator("tenant-a", [][]byte{trustDER},
+		mdmchallenge.WithIntuneClock(func() time.Time { return now }),
+		mdmchallenge.WithIntuneNonceConsumer(testIntuneNonceConsumer()),
+	)
+	base := crypto.CertificateRequestTemplate{CommonName: "device-1"}
+	for _, tc := range []struct {
+		name     string
+		csr      crypto.CertificateRequestTemplate
+		claimSAN map[string]any
+		noName   bool
+		subOnly  bool
+		wantErr  error
+	}{
+		{name: "exact subject", csr: base},
+		{name: "subject claim", csr: base, subOnly: true},
+		{name: "exact DNS and email", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", DNSNames: []string{"device-1.example.test"}, EmailAddresses: []string{"device-1@example.test"}},
+			claimSAN: map[string]any{"san_dns": []string{"device-1.example.test"}, "san_rfc822": []string{"device-1@example.test"}}},
+		{name: "email domain case", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", EmailAddresses: []string{"device-1@EXAMPLE.TEST"}},
+			claimSAN: map[string]any{"san_rfc822": []string{"device-1@example.test"}}},
+		{name: "email mailbox local part", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", EmailAddresses: []string{"device-1@example.test"}},
+			claimSAN: map[string]any{"san_rfc822": []string{"Device-1@example.test"}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "unlisted DNS", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", DNSNames: []string{"device-2.example.test"}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "unlisted email", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", EmailAddresses: []string{"device-2@example.test"}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "unlisted IP", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", IPAddresses: []net.IP{net.ParseIP("192.0.2.10")}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "unlisted URI", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", URIs: []string{"spiffe://example.test/device-2"}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "unlisted other name", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", SmtpUTF8Mailboxes: []string{"ålice@example.test"}}, wantErr: crypto.ErrIntuneChallengeCSRSAN},
+		{name: "extra subject field", csr: crypto.CertificateRequestTemplate{CommonName: "device-1", Organization: []string{"other"}}, wantErr: crypto.ErrIntuneChallengeCSRSubject},
+		{name: "missing named subject", csr: base, noName: true, wantErr: crypto.ErrIntuneChallengeCSRSubject},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			csrSigner, err := crypto.GenerateLockedKey(crypto.RSA2048)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer csrSigner.Destroy()
+			csrDER, err := crypto.CreateCertificateRequest(tc.csr, csrSigner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims := map[string]any{
+				"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
+				"nonce": tc.name,
+			}
+			if !tc.noName {
+				if tc.subOnly {
+					claims["sub"] = "device-1"
+				} else {
+					claims["device_name"] = "device-1"
+				}
+			}
+			for key, value := range tc.claimSAN {
+				claims[key] = value
+			}
+			err = validator.Validate(context.Background(), mdmchallenge.IntuneChallengeRequest{
+				TenantID: "tenant-a", Challenge: signedIntuneChallenge(t, signer, claims), CSRDER: csrDER,
+			})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("complete CSR identity validation = %v, want %v", err, tc.wantErr)
+			}
+		})
 	}
 }
 

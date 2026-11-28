@@ -344,6 +344,12 @@ expects a JWS challenge in the CSR's `challengePassword`. The MDM signs it;
 trstctl does not issue that challenge. The SCEP server verifies the signature
 against the tenant policy's referenced public trust anchor, checks its audience,
 time window, subject and SAN binding, and consumes its nonce before issuing.
+The signed claim must name the CSR common name through `device_name` or `sub`.
+The CSR subject may contain only that common name. Its DNS and RFC 822 SANs
+must exactly match the claim lists; an omitted list allows no names of that
+type. IP, URI, UPN, and other SAN forms are refused because this claim format
+has no matching authority for them. DNS names and email domains compare without
+case; an email mailbox's local part must match exactly.
 
 For Microsoft Intune, trstctl validates the Intune JWS challenge against policy-backed
 trust anchors, checks tenant and CSR subject/SAN binding, requires an expiry and
