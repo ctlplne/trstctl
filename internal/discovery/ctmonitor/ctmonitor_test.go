@@ -16,6 +16,28 @@ type fakeFetcher struct {
 	tree []ctlog.Entry
 }
 
+type boundedFetcher struct {
+	fakeFetcher
+	limit int64
+}
+
+func (f *boundedFetcher) Entries(ctx context.Context, logURL string, start, end int64) ([]ctlog.Entry, error) {
+	if end-start > f.limit {
+		end = start + f.limit
+	}
+	return f.fakeFetcher.Entries(ctx, logURL, start, end)
+}
+
+type noncontiguousFetcher struct{ fakeFetcher }
+
+func (f *noncontiguousFetcher) Entries(ctx context.Context, logURL string, start, end int64) ([]ctlog.Entry, error) {
+	entries, err := f.fakeFetcher.Entries(ctx, logURL, start, end)
+	if len(entries) > 1 {
+		entries[1].Index++
+	}
+	return entries, err
+}
+
 func (f *fakeFetcher) TreeSize(_ context.Context, _ string) (int64, error) {
 	return int64(len(f.tree)), nil
 }
@@ -145,6 +167,47 @@ func TestPollRespectsMaxBatch(t *testing.T) {
 	}
 	if state.Checkpoint != 2 || len(findings) != 2 {
 		t.Errorf("batched poll: checkpoint=%d findings=%d, want 2/2", state.Checkpoint, len(findings))
+	}
+}
+
+func TestPollAdvancesOnlyAcrossReturnedContiguousEntries(t *testing.T) {
+	f := &boundedFetcher{fakeFetcher: fakeFetcher{tree: []ctlog.Entry{
+		entry("a.example.com"), entry("b.example.com"), entry("c.example.com"), entry("d.example.com"),
+	}}, limit: 2}
+	m, alerter := newMonitor(t, f, false, "example.com")
+	state := ctmonitor.LogState{URL: "log-a"}
+	for _, want := range []int64{2, 4} {
+		var findings []ctmonitor.Finding
+		var err error
+		state, findings, err = m.Poll(context.Background(), tenant, state)
+		if err != nil || state.Checkpoint != want || len(findings) != 2 {
+			t.Fatalf("poll checkpoint=%d findings=%d err=%v, want %d and 2", state.Checkpoint, len(findings), err, want)
+		}
+	}
+	if got := len(alerter.Raised()); got != 4 {
+		t.Fatalf("raised findings=%d, want 4", got)
+	}
+}
+
+func TestPollRejectsNoncontiguousResponseBeforeAlerting(t *testing.T) {
+	f := &noncontiguousFetcher{fakeFetcher{tree: []ctlog.Entry{
+		entry("a.example.com"), entry("b.example.com"),
+	}}}
+	m, alerter := newMonitor(t, f, false, "example.com")
+	state, findings, err := m.Poll(context.Background(), tenant, ctmonitor.LogState{URL: "log-a"})
+	if err == nil || state.Checkpoint != 0 || len(findings) != 0 || len(alerter.Raised()) != 0 {
+		t.Fatalf("noncontiguous response: checkpoint=%d findings=%d raised=%d err=%v", state.Checkpoint, len(findings), len(alerter.Raised()), err)
+	}
+}
+
+func TestPollRecordsEmptyWindowAsFailure(t *testing.T) {
+	f := &boundedFetcher{fakeFetcher: fakeFetcher{tree: []ctlog.Entry{
+		entry("a.example.com"), entry("b.example.com"),
+	}}, limit: 0}
+	m, alerter := newMonitor(t, f, false, "example.com")
+	state, findings, err := m.Poll(context.Background(), tenant, ctmonitor.LogState{URL: "log-a"})
+	if err == nil || state.Checkpoint != 0 || len(findings) != 0 || len(alerter.Raised()) != 0 {
+		t.Fatalf("empty window: checkpoint=%d findings=%d raised=%d err=%v", state.Checkpoint, len(findings), len(alerter.Raised()), err)
 	}
 }
 

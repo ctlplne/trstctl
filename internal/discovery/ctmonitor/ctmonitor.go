@@ -219,6 +219,18 @@ func (m *Monitor) Poll(ctx context.Context, tenantID string, log LogState) (LogS
 	if err != nil {
 		return log, nil, err
 	}
+	if int64(len(entries)) > end-start {
+		return log, nil, fmt.Errorf("ctmonitor: log returned more entries than requested")
+	}
+	if len(entries) == 0 {
+		return log, nil, fmt.Errorf("ctmonitor: log returned no entries for a nonempty window")
+	}
+	for i, entry := range entries {
+		if entry.Index != start+int64(i) {
+			return log, nil, fmt.Errorf("ctmonitor: log entries are not contiguous from checkpoint %d", start)
+		}
+	}
+	next := start + int64(len(entries))
 
 	var findings []Finding
 	for _, e := range entries {
@@ -250,7 +262,7 @@ func (m *Monitor) Poll(ctx context.Context, tenantID string, log LogState) (LogS
 		}
 		findings = append(findings, f)
 	}
-	return LogState{URL: log.URL, Checkpoint: end}, findings, nil
+	return LogState{URL: log.URL, Checkpoint: next}, findings, nil
 }
 
 // PollAll polls every log on a bounded worker pool (AN-7) and returns the
