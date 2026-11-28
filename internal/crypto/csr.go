@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
@@ -152,6 +154,29 @@ type CSRInfo struct {
 	URIs              []string // SAN uniformResourceIdentifiers in the request
 	CommonName        string
 	RequestedEKUs     []string // EKUs requested in the CSR's extensionRequest, if any
+}
+
+func validateCSRIdentifierNames(info CSRInfo) error {
+	valid := func(value string, maxBytes int) bool {
+		if len(value) > maxBytes || !utf8.ValidString(value) {
+			return false
+		}
+		for _, r := range value {
+			if unicode.IsControl(r) {
+				return false
+			}
+		}
+		return true
+	}
+	if !valid(info.CommonName, 256) {
+		return errors.New("crypto: common name has an invalid length or control character")
+	}
+	for _, mailbox := range info.EmailAddresses {
+		if !valid(mailbox, 320) {
+			return errors.New("crypto: email name has an invalid length or control character")
+		}
+	}
+	return nil
 }
 
 // CheckExternalProfileSubject verifies the complete signed subject before the
@@ -422,6 +447,9 @@ func InspectCSR(der []byte) (CSRInfo, error) {
 		SmtpUTF8Mailboxes: mailboxes,
 		URIs:              uriStrings(csr.URIs),
 		CommonName:        csr.Subject.CommonName,
+	}
+	if err := validateCSRIdentifierNames(info); err != nil {
+		return CSRInfo{}, err
 	}
 	ekus, err := extKeyUsageNamesFromExtensions(csr.Extensions)
 	if err != nil {

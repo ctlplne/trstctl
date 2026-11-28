@@ -700,6 +700,9 @@ func enforceLeafProfile(csr *x509.CertificateRequest, ttl time.Duration, prof Le
 // edition verifier authenticates the PKCS#10 signature; classical requests use
 // the same implementation through enforceLeafProfile above.
 func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) error {
+	if err := validateCSRIdentifierNames(info); err != nil {
+		return &leafProfileError{err.Error()}
+	}
 	// A permissive SAN profile is not authority to impersonate an automatically
 	// attested workload. This gate is shared by classical and opaque licensed
 	// subject algorithms and runs before either signing path. It cannot be

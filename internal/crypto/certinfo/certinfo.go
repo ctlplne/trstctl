@@ -77,32 +77,39 @@ type Info struct {
 // DER value or PEM chain. Inventory/event producers use this boundary helper so
 // crypto/x509 and encoding/pem never leak into business packages (AN-3).
 func LeafDER(raw []byte) ([]byte, error) {
-	der := raw
-	if block, _ := pem.Decode(raw); block != nil {
-		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("certinfo: PEM block is %q, not CERTIFICATE", block.Type)
-		}
-		der = block.Bytes
+	cert, err := parsePublicCertificate(raw)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(cert.Raw), nil
+}
+
+// parsePublicCertificate preserves the identity of exact DER and accepts PEM
+// only when its first non-whitespace bytes begin a certificate envelope.
+func parsePublicCertificate(raw []byte) (*x509.Certificate, error) {
+	if cert, err := x509.ParseCertificate(raw); err == nil {
+		return cert, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if !bytes.HasPrefix(trimmed, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, errors.New("certinfo: expected exact DER or a leading certificate PEM envelope")
+	}
+	der, _, err := consumePublicCertificate(trimmed)
+	if err != nil {
+		return nil, err
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, fmt.Errorf("certinfo: parse certificate: %w", err)
 	}
-	return bytes.Clone(cert.Raw), nil
+	return cert, nil
 }
 
 // Inspect parses a certificate (PEM or DER) and returns its inventory metadata.
 func Inspect(raw []byte) (Info, error) {
-	der := raw
-	if block, _ := pem.Decode(raw); block != nil {
-		if block.Type != "CERTIFICATE" {
-			return Info{}, fmt.Errorf("certinfo: PEM block is %q, not CERTIFICATE", block.Type)
-		}
-		der = block.Bytes
-	}
-	cert, err := x509.ParseCertificate(der)
+	cert, err := parsePublicCertificate(raw)
 	if err != nil {
-		return Info{}, fmt.Errorf("certinfo: parse certificate: %w", err)
+		return Info{}, err
 	}
 	if cert.SerialNumber == nil {
 		return Info{}, errors.New("certinfo: certificate has no serial number")
@@ -172,16 +179,9 @@ func Inspect(raw []byte) (Info, error) {
 // certificate. It stays inside the crypto boundary because VerifyHostname is a
 // crypto/x509 operation; callers need only the pass/fail fact.
 func VerifyHostname(raw []byte, hostname string) error {
-	der := raw
-	if block, _ := pem.Decode(raw); block != nil {
-		if block.Type != "CERTIFICATE" {
-			return fmt.Errorf("certinfo: PEM block is %q, not CERTIFICATE", block.Type)
-		}
-		der = block.Bytes
-	}
-	cert, err := x509.ParseCertificate(der)
+	cert, err := parsePublicCertificate(raw)
 	if err != nil {
-		return fmt.Errorf("certinfo: parse certificate: %w", err)
+		return err
 	}
 	return cert.VerifyHostname(strings.TrimSpace(hostname))
 }
@@ -193,7 +193,7 @@ func VerifyHostname(raw []byte, hostname string) error {
 func InspectAll(raw []byte) ([]Info, error) {
 	// DER is binary: a signature byte can look like textual whitespace.
 	// Parse the exact bytes before trimming PEM or base64 envelopes.
-	if info, err := inspectDER(raw); err == nil {
+	if info, err := InspectDER(raw); err == nil {
 		return []Info{info}, nil
 	}
 	trimmed := bytes.TrimSpace(raw)
@@ -210,7 +210,7 @@ func InspectAll(raw []byte) ([]Info, error) {
 		}
 		sawPEM = true
 		if block.Type == "CERTIFICATE" {
-			info, err := inspectDER(block.Bytes)
+			info, err := InspectDER(block.Bytes)
 			if err != nil {
 				return nil, err
 			}
@@ -221,7 +221,7 @@ func InspectAll(raw []byte) ([]Info, error) {
 	if sawPEM {
 		return out, nil
 	}
-	if info, err := inspectDER(trimmed); err == nil {
+	if info, err := InspectDER(trimmed); err == nil {
 		return []Info{info}, nil
 	}
 	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(trimmed)))
@@ -231,14 +231,15 @@ func InspectAll(raw []byte) ([]Info, error) {
 	}
 	decoded = decoded[:n]
 	defer secret.Wipe(decoded)
-	info, err := inspectDER(decoded)
+	info, err := InspectDER(decoded)
 	if err != nil {
 		return nil, nil
 	}
 	return []Info{info}, nil
 }
 
-func inspectDER(der []byte) (Info, error) {
+// InspectDER reads one exact DER certificate, without interpreting text envelopes.
+func InspectDER(der []byte) (Info, error) {
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
 		return Info{}, fmt.Errorf("certinfo: parse certificate: %w", err)
@@ -416,16 +417,9 @@ func publicKeyBits(pub any) int {
 // Windows certificate store and `netsh http ... certhash=` use to identify a
 // certificate. SHA-1 is used here as an identifier, not a signature.
 func Thumbprint(raw []byte) (string, error) {
-	der := raw
-	if block, _ := pem.Decode(raw); block != nil {
-		if block.Type != "CERTIFICATE" {
-			return "", fmt.Errorf("certinfo: PEM block is %q, not CERTIFICATE", block.Type)
-		}
-		der = block.Bytes
-	}
-	cert, err := x509.ParseCertificate(der)
+	cert, err := parsePublicCertificate(raw)
 	if err != nil {
-		return "", fmt.Errorf("certinfo: parse certificate: %w", err)
+		return "", err
 	}
 	sum := sha1.Sum(cert.Raw) // #nosec G401 -- display/lookup fingerprint in the industry-standard form; not a security control (CWE-328)
 	return strings.ToUpper(hex.EncodeToString(sum[:])), nil
@@ -439,16 +433,9 @@ func Thumbprint(raw []byte) (string, error) {
 // key families as ACME account keys (RSA, EC P-256/384/521, Ed25519); anything else
 // is an error. crypto/* stays inside this boundary (AN-3).
 func PublicKeyJWKThumbprint(raw []byte) (string, error) {
-	der := raw
-	if block, _ := pem.Decode(raw); block != nil {
-		if block.Type != "CERTIFICATE" {
-			return "", fmt.Errorf("certinfo: PEM block is %q, not CERTIFICATE", block.Type)
-		}
-		der = block.Bytes
-	}
-	cert, err := x509.ParseCertificate(der)
+	cert, err := parsePublicCertificate(raw)
 	if err != nil {
-		return "", fmt.Errorf("certinfo: parse certificate: %w", err)
+		return "", err
 	}
 	canonical, err := canonicalJWK(cert.PublicKey)
 	if err != nil {

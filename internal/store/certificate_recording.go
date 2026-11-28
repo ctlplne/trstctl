@@ -171,6 +171,13 @@ func (s *Store) ApplyCertificateRecordingHeadTx(ctx context.Context, tx pgx.Tx, 
 // been recovered, under the same fingerprint transaction lock as the append.
 // Empty ordinary import fields update metadata without replacing public output.
 func (s *Store) ValidateCertificateIssuanceBindingTx(ctx context.Context, tx pgx.Tx, tenantID string, in Certificate) error {
+	if len(in.CertificateDER) != 0 {
+		info, err := certinfo.InspectDER(in.CertificateDER)
+		if err != nil || info.SHA256Fingerprint != in.Fingerprint ||
+			(in.Serial != "" && info.SerialNumber != in.Serial) {
+			return fmt.Errorf("%w: certificate identity differs from exact DER", ErrIdempotencyConflict)
+		}
+	}
 	if in.ValidityAnchor != nil {
 		if in.NotBefore == nil || in.NotAfter == nil {
 			return fmt.Errorf("%w: validity anchor requires both signed bounds", ErrIdempotencyConflict)

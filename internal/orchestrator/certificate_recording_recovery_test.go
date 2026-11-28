@@ -80,6 +80,32 @@ func recordingSpine(t *testing.T) (*store.Store, *events.Log, *projections.Proje
 	return s, log, p
 }
 
+func TestCertificateRecordingChecksExactDERBeforeAppend(t *testing.T) {
+	s, log, _ := recordingSpine(t)
+	o := orchestrator.NewOrchestrator(log, s, nil)
+	valid, _ := recordingCertificates(t)
+	before, err := log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*store.Certificate){
+		func(in *store.Certificate) { in.Fingerprint = "different" },
+		func(in *store.Certificate) { in.Serial = "different" },
+	} {
+		candidate := valid
+		change(&candidate)
+		if _, err := o.RecordCertificate(t.Context(), tenantA, candidate); !errors.Is(err, store.ErrIdempotencyConflict) {
+			t.Fatalf("inconsistent certificate identity was accepted: %v", err)
+		}
+		if after, err := log.LastSequence(t.Context()); err != nil || after != before {
+			t.Fatalf("rejected certificate advanced the event log: %d %v", after, err)
+		}
+	}
+	if _, err := o.RecordCertificate(t.Context(), tenantA, valid); err != nil {
+		t.Fatalf("consistent certificate was refused: %v", err)
+	}
+}
+
 func TestCertificateRecordingTwoSessionsFenceFirstAppendAndReplay(t *testing.T) {
 	for _, kind := range []string{"different-chain", "different-key", "identical"} {
 		t.Run(kind, func(t *testing.T) {

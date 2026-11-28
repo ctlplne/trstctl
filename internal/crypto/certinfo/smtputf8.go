@@ -7,6 +7,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -56,6 +57,9 @@ func SmtpUTF8Mailboxes(extensions []pkix.Extension) ([]string, error) {
 			mailbox := string(value.Bytes)
 			if mailbox == "" || !utf8.ValidString(mailbox) || strings.HasPrefix(mailbox, string(rune(0xFEFF))) {
 				return nil, errors.New("certinfo: an SmtpUTF8Mailbox is empty, not UTF-8 or begins with a byte order mark")
+			}
+			if len(mailbox) > 320 || strings.IndexFunc(mailbox, unicode.IsControl) >= 0 {
+				return nil, errors.New("certinfo: an SmtpUTF8Mailbox has an invalid length or control character")
 			}
 			out = append(out, mailbox)
 		}

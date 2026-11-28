@@ -42,5 +42,8 @@ func ParsePublicCSRPEMWithInspector(raw []byte, inspect func([]byte) (CSRInfo, e
 	if err != nil {
 		return nil, CSRInfo{}, err
 	}
+	if err := validateCSRIdentifierNames(info); err != nil {
+		return nil, CSRInfo{}, err
+	}
 	return block.Bytes, info, nil
 }
