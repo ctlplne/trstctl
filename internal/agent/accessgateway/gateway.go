@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/relay"
@@ -49,6 +50,9 @@ type Config struct {
 	// MaxSessions bounds the sessions held at once; MaxConnections the
 	// connections per session.
 	MaxSessions, MaxConnections int
+	// MaxPendingConnections and MaxPendingPerSource bound sockets awaiting
+	// ticket validation.
+	MaxPendingConnections, MaxPendingPerSource int
 	// Logf receives one line per refusal and session end; never credentials.
 	Logf func(format string, args ...any)
 }
@@ -61,6 +65,11 @@ type Gateway struct {
 	mu           sync.Mutex
 	sessions     map[string]*session
 	claimNow     chan struct{}
+	pendingSlots chan struct{}
+	pendingByIP  map[string]int
+	lastClaimNow time.Time
+	refusalAt    time.Time
+	refusalLogs  int
 	// sshHost is the host key SSH clients see, made with the first SSH
 	// session and wiped when the gateway stops.
 	sshHostOnce sync.Once
@@ -122,6 +131,15 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.MaxConnections <= 0 {
 		cfg.MaxConnections = 16
 	}
+	if cfg.MaxPendingConnections <= 0 {
+		cfg.MaxPendingConnections = 128
+	}
+	if cfg.MaxPendingPerSource <= 0 {
+		cfg.MaxPendingPerSource = 8
+	}
+	if cfg.MaxPendingConnections > 512 || cfg.MaxPendingPerSource > 64 {
+		return nil, errors.New("accessgateway: pending connection limits exceed the supported maximum")
+	}
 	if cfg.Dial == nil {
 		d := &net.Dialer{Timeout: 10 * time.Second}
 		cfg.Dial = d.DialContext
@@ -129,7 +147,9 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	return &Gateway{desktopSlots: make(chan struct{}, cfg.MaxDesktopConnections), cfg: cfg, sessions: map[string]*session{}, claimNow: make(chan struct{}, 1)}, nil
+	return &Gateway{desktopSlots: make(chan struct{}, cfg.MaxDesktopConnections), cfg: cfg,
+		sessions: map[string]*session{}, claimNow: make(chan struct{}, 1),
+		pendingSlots: make(chan struct{}, cfg.MaxPendingConnections), pendingByIP: make(map[string]int)}, nil
 }
 
 // Run serves until ctx ends: it claims sessions and accepts connections.
@@ -148,22 +168,74 @@ func (g *Gateway) Run(ctx context.Context) error {
 		<-ctx.Done()
 		_ = g.cfg.Listener.Close()
 	}()
+	backoff := 50 * time.Millisecond
+	var runErr error
 	for {
 		conn, err := g.cfg.Listener.Accept()
 		if err != nil {
-			cancel()
-			wg.Wait()
-			g.endAll("gateway stopped")
-			if g.sshHost != nil {
-				g.sshHost.Destroy()
-			}
 			if ctx.Err() != nil {
-				return nil
+				break
 			}
-			return err
+			var networkErr net.Error
+			if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) ||
+				errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) ||
+				errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ENOBUFS) ||
+				(errors.As(err, &networkErr) && networkErr.Timeout()) {
+				select {
+				case <-ctx.Done():
+				case <-time.After(backoff):
+				}
+				backoff = min(backoff*2, time.Second)
+				continue
+			}
+			runErr = err
+			break
 		}
-		go g.serve(ctx, conn)
+		backoff = 50 * time.Millisecond
+		release, admitted := g.reservePending(conn)
+		if !admitted {
+			_ = conn.Close()
+			continue
+		}
+		go g.servePending(ctx, conn, release)
 	}
+	cancel()
+	wg.Wait()
+	g.endAll("gateway stopped")
+	if g.sshHost != nil {
+		g.sshHost.Destroy()
+	}
+	return runErr
+}
+
+func (g *Gateway) reservePending(conn net.Conn) (func(), bool) {
+	source, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil {
+		source = conn.RemoteAddr().String()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pendingByIP[source] >= g.cfg.MaxPendingPerSource {
+		return nil, false
+	}
+	select {
+	case g.pendingSlots <- struct{}{}:
+	default:
+		return nil, false
+	}
+	g.pendingByIP[source]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			g.pendingByIP[source]--
+			if g.pendingByIP[source] == 0 {
+				delete(g.pendingByIP, source)
+			}
+			g.mu.Unlock()
+			<-g.pendingSlots
+		})
+	}, true
 }
 
 // Sessions reports the session IDs held now (for tests and status).
@@ -488,10 +560,10 @@ func (g *Gateway) lookup(ctx context.Context, id string) *session {
 		if s != nil {
 			return s
 		}
-		select {
-		case g.claimNow <- struct{}{}:
-		default:
+		if !validClaimSessionID(id) {
+			return nil
 		}
+		g.requestClaimNow()
 		select {
 		case <-ctx.Done():
 			return nil
@@ -501,16 +573,51 @@ func (g *Gateway) lookup(ctx context.Context, id string) *session {
 	return nil
 }
 
+func validClaimSessionID(id string) bool {
+	if len(id) == 0 || len(id) > 128 {
+		return false
+	}
+	for _, c := range id {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+			c >= '0' && c <= '9' || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (g *Gateway) requestClaimNow() {
+	now := time.Now()
+	g.mu.Lock()
+	if now.Sub(g.lastClaimNow) < 500*time.Millisecond {
+		g.mu.Unlock()
+		return
+	}
+	g.lastClaimNow = now
+	g.mu.Unlock()
+	select {
+	case g.claimNow <- struct{}{}:
+	default:
+	}
+}
+
 // serve admits one client connection: the preface names the session and
 // carries its ticket; nothing else is read before the ticket matches.
 func (g *Gateway) serve(ctx context.Context, conn net.Conn) {
+	g.servePending(ctx, conn, func() {})
+}
+
+func (g *Gateway) servePending(ctx context.Context, conn net.Conn, release func()) {
+	defer release()
+	started := time.Now()
 	defer func() {
 		if failure := recover(); failure != nil {
 			_ = conn.Close()
 			g.cfg.Logf("accessgateway: connection handler stopped unexpectedly (%T)", failure)
 		}
 	}()
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	_ = conn.SetDeadline(started.Add(5 * time.Second))
 	line, err := readPreface(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -524,18 +631,19 @@ func (g *Gateway) serve(ctx context.Context, conn net.Conn) {
 	s := g.lookup(ctx, fields[1])
 	switch {
 	case s == nil:
-		g.deny(conn, "unknown session")
+		g.denyUnverified(ctx, conn, started)
 		return
 	case !TicketMatches(fields[2], s.intent.TicketDigest):
-		g.deny(conn, "ticket refused")
+		g.denyUnverified(ctx, conn, started)
 		return
 	case !g.cfg.Now().Before(s.intent.ExpiresAt):
-		g.deny(conn, "session expired")
+		g.denyUnverified(ctx, conn, started)
 		return
 	case dbdsn.GatewayDriver(s.intent.TargetType) != "" && s.databaseDial == nil:
 		g.deny(conn, "database route unavailable")
 		return
 	}
+	release()
 	var host *sshgateway.HostKey
 	answer := "OK\n"
 	if s.intent.TargetType == TargetSSH || s.intent.TargetType == TargetNetDevice {
@@ -743,9 +851,36 @@ func (g *Gateway) serve(ctx context.Context, conn net.Conn) {
 }
 
 func (g *Gateway) deny(conn net.Conn, reason string) {
-	g.cfg.Logf("accessgateway: connection from %s refused: %s", conn.RemoteAddr(), reason)
+	now := time.Now()
+	g.mu.Lock()
+	if now.Sub(g.refusalAt) >= time.Second {
+		g.refusalAt = now
+		g.refusalLogs = 0
+	}
+	log := g.refusalLogs < 5
+	if log {
+		g.refusalLogs++
+	}
+	g.mu.Unlock()
+	if log {
+		g.cfg.Logf("accessgateway: connection from %s refused: %s", conn.RemoteAddr(), reason)
+	}
 	_, _ = fmt.Fprintf(conn, "DENY %s\n", reason)
 	_ = conn.Close()
+}
+
+func (g *Gateway) denyUnverified(ctx context.Context, conn net.Conn, started time.Time) {
+	if wait := time.Until(started.Add(3 * time.Second)); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+			return
+		case <-timer.C:
+		}
+	}
+	g.deny(conn, "permission denied")
 }
 
 func (s *session) admit(conn net.Conn, limit int) bool {

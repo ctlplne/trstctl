@@ -433,6 +433,12 @@ certifies it for the job the gateway holds — key ID `pam:<session>`, the sessi
 principal, ending at the session's deadline, with no forwarding extensions — so an SSH
 session's request carries no `ssh_public_key`.
 
+Before ticket validation, the gateway accepts at most 128 concurrent connections,
+including at most eight from one source IP. The client has five seconds to send its
+preface and ticket. Excess sockets close immediately; temporary listener errors
+are retried. Missing and mismatched session tickets receive the same paced
+response. Refusal logging is capped at five lines per second.
+
 Connect a stock client through the CLI:
 
 ```bash

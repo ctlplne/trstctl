@@ -128,10 +128,9 @@ func awaitSession(t *testing.T, g *Gateway, id string, held bool) {
 	t.Fatalf("session %s held=%v never reached", id, held)
 }
 
-// A254: nothing reaches a session without its ticket — a malformed preface, an
-// unknown session, a wrong ticket are each refused before any upstream
-// connection; a recall (revocation) ends the session, closes its connections
-// and reports it recalled.
+// A254: ticket validation precedes upstream access. Missing or mismatched
+// session credentials receive the same response. Recall closes the session's
+// connections and reports its completion.
 func TestGatewayAdmitsOnlyTheTicketAndEndsOnRecallA254(t *testing.T) {
 	const id, ticket = "11111111-1111-4111-8111-111111111111", "the-session-ticket"
 	ch := &fakeChannel{jobs: []relay.Job{sessionJob(t, id, ticket, time.Now().Add(time.Minute))},
@@ -141,18 +140,25 @@ func TestGatewayAdmitsOnlyTheTicketAndEndsOnRecallA254(t *testing.T) {
 
 	for line, want := range map[string]string{
 		"HELLO\n": "DENY malformed preface",
-		Preface + " 22222222-2222-4222-8222-222222222222 x\n": "DENY unknown session",
-		Preface + " " + id + " wrong-ticket\n":                "DENY ticket refused",
+		Preface + " 22222222-2222-4222-8222-222222222222 x\n": "DENY permission denied",
+		Preface + " " + id + " wrong-ticket\n":                "DENY permission denied",
 	} {
+		started := time.Now()
 		c, answer := preface(t, addr, line)
 		_ = c.Close()
 		if answer != want {
 			t.Fatalf("preface %q answered %q, want %q", line, answer, want)
 		}
+		if want == "DENY permission denied" && time.Since(started) < 2500*time.Millisecond {
+			t.Fatalf("unverified response for %q completed before uniform pacing", line)
+		}
 	}
 	held, answer := preface(t, addr, Preface+" "+id+" "+ticket+"\n")
 	if answer != "OK" {
 		t.Fatalf("the right ticket answered %q", answer)
+	}
+	if pending := len(g.pendingSlots); pending != 0 {
+		t.Fatalf("validated session still occupies %d pending connection slots", pending)
 	}
 	ch.mu.Lock()
 	ch.recalled = true
