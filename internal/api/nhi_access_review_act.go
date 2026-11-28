@@ -158,7 +158,7 @@ func (a *API) revokeReviewedCredentialWithKey(ctx context.Context, tenantID, cam
 	case "cert":
 		return a.revokeReviewedCertificate(ctx, tenantID, id, key)
 	case "id":
-		return a.revokeReviewedIdentity(ctx, tenantID, id, reason, key)
+		return a.revokeReviewedIdentity(ctx, tenantID, id, key)
 	case "pam-account":
 		// A276: a brokered account a reviewer did not certify is disabled;
 		// an operator-configured one is removed from configuration by hand.
@@ -232,7 +232,7 @@ func (a *API) revokeReviewedCertificate(ctx context.Context, tenantID, certifica
 // reviewer, through its lifecycle gate (Q1-L1): its certificate is revoked
 // at its CA and its deployments are told, exactly as an operator's
 // transition does.
-func (a *API) revokeReviewedIdentity(ctx context.Context, tenantID, identityID, reason, key string) (string, string) {
+func (a *API) revokeReviewedIdentity(ctx context.Context, tenantID, identityID, key string) (string, string) {
 	principal, ok := reviewRevocationPrincipal(ctx)
 	if !ok {
 		return store.NHIReviewRevocationManual, "an identity is revoked with its reviewer's authority, which this pass does not carry; revoke it through Identities, and the item closes when it reads revoked"
@@ -244,7 +244,7 @@ func (a *API) revokeReviewedIdentity(ctx context.Context, tenantID, identityID, 
 		return store.NHIReviewRevocationManual, "the reviewer lacks identities:write; revoke it through Identities with that authority, and the item closes when it reads revoked"
 	}
 	_, _, err := a.executeIdentityTransition(ctx, tenantID, principal, identityID,
-		transitionRequest{To: string(orchestrator.StateRevoked), Reason: reason}, key)
+		transitionRequest{To: string(orchestrator.StateRevoked), Reason: reviewRevocationReason}, key)
 	var refused *apiError
 	var transition *orchestrator.TransitionError
 	switch {

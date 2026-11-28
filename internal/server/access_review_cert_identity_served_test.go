@@ -60,7 +60,7 @@ func TestServedAccessReviewRevokesCertificatesAndIdentitiesQ1L1(t *testing.T) {
 		return ident.ID, certs[0].ID, certs[0].Serial
 	}
 	_, reviewedCert, reviewedSerial := issue("cert-reviewed.q1l1.example.test")
-	reviewedIdentity, _, _ := issue("identity-reviewed.q1l1.example.test")
+	reviewedIdentity, identityCertificate, _ := issue("identity-reviewed.q1l1.example.test")
 	_, refusedCert, _ := issue("refused.q1l1.example.test")
 
 	campaign := func(key, reviewer string, items []map[string]any) q1Campaign {
@@ -115,6 +115,10 @@ func TestServedAccessReviewRevokesCertificatesAndIdentitiesQ1L1(t *testing.T) {
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+reviewedIdentity, issuer, nil)
 	if status != http.StatusOK || json.Unmarshal(body, &ident) != nil || ident.Status != "revoked" {
 		t.Fatalf("the reviewed identity after the decision: %d %s; want revoked", status, body)
+	}
+	identityCert, err := h.store.GetCertificate(ctx, h.tenant, identityCertificate)
+	if err != nil || identityCert.RevocationReason != "cessationOfOperation" {
+		t.Fatalf("reviewed identity certificate revocation: certificate=%+v err=%v", identityCert, err)
 	}
 
 	// The reviewer without certs:issue revokes nothing.
