@@ -36,7 +36,7 @@ func TestServedCertificationCampaignCertifiesAccountsAndApproversWithASignedResu
 		adminScopes = append(adminScopes, string(permission))
 	}
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a276-cert-admin", adminScopes...)
-	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "a276-cert-reviewer", "access:read", "access:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "a276-cert-reviewer", "access:read", "access:write", "access:targets.write")
 	if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/secrets/store", admin, "a276c-seed",
 		map[string]any{"name": twoUserRole, "value": f.vaultDSN}); status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("seed: %d %s", status, body)

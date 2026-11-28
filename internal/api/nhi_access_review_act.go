@@ -162,6 +162,10 @@ func (a *API) revokeReviewedCredentialWithKey(ctx context.Context, tenantID, cam
 	case "pam-account":
 		// A276: a brokered account a reviewer did not certify is disabled;
 		// an operator-configured one is removed from configuration by hand.
+		principal, ok := reviewRevocationPrincipal(ctx)
+		if !ok || principal.Subject != item.DecisionBy || !principal.Can(authz.AccessTargetsWrite, authz.Scope{TenantID: tenantID}) {
+			return store.NHIReviewRevocationManual, "disabling a brokered account requires the reviewer's access:targets.write authority; disable it through PAM, and the item closes when it reads disabled"
+		}
 		if a.pam == nil {
 			return store.NHIReviewRevocationManual, "PAM is not served here; disable the account where it is served"
 		}
@@ -180,8 +184,8 @@ func (a *API) revokeReviewedCredentialWithKey(ctx context.Context, tenantID, cam
 
 // reviewRevocationPrincipal is the reviewer's own authority for a review's
 // revocation (Q1-L1): the principal of the decision request. The reconcile
-// and its retries act without one, so a certificate or identity they would
-// revoke is left to an operator with that authority.
+// and its retries act without one, so credential types that need a reviewer's
+// own write authority are left to an operator with that authority.
 func reviewRevocationPrincipal(ctx context.Context) (authz.Principal, bool) {
 	p, ok := ctx.Value(principalCtxKey).(authz.Principal)
 	return p, ok && strings.TrimSpace(p.Subject) != ""
@@ -260,18 +264,37 @@ func (a *API) revokeReviewedIdentity(ctx context.Context, tenantID, identityID, 
 }
 
 func (a *API) revokeReviewedLease(ctx context.Context, tenantID, leaseID, reviewer, key string) (string, string) {
+	principal, ok := reviewRevocationPrincipal(ctx)
+	if !ok || principal.Subject != reviewer || !principal.Can(authz.SecretsWrite, authz.Scope{TenantID: tenantID}) {
+		return store.NHIReviewRevocationManual, "dynamic-secret lease revocation requires the reviewer's secrets:write authority; revoke it through Secrets, and the item closes when it reads revoked"
+	}
 	if a.secrets == nil {
 		return store.NHIReviewRevocationManual, "dynamic secrets are not served here; revoke the lease where it is served"
 	}
 	engine, err := a.secrets.dynamicLeaseEngine(tenantID)
+	if err != nil {
+		return store.NHIReviewRevocationFailed, "the dynamic-secret lease's revocation was refused: " + err.Error()
+	}
+	current, err := getDynamicLeaseContext(ctx, engine, leaseID)
+	if err != nil {
+		return store.NHIReviewRevocationFailed, "the dynamic-secret lease's revocation was refused: " + err.Error()
+	}
+	if a.secrets.isHoneyOnlyProvider(tenantID, current.Provider) || current.Role == dynsecret.DecoyRole {
+		return store.NHIReviewRevocationManual, "this lease is not available for access-review revocation; use its own lifecycle route"
+	}
+	if err := a.requireDynamicLeaseProvider(ctx, tenantID, current.Provider, true); err != nil {
+		var refused *apiError
+		if errors.As(err, &refused) && (refused.status == http.StatusForbidden || refused.status == http.StatusNotFound) {
+			return store.NHIReviewRevocationManual, "the reviewer lacks write access to this lease's environment; revoke it through Secrets, and the item closes when it reads revoked"
+		}
+		return store.NHIReviewRevocationFailed, "the dynamic-secret lease's access check failed: " + err.Error()
+	}
+	binding, err := dynamicLeaseMutationBinding("revoke", reviewer, leaseID, 0)
 	if err == nil {
-		var binding string
-		if binding, err = dynamicLeaseMutationBinding("revoke", reviewer, leaseID, 0); err == nil {
-			if revoker, ok := engine.(boundDynamicLeaseRevoker); ok {
-				_, err = revoker.RevokeBound(ctx, leaseID, key, binding)
-			} else {
-				err = engine.Revoke(ctx, leaseID)
-			}
+		if revoker, ok := engine.(boundDynamicLeaseRevoker); ok {
+			_, err = revoker.RevokeBound(ctx, leaseID, key, binding)
+		} else {
+			err = engine.Revoke(ctx, leaseID)
 		}
 	}
 	if err != nil {
