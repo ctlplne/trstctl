@@ -11,6 +11,7 @@
 package profile
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,6 +123,9 @@ type ACMEDeviceAttestationPolicy struct {
 	AllowedIdentifiers  []string `json:"allowed_identifiers,omitempty"`
 	AllowedAlgorithms   []int64  `json:"allowed_algorithms,omitempty"`
 	MaxAge              Duration `json:"max_age,omitempty"`
+	// Each verified attestation-certificate digest names the exact DNS names
+	// this device may request. A root alone identifies a fleet, not a device.
+	AttestationCertificateNames map[string][]string `json:"attestation_certificate_names,omitempty"`
 }
 
 // HostKeyAttestationPolicy is a profile's TPM requirement for host-generated
@@ -277,6 +281,26 @@ func (p ACMEDeviceAttestationPolicy) validate(profileID string) error {
 		identifier = strings.TrimSpace(identifier)
 		if identifier == "" || strings.ContainsAny(identifier, "\x00/") || (strings.Contains(identifier, "*") && !strings.HasPrefix(identifier, "*.")) {
 			return fmt.Errorf("%s acme_device_attestation: invalid allowed identifier %q", profileID, identifier)
+		}
+	}
+	if len(p.AttestationCertificateNames) == 0 || len(p.AttestationCertificateNames) > 4096 {
+		return fmt.Errorf("%s acme_device_attestation: attestation_certificate_names must contain 1-4096 certificate bindings", profileID)
+	}
+	for digest, names := range p.AttestationCertificateNames {
+		decoded, err := hex.DecodeString(digest)
+		if err != nil || len(decoded) != 32 || len(digest) != 64 || digest != strings.ToLower(digest) {
+			return fmt.Errorf("%s acme_device_attestation: certificate binding requires a lowercase SHA-256 digest", profileID)
+		}
+		if len(names) == 0 || len(names) > 16 {
+			return fmt.Errorf("%s acme_device_attestation: each certificate binding requires 1-16 exact names", profileID)
+		}
+		seenNames := make(map[string]bool, len(names))
+		for _, name := range names {
+			if name == "" || len(name) > 253 || name != strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".") ||
+				strings.ContainsAny(name, "\x00/*") || !p.AllowsIdentifier(name) || seenNames[name] {
+				return fmt.Errorf("%s acme_device_attestation: certificate binding has an invalid or duplicate exact name", profileID)
+			}
+			seenNames[name] = true
 		}
 	}
 	if len(p.AllowedAlgorithms) == 0 {

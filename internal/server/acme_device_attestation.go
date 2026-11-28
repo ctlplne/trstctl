@@ -61,24 +61,27 @@ func (p acmeNamedCertificateProfile) Resolve(ctx context.Context, name string) (
 
 func (p acmeDeviceAttestationProfiles) DeviceAttestationPolicy(
 	ctx context.Context,
-	tenantID, identifier string,
+	tenantID, profileName, identifier string,
 ) (acme.DeviceAttestationPolicy, bool, error) {
-	if p.store == nil || p.profileName == "" {
+	if profileName == "" {
+		profileName = p.profileName
+	}
+	if p.store == nil || profileName == "" {
 		return acme.DeviceAttestationPolicy{}, false, nil
 	}
-	record, err := p.store.GetActiveProfile(ctx, tenantID, p.profileName)
+	record, err := p.store.GetActiveProfile(ctx, tenantID, profileName)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return acme.DeviceAttestationPolicy{}, false, nil
 		}
-		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("load active profile %q: %w", p.profileName, err)
+		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("load active profile %q: %w", profileName, err)
 	}
 	var certificateProfile profile.CertificateProfile
 	if err := json.Unmarshal(record.Spec, &certificateProfile); err != nil {
-		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("decode active profile %q: %w", p.profileName, err)
+		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("decode active profile %q: %w", profileName, err)
 	}
 	if err := certificateProfile.ValidateDefinition(); err != nil {
-		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("validate active profile %q: %w", p.profileName, err)
+		return acme.DeviceAttestationPolicy{}, false, fmt.Errorf("validate active profile %q: %w", profileName, err)
 	}
 	policy := certificateProfile.ACMEDeviceAttestation
 	if !policy.Enabled || policy.Format != "tpm" || !policy.AllowsIdentifier(identifier) {
@@ -88,9 +91,14 @@ func (p acmeDeviceAttestationProfiles) DeviceAttestationPolicy(
 	for _, root := range policy.AttestationRootsPEM {
 		roots = append(roots, []byte(root))
 	}
+	names := make(map[string][]string, len(policy.AttestationCertificateNames))
+	for digest, allowed := range policy.AttestationCertificateNames {
+		names[digest] = append([]string(nil), allowed...)
+	}
 	return acme.DeviceAttestationPolicy{
-		TrustedRootsPEM:   roots,
-		AllowedAlgorithms: append([]int64(nil), policy.AllowedAlgorithms...),
-		MaxAge:            time.Duration(policy.MaxAge),
+		TrustedRootsPEM:             roots,
+		AllowedAlgorithms:           append([]int64(nil), policy.AllowedAlgorithms...),
+		MaxAge:                      time.Duration(policy.MaxAge),
+		AttestationCertificateNames: names,
 	}, true, nil
 }

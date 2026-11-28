@@ -664,7 +664,7 @@ func defaultChallengeTypes() []string {
 	return []string{ChallengeHTTP01, ChallengeDNS01, ChallengeTLSALPN01}
 }
 
-func (s *Server) challengeTypesForDomain(ctx context.Context, domain string) ([]string, error) {
+func (s *Server) challengeTypesForDomain(ctx context.Context, domain, profileName string) ([]string, error) {
 	var challengeTypes []string
 	if s.dvPolicy == nil {
 		challengeTypes = s.offeredChallengeTypes()
@@ -697,7 +697,7 @@ func (s *Server) challengeTypesForDomain(ctx context.Context, domain string) ([]
 			}
 		}
 	}
-	if _, enabled, err := s.lookupDeviceAttestationPolicy(ctx, domain); err != nil {
+	if _, enabled, err := s.lookupDeviceAttestationPolicy(ctx, domain, profileName); err != nil {
 		return nil, err
 	} else if enabled {
 		challengeTypes = append(challengeTypes, ChallengeDeviceAttest01)
@@ -711,8 +711,8 @@ func (s *Server) challengeTypesForDomain(ctx context.Context, domain string) ([]
 	return challengeTypes, nil
 }
 
-func (s *Server) challengeAllowed(ctx context.Context, domain, challengeType string) error {
-	challengeTypes, err := s.challengeTypesForDomain(ctx, domain)
+func (s *Server) challengeAllowed(ctx context.Context, domain, challengeType, profileName string) error {
+	challengeTypes, err := s.challengeTypesForDomain(ctx, domain, profileName)
 	if err != nil {
 		return err
 	}
@@ -1354,7 +1354,7 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		}
 	} else {
 		for _, id := range req.Identifiers {
-			challengeTypes, err := s.challengeTypesForDomain(r.Context(), id.Value)
+			challengeTypes, err := s.challengeTypesForDomain(r.Context(), id.Value, selectedProfile)
 			if err != nil {
 				s.writeDVPolicyProblem(w, r, err)
 				return
@@ -1557,7 +1557,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 	s.mu.Unlock()
 	r = withACMEDiagnosticIdentity(r, "dns:"+strings.ToLower(strings.TrimSpace(az.domain)))
 
-	if err := s.challengeAllowed(r.Context(), az.domain, ch.typ); err != nil {
+	if err := s.challengeAllowed(r.Context(), az.domain, ch.typ, o.profile); err != nil {
 		s.writeDVPolicyProblem(w, r, err)
 		return
 	}

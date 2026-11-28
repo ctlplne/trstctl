@@ -218,6 +218,12 @@ func (i *TPMIdentity) CSRDER() []byte {
 	return append([]byte(nil), i.csrDER...)
 }
 
+// AttestationCertificateSHA256Hex identifies the fixture's verified AK leaf.
+func (i *TPMIdentity) AttestationCertificateSHA256Hex() string {
+	digest := sha256.Sum256(i.aikDER)
+	return fmt.Sprintf("%x", digest[:])
+}
+
 // CredentialKeyPEM exports the fixture key only for adversarial tests that
 // deliberately bypass the shipping opaque-handle path (for example, forging
 // an out-of-constraint leaf so reconciliation can prove it records a

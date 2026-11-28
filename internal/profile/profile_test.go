@@ -319,12 +319,13 @@ func TestDeviceAttestTPMProfileRequiresExplicitRootsIdentifiersAlgorithmsAndFres
 		Name:    "tpm-devices",
 		Version: 1,
 		ACMEDeviceAttestation: profile.ACMEDeviceAttestationPolicy{
-			Enabled:             true,
-			Format:              "tpm",
-			AttestationRootsPEM: []string{"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"},
-			AllowedIdentifiers:  []string{"*.devices.example.test"},
-			AllowedAlgorithms:   []int64{-7},
-			MaxAge:              profile.Duration(5 * time.Minute),
+			Enabled:                     true,
+			Format:                      "tpm",
+			AttestationRootsPEM:         []string{"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"},
+			AllowedIdentifiers:          []string{"*.devices.example.test"},
+			AllowedAlgorithms:           []int64{-7},
+			MaxAge:                      profile.Duration(5 * time.Minute),
+			AttestationCertificateNames: map[string][]string{strings.Repeat("a", 64): {"host-01.devices.example.test"}},
 		},
 	}
 	if err := valid.ValidateDefinition(); err != nil {
@@ -346,6 +347,16 @@ func TestDeviceAttestTPMProfileRequiresExplicitRootsIdentifiersAlgorithmsAndFres
 		{name: "identifiers", mutate: func(p *profile.CertificateProfile) { p.ACMEDeviceAttestation.AllowedIdentifiers = nil }},
 		{name: "algorithms", mutate: func(p *profile.CertificateProfile) { p.ACMEDeviceAttestation.AllowedAlgorithms = nil }},
 		{name: "freshness", mutate: func(p *profile.CertificateProfile) { p.ACMEDeviceAttestation.MaxAge = 0 }},
+		{name: "certificate names", mutate: func(p *profile.CertificateProfile) { p.ACMEDeviceAttestation.AttestationCertificateNames = nil }},
+		{name: "certificate digest", mutate: func(p *profile.CertificateProfile) {
+			p.ACMEDeviceAttestation.AttestationCertificateNames = map[string][]string{"short": {"host-01.devices.example.test"}}
+		}},
+		{name: "certificate wildcard", mutate: func(p *profile.CertificateProfile) {
+			p.ACMEDeviceAttestation.AttestationCertificateNames = map[string][]string{strings.Repeat("a", 64): {"*.devices.example.test"}}
+		}},
+		{name: "certificate outside policy", mutate: func(p *profile.CertificateProfile) {
+			p.ACMEDeviceAttestation.AttestationCertificateNames = map[string][]string{strings.Repeat("a", 64): {"host-01.other.test"}}
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

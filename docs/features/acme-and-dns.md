@@ -226,11 +226,15 @@ finalized certificate is recorded as its first boot (P12-L2, see
 An explicitly configured, default-off certificate profile may also offer TPM
 `device-attest-01` as a fourth alternative. The running ACME server loads the
 active profile through the tenant-scoped PostgreSQL/RLS store, checks the
-operator trust roots, identifier allowlist, allowed COSE algorithms, freshness,
-and TPM/WebAuthn proof, then records the attested public-key digest in its
+operator trust roots, identifier allowlist, an exact-name mapping for the
+verified AK certificate, allowed COSE algorithms, freshness, and TPM/WebAuthn
+proof, then records the attested public-key digest in its
 event-sourced order state. The proof binds tenant, account, order, challenge,
 token, nonce, identifier, CSR key, and timestamp; replay, cross-order,
 cross-tenant, stale, untrusted-root, and CSR-key substitutions fail closed.
+The challenge uses the profile selected for that order; the mount's default
+profile cannot authorize a name issued under a different profile. A TPM
+profile without certificate-to-name bindings is invalid until updated.
 Finalization must use the same attested key. When the TPM certified that key
 as one it generated and will not release (`sensitiveDataOrigin`, `fixedTPM`,
 `fixedParent`), the issued certificate records device-bound custody and keeps

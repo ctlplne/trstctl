@@ -21,6 +21,7 @@ import (
 
 type staticDeviceAttestationPolicy struct {
 	tenant     string
+	profile    string
 	identifier string
 	policy     DeviceAttestationPolicy
 }
@@ -47,8 +48,8 @@ func (l *deviceAttestEventLog) Replay(_ context.Context, _ uint64, apply func(ev
 	return nil
 }
 
-func (p staticDeviceAttestationPolicy) DeviceAttestationPolicy(_ context.Context, tenantID, identifier string) (DeviceAttestationPolicy, bool, error) {
-	if tenantID != p.tenant || identifier != p.identifier {
+func (p staticDeviceAttestationPolicy) DeviceAttestationPolicy(_ context.Context, tenantID, profileName, identifier string) (DeviceAttestationPolicy, bool, error) {
+	if tenantID != p.tenant || identifier != p.identifier || p.profile != "" && profileName != p.profile {
 		return DeviceAttestationPolicy{}, false, nil
 	}
 	return p.policy, true, nil
@@ -92,9 +93,10 @@ func TestDeviceAttestTPMIsDefaultOffAndProfileOptInDoesNotReplaceDV(t *testing.T
 	withPolicy := New(nil, AcceptAll{}).WithDeviceAttestationPolicy(staticDeviceAttestationPolicy{
 		tenant: tenant, identifier: identifier,
 		policy: DeviceAttestationPolicy{
-			TrustedRootsPEM:   [][]byte{identity.RootPEM()},
-			AllowedAlgorithms: []int64{-7},
-			MaxAge:            5 * time.Minute,
+			TrustedRootsPEM:             [][]byte{identity.RootPEM()},
+			AllowedAlgorithms:           []int64{-7},
+			MaxAge:                      5 * time.Minute,
+			AttestationCertificateNames: map[string][]string{identity.AttestationCertificateSHA256Hex(): {identifier}},
 		},
 	})
 	optedIn := newOrder(t, withPolicy)
@@ -105,13 +107,40 @@ func TestDeviceAttestTPMIsDefaultOffAndProfileOptInDoesNotReplaceDV(t *testing.T
 	}
 }
 
+func TestDeviceAttestTPMUsesSelectedOrderProfile(t *testing.T) {
+	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
+	identity, err := deviceattesttest.NewTPMIdentity(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const identifier = "host-01.example.test"
+	srv := New(nil, AcceptAll{}).WithDeviceAttestationPolicy(staticDeviceAttestationPolicy{
+		tenant: "tenant-device-attest", profile: "device-enrollment", identifier: identifier,
+		policy: DeviceAttestationPolicy{
+			TrustedRootsPEM: [][]byte{identity.RootPEM()}, AllowedAlgorithms: []int64{-7},
+			MaxAge:                      5 * time.Minute,
+			AttestationCertificateNames: map[string][]string{identity.AttestationCertificateSHA256Hex(): {identifier}},
+		},
+	})
+	srv.stateTenantID = "tenant-device-attest"
+	srv.defaultProfileName = "ordinary"
+	defaultTypes, err := srv.challengeTypesForDomain(context.Background(), identifier, "ordinary")
+	if err != nil || containsString(defaultTypes, ChallengeDeviceAttest01) {
+		t.Fatalf("ordinary profile challenge types=%v error=%v", defaultTypes, err)
+	}
+	selectedTypes, err := srv.challengeTypesForDomain(context.Background(), identifier, "device-enrollment")
+	if err != nil || !containsString(selectedTypes, ChallengeDeviceAttest01) {
+		t.Fatalf("device profile challenge types=%v error=%v", selectedTypes, err)
+	}
+}
+
 func TestDeviceAttestTPMBindsOrderNonceCSRAndSurvivesStateReplay(t *testing.T) {
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
 	identity, err := deviceattesttest.NewTPMIdentity(now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), now)
+	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), identity.AttestationCertificateSHA256Hex(), now)
 	msg := deviceAttestMessage(t, srv, acct, order, az, ch, identity, identity.CSRDER(), now, "nonce-1")
 
 	rec := httptest.NewRecorder()
@@ -151,6 +180,37 @@ func TestDeviceAttestTPMBindsOrderNonceCSRAndSurvivesStateReplay(t *testing.T) {
 	}
 }
 
+func TestDeviceAttestTPMRequiresCertificateNameBinding(t *testing.T) {
+	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
+	allowed, err := deviceattesttest.NewTPMIdentity(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := deviceattesttest.NewTPMIdentity(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, acct, order, az, ch := newDeviceAttestServer(t, allowed.RootPEM(), allowed.AttestationCertificateSHA256Hex(), now)
+	policy := srv.deviceAttestationPolicy.(staticDeviceAttestationPolicy)
+	policy.policy.TrustedRootsPEM = append(policy.policy.TrustedRootsPEM, other.RootPEM())
+	srv.deviceAttestationPolicy = policy
+	request := func(identity *deviceattesttest.TPMIdentity) *httptest.ResponseRecorder {
+		t.Helper()
+		msg := deviceAttestMessage(t, srv, acct, order, az, ch, identity, identity.CSRDER(), now, "nonce-name")
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "http://ca.test/acme/chal/"+ch.id, nil)
+		req.SetPathValue("id", ch.id)
+		srv.acceptChallenge(rec, req, msg, acct)
+		return rec
+	}
+	if rec := request(other); rec.Code != http.StatusBadRequest || ch.status != statusPending {
+		t.Fatalf("unmapped certificate status=%d challenge=%q", rec.Code, ch.status)
+	}
+	if rec := request(allowed); rec.Code != http.StatusOK || ch.status != statusValid {
+		t.Fatalf("mapped certificate status=%d challenge=%q", rec.Code, ch.status)
+	}
+}
+
 func TestDeviceAttestTPMRejectsKeyRootFreshnessOrderAndTenantMismatch(t *testing.T) {
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
 	identity, err := deviceattesttest.NewTPMIdentity(now)
@@ -178,7 +238,7 @@ func TestDeviceAttestTPMRejectsKeyRootFreshnessOrderAndTenantMismatch(t *testing
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, acct, order, az, ch := newDeviceAttestServer(t, tc.root, now)
+			srv, acct, order, az, ch := newDeviceAttestServer(t, tc.root, identity.AttestationCertificateSHA256Hex(), now)
 			if tc.policyTenant != "" {
 				p := srv.deviceAttestationPolicy.(staticDeviceAttestationPolicy)
 				p.tenant = tc.policyTenant
@@ -215,7 +275,7 @@ func TestDeviceAttestTPMFinalizeRejectsDifferentCSR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), now)
+	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), identity.AttestationCertificateSHA256Hex(), now)
 	msg := deviceAttestMessage(t, srv, acct, order, az, ch, identity, identity.CSRDER(), now, "nonce-1")
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://ca.test/acme/chal/"+ch.id, nil)
@@ -265,7 +325,7 @@ func TestDeviceAttestTPMCarriesDeviceBoundEvidenceToTheIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := &deviceAttestCapturingCA{CA: builtin}
-	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), now)
+	srv, acct, order, az, ch := newDeviceAttestServer(t, identity.RootPEM(), identity.AttestationCertificateSHA256Hex(), now)
 	srv.ca = capture
 	msg := deviceAttestMessage(t, srv, acct, order, az, ch, identity, identity.CSRDER(), now, "nonce-evidence")
 	rec := httptest.NewRecorder()
@@ -321,7 +381,7 @@ func TestDeviceAttestTPMCarriesDeviceBoundEvidenceToTheIssuer(t *testing.T) {
 		t.Fatalf("evidence handed to the CA does not re-verify against the issued certificate: %v", err)
 	}
 
-	duplicableSrv, duplicableAcct, duplicableOrder, duplicableAz, duplicableCh := newDeviceAttestServer(t, identity.RootPEM(), now)
+	duplicableSrv, duplicableAcct, duplicableOrder, duplicableAz, duplicableCh := newDeviceAttestServer(t, identity.RootPEM(), identity.AttestationCertificateSHA256Hex(), now)
 	duplicableMsg := deviceAttestMessage(t, duplicableSrv, duplicableAcct, duplicableOrder, duplicableAz, duplicableCh, identity, identity.CSRDER(), now, "nonce-duplicable")
 	var response DeviceAttestationResponse
 	if err := json.Unmarshal(duplicableMsg.Payload, &response); err != nil {
@@ -362,7 +422,7 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-func newDeviceAttestServer(t *testing.T, rootPEM []byte, now time.Time) (*Server, *account, *order, *authorization, *challenge) {
+func newDeviceAttestServer(t *testing.T, rootPEM []byte, allowedCertificate string, now time.Time) (*Server, *account, *order, *authorization, *challenge) {
 	t.Helper()
 	const (
 		tenant     = "tenant-device-attest"
@@ -372,9 +432,10 @@ func newDeviceAttestServer(t *testing.T, rootPEM []byte, now time.Time) (*Server
 	srv := New(nil, AcceptAll{}).WithDeviceAttestationPolicy(staticDeviceAttestationPolicy{
 		tenant: tenant, identifier: identifier,
 		policy: DeviceAttestationPolicy{
-			TrustedRootsPEM:   [][]byte{rootPEM},
-			AllowedAlgorithms: []int64{-7},
-			MaxAge:            5 * time.Minute,
+			TrustedRootsPEM:             [][]byte{rootPEM},
+			AllowedAlgorithms:           []int64{-7},
+			MaxAge:                      5 * time.Minute,
+			AttestationCertificateNames: map[string][]string{allowedCertificate: {identifier}},
 		},
 	})
 	srv.deviceAttestNow = func() time.Time { return now }

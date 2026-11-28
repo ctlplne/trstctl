@@ -138,6 +138,9 @@ default-off. Enabling it requires all of the following:
 - one or more operator-controlled X.509 trust roots in
   `attestation_roots_pem`;
 - an explicit exact-name or `*.suffix` device identifier allowlist;
+- `attestation_certificate_names`, mapping each device AK certificate's
+  lowercase SHA-256 digest of its DER leaf to 1–16 exact DNS names under that
+  allowlist; a fleet root or wildcard alone does not assign a name to a device;
 - allowed COSE signature algorithm numbers, such as ES256 `-7`; and
 - a positive `max_age` no greater than 24 hours.
 
@@ -147,7 +150,10 @@ the tenant, ACME account, order, challenge, token, outer JWS nonce, device
 identifier, CSR public key, and issuance time. The validated key digest is stored
 in the ACME event stream and replayed after restart; finalization fails if the
 CSR changes. Trust is entirely operator-supplied and no manufacturer metadata
-service is contacted.
+service is contacted. The server checks the verified AK certificate digest against
+the selected order profile's exact-name mapping before accepting the challenge.
+An enabled TPM profile from an older release must be updated with the mapping
+before it can serve new ACME orders.
 
 ## Creating and listing profiles
 
@@ -170,6 +176,9 @@ echo '{
       "format": "tpm",
       "attestation_roots_pem": ["-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"],
       "allowed_identifiers": ["*.devices.example.com"],
+      "attestation_certificate_names": {
+        "<lowercase-sha256-of-device-ak-certificate-der>": ["device-01.devices.example.com"]
+      },
       "allowed_algorithms": [-7],
       "max_age": "5m"
     }

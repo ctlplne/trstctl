@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -19,15 +21,16 @@ import (
 // DeviceAttestationPolicy is the already tenant/profile-scoped TPM policy the
 // ACME package needs. Private attestation keys never cross this interface.
 type DeviceAttestationPolicy struct {
-	TrustedRootsPEM   [][]byte
-	AllowedAlgorithms []int64
-	MaxAge            time.Duration
+	TrustedRootsPEM             [][]byte
+	AllowedAlgorithms           []int64
+	MaxAge                      time.Duration
+	AttestationCertificateNames map[string][]string
 }
 
 // DeviceAttestationPolicySource resolves the policy for exactly one tenant and
 // identifier. false means device-attest-01 stays absent, which is the default.
 type DeviceAttestationPolicySource interface {
-	DeviceAttestationPolicy(ctx context.Context, tenantID, identifier string) (DeviceAttestationPolicy, bool, error)
+	DeviceAttestationPolicy(ctx context.Context, tenantID, profileName, identifier string) (DeviceAttestationPolicy, bool, error)
 }
 
 // DeviceAttestationBinding is the full server context cryptographically bound
@@ -142,7 +145,7 @@ func (s *Server) validateDeviceAttestation(
 	if err := json.Unmarshal(msg.Payload, &probe); err == nil && probe.Format == FactoryBirthFormat {
 		return s.validateFactoryBirth(ctx, msg, acct, ch, az, o)
 	}
-	policy, enabled, err := s.lookupDeviceAttestationPolicy(ctx, az.domain)
+	policy, enabled, err := s.lookupDeviceAttestationPolicy(ctx, az.domain, o.profile)
 	if err != nil {
 		return deviceAttestationOutcome{}, err
 	}
@@ -197,6 +200,21 @@ func (s *Server) validateDeviceAttestation(
 	if !bytes.Equal(result.PublicKeySHA256, csrDigest) {
 		return deviceAttestationOutcome{}, errors.New("device attestation key does not match the bound CSR")
 	}
+	certificateDigest := hex.EncodeToString(result.AttestationCertificateSHA256)
+	boundName := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(az.domain)), ".")
+	nameAllowed := false
+	if !strings.Contains(boundName, "*") {
+		for _, name := range policy.AttestationCertificateNames[certificateDigest] {
+			if strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".") == boundName &&
+				!strings.Contains(name, "*") {
+				nameAllowed = true
+				break
+			}
+		}
+	}
+	if !nameAllowed {
+		return deviceAttestationOutcome{}, errors.New("device attestation certificate is not bound to the authorized name")
+	}
 	if o.attestedKeySHA256 != "" &&
 		o.attestedKeySHA256 != base64.RawURLEncoding.EncodeToString(csrDigest) {
 		return deviceAttestationOutcome{}, errors.New("device attestation key does not match the key already bound to this order")
@@ -218,11 +236,14 @@ func (s *Server) validateDeviceAttestation(
 	return outcome, nil
 }
 
-func (s *Server) lookupDeviceAttestationPolicy(ctx context.Context, identifier string) (DeviceAttestationPolicy, bool, error) {
+func (s *Server) lookupDeviceAttestationPolicy(ctx context.Context, identifier, profileName string) (DeviceAttestationPolicy, bool, error) {
 	if s.deviceAttestationPolicy == nil {
 		return DeviceAttestationPolicy{}, false, nil
 	}
-	policy, enabled, err := s.deviceAttestationPolicy.DeviceAttestationPolicy(ctx, s.stateTenantID, identifier)
+	if profileName == "" {
+		profileName = s.defaultProfileName
+	}
+	policy, enabled, err := s.deviceAttestationPolicy.DeviceAttestationPolicy(ctx, s.stateTenantID, profileName, identifier)
 	if err != nil {
 		return DeviceAttestationPolicy{}, false, fmt.Errorf("acme: device attestation policy lookup for %q: %w", identifier, err)
 	}
@@ -230,6 +251,7 @@ func (s *Server) lookupDeviceAttestationPolicy(ctx context.Context, identifier s
 		return DeviceAttestationPolicy{}, false, nil
 	}
 	if len(policy.TrustedRootsPEM) == 0 || len(policy.AllowedAlgorithms) == 0 ||
+		len(policy.AttestationCertificateNames) == 0 ||
 		policy.MaxAge <= 0 || policy.MaxAge > 24*time.Hour {
 		return DeviceAttestationPolicy{}, false, errors.New("acme: device attestation policy is incomplete")
 	}

@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,12 +32,13 @@ func TestDeviceAttestTPMProfileRootsAndIdentifiersAreCrossTenantIsolated(t *test
 			Name:    name,
 			Version: 1,
 			ACMEDeviceAttestation: profile.ACMEDeviceAttestationPolicy{
-				Enabled:             true,
-				Format:              "tpm",
-				AttestationRootsPEM: []string{root},
-				AllowedIdentifiers:  []string{map[string]string{tenantA: "a.devices.test", tenantB: "b.devices.test"}[tenant]},
-				AllowedAlgorithms:   []int64{-7},
-				MaxAge:              profile.Duration(5 * time.Minute),
+				Enabled:                     true,
+				Format:                      "tpm",
+				AttestationRootsPEM:         []string{root},
+				AllowedIdentifiers:          []string{map[string]string{tenantA: "a.devices.test", tenantB: "b.devices.test"}[tenant]},
+				AllowedAlgorithms:           []int64{-7},
+				MaxAge:                      profile.Duration(5 * time.Minute),
+				AttestationCertificateNames: map[string][]string{strings.Repeat("a", 64): {map[string]string{tenantA: "a.devices.test", tenantB: "b.devices.test"}[tenant]}},
 			},
 		})
 		if err != nil {
@@ -53,21 +55,33 @@ func TestDeviceAttestTPMProfileRootsAndIdentifiersAreCrossTenantIsolated(t *test
 	}
 
 	source := acmeDeviceAttestationProfiles{store: st, profileName: name}
-	policyA, enabled, err := source.DeviceAttestationPolicy(ctx, tenantA, "a.devices.test")
+	policyA, enabled, err := source.DeviceAttestationPolicy(ctx, tenantA, name, "a.devices.test")
 	if err != nil || !enabled {
 		t.Fatalf("tenant A policy enabled=%v err=%v", enabled, err)
 	}
 	if got := string(policyA.TrustedRootsPEM[0]); got != "-----BEGIN CERTIFICATE-----\ntenant-a-root\n-----END CERTIFICATE-----" {
 		t.Fatalf("tenant A received root %q", got)
 	}
-	if _, enabled, err := source.DeviceAttestationPolicy(ctx, tenantA, "b.devices.test"); err != nil || enabled {
+	if _, enabled, err := source.DeviceAttestationPolicy(ctx, tenantA, name, "b.devices.test"); err != nil || enabled {
 		t.Fatalf("tenant A resolved tenant B identifier: enabled=%v err=%v", enabled, err)
 	}
-	policyB, enabled, err := source.DeviceAttestationPolicy(ctx, tenantB, "b.devices.test")
+	policyB, enabled, err := source.DeviceAttestationPolicy(ctx, tenantB, name, "b.devices.test")
 	if err != nil || !enabled {
 		t.Fatalf("tenant B policy enabled=%v err=%v", enabled, err)
 	}
 	if got := string(policyB.TrustedRootsPEM[0]); got != "-----BEGIN CERTIFICATE-----\ntenant-b-root\n-----END CERTIFICATE-----" {
 		t.Fatalf("tenant B received root %q", got)
+	}
+	ordinary, err := json.Marshal(profile.CertificateProfile{Name: "ordinary", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateProfileVersion(ctx, store.ProfileRecord{
+		TenantID: tenantA, Name: "ordinary", Spec: ordinary, CreatedBy: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, enabled, err := source.DeviceAttestationPolicy(ctx, tenantA, "ordinary", "a.devices.test"); err != nil || enabled {
+		t.Fatalf("ordinary selected profile enabled device attestation: enabled=%v error=%v", enabled, err)
 	}
 }
