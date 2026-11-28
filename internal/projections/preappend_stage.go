@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,7 +25,11 @@ func (p *Projector) StagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 	if events.SealedBearingEvent(candidate) {
 		return errors.New("projections: protected event requires a keyed staged receipt")
 	}
-	if err := p.ApplyTx(context.WithValue(ctx, preappendPreviewContextKey{}, true), tx, candidate); err != nil {
+	previewCtx := context.WithValue(ctx, preappendPreviewContextKey{}, true)
+	if err := p.ApplyTx(previewCtx, tx, candidate); err != nil {
+		return err
+	}
+	if err := p.previewTransactionalExtensionsTx(previewCtx, tx, candidate); err != nil {
 		return err
 	}
 	digest, err := stagedProjectionEventDigest(candidate)
@@ -34,6 +39,33 @@ func (p *Projector) StagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 	defer secret.Wipe(digest)
 	return p.store.RecordStagedProjectionEventReceiptTx(ctx, tx,
 		candidate.TenantID, candidate.ID, candidate.Sequence, digest)
+}
+
+// A savepoint lets each transactional extension validate against the staged
+// core row while leaving its derived writes for ordered projection after append.
+func (p *Projector) previewTransactionalExtensionsTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	var transactional []TransactionalEventProjection
+	for _, extension := range p.eventProjections {
+		if projection, ok := extension.(TransactionalEventProjection); ok {
+			transactional = append(transactional, projection)
+		}
+	}
+	if len(transactional) == 0 {
+		return nil
+	}
+	preview, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("projections: start extension validation: %w", err)
+	}
+	for _, extension := range transactional {
+		if err := extension.ApplyTx(ctx, preview, candidate); err != nil {
+			return errors.Join(fmt.Errorf("projections: validate extension %s: %w", extension.Name(), err), preview.Rollback(ctx))
+		}
+	}
+	if err := preview.Rollback(ctx); err != nil {
+		return fmt.Errorf("projections: roll back extension validation: %w", err)
+	}
+	return nil
 }
 
 // This digest binds the projection's readable event fields. Source protection

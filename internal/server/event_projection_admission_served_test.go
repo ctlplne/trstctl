@@ -266,3 +266,72 @@ func TestAttachedProjectorValidatesDirectEvent(t *testing.T) {
 		t.Fatalf("source advanced before attached projection: head=%d err=%v", head, err)
 	}
 }
+
+type admissionExtensionPreview struct{}
+
+func (*admissionExtensionPreview) Name() string                          { return "admission-extension-preview" }
+func (*admissionExtensionPreview) Reset(context.Context) error           { return nil }
+func (*admissionExtensionPreview) ResetTx(context.Context, pgx.Tx) error { return nil }
+func (*admissionExtensionPreview) Apply(context.Context, events.Event) error {
+	return nil
+}
+func (*admissionExtensionPreview) ApplyTx(ctx context.Context, tx pgx.Tx, event events.Event) error {
+	if event.Type != projections.EventOwnerCreated {
+		return nil
+	}
+	var created projections.OwnerCreated
+	if err := json.Unmarshal(event.Data, &created); err != nil {
+		return err
+	}
+	if created.Name == "Refused" {
+		return errors.New("extension projection refused owner data")
+	}
+	var previewName string
+	return tx.QueryRow(ctx, `UPDATE owners SET name = $3 WHERE tenant_id = $1 AND id = $2 RETURNING name`,
+		event.TenantID, created.ID, "preview-only").Scan(&previewName)
+}
+
+func TestStagedIngressValidatesTransactionalExtensionsBeforePublish(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	runtime.attachAdmissionProjector(projections.New(h.store,
+		projections.WithCanonicalEventSource(log),
+		projections.WithEventProjection(&admissionExtensionPreview{})))
+	appendOwner := func(id, name string) error {
+		t.Helper()
+		data, err := json.Marshal(projections.OwnerCreated{ID: id, Kind: "Service", Name: name})
+		if err != nil {
+			return err
+		}
+		_, err = log.Append(ctx, events.Event{Type: projections.EventOwnerCreated,
+			TenantID: h.tenant, Data: data})
+		return err
+	}
+	rejectedID := uuid.NewString()
+	if err := appendOwner(rejectedID, "Refused"); err == nil {
+		t.Fatal("transactional extension validation accepted a refused event")
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("source head after extension refusal = %d, err=%v, want 0", head, err)
+	}
+	if _, err := h.store.GetOwner(ctx, h.tenant, rejectedID); err == nil {
+		t.Fatal("refused owner has a committed read row")
+	}
+	acceptedID := uuid.NewString()
+	if err := appendOwner(acceptedID, "Expected"); err != nil {
+		t.Fatalf("admit owner accepted by extension: %v", err)
+	}
+	owner, err := h.store.GetOwner(ctx, h.tenant, acceptedID)
+	if err != nil || owner.Name != "Expected" {
+		t.Fatalf("owner after extension preview: owner=%+v err=%v", owner, err)
+	}
+}
