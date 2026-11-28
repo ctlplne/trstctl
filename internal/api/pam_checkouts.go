@@ -166,8 +166,24 @@ func pamCheckoutNotFound(err error) error {
 	return err
 }
 
+func requireDirectPAMCheckoutPrincipal(ctx context.Context) (authz.Principal, error) {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if principal.Subject == "" {
+		return authz.Principal{}, errStatus(http.StatusUnauthorized, "an authenticated principal is required")
+	}
+	if principal.RunID != "" {
+		return authz.Principal{}, errStatus(http.StatusForbidden, "an access bundle run cannot use vaulted account check-outs")
+	}
+	return principal, nil
+}
+
 //trstctl:mutation
 func (a *API) requestPAMCheckout(w http.ResponseWriter, r *http.Request) {
+	principal, err := requireDirectPAMCheckoutPrincipal(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.checkouts()
 		if err != nil {
@@ -177,7 +193,7 @@ func (a *API) requestPAMCheckout(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		review, err := svc.RequestPAMCheckout(ctx, tenantID, principalSubject(ctx), body)
+		review, err := svc.RequestPAMCheckout(ctx, tenantID, principal.Subject, body)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -187,6 +203,11 @@ func (a *API) requestPAMCheckout(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) revealPAMCheckout(w http.ResponseWriter, r *http.Request) {
+	principal, err := requireDirectPAMCheckoutPrincipal(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.checkouts()
 		if err != nil {
@@ -196,9 +217,8 @@ func (a *API) revealPAMCheckout(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		body.SignedInAt = principal.AuthTime
-		revealed, err := svc.RevealPAMCheckout(ctx, tenantID, principalSubject(ctx), r.PathValue("request_id"), body)
+		revealed, err := svc.RevealPAMCheckout(ctx, tenantID, principal.Subject, r.PathValue("request_id"), body)
 		if err != nil {
 			return 0, nil, pamCheckoutNotFound(err)
 		}
@@ -208,14 +228,15 @@ func (a *API) revealPAMCheckout(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) checkInPAMCheckout(w http.ResponseWriter, r *http.Request) {
+	principal, err := requireDirectPAMCheckoutPrincipal(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.checkouts()
 		if err != nil {
 			return 0, nil, err
-		}
-		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-		if principal.Subject == "" {
-			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated principal is required")
 		}
 		id := strings.TrimSpace(r.PathValue("request_id"))
 		if !principal.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {

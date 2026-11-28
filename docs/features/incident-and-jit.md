@@ -658,7 +658,9 @@ working.
 When someone needs the vaulted credential itself, check it out. The request names the
 target, a reason and how long the credential may live; reviewers other than the requester
 approve it, and then the requester reveals it once (the console shows it in a dialog that
-forgets it when closed). Checking it in rotates the account so the revealed credential stops
+forgets it when closed). A user or ordinary API token may request, reveal and
+check in the credential; access bundle runs cannot use vaulted-account check-outs.
+Checking it in rotates the account so the revealed credential stops
 working; if nobody checks it in, its deadline does the same:
 
 ```sh
