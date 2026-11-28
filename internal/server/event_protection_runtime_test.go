@@ -76,6 +76,7 @@ func TestEventProtectionRuntimeBindsAdmissionAndKeysBeforeOpenAndRefusesMissingC
 	cfg.NATS.Replicas = 1
 	cfg.NATS.AllowSingleReplica = true
 	cfg.NATS.URL = startBackupTestNATS(t).ClientURL()
+	cfg.NATS.AllowPlaintextDev = true
 	configureExternalAuditTestSigner(t, cfg)
 	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
 	if err != nil {
@@ -130,6 +131,11 @@ func TestEventProtectionRuntimeBindsAdmissionAndKeysBeforeOpenAndRefusesMissingC
 	if _, err := log.Append(t.Context(), events.Event{ID: request.KeyID, Type: eventprivacy.EventActivated, TenantID: tenant, Data: wire}); err != nil {
 		t.Fatal(err)
 	}
+	projector := projections.New(st, append(runtime.projectionOptions(), projections.WithCanonicalEventSource(log))...)
+	if err := projector.ProjectCatchUp(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	runtime.attachAdmissionProjector(projector)
 	wire, err = json.Marshal(projections.OwnerCreated{ID: "aaaaaaaa-0000-0000-0000-000000000001", Kind: "team", Name: "Runtime fixture", Email: "fixture-private@example.invalid"})
 	if err != nil {
 		t.Fatal(err)
