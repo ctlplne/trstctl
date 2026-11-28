@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -18,13 +19,13 @@ const defaultOIDCPreLoginTTL = 10 * time.Minute
 var errOIDCPreLoginNotFound = errors.New("oidc pre-login state not found")
 
 type oidcPreLoginEntry struct {
-	State        string
-	Nonce        string
-	PKCEVerifier string
-	ReturnTo     string
-	ClientIP     string
-	UserAgent    string
-	ExpiresAt    time.Time
+	State           string
+	Nonce           string
+	PKCEVerifier    string
+	ReturnTo        string
+	ClientIP        string
+	UserAgentDigest []byte
+	ExpiresAt       time.Time
 	// Reauth marks a fresh sign-in (A277): the provider was asked to
 	// authenticate the person again, so the callback requires an auth_time no
 	// earlier than StartedAt.
@@ -89,9 +90,13 @@ func (s *oidcPreLoginStore) create(state, nonce, verifier, clientIP, userAgent, 
 	if old, ok := s.entries[id]; ok {
 		s.decrementSourceLocked(old.ClientIP)
 	}
+	var userAgentDigest []byte
+	if userAgent != "" {
+		userAgentDigest = crypto.SHA256Sum([]byte(userAgent))
+	}
 	s.entries[id] = oidcPreLoginEntry{
 		State: state, Nonce: nonce, PKCEVerifier: verifier, ReturnTo: returnTo,
-		ClientIP: source, UserAgent: userAgent, ExpiresAt: now.Add(s.ttl),
+		ClientIP: source, UserAgentDigest: userAgentDigest, ExpiresAt: now.Add(s.ttl),
 		Reauth: len(reauth) > 0 && reauth[0], StartedAt: now,
 	}
 	s.sourceCounts[source]++

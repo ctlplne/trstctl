@@ -537,8 +537,8 @@ func (a *API) checkPreLoginBinding(r *http.Request, preLogin oidcPreLoginEntry) 
 	if a.auth == nil {
 		return nil
 	}
-	if !a.auth.DisablePreLoginUserAgentBinding && preLogin.UserAgent != "" &&
-		!crypto.ConstantTimeEqual([]byte(r.UserAgent()), []byte(preLogin.UserAgent)) {
+	if !a.auth.DisablePreLoginUserAgentBinding && len(preLogin.UserAgentDigest) != 0 &&
+		!crypto.ConstantTimeEqual(crypto.SHA256Sum([]byte(r.UserAgent())), preLogin.UserAgentDigest) {
 		a.recordPreLoginMismatch(r.Context(), "user_agent")
 		return errStatus(http.StatusBadRequest, "OIDC pre-login browser binding mismatch")
 	}
