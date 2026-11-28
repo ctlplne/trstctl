@@ -27,6 +27,7 @@ coverage ledger applies to assets, applied to weaknesses.
 
 | CWE | Where | Guard |
 |---|---|---|
+| CWE-863 | `internal/protocols/acme/device_attest.go` | TestDeviceAttestTPMRequiresCertificateNameBinding and TestDeviceAttestTPMUsesSelectedOrderProfile (internal/protocols/acme/device_attest_internal_test.go) |
 | CWE-400 | `internal/agent/k8s/informer.go` | TestListReducesPageSizeUntilSnapshotFits, TestListRestartsSnapshotAfterLaterPageNeedsSmallerLimit, TestListKeepsOtherResourcesWhenOneNeedsMetadataOnlyRead, and TestControllerPostureReportsIssuerInformerFailure (internal/agent/k8s/client_page_bound_test.go) |
 | CWE-400 | `internal/notify/email/email.go` | TestSMTPGreetingHonorsCancellation and TestSMTPProductionExchangeAndDataDeadline (internal/notify/email/smtp_deadline_test.go) |
 | CWE-863 | `internal/api/endpoint_binding_execution.go` | TestEndpointEnrollmentHonorsIssuanceAuthority (internal/server/endpoint_binding_authority_served_test.go) |
@@ -62,8 +63,8 @@ coverage ledger applies to assets, applied to weaknesses.
 | CWE-200 | 74 | [cwe-register.md](cwe-register.md) |
 | CWE-918 | 55 | [cwe-register.md](cwe-register.md) |
 | CWE-1004 | 52 | [cwe-register.md](cwe-register.md) |
+| CWE-328 | 41 | [cwe-register.md](cwe-register.md) |
 | CWE-79 | 41 | [cwe-register.md](cwe-register.md) |
-| CWE-328 | 39 | [cwe-register.md](cwe-register.md) |
 | CWE-338 | 37 | [cwe-register.md](cwe-register.md) |
 | CWE-367 | 27 | [cwe-register.md](cwe-register.md) |
 | CWE-400 | 25 | [cwe-register.md](cwe-register.md) |

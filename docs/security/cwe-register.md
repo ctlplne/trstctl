@@ -34,6 +34,7 @@ golangci-lint results do not replace that evidence.
 
 | CWE | Where | What was fixed | Guard that fails if it returns |
 |---|---|---|---|
+| CWE-863 | `internal/protocols/acme/device_attest.go` | TPM ACME challenge validation now matches the verified attestation certificate to an exact DNS name in the selected tenant profile before accepting the device proof. | TestDeviceAttestTPMRequiresCertificateNameBinding and TestDeviceAttestTPMUsesSelectedOrderProfile (internal/protocols/acme/device_attest_internal_test.go) |
 | CWE-400 | `internal/agent/k8s/informer.go` | Kubernetes collection reads now detect bounded-response overflow, restart with a smaller consistent page, and use metadata-only continuation to identify a single oversized resource while other resources still reconcile. The controller reports a per-resource failure and an incomplete collection posture. | TestListReducesPageSizeUntilSnapshotFits, TestListRestartsSnapshotAfterLaterPageNeedsSmallerLimit, TestListKeepsOtherResourcesWhenOneNeedsMetadataOnlyRead, and TestControllerPostureReportsIssuerInformerFailure (internal/agent/k8s/client_page_bound_test.go) |
 | CWE-400 | `internal/notify/email/email.go` | Native SMTP delivery could remain blocked after the notification dispatch deadline. The complete exchange now shares a bounded socket deadline, and context cancellation closes the connection, releasing the worker even when a relay withholds its greeting or DATA acknowledgment. | TestSMTPGreetingHonorsCancellation and TestSMTPProductionExchangeAndDataDeadline (internal/notify/email/smtp_deadline_test.go) |
 | CWE-863 | `internal/api/endpoint_binding_execution.go` | Endpoint enrollment and direct destination deployment could queue certificate issuance without the ordinary issuance permission, policy, dual-control and profile checks. Both now share the identity issuance gate and retain the exact profile binding through host-agent handoff. | TestEndpointEnrollmentHonorsIssuanceAuthority (internal/server/endpoint_binding_authority_served_test.go) |
@@ -58,7 +59,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3679 annotated sites across 35 rules. Each row is
+3681 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1271,7 +1272,7 @@ not this file.
 | `internal/api/machine_sessions_served_test.go:65` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/api/notifications_helpers_test.go:210` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/api/secretjson.go:173` | rune already range-checked below 0x20 before hex packing (CWE-190) |
-| `internal/api/vault_compat_complete.go:815` | DER length of a public key, far under the uint32 bound (CWE-190) |
+| `internal/api/vault_compat_complete.go:838` | DER length of a public key, far under the uint32 bound (CWE-190) |
 | `internal/audit/audit.go:172` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
 | `internal/auditarchive/reader.go:90` | verified bundle ends at the positive int count (CWE-190) |
 | `internal/auditarchive/reader.go:119` | bounded by the int count above (CWE-190) |
@@ -1574,7 +1575,7 @@ not this file.
 | `internal/store/compliance_report_retention.go:216` | non-negative by constraint (CWE-190) |
 | `internal/store/compliance_report_run.go:294` | non-negative by constraint (CWE-190) |
 | `internal/store/compliance_report_run.go:312` | event sequence is a positive PostgreSQL bigint. |
-| `internal/store/compliance_report_run_lock.go:33` | advisory-lock keys intentionally use all 64 hash bits, including the sign bit. |
+| `internal/store/compliance_report_run_lock.go:45` | advisory-lock keys intentionally use all 64 hash bits, including the sign bit. |
 | `internal/store/connector_lifecycle.go:472` | JetStream sequence fits PostgreSQL bigint by construction (CWE-190) |
 | `internal/store/connector_lifecycle.go:526` | constrained positive PostgreSQL bigint (CWE-190) |
 | `internal/store/connector_lifecycle.go:529` | constrained positive PostgreSQL bigint (CWE-190) |
@@ -3558,14 +3559,15 @@ not this file.
 | `tools/trstctllint/eventsource/eventsource_test.go:101` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/trstctllint/idempotency/idempotency_test.go:241` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G401 — CWE-328 Use of weak hash (21 sites)
+### G401 — CWE-328 Use of weak hash (22 sites)
 
 | Location | Reason |
 |---|---|
-| `internal/crypto/certinfo/certinfo.go:430` | display/lookup fingerprint in the industry-standard form; not a security control (CWE-328) |
+| `internal/crypto/certinfo/certinfo.go:424` | display/lookup fingerprint in the industry-standard form; not a security control (CWE-328) |
+| `internal/crypto/certinfo/exact_der_test.go:65` | verify the certificate store identifier |
 | `internal/crypto/deviceattest/cvc.go:372` | verifying a CV signature that names SHA-1 (CWE-327) |
 | `internal/crypto/jks/jceks.go:68` | the JCEKS integrity digest is SHA-1 by definition; verification only (CWE-328) |
-| `internal/crypto/leafca.go:826` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
+| `internal/crypto/leafca.go:829` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:22` | MariaDB mysql_native_password's specified account verifier, not a general hash (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:24` | same MariaDB protocol verifier (CWE-328) |
 | `internal/crypto/mysqlsignin/mysqlsignin.go:409` | mysql_native_password, when the server demands it (CWE-327) |
@@ -3676,11 +3678,12 @@ not this file.
 | `internal/server/secret_repository_https_fixture_test.go:7` | test-only local Git smart-HTTPS fixture (CWE-284) |
 | `internal/server/secret_repository_private_clone_served_test.go:14` | test-only stand-in host: serves the local git-http-backend; the toolchain is far past the CVE-2016-5386 fix (CWE-284) |
 
-### G505 — CWE-328 Weak hash import (SHA-1) (18 sites)
+### G505 — CWE-328 Weak hash import (SHA-1) (19 sites)
 
 | Location | Reason |
 |---|---|
 | `internal/crypto/certinfo/certinfo.go:15` | SHA-1 only for the conventional certificate fingerprint identifier, never integrity (CWE-328) |
+| `internal/crypto/certinfo/exact_der_test.go:10` | certificate store thumbprints use SHA-1 as an identifier |
 | `internal/crypto/crewjamsaml/xmlenc/digest.go:6` | legacy SAML XML Encryption digest interoperability only (CWE-327) |
 | `internal/crypto/deviceattest/cvc.go:11` | a card-verifiable certificate may name ECDSA/RSA with SHA-1; verified only, never produced (CWE-327) |
 | `internal/crypto/jks/jceks.go:7` | a JCEKS keystore's integrity digest is defined over SHA-1; this only verifies existing files (CWE-328) |

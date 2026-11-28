@@ -109,6 +109,7 @@ func FuzzCertificateReadersPreserveExactDER(f *testing.F) {
 	_, der, err := newTestCert()
 	if err != nil {
 		f.Fatal(err)
+		return
 	}
 	f.Add(der)
 	f.Add([]byte("not a certificate"))

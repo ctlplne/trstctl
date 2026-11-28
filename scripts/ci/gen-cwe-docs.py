@@ -79,6 +79,9 @@ CWE_BY_RULE = {
 # The weaknesses that were FIXED (not waived), each with the guard that fails
 # if the weakness returns. Hand-maintained: a fix lands here in the same change.
 FIXED = [
+    ("CWE-863", "internal/protocols/acme/device_attest.go",
+     "TPM ACME challenge validation now matches the verified attestation certificate to an exact DNS name in the selected tenant profile before accepting the device proof.",
+     "TestDeviceAttestTPMRequiresCertificateNameBinding and TestDeviceAttestTPMUsesSelectedOrderProfile (internal/protocols/acme/device_attest_internal_test.go)"),
     ("CWE-400", "internal/agent/k8s/informer.go",
      "Kubernetes collection reads now detect bounded-response overflow, restart with a smaller consistent page, and use metadata-only continuation to identify a single oversized resource while other resources still reconcile. The controller reports a per-resource failure and an incomplete collection posture.",
      "TestListReducesPageSizeUntilSnapshotFits, TestListRestartsSnapshotAfterLaterPageNeedsSmallerLimit, TestListKeepsOtherResourcesWhenOneNeedsMetadataOnlyRead, and TestControllerPostureReportsIssuerInformerFailure (internal/agent/k8s/client_page_bound_test.go)"),
