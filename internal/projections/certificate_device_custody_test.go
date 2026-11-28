@@ -32,7 +32,6 @@ func TestCertificateDeviceCustodyProjectsTheClaimAndItsEvidence(t *testing.T) {
 		data, err := json.Marshal(projections.CertificateRecorded{
 			ID: id, Subject: "CN=" + fingerprint, Fingerprint: fingerprint, Source: "protocol:acme",
 			IssuanceIdempotencyKey: "protocol-issue:acme:" + fingerprint, KeyOrigin: string(origin),
-			CertificateDER: []byte("der-" + fingerprint),
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -4,7 +4,6 @@ package projections_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"testing"
 	"time"
@@ -54,8 +53,6 @@ func TestEndpointVerifiedSupersedesObservedBaseline(t *testing.T) {
 			"id": id, "subject": "CN=apache.partner-lab.example.com", "sans": []string{"apache.partner-lab.example.com"},
 			"issuer": "CN=Some CA", "serial": fingerprint, "fingerprint": fingerprint, "key_algorithm": "RSA-2048",
 			"not_after": tomorrow, "deployment_location": where, "source": source,
-			"certificate_der": base64.StdEncoding.EncodeToString([]byte("der-" + fingerprint)),
-			"certificate_pem": base64.StdEncoding.EncodeToString([]byte("-----BEGIN CERTIFICATE-----\nZGVy\n-----END CERTIFICATE-----\n")),
 		})
 	}
 	record("70707070-0000-4000-8000-000000000001", baselineFP, "discovery:network", location)

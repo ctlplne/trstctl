@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/observ"
 	"trstctl.com/trstctl/internal/server"
 )
@@ -67,9 +68,11 @@ func TestAssembledServerObservability(t *testing.T) {
 	logBuf := &syncBuf{}
 	logger := slog.New(slog.NewJSONHandler(logBuf, nil))
 	exp := &spanCap{}
+	scrapeToken := strings.Repeat("a", 64)
 
 	asm, err := server.Build(context.Background(), server.Deps{
 		Store: st, Log: log, Signer: prov, Logger: logger, TraceExporter: exp,
+		MetricsTokenDigest: crypto.SHA256Sum([]byte(scrapeToken)),
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -83,7 +86,7 @@ func TestAssembledServerObservability(t *testing.T) {
 	}
 
 	// /metrics exposes the request metrics in Prometheus text format.
-	code, body := req(t, ts, http.MethodGet, "/metrics", "", "")
+	code, body := req(t, ts, http.MethodGet, "/metrics", scrapeToken, "")
 	if code != http.StatusOK {
 		t.Fatalf("/metrics = %d, want 200", code)
 	}

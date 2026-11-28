@@ -59,7 +59,6 @@ func TestExpiryAlertNamesTheOwnerOfTheClaimedIdentity(t *testing.T) {
 			ID: certID, TenantID: tenantA, Subject: "CN=apache.partner-lab.example.com", SANs: []string{"apache.partner-lab.example.com"},
 			Issuer: "CN=Old Vendor CA", Serial: "01", Fingerprint: fp, KeyAlgorithm: "RSA-2048",
 			NotBefore: &now, NotAfter: &soon, DeploymentLocation: "127.0.0.1:10443", Source: "discovery:network",
-			CertificateDER: []byte("der"), CertificatePEM: []byte("-----BEGIN CERTIFICATE-----\nZGVy\n-----END CERTIFICATE-----\n"),
 			Status: "active", CreatedAt: now,
 		})
 	}); err != nil {

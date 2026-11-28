@@ -33,7 +33,7 @@ func TestPreCustodyCertificatesGetDerivedKeyOriginsThatSurviveRecovery(t *testin
 		t.Helper()
 		data, err := json.Marshal(projections.CertificateRecorded{
 			ID: id, Subject: "CN=" + fingerprint, Fingerprint: fingerprint, Source: source,
-			IssuanceIdempotencyKey: key, KeyOrigin: keyOrigin, CertificateDER: []byte("der-" + fingerprint),
+			IssuanceIdempotencyKey: key, KeyOrigin: keyOrigin,
 		})
 		if err != nil {
 			t.Fatal(err)

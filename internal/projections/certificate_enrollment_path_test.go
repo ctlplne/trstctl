@@ -26,8 +26,8 @@ func TestCertificateEnrollmentPathIsRecordedAndKeptA244L4(t *testing.T) {
 		t.Helper()
 		data, err := json.Marshal(projections.CertificateRecorded{
 			ID: id, Subject: "CN=" + fingerprint, Fingerprint: fingerprint, Source: "protocol:acme",
-			IssuanceIdempotencyKey: "protocol-issue:acme:" + fingerprint, CertificateDER: []byte("der-" + fingerprint),
-			EnrollmentProtocol: path, ObservationOnly: observation,
+			IssuanceIdempotencyKey: "protocol-issue:acme:" + fingerprint,
+			EnrollmentProtocol:     path, ObservationOnly: observation,
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -6,9 +6,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/ratelimit"
 	"trstctl.com/trstctl/internal/server"
 )
@@ -30,8 +32,12 @@ func TestAssembledServerBulkheadIsolatesHealth(t *testing.T) {
 	// subsystems' pools are untouched.
 	set := bulkhead.Default()
 	set.Pool(bulkhead.SubsystemAPI).Close()
+	scrapeToken := strings.Repeat("a", 64)
 
-	asm, err := server.Build(context.Background(), server.Deps{Store: st, Log: log, Signer: prov, Bulkhead: set})
+	asm, err := server.Build(context.Background(), server.Deps{
+		Store: st, Log: log, Signer: prov, Bulkhead: set,
+		MetricsTokenDigest: crypto.SHA256Sum([]byte(scrapeToken)),
+	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -45,7 +51,11 @@ func TestAssembledServerBulkheadIsolatesHealth(t *testing.T) {
 	}
 	// Liveness, readiness, and metrics are NOT starved.
 	for _, path := range []string{"/healthz", "/readyz", "/metrics"} {
-		if code, body := req(t, ts, http.MethodGet, path, "", ""); code != http.StatusOK {
+		token := ""
+		if path == "/metrics" {
+			token = scrapeToken
+		}
+		if code, body := req(t, ts, http.MethodGet, path, token, ""); code != http.StatusOK {
 			t.Errorf("%s under a saturated api bulkhead = %d, want 200 (must not be starved): %s", path, code, body)
 		}
 	}
