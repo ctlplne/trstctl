@@ -31,13 +31,15 @@ import (
 )
 
 const (
-	ctSubmissionCapability     = "CAP-REV-06"
-	ctSubmissionDestination    = "ct.submit"
-	ctSubmissionEventQueued    = "ct.submission.queued"
-	ctSubmissionEventDelivered = "ct.submission.delivered"
-	ctSubmissionPrecertificate = "precertificate"
-	ctSubmissionCertificate    = "certificate"
-	maxCTSubmissionResponse    = 1 << 20
+	ctSubmissionCapability                = "CAP-REV-06"
+	ctSubmissionDestination               = "ct.submit"
+	ctSubmissionEventQueued               = "ct.submission.queued"
+	ctSubmissionEventDelivered            = "ct.submission.delivered"
+	ctSubmissionPrecertificate            = "precertificate"
+	ctSubmissionCertificate               = "certificate"
+	maxCTSubmissionResponse               = 1 << 20
+	maxCTSubmissionCertificateBytes       = 64 << 10
+	maxCTSubmissionQueuedCertificateBytes = 384 << 10
 )
 
 var ctSubmissionNamespace = uuid.MustParse("720f26c9-9cf8-5d18-8d65-6bfb9cc1f9a4")
@@ -62,6 +64,9 @@ func newServedCTSubmissionService(st *store.Store, log *events.Log, outbox *orch
 func (s *servedCTSubmissionService) SubmitCertificateTransparency(ctx context.Context, tenantID, idempotencyKey string, req api.CTLogSubmissionRequest) (api.CTLogSubmissionResponse, error) {
 	if strings.TrimSpace(idempotencyKey) == "" {
 		return api.CTLogSubmissionResponse{}, errors.New("idempotency key is required")
+	}
+	if err := validateCTSubmissionRequestSize(idempotencyKey, req); err != nil {
+		return api.CTLogSubmissionResponse{}, err
 	}
 	logs := cleanedUnique(req.Logs)
 	if len(logs) == 0 {
@@ -95,6 +100,9 @@ func (s *servedCTSubmissionService) SubmitCertificateTransparency(ctx context.Co
 	}
 	chainDER, err := decodeCertificateBundle(req.ChainPEM, "chain_pem")
 	if err != nil {
+		return api.CTLogSubmissionResponse{}, err
+	}
+	if err := validateCTSubmissionWork(len(logs), certDER, precertDER, chainDER); err != nil {
 		return api.CTLogSubmissionResponse{}, err
 	}
 
@@ -173,6 +181,52 @@ func (s *servedCTSubmissionService) SubmitCertificateTransparency(ctx context.Co
 		return api.CTLogSubmissionResponse{}, err
 	}
 	return res, nil
+}
+
+func validateCTSubmissionRequestSize(idempotencyKey string, req api.CTLogSubmissionRequest) error {
+	if len(req.Logs) > api.MaxCTSubmissionLogs || len(req.ChainPEM) > api.MaxCTSubmissionChainEntries ||
+		len(req.PrivateEgressCIDRs) > 16 || len(req.LogPublicKeys) > api.MaxCTSubmissionLogs ||
+		len(idempotencyKey) > 256 || len(req.SubmissionProfile) > 256 || len(req.OperatorCorrelationRef) > 256 {
+		return errors.New("invalid CT submission: request exceeds the submission limits")
+	}
+	for _, logURL := range req.Logs {
+		if len(logURL) > 2048 {
+			return errors.New("invalid CT submission: log URL exceeds the length limit")
+		}
+	}
+	for logURL, key := range req.LogPublicKeys {
+		if len(logURL) > 2048 || len(key) > 8192 {
+			return errors.New("invalid CT submission: log public key exceeds the length limit")
+		}
+	}
+	for _, cidr := range req.PrivateEgressCIDRs {
+		if len(cidr) > 128 {
+			return errors.New("invalid CT submission: private egress CIDR exceeds the length limit")
+		}
+	}
+	return nil
+}
+
+func validateCTSubmissionWork(logCount int, certDER, precertDER []byte, chainDER [][]byte) error {
+	if logCount < 1 || logCount > api.MaxCTSubmissionLogs || len(chainDER) > api.MaxCTSubmissionChainEntries {
+		return errors.New("invalid CT submission: certificate or log count exceeds the submission limits")
+	}
+	chainBytes := 0
+	for _, der := range chainDER {
+		chainBytes += len(der)
+	}
+	decodedBytes := len(certDER) + len(precertDER) + chainBytes
+	if decodedBytes > maxCTSubmissionCertificateBytes {
+		return errors.New("invalid CT submission: certificate data exceeds the decoded size limit")
+	}
+	perLogBytes := len(certDER) + chainBytes
+	if len(precertDER) != 0 {
+		perLogBytes += len(precertDER) + chainBytes
+	}
+	if perLogBytes > maxCTSubmissionQueuedCertificateBytes/logCount {
+		return errors.New("invalid CT submission: queued certificate data exceeds the submission budget")
+	}
+	return nil
 }
 
 func (s *servedCTSubmissionService) enqueue(ctx context.Context, tenantID string, payloads []ctSubmissionPayload) error {
@@ -395,6 +449,9 @@ func decodeCertificatePEMOrBase64(value, field string) ([]byte, certinfo.Info, e
 		der = decoded
 	} else {
 		return nil, certinfo.Info{}, fmt.Errorf("%s must be a CERTIFICATE PEM block or base64 DER", field)
+	}
+	if len(der) > maxCTSubmissionCertificateBytes {
+		return nil, certinfo.Info{}, fmt.Errorf("invalid CT submission: %s exceeds the certificate size limit", field)
 	}
 	info, err := certinfo.Inspect(der)
 	if err != nil {

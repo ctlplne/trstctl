@@ -2353,8 +2353,8 @@ func componentSchemas() map[string]*Schema {
 	ctLogSubmissionReq := object(map[string]*Schema{
 		"certificate_pem":          str(),
 		"precertificate_pem":       str(),
-		"chain_pem":                {Type: "array", Items: str()},
-		"logs":                     {Type: "array", Items: str()},
+		"chain_pem":                {Type: "array", Items: str(), MaxItems: MaxCTSubmissionChainEntries},
+		"logs":                     {Type: "array", Items: str(), MinItems: 1, MaxItems: MaxCTSubmissionLogs},
 		"allow_private_endpoint":   {Type: "boolean"},
 		"private_egress_cidrs":     {Type: "array", Items: str()},
 		"submission_profile":       str(),

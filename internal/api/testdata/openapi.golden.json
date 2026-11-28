@@ -14146,6 +14146,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "log_public_keys": {
@@ -14159,6 +14160,8 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 16,
+            "minItems": 1,
             "type": "array"
           },
           "operator_correlation_ref": {

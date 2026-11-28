@@ -1477,7 +1477,7 @@ not this file.
 | `internal/server/ct_inclusion.go:162` | a log timestamp after 1970 (CWE-190) |
 | `internal/server/ct_inclusion.go:168` | a log timestamp in milliseconds fits int64 (CWE-190) |
 | `internal/server/ct_inclusion.go:175` | a log's tree fits int64 (CWE-190) |
-| `internal/server/ct_submission.go:449` | positive checked above (CWE-190) |
+| `internal/server/ct_submission.go:506` | positive checked above (CWE-190) |
 | `internal/server/decoy_failed_login_served_test.go:42` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/managedkeys_pkcs11_served_test.go:47` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_breakglass_served_test.go:180` | a positive clock step in a test (CWE-190) |

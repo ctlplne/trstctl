@@ -16,6 +16,11 @@ type CTSubmissionService interface {
 	SubmitCertificateTransparency(ctx context.Context, tenantID, idempotencyKey string, req CTLogSubmissionRequest) (CTLogSubmissionResponse, error)
 }
 
+const (
+	MaxCTSubmissionLogs         = 16
+	MaxCTSubmissionChainEntries = 10
+)
+
 // WithCTSubmission mounts the served CAP-REV-06 CT submission surface. When unset,
 // /api/v1/revocation/ct-submissions fails closed with 501.
 func WithCTSubmission(svc CTSubmissionService) Option {

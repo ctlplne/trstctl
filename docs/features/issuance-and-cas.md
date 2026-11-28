@@ -1086,7 +1086,12 @@ An unreported relay is unknown, not healthy.
 CT submission is served at `POST /api/v1/revocation/ct-submissions` /
 `trstctl-cli revocation ct-submit`: the outbox queues a precertificate and final
 certificate to configured RFC 6962 CT logs, recording `ct.submission.queued` then
-`ct.submission.delivered` after `add-pre-chain`/`add-chain`. Name each log's public key
+`ct.submission.delivered` after `add-pre-chain`/`add-chain`. Submit at most 16
+logs and 10 chain certificates per request. The decoded
+certificate, optional precertificate, and chain may total at most 64 KiB;
+the repeated certificate data queued for all logs may total at most 384 KiB.
+Split larger batches into separate requests with distinct idempotency keys.
+Name each log's public key
 in `log_public_keys` and every SCT that log returns is verified against it and kept
 (`ct.sct.recorded`: verified, or invalid with the reason); the leader then proves the
 entry is in the log by checking an audit path against a tree head the same key signed
