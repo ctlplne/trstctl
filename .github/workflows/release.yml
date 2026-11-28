@@ -704,13 +704,16 @@ jobs:
           outputs: type=image,rewrite-timestamp=true
           tags: ${{ steps.tags.outputs.tags }}
 
-      - name: Render Kubernetes agent DaemonSet manifest
+      - name: Render Kubernetes agent and issuer controller manifests
         run: |
           mkdir -p dist/kubernetes
           scripts/release/render-kubernetes-agent-daemonset.sh "${GHCR_IMAGE}@${{ steps.build.outputs.digest }}" \
             > dist/kubernetes/trstctl-agent-daemonset.yaml
+          TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
+            scripts/release/render-kubernetes-agent-daemonset.sh "${GHCR_IMAGE}@${{ steps.build.outputs.digest }}" \
+            > dist/kubernetes/trstctl-issuer-controller.yaml
 
-      - name: Compute SLSA subjects (image + agent manifest)
+      - name: Compute SLSA subjects (image and Kubernetes manifests)
         id: slsa_subjects
         run: |
           set -euo pipefail
@@ -718,14 +721,15 @@ jobs:
           scripts/release/slsa-subjects.sh image "$subject_file" \
             "${GHCR_IMAGE}@${{ steps.build.outputs.digest }}" \
             "${{ steps.build.outputs.digest }}" \
-            dist/kubernetes/trstctl-agent-daemonset.yaml
+            dist/kubernetes/trstctl-agent-daemonset.yaml \
+            dist/kubernetes/trstctl-issuer-controller.yaml
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Kubernetes agent manifest
+      - name: Upload Kubernetes agent manifests
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trstctl-agent-kubernetes
-          path: dist/kubernetes/trstctl-agent-daemonset.yaml
+          path: dist/kubernetes/*.yaml
 
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0

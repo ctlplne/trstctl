@@ -21,7 +21,7 @@ ten minutes) for what no watch reports, such as a deleted certificate Secret,
 and sends its posture report after each burst of changes and every
 `--reconcile-every` (default thirty seconds). cert-manager is optional: without
 its CRDs the other paths run and the cert-manager posture is complete and
-empty. The DaemonSet's pods elect one controller through a
+empty. The issuer Deployment elects one controller through a
 `coordination.k8s.io` Lease; a pod that loses the lease stops its watches.
 
 The controller reduces list page size when a Kubernetes API response exceeds
@@ -96,7 +96,7 @@ configures one CA endpoint for its issuer controller.
 
 The older `--cert-manager-issuer` fixed-name bridge signs only requests in the
 agent namespace and does not read Issuer resources. It cannot run alongside
-`--cert-manager-controller`; the shipped DaemonSet uses only the resource-aware
+`--cert-manager-controller`; the shipped issuer Deployment uses the resource-aware
 controller so Issuer configuration governs every signing decision.
 
 The agent confirms the named
@@ -252,7 +252,7 @@ Kubernetes checks `signers` authorization again when the agent writes the
 certificate. The shipped agent ClusterRole grants `sign` only on
 `trstctl.com/trstctl`. For another issuer name, grant the agent ServiceAccount
 `sign` on that **exact** `trstctl.com/<issuer-name>` resource name, then bind
-the role to `trstctl-agent` in namespace `trstctl`. A Ready ClusterIssuer does
+the role to `trstctl-issuer-controller` in namespace `trstctl-agents`. A Ready ClusterIssuer does
 not replace this permission; the API server returns 403 without it. Keep the
 approver separate: it needs `get` on CSRs, `update` on
 `certificatesigningrequests/approval`, and `approve` on the same exact signer
@@ -266,7 +266,7 @@ CAP-K8S-04 posture, supported signer names, required RBAC, and residuals.
 ## TrustBundle CA-bundle distribution
 
 To distribute a public CA bundle into multiple namespaces, first set the
-controller's DaemonSet arg to `--k8s-trust-namespaces=apps,payments`, using the
+controller's Deployment arg to `--k8s-trust-namespaces=apps,payments`, using the
 exact namespace names that should receive trust. The shipped value is empty and
 permits no namespaces. The list applies to locally created TrustBundles and
 control-plane rollouts. Names beginning `kube-` are always refused. Keep the
@@ -302,7 +302,7 @@ existing object before it can be updated. Other data keys are preserved. The
 controller rewrites an edited or missing owned copy on a watch event or resync.
 An already matching copy is left alone.
 
-The shipped DaemonSet can write ConfigMaps only in its own `trstctl` namespace.
+The shipped issuer Deployment can write ConfigMaps only in its own `trstctl-agents` namespace.
 For each `apps` or `payments` target in this example, copy
 `deploy/kubernetes/rbac-trust-configmaps.yaml`, set both Role and RoleBinding
 `metadata.namespace` values to that exact namespace, and apply that copy.

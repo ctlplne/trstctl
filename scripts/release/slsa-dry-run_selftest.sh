@@ -12,6 +12,7 @@ mkdir -p "$tmp/dist/kubernetes" "$tmp/provenance"
 printf 'release image digest\n' >"$tmp/image-digest.txt"
 image_digest="$(shasum -a 256 "$tmp/image-digest.txt" | awk '{print $1}')"
 printf 'apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: trstctl-agent\n' >"$tmp/dist/kubernetes/trstctl-agent-daemonset.yaml"
+printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: trstctl-issuer-controller\n' >"$tmp/dist/kubernetes/trstctl-issuer-controller.yaml"
 printf 'windows agent exe\n' >"$tmp/dist/trstctl-agent.exe"
 printf 'windows agent msi\n' >"$tmp/dist/trstctl-agent.msi"
 ( cd "$tmp/dist" && shasum -a 256 trstctl-agent.exe trstctl-agent.msi > SHA256SUMS )
@@ -20,7 +21,8 @@ printf 'helm chart archive\n' >"$tmp/dist/trstctl-0.1.0.tgz"
 
 "$root/scripts/release/slsa-subjects.sh" image "$tmp/container.subjects" \
   "ghcr.io/ctlplne/trstctl@sha256:${image_digest}" "sha256:${image_digest}" \
-  "$tmp/dist/kubernetes/trstctl-agent-daemonset.yaml"
+  "$tmp/dist/kubernetes/trstctl-agent-daemonset.yaml" \
+  "$tmp/dist/kubernetes/trstctl-issuer-controller.yaml"
 "$root/scripts/release/slsa-subjects.sh" files "$tmp/windows.subjects" \
   "$tmp/dist/trstctl-agent.exe" "$tmp/dist/trstctl-agent.msi" "$tmp/dist/SHA256SUMS"
 "$root/scripts/release/slsa-subjects.sh" files "$tmp/helm.subjects" \

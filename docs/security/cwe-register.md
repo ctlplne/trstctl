@@ -58,7 +58,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3678 annotated sites across 35 rules. Each row is
+3679 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1160,7 +1160,7 @@ not this file.
 | `clients/signing/ksp/module.go:369` | RSA and P-256 key sizes fit 32 bits |
 | `clients/signing/ksp/module.go:631` | RSA sizes fit 32 bits |
 | `clients/signing/ksp/module.go:722` | a signature length fits 32 bits |
-| `cmd/trstctl-agent/main.go:642` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
+| `cmd/trstctl-agent/main.go:641` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:158` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `deploy/helm/helm_test.go:1804` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `ee/auditcompliance/retention.go:281` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
@@ -1919,7 +1919,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (472 sites)
+### G204 — CWE-78 OS command injection (473 sites)
 
 | Location | Reason |
 |---|---|
@@ -1966,8 +1966,9 @@ not this file.
 | `deploy/helm/helm_test.go:1192` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/helm/signer_hsm_test.go:54` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/helm/signer_serviceaccount_test.go:31` | the chart test's own helm template invocation (CWE-78) |
-| `deploy/kubernetes/manifests_test.go:545` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `deploy/kubernetes/manifests_test.go:563` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/kubernetes/manifests_test.go:524` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/kubernetes/manifests_test.go:542` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/kubernetes/manifests_test.go:554` | test runs the repository's fixed renderer with a test image |
 | `deploy/local-oidc/oidc_test.go:112` | node path comes from LookPath and the script is a checked-in test target (CWE-78) |
 | `deploy/local-oidc/oidc_test.go:300` | arguments are fixed checked-in scripts (CWE-78) |
 | `deploy/local-oidc/oidc_test.go:514` | node path comes from LookPath and the script is a checked-in test target (CWE-78) |
@@ -2469,7 +2470,7 @@ not this file.
 |---|---|
 | `cmd/trstctl-agent/cosign_listener_mtls_test.go:45` | deliberately loose test directory |
 | `cmd/trstctl-agent/cosign_listener_mtls_test.go:147` | deliberately loose, to prove it is tightened (CWE-276) |
-| `cmd/trstctl-agent/main.go:770` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
+| `cmd/trstctl-agent/main.go:769` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
 | `cmd/trstctl-agent/tomcat_reload_test.go:80` | deliberately public disposable password fixture must be rejected before any request (CWE-276). |
 | `cmd/trstctl-license/main_test.go:147` | regression fixture deliberately starts with an insecure mode to prove signing repairs it (CWE-276) |
 | `cmd/trstctl/ssh_request_file_test.go:49` | deliberately public test fixture must be rejected by the private-file gate |
@@ -2587,8 +2588,8 @@ not this file.
 | `cmd/trstctl-agent/factory_test.go:32` | t.TempDir path (CWE-22) |
 | `cmd/trstctl-agent/found_inventory_posture_test.go:17` | a fixed test fixture, named by the test itself (CWE-22) |
 | `cmd/trstctl-agent/inventory_hostcrypto.go:78` | operator-configured keystore password file (CWE-22) |
-| `cmd/trstctl-agent/main.go:1401` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2087` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:1400` | operator-supplied PIN file path, read at their instruction (CWE-22) |
+| `cmd/trstctl-agent/main.go:2086` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -2681,7 +2682,7 @@ not this file.
 | `deploy/helm/signer_hsm_test.go:153` | the test's own golden file (CWE-22) |
 | `deploy/iac/iac_test.go:279` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/kubernetes/manifests_test.go:606` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/kubernetes/manifests_test.go:623` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/kubernetes/manifests_test.go:624` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/local-oidc/oidc_test.go:309` | paths are exact children of t.TempDir (CWE-22) |
 | `docs/ai_surface_placement_test.go:27` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/aud56_test.go:62` | name comes from the fixed documentation manifest in this test (CWE-22). |
@@ -3622,7 +3623,7 @@ not this file.
 | `cmd/trstctl-agent/bootstrap_token_test.go:406` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/bootstrap_token_test.go:412` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/bootstrap_token_test.go:420` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/main.go:956` | reconnect jitter, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/main.go:955` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:28` | jitter spread, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:61` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:77` | jitter spread (CWE-338) |

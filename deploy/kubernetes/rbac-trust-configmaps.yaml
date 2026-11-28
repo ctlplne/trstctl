@@ -1,7 +1,7 @@
 # OPT-IN: copy this Role and RoleBinding once per trust-bundle target namespace.
 # Change BOTH metadata.namespace values to that exact namespace before applying.
 # Never apply it to kube-system unless a cluster administrator explicitly chose
-# that target. The default rbac.yaml only covers the agent's trstctl namespace.
+# that target. The default controller grant covers only trstctl-agents.
 # Create cannot be resourceNames-bound in Kubernetes RBAC, so keep this grant
 # namespaced and give it only to namespaces that receive public CA bundles.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -29,5 +29,5 @@ roleRef:
   name: trstctl-agent-trust-configmaps
 subjects:
   - kind: ServiceAccount
-    name: trstctl-agent
+    name: trstctl-issuer-controller
     namespace: trstctl-agents

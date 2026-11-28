@@ -58,10 +58,8 @@ func TestManifestsAreWellFormedKubernetesObjects(t *testing.T) {
 	}
 }
 
-// TestManifestsDeclareTheDaemonSetAndItsRBAC: the bundle includes a Namespace, a
-// ServiceAccount, an RBAC role + binding, and the DaemonSet — everything needed
-// to run the agent on every node with permission to write secrets and reconcile
-// cert-manager requests.
+// TestManifestsDeclareTheDaemonSetAndItsRBAC checks the packaged node and
+// issuer manifests, including their separate service accounts.
 func TestManifestsDeclareTheDaemonSetAndItsRBAC(t *testing.T) {
 	kinds := map[string]bool{}
 	for _, d := range docs(t) {
@@ -308,8 +306,7 @@ func TestAgentSecretRoleIsOutsideControlPlaneNamespace(t *testing.T) {
 	}
 }
 
-// TestDaemonSetRunsAgentAsServiceAccount: the DaemonSet runs the trstctl-agent
-// image in --k8s mode under the dedicated service account.
+// TestDaemonSetRunsAgentAsServiceAccount checks the node agent's service account.
 func TestDaemonSetRunsAgentAsServiceAccount(t *testing.T) {
 	ds := daemonSet(t)
 	podSpec := ds["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
@@ -336,7 +333,7 @@ func TestDaemonSetRunsAgentAsServiceAccount(t *testing.T) {
 
 	// OPS-008 behavioral: every flag the DaemonSet passes to trstctl-agent must be a
 	// flag the agent BINARY actually defines (parsed from its --help, not hard-coded),
-	// and the agent must be put into --k8s mode. The old test only substring-matched
+	// and the node agent must use its normal service mode. The old test only substring-matched
 	// "--k8s" — it could not catch a typo'd or removed flag (the OPS-001 crash-loop
 	// class). This binds the manifest to the real binary flag set.
 	agentFlags := agentBinaryFlags(t)
@@ -349,8 +346,8 @@ func TestDaemonSetRunsAgentAsServiceAccount(t *testing.T) {
 			t.Errorf("DaemonSet passes --%s to trstctl-agent, which it does not define (real flags: %v) — the OPS-001 crash-loop class", fl, sortedFlagNames(agentFlags))
 		}
 	}
-	if !contains(passed, "k8s") {
-		t.Errorf("DaemonSet does not run the agent in --k8s mode (flags=%v)", passed)
+	if contains(passed, "k8s") {
+		t.Errorf("DaemonSet must use node service mode (flags=%v)", passed)
 	}
 
 	// Mutation proof: an injected undefined flag is rejected; the real --k8s is accepted.
@@ -386,20 +383,11 @@ func TestAgentBootstrapManifestWiresTokenAndAgentChannel(t *testing.T) {
 		"--ca-bundle=/etc/trstctl/ca-bundle.pem",
 		"--server=$(TRSTCTL_SERVER)",
 		"--server-name=$(TRSTCTL_SERVER_NAME)",
-		"--cert-manager-controller",
-		"--bridge-signer-url=$(TRSTCTL_BRIDGE_SIGNER_URL)",
-		"--bridge-signer-token-file=/var/run/trstctl/cert-manager/token",
 	} {
 		if !contains(args, want) {
 			t.Errorf("DaemonSet args missing %q; got %v", want, args)
 		}
 	}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--cert-manager-issuer=") {
-			t.Errorf("DaemonSet enables the legacy bridge alongside the resource-aware controller: %q", arg)
-		}
-	}
-
 	env := envValues(c["env"])
 	if got := env["TRSTCTL_ENROLL_URL"]; got != "https://trstctl.trstctl.svc:8443" {
 		t.Errorf("TRSTCTL_ENROLL_URL = %q, want control-plane base URL without duplicated /enroll", got)
@@ -410,21 +398,12 @@ func TestAgentBootstrapManifestWiresTokenAndAgentChannel(t *testing.T) {
 	if got := env["TRSTCTL_SERVER_NAME"]; got != "trstctl.trstctl.svc" {
 		t.Errorf("TRSTCTL_SERVER_NAME = %q, want DNS SAN configured on Helm agentChannel.serverName", got)
 	}
-	if !hasEnvFromSecret(c, "TRSTCTL_BRIDGE_SIGNER_URL", "trstctl-cert-manager-issuer", "signer-url") {
-		t.Fatal("DaemonSet must read TRSTCTL_BRIDGE_SIGNER_URL from Secret trstctl-cert-manager-issuer/signer-url")
-	}
 
 	if !hasVolumeMountSubPath(c, "bootstrap-token", "/var/run/trstctl/bootstrap-token", "$(NODE_NAME)") {
 		t.Fatal("DaemonSet must mount only the NODE_NAME key from Secret trstctl-agent-bootstrap as /var/run/trstctl/bootstrap-token")
 	}
-	if !hasVolumeMount(c, "cert-manager-issuer", "/var/run/trstctl/cert-manager") {
-		t.Fatal("DaemonSet does not mount the cert-manager signer token Secret at /var/run/trstctl/cert-manager")
-	}
 	if !hasSecretVolumeAllKeys(podSpec, "bootstrap-token", "trstctl-agent-bootstrap") {
 		t.Fatal("DaemonSet must mount every key from Secret trstctl-agent-bootstrap so each node reads its own node-named token file")
-	}
-	if !hasSecretVolume(podSpec, "cert-manager-issuer", "trstctl-cert-manager-issuer", "token") {
-		t.Fatal("DaemonSet does not source /var/run/trstctl/cert-manager/token from Secret trstctl-cert-manager-issuer/token")
 	}
 	if !hasConfigMapVolume(podSpec, "ca-bundle", "trstctl-ca-bundle", false) {
 		t.Fatal("DaemonSet must require ConfigMap trstctl-ca-bundle so bootstrap HTTPS is CA-pinned before the token is posted")
@@ -568,6 +547,25 @@ func TestRenderAgentDaemonSetRequiresImmutableDigest(t *testing.T) {
 	}
 }
 
+func TestRenderIssuerControllerRequiresImmutableDigest(t *testing.T) {
+	root := filepath.Join("..", "..")
+	script := filepath.Join("scripts", "release", "render-kubernetes-agent-daemonset.sh")
+	image := "ghcr.io/ctlplne/trstctl@sha256:" + strings.Repeat("2", 64)
+	cmd := exec.Command("bash", script, image) // #nosec G204 -- test runs the repository's fixed renderer with a test image
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("render issuer controller: %v\n%s", err, out)
+	}
+	if strings.Count(string(out), "image: "+image) != 2 {
+		t.Fatalf("issuer controller images must use the same immutable digest:\n%s", out)
+	}
+	if strings.Contains(string(out), "RELEASE_DIGEST_REQUIRED") {
+		t.Fatal("issuer controller still has a digest template marker")
+	}
+}
+
 func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	body, err := os.ReadFile("README.md")
 	if err != nil {
@@ -585,6 +583,8 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 		"TRSTCTL_AGENT_IMAGE",
 		"scripts/release/render-kubernetes-agent-daemonset.sh",
 		"kubectl apply -f \"$rendered_agent_daemonset\"",
+		"kubectl apply -f \"$rendered_issuer_controller\"",
+		"trstctl-issuer-controller-bootstrap",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("deploy/kubernetes/README.md missing runnable bootstrap marker %q", want)
@@ -608,12 +608,13 @@ func TestAgentDaemonSetRenderPathIsWiredIntoCIAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Validate packaged agent DaemonSet apply path",
+		"Validate packaged agent and issuer controller apply paths",
 		"scripts/release/render-kubernetes-agent-daemonset.sh",
 		"kubectl apply --dry-run=server -f \"$rendered_agent_daemonset\"",
 		"trstctl-agent-bootstrap",
 		"trstctl-cert-manager-issuer",
 		"trstctl-ca-bundle",
+		"kubectl apply --dry-run=server -f \"$rendered_issuer_controller\"",
 	} {
 		if !strings.Contains(string(ci), want) {
 			t.Errorf("ci.yml missing Kubernetes agent apply-path guard marker %q", want)
@@ -625,10 +626,11 @@ func TestAgentDaemonSetRenderPathIsWiredIntoCIAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Render Kubernetes agent DaemonSet manifest",
+		"Render Kubernetes agent and issuer controller manifests",
 		"${GHCR_IMAGE}@${{ steps.build.outputs.digest }}",
 		"name: trstctl-agent-kubernetes",
 		"dist/kubernetes/trstctl-agent-daemonset.yaml",
+		"dist/kubernetes/trstctl-issuer-controller.yaml",
 	} {
 		if !strings.Contains(string(release), want) {
 			t.Errorf("release.yml missing Kubernetes agent release-manifest marker %q", want)

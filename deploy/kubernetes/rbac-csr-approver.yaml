@@ -1,7 +1,7 @@
-# Opt-in: lets the trstctl agent approve or deny native Kubernetes
+# Opt-in: lets the trstctl issuer controller approve or deny native Kubernetes
 # CertificateSigningRequests addressed to trstctl signer names, by asking the
-# issuing CA whether its profile allows each request (agent flag
-# --k8s-csr-approver). Without it, a Kubernetes approver decides and the agent
+# issuing CA whether its profile allows each request (controller flag
+# --k8s-csr-approver). Without it, a Kubernetes approver decides and the controller
 # only signs what was approved.
 #
 # Kubernetes authorizes approval twice: update on the approval subresource, and
@@ -30,5 +30,5 @@ roleRef:
   name: trstctl-agent-csr-approver
 subjects:
   - kind: ServiceAccount
-    name: trstctl-agent
+    name: trstctl-issuer-controller
     namespace: trstctl-agents

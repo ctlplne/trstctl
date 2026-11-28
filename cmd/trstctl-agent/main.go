@@ -131,7 +131,6 @@ func main() {
 	inventorySSHKnownHosts := flag.String("inventory-ssh-known-hosts", "", "comma-separated known_hosts paths or globs to inventory; empty disables this SSH source")
 	inventorySSHSSHDConfigs := flag.String("inventory-ssh-sshd-configs", "", "comma-separated sshd_config paths or globs whose trust posture is inventoried (TrustedUserCAKeys fingerprints, RevokedKeys digest and KRL version, HostCertificate details, AuthorizedKeysFile); empty disables this SSH source")
 	k8sMode := flag.Bool("k8s", false, "run as a Kubernetes DaemonSet: publish the identity into a Secret and reconcile Kubernetes certificate CRDs")
-	k8sSecret := flag.String("k8s-secret", "", "Kubernetes Secret to publish the identity into (namespace/name)")
 	cmIssuer := flag.String("cert-manager-issuer", "", "standalone legacy cert-manager bridge for one issuerRef name; cannot combine with --cert-manager-controller")
 	cmGroup := flag.String("cert-manager-group", "trstctl.com", "cert-manager issuerRef group")
 	cmController := flag.Bool("cert-manager-controller", false, "run the trstctl Issuer/ClusterIssuer/Certificate Kubernetes controller")
@@ -622,7 +621,7 @@ func main() {
 	run := runAgent
 	if *k8sMode {
 		kopts := k8sOptions{
-			secret: *k8sSecret, issuer: *cmIssuer, group: *cmGroup,
+			issuer: *cmIssuer, group: *cmGroup,
 			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile,
 			reconcileEvery: *reconcileEvery, resync: *k8sResync, trustRollouts: *k8sTrustRollouts, trustNamespaces: *k8sTrustNamespaces,
 			csrApprover: *k8sCSRApprover,

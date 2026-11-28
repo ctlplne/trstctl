@@ -1,13 +1,14 @@
 # trstctl agent on Kubernetes
 
-The trstctl agent runs as a **DaemonSet** (one pod per node). It installs
-certificates into Kubernetes **Secrets** and acts as a **cert-manager external
-issuer**. It ships trstctl `Issuer` and `ClusterIssuer` CRDs, marks them Ready,
+The trstctl node agent runs as a **DaemonSet** (one pod per node). A separate
+single-replica **Deployment** installs certificates into Kubernetes **Secrets**
+and acts as a **cert-manager external issuer**. It ships trstctl `Issuer` and
+`ClusterIssuer` CRDs, marks them Ready,
 signs cert-manager `CertificateRequest`s through a served trstctl issuance
 endpoint, signs approved native Kubernetes `CertificateSigningRequest`s, and
 fulfills trstctl-native `Certificate` CRDs directly into TLS Secrets.
 
-The agent talks to the Kubernetes API server directly over its JSON/HTTPS wire
+The issuer controller talks to the Kubernetes API server over its JSON/HTTPS wire
 protocol, authenticating with the pod's service-account token and trusting the
 in-cluster CA — no `client-go` dependency.
 
@@ -17,19 +18,20 @@ in-cluster CA — no `client-go` dependency.
   release remains in `trstctl`.
 - `certmanager-issuer-crds.yaml` — the trstctl `Issuer`, `ClusterIssuer`,
   `Certificate`, and `TrustBundle` CRDs.
-- `rbac.yaml` — the agent's `ServiceAccount`, a `trstctl-agents` Role for
-  local Secret and ConfigMap writes and issuer leader election, and a
+- `rbac.yaml` — separate node and issuer-controller service accounts, a
+  `trstctl-agents` Role for controller Secret and ConfigMap writes and leader election, and a
   ClusterRole for controller reads and status updates. The ClusterRole
   cannot write ConfigMaps or Leases across namespaces.
 - `rbac-trust-configmaps.yaml` — opt-in namespaced Role and RoleBinding for
-  TrustBundle ConfigMap targets outside `trstctl`. Copy it for each approved
+  TrustBundle ConfigMap targets outside `trstctl-agents`. Copy it for each approved
   target namespace and set both `metadata.namespace` values before applying.
 - `rbac-inventory-namespaces.yaml` — opt-in, read-only cluster grant (list
-  namespaces, list Secrets) for `--inventory-k8s-namespaces`; apply it only
-  when one agent should inventory TLS Secrets across the whole cluster.
+  namespaces, list Secrets) for `--inventory-k8s-namespaces`. The default node
+  DaemonSet has no service-account token; an explicitly configured inventory
+  agent needs that token mount as well as this grant.
 - `rbac-trust-secrets.yaml` — opt-in cluster grant (get/create/update/patch
-  Secrets) for TrustBundle Secret targets outside the agent's namespace; it
-  lets the agent read any Secret by name, so apply it only where that is
+  Secrets) for TrustBundle Secret targets outside the controller's namespace; it
+  lets the controller read any Secret by name, so apply it only where that is
   acceptable.
 - `rbac-csr-approver.yaml` — opt-in cluster grant (update on
   `certificatesigningrequests/approval`, approve on the trstctl signer names) for
@@ -41,6 +43,8 @@ in-cluster CA — no `client-go` dependency.
 - `daemonset.yaml` — the DaemonSet template; render it with a real release
   digest via `scripts/release/render-kubernetes-agent-daemonset.sh` before
   applying it (see Deploy below).
+- `issuer-controller.yaml` — a persistent identity claim and single issuer
+  Deployment; render it with the same image digest before applying it.
 - `manifests.go` / `manifests_test.go` — `//go:embed` these manifests into the
   agent binary (`kubernetes.Manifests`) and test them.
 - `sigstore-policy.yaml` — a Sigstore policy-controller example that admits
@@ -69,12 +73,14 @@ digest, and apply the agent manifests:
 ```sh
 export TRSTCTL_SERVER=https://cp.example.com
 export TRSTCTL_TOKEN=trst_...
+export TRSTCTL_ISSUER_TOKEN=trst_... # dedicated issuer token
 export TRSTCTL_AGENT_IMAGE='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
 
 umask 077
 bootstrap_token_dir="$(mktemp -d)"
 rendered_agent_daemonset="$(mktemp)"
-trap 'rm -rf "$bootstrap_token_dir" "$rendered_agent_daemonset"' EXIT
+rendered_issuer_controller="$(mktemp)"
+trap 'rm -rf "$bootstrap_token_dir" "$rendered_agent_daemonset" "$rendered_issuer_controller"' EXIT
 
 kubectl apply -f deploy/kubernetes/namespace.yaml
 kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
@@ -86,9 +92,14 @@ kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
 kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
   --from-file="$bootstrap_token_dir" \
   --dry-run=client -o yaml | kubectl apply -f -
+jq -nc --arg allowed_identity trstctl-issuer-controller '{allowed_identity:$allowed_identity}' |
+  trstctl-cli agents enroll-token -f - | jq -r .token > "$bootstrap_token_dir/controller-token"
+kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
+  --from-file=token="$bootstrap_token_dir/controller-token" \
+  --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n trstctl-agents create secret generic trstctl-cert-manager-issuer \
   --from-literal=signer-url="https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue" \
-  --from-literal=token="$TRSTCTL_TOKEN" \
+  --from-literal=token="$TRSTCTL_ISSUER_TOKEN" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
   --from-file=ca-bundle.pem=/path/to/agent-channel-ca.pem \
@@ -96,13 +107,16 @@ kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
 kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
 kubectl apply -f deploy/kubernetes/rbac.yaml
 scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_agent_daemonset"
+TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
+  scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_issuer_controller"
 kubectl apply -f "$rendered_agent_daemonset"
+kubectl apply -f "$rendered_issuer_controller"
 ```
 
 Keep the Helm release and its KEK, database, signer-authorization, and serving-key
-Secrets in `trstctl`. The node agent's service account has Secret permissions
-only in `trstctl-agents`; putting control-plane Secrets in that namespace would
-give every node agent access to them. Moving an existing installation requires
+Secrets in `trstctl`. The node service account has no Kubernetes API grants or
+mounted service account token. The issuer controller has a namespaced Secret grant
+in `trstctl-agents`. Moving an existing installation requires
 new agent-namespace bootstrap/issuer Secrets, the CA bundle ConfigMap, and an
 agent-channel certificate with the cross-namespace DNS SAN. The old and new
 DaemonSets share each node's identity directory, so stop the old one before
@@ -117,6 +131,7 @@ kubectl -n trstctl delete rolebinding trstctl-agent
 kubectl -n trstctl delete role trstctl-agent
 kubectl -n trstctl delete serviceaccount trstctl-agent
 kubectl apply -f "$rendered_agent_daemonset"
+kubectl apply -f "$rendered_issuer_controller"
 ```
 
 This causes a brief agent pause while the new pods start. Verify node heartbeat,
@@ -142,11 +157,18 @@ rendered DaemonSet. The PEM bundle may contain more than one certificate; the ag
 uses only this bundle to pin bootstrap HTTPS before posting the one-time token and
 for the steady-state mTLS channel. The DaemonSet intentionally treats the ConfigMap
 as required so a missing bundle fails before the pod can attempt enrollment.
-The agent identity key and certificate are stored on the node at
+The node identity key and certificate are stored on the node at
 `/var/lib/trstctl-agent` through a `hostPath` volume, so a pod replacement does not
 consume another bootstrap token. The DaemonSet initContainer uses the same
 `trstctl-agent` binary to prepare that host directory for the non-root agent uid.
 Delete that host directory only when you intend to force re-enrollment for the node.
+The issuer controller identity uses `PersistentVolumeClaim/trstctl-issuer-controller-identity`
+and a `Recreate` Deployment strategy. Keep the claim when replacing the controller;
+its bootstrap token is single-use and pinned to `trstctl-issuer-controller`.
+For an existing `trstctl-agents` installation, apply the updated RBAC and both
+rendered workloads together. Check the node heartbeat and controller status,
+then remove each old `<node>-tls` identity Secret by its exact name. Existing
+Secret backups need their normal retention and deletion review.
 
 Create `Secret/trstctl-cert-manager-issuer` with:
 
@@ -156,13 +178,14 @@ Create `Secret/trstctl-cert-manager-issuer` with:
   and cannot sign;
 - `token`: an API token with permission to issue through that endpoint.
 
-The token is mounted as a file at `/var/run/trstctl/cert-manager/token`; it is not
+Use a dedicated token scoped to the configured CA issue operation. It is mounted
+only in the issuer controller at `/var/run/trstctl/cert-manager/token`; it is not
 put on the command line or in an environment variable. The agent sends a stable
 `Idempotency-Key` per CA endpoint, CSR, and lifetime, so retries do not mint duplicate
 certificates.
 
 These are also embedded in the agent binary (`deploy/kubernetes`.`Manifests`) and
-validated in tests. The `trstctl-agents` namespace Role permits the agent to write its
+validated in tests. The `trstctl-agents` namespace Role permits the issuer controller to write its
 local Secrets and public trust-bundle ConfigMaps and update its named issuer
 leader Lease. The ClusterRole permits it to
 read cert-manager `CertificateRequest`s, native Kubernetes
@@ -173,12 +196,17 @@ another namespace, apply a copy of `rbac-trust-configmaps.yaml` there. A missing
 grant leaves that target failed with a Kubernetes authorization error; it does
 not justify a cluster-wide default grant.
 
-The DaemonSet runs `trstctl-agent --k8s`, which:
+The node DaemonSet runs the normal agent service and sends heartbeats and job
+results over its mTLS channel. It keeps its private key on the node volume.
+To enable Kubernetes Secret inventory on a selected agent, explicitly mount a
+service-account token and grant only the namespaces that agent must list. The
+default node DaemonSet does neither.
+
+The issuer controller Deployment runs `trstctl-agent --k8s`, which:
 
 1. bootstraps the agent identity (mutual-TLS, S5.1);
-2. publishes that certificate into the Secret named by `--k8s-secret`
-   (`namespace/name`), as a `kubernetes.io/tls` Secret (`tls.crt` / `tls.key`);
-3. if `--cert-manager-controller`, `--bridge-signer-url`, and
+2. keeps its private key on the persistent identity volume;
+3. with `--cert-manager-controller`, `--bridge-signer-url`, and
    `--bridge-signer-token-file` are set, reconciles trstctl `Issuer` and
    `ClusterIssuer` CRDs, marks them Ready, signs matching cert-manager
    `CertificateRequest`s across namespaces only after a separate approver has
@@ -199,7 +227,7 @@ The DaemonSet runs `trstctl-agent --k8s`, which:
 Do not combine `--cert-manager-controller` with the older
 `--cert-manager-issuer` fixed-name bridge. The bridge does not read Issuer
 resources and cannot enforce their CA endpoint or lifetime settings; the agent
-rejects both flags together before it enrolls. The shipped DaemonSet uses the
+rejects both flags together before it enrolls. The shipped controller uses the
 resource-aware controller.
 
 For node-level certificate inventory, add read-only hostPath mounts for the public

@@ -3441,14 +3441,18 @@ jobs:
           kubectl -n trstctl create serviceaccount trstctl-e2e-admin
           kubectl create clusterrolebinding trstctl-e2e-admin --clusterrole=cluster-admin --serviceaccount=trstctl:trstctl-e2e-admin
 
-      - name: Validate packaged agent DaemonSet apply path
+      - name: Validate packaged agent and issuer controller apply paths
         shell: bash
         run: |
           set -euo pipefail
           ca_bundle="$(mktemp)"
           rendered_agent_daemonset="$(mktemp)"
+          rendered_issuer_controller="$(mktemp)"
           kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 --decode > "$ca_bundle"
           kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
+            --from-literal=token=ci-dry-run-token \
+            --dry-run=client -o yaml | kubectl apply --dry-run=server -f -
+          kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
             --from-literal=token=ci-dry-run-token \
             --dry-run=client -o yaml | kubectl apply --dry-run=server -f -
           kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
@@ -3462,6 +3466,11 @@ jobs:
             "ghcr.io/ctlplne/trstctl@sha256:1111111111111111111111111111111111111111111111111111111111111111" \
             > "$rendered_agent_daemonset"
           kubectl apply --dry-run=server -f "$rendered_agent_daemonset"
+          TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
+            scripts/release/render-kubernetes-agent-daemonset.sh \
+            "ghcr.io/ctlplne/trstctl@sha256:1111111111111111111111111111111111111111111111111111111111111111" \
+            > "$rendered_issuer_controller"
+          kubectl apply --dry-run=server -f "$rendered_issuer_controller"
 
       # The CSI trust driver test mounts a TrustBundle into a pod through the
       # node plugin in deploy/kubernetes/csi-trust.yaml, so the kind node needs
@@ -3485,7 +3494,7 @@ jobs:
           # not masked by export's exit status (shellcheck SC2155).
           K8S_SERVER="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
           # Agent token: the restricted identity the code under test uses.
-          K8S_TOKEN="$(kubectl -n trstctl-agents create token trstctl-agent --duration=1h)"
+          K8S_TOKEN="$(kubectl -n trstctl-agents create token trstctl-issuer-controller --duration=1h)"
           # Admin token: test fixtures and verification (the agent SA cannot
           # create CertificateRequests, by design).
           K8S_ADMIN_TOKEN="$(kubectl -n trstctl create token trstctl-e2e-admin --duration=1h)"

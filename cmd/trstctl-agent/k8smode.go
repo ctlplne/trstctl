@@ -12,16 +12,14 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/agent"
-	"trstctl.com/trstctl/internal/agent/destination"
 	"trstctl.com/trstctl/internal/agent/k8s"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
-// k8sOptions configures the agent's Kubernetes DaemonSet mode.
+// k8sOptions configures the dedicated Kubernetes issuer controller.
 type k8sOptions struct {
-	secret          string // "namespace/name" of the TLS Secret to write the identity into
 	issuer          string // cert-manager issuerRef name to bridge (empty disables the bridge)
 	group           string // cert-manager issuerRef group
 	controller      bool   // run the trstctl Issuer/ClusterIssuer CRD controller
@@ -65,9 +63,8 @@ func (k k8sOptions) validateIssuerConfig() error {
 	return nil
 }
 
-// runKubernetes runs the agent as a DaemonSet pod: it bootstraps its identity,
-// publishes it into a Kubernetes Secret, and (when configured) reconciles
-// trstctl Issuer/ClusterIssuer/Certificate resources, cert-manager
+// runKubernetes bootstraps a controller identity kept on its local volume and
+// reconciles trstctl Issuer/ClusterIssuer/Certificate resources, cert-manager
 // CertificateRequests, and native Kubernetes CertificateSigningRequests.
 func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	if err := k.validateIssuerConfig(); err != nil {
@@ -108,25 +105,6 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	}, enroller)
 	if err := a.Bootstrap(ctx); err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
-	}
-
-	if k.secret != "" {
-		ns, name, ok := strings.Cut(k.secret, "/")
-		if !ok {
-			return fmt.Errorf("--k8s-secret must be namespace/name, got %q", k.secret)
-		}
-		certPEM, err := os.ReadFile(o.certPath)
-		if err != nil {
-			return fmt.Errorf("read certificate: %w", err)
-		}
-		keyPEM, err := os.ReadFile(o.keyPath)
-		if err != nil {
-			return fmt.Errorf("read key: %w", err)
-		}
-		if err := k8s.NewSecretDestination(client, ns, name).Install(ctx, destination.Credential{CertPEM: certPEM, KeyPEM: keyPEM}); err != nil {
-			return fmt.Errorf("write secret %s: %w", k.secret, err)
-		}
-		fmt.Printf("trstctl-agent: published identity into secret %s\n", k.secret)
 	}
 
 	var bridge *k8s.Bridge
@@ -202,14 +180,9 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 // changes, re-checking everything every k.resync and reporting posture after
 // each burst of changes and every k.reconcileEvery.
 //
-// The agent is a DaemonSet, so the controller first wins a coordination.k8s.io
-// Lease: without it every node would reconcile the same Issuer/ClusterIssuer/
-// TrustBundle objects. Signing and status writes are idempotent, so this is
-// about not multiplying API-server work and audit noise by the node count. A
-// follower idles and takes over within one lease duration if the holder dies,
-// and a holder that loses the lease stops its watches. Absent RBAC for leases,
-// it logs once and runs anyway: losing the controller entirely would be worse
-// than duplicating idempotent work.
+// The dedicated Deployment uses a coordination.k8s.io Lease to coordinate
+// watches across replacement pods. A follower takes over within one lease
+// duration when the holder stops.
 func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, postureClient *transport.AgentClient, k k8sOptions) error {
 	opts := k8s.RunOptions{
 		ClusterID: client.ClusterID(), ReportEvery: k.reconcileEvery, Resync: k.resync,
