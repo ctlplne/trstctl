@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -40,7 +41,6 @@ type SecretInjectionSpec struct {
 	Workloads              []SecretInjectionWorkloadRef `json:"workloads"`
 	Items                  []SecretInjectionItem        `json:"items"`
 	MountPath              string                       `json:"mountPath"`
-	AgentImage             string                       `json:"agentImage"`
 	RefreshIntervalSeconds int                          `json:"refreshIntervalSeconds"`
 }
 
@@ -76,9 +76,15 @@ type ignoredSecretValue struct{}
 func (ignoredSecretValue) UnmarshalJSON([]byte) error { return nil }
 
 type workloadTemplateState struct {
+	Metadata struct {
+		ResourceVersion string            `json:"resourceVersion"`
+		Labels          map[string]string `json:"labels"`
+		Annotations     map[string]string `json:"annotations"`
+	} `json:"metadata"`
 	Spec struct {
 		Template struct {
 			Metadata struct {
+				Labels      map[string]string `json:"labels"`
 				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
 			Spec struct {
@@ -90,11 +96,11 @@ type workloadTemplateState struct {
 }
 
 func tsiCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", ns, tsiPlural)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", url.PathEscape(ns), tsiPlural)
 }
 
 func tsiItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", ns, tsiPlural, name)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", url.PathEscape(ns), tsiPlural, url.PathEscape(name))
 }
 
 // ReconcileSecretInjectionNamespace reconciles every TrstctlSecretInjection in namespace.
@@ -118,13 +124,9 @@ func (r *Reconciler) ReconcileSecretInjectionNamespace(ctx context.Context, name
 	actions := make(map[string]Action, len(list.Items))
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Metadata.Name < list.Items[j].Metadata.Name })
 	for _, cr := range list.Items {
-		ns := cr.Metadata.Namespace
-		if ns == "" {
-			ns = namespace
-		}
-		action, err := r.ReconcileSecretInjection(ctx, ns, cr)
+		action, err := r.ReconcileSecretInjection(ctx, namespace, cr)
 		if err != nil {
-			return actions, fmt.Errorf("operator: reconcile secret injection %s/%s: %w", ns, cr.Metadata.Name, err)
+			return actions, fmt.Errorf("operator: reconcile secret injection %s/%s: %w", namespace, cr.Metadata.Name, err)
 		}
 		actions[cr.Metadata.Name] = action
 	}
@@ -134,11 +136,21 @@ func (r *Reconciler) ReconcileSecretInjectionNamespace(ctx context.Context, name
 // ReconcileSecretInjection patches opted-in workload pod templates with the
 // trstctl-agent secret-injection sidecar and app-container mounts/env references.
 func (r *Reconciler) ReconcileSecretInjection(ctx context.Context, namespace string, cr secretInjectionObject) (Action, error) {
+	for _, name := range []string{namespace, cr.Metadata.Name} {
+		if err := validateKubernetesName(name); err != nil {
+			return ActionNone, err
+		}
+	}
+	if r.secretInjectionImage == "" {
+		err := fmt.Errorf("operator: secret injection agent image is not configured")
+		_ = r.updateSecretInjectionStatus(ctx, namespace, cr.Metadata.Name, "Error", cr.Spec.SourceSecretName, "", nil, err.Error())
+		return ActionNone, err
+	}
 	if err := validateSecretInjectionSpec(cr.Spec); err != nil {
 		_ = r.updateSecretInjectionStatus(ctx, namespace, cr.Metadata.Name, "Error", cr.Spec.SourceSecretName, "", nil, err.Error())
 		return ActionNone, err
 	}
-	source, err := r.observeInjectionSourceSecret(ctx, namespace, cr.Spec.SourceSecretName)
+	source, err := r.observeInjectionSourceSecret(ctx, namespace, cr.Spec.SourceSecretName, cr.Metadata.Name)
 	if err != nil {
 		_ = r.updateSecretInjectionStatus(ctx, namespace, cr.Metadata.Name, "Error", cr.Spec.SourceSecretName, "", nil, err.Error())
 		return ActionNone, err
@@ -151,7 +163,7 @@ func (r *Reconciler) ReconcileSecretInjection(ctx context.Context, namespace str
 			return ActionNone, err
 		}
 	}
-	contentHash := secretInjectionContentHash(cr.Spec, source.contentHash)
+	contentHash := secretInjectionContentHash(cr.Spec, source.contentHash, r.secretInjectionImage)
 	injected, err := r.patchInjectionWorkloads(ctx, namespace, cr, contentHash)
 	if err != nil {
 		_ = r.updateSecretInjectionStatus(ctx, namespace, cr.Metadata.Name, "Error", cr.Spec.SourceSecretName, contentHash, injected, err.Error())
@@ -167,14 +179,20 @@ func (r *Reconciler) ReconcileSecretInjection(ctx context.Context, namespace str
 }
 
 func validateSecretInjectionSpec(spec SecretInjectionSpec) error {
-	if strings.TrimSpace(spec.SourceSecretName) == "" {
-		return fmt.Errorf("operator: TrstctlSecretInjection sourceSecretName is required")
+	if err := validateKubernetesName(spec.SourceSecretName); err != nil {
+		return fmt.Errorf("operator: TrstctlSecretInjection sourceSecretName: %w", err)
 	}
 	if len(spec.Workloads) == 0 {
 		return fmt.Errorf("operator: TrstctlSecretInjection workloads must name at least one workload")
 	}
 	if len(spec.Items) == 0 {
 		return fmt.Errorf("operator: TrstctlSecretInjection items must name at least one secret key")
+	}
+	if mount := strings.TrimSpace(spec.MountPath); mount != "" {
+		withinSecretMount := mount == secretInjectionTargetMount || strings.HasPrefix(mount, secretInjectionTargetMount+"/")
+		if path.Clean(mount) != mount || !withinSecretMount || strings.ContainsRune(mount, 0) {
+			return fmt.Errorf("operator: injection mountPath must be within %s", secretInjectionTargetMount)
+		}
 	}
 	for _, item := range spec.Items {
 		if strings.TrimSpace(item.Key) == "" {
@@ -185,6 +203,9 @@ func validateSecretInjectionSpec(spec SecretInjectionSpec) error {
 		}
 		if _, err := injectionItemPath(item); err != nil {
 			return err
+		}
+		if env := strings.TrimSpace(item.Env); env != "" && !validInjectionEnvName(env) {
+			return fmt.Errorf("operator: invalid injection environment name")
 		}
 	}
 	for _, ref := range spec.Workloads {
@@ -198,13 +219,27 @@ func validateSecretInjectionSpec(spec SecretInjectionSpec) error {
 	return nil
 }
 
+func validInjectionEnvName(name string) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+		if !letter && c != '_' && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 const namespacePlaceholder = "namespace"
 
 func injectionWorkloadItemPath(ns string, ref SecretInjectionWorkloadRef) (string, error) {
 	return workloadItemPath(ns, WorkloadRef{Kind: ref.Kind, Name: ref.Name})
 }
 
-func (r *Reconciler) observeInjectionSourceSecret(ctx context.Context, namespace, name string) (sourceSecretState, error) {
+func (r *Reconciler) observeInjectionSourceSecret(ctx context.Context, namespace, name, injectionName string) (sourceSecretState, error) {
 	st, body, err := r.client.do(ctx, http.MethodGet, secretItemPath(namespace, name), "", nil)
 	if err != nil {
 		return sourceSecretState{}, err
@@ -214,7 +249,7 @@ func (r *Reconciler) observeInjectionSourceSecret(ctx context.Context, namespace
 		return sourceSecretState{}, fmt.Errorf("operator: source Secret %s/%s not found", namespace, name)
 	}
 	if st/100 != 2 {
-		return sourceSecretState{}, fmt.Errorf("operator: get injection source Secret %s/%s: status %d: %s", namespace, name, st, string(body))
+		return sourceSecretState{}, fmt.Errorf("operator: get injection source Secret %s/%s: status %d", namespace, name, st)
 	}
 	var obj struct {
 		Metadata struct {
@@ -226,6 +261,9 @@ func (r *Reconciler) observeInjectionSourceSecret(ctx context.Context, namespace
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return sourceSecretState{}, fmt.Errorf("operator: decode injection source Secret %s/%s: %w", namespace, name, err)
 	}
+	if obj.Metadata.Annotations[secretInjectionNameAnnotation] != injectionName {
+		return sourceSecretState{}, fmt.Errorf("operator: source Secret has not approved this injection")
+	}
 	hash := strings.TrimSpace(obj.Metadata.Annotations[kubernetesSecretHashAnnotation])
 	if hash == "" {
 		hash = "rv:" + strings.TrimSpace(obj.Metadata.ResourceVersion)
@@ -236,12 +274,13 @@ func (r *Reconciler) observeInjectionSourceSecret(ctx context.Context, namespace
 	return sourceSecretState{contentHash: hash, keys: obj.Data}, nil
 }
 
-func secretInjectionContentHash(spec SecretInjectionSpec, sourceHash string) string {
+func secretInjectionContentHash(spec SecretInjectionSpec, sourceHash, image string) string {
 	var b bytes.Buffer
 	_ = json.NewEncoder(&b).Encode(struct {
 		SourceHash string
+		Image      string
 		Spec       SecretInjectionSpec
-	}{SourceHash: sourceHash, Spec: spec})
+	}{SourceHash: sourceHash, Image: image, Spec: spec})
 	return crypto.SHA256Hex(b.Bytes())
 }
 
@@ -259,29 +298,37 @@ func (r *Reconciler) patchInjectionWorkloads(ctx context.Context, namespace stri
 		if !needsPatch {
 			continue
 		}
-		st, body, err := r.client.do(ctx, http.MethodPatch, path, "application/merge-patch+json", patch)
+		st, _, err := r.client.do(ctx, http.MethodPatch, path, "application/json-patch+json", patch)
 		if err != nil {
 			return injected, err
 		}
 		if st/100 != 2 {
-			return injected, fmt.Errorf("operator: patch injected workload %s/%s: status %d: %s", namespace, ref.Name, st, string(body))
+			return injected, fmt.Errorf("operator: patch injected workload %s/%s: status %d", namespace, ref.Name, st)
 		}
 		injected = append(injected, strings.TrimSpace(ref.Kind)+"/"+ref.Name)
 	}
 	return injected, nil
 }
 
-func (r *Reconciler) injectionWorkloadPatch(ctx context.Context, path string, cr secretInjectionObject, ref SecretInjectionWorkloadRef, hash string) (map[string]any, bool, error) {
+func (r *Reconciler) injectionWorkloadPatch(ctx context.Context, path string, cr secretInjectionObject, ref SecretInjectionWorkloadRef, hash string) ([]map[string]any, bool, error) {
 	st, body, err := r.client.do(ctx, http.MethodGet, path, "", nil)
 	if err != nil {
 		return nil, false, err
 	}
+	defer secret.Wipe(body)
 	if st/100 != 2 {
-		return nil, false, fmt.Errorf("operator: get injected workload %s: status %d: %s", path, st, string(body))
+		return nil, false, fmt.Errorf("operator: get injected workload %s: status %d", path, st)
 	}
 	var live workloadTemplateState
 	if err := json.Unmarshal(body, &live); err != nil {
 		return nil, false, fmt.Errorf("operator: decode injected workload %s: %w", path, err)
+	}
+	if live.Metadata.Annotations[secretInjectionNameAnnotation] != cr.Metadata.Name {
+		return nil, false, fmt.Errorf("operator: workload has not approved this injection")
+	}
+	if ref.Name == "trstctl-operator" || strings.HasSuffix(ref.Name, "-control-plane") || strings.HasSuffix(ref.Name, "-signer") ||
+		live.Metadata.Labels[managedByLabel] == managedByOperator {
+		return nil, false, fmt.Errorf("operator: managed control-plane workload is not an injection target")
 	}
 	if live.Spec.Template.Metadata.Annotations[secretInjectionHashAnnotation] == hash {
 		return nil, false, nil
@@ -300,33 +347,34 @@ func (r *Reconciler) injectionWorkloadPatch(ctx context.Context, path string, cr
 		"emptyDir": map[string]any{"medium": "Memory"},
 	})
 
-	containers, err := injectedContainers(live.Spec.Template.Spec.Containers, cr.Spec, ref)
+	containers, err := injectedContainers(live.Spec.Template.Spec.Containers, cr.Spec, ref, r.secretInjectionImage)
 	if err != nil {
 		return nil, false, err
 	}
-	return map[string]any{
-		"spec": map[string]any{
-			"template": map[string]any{
-				"metadata": map[string]any{
-					"labels": map[string]any{
-						secretInjectionManagedLabel: "true",
-					},
-					"annotations": map[string]any{
-						secretInjectionHashAnnotation:   hash,
-						secretInjectionNameAnnotation:   cr.Metadata.Name,
-						secretInjectionSourceAnnotation: cr.Spec.SourceSecretName,
-					},
-				},
-				"spec": map[string]any{
-					"volumes":    volumes,
-					"containers": containers,
-				},
-			},
-		},
-	}, true, nil
+	labels := make(map[string]string, len(live.Spec.Template.Metadata.Labels)+1)
+	for key, value := range live.Spec.Template.Metadata.Labels {
+		labels[key] = value
+	}
+	labels[secretInjectionManagedLabel] = "true"
+	annotations := make(map[string]string, len(live.Spec.Template.Metadata.Annotations)+3)
+	for key, value := range live.Spec.Template.Metadata.Annotations {
+		annotations[key] = value
+	}
+	annotations[secretInjectionHashAnnotation] = hash
+	annotations[secretInjectionNameAnnotation] = cr.Metadata.Name
+	annotations[secretInjectionSourceAnnotation] = cr.Spec.SourceSecretName
+	patch := []map[string]any{
+		{"op": "test", "path": "/metadata/annotations/trstctl.com~1secret-injection-name", "value": cr.Metadata.Name},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": live.Metadata.ResourceVersion},
+		{"op": "add", "path": "/spec/template/metadata/labels", "value": labels},
+		{"op": "add", "path": "/spec/template/metadata/annotations", "value": annotations},
+		{"op": "add", "path": "/spec/template/spec/volumes", "value": volumes},
+		{"op": "add", "path": "/spec/template/spec/containers", "value": containers},
+	}
+	return patch, true, nil
 }
 
-func injectedContainers(existing []map[string]any, spec SecretInjectionSpec, ref SecretInjectionWorkloadRef) ([]map[string]any, error) {
+func injectedContainers(existing []map[string]any, spec SecretInjectionSpec, ref SecretInjectionWorkloadRef, image string) ([]map[string]any, error) {
 	containers := cloneNamedObjects(existing)
 	selected := map[string]bool{}
 	for _, name := range ref.Containers {
@@ -356,21 +404,21 @@ func injectedContainers(existing []map[string]any, spec SecretInjectionSpec, ref
 			if strings.TrimSpace(item.Env) == "" {
 				continue
 			}
-			containers[i] = addSecretEnv(containers[i], strings.TrimSpace(item.Env), spec.SourceSecretName, strings.TrimSpace(item.Key))
+			updated, err := addSecretEnv(containers[i], strings.TrimSpace(item.Env), spec.SourceSecretName, strings.TrimSpace(item.Key))
+			if err != nil {
+				return nil, err
+			}
+			containers[i] = updated
 		}
 	}
-	sidecar, err := secretInjectionSidecar(spec)
+	sidecar, err := secretInjectionSidecar(spec, image)
 	if err != nil {
 		return nil, err
 	}
 	return upsertNamedObject(containers, sidecar), nil
 }
 
-func secretInjectionSidecar(spec SecretInjectionSpec) (map[string]any, error) {
-	image := strings.TrimSpace(spec.AgentImage)
-	if image == "" {
-		image = defaultControlPlaneImage
-	}
+func secretInjectionSidecar(spec SecretInjectionSpec, image string) (map[string]any, error) {
 	interval := spec.RefreshIntervalSeconds
 	if interval <= 0 {
 		interval = 30
@@ -482,7 +530,7 @@ func addVolumeMount(container map[string]any, mount map[string]any) map[string]a
 	return container
 }
 
-func addSecretEnv(container map[string]any, envName, secretName, key string) map[string]any {
+func addSecretEnv(container map[string]any, envName, secretName, key string) (map[string]any, error) {
 	env, _ := container["env"].([]any)
 	out := make([]any, 0, len(env)+1)
 	for _, existing := range env {
@@ -492,7 +540,12 @@ func addSecretEnv(container map[string]any, envName, secretName, key string) map
 			continue
 		}
 		if got, _ := obj["name"].(string); got == envName {
-			continue
+			valueFrom, _ := obj["valueFrom"].(map[string]any)
+			secretRef, _ := valueFrom["secretKeyRef"].(map[string]any)
+			if secretRef["name"] == secretName && secretRef["key"] == key {
+				return container, nil
+			}
+			return nil, fmt.Errorf("operator: existing application environment is not managed by this injection")
 		}
 		out = append(out, existing)
 	}
@@ -506,7 +559,7 @@ func addSecretEnv(container map[string]any, envName, secretName, key string) map
 		},
 	})
 	container["env"] = out
-	return container
+	return container, nil
 }
 
 func (r *Reconciler) updateSecretInjectionStatus(ctx context.Context, namespace, name, phase, source, hash string, injected []string, message string) error {
@@ -521,7 +574,7 @@ func (r *Reconciler) updateSecretInjectionStatus(ctx context.Context, namespace,
 		status["injectedWorkloads"] = injected
 	}
 	if message != "" {
-		status["message"] = message
+		status["message"] = boundedSecretSyncStatusMessage(message)
 	} else {
 		// A merge patch must send null to remove an earlier failure reason.
 		status["message"] = nil

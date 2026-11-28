@@ -569,7 +569,7 @@ func secretInjectionObjectFixture(name string) map[string]any {
 		"metadata":   map[string]any{"name": name, "namespace": "trstctl-system"},
 		"spec": map[string]any{
 			"sourceSecretName": "payments-db",
-			"mountPath":        "/etc/trstctl/secrets",
+			"mountPath":        "/trstctl/secrets",
 			"items": []any{
 				map[string]any{"key": "password", "path": "db/password", "env": "DB_PASSWORD"},
 				map[string]any{"key": "api-key", "path": "api/key", "env": "PAYMENTS_API_KEY"},
@@ -603,6 +603,12 @@ func liveSyncedSecret(name, hash string) map[string]any {
 	}
 }
 
+func liveInjectionSourceSecret(name, hash, injectionName string) map[string]any {
+	obj := liveSyncedSecret(name, hash)
+	obj["metadata"].(map[string]any)["annotations"].(map[string]any)[secretInjectionNameAnnotation] = injectionName
+	return obj
+}
+
 func liveDeployment(name string, replicas int, image string) map[string]any {
 	configHash := ControlPlaneSpec{Replicas: replicas, Image: image}.desiredConfigHash()
 	return map[string]any{
@@ -630,7 +636,7 @@ func liveReloadDeployment(name string) map[string]any {
 	return map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": name, "namespace": "trstctl-system", "resourceVersion": "1", "annotations": map[string]any{kubernetesSecretNameAnnotation: "payments-db"}},
+		"metadata":   map[string]any{"name": name, "namespace": "trstctl-system", "resourceVersion": "1", "annotations": map[string]any{kubernetesSecretNameAnnotation: "payments-db", secretInjectionNameAnnotation: "payments-runtime"}},
 		"spec": map[string]any{
 			"template": map[string]any{
 				"metadata": map[string]any{"annotations": map[string]any{}},
@@ -654,7 +660,11 @@ func (m mapSecretResolver) ResolveSecret(_ context.Context, _ string, _ SecretSy
 
 // reconcilerForCluster wires a Reconciler to a fake cluster's httptest server.
 func reconcilerForCluster(srv *httptest.Server) *Reconciler {
-	return NewReconciler(NewClient(srv.URL, "fake-sa-token", srv.Client()))
+	r := NewReconciler(NewClient(srv.URL, "fake-sa-token", srv.Client()))
+	if err := r.ConfigureSecretInjectionAgentImage("ghcr.io/ctlplne/trstctl@sha256:" + strings.Repeat("a", 64)); err != nil {
+		panic(err)
+	}
+	return r
 }
 
 // TestReconcileCreatesMissingDeployment drives the full reconcile against the
@@ -1032,7 +1042,7 @@ func TestSecretSyncReloadPatchKeepsLiveApprovalPrecondition(t *testing.T) {
 func TestReconcileTrstctlSecretInjectionPatchesWorkloadCAPSECR05(t *testing.T) {
 	f := newFakeCluster()
 	f.secretInjections = []map[string]any{secretInjectionObjectFixture("payments-runtime")}
-	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "hash-v1")
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v1", "payments-runtime")
 	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
 	srv := httptest.NewServer(f.handler())
 	defer srv.Close()
@@ -1066,7 +1076,7 @@ func TestReconcileTrstctlSecretInjectionPatchesWorkloadCAPSECR05(t *testing.T) {
 		t.Fatal("injected workload missing content hash annotation")
 	}
 	app := containerByName(t, workload, "app")
-	if !containerHasMount(app, secretInjectionTargetVolume, "/etc/trstctl/secrets") {
+	if !containerHasMount(app, secretInjectionTargetVolume, "/trstctl/secrets") {
 		t.Fatal("app container missing injected secret mount")
 	}
 	env := containerEnv(app)
@@ -1097,7 +1107,7 @@ func TestReconcileTrstctlSecretInjectionPatchesWorkloadCAPSECR05(t *testing.T) {
 		t.Fatalf("idempotent injection reconcile patched workload again: %d patches", len(f.patched))
 	}
 
-	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "hash-v2")
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v2", "payments-runtime")
 	actions, err = r.ReconcileSecretInjectionNamespace(context.Background(), "trstctl-system")
 	if err != nil {
 		t.Fatalf("rotated source secret injection reconcile: %v", err)
@@ -1107,6 +1117,140 @@ func TestReconcileTrstctlSecretInjectionPatchesWorkloadCAPSECR05(t *testing.T) {
 	}
 	if got := deploymentTemplateAnnotation(t, f.deployments["payments-api"], secretInjectionHashAnnotation); got == "" || got == injectionHash {
 		t.Fatalf("rotated injection hash = %q, want changed from %q", got, injectionHash)
+	}
+}
+
+func TestSecretInjectionRequiresApprovedSourceAndWorkload(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "hash-v1")
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	delete(f.deployments["payments-api"]["metadata"].(map[string]any)["annotations"].(map[string]any), secretInjectionNameAnnotation)
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	var cr secretInjectionObject
+	if err := json.Unmarshal(mustJSON(t, secretInjectionObjectFixture("payments-runtime")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("source Secret without injection approval was accepted")
+	}
+	if len(f.patched) != 0 {
+		t.Fatal("workload changed without source approval")
+	}
+	f.secrets["payments-db"]["metadata"].(map[string]any)["annotations"].(map[string]any)[secretInjectionNameAnnotation] = cr.Metadata.Name
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("workload without injection approval was accepted")
+	}
+	if len(f.patched) != 0 {
+		t.Fatal("workload changed without its approval")
+	}
+}
+
+func TestSecretInjectionUsesOperatorPinnedImage(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v1", "payments-runtime")
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := NewReconciler(NewClient(srv.URL, "fixture-sa", srv.Client()))
+	fixture := secretInjectionObjectFixture("payments-runtime")
+	var cr secretInjectionObject
+	if err := json.Unmarshal(mustJSON(t, fixture), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("injection ran without an operator image")
+	}
+	if err := r.ConfigureSecretInjectionAgentImage("ghcr.io/ctlplne/trstctl:latest"); err == nil {
+		t.Fatal("mutable operator image was accepted")
+	}
+	image := "ghcr.io/ctlplne/trstctl@sha256:" + strings.Repeat("b", 64)
+	if err := r.ConfigureSecretInjectionAgentImage(image); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err != nil {
+		t.Fatal(err)
+	}
+	if got := containerByName(t, f.deployments["payments-api"], secretInjectionSidecarName)["image"]; got != image {
+		t.Fatalf("sidecar image = %v, want operator image", got)
+	}
+	firstHash := deploymentTemplateAnnotation(t, f.deployments["payments-api"], secretInjectionHashAnnotation)
+	nextImage := "ghcr.io/ctlplne/trstctl@sha256:" + strings.Repeat("c", 64)
+	if err := r.ConfigureSecretInjectionAgentImage(nextImage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err != nil {
+		t.Fatal(err)
+	}
+	if got := containerByName(t, f.deployments["payments-api"], secretInjectionSidecarName)["image"]; got != nextImage {
+		t.Fatalf("updated sidecar image = %v, want new operator image", got)
+	}
+	if nextHash := deploymentTemplateAnnotation(t, f.deployments["payments-api"], secretInjectionHashAnnotation); nextHash == firstHash {
+		t.Fatal("operator image change did not update the workload hash")
+	}
+}
+
+func TestSecretInjectionPatchKeepsLiveWorkloadApproval(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v1", "payments-runtime")
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	f.beforeDeploymentPatch = func(live map[string]any) {
+		delete(live["metadata"].(map[string]any)["annotations"].(map[string]any), secretInjectionNameAnnotation)
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	var cr secretInjectionObject
+	if err := json.Unmarshal(mustJSON(t, secretInjectionObjectFixture("payments-runtime")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("changed workload approval was accepted")
+	}
+	if hasContainer(f.deployments["payments-api"], secretInjectionSidecarName) {
+		t.Fatal("workload template changed after approval precondition")
+	}
+}
+
+func TestSecretInjectionExcludesManagedWorkloads(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v1", "payments-runtime")
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	f.deployments["payments-api"]["metadata"].(map[string]any)["labels"] = map[string]any{managedByLabel: managedByOperator}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	var cr secretInjectionObject
+	if err := json.Unmarshal(mustJSON(t, secretInjectionObjectFixture("payments-runtime")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretInjection(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("managed control-plane workload was accepted")
+	}
+	if len(f.patched) != 0 {
+		t.Fatal("managed control-plane workload was modified")
+	}
+}
+
+func TestSecretInjectionValidatesMountAndEnvironment(t *testing.T) {
+	var cr secretInjectionObject
+	if err := json.Unmarshal(mustJSON(t, secretInjectionObjectFixture("payments-runtime")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	cr.Spec.MountPath = "/etc/application"
+	if err := validateSecretInjectionSpec(cr.Spec); err == nil {
+		t.Fatal("mount outside the secret path was accepted")
+	}
+	cr.Spec.MountPath = "/trstctl/secrets"
+	cr.Spec.Items[0].Env = "INVALID-NAME"
+	if err := validateSecretInjectionSpec(cr.Spec); err == nil {
+		t.Fatal("invalid environment name was accepted")
+	}
+	cr.Spec.Items[0].Env = "DB_PASSWORD"
+	existing := []map[string]any{{"name": "app", "env": []any{map[string]any{"name": "DB_PASSWORD", "value": "existing"}}}}
+	if _, err := injectedContainers(existing, cr.Spec, cr.Spec.Workloads[0], "ghcr.io/ctlplne/trstctl@sha256:"+strings.Repeat("a", 64)); err == nil {
+		t.Fatal("existing application environment was replaced")
 	}
 }
 
@@ -1151,7 +1295,7 @@ func TestSecretInjectionRejectsMissingSourceKeyBeforeWorkloadPatch(t *testing.T)
 	spec := cr["spec"].(map[string]any)
 	spec["items"] = []any{map[string]any{"key": "missing", "path": "db/password"}}
 	f.secretInjections = []map[string]any{cr}
-	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "hash-v1")
+	f.secrets["payments-db"] = liveInjectionSourceSecret("payments-db", "hash-v1", "payments-runtime")
 	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
 	srv := httptest.NewServer(f.handler())
 	defer srv.Close()

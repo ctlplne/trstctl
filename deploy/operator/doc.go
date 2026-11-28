@@ -54,7 +54,10 @@
 // Secret labelled trstctl.com/operator-token=true, a managed target Secret for
 // updates, and trstctl.com/secret-sync-name=<resource> on reload workloads.
 // TrstctlSecretInjection: CRD -> workload pod-template injection
-// -> app mount/env. It is not a full informer/work-queue controller (it polls).
+// -> app mount/env. Injection requires a digest-pinned image configured on the
+// operator, a source Secret and workload annotated with the injection name,
+// and a mount beneath /trstctl/secrets. Managed control-plane workloads are
+// excluded. It is not a full informer/work-queue controller (it polls).
 // As the Helm chart (deploy/helm/trstctl) does, it creates the deployment KEK
 // (opt-in, generateKek) and the signer's authorization secret at their default
 // names when missing, keeps them when the control plane is deleted and never

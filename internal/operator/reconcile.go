@@ -247,8 +247,9 @@ type Reconciler struct {
 	client *Client
 	// deploymentName is the name of the control-plane Deployment the operator
 	// manages for a given TrstctlControlPlane (derived from the CR name).
-	deploymentSuffix string
-	secretResolver   SecretResolver
+	deploymentSuffix     string
+	secretResolver       SecretResolver
+	secretInjectionImage string
 }
 
 // NewReconciler returns a Reconciler using client for all API access.
@@ -268,6 +269,29 @@ func (r *Reconciler) ConfigureSecretSyncControlPlaneURL(raw string) error {
 		return fmt.Errorf("operator: HTTP secret resolver is not configured")
 	}
 	return resolver.ConfigureControlPlaneURL(raw)
+}
+
+// ConfigureSecretInjectionAgentImage selects the only sidecar image an
+// injection resource may deploy. A digest keeps repeated reconciles stable.
+func (r *Reconciler) ConfigureSecretInjectionAgentImage(image string) error {
+	r.secretInjectionImage = ""
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return nil
+	}
+	parts := strings.Split(image, "@sha256:")
+	if len(parts) != 2 || parts[0] == "" || len(parts[1]) != 64 || strings.ContainsAny(parts[0], " \t\r\n") {
+		return fmt.Errorf("operator: secret injection agent image must be pinned by sha256 digest")
+	}
+	for _, c := range parts[1] {
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f':
+		default:
+			return fmt.Errorf("operator: secret injection agent image must be pinned by sha256 digest")
+		}
+	}
+	r.secretInjectionImage = image
+	return nil
 }
 
 // deploymentName is the control-plane Deployment name the operator manages for

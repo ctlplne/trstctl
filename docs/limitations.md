@@ -9246,9 +9246,17 @@ as the default, a default-deny `NetworkPolicy`, and TLS.
   workloads require matching SecretSync ownership/approval metadata. For
   SecretInjection resources it
   reads source Secret metadata and key names, rejects missing requested
-  keys before patching, then patches the shipped
+  keys before patching, and requires a matching injection-name annotation on
+  both the source Secret and workload. The sidecar image is selected by the
+  operator's digest-pinned `--secret-injection-agent-image`; custom resources
+  cannot select an image or target the operator's managed control-plane
+  workloads. Approved mounts stay under `/trstctl/secrets`, and an existing
+  app environment variable is not replaced. The operator then patches the shipped
   `trstctl-agent --secret-inject` sidecar, app mounts, and optional env
-  references, and records `status.injectedWorkloads`. It is a real,
+  references, and records `status.injectedWorkloads`.
+  `TrstctlSecretInjection` write permission is workload-admin authority within
+  the source Secrets and workloads approved for that resource in the namespace.
+  It is a real,
   level-based reconcile loop (poll, diff, converge), not a stub; it speaks
   the Kubernetes API directly (no client-go/controller-runtime). The
   shipped operator manifest runs two replicas and `--leader-elect`; the

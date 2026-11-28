@@ -159,6 +159,8 @@ spec:
           command: ["/usr/local/bin/trstctl-operator"]
           # Add --secret-sync-control-plane-url=https://<trusted-origin> when
           # enabling SecretSync; the custom resource URL must match it.
+          # Add --secret-injection-agent-image=<image>@sha256:<digest> when
+          # enabling SecretInjection; the custom resource cannot choose an image.
           args: ["--leader-elect", "--leader-lease=trstctl-operator"]
           env:
             - name: POD_NAME

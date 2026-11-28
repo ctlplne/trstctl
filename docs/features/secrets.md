@@ -1990,6 +1990,18 @@ and wipes buffers. A missing requested key sets the CR to `Error` before a
 workload rollout. `Ready` reports a successful template patch; check workload
 pod readiness separately for sidecar runtime failures.
 
+To enable SecretInjection, configure the operator's
+`--secret-injection-agent-image=<image>@sha256:<digest>`. The source Secret and
+the target workload must each carry the top-level annotation
+`trstctl.com/secret-injection-name=<CR name>`, set by an administrator who can
+edit those resources. The operator will not inject into its own or managed
+control-plane workloads. `mountPath` stays under `/trstctl/secrets`; environment
+names use the Kubernetes variable pattern, and an existing app variable is kept.
+The custom resource cannot select a sidecar image.
+Grant write access to `TrstctlSecretInjection` as workload-admin authority for
+the source Secrets and workloads explicitly approved for that resource in the
+namespace.
+
 #### Rendering secrets into files for an application (A238)
 
 `trstctl-agent --secret-render-config render.yaml` keeps files current for an
