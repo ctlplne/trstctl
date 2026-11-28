@@ -3,6 +3,7 @@
 package acme
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	xacme "golang.org/x/crypto/acme"
+
+	"trstctl.com/trstctl/internal/crypto/acmekey"
 	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
-func TestACMEQuotaRejectsFlood(t *testing.T) {
+func TestACMENonceQuotaRotatesOldest(t *testing.T) {
 	nonceSrv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{
 		MaxNonces:                  1,
 		MaxPendingOrders:           1,
@@ -32,13 +36,35 @@ func TestACMEQuotaRejectsFlood(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("first nonce status = %d, want 204", rec.Code)
 	}
+	first := rec.Header().Get("Replay-Nonce")
 	rec = httptest.NewRecorder()
 	nonceSrv.newNonce(rec, httptest.NewRequest(http.MethodGet, "http://ca.test/acme/new-nonce", nil))
-	assertRateLimited(t, rec)
-	if got := len(nonceSrv.nonces); got != 1 {
-		t.Fatalf("nonce flood retained %d nonces, want quota-bound 1", got)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("next nonce status = %d, want 204", rec.Code)
 	}
+	if got := len(nonceSrv.nonces); got != 1 {
+		t.Fatalf("nonce pool retained %d nonces, want quota-bound 1", got)
+	}
+	if _, ok := nonceSrv.nonces[first]; ok {
+		t.Fatal("oldest nonce remained after pool rotation")
+	}
+}
 
+func TestACMESignedResponseMintsNonceAtPoolLimit(t *testing.T) {
+	srv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{MaxNonces: 1})
+	httpServer := httptest.NewServer(srv)
+	t.Cleanup(httpServer.Close)
+
+	client, err := acmekey.NewRSAClient(httpServer.URL + "/directory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Register(context.Background(), &xacme.Account{}, xacme.AcceptTOS); err != nil {
+		t.Fatalf("signed account response at nonce limit: %v", err)
+	}
+}
+
+func TestACMEQuotaRejectsPendingOrderOverflow(t *testing.T) {
 	orderSrv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{
 		MaxNonces:                  10,
 		MaxPendingOrders:           1,
@@ -53,7 +79,7 @@ func TestACMEQuotaRejectsFlood(t *testing.T) {
 	})
 	acct := &account{url: "http://ca.test/acme/acct/1", status: statusValid}
 	msg := &jose.ACMEMessage{Payload: []byte(`{"identifiers":[{"type":"dns","value":"one.quota.test"}]}`)}
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	orderSrv.newOrder(rec, httptest.NewRequest(http.MethodPost, "http://ca.test/acme/new-order", nil), msg, acct)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("first order status = %d, want 201: %s", rec.Code, rec.Body.String())

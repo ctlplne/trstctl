@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -799,8 +800,14 @@ func (s *Server) WithSharedState(state SharedState) *Server {
 	return s
 }
 
+// NonceSourceBudget is an optional shared admission for new-nonce requests.
+// Served mounts use it to apply one source budget across their replicas.
+type NonceSourceBudget interface {
+	TakeNonceSource(ctx context.Context, source string, limit int, window time.Duration) (bool, error)
+}
+
 // NonceLimit is how many live nonces this mount holds at most (its quota),
-// which a shared nonce state enforces across replicas.
+// which a shared nonce state enforces across replicas by rotating old slots.
 func (s *Server) NonceLimit() int { return s.quota.MaxNonces }
 
 // finalizeClaimTTL bounds how long a finalize may hold its order before
@@ -808,20 +815,33 @@ func (s *Server) NonceLimit() int { return s.quota.MaxNonces }
 const finalizeClaimTTL = 2 * time.Minute
 
 // mintSharedNonce mints a nonce in the shared state (P15-L7).
-func (s *Server) mintSharedNonce(ctx context.Context, now time.Time) (string, bool) {
-	b, _ := crypto.RandomBytes(16)
+func (s *Server) mintSharedNonce(ctx context.Context, now time.Time) (string, error) {
+	b, err := crypto.RandomBytes(16)
+	if err != nil {
+		return "", err
+	}
 	n := base64.RawURLEncoding.EncodeToString(b)
 	if err := s.shared.MintNonce(ctx, n, now.Add(s.quota.NonceTTL)); err != nil {
-		return "", false
+		return "", err
 	}
-	return n, true
+	return n, nil
 }
 
 func (s *Server) mintNonce(now time.Time) (string, bool) {
-	if len(s.nonces) >= s.quota.MaxNonces {
+	b, err := crypto.RandomBytes(16)
+	if err != nil {
 		return "", false
 	}
-	b, _ := crypto.RandomBytes(16)
+	if len(s.nonces) >= s.quota.MaxNonces {
+		var oldest string
+		var at time.Time
+		for nonce, minted := range s.nonces {
+			if oldest == "" || minted.Before(at) {
+				oldest, at = nonce, minted
+			}
+		}
+		delete(s.nonces, oldest)
+	}
 	n := base64.RawURLEncoding.EncodeToString(b)
 	s.nonces[n] = now
 	return n, true
@@ -885,25 +905,46 @@ func (s *Server) directoryMeta(base string) map[string]any {
 }
 
 func (s *Server) newNonce(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
 	now := time.Now()
-	s.pruneExpiredLocked(now)
-	if !s.consumeSourceLocked(sourceKey(r), "nonce", now) {
+	source := sourceKey(r)
+	if sharedBudget, ok := s.shared.(NonceSourceBudget); ok {
+		allowed, err := sharedBudget.TakeNonceSource(r.Context(), source, s.quota.MaxNewNoncesPerSource, s.quota.SourceWindow)
+		if err != nil {
+			s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the shared ACME source budget is unavailable")
+			return
+		}
+		if !allowed {
+			s.rateLimited(w, r, "too many ACME newNonce requests from this source")
+			return
+		}
+	} else {
+		s.mu.Lock()
+		s.pruneExpiredLocked(now)
+		allowed := s.consumeSourceLocked(source, "nonce", now)
 		s.mu.Unlock()
-		s.rateLimited(w, r, "too many ACME newNonce requests from this source")
-		return
+		if !allowed {
+			s.rateLimited(w, r, "too many ACME newNonce requests from this source")
+			return
+		}
 	}
 	var nonce string
 	var ok bool
 	if s.shared == nil {
+		s.mu.Lock()
+		s.pruneExpiredLocked(now)
 		nonce, ok = s.mintNonce(now)
 		s.mu.Unlock()
 	} else {
-		s.mu.Unlock()
-		nonce, ok = s.mintSharedNonce(r.Context(), now)
+		var err error
+		nonce, err = s.mintSharedNonce(r.Context(), now)
+		if err != nil {
+			s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the shared ACME nonce state is unavailable")
+			return
+		}
+		ok = true
 	}
 	if !ok {
-		s.rateLimited(w, r, "too many outstanding ACME nonces")
+		s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "ACME nonce generation is unavailable")
 		return
 	}
 	w.Header().Set("Replay-Nonce", nonce)
@@ -1053,10 +1094,16 @@ func (s *Server) jwsWithAccountLock(h jwsHandler, exclusive bool) http.HandlerFu
 			nonce, ok = s.mintNonce(now)
 			s.mu.Unlock()
 		} else {
-			nonce, ok = s.mintSharedNonce(r.Context(), time.Now())
+			var err error
+			nonce, err = s.mintSharedNonce(r.Context(), time.Now())
+			if err != nil {
+				s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "the shared ACME nonce state is unavailable")
+				return
+			}
+			ok = true
 		}
 		if !ok {
-			s.rateLimited(w, r, "too many outstanding ACME nonces")
+			s.problem(w, r, http.StatusServiceUnavailable, "serverInternal", "ACME nonce generation is unavailable")
 			return
 		}
 		w.Header().Set("Replay-Nonce", nonce)
@@ -2134,7 +2181,15 @@ func (s *Server) MarkEarlyRenewalContext(ctx context.Context, certID string) err
 // forwarded (M1-L1).
 func sourceKey(r *http.Request) string {
 	if ip := netsec.ClientIP(r); ip != "" {
-		return ip
+		addr, err := netip.ParseAddr(ip)
+		if err != nil {
+			return ip
+		}
+		addr = addr.Unmap()
+		if addr.Is6() {
+			return netip.PrefixFrom(addr, 64).Masked().String()
+		}
+		return addr.String()
 	}
 	return "unknown"
 }

@@ -4,18 +4,17 @@ package store_test
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"trstctl.com/trstctl/internal/store"
 )
 
 // P15-L7: an ACME nonce is redeemed once, by any replica, while it lives,
 // and only by its own tenant; a tenant holds at most its limit of live
-// nonces. An order's finalize claim belongs to one holder until it lapses or
+// nonces while old slots rotate out. An order's finalize claim belongs to one holder until it lapses or
 // is released, and its holder may renew it.
 func TestACMEReplicaStateIsSingleUseAcrossReplicasP15L7(t *testing.T) {
 	s := newStore(t)
@@ -50,8 +49,14 @@ func TestACMEReplicaStateIsSingleUseAcrossReplicasP15L7(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.MintACMENonce(ctx, tenantID, "p15l7-c", later, 2); !errors.Is(err, store.ErrACMENonceLimit) {
-		t.Fatalf("a nonce past the limit = %v", err)
+	if err := s.MintACMENonce(ctx, tenantID, "p15l7-c", later, 2); err != nil {
+		t.Fatalf("nonce pool rotation: %v", err)
+	}
+	if ok, err := s.RedeemACMENonce(ctx, tenantID, "p15l7-a"); err != nil || ok {
+		t.Fatalf("oldest nonce after rotation = %v %v", ok, err)
+	}
+	if ok, err := s.RedeemACMENonce(ctx, tenantID, "p15l7-c"); err != nil || !ok {
+		t.Fatalf("newest nonce after rotation = %v %v", ok, err)
 	}
 	if err := s.MintACMENonce(ctx, otherTenant, "p15l7-c", later, 2); err != nil {
 		t.Fatalf("another tenant's nonce: %v", err)
@@ -82,5 +87,37 @@ func TestACMEReplicaStateIsSingleUseAcrossReplicasP15L7(t *testing.T) {
 	}
 	if !claim("replica-c", later) {
 		t.Fatal("a lapsed claim was not taken over")
+	}
+}
+
+func TestACMENoncePoolStaysBoundedAcrossConcurrentMints(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	const tenantID = "a1507000-0000-4000-8b01-000000000010"
+	seedTenant(t, s, tenantID)
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- s.MintACMENonce(ctx, tenantID, fmt.Sprintf("nonce-%02d", i), time.Now().Add(time.Minute), 2)
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var live int
+	if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM acme_nonces WHERE tenant_id = $1 AND expires_at > now()`, tenantID).Scan(&live)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if live != 2 {
+		t.Fatalf("live nonce count = %d, want 2", live)
 	}
 }

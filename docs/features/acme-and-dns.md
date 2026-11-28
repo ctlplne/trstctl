@@ -55,6 +55,14 @@ signer-issued leaf first and the exact public issuing certificate second. The sa
 ordered bytes survive ACME state replay, so strict clients such as Certbot can build
 their `cert.pem` and `fullchain.pem` artifacts after either issuance or restart.
 
+The ACME nonce pool stays bounded while new requests continue: when it fills,
+the oldest unused nonce is replaced. A client holding one of those older nonces
+may receive `badNonce` and should retry with the fresh `Replay-Nonce` from the
+response. Served replicas share a per-source new-nonce budget; IPv6 addresses
+within one /64 count as one source. Idle source budgets are removed after they
+have fully refilled. A temporary loss of shared nonce state returns `503` so
+clients can retry without treating it as a quota decision.
+
 Each new order has a durable issuance identity. A renewal order issues a new
 certificate even when the client reuses its key and sends identical CSR bytes;
 retrying the same order returns its original certificate. The identity survives

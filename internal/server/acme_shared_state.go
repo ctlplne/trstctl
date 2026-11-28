@@ -35,6 +35,12 @@ func (a acmeSharedState) RedeemNonce(ctx context.Context, nonce string) (bool, e
 	return a.store.RedeemACMENonce(ctx, a.tenantID, crypto.SHA256Hex([]byte(nonce)))
 }
 
+func (a acmeSharedState) TakeNonceSource(ctx context.Context, source string, limit int, window time.Duration) (bool, error) {
+	allowed, _, err := a.store.RateLimitTakeACMENonceSource(ctx, a.tenantID,
+		crypto.SHA256Hex([]byte(source)), limit, window)
+	return allowed, err
+}
+
 func (a acmeSharedState) ClaimFinalize(ctx context.Context, orderID string, until time.Time) (bool, error) {
 	return a.store.ClaimACMEFinalize(ctx, a.tenantID, orderID, a.holder, until)
 }

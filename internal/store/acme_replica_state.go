@@ -4,27 +4,24 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrACMENonceLimit is a nonce refused because the tenant already holds its
-// limit of live ACME nonces (P15-L7).
-var ErrACMENonceLimit = errors.New("store: the tenant's live ACME nonces are at their limit")
-
 // MintACMENonce records a nonce, by its digest, that any replica may redeem
-// once until it expires (P15-L7). Each call first clears up to 100 of the
-// tenant's expired nonces and finalize claims. With limit > 0 the tenant holds
-// at most limit live nonces; mints in flight at the same moment may each pass
-// the count.
+// once until it expires (P15-L7). A tenant's oldest unredeemed nonce rotates
+// out when the live pool reaches its limit. Mints serialize per tenant so the
+// limit remains exact across replicas.
 func (s *Store) MintACMENonce(ctx context.Context, tenantID, digest string, expires time.Time, limit int) error {
 	if tenantID == "" || digest == "" || expires.IsZero() {
 		return fmt.Errorf("store: MintACMENonce requires a tenant, digest and expiry (AN-1)")
 	}
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('acme-nonce:' || $1, 0))`, tenantID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM acme_nonces
 			WHERE ctid IN (SELECT ctid FROM acme_nonces WHERE tenant_id = $1 AND expires_at <= now() LIMIT 100)`, tenantID); err != nil {
 			return err
@@ -35,12 +32,16 @@ func (s *Store) MintACMENonce(ctx context.Context, tenantID, digest string, expi
 		}
 		if limit > 0 {
 			var live int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM acme_nonces
-				WHERE tenant_id = $1 AND expires_at > now() LIMIT $2) AS live`, tenantID, limit).Scan(&live); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM acme_nonces
+				WHERE tenant_id = $1 AND expires_at > now()`, tenantID).Scan(&live); err != nil {
 				return err
 			}
 			if live >= limit {
-				return ErrACMENonceLimit
+				if _, err := tx.Exec(ctx, `DELETE FROM acme_nonces WHERE tenant_id = $1 AND nonce_digest IN
+					(SELECT nonce_digest FROM acme_nonces WHERE tenant_id = $1 AND expires_at > now()
+					 ORDER BY expires_at, nonce_digest LIMIT $2)`, tenantID, live-limit+1); err != nil {
+					return err
+				}
 			}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO acme_nonces (tenant_id, nonce_digest, expires_at) VALUES ($1, $2, $3)

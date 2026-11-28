@@ -21,15 +21,39 @@ func (s *Store) RateLimitTake(ctx context.Context, tenantID, bucket string, capa
 	return s.RateLimitTakeCost(ctx, tenantID, bucket, capacity, refillPerSec, 1)
 }
 
+// RateLimitTakeACMENonceSource applies the shared source budget and releases
+// idle source rows in the same tenant transaction. One request can create at
+// most one bucket, while this pass can remove 100 fully refilled buckets.
+func (s *Store) RateLimitTakeACMENonceSource(ctx context.Context, tenantID, sourceDigest string, limit int, window time.Duration) (bool, time.Duration, error) {
+	if window <= 0 {
+		return false, 0, errors.New("store: invalid ACME source window")
+	}
+	return s.rateLimitTakeCost(ctx, tenantID, "acme:nonce-source:"+sourceDigest,
+		float64(limit), float64(limit)/window.Seconds(), 1, window)
+}
+
 // RateLimitTakeCost charges a weighted amount to the same durable token bucket.
 // Callers use bytes as tokens to bound retained event volume across replicas.
 func (s *Store) RateLimitTakeCost(ctx context.Context, tenantID, bucket string, capacity, refillPerSec, cost float64) (allowed bool, retryAfter time.Duration, err error) {
+	return s.rateLimitTakeCost(ctx, tenantID, bucket, capacity, refillPerSec, cost, 0)
+}
+
+func (s *Store) rateLimitTakeCost(ctx context.Context, tenantID, bucket string, capacity, refillPerSec, cost float64, acmeSourceWindow time.Duration) (allowed bool, retryAfter time.Duration, err error) {
 	if capacity <= 0 || refillPerSec < 0 || cost <= 0 || cost > capacity ||
 		math.IsNaN(capacity) || math.IsNaN(refillPerSec) || math.IsNaN(cost) ||
 		math.IsInf(capacity, 0) || math.IsInf(refillPerSec, 0) || math.IsInf(cost, 0) {
 		return false, 0, errors.New("store: invalid rate limit capacity, refill, or cost")
 	}
 	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if acmeSourceWindow > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM rate_limits WHERE tenant_id = $1 AND bucket IN
+				(SELECT bucket FROM rate_limits WHERE tenant_id = $1
+				 AND bucket LIKE 'acme:nonce-source:%'
+				 AND updated_at < now() - ($2 * interval '1 second')
+				 ORDER BY updated_at LIMIT 100)`, tenantID, 2*acmeSourceWindow.Seconds()); err != nil {
+				return err
+			}
+		}
 		var tokens, elapsedSeconds float64
 		// Elapsed time is measured by the DATABASE, not this process. updated_at is
 		// written with the database's now(), so comparing it against the app clock

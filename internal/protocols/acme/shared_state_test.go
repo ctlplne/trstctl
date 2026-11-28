@@ -23,9 +23,46 @@ import (
 
 // sharedState is the state two replicas share, as the served store keeps it.
 type sharedState struct {
-	mu     sync.Mutex
-	nonces map[string]time.Time
-	claims map[string]time.Time
+	mu      sync.Mutex
+	nonces  map[string]time.Time
+	claims  map[string]time.Time
+	sources map[string]int
+}
+
+func (s *sharedState) TakeNonceSource(_ context.Context, source string, limit int, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sources == nil {
+		s.sources = make(map[string]int)
+	}
+	if s.sources[source] >= limit {
+		return false, nil
+	}
+	s.sources[source]++
+	return true, nil
+}
+
+func TestACMENonceSourceBudgetSharedAcrossReplicas(t *testing.T) {
+	shared := &sharedState{nonces: map[string]time.Time{}}
+	quota := acmesrv.QuotaConfig{MaxNonces: 2, MaxNewNoncesPerSource: 1, SourceWindow: time.Minute}
+	first := acmesrv.New(nil, acmesrv.AcceptAll{}).WithQuota(quota).WithSharedState(shared)
+	second := acmesrv.New(nil, acmesrv.AcceptAll{}).WithQuota(quota).WithSharedState(shared)
+	request := func(srv *acmesrv.Server, remote string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://ca.test/acme/new-nonce", nil)
+		req.RemoteAddr = remote
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := request(first, "[2001:db8:1:2::1]:1234"); rec.Code != http.StatusNoContent {
+		t.Fatalf("first source status = %d", rec.Code)
+	}
+	if rec := request(second, "[2001:db8:1:2::2]:1234"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("same IPv6 prefix on another replica status = %d", rec.Code)
+	}
+	if rec := request(second, "[2001:db8:1:3::1]:1234"); rec.Code != http.StatusNoContent {
+		t.Fatalf("another IPv6 prefix status = %d", rec.Code)
+	}
 }
 
 func (s *sharedState) MintNonce(_ context.Context, nonce string, expires time.Time) error {
