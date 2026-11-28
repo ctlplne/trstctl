@@ -1,7 +1,7 @@
 # Runbook: outbox dead letters (OPS-DLQ-001)
 
 **Alert:** `TrstctlOutboxDeadLetterDepth` — `trstctl_outbox_deadletter_depth > 0 for 15m`,
-labeled by a closed `destination` family. `/metrics` is unauthenticated, so it
+labeled by a closed `destination` family. `/metrics` requires the operator scrape token, so it
 names no tenant or receiver coordinate; list the exact rows in triage step 1.
 
 An outbox row is dead-lettered when it exhausts its delivery attempts: its

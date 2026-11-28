@@ -219,6 +219,11 @@ spec:
             {{- end }}
             - name: cp-data
               mountPath: /data
+            {{- if and .Values.metrics .Values.metrics.existingSecret }}
+            - name: metrics-token
+              mountPath: /etc/trstctl/metrics
+              readOnly: true
+            {{- end }}
             - name: kek
               mountPath: /etc/trstctl/kek
               readOnly: true
@@ -269,6 +274,12 @@ spec:
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
             defaultMode: 0440
+        {{- if and .Values.metrics .Values.metrics.existingSecret }}
+        - name: metrics-token
+          secret:
+            secretName: {{ .Values.metrics.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
         {{- if and .Values.nats .Values.nats.existingSecret }}
         - name: nats-auth
           secret:

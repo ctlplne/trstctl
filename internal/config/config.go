@@ -1542,6 +1542,9 @@ func (p Protocols) ValidateTenantBindings(defaultTenant string) []error {
 type Server struct {
 	Addr string `json:"addr"`
 	TLS  TLS    `json:"tls"`
+	// MetricsTokenFile is an operator-owned file containing a 256-bit scrape
+	// token as 64 lowercase hex characters. Empty disables /metrics.
+	MetricsTokenFile string `json:"metrics_token_file,omitempty"`
 	// CORSAllowedOrigins is the explicit allow-list of browser Origins permitted to
 	// make cross-origin requests to the API (SEC-003). Empty (the default) means
 	// same-origin only: the served console and the API share an origin, so no
@@ -4282,6 +4285,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setCSV(getenv, "TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS", &c.CBOM.PrivateEgressCIDRs)
 	setCSV(getenv, "TRSTCTL_CBOM_HOST_ROOTS", &c.CBOM.HostRoots)
 	setString(getenv, "TRSTCTL_SERVER_ADDR", &c.Server.Addr)
+	setString(getenv, "TRSTCTL_METRICS_TOKEN_FILE", &c.Server.MetricsTokenFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_MODE", &c.Server.TLS.Mode)
 	setString(getenv, "TRSTCTL_SERVER_TLS_CERT_FILE", &c.Server.TLS.CertFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_KEY_FILE", &c.Server.TLS.KeyFile)

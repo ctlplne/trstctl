@@ -11,7 +11,7 @@ readiness-probed.
 | --- | --- | --- |
 | `/healthz` | **Liveness** — the process is up and the signer (if configured) is reachable. | none |
 | `/readyz` | **Readiness** — probes PostgreSQL, NATS JetStream, the durable projection tail, the signer, whether the SSH revocation list can be served current (`ssh_krl`, when the SSH CA is served), and whether audit history can be read (`audit_read`); returns `200` when all are trustworthy, `503` with a per-dependency verdict otherwise. | none |
-| `/metrics` | **Prometheus** metrics in the text exposition format. | none |
+| `/metrics` | **Prometheus** metrics in the text exposition format. | Operator scrape bearer token; disabled until configured. |
 
 `/readyz` is the Kubernetes readiness-probe target: a dropped dependency flips it
 to 503 and removes the pod from rotation, while `/healthz` (liveness) stays green
@@ -44,7 +44,7 @@ do not train monitors to disable certificate verification.
 
 ```bash
 curl -fsS --cacert "$TRSTCTL_CA_FILE" https://localhost:8443/readyz # {"status":"ok","checks":{"audit_read":"ok","db":"ok","nats":"ok","projection":"ok","signer":"ok","ssh_krl":"ok"}}
-curl -fsS --cacert "$TRSTCTL_CA_FILE" https://localhost:8443/metrics
+curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" https://localhost:8443/metrics
 ```
 
 The leader retries a failed projection tail. Once it applies the failed sequence,
@@ -68,7 +68,7 @@ stream, weaken the generation fence, or serialize unrelated readers.
 The control plane emits, at minimum:
 
 - `trstctl_http_requests_total{method,route,code}` — HTTP request counts by
-  method, normalized route, and status code.
+  method, registered route pattern, and status code.
 - `trstctl_http_request_duration_seconds{method,route}` — a latency histogram
   (with `_bucket`, `_sum`, `_count`).
 - `trstctl_signer_up` — `1` when the out-of-process signer is healthy, else `0`.
@@ -264,7 +264,7 @@ verification claim.
 
 The control plane logs structured JSON (or text — set `TRSTCTL_LOG_FORMAT`) via
 `log/slog`. Each request emits one access-log record carrying the `trace_id`
-field plus method, normalized route, status, response size, and duration.
+field plus method, registered route pattern, status, response size, and duration.
 
 Logs contain zero secret material: the access log never records the
 `Authorization` header, the request body, or the query string — only the method,
@@ -329,8 +329,25 @@ histograms would make those SLO alerts more exact without weakening AN-4.
 | --- | --- | --- |
 | `TRSTCTL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `TRSTCTL_LOG_FORMAT` | `json` | `json` or `text`. |
+| `TRSTCTL_METRICS_TOKEN_FILE` | empty | Path to a file containing exactly 64 lowercase hexadecimal characters with no newline. Empty disables `/metrics`. |
 
-`/metrics` and `/readyz` are always served and unauthenticated; restrict them at
-your ingress / network policy if you do not want them publicly reachable. No metric
-carries a tenant label: the metrics registry refuses one at registration, so
-per-tenant detail stays behind the authenticated, tenant-scoped API.
+Generate the scrape token with `openssl rand -hex 32 | tr -d '\n' > metrics-token`,
+protect the file with mode `0600`, and point `TRSTCTL_METRICS_TOKEN_FILE` at it.
+For a manual scrape, set `TRSTCTL_METRICS_CURL_CONFIG` to a mode-`0600` curl
+config file containing `header = "Authorization: Bearer <token>"`, using the
+token from the protected file. Prometheus Operator deployments set
+`metrics.existingSecret` to a Secret containing the token under
+`metrics.existingSecretKey` (default `token`) and enable
+`metrics.serviceMonitor.enabled`; the chart mounts the Secret and adds a bearer
+credential reference to the ServiceMonitor. If the ServiceMonitor is in a
+different namespace, put the same Secret name and key in that namespace too:
+Prometheus resolves its credential reference there. Plain scrape annotations
+require the operator to configure bearer authorization in Prometheus separately.
+Restart the control-plane pods after rotating the token file or Secret so the
+scrape credential digest is reloaded.
+
+Unconfigured `/metrics` returns 404; a configured endpoint requires the bearer
+token and uses the bounded public HTTP worker pool. `/readyz` remains public
+with its limited verdicts. Request metrics, traces, and access logs use router
+patterns, so tenant path segments do not become telemetry labels. No metric
+carries a tenant label: the registry refuses one at registration.

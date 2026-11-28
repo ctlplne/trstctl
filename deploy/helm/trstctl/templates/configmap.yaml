@@ -13,6 +13,10 @@ metadata:
 data:
   # Served API + transport (R1.3).
   TRSTCTL_SERVER_ADDR: {{ .Values.server.addr | quote }}
+  {{- if and .Values.metrics .Values.metrics.existingSecret }}
+  {{- $metricsKey := required "metrics.existingSecretKey is required when metrics.existingSecret is set" .Values.metrics.existingSecretKey }}
+  TRSTCTL_METRICS_TOKEN_FILE: "/etc/trstctl/metrics/{{ $metricsKey }}"
+  {{- end }}
   TRSTCTL_LOG_FORMAT: {{ .Values.server.logFormat | quote }}
   TRSTCTL_SERVER_TLS_MODE: {{ .Values.tls.mode | quote }}
   TRSTCTL_DEV_ALLOW_PLAINTEXT: {{ .Values.tls.allowPlaintextDev | quote }}

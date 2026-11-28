@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/observ"
 )
 
@@ -102,13 +103,17 @@ func TestMetricsEndpointSamplesBulkheadStats(t *testing.T) {
 	}
 
 	reg := observ.NewRegistry()
+	token := strings.Repeat("a", 64)
 	srv := &Server{
-		registry:   reg,
-		bulk:       set,
-		mBulkheads: observ.NewBulkheadMetrics(reg),
+		registry:           reg,
+		bulk:               set,
+		mBulkheads:         observ.NewBulkheadMetrics(reg),
+		metricsTokenDigest: crypto.SHA256Sum([]byte(token)),
 	}
 	rec := httptest.NewRecorder()
-	srv.metricsHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	srv.metricsHandler().ServeHTTP(rec, request)
 	out := rec.Body.String()
 	for _, want := range []string{
 		`trstctl_bulkhead_workers{subsystem="outbox"} 1`,

@@ -29,6 +29,7 @@ func TestMiddlewareCorrelationAndRedaction(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/owners", strings.NewReader(`{"token":"S3CRET-BODY-VALUE"}`))
+	req.Pattern = "/api/v1/owners"
 	req.Header.Set("Authorization", "Bearer trstctl_pat_SUPERSECRETTOKEN")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

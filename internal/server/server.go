@@ -132,8 +132,9 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
-	eventProtection *eventProtectionRuntime // owned by the opened source, never recreated by Build
-	FIPSRequired    bool                    // resolved, fail-closed control-plane startup assertion
+	eventProtection    *eventProtectionRuntime // owned by the opened source, never recreated by Build
+	FIPSRequired       bool                    // resolved, fail-closed control-plane startup assertion
+	MetricsTokenDigest []byte                  // hash of operator scrape credential; absent disables /metrics
 	// TenantAuthFactory is supplied only by the licensed tenant-auth attach seam.
 	TenantAuthFactory editionseam.TenantAuthFactory
 	// AuditComplianceFactory is attached only for licensed audit compliance.
@@ -800,6 +801,7 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
+	metricsTokenDigest []byte
 	tenantServiceCheck tenancy.ServiceCheck
 	tenantServices     deferredTenantServices
 	store              *store.Store
@@ -1318,6 +1320,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	}
 	warnRetiredOutboundEnvCredentialRefs(d.Logger, d.LegacyOutboundEnvCredentialRefs, outboundCredentials)
 	s = &Server{
+		metricsTokenDigest:        append([]byte(nil), d.MetricsTokenDigest...),
 		tenantServiceCheck:        d.TenantServiceCheck,
 		machineCredentialUseLimit: d.MachineCredentialUseLimit,
 		store:                     d.Store,
@@ -3147,7 +3150,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	consoleHandler := webui.Handler(webui.Assets())
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.readiness.Handler())
-	mux.Handle("GET /metrics", s.metricsHandler())
+	mux.Handle("GET /metrics", publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, s.metricsHandler())))
 	mux.Handle("/api/v1/graph", heavyHandler)
 	mux.Handle("/api/v1/graph/", heavyHandler)
 	mux.Handle("/api/v1/risk/", heavyHandler)
@@ -3210,7 +3213,13 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	// refreshes into a protocol 404 even though in-app navigation works.
 	mux.Handle("/ssh", consoleHandler)
 	mux.Handle("/", consoleHandler)
-	mw := observ.NewMiddleware(observ.Options{Logger: s.logger, Tracer: s.tracer, Registry: s.registry})
+	mw := observ.NewMiddleware(observ.Options{
+		Logger: s.logger, Tracer: s.tracer, Registry: s.registry,
+		RoutePattern: func(r *http.Request) string {
+			_, pattern := mux.Handler(r)
+			return pattern
+		},
+	})
 	// The client behind each request is resolved once, before anything keys a
 	// limit or a usage record on it (M1-L1).
 	s.agentHTTPRenewalHandler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, a.AgentRenewalHandler()))))
@@ -4931,6 +4940,16 @@ func (s *Server) sampleStorePools() {
 func (s *Server) metricsHandler() http.Handler {
 	registryHandler := s.registry.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if len(s.metricsTokenDigest) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		if !s.metricsAuthorized(r) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+			http.Error(w, "metrics scrape credential required", http.StatusUnauthorized)
+			return
+		}
 		s.sampleAuditAppendFailures()
 		s.sampleBulkheads()
 		s.sampleStorePools()

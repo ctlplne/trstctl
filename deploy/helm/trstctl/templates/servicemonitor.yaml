@@ -1,4 +1,6 @@
-{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if and .Values.metrics .Values.metrics.serviceMonitor .Values.metrics.serviceMonitor.enabled }}
+{{- $metricsSecret := required "metrics.existingSecret is required when metrics.serviceMonitor.enabled=true" .Values.metrics.existingSecret }}
+{{- $metricsKey := required "metrics.existingSecretKey is required when metrics.serviceMonitor.enabled=true" .Values.metrics.existingSecretKey }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -30,6 +32,11 @@ spec:
       scheme: {{ .Values.metrics.serviceMonitor.scheme | quote }}
       interval: {{ .Values.metrics.serviceMonitor.interval | quote }}
       scrapeTimeout: {{ .Values.metrics.serviceMonitor.scrapeTimeout | quote }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ $metricsSecret | quote }}
+          key: {{ $metricsKey | quote }}
       {{- with .Values.metrics.serviceMonitor.tlsConfig }}
       tlsConfig:
         {{- toYaml . | nindent 8 }}

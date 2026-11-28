@@ -1530,7 +1530,8 @@ func defaultishValues() map[string]any {
 		"server":           map[string]any{"addr": ":8443", "logFormat": "json"},
 		"service":          map[string]any{"type": "ClusterIP", "port": 8443, "annotations": map[string]any{}},
 		"metrics": map[string]any{
-			"serviceAnnotations": map[string]any{"enabled": true, "path": "/metrics", "scheme": "https", "port": ""},
+			"existingSecret": "", "existingSecretKey": "token",
+			"serviceAnnotations": map[string]any{"enabled": false, "path": "/metrics", "scheme": "https", "port": ""},
 			"serviceMonitor": map[string]any{
 				"enabled": false, "namespace": "", "interval": "30s", "scrapeTimeout": "10s",
 				"path": "/metrics", "scheme": "https", "portName": "https",

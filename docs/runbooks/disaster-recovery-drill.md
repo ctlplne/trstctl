@@ -104,7 +104,7 @@ breach. Negative or malformed objective durations fail configuration validation.
 
 ```sh
 curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/readyz
-curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep 'trstctl_signer_up\|trstctl_event_log_replicas'
+curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep 'trstctl_signer_up\|trstctl_event_log_replicas'
 trstctl-cli certificates list --limit 50
 trstctl-cli agents list
 ```
@@ -206,7 +206,7 @@ helm upgrade --install trstctl deploy/helm/trstctl \
 
 kubectl -n trstctl-restore rollout status deployment/trstctl --timeout=10m
 curl -fsS --cacert "$TRSTCTL_RESTORE_CA_FILE" https://restore-cp.example.com/readyz
-curl -fsS --cacert "$TRSTCTL_RESTORE_CA_FILE" https://restore-cp.example.com/metrics | grep trstctl_signer_up
+curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_RESTORE_CA_FILE" https://restore-cp.example.com/metrics | grep trstctl_signer_up
 ```
 
 If isolated signer mode is enabled, also wait for the signer deployment:

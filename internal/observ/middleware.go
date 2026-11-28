@@ -20,20 +20,21 @@ var defaultBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5,
 
 // Options configures the HTTP observability middleware.
 type Options struct {
-	Logger   *slog.Logger // structured request log sink; a nil logger discards
-	Tracer   *Tracer      // distributed tracing; nil yields a no-op tracer
-	Registry *Registry    // metrics sink; nil disables request metrics
+	Logger       *slog.Logger               // structured request log sink; a nil logger discards
+	Tracer       *Tracer                    // distributed tracing; nil yields a no-op tracer
+	Registry     *Registry                  // metrics sink; nil disables request metrics
+	RoutePattern func(*http.Request) string // trusted router match; empty uses Request.Pattern
 }
 
 // Middleware instruments HTTP requests with tracing, metrics, and a structured
-// access log. It records ZERO secret material: it logs the method, the normalized
-// route, and the status — never the Authorization header, the body, or the query
-// string (AN-8).
+// access log. It records the method, registered route pattern, and status,
+// never the Authorization header, body, query string, or path values (AN-8).
 type Middleware struct {
-	logger *slog.Logger
-	tracer *Tracer
-	reqs   *CounterVec
-	dur    *HistogramVec
+	logger       *slog.Logger
+	tracer       *Tracer
+	reqs         *CounterVec
+	dur          *HistogramVec
+	routePattern func(*http.Request) string
 
 	// routeMu guards knownRoutes, the bounded set of route label values this
 	// process has already emitted (see boundedRoute).
@@ -43,7 +44,7 @@ type Middleware struct {
 
 // NewMiddleware builds the middleware from opts.
 func NewMiddleware(opts Options) *Middleware {
-	m := &Middleware{logger: opts.Logger, tracer: opts.Tracer}
+	m := &Middleware{logger: opts.Logger, tracer: opts.Tracer, routePattern: opts.RoutePattern}
 	if m.logger == nil {
 		m.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -67,7 +68,19 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		// Continue an inbound trace if present, else start a fresh one.
 		parent, _ := ParseTraceparent(r.Header.Get("traceparent"))
 		ctx, span := m.tracer.StartFrom(r.Context(), parent, "http.request")
-		route := m.boundedRoute(r.URL.Path)
+		// The outer server wrapper resolves the registered mux pattern before
+		// serving. A handler without a router gets one fixed bucket.
+		pattern := r.Pattern
+		if m.routePattern != nil {
+			pattern = m.routePattern(r)
+		}
+		if _, routePattern, ok := strings.Cut(pattern, " "); ok {
+			pattern = routePattern
+		}
+		if pattern == "" {
+			pattern = "unmatched"
+		}
+		route := m.boundedRoute(pattern)
 		method := boundedHTTPMethod(r.Method)
 		span.SetAttr("http.method", method)
 		span.SetAttr("http.route", route)
@@ -129,14 +142,8 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// maxDistinctRouteLabels caps how many distinct route label values this process
-// will ever emit. normalizeRoute collapses IDENTIFIER-shaped segments, but an
-// unauthenticated client can simply request paths that look nothing like an id
-// ("/aaa", "/bbb", ...) and mint a fresh label value per request — the metrics
-// registry then grows without bound and /metrics grows with it, which is both a
-// memory-exhaustion and a scrape-amplification vector. Past the cap every new
-// route collapses to "other": cardinality is bounded by construction rather than
-// by hoping the input looks like an id.
+// maxDistinctRouteLabels keeps telemetry memory bounded even if an attached
+// router registers many patterns. Later patterns share the "other" bucket.
 const maxDistinctRouteLabels = 512
 
 // otherRouteLabel is the single bucket every route beyond the cap folds into.

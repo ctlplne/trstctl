@@ -462,7 +462,7 @@ the signer or DR runbook depending on the failing dependency:
 ```sh
 kubectl -n trstctl rollout pause daemonset/trstctl-agent
 curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/readyz
-curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep trstctl_signer_up
+curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep trstctl_signer_up
 ```
 
 ## Post-checks

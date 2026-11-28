@@ -40,7 +40,9 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 	h := mw.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/owners", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/owners", nil)
+	req.Pattern = "/api/v1/owners"
+	h.ServeHTTP(httptest.NewRecorder(), req)
 
 	// Induce the signer alert condition through the shared library (SF.3): a signer
 	// that is down after several restarts emits both signer metrics the

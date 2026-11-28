@@ -71,11 +71,14 @@ service:
 
 # Prometheus scrape installation for the served /metrics endpoint.
 metrics:
+  # Existing Secret containing one 64-character lowercase hex token with no
+  # newline. Empty keeps /metrics disabled.
+  existingSecret: ""
+  existingSecretKey: token
   # Plain Prometheus setups can discover the control-plane Service through these
-  # annotations. Set enabled=false if your cluster admits scrape targets only
-  # through ServiceMonitor/PodMonitor objects.
+  # annotations. Enable only after configuring bearer authorization in the scraper.
   serviceAnnotations:
-    enabled: true
+    enabled: false
     path: /metrics
     scheme: https
     # Empty means "use service.port" so changing service.port does not leave a

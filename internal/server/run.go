@@ -740,6 +740,10 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 	if err != nil {
 		return Deps{}, fmt.Errorf("server.trusted_proxies: %w", err)
 	}
+	metricsTokenDigest, err := readMetricsTokenDigest(cfg.Server.MetricsTokenFile)
+	if err != nil {
+		return Deps{}, fmt.Errorf("server.metrics_token_file: %w", err)
+	}
 	if custodyCore == nil {
 		custodyCore, err = newRunTenantCustodyCore(cfg, st, sec.kek, signer.signer)
 		if err != nil {
@@ -796,7 +800,8 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		return Deps{}, err
 	}
 	return Deps{
-		FIPSRequired: cfg.RuntimeFIPSRequired,
+		FIPSRequired:       cfg.RuntimeFIPSRequired,
+		MetricsTokenDigest: metricsTokenDigest,
 		// J2: empty when the operator configured no backup directory, which the
 		// DR surface reports as "not configured" rather than as a failure.
 		BackupDirectory:              cfg.Backup.Directory,

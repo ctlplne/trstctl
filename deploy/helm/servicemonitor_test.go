@@ -71,6 +71,14 @@ func TestServiceMonitorAndScrapeAnnotationsRenderMetricsEndpoint(t *testing.T) {
 		t.Fatalf("ServiceMonitor endpoints = %#v, want one endpoint", spec["endpoints"])
 	}
 	endpoint := endpoints[0]
+	authorization := mustMap(t, endpoint, "authorization")
+	if got := asString(authorization["type"]); got != "Bearer" {
+		t.Fatalf("ServiceMonitor authorization type = %q, want Bearer", got)
+	}
+	credentials := mustMap(t, authorization, "credentials")
+	if asString(credentials["name"]) != "trstctl-metrics" || asString(credentials["key"]) != "token" {
+		t.Fatalf("ServiceMonitor scrape credential reference = %#v", credentials)
+	}
 	for key, want := range map[string]string{
 		"port":          "https",
 		"path":          "/metrics",
@@ -88,8 +96,48 @@ func TestServiceMonitorAndScrapeAnnotationsRenderMetricsEndpoint(t *testing.T) {
 	}
 }
 
+func TestMetricsSecretMountMatchesScrapeCredential(t *testing.T) {
+	v := serviceMonitorValues()
+	configMap := renderSimpleObj(t, "configmap.yaml", v)
+	data := mustMap(t, configMap, "data")
+	if got := asString(data["TRSTCTL_METRICS_TOKEN_FILE"]); got != "/etc/trstctl/metrics/token" {
+		t.Fatalf("metrics token file path = %q", got)
+	}
+	deployment := renderSimpleObj(t, "deployment.yaml", v)
+	template := mustMap(t, mustMap(t, deployment, "spec"), "template")
+	pod := mustMap(t, template, "spec")
+	foundVolume := false
+	for _, volume := range asMaps(pod["volumes"]) {
+		if asString(volume["name"]) != "metrics-token" {
+			continue
+		}
+		secret := mustMap(t, volume, "secret")
+		foundVolume = asString(secret["secretName"]) == "trstctl-metrics"
+	}
+	if !foundVolume {
+		t.Fatal("control-plane metrics token Secret volume is missing")
+	}
+	foundMount := false
+	for _, container := range asMaps(pod["containers"]) {
+		for _, mount := range asMaps(container["volumeMounts"]) {
+			if asString(mount["name"]) == "metrics-token" &&
+				asString(mount["mountPath"]) == "/etc/trstctl/metrics" {
+				if asString(container["name"]) != "trstctl" {
+					t.Fatalf("metrics credential mounted in %q", asString(container["name"]))
+				}
+				foundMount = true
+			}
+		}
+	}
+	if !foundMount {
+		t.Fatal("control-plane metrics token Secret mount is missing")
+	}
+}
+
 func serviceMonitorValues() map[string]any {
 	v := defaultishValues()
+	resourceName := "trstctl-metrics"
+	resourceKey := "token"
 	v["service"] = map[string]any{
 		"type": "ClusterIP",
 		"port": 8443,
@@ -98,6 +146,7 @@ func serviceMonitorValues() map[string]any {
 		},
 	}
 	v["metrics"] = map[string]any{
+		"existingSecret": resourceName, "existingSecretKey": resourceKey,
 		"serviceAnnotations": map[string]any{
 			"enabled": true,
 			"path":    "/metrics",

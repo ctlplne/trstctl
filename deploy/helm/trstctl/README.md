@@ -119,8 +119,9 @@ turn off certificate verification to force a localhost port-forward to work.
 | `signer.auth.tokenCommand` | `""` | Independent production signer-token executable inside the control-plane container; required with production-style external NATS. |
 | `signer.auth.allowCoResidentAuthorizer` | `false` | Eval-only authorizer; requires `nats.replicas=1` and `nats.allowSingleReplica=true`. |
 | `networkPolicy.egress.allowedCIDRs` | `[]` | Optional CIDRs that scope PostgreSQL/NATS egress. The air-gap overlay sets private ranges; replace them with your cluster/VPC ranges. |
-| `metrics.serviceAnnotations.enabled` | `true` | Adds Prometheus scrape annotations for the served HTTPS `/metrics` endpoint on the control-plane Service. |
-| `metrics.serviceMonitor.enabled` | `false` | Renders a Prometheus Operator `ServiceMonitor` for `/metrics`; enable only on clusters with the `monitoring.coreos.com` CRDs. |
+| `metrics.existingSecret` / `.existingSecretKey` | `""` / `token` | Existing Secret containing one 64-character lowercase hex scrape token with no newline. Empty leaves `/metrics` disabled. |
+| `metrics.serviceAnnotations.enabled` | `false` | Adds Prometheus scrape annotations for HTTPS `/metrics`; configure bearer authorization in the scraper too. |
+| `metrics.serviceMonitor.enabled` | `false` | Renders a Prometheus Operator `ServiceMonitor` with a bearer Secret reference; requires `metrics.existingSecret` and the monitoring CRDs. |
 | `metrics.serviceMonitor.namespace` | `""` | Optional namespace for the ServiceMonitor object. When set, it still selects the trstctl Service in the Helm release namespace. |
 | `metrics.serviceMonitor.tlsConfig` | `{}` | Optional Prometheus Operator TLS settings for scraping the HTTPS metrics endpoint. Use a CA-backed config in production; eval/self-signed installs can opt into `insecureSkipVerify`. |
 | `replicaCount` | `2` | Multi-replica control plane by default; leader election gates continuous workers. |
@@ -142,8 +143,13 @@ turn off certificate verification to force a localhost port-forward to work.
 - **Air-gapped install is an overlay.** `values-airgap.yaml` sets
   `airGap.enabled=true` and scopes datastore egress to private CIDRs — edit
   those CIDRs for your cluster before installing.
-- **Metrics are installable, not just served.** Production scrapes should set
-  `metrics.serviceMonitor.tlsConfig` to trust the control-plane serving CA.
+- **Metrics require an operator credential.** Generate a token with
+  `openssl rand -hex 32 | tr -d '\n'`, store it in an existing Kubernetes
+  Secret, and set `metrics.existingSecret`. The control plane mounts the Secret;
+  ServiceMonitor refers to the same name and key. If the ServiceMonitor lives
+  in another namespace, copy that Secret into its namespace too. Production
+  scrapes should set `metrics.serviceMonitor.tlsConfig` to trust the
+  control-plane serving CA.
 - **The Kubernetes Operator is intentionally smaller than Helm.** The operator
   reconciles Deployment image/replica basics; Helm remains the complete production
   install for Services, Secrets, NetworkPolicies, signer topology, PostgreSQL, and
