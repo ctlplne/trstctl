@@ -50,7 +50,10 @@
 // reference; it deletes only objects carrying both, and refuses to take over an
 // object of the same name that it does not own. It also owns the
 // TrstctlSecretSync projection path: CRD -> Kubernetes Secret -> workload reload
-// annotation, and TrstctlSecretInjection: CRD -> workload pod-template injection
+// annotation. SecretSync requires an operator-configured HTTPS origin, a token
+// Secret labelled trstctl.com/operator-token=true, a managed target Secret for
+// updates, and trstctl.com/secret-sync-name=<resource> on reload workloads.
+// TrstctlSecretInjection: CRD -> workload pod-template injection
 // -> app mount/env. It is not a full informer/work-queue controller (it polls).
 // As the Helm chart (deploy/helm/trstctl) does, it creates the deployment KEK
 // (opt-in, generateKek) and the signer's authorization secret at their default

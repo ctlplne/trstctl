@@ -51,6 +51,7 @@ func main() {
 	leaderLeaseDuration := flag.Duration("leader-lease-duration", 15*time.Second, "how long a silent leader keeps the Lease before another replica may acquire it")
 	leaderIdentity := flag.String("leader-identity", "", "identity written to the leader-election Lease (default: POD_NAME, HOSTNAME, or os.Hostname)")
 	logLevel := flag.String("log-level", "info", "log level: debug | info | warn | error")
+	secretSyncControlPlaneURL := flag.String("secret-sync-control-plane-url", "", "operator-approved HTTPS origin for SecretSync requests (required to enable SecretSync)")
 	flag.Parse()
 
 	if *showVersion {
@@ -78,6 +79,10 @@ func main() {
 	}
 
 	r := operator.NewReconciler(client)
+	if err := r.ConfigureSecretSyncControlPlaneURL(*secretSyncControlPlaneURL); err != nil {
+		fmt.Fprintln(os.Stderr, "trstctl-operator:", err)
+		os.Exit(1)
+	}
 	if err := operator.Run(ctx, r, operator.Options{
 		Namespace:      ns,
 		ReconcileEvery: *reconcileEvery,

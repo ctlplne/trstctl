@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3681 annotated sites across 35 rules. Each row is
+3682 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (934 sites)
+### G101 — CWE-798 Use of hardcoded credentials (935 sites)
 
 | Location | Reason |
 |---|---|
@@ -444,8 +444,8 @@ not this file.
 | `internal/operator/generated_keys_test.go:117` | fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/networking_test.go:61` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/networking_test.go:192` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/operator/reconcile_test.go:434` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/operator/reconcile_test.go:448` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/operator/reconcile_test.go:518` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/operator/reconcile_test.go:532` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/secretinjection.go:23` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/operator/secretinjection.go:24` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/operator/secretinjection.go:25` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
@@ -458,6 +458,7 @@ not this file.
 | `internal/operator/secretsync.go:27` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/operator/secretsync.go:28` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/operator/secretsync.go:29` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/operator/secretsync.go:30` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/orchestrator/cmdb_sweep_test.go:17` | TokenRef is a non-secret locator in a deterministic fixture (CWE-798). |
 | `internal/orchestrator/outbox_internal_test.go:1290` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/orchestrator/outbox_internal_test.go:1339` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -4051,7 +4052,7 @@ not this file.
 | `internal/dynsecret/aws_sts_deny_cutoff_test.go:107` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/dynsecret/aws_sts_deny_cutoff_test.go:120` | test writes fixture bytes to its own local server (CWE-79) |
 | `internal/dynsecret/aws_sts_deny_test.go:69` | test writes fixture bytes to its own recorder/local server (CWE-79) |
-| `internal/operator/reconcile_test.go:263` | test writes fixture bytes to its own recorder/local server (CWE-79) |
+| `internal/operator/reconcile_test.go:347` | test writes fixture bytes to its own recorder/local server (CWE-79) |
 | `internal/secretstore/access.go:86` | the secret read API returns the secret by contract; served as octet-stream with nosniff, never an HTML context (CWE-79) |
 | `internal/secretstore/access.go:97` | fixed-shape JSON carrying only an integer version, served as application/json with nosniff (CWE-79) |
 | `internal/secretstore/access.go:113` | fixed-shape JSON carrying only an integer version, served as application/json with nosniff (CWE-79) |

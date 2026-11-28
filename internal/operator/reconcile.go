@@ -260,6 +260,16 @@ func NewReconciler(client *Client) *Reconciler {
 	}
 }
 
+// ConfigureSecretSyncControlPlaneURL binds SecretSync token use to an endpoint
+// selected by the operator administrator instead of a namespaced resource.
+func (r *Reconciler) ConfigureSecretSyncControlPlaneURL(raw string) error {
+	resolver, ok := r.secretResolver.(*HTTPSecretResolver)
+	if !ok {
+		return fmt.Errorf("operator: HTTP secret resolver is not configured")
+	}
+	return resolver.ConfigureControlPlaneURL(raw)
+}
+
 // deploymentName is the control-plane Deployment name the operator manages for
 // the named TrstctlControlPlane.
 func (r *Reconciler) deploymentName(cr string) string { return cr + r.deploymentSuffix }

@@ -9240,7 +9240,11 @@ as the default, a default-deny `NetworkPolicy`, and TLS.
   `StatefulSet`, and `DaemonSet` workloads. For SecretSync resources it
   resolves values through the served secret-store API, writes
   `Secret.data`, records `status.contentHash`, and patches pod-template
-  annotations instead of deleting pods. For SecretInjection resources it
+  annotations instead of deleting pods. SecretSync resolution requires the
+  operator's `--secret-sync-control-plane-url` HTTPS origin and a token Secret
+  labelled `trstctl.com/operator-token=true`; existing target Secrets and reload
+  workloads require matching SecretSync ownership/approval metadata. For
+  SecretInjection resources it
   reads source Secret metadata and key names, rejects missing requested
   keys before patching, then patches the shipped
   `trstctl-agent --secret-inject` sidecar, app mounts, and optional env

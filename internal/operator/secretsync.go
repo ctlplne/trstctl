@@ -27,6 +27,8 @@ const (
 	kubernetesSecretHashAnnotation = "trstctl.com/secret-sync-hash" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 	kubernetesSecretNameAnnotation = "trstctl.com/secret-sync-name" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 	kubernetesSecretManagedLabel   = "trstctl.com/managed-by"       // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	kubernetesOperatorTokenLabel   = "trstctl.com/operator-token"   // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	maxSecretSyncStatusMessage     = 512
 )
 
 // SecretResolver resolves one remote trstctl secret reference into wipeable bytes.
@@ -86,37 +88,73 @@ type secretSyncObject struct {
 }
 
 type secretState struct {
-	exists      bool
-	contentHash string
+	exists          bool
+	contentHash     string
+	managedBy       string
+	secretSyncName  string
+	resourceVersion string
+}
+
+func (s secretState) requireManagedTarget(name string) error {
+	if !s.exists {
+		return nil
+	}
+	if s.managedBy != "trstctl-operator" || s.secretSyncName != name {
+		return fmt.Errorf("operator: target Secret is not managed by this secret sync")
+	}
+	return nil
 }
 
 func tssCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", ns, tssPlural)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", url.PathEscape(ns), tssPlural)
 }
 
 func tssItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", ns, tssPlural, name)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", url.PathEscape(ns), tssPlural, url.PathEscape(name))
 }
 
 func secretItemPath(ns, name string) string {
-	return fmt.Sprintf("/api/v1/namespaces/%s/secrets/%s", ns, name)
+	return fmt.Sprintf("/api/v1/namespaces/%s/secrets/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 
 func secretCollectionPath(ns string) string {
-	return fmt.Sprintf("/api/v1/namespaces/%s/secrets", ns)
+	return fmt.Sprintf("/api/v1/namespaces/%s/secrets", url.PathEscape(ns))
 }
 
 func workloadItemPath(ns string, ref WorkloadRef) (string, error) {
+	if err := validateKubernetesName(ref.Name); err != nil {
+		return "", fmt.Errorf("operator: workload name: %w", err)
+	}
+	name := url.PathEscape(ref.Name)
 	switch strings.ToLower(strings.TrimSpace(ref.Kind)) {
 	case "deployment", "deployments", "":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", ns, ref.Name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", url.PathEscape(ns), name), nil
 	case "statefulset", "statefulsets":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets/%s", ns, ref.Name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets/%s", url.PathEscape(ns), name), nil
 	case "daemonset", "daemonsets":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/daemonsets/%s", ns, ref.Name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/daemonsets/%s", url.PathEscape(ns), name), nil
 	default:
 		return "", fmt.Errorf("operator: unsupported reload workload kind %q", ref.Kind)
 	}
+}
+
+func validateKubernetesName(name string) error {
+	if len(name) == 0 || len(name) > 253 {
+		return fmt.Errorf("invalid Kubernetes DNS name")
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return fmt.Errorf("invalid Kubernetes DNS name")
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			alnum := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+			if !alnum && (c != '-' || i == 0 || i == len(label)-1) {
+				return fmt.Errorf("invalid Kubernetes DNS name")
+			}
+		}
+	}
+	return nil
 }
 
 // ReconcileSecretSyncNamespace reconciles every TrstctlSecretSync in namespace.
@@ -140,13 +178,9 @@ func (r *Reconciler) ReconcileSecretSyncNamespace(ctx context.Context, namespace
 	actions := make(map[string]Action, len(list.Items))
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Metadata.Name < list.Items[j].Metadata.Name })
 	for _, cr := range list.Items {
-		ns := cr.Metadata.Namespace
-		if ns == "" {
-			ns = namespace
-		}
-		action, err := r.ReconcileSecretSync(ctx, ns, cr)
+		action, err := r.ReconcileSecretSync(ctx, namespace, cr)
 		if err != nil {
-			return actions, fmt.Errorf("operator: reconcile secret sync %s/%s: %w", ns, cr.Metadata.Name, err)
+			return actions, fmt.Errorf("operator: reconcile secret sync %s/%s: %w", namespace, cr.Metadata.Name, err)
 		}
 		actions[cr.Metadata.Name] = action
 	}
@@ -157,8 +191,17 @@ func (r *Reconciler) ReconcileSecretSyncNamespace(ctx context.Context, namespace
 // patches opted-in workloads with a content hash annotation to trigger reload.
 func (r *Reconciler) ReconcileSecretSync(ctx context.Context, namespace string, cr secretSyncObject) (Action, error) {
 	target := cr.Spec.targetName(cr.Metadata.Name)
-	if target == "" {
-		return ActionNone, fmt.Errorf("operator: TrstctlSecretSync %s has no target secret", cr.Metadata.Name)
+	for _, name := range []string{namespace, cr.Metadata.Name, target} {
+		if err := validateKubernetesName(name); err != nil {
+			return ActionNone, err
+		}
+	}
+	live, err := r.observeSecret(ctx, namespace, target)
+	if err != nil {
+		return ActionNone, err
+	}
+	if err := live.requireManagedTarget(cr.Metadata.Name); err != nil {
+		return ActionNone, err
 	}
 	values, contentHash, err := r.resolveSecretData(ctx, namespace, cr.Spec)
 	if err != nil {
@@ -167,10 +210,6 @@ func (r *Reconciler) ReconcileSecretSync(ctx context.Context, namespace string, 
 	}
 	defer wipeSecretData(values)
 
-	live, err := r.observeSecret(ctx, namespace, target)
-	if err != nil {
-		return ActionNone, err
-	}
 	action := ActionNone
 	switch {
 	case !live.exists:
@@ -239,25 +278,34 @@ func (r *Reconciler) observeSecret(ctx context.Context, namespace, name string) 
 	if err != nil {
 		return secretState{}, err
 	}
+	defer secret.Wipe(body)
 	if st == http.StatusNotFound {
 		return secretState{exists: false}, nil
 	}
 	if st/100 != 2 {
-		return secretState{}, fmt.Errorf("operator: get secret %s/%s: status %d: %s", namespace, name, st, string(body))
+		return secretState{}, fmt.Errorf("operator: get secret %s/%s: status %d", namespace, name, st)
 	}
 	var obj struct {
 		Metadata struct {
-			Annotations map[string]string `json:"annotations"`
+			ResourceVersion string            `json:"resourceVersion"`
+			Labels          map[string]string `json:"labels"`
+			Annotations     map[string]string `json:"annotations"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return secretState{}, fmt.Errorf("operator: decode secret %s/%s: %w", namespace, name, err)
 	}
-	return secretState{exists: true, contentHash: obj.Metadata.Annotations[kubernetesSecretHashAnnotation]}, nil
+	return secretState{
+		exists:          true,
+		contentHash:     obj.Metadata.Annotations[kubernetesSecretHashAnnotation],
+		managedBy:       obj.Metadata.Labels[kubernetesSecretManagedLabel],
+		secretSyncName:  obj.Metadata.Annotations[kubernetesSecretNameAnnotation],
+		resourceVersion: obj.Metadata.ResourceVersion,
+	}, nil
 }
 
 func (r *Reconciler) createSecret(ctx context.Context, namespace string, cr secretSyncObject, values map[string][]byte, hash string) error {
-	st, body, err := r.client.do(ctx, http.MethodPost, secretCollectionPath(namespace), "", r.secretObject(namespace, cr, values, hash))
+	st, _, err := r.client.do(ctx, http.MethodPost, secretCollectionPath(namespace), "", r.secretObject(namespace, cr, values, hash))
 	if err != nil {
 		return err
 	}
@@ -265,18 +313,38 @@ func (r *Reconciler) createSecret(ctx context.Context, namespace string, cr secr
 		return r.patchSecret(ctx, namespace, cr, values, hash)
 	}
 	if st/100 != 2 {
-		return fmt.Errorf("operator: create secret %s/%s: status %d: %s", namespace, cr.Spec.targetName(cr.Metadata.Name), st, string(body))
+		return fmt.Errorf("operator: create secret %s/%s: status %d", namespace, cr.Spec.targetName(cr.Metadata.Name), st)
 	}
 	return nil
 }
 
 func (r *Reconciler) patchSecret(ctx context.Context, namespace string, cr secretSyncObject, values map[string][]byte, hash string) error {
-	st, body, err := r.client.do(ctx, http.MethodPatch, secretItemPath(namespace, cr.Spec.targetName(cr.Metadata.Name)), "application/merge-patch+json", r.secretObject(namespace, cr, values, hash))
+	name := cr.Spec.targetName(cr.Metadata.Name)
+	live, err := r.observeSecret(ctx, namespace, name)
+	if err != nil {
+		return err
+	}
+	if !live.exists {
+		return fmt.Errorf("operator: target Secret disappeared before update")
+	}
+	if err := live.requireManagedTarget(cr.Metadata.Name); err != nil {
+		return err
+	}
+	object := r.secretObject(namespace, cr, values, hash)
+	patch := []map[string]any{
+		{"op": "test", "path": "/metadata/labels/trstctl.com~1managed-by", "value": "trstctl-operator"},
+		{"op": "test", "path": "/metadata/annotations/trstctl.com~1secret-sync-name", "value": cr.Metadata.Name},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": live.resourceVersion},
+		{"op": "add", "path": "/data", "value": object["data"]},
+		{"op": "add", "path": "/type", "value": object["type"]},
+		{"op": "add", "path": "/metadata/annotations/trstctl.com~1secret-sync-hash", "value": hash},
+	}
+	st, _, err := r.client.do(ctx, http.MethodPatch, secretItemPath(namespace, name), "application/json-patch+json", patch)
 	if err != nil {
 		return err
 	}
 	if st/100 != 2 {
-		return fmt.Errorf("operator: patch secret %s/%s: status %d: %s", namespace, cr.Spec.targetName(cr.Metadata.Name), st, string(body))
+		return fmt.Errorf("operator: patch secret %s/%s: status %d", namespace, name, st)
 	}
 	return nil
 }
@@ -319,18 +387,14 @@ func (r *Reconciler) patchReloadWorkloads(ctx context.Context, namespace string,
 		if err != nil {
 			return reloaded, err
 		}
-		needsPatch, err := r.workloadNeedsReloadPatch(ctx, path, hash)
+		patch, needsPatch, err := r.workloadReloadPatch(ctx, path, cr.Metadata.Name, hash)
 		if err != nil {
 			return reloaded, err
 		}
 		if !needsPatch {
 			continue
 		}
-		patch := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{
-			kubernetesSecretHashAnnotation: hash,
-			kubernetesSecretNameAnnotation: cr.Metadata.Name,
-		}}}}}
-		st, body, err := r.client.do(ctx, http.MethodPatch, path, "application/merge-patch+json", patch)
+		st, body, err := r.client.do(ctx, http.MethodPatch, path, "application/json-patch+json", patch)
 		if err != nil {
 			return reloaded, err
 		}
@@ -342,15 +406,19 @@ func (r *Reconciler) patchReloadWorkloads(ctx context.Context, namespace string,
 	return reloaded, nil
 }
 
-func (r *Reconciler) workloadNeedsReloadPatch(ctx context.Context, path, hash string) (bool, error) {
+func (r *Reconciler) workloadReloadPatch(ctx context.Context, path, secretSyncName, hash string) ([]map[string]any, bool, error) {
 	st, body, err := r.client.do(ctx, http.MethodGet, path, "", nil)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if st/100 != 2 {
-		return false, fmt.Errorf("operator: get reload workload %s: status %d: %s", path, st, string(body))
+		return nil, false, fmt.Errorf("operator: get reload workload %s: status %d: %s", path, st, string(body))
 	}
 	var obj struct {
+		Metadata struct {
+			ResourceVersion string            `json:"resourceVersion"`
+			Annotations     map[string]string `json:"annotations"`
+		} `json:"metadata"`
 		Spec struct {
 			Template struct {
 				Metadata struct {
@@ -360,9 +428,26 @@ func (r *Reconciler) workloadNeedsReloadPatch(ctx context.Context, path, hash st
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(body, &obj); err != nil {
-		return false, fmt.Errorf("operator: decode reload workload %s: %w", path, err)
+		return nil, false, fmt.Errorf("operator: decode reload workload %s: %w", path, err)
 	}
-	return obj.Spec.Template.Metadata.Annotations[kubernetesSecretHashAnnotation] != hash, nil
+	if obj.Metadata.Annotations[kubernetesSecretNameAnnotation] != secretSyncName {
+		return nil, false, fmt.Errorf("operator: reload workload has not approved this secret sync")
+	}
+	if obj.Spec.Template.Metadata.Annotations[kubernetesSecretHashAnnotation] == hash {
+		return nil, false, nil
+	}
+	annotations := make(map[string]string, len(obj.Spec.Template.Metadata.Annotations)+2)
+	for key, value := range obj.Spec.Template.Metadata.Annotations {
+		annotations[key] = value
+	}
+	annotations[kubernetesSecretHashAnnotation] = hash
+	annotations[kubernetesSecretNameAnnotation] = secretSyncName
+	patch := []map[string]any{
+		{"op": "test", "path": "/metadata/annotations/trstctl.com~1secret-sync-name", "value": secretSyncName},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": obj.Metadata.ResourceVersion},
+		{"op": "add", "path": "/spec/template/metadata/annotations", "value": annotations},
+	}
+	return patch, true, nil
 }
 
 func (r *Reconciler) updateSecretSyncStatus(ctx context.Context, namespace, name, phase, target string, keys int, hash string, reloaded []string, message string) error {
@@ -378,7 +463,7 @@ func (r *Reconciler) updateSecretSyncStatus(ctx context.Context, namespace, name
 		status["reloadedWorkloads"] = reloaded
 	}
 	if message != "" {
-		status["message"] = message
+		status["message"] = boundedSecretSyncStatusMessage(message)
 	} else {
 		// A merge patch must send null to remove an earlier failure reason.
 		status["message"] = nil
@@ -396,23 +481,54 @@ func (r *Reconciler) updateSecretSyncStatus(ctx context.Context, namespace, name
 	return nil
 }
 
+func boundedSecretSyncStatusMessage(message string) string {
+	if len(message) <= maxSecretSyncStatusMessage {
+		return message
+	}
+	end := maxSecretSyncStatusMessage
+	for end > 0 && !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end]
+}
+
 // HTTPSecretResolver resolves trstctl secrets through the served control-plane API.
 type HTTPSecretResolver struct {
 	k8s        *Client
 	httpClient *http.Client
+	trustedURL string
 }
 
 func NewHTTPSecretResolver(k8s *Client, httpClient *http.Client) *HTTPSecretResolver {
 	if httpClient == nil {
 		httpClient = netsec.HardenedClient(30 * time.Second)
 	}
-	return &HTTPSecretResolver{k8s: k8s, httpClient: httpClient}
+	client := *httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &HTTPSecretResolver{k8s: k8s, httpClient: &client}
+}
+
+// ConfigureControlPlaneURL binds SecretSync requests to an operator-owned TLS endpoint.
+func (r *HTTPSecretResolver) ConfigureControlPlaneURL(raw string) error {
+	r.trustedURL = ""
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || u.Opaque != "" {
+		return fmt.Errorf("operator: secret sync control-plane URL must be an HTTPS origin")
+	}
+	r.trustedURL = raw
+	return nil
 }
 
 func (r *HTTPSecretResolver) ResolveSecret(ctx context.Context, namespace string, spec SecretSyncSpec, remoteName string) ([]byte, error) {
-	cpURL := strings.TrimRight(strings.TrimSpace(spec.ControlPlane.URL), "/")
-	if cpURL == "" {
-		return nil, fmt.Errorf("operator: TrstctlSecretSync controlPlane.url is required")
+	if r.trustedURL == "" {
+		return nil, fmt.Errorf("operator: secret sync control-plane URL is not configured")
+	}
+	if declared := strings.TrimRight(strings.TrimSpace(spec.ControlPlane.URL), "/"); declared != "" && declared != r.trustedURL {
+		return nil, fmt.Errorf("operator: TrstctlSecretSync controlPlane.url does not match the operator endpoint")
 	}
 	token, err := r.readToken(ctx, namespace, spec.ControlPlane.TokenSecretRef)
 	if err != nil {
@@ -420,7 +536,7 @@ func (r *HTTPSecretResolver) ResolveSecret(ctx context.Context, namespace string
 	}
 	defer secret.Wipe(token)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cpURL+"/api/v1/secrets/store/"+secretPath(remoteName)+"?resolve=true", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.trustedURL+"/api/v1/secrets/store/"+secretPath(remoteName)+"?resolve=true", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -434,14 +550,14 @@ func (r *HTTPSecretResolver) ResolveSecret(ctx context.Context, namespace string
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("operator: resolve trstctl secret %q: status %d", remoteName, resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
 	if err != nil {
 		return nil, err
 	}
 	defer secret.Wipe(body)
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("operator: resolve trstctl secret %q: status %d: %s", remoteName, resp.StatusCode, string(body))
-	}
 	var out struct {
 		Value secretWireBytes `json:"value"`
 	}
@@ -462,25 +578,39 @@ func (r *HTTPSecretResolver) readToken(ctx context.Context, namespace string, re
 	if name == "" {
 		return nil, fmt.Errorf("operator: controlPlane.tokenSecretRef.name is required")
 	}
+	if err := validateKubernetesName(name); err != nil {
+		return nil, fmt.Errorf("operator: token Secret name: %w", err)
+	}
 	st, body, err := r.k8s.do(ctx, http.MethodGet, secretItemPath(namespace, name), "", nil)
 	if err != nil {
 		return nil, err
 	}
-	if st/100 != 2 {
-		return nil, fmt.Errorf("operator: read token Secret %s/%s: status %d: %s", namespace, name, st, string(body))
-	}
 	defer secret.Wipe(body)
+	if st/100 != 2 {
+		return nil, fmt.Errorf("operator: read token Secret %s/%s: status %d", namespace, name, st)
+	}
 	var obj struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
 		Data map[string][]byte `json:"data"`
 	}
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return nil, fmt.Errorf("operator: decode token Secret %s/%s: %w", namespace, name, err)
 	}
+	defer func() {
+		for _, value := range obj.Data {
+			secret.Wipe(value)
+		}
+	}()
+	if obj.Metadata.Labels[kubernetesOperatorTokenLabel] != "true" {
+		return nil, fmt.Errorf("operator: token Secret is not approved for operator use")
+	}
 	token, ok := obj.Data[key]
 	if !ok {
 		return nil, fmt.Errorf("operator: token Secret %s/%s missing key %q", namespace, name, key)
 	}
-	return token, nil
+	return append([]byte(nil), token...), nil
 }
 
 func secretPath(name string) string {

@@ -157,6 +157,8 @@ spec:
           # release before applying; do not run the operator from a mutable tag.
           image: ghcr.io/ctlplne/trstctl@sha256:0000000000000000000000000000000000000000000000000000000000000000
           command: ["/usr/local/bin/trstctl-operator"]
+          # Add --secret-sync-control-plane-url=https://<trusted-origin> when
+          # enabling SecretSync; the custom resource URL must match it.
           args: ["--leader-elect", "--leader-lease=trstctl-operator"]
           env:
             - name: POD_NAME

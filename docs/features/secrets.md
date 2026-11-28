@@ -1970,6 +1970,15 @@ reload via a pod-template hash annotation; the operator writes `Secret.data` and
 records `status.phase`, `status.contentHash`, and `status.reloadedWorkloads` —
 metadata only.
 
+To enable SecretSync, set the operator's `--secret-sync-control-plane-url` to the
+trusted HTTPS origin and set the CR's `controlPlane.url` to the same origin. Label
+the token Secret `trstctl.com/operator-token=true`. An existing target Secret is
+updated only when it has `trstctl.com/managed-by=trstctl-operator` and
+`trstctl.com/secret-sync-name=<CR name>`. A reload workload must carry the
+top-level annotation `trstctl.com/secret-sync-name=<CR name>` before the operator
+changes its pod template. Creating a missing target Secret needs no ownership
+label because the operator applies the labels on creation.
+
 `GET /api/v1/secrets/workload-injection` / `trstctl-cli secrets workload-injection`:
 the `TrstctlSecretInjection` CRD consumes a namespace-local Kubernetes Secret and
 patches `Deployment`/`StatefulSet`/`DaemonSet` pod templates with a memory-backed

@@ -276,6 +276,9 @@ spec:
                   properties:
                     url:
                       type: string
+                      maxLength: 2048
+                      pattern: '^https://[^/?#]+/?$'
+                      description: Must match the operator's --secret-sync-control-plane-url HTTPS origin.
                     tenantID:
                       type: string
                     tokenSecretRef:
@@ -284,6 +287,8 @@ spec:
                       properties:
                         name:
                           type: string
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                         key:
                           type: string
                 target:
@@ -291,6 +296,8 @@ spec:
                   properties:
                     name:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     type:
                       type: string
                       default: Opaque
@@ -323,6 +330,8 @@ spec:
                             enum: ["Deployment", "StatefulSet", "DaemonSet"]
                           name:
                             type: string
+                            maxLength: 253
+                            pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
             status:
               type: object
               properties:

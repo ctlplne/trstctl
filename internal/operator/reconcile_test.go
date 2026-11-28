@@ -10,10 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // TestDecideActionDiff pins the pure desired-vs-actual diff at the heart of the
@@ -65,14 +67,16 @@ type fakeCluster struct {
 	leases map[string]map[string]any
 
 	// Recorded effects:
-	created         []map[string]any          // Deployment POST bodies
-	patched         map[string][]byte         // Deployment name -> strategic-merge-patch body
-	statusSet       map[string]map[string]any // CR name -> status patch
-	createdSecrets  []map[string]any          // Secret POST bodies
-	patchedSecrets  map[string][]byte         // Secret name -> merge-patch body
-	secretStatusSet map[string]map[string]any
-	injectStatusSet map[string]map[string]any
-	leasePatches    int
+	created               []map[string]any          // Deployment POST bodies
+	patched               map[string][]byte         // Deployment name -> strategic-merge-patch body
+	statusSet             map[string]map[string]any // CR name -> status patch
+	createdSecrets        []map[string]any          // Secret POST bodies
+	patchedSecrets        map[string][]byte         // Secret name -> merge-patch body
+	beforeSecretPatch     func(map[string]any)
+	beforeDeploymentPatch func(map[string]any)
+	secretStatusSet       map[string]map[string]any
+	injectStatusSet       map[string]map[string]any
+	leasePatches          int
 
 	// The network surface: Services, NetworkPolicies and Ingresses by
 	// "<plural>/<name>", plus what was patched and deleted.
@@ -131,6 +135,49 @@ func jsonMergePatch(dst, patch map[string]any) {
 		}
 		dst[k] = v
 	}
+}
+
+func applyFixtureJSONPatch(live map[string]any, body []byte) error {
+	var ops []struct {
+		Op    string `json:"op"`
+		Path  string `json:"path"`
+		Value any    `json:"value"`
+	}
+	if err := json.Unmarshal(body, &ops); err != nil {
+		return err
+	}
+	parentFor := func(path string) (map[string]any, string, error) {
+		parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+		parent := live
+		for _, part := range parts[:len(parts)-1] {
+			var ok bool
+			parent, ok = parent[strings.ReplaceAll(part, "~1", "/")].(map[string]any)
+			if !ok {
+				return nil, "", fmt.Errorf("missing patch parent")
+			}
+		}
+		return parent, strings.ReplaceAll(parts[len(parts)-1], "~1", "/"), nil
+	}
+	for _, op := range ops {
+		if op.Op != "test" {
+			continue
+		}
+		parent, key, err := parentFor(op.Path)
+		if err != nil || !reflect.DeepEqual(parent[key], op.Value) {
+			return fmt.Errorf("patch precondition changed")
+		}
+	}
+	for _, op := range ops {
+		if op.Op != "add" {
+			continue
+		}
+		parent, key, err := parentFor(op.Path)
+		if err != nil {
+			return err
+		}
+		parent[key] = op.Value
+	}
+	return nil
 }
 
 func (f *fakeCluster) handler() http.Handler {
@@ -205,6 +252,7 @@ func (f *fakeCluster) handler() http.Handler {
 			_ = json.Unmarshal(body, &obj)
 			f.createdSecrets = append(f.createdSecrets, obj)
 			if meta, _ := obj["metadata"].(map[string]any); meta != nil {
+				meta["resourceVersion"] = "1"
 				if name, _ := meta["name"].(string); name != "" {
 					f.secrets[name] = obj
 				}
@@ -216,6 +264,24 @@ func (f *fakeCluster) handler() http.Handler {
 		case r.Method == http.MethodPatch && strings.Contains(path, "/api/v1/namespaces/") && strings.Contains(path, "/secrets/"):
 			name := lastSegment(path)
 			f.patchedSecrets[name] = body
+			if r.Header.Get("Content-Type") == "application/json-patch+json" {
+				live, ok := f.secrets[name]
+				if !ok {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				if f.beforeSecretPatch != nil {
+					f.beforeSecretPatch(live)
+					f.beforeSecretPatch = nil
+				}
+				if err := applyFixtureJSONPatch(live, body); err != nil {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(live)
+				return
+			}
 			var patch map[string]any
 			_ = json.Unmarshal(body, &patch)
 			if live, ok := f.secrets[name]; ok {
@@ -254,6 +320,24 @@ func (f *fakeCluster) handler() http.Handler {
 		case r.Method == http.MethodPatch && strings.Contains(path, "/deployments/"):
 			name := lastSegment(path)
 			f.patched[name] = body
+			if r.Header.Get("Content-Type") == "application/json-patch+json" {
+				live, ok := f.deployments[name]
+				if !ok {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				if f.beforeDeploymentPatch != nil {
+					f.beforeDeploymentPatch(live)
+					f.beforeDeploymentPatch = nil
+				}
+				if err := applyFixtureJSONPatch(live, body); err != nil {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(live)
+				return
+			}
 			var patch map[string]any
 			_ = json.Unmarshal(body, &patch)
 			if live, ok := f.deployments[name]; ok {
@@ -507,7 +591,9 @@ func liveSyncedSecret(name, hash string) map[string]any {
 			"resourceVersion": "rv-" + hash,
 			"annotations": map[string]any{
 				kubernetesSecretHashAnnotation: hash,
+				kubernetesSecretNameAnnotation: name,
 			},
+			"labels": map[string]any{kubernetesSecretManagedLabel: "trstctl-operator"},
 		},
 		"type": "Opaque",
 		"data": map[string]any{
@@ -544,7 +630,7 @@ func liveReloadDeployment(name string) map[string]any {
 	return map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": name, "namespace": "trstctl-system"},
+		"metadata":   map[string]any{"name": name, "namespace": "trstctl-system", "resourceVersion": "1", "annotations": map[string]any{kubernetesSecretNameAnnotation: "payments-db"}},
 		"spec": map[string]any{
 			"template": map[string]any{
 				"metadata": map[string]any{"annotations": map[string]any{}},
@@ -781,6 +867,162 @@ func TestReconcileTrstctlSecretSyncCreatesSecretAndReloadsWorkloadCAPSECR04(t *t
 	}
 }
 
+func TestSecretSyncRequiresManagedTargetAndReloadApproval(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "old-hash")
+	meta := f.secrets["payments-db"]["metadata"].(map[string]any)
+	meta["labels"] = map[string]any{}
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	r.secretResolver = mapSecretResolver{"sync/source": []byte("sync-v2"), "sync/api-key": []byte("api-key-v2")}
+	var cr secretSyncObject
+	if err := json.Unmarshal(mustJSON(t, secretSyncObjectFixture("payments-db")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReconcileSecretSync(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("unmanaged target Secret was accepted")
+	}
+	if len(f.patchedSecrets) != 0 {
+		t.Fatal("unmanaged target Secret was modified")
+	}
+	meta["labels"] = map[string]any{kubernetesSecretManagedLabel: "trstctl-operator"}
+	delete(meta["annotations"].(map[string]any), kubernetesSecretNameAnnotation)
+	if _, err := r.ReconcileSecretSync(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("target Secret with another owner was accepted")
+	}
+	if len(f.patchedSecrets) != 0 {
+		t.Fatal("target Secret with another owner was modified")
+	}
+	meta["annotations"].(map[string]any)[kubernetesSecretNameAnnotation] = "payments-db"
+	workloadMeta := f.deployments["payments-api"]["metadata"].(map[string]any)
+	workloadMeta["annotations"] = map[string]any{}
+	if _, err := r.ReconcileSecretSync(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("reload workload without approval was accepted")
+	}
+	if len(f.patched) != 0 {
+		t.Fatal("reload workload without approval was modified")
+	}
+	cr.Spec.Target.Name = "../different-secret"
+	if _, err := r.ReconcileSecretSync(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("invalid target Secret name was accepted")
+	}
+}
+
+func TestHTTPSecretResolverUsesApprovedEndpointAndToken(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["sync-token"] = map[string]any{
+		"metadata": map[string]any{"name": "sync-token", "labels": map[string]any{}},
+		"data":     map[string]any{"token": base64.StdEncoding.EncodeToString([]byte("fixture-token"))},
+	}
+	k8s := httptest.NewServer(f.handler())
+	defer k8s.Close()
+	redirects := 0
+	cp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/redirect") {
+			http.Redirect(w, req, "/forwarded", http.StatusFound)
+			return
+		}
+		if req.URL.Path == "/forwarded" {
+			redirects++
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"value":"forwarded"}`))
+			return
+		}
+		if strings.HasSuffix(req.URL.Path, "/remote-error") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("private remote diagnostic"))
+			return
+		}
+		if got := req.Header.Get("Authorization"); got != "Bearer fixture-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"value":"resolved"}`))
+	}))
+	defer cp.Close()
+	r := NewHTTPSecretResolver(NewClient(k8s.URL, "fixture-sa", k8s.Client()), cp.Client())
+	spec := SecretSyncSpec{ControlPlane: ControlPlaneAccessSpec{URL: cp.URL, TokenSecretRef: SecretKeyRef{Name: "sync-token", Key: "token"}}}
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "source"); err == nil {
+		t.Fatal("unconfigured endpoint was accepted")
+	}
+	if err := r.ConfigureControlPlaneURL("http://example.test"); err == nil {
+		t.Fatal("non-TLS endpoint was accepted")
+	}
+	if err := r.ConfigureControlPlaneURL(cp.URL); err != nil {
+		t.Fatal(err)
+	}
+	spec.ControlPlane.URL = "https://different.example.test"
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "source"); err == nil {
+		t.Fatal("resource endpoint differed from operator configuration")
+	}
+	spec.ControlPlane.URL = cp.URL
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "source"); err == nil {
+		t.Fatal("token Secret without operator approval was accepted")
+	}
+	f.secrets["sync-token"]["metadata"].(map[string]any)["labels"] = map[string]any{kubernetesOperatorTokenLabel: "true"}
+	value, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "source")
+	if err != nil || string(value) != "resolved" {
+		t.Fatalf("approved secret resolution: value=%q err=%v", value, err)
+	}
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "redirect"); err == nil || redirects != 0 {
+		t.Fatalf("redirect handling: redirects=%d err=%v", redirects, err)
+	}
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "remote-error"); err == nil || strings.Contains(err.Error(), "private remote diagnostic") {
+		t.Fatalf("remote failure detail was returned: %v", err)
+	}
+	spec.ControlPlane.TokenSecretRef.Name = "../different-secret"
+	if _, err := r.ResolveSecret(context.Background(), "trstctl-system", spec, "source"); err == nil {
+		t.Fatal("invalid token Secret name was accepted")
+	}
+}
+
+func TestSecretSyncPatchKeepsLiveOwnershipPrecondition(t *testing.T) {
+	f := newFakeCluster()
+	f.secrets["payments-db"] = liveSyncedSecret("payments-db", "old-hash")
+	f.beforeSecretPatch = func(live map[string]any) {
+		live["metadata"].(map[string]any)["labels"].(map[string]any)[kubernetesSecretManagedLabel] = "another-controller"
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	r.secretResolver = mapSecretResolver{"sync/source": []byte("sync-v2"), "sync/api-key": []byte("api-key-v2")}
+	var cr secretSyncObject
+	if err := json.Unmarshal(mustJSON(t, secretSyncObjectFixture("payments-db")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	cr.Spec.Reload.Workloads = nil
+	if _, err := r.ReconcileSecretSync(context.Background(), "trstctl-system", cr); err == nil {
+		t.Fatal("changed target ownership was accepted")
+	}
+	if got := secretDataValue(t, f.secrets["payments-db"], "password"); got != "sync-v1" {
+		t.Fatalf("target data changed after ownership precondition: %q", got)
+	}
+}
+
+func TestSecretSyncReloadPatchKeepsLiveApprovalPrecondition(t *testing.T) {
+	f := newFakeCluster()
+	f.deployments["payments-api"] = liveReloadDeployment("payments-api")
+	f.beforeDeploymentPatch = func(live map[string]any) {
+		delete(live["metadata"].(map[string]any)["annotations"].(map[string]any), kubernetesSecretNameAnnotation)
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	var cr secretSyncObject
+	if err := json.Unmarshal(mustJSON(t, secretSyncObjectFixture("payments-db")), &cr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.patchReloadWorkloads(context.Background(), "trstctl-system", cr, "next-hash"); err == nil {
+		t.Fatal("changed reload approval was accepted")
+	}
+	if got := deploymentTemplateAnnotation(t, f.deployments["payments-api"], kubernetesSecretHashAnnotation); got != "" {
+		t.Fatalf("workload template changed after approval precondition: %q", got)
+	}
+}
+
 // TestReconcileTrstctlSecretInjectionPatchesWorkloadCAPSECR05 proves CAP-SECR-05:
 // a TrstctlSecretInjection CRD patches a live workload with the shipped
 // trstctl-agent secret-injection sidecar, app-container file mount, optional env
@@ -877,6 +1119,13 @@ func TestRecoveredSecretOperatorStatusClearsOldError(t *testing.T) {
 
 	if err := r.updateSecretSyncStatus(ctx, "trstctl-system", "sync", "Error", "target", 0, "", nil, "expired token"); err != nil {
 		t.Fatal(err)
+	}
+	if err := r.updateSecretSyncStatus(ctx, "trstctl-system", "sync", "Error", "target", 0, "", nil, strings.Repeat("語", 300)); err != nil {
+		t.Fatal(err)
+	}
+	bounded, _ := f.secretStatusSet["sync"]["message"].(string)
+	if len(bounded) > maxSecretSyncStatusMessage || !utf8.ValidString(bounded) {
+		t.Fatalf("SecretSync status message is not bounded UTF-8: length=%d", len(bounded))
 	}
 	if err := r.updateSecretSyncStatus(ctx, "trstctl-system", "sync", "Ready", "target", 1, "hash", nil, ""); err != nil {
 		t.Fatal(err)
