@@ -64,6 +64,35 @@ func TestACMESignedResponseMintsNonceAtPoolLimit(t *testing.T) {
 	}
 }
 
+func TestACMEAccountCapacityReusesDeactivatedSlot(t *testing.T) {
+	srv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{MaxAccounts: 1})
+	httpServer := httptest.NewServer(srv)
+	t.Cleanup(httpServer.Close)
+	register := func() error {
+		client, err := acmekey.NewRSAClient(httpServer.URL + "/directory")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, err = client.Register(ctx, &xacme.Account{}, xacme.AcceptTOS)
+		return err
+	}
+	if err := register(); err != nil {
+		t.Fatalf("first registration: %v", err)
+	}
+	accounts, err := srv.AccountsContext(context.Background())
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("account inventory = %v, %v", accounts, err)
+	}
+	if _, err := srv.DeactivateAccountContext(context.Background(), accounts[0].ID); err != nil {
+		t.Fatalf("deactivate account: %v", err)
+	}
+	if err := register(); err != nil {
+		t.Fatalf("registration after deactivation: %v", err)
+	}
+}
+
 func TestACMEQuotaRejectsPendingOrderOverflow(t *testing.T) {
 	orderSrv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{
 		MaxNonces:                  10,

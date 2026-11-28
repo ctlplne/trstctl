@@ -1168,7 +1168,7 @@ func (s *Server) newAccount(w http.ResponseWriter, r *http.Request, msg *jose.AC
 			s.rateLimited(w, r, "too many ACME account creations from this source")
 			return
 		}
-		if len(s.accounts) >= s.quota.MaxAccounts {
+		if s.activeAccountsLocked() >= s.quota.MaxAccounts {
 			s.mu.Unlock()
 			s.rateLimited(w, r, "too many ACME accounts on this tenant mount")
 			return
@@ -2267,6 +2267,16 @@ func (s *Server) pendingOrdersLocked(accountURL string) int {
 			continue
 		}
 		if accountURL == "" || o.accountURL == accountURL {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Server) activeAccountsLocked() int {
+	n := 0
+	for _, acct := range s.accounts {
+		if acct != nil && acct.status == statusValid {
 			n++
 		}
 	}

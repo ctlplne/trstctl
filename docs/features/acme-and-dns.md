@@ -94,6 +94,9 @@ renewal jobs/lineages, then deactivate the account with, for example,
 `certbot unregister --server https://trstctl.example.com/directory`.
 Account changes and canceled validation state rebuild from the tenant's
 `acme.account.upserted` events; completed certificate evidence is preserved.
+Deactivation also releases that account's slot in the mount's active-account
+capacity. The account remains visible with its deactivated status so its old
+key cannot be registered again.
 
 The **Protocols** page is the operator's starting point. Its **ACME readiness and
 next step** panel asks the running server for one tenant-bound plan instead of trying
