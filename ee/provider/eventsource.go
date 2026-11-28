@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -430,9 +429,6 @@ type AuthorityProjection struct {
 	store *corestore.Store
 	log   *events.Log
 
-	mu        sync.Mutex
-	watermark uint64
-
 	// applyHook is a package-private crash seam. Production leaves it nil.
 	applyHook func(context.Context, events.Event) error
 }
@@ -522,9 +518,6 @@ func (p *AuthorityProjection) ResetTx(ctx context.Context, tx pgx.Tx) error {
 		VALUES ($1, false) ON CONFLICT (tenant_id) DO UPDATE SET needs_rebuild = false`, providerAuthorityTenant); err != nil {
 		return err
 	}
-	p.mu.Lock()
-	p.watermark = 0
-	p.mu.Unlock()
 	return nil
 }
 
@@ -576,7 +569,6 @@ func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event even
 	}
 	coreOffboard := event.Type == projections.EventTenantOffboarded
 	if !providerAuthorityEvent(event.Type) && !coreOffboard {
-		p.advance(event.Sequence)
 		return nil
 	}
 	if event.SchemaVersion != 0 && event.SchemaVersion != eventspec.DefaultSchemaVersion {
@@ -591,7 +583,6 @@ func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event even
 	// upgraded deployment. Bootstrap emits complete result events before this
 	// projection is registered; audit-only history is therefore ignored here.
 	if !coreOffboard && !payload.hasState() {
-		p.advance(event.Sequence)
 		return nil
 	}
 	if coreOffboard {
@@ -686,16 +677,7 @@ func (p *AuthorityProjection) ApplyTx(ctx context.Context, tx pgx.Tx, event even
 	if err := apply(); err != nil {
 		return err
 	}
-	p.advance(event.Sequence)
 	return nil
-}
-
-func (p *AuthorityProjection) advance(sequence uint64) {
-	p.mu.Lock()
-	if sequence > p.watermark {
-		p.watermark = sequence
-	}
-	p.mu.Unlock()
 }
 
 func (p AuthorityEvent) hasState() bool {

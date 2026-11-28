@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/jackc/pgx/v5"
 
@@ -23,9 +22,6 @@ import (
 type Projection struct {
 	store  *corestore.Store
 	outbox *orchestrator.Outbox
-
-	mu        sync.Mutex
-	watermark uint64
 }
 
 func NewProjection(store *corestore.Store, outbox *orchestrator.Outbox) *Projection {
@@ -38,12 +34,9 @@ func NewProjection(store *corestore.Store, outbox *orchestrator.Outbox) *Project
 func (p *Projection) Name() string { return "vdec.retirement" }
 
 func (p *Projection) ReplayWatermark() uint64 {
-	if p == nil {
-		return 0
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.watermark
+	// Completion is proven by durable rows. A transaction-local application
+	// cannot advance a process cursor before its caller commits.
+	return 0
 }
 
 func (p *Projection) Reset(ctx context.Context) error {
@@ -69,9 +62,6 @@ func (p *Projection) ResetTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM decommission_retirements`); err != nil {
 		return fmt.Errorf("vdec retirement: reset projection: %w", err)
 	}
-	p.mu.Lock()
-	p.watermark = 0
-	p.mu.Unlock()
 	return nil
 }
 
@@ -113,7 +103,6 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 	if err != nil {
 		return err
 	}
-	p.advance(ev.Sequence)
 	return nil
 }
 
@@ -358,14 +347,6 @@ func (p *Projection) FetchDelivery(ctx context.Context, tenantID, commandEventID
 		return err
 	})
 	return out, found, err
-}
-
-func (p *Projection) advance(sequence uint64) {
-	p.mu.Lock()
-	if sequence > p.watermark {
-		p.watermark = sequence
-	}
-	p.mu.Unlock()
 }
 
 func recordBytes(recorded RecordedV1) ([]byte, error) {

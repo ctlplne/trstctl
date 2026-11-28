@@ -4531,7 +4531,8 @@ type WatermarkedEventProjection interface {
 // this seam an extension's Reset/Apply would commit on another connection; a
 // later malformed event could roll core back while leaving the edition view
 // truncated or partially replayed. Core knows only this feature-neutral
-// interface and never imports an edition package (AN-9).
+// interface and never imports an edition package (AN-9). ApplyTx must keep
+// persistent changes in tx and must not expose irreversible state before commit.
 type TransactionalEventProjection interface {
 	EventProjection
 	ResetTx(context.Context, pgx.Tx) error
@@ -12295,7 +12296,32 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 					return applyErr
 				}
 				if err := p.applyEventProjectionsTx(applyCtx, eventTx, e); err != nil {
-					return errors.Join(err, eventTx.Rollback(applyCtx))
+					if rollbackErr := eventTx.Rollback(applyCtx); rollbackErr != nil {
+						return errors.Join(err, rollbackErr)
+					}
+					// A transactional extension leaves no committed state for this
+					// event. Confine its stable data rejection through the same
+					// tenant marker used by core replay.
+					transactional := true
+					for _, extension := range p.eventProjections {
+						if extension == nil {
+							continue
+						}
+						if _, ok := extension.(TransactionalEventProjection); !ok {
+							transactional = false
+							break
+						}
+					}
+					if transactional {
+						confined, quarantineErr := quarantine.confineApplyFailure(applyCtx, tx, e, err)
+						if quarantineErr != nil {
+							return errors.Join(err, quarantineErr)
+						}
+						if confined {
+							return nil
+						}
+					}
+					return err
 				}
 				if err := eventTx.Commit(applyCtx); err != nil {
 					return err
