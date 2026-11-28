@@ -414,7 +414,7 @@ Supported paths are intentionally small:
 | `GET /v1/secret/metadata/{path}`           | KV v2 metadata: the retained versions with their write times, current and oldest version. |
 | `LIST /v1/secret/metadata/{folder}` (or `GET ?list=true`) | Direct children of a folder, sub-folders suffixed `/`; an empty folder is `404` as in Vault. |
 | `DELETE /v1/secret/data/{path}`, `DELETE /v1/secret/metadata/{path}` | The native delete: the object leaves reads and listings; history stays under native retention (no soft-delete state). |
-| `POST /v1/sys/capabilities-self`           | Capabilities per path from the token's trstctl permissions and the tenant's Vault ACL policies; `deny` when none. |
+| `POST /v1/sys/capabilities-self`           | Capabilities per path from the token's trstctl permissions and the tenant's Vault ACL policies; `deny` when none. Accepts up to 64 paths per request, each at most 1,024 bytes. |
 | `POST /v1/auth/token/renew-self`           | `400`: trstctl API tokens are not renewable leases; mint a new token instead.           |
 | `POST /v1/sys/wrapping/wrap`, `unwrap`, `lookup` | Response wrapping over the native one-time share rows: a single-use `trstw_` wrapping token (`X-Vault-Wrap-TTL`, default 5m, max 24h), lookup without consuming, unwrap exactly once. |
 | `GET`/`POST`/`PUT`/`DELETE`/`LIST /v1/cubbyhole/{path}` | A per-token scratch space keyed by the presented token; another token sees nothing; entries expire with the token when it has an expiry. |

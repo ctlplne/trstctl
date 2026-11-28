@@ -24,7 +24,11 @@ import (
 // state: a deleted object is gone from reads and listings, its history stays
 // under native retention).
 
-const vaultCompatListLimit = 10000
+const (
+	vaultCompatListLimit        = 10000
+	vaultCapabilitiesMaxPaths   = 64
+	vaultCapabilitiesMaxPathLen = 1024
+)
 
 var vaultCompatKVExtraRoutes = []vaultCompatRoute{
 	{
@@ -91,7 +95,10 @@ func vaultCompatKVExtraSchemas(schemas map[string]*Schema) {
 	schemas["VaultKVMetadataReadResponse"] = vaultCompatEnvelope("VaultKVMetadataReadData", anySchema)
 	schemas["VaultKVListData"] = object(map[string]*Schema{"keys": stringArray}, "keys")
 	schemas["VaultKVListResponse"] = vaultCompatEnvelope("VaultKVListData", anySchema)
-	schemas["VaultCapabilitiesSelfRequest"] = object(map[string]*Schema{"paths": stringArray}, "paths")
+	schemas["VaultCapabilitiesSelfRequest"] = object(map[string]*Schema{
+		"paths": {Type: "array", Items: &Schema{Type: "string", MaxLength: vaultCapabilitiesMaxPathLen}, MaxItems: vaultCapabilitiesMaxPaths},
+		"path":  {Type: "string", MaxLength: vaultCapabilitiesMaxPathLen},
+	}, "paths")
 	schemas["VaultCapabilitiesSelfData"] = object(map[string]*Schema{"capabilities": stringArray})
 	schemas["VaultCapabilitiesSelfResponse"] = vaultCompatEnvelope("VaultCapabilitiesSelfData", anySchema)
 }
@@ -289,6 +296,13 @@ type vaultCapabilitiesSelfRequest struct {
 	Path  string   `json:"path"`
 }
 
+type vaultCapabilitiesAuthorizationKey struct{}
+
+type vaultCapabilitiesAuthorization struct {
+	state     vaultCompatSnapshot
+	decisions vaultACLDecisionSet
+}
+
 // vaultCapabilitiesSelf maps a token's trstctl permissions onto Vault's
 // capability words per path family the shim serves, then applies the tenant's
 // Vault ACL policies the same way the request path would be gated. A path the
@@ -312,11 +326,42 @@ func (a *API) vaultCapabilitiesSelf(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusBadRequest, "paths is required")
 		return
 	}
-	data := map[string]any{}
-	var first []string
+	if len(paths) > vaultCapabilitiesMaxPaths {
+		writeVaultError(w, http.StatusBadRequest, "too many paths")
+		return
+	}
+	unique := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
 	for _, raw := range paths {
 		path := strings.Trim(strings.TrimSpace(raw), "/")
-		scope, err := a.vaultTargetScope(r.Context(), principal, path)
+		if path == "" || len(raw) > vaultCapabilitiesMaxPathLen || len(path) > vaultCapabilitiesMaxPathLen {
+			writeVaultError(w, http.StatusBadRequest, "invalid path length")
+			return
+		}
+		if _, exists := seen[path]; !exists {
+			seen[path] = struct{}{}
+			unique = append(unique, path)
+		}
+	}
+	view, _ := r.Context().Value(vaultCapabilitiesAuthorizationKey{}).(*vaultCapabilitiesAuthorization)
+	if view == nil {
+		state, err := a.vaultCompat.snapshot(r.Context(), principal.TenantID)
+		if err != nil {
+			writeVaultError(w, http.StatusInternalServerError, "ACL policy projection unavailable")
+			return
+		}
+		decisions, err := newVaultACLDecisionSet(state, principalRoles(principal))
+		if err != nil {
+			writeVaultError(w, http.StatusInternalServerError, "ACL policy projection unavailable")
+			return
+		}
+		view = &vaultCapabilitiesAuthorization{state: state, decisions: decisions}
+	}
+	scopes := make(map[string]authz.Scope)
+	data := map[string]any{}
+	var first []string
+	for _, path := range unique {
+		scope, err := a.vaultTargetScopeWith(r.Context(), principal, path, &view.state, scopes)
 		if err != nil {
 			writeVaultError(w, vaultHTTPStatus(err), "secret project scope unavailable")
 			return
@@ -324,11 +369,7 @@ func (a *API) vaultCapabilitiesSelf(w http.ResponseWriter, r *http.Request) {
 		caps := vaultPathCapabilities(path, func(perm authz.Permission) bool { return principal.Can(perm, scope) })
 		granted := make([]string, 0, len(caps))
 		for _, capability := range caps {
-			allowed, governed, err := a.vaultACLDecision(r.Context(), principal.TenantID, principalRoles(principal), path, capability)
-			if err != nil {
-				writeVaultError(w, http.StatusInternalServerError, "ACL policy projection unavailable")
-				return
-			}
+			allowed, governed := view.decisions.decide(path, capability)
 			if governed && !allowed {
 				continue
 			}

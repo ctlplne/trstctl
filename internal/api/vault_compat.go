@@ -274,7 +274,24 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 				return
 			}
 		}
-		allowed, governed, err := a.vaultACLDecision(r.Context(), principal.TenantID, principalRoles(principal), requestPath, vaultRequestCapability(r))
+		var allowed, governed bool
+		var capabilitiesView *vaultCapabilitiesAuthorization
+		if requestPath == "sys/capabilities-self" {
+			state, stateErr := a.vaultCompat.snapshot(r.Context(), principal.TenantID)
+			if stateErr != nil {
+				err = stateErr
+			} else {
+				decisions, decisionErr := newVaultACLDecisionSet(state, principalRoles(principal))
+				if decisionErr != nil {
+					err = decisionErr
+				} else {
+					capabilitiesView = &vaultCapabilitiesAuthorization{state: state, decisions: decisions}
+					allowed, governed = decisions.decide(requestPath, vaultRequestCapability(r))
+				}
+			}
+		} else {
+			allowed, governed, err = a.vaultACLDecision(r.Context(), principal.TenantID, principalRoles(principal), requestPath, vaultRequestCapability(r))
+		}
 		if err != nil {
 			writeVaultError(w, http.StatusInternalServerError, "ACL policy projection unavailable")
 			return
@@ -299,7 +316,29 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 		}
 		ctx := context.WithValue(r.Context(), principalCtxKey, principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
+		if capabilitiesView != nil {
+			ctx = context.WithValue(ctx, vaultCapabilitiesAuthorizationKey{}, capabilitiesView)
+		}
 		request := r.WithContext(ctx)
+		if requestPath == "sys/capabilities-self" {
+			// This read-only handler uses authorization and project metadata only.
+			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if a.secrets != nil && a.secrets.be.TenantCrypto != nil {
+				// Preserve the tenant access check, then release its transaction
+				// before reading project scopes from the request pool.
+				if err := a.secrets.withTenantCipher(bounded, principal.TenantID, func(tenantseal.Cipher) error { return nil }); err != nil {
+					if status, ok := tenantseal.StatusOf(err); ok {
+						writeVaultError(w, http.StatusLocked, "tenant cryptographic access is unavailable: "+string(status))
+					} else {
+						writeVaultError(w, http.StatusInternalServerError, "tenant cryptographic access is unavailable")
+					}
+					return
+				}
+			}
+			h(w, request.WithContext(bounded))
+			return
+		}
 		if a.secrets == nil || a.secrets.be.TenantCrypto == nil {
 			h(w, request)
 			return

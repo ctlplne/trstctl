@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -43,6 +44,38 @@ func vaultShimRequest(t *testing.T, h *servedHarness, token, method, path string
 	var decoded map[string]any
 	_ = json.Unmarshal(raw, &decoded)
 	return resp.StatusCode, decoded, raw
+}
+
+func TestServedVaultCapabilitiesSelfRequestLimits(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
+	registerServedTenant(t, h, "vault capabilities limits tenant")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read")
+	paths := make([]string, 65)
+	for i := range paths {
+		paths[i] = "secret/data/app/" + strconv.Itoa(i)
+	}
+	if code, _, raw := vaultShimRequest(t, h, token, http.MethodPost, "/v1/sys/capabilities-self", map[string]any{"paths": paths}); code != http.StatusBadRequest {
+		t.Fatalf("too many paths: %d %s; want 400", code, raw)
+	}
+	code, body, raw := vaultShimRequest(t, h, token, http.MethodPost, "/v1/sys/capabilities-self", map[string]any{"paths": paths[:64]})
+	maxData, _ := body["data"].(map[string]any)
+	if code != http.StatusOK || len(maxData) != 65 {
+		t.Fatalf("maximum accepted paths: %d %s; want 64 results", code, raw)
+	}
+	if code, _, raw := vaultShimRequest(t, h, token, http.MethodPost, "/v1/sys/capabilities-self", map[string]any{"path": "secret/data/" + strings.Repeat("x", 1025)}); code != http.StatusBadRequest {
+		t.Fatalf("long path: %d %s; want 400", code, raw)
+	}
+	if code, _, raw := vaultShimRequest(t, h, token, http.MethodPost, "/v1/sys/capabilities-self", map[string]any{"path": strings.Repeat(" ", 1024) + "sys/health"}); code != http.StatusBadRequest {
+		t.Fatalf("long raw path: %d %s; want 400", code, raw)
+	}
+	code, body, raw = vaultShimRequest(t, h, token, http.MethodPost, "/v1/sys/capabilities-self", map[string]any{"paths": []string{" /secret/data/app/db/ ", "secret/data/app/db", "sys/health"}})
+	if code != http.StatusOK {
+		t.Fatalf("canonical paths: %d %s", code, raw)
+	}
+	data, _ := body["data"].(map[string]any)
+	if _, ok := data["secret/data/app/db"]; !ok || len(data) != 3 {
+		t.Fatalf("canonical path response = %v; want one key per distinct path and capabilities", data)
+	}
 }
 
 // A migrating team's `vault kv` tooling lists folders, reads version metadata

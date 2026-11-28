@@ -14,10 +14,16 @@
       },
       "VaultCapabilitiesSelfRequest": {
         "properties": {
+          "path": {
+            "maxLength": 1024,
+            "type": "string"
+          },
           "paths": {
             "items": {
+              "maxLength": 1024,
               "type": "string"
             },
+            "maxItems": 64,
             "type": "array"
           }
         },

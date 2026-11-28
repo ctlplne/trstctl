@@ -545,30 +545,53 @@ func (a *API) vaultACLDecision(ctx context.Context, tenantID string, roles []str
 	if err != nil {
 		return false, false, err
 	}
+	decisions, err := newVaultACLDecisionSet(state, roles)
+	if err != nil {
+		return false, true, err
+	}
+	allowed, governed = decisions.decide(requestPath, capability)
+	return allowed, governed, nil
+}
+
+type vaultACLDecisionSet struct {
+	governed bool
+	rules    [][]vaultACLRule
+}
+
+// newVaultACLDecisionSet parses each selected policy once for a request.
+func newVaultACLDecisionSet(state vaultCompatSnapshot, roles []string) (vaultACLDecisionSet, error) {
+	var decisions vaultACLDecisionSet
 	sort.Strings(roles)
 	for _, role := range roles {
 		policy, exists := state.policies[role]
 		if !exists {
 			continue
 		}
-		governed = true
+		decisions.governed = true
 		rules, err := parseVaultACL(policy.Policy)
 		if err != nil {
-			return false, true, err
+			return vaultACLDecisionSet{}, err
 		}
+		decisions.rules = append(decisions.rules, rules)
+	}
+	return decisions, nil
+}
+
+func (d vaultACLDecisionSet) decide(requestPath, capability string) (allowed, governed bool) {
+	for _, rules := range d.rules {
 		for _, rule := range rules {
 			if !vaultACLPathMatch(rule.path, requestPath) {
 				continue
 			}
 			if rule.capabilities["deny"] {
-				return false, true, nil
+				return false, d.governed
 			}
 			if rule.capabilities[capability] || (capability == "update" && rule.capabilities["create"]) || (capability == "create" && rule.capabilities["update"]) {
 				allowed = true
 			}
 		}
 	}
-	return allowed, governed, nil
+	return allowed, d.governed
 }
 
 func vaultACLPathMatch(pattern, requestPath string) bool {
