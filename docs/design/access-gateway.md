@@ -358,7 +358,9 @@ job with gateway sessions to the accounts its task is delegated, and no credenti
   through the gateway for the opener (admitted by the ticket; the gateway answers as
   PostgreSQL and signs in upstream as the session's login) and runs one SQL text at a time
   (`POST .../sessions/{id}/queries`, idempotent): the reply holds the last result's columns
-  and at most 1,000 rows (a cell beyond 4 KiB is cut and marked), or the database's own
+  and at most 1,000 rows and 64 columns (a cell beyond 4 KiB is cut and marked). Each
+  query has a 1 MiB inbound reply budget; reaching it ends the console connection.
+  The reply may instead contain the database's own
   refusal with its SQLSTATE. The gateway records each statement and its bounded result as for
   a stock client.
 - **Kubernetes exec.** For a Kubernetes session a terminal names a namespace, a pod and
@@ -389,7 +391,8 @@ job with gateway sessions to the accounts its task is delegated, and no credenti
   console" the database console of a PostgreSQL, MySQL, MongoDB or Redis session with its
   result table (each keeps one admitted connection for its opener: pgconn for PostgreSQL, the
   MySQL driver on that one connection, RESP2 arrays for Redis, OP_MSG command documents for
-  MongoDB; every reply is read whole and kept to 1,000 rows of 4 KiB cells), and on a Kubernetes
+  MongoDB; every reply has a 1 MiB inbound budget and keeps at most 1,000 rows of
+  4 KiB cells), and on a Kubernetes
   session the pod form lists the pods and containers the session's account can see and opens
   the same terminal in the one chosen. The control plane asks for the list on an admitted
   connection, as a plain `GET /api/v1/namespaces/{namespace}/pods?limit=500` that the gateway

@@ -575,8 +575,9 @@ A session can be worked in from the console instead (A259). Open it with `"brows
 ticket for the person who opened it, the reply carries none, and the gateway still signs in,
 records and masks. On an SSH session "Open terminal" opens a shell in the browser. On a
 PostgreSQL, MySQL, MongoDB or Redis session "Open database console" runs what the session's
-database takes and shows the last result (at most 1,000 rows) or the database's own refusal:
-SQL on PostgreSQL and on MySQL (one statement at a time), a command on Redis as redis-cli
+database takes and shows the last result (at most 1,000 rows) or the database's own refusal.
+Each query has a 1 MiB inbound reply budget; a larger reply ends the console connection.
+The console runs SQL on PostgreSQL and MySQL (one statement at a time), a command on Redis as redis-cli
 takes it, and on MongoDB one command document in JSON, which runs on the provider's database
 unless it names `$db`. The gateway refuses a sign-in sent through a console (AUTH, HELLO with
 AUTH and RESET on Redis; `saslStart` and its kin on MongoDB), and the console keeps the

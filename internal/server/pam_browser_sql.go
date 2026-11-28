@@ -27,16 +27,19 @@ import (
 // same kind (A259-L5, pam_browser_console.go).
 
 const (
-	pamConsoleMaxRows = 1000
-	pamConsoleMaxCell = 4 << 10
-	pamConsoleMaxSQL  = 64 << 10
-	pamConsoleTimeout = 60 * time.Second
+	pamConsoleMaxRows       = 1000
+	pamConsoleMaxCell       = 4 << 10
+	pamConsoleMaxColumns    = 64
+	pamConsoleMaxReplyBytes = 1 << 20
+	pamConsoleMaxSQL        = 64 << 10
+	pamConsoleTimeout       = 60 * time.Second
 )
 
 // pamConsole is one session's console connection.
 type pamConsole struct {
 	mu     sync.Mutex
 	client pamConsoleClient
+	budget *pamConsoleReadBudget
 }
 
 // pamConsoleSQL are the session types whose console runs SQL; a MongoDB or
@@ -71,6 +74,7 @@ func (s *pamService) RunPAMQuery(ctx context.Context, tenantID, sessionID, princ
 	defer console.mu.Unlock()
 	qctx, cancel := context.WithTimeout(ctx, pamConsoleTimeout)
 	defer cancel()
+	console.budget.reset(pamConsoleMaxReplyBytes)
 	result, err := console.client.run(qctx, text)
 	if errors.Is(err, errPAMConsoleInput) {
 		return api.PAMQueryResult{}, fmt.Errorf("%w: %s", api.ErrPAMInvalid, strings.TrimPrefix(err.Error(), errPAMConsoleInput.Error()+": "))
@@ -88,35 +92,50 @@ type pgConsole struct{ conn *pgconn.PgConn }
 func (c *pgConsole) close() { _ = c.conn.Close(context.Background()) }
 
 func (c *pgConsole) run(ctx context.Context, sql string) (api.PAMQueryResult, error) {
-	results, err := c.conn.Exec(ctx, sql).ReadAll()
+	results := c.conn.Exec(ctx, sql)
+	out := api.PAMQueryResult{Columns: []string{}, Rows: [][]*string{}}
+	var readErr error
+	for results.NextResult() {
+		rr := results.ResultReader()
+		fields := rr.FieldDescriptions()
+		if len(fields) > pamConsoleMaxColumns {
+			return api.PAMQueryResult{}, errors.New("console result has too many columns")
+		}
+		out = api.PAMQueryResult{Columns: make([]string, 0, len(fields)), Rows: [][]*string{}}
+		for _, field := range fields {
+			out.Columns = append(out.Columns, field.Name)
+		}
+		for rr.NextRow() {
+			if len(out.Rows) == pamConsoleMaxRows {
+				out.Truncated = true
+				continue
+			}
+			row := rr.Values()
+			cells := make([]*string, len(row))
+			for i, value := range row {
+				var cut bool
+				cells[i], cut = pamConsoleCell(value)
+				out.Truncated = out.Truncated || cut
+			}
+			out.Rows = append(out.Rows, cells)
+		}
+		tag, err := rr.Close()
+		if err != nil {
+			readErr = err
+			break
+		}
+		out.CommandTag = tag.String()
+	}
+	err := results.Close()
+	if readErr != nil {
+		err = readErr
+	}
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {
 			return api.PAMQueryResult{Error: &api.PAMQueryError{Code: pgErr.Code, Message: pgErr.Message}}, nil
 		}
 		return api.PAMQueryResult{}, err
-	}
-	out := api.PAMQueryResult{Columns: []string{}, Rows: [][]*string{}}
-	if len(results) == 0 {
-		return out, nil
-	}
-	last := results[len(results)-1]
-	out.CommandTag = last.CommandTag.String()
-	for _, field := range last.FieldDescriptions {
-		out.Columns = append(out.Columns, field.Name)
-	}
-	for i, row := range last.Rows {
-		if i == pamConsoleMaxRows {
-			out.Truncated = true
-			break
-		}
-		cells := make([]*string, len(row))
-		for j, value := range row {
-			var cut bool
-			cells[j], cut = pamConsoleCell(value)
-			out.Truncated = out.Truncated || cut
-		}
-		out.Rows = append(out.Rows, cells)
 	}
 	return out, nil
 }
@@ -147,6 +166,8 @@ func (s *pamService) console(ctx context.Context, tenantID, sessionID, principal
 		_ = raw.Close()
 		return nil, fmt.Errorf("%w: %v", api.ErrPAMRejected, err)
 	}
+	budget := newPAMConsoleReadBudget(raw, pamConsoleMaxReplyBytes)
+	raw = budget
 	// The connection is already open and admitted: the gateway answers as
 	// the session's database and signs in upstream as the session's account.
 	var client pamConsoleClient
@@ -157,6 +178,7 @@ func (s *pamService) console(ctx context.Context, tenantID, sessionID, principal
 			_ = raw.Close()
 			return nil, err
 		}
+		config.MaxProtocolMessageBodyLen = pamConsoleMaxReplyBytes
 		config.LookupFunc = func(context.Context, string) ([]string, error) { return []string{"trstctl-gateway"}, nil }
 		config.DialFunc = func(context.Context, string, string) (net.Conn, error) { return raw, nil }
 		conn, err := pgconn.ConnectConfig(dctx, config)
@@ -180,7 +202,7 @@ func (s *pamService) console(ctx context.Context, tenantID, sessionID, principal
 		_ = raw.Close()
 		return nil, fmt.Errorf("%w: a %s session has no console", api.ErrPAMRejected, rec.TargetType)
 	}
-	console := &pamConsole{client: client}
+	console := &pamConsole{client: client, budget: budget}
 	s.browser.mu.Lock()
 	if other := s.browser.consoles[key]; other != nil {
 		s.browser.mu.Unlock()

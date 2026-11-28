@@ -124,14 +124,16 @@ func (c *mysqlConsole) run(ctx context.Context, text string) (api.PAMQueryResult
 	if err != nil {
 		return api.PAMQueryResult{}, err
 	}
+	if len(columns) > pamConsoleMaxColumns {
+		return api.PAMQueryResult{}, errors.New("console result has too many columns")
+	}
 	out := api.PAMQueryResult{Columns: append([]string{}, columns...), Rows: [][]*string{}}
 	values := make([]sql.RawBytes, len(columns))
 	dest := make([]any, len(columns))
 	for i := range values {
 		dest[i] = &values[i]
 	}
-	// Every row is read, so the connection stays in step; the first
-	// thousand are kept.
+	// Read within the connection's reply budget; keep the first thousand rows.
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return api.PAMQueryResult{}, err
@@ -172,7 +174,7 @@ type redisConsole struct {
 	r    *bufio.Reader
 }
 
-// A Redis reply is read whole, so the connection stays in step, and kept to
+// Redis replies are read within the connection's byte budget and kept to
 // the console's bounds; nesting deeper than this ends the connection.
 const pamRedisMaxDepth = 8
 
@@ -253,8 +255,8 @@ type respReply struct {
 	truncated bool
 }
 
-// readRESP reads one reply whole: a string beyond the console's cell size and
-// an array beyond its rows are read and dropped.
+// readRESP reads one bounded reply: a string beyond the console's cell size and
+// an array beyond its rows are read and dropped while the byte budget permits.
 func readRESP(r *bufio.Reader, depth int) (respReply, error) {
 	if depth > pamRedisMaxDepth {
 		return respReply{}, errors.New("the Redis reply nests too deeply")
