@@ -29,6 +29,7 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "migration-admin", "access:write", "secrets:read", "secrets:write")
 	operator := seedScopedTokenSubject(t, h.store, h.tenant, "migration-operator", "secrets:read", "secrets:write")
+	nonMember := seedScopedTokenSubject(t, h.store, h.tenant, "migration-non-member", "secrets:read", "secrets:write")
 	app := seedScopedTokenSubject(t, h.store, h.tenant, "orders-api", "secrets:read")
 
 	call := func(token, method, path, key string, body any) (int, map[string]any) {
@@ -111,6 +112,19 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	if len(objects) != 8 || out["state"] != "staged" {
 		t.Fatalf("staged run: %v", out)
 	}
+	status, out = call(nonMember, http.MethodGet, "/api/v1/secrets/migrations/"+id, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("restricted run read without membership = %d %v, want 404", status, out)
+	}
+	status, out = call(nonMember, http.MethodGet, "/api/v1/secrets/migrations", "", nil)
+	if status != http.StatusOK || strings.Contains(toJSON(out), id) {
+		t.Fatalf("restricted run list without membership = %d %v", status, out)
+	}
+	// A migration command needs write membership for every restricted object.
+	status, out = call(nonMember, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/rollback", "a243-rollback-scope", nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("rollback without write membership = %d %v, want 403", status, out)
+	}
 
 	// One writer per secret: the store refuses its own write until cutover.
 	status, out = call(operator, http.MethodPut, "/api/v1/secrets/store/migrate243/production/api/DB_PORT", "a243-native-write",
@@ -152,6 +166,10 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 			t.Fatalf("the consumer reads %s: %d %v", name, status, out)
 		}
 	}
+	status, out = call(nonMember, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/cutover", "a243-cutover-scope", nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("cutover without write membership = %d %v, want 403", status, out)
+	}
 	status, out = call(operator, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/cutover", "a243-cutover", nil)
 	mustStatus(http.StatusOK, status, out, "cutover")
 	if out["state"] != "cut-over" || strings.Contains(toJSON(out["objects"]), `"writer":"source"`) {
@@ -167,6 +185,10 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	mustStatus(http.StatusOK, status, out, "reissue")
 	if !strings.Contains(toJSON(out["objects"]), `"name":"migrate243/production/api/SIGNING_KEY","outcome":"reissued"`) {
 		t.Fatalf("reissued object: %v", out["objects"])
+	}
+	status, out = call(nonMember, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/rollback", "a243-rollback-after-cutover-scope", nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("cut-over rollback without write membership = %d %v, want 403", status, out)
 	}
 	status, out = call(operator, http.MethodGet, "/api/v1/secrets/store/migrate243/production/api/SIGNING_KEY", "", nil)
 	if status != http.StatusOK || len(out["value"].(string)) != 43 {
@@ -197,6 +219,17 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	status, again := call(operator, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/rollback", "a243-rollback", nil)
 	if status != http.StatusOK || toJSON(again["objects"]) != rolledBack {
 		t.Fatalf("a retried rollback: %d %v", status, again)
+	}
+	status, out = call(admin, http.MethodDelete, "/api/v1/secrets/projects/migrate243/members/migration-operator", "a243-revoke-member", nil)
+	mustStatus(http.StatusOK, status, out, "remove write membership")
+	for _, tc := range []struct{ suffix, key string }{
+		{"cutover", "a243-cutover"},
+		{"rollback", "a243-rollback"},
+	} {
+		status, out = call(operator, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/"+tc.suffix, tc.key, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s replay after membership removal = %d %v, want 403", tc.suffix, status, out)
+		}
 	}
 
 	for _, value := range []string{"db.prod.internal", "5432", "TUlJQ2Zha2U=", "line one", "eu-west-1", "old-host.internal", "postgres://app@"} {

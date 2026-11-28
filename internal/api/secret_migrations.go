@@ -530,6 +530,17 @@ func (a *API) cutOverSecretMigration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	// Check before the mutation recorder so a saved result cannot bypass a
+	// membership change. Check again in the command before changing state.
+	if err := a.requireSecretMigrationWriteScope(r.Context(), tenantID, id); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	var req struct {
 		NoConsumers bool `json:"no_consumers"`
 	}
@@ -540,6 +551,9 @@ func (a *API) cutOverSecretMigration(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.requireSecretMigrationWriteScope(ctx, tenantID, id); err != nil {
+			return 0, nil, err
+		}
 		view, err := a.secretMigrationView(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, err
@@ -731,6 +745,10 @@ func (a *API) rollBackSecretMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	if err := a.requireSecretMigrationWriteScope(r.Context(), tenantID, id); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	keyDigest, binding, err := a.applicationSecretRequestBinding(tenantID, idempotencyKey, principal, r.Method,
 		r.URL.EscapedPath(), "migrate-rollback", "native", id, nil)
 	if err != nil {
@@ -744,6 +762,9 @@ func (a *API) rollBackSecretMigration(w http.ResponseWriter, r *http.Request) {
 		run, err := a.store.GetSecretMigration(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, secretMigrationLookupError(err)
+		}
+		if err := a.requireSecretMigrationObjectWrites(ctx, tenantID, run.Objects); err != nil {
+			return 0, nil, err
 		}
 		if run.State == store.SecretMigrationRolledBack {
 			resp, err := a.secretMigrationView(ctx, tenantID, id)
@@ -840,6 +861,27 @@ func (a *API) rollBackSecretMigration(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *API) requireSecretMigrationWriteScope(ctx context.Context, tenantID, id string) error {
+	run, err := a.store.GetSecretMigration(ctx, tenantID, id)
+	if err != nil {
+		return secretMigrationLookupError(err)
+	}
+	return a.requireSecretMigrationObjectWrites(ctx, tenantID, run.Objects)
+}
+
+func (a *API) requireSecretMigrationObjectWrites(ctx context.Context, tenantID string, objects []store.SecretMigrationObject) error {
+	for _, object := range objects {
+		allowed, err := a.secretScopeAllows(ctx, tenantID, object.Name, true)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errStatus(http.StatusForbidden, "migration objects require write access to their restricted environments")
+		}
+	}
+	return nil
+}
+
 func (a *API) listSecretMigrations(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -857,6 +899,14 @@ func (a *API) listSecretMigrations(w http.ResponseWriter, r *http.Request) {
 	}
 	out := secretMigrationListResponse{Items: []secretMigrationResponse{}}
 	for _, run := range runs {
+		visible, err := a.secretMigrationVisible(r.Context(), tenantID, run)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		if !visible {
+			continue
+		}
 		out.Items = append(out.Items, secretMigrationResponseOf(run))
 	}
 	a.writeJSON(w, http.StatusOK, out)
@@ -872,12 +922,54 @@ func (a *API) getSecretMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, secretsDisabledProblem())
 		return
 	}
+	run, err := a.store.GetSecretMigration(r.Context(), tenantID, r.PathValue("id"))
+	if err != nil {
+		a.writeError(w, secretMigrationLookupError(err))
+		return
+	}
+	visible, err := a.secretMigrationVisible(r.Context(), tenantID, run)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if !visible {
+		a.writeError(w, errStatus(http.StatusNotFound, "no such secret migration"))
+		return
+	}
 	view, err := a.secretMigrationView(r.Context(), tenantID, r.PathValue("id"))
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, view)
+}
+
+// A run's plan can name restricted secrets before staging has written any
+// objects, so the plan and the applied object list both need read admission.
+func (a *API) secretMigrationVisible(ctx context.Context, tenantID string, run store.SecretMigration) (bool, error) {
+	var plan secretmigrate.Assessment
+	if err := json.Unmarshal(run.Plan, &plan); err != nil {
+		return false, err
+	}
+	for _, environment := range plan.Environments {
+		allowed, err := a.secretScopeAllows(ctx, tenantID, run.Project+"/"+environment.Name+"/__migration_scope__", false)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	for _, object := range plan.Objects {
+		allowed, err := a.secretScopeAllows(ctx, tenantID, object.Name, false)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	for _, object := range run.Objects {
+		allowed, err := a.secretScopeAllows(ctx, tenantID, object.Name, false)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // secretMigrationView is a run with its objects and each consumer's progress.
