@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Part 1 of the eMudhra response: every image ships one trust bundle, the
+// Every image ships one trust bundle, the
 // pinned Alpine ca-certificates bundle filtered by the shipped distrust list,
 // as /etc/ssl/certs/ca-certificates.crt, and nothing else that Go or OpenSSL
 // would read as a root. The Debian images must not install Debian's
@@ -16,7 +16,7 @@ import (
 func TestEveryImageShipsTheFilteredTrustBundle(t *testing.T) {
 	const (
 		apk    = "ca-certificates-bundle-20261020-r0.apk"
-		filter = "trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 118"
+		filter = "trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112"
 		copy   = "COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt"
 	)
 	for _, path := range []string{"Dockerfile", "Dockerfile.signer-hsm", "Dockerfile.agent-pkcs11", "Dockerfile.nats", "Dockerfile.node", "Dockerfile.postgres", "../demo/Dockerfile.seed"} {

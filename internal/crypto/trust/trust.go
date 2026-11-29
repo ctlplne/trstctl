@@ -2,7 +2,7 @@
 
 // Package trust holds trstctl's shipped certificate distrust list and the
 // operations the image builds, the outbound TLS clients and the posture checks
-// share over it (eMudhra incident, October 2026): parse the list, match a
+// share over it: parse the list, match a
 // certificate by SPKI or certificate hash, filter a PEM trust bundle so an image
 // ships exactly the roots a current browser trusts, and probe an endpoint with
 // the system roots. Hashing and X.509 handling stay inside the internal/crypto

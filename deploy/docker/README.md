@@ -231,9 +231,9 @@ package, removes everything in the shipped distrust list
 installs the result as `/etc/ssl/certs/ca-certificates.crt`, the only trust file
 in the image (the Debian-based HSM images do not install Debian's
 `ca-certificates`, which would link every root as its own file beside the
-bundle). The list is the eMudhra incident of October 2026: the three emSign
-roots Mozilla removed and, by public key, the eight intermediate CAs whose
-private keys are recoverable, cross-signs included. `trstctl-trustbundle list`
+bundle). The list covers roots absent from Mozilla's websites trust list, including
+six removed since the pinned Alpine package was published, plus incident
+exclusions for intermediates and their cross-signs. `trstctl-trustbundle list`
 prints it; `trstctl-trustbundle probe host...` performs handshakes with the
 image's roots and reports the chain and any distrusted certificate on it. A
 root Mozilla drops is a distrust-file entry the same day; the pinned bundle

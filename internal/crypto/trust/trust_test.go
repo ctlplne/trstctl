@@ -20,14 +20,11 @@ import (
 	"time"
 )
 
-// The shipped list is the eMudhra incident of October 2026: the three emSign
-// roots Mozilla removed (matched by key and by certificate) and the eight
-// intermediates whose P-384 private keys are small integers (matched by key,
-// so both certificates for each key are covered).
-func TestShippedListIsTheIncidentList(t *testing.T) {
+// The shipped list records removed website roots and incident exclusions.
+func TestShippedListCoversRemovedWebsiteRoots(t *testing.T) {
 	l := Shipped()
-	if l.Len() != 11 {
-		t.Fatalf("shipped entries = %d, want 11", l.Len())
+	if l.Len() != 17 {
+		t.Fatalf("shipped entries = %d, want 17", l.Len())
 	}
 	roots, intermediates := 0, 0
 	for _, e := range l.Entries() {
@@ -50,8 +47,20 @@ func TestShippedListIsTheIncidentList(t *testing.T) {
 			t.Errorf("entry %q hash is not lowercase", e.Name)
 		}
 	}
-	if roots != 3 || intermediates != 8 {
-		t.Fatalf("roots %d intermediates %d, want 3 and 8", roots, intermediates)
+	if roots != 9 || intermediates != 8 {
+		t.Fatalf("roots %d intermediates %d, want 9 and 8", roots, intermediates)
+	}
+	for name, fingerprint := range map[string]string{ // #nosec G101 -- public certificate fingerprints verify shipped root exclusions (CWE-798)
+		"Buypass Class 2 Root CA":  "5955ae291574a931342cf7450e16652ede1e0fb3097e1571dfac11c915601564",
+		"Buypass Class 3 Root CA":  "b03d87b056d08cc9d4e675ef19ca83ab53532168a8258598be72e6d85c7dd7c1",
+		"Certigna Root CA":         "8e8046ec4cac015a507ce0d2d0154a4b40e8e42b3165cfa546571435112d17e5",
+		"DigiCert Trusted Root G4": "59df317bfa9f4f0ab7ca514d7772296aa2c765b87664d08b96e57399e364729c",
+		"QuoVadis Root CA 1 G3":    "86a68f050034126a540d39db2c5f917ef66a94fb9619fa1ecd827cea46ba0cb0",
+		"QuoVadis Root CA 3 G3":    "f3438e23b3ce532522facf307923f58fd18608e9ba7addc30e952b43c49616c3",
+	} {
+		if entry, ok := l.MatchHashes(fingerprint, ""); !ok || entry.Name != name || entry.Kind != KindRoot || entry.CertSHA256 == "" {
+			t.Errorf("website root %q is not excluded by its SPKI", name)
+		}
 	}
 	// The eight intermediate SPKIs are the ones Go 1.26.10 distrusts; a typo
 	// here would silently narrow the list.

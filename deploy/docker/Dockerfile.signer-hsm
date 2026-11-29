@@ -31,12 +31,10 @@ ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=$
 RUN go build -trimpath -buildvcs=false -tags=pkcs11cgo -ldflags "${LDFLAGS}" -o /out/trstctl-signer-hsm ./cmd/trstctl-signer
 RUN go build -trimpath -buildvcs=false -tags=pkcs11cgo -ldflags "${LDFLAGS}" -o /out/trstctl-kms-wrap ./cmd/trstctl-kms-wrap
 
-# One current trust list for every image (eMudhra incident, 2026-10): the
-# pinned, checksum-verified Alpine ca-certificates bundle (Mozilla's websites
-# list) minus internal/crypto/trust/distrust.json, filtered by trstctl's own
-# deterministic tool, which fails the build unless exactly Mozilla's count
-# remains. The bundle package is the same bytes on every architecture; the
-# x86_64 package is the pinned input.
+# Every image uses the same checksum-pinned Alpine bundle after the shipped
+# exclusions are applied. The expected count makes any bundle change fail the
+# build; the live trust audit checks the remaining roots against Mozilla.
+# The x86_64 package supplies identical bundle bytes on every architecture.
 FROM scratch AS trust-source
 # The pinned Alpine packages in this stage come from ALPINE_MIRROR (TOOL-O1).
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
@@ -46,7 +44,7 @@ FROM build AS trust
 COPY --from=trust-source /ca-certificates-bundle-20261020-r0.apk /tmp/trust/ca-certificates-bundle.apk
 RUN mkdir -p /out/trust \
  && CGO_ENABLED=0 GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/trust/trstctl-trustbundle ./cmd/trstctl-trustbundle \
- && /tmp/trust/trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 118
+ && /tmp/trust/trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
 
 FROM ${BASE_IMAGE}
 # Debian snapshot timestamps are immutable. Replacing the image's moving apt

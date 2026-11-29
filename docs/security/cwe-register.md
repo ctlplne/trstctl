@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3688 annotated sites across 35 rules. Each row is
+3689 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (935 sites)
+### G101 — CWE-798 Use of hardcoded credentials (936 sites)
 
 | Location | Reason |
 |---|---|
@@ -372,6 +372,7 @@ not this file.
 | `internal/crypto/pfx/keyentries_test.go:20` | keytool's published default store password on a test fixture; not a credential (CWE-798) |
 | `internal/crypto/ssh_account_password.go:43` | a command path the profile runs, not a credential (CWE-798) |
 | `internal/crypto/ssh_account_password.go:44` | a command path the profile runs, not a credential (CWE-798) |
+| `internal/crypto/trust/trust_test.go:53` | public certificate fingerprints verify shipped root exclusions (CWE-798) |
 | `internal/custody/custody.go:98` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/decommission/reprotect/credential_test.go:16` | NewCredentialID is public fixture metadata, not credential material (CWE-798). |
 | `internal/discovery/adcs/endpoint_probe_test.go:15` | public logical reference fixture, never a credential value (CWE-798). |

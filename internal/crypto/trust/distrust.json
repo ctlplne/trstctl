@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updated": "2026-10-23",
-  "notes": "Shipped distrust list (eMudhra incident, October 2026). Every image build filters its trust bundle with it, every outbound TLS client checks verified chains against it, and posture findings cite it. Hashes are SHA-256 hex, lowercase: spki_sha256 over the certificate's SubjectPublicKeyInfo (catches every certificate for the same key), cert_sha256 over the DER certificate. Recomputed from crt.sh and the Alpine ca-certificates-bundle-20261020 on 2026-10-23.",
+  "updated": "2026-11-29",
+  "notes": "Shipped root and intermediate exclusions. Image builds filter the pinned Alpine bundle with this list, outbound TLS checks verified chains against it, and posture findings cite it. SHA-256 hashes are lowercase over SubjectPublicKeyInfo and DER certificate bytes. Six additional pinned-bundle roots were absent from the official Mozilla websites list on 2026-11-29.",
   "entries": [
     {
       "name": "emSign ECC Root CA - G3",
@@ -145,6 +145,84 @@
         "https://ccadb.org/"
       ],
       "since": "2026-10-17"
+    },
+    {
+      "name": "Buypass Class 2 Root CA",
+      "kind": "root",
+      "spki_sha256": "5955ae291574a931342cf7450e16652ede1e0fb3097e1571dfac11c915601564",
+      "cert_sha256": "9a114025197c5bb95d94e63d55cd43790847b646b23cdf11ada4a00eff15fb48",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "c98077e0629282f5469cf3baf74cc3deb8a3ad39"
+    },
+    {
+      "name": "Buypass Class 3 Root CA",
+      "kind": "root",
+      "spki_sha256": "b03d87b056d08cc9d4e675ef19ca83ab53532168a8258598be72e6d85c7dd7c1",
+      "cert_sha256": "edf7ebbca27a2a384d387b7d4010c666e2edb4843e4c29b4ae1d5b9332e6b24d",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "47b8cdffe56feef8b2ec2f4e0ef925b08e3c6bc3"
+    },
+    {
+      "name": "Certigna Root CA",
+      "kind": "root",
+      "spki_sha256": "8e8046ec4cac015a507ce0d2d0154a4b40e8e42b3165cfa546571435112d17e5",
+      "cert_sha256": "d48d3d23eedb50a459e55197601c27774b9d7b18c94d5a059511a10250b93168",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "188756e06e77ee24353c4e739a1fd6e1e2797e2b"
+    },
+    {
+      "name": "DigiCert Trusted Root G4",
+      "kind": "root",
+      "spki_sha256": "59df317bfa9f4f0ab7ca514d7772296aa2c765b87664d08b96e57399e364729c",
+      "cert_sha256": "552f7bdcf1a7af9e6ce672017f4f12abf77240c78e761ac203d1d9d20ac89988",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "ecd7e382d2715d644cdf2e673fe7ba98ae1c0f4f"
+    },
+    {
+      "name": "QuoVadis Root CA 1 G3",
+      "kind": "root",
+      "spki_sha256": "86a68f050034126a540d39db2c5f917ef66a94fb9619fa1ecd827cea46ba0cb0",
+      "cert_sha256": "8a866fd1b276b57e578e921c65828a2bed58e9f2f288054134b7f1f4bfc9cc74",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "a397d6f35ea210e1ab459f3c17643cee01709ccc"
+    },
+    {
+      "name": "QuoVadis Root CA 3 G3",
+      "kind": "root",
+      "spki_sha256": "f3438e23b3ce532522facf307923f58fd18608e9ba7addc30e952b43c49616c3",
+      "cert_sha256": "88ef81de202eb018452e43f864725cea5fbd1fc2d9d205730709c5d8b8690f46",
+      "reason": "Absent from the official Mozilla websites trust list on 2026-11-29; exclude this pinned Alpine bundle root from shipped trust stores and outbound TLS.",
+      "sources": [
+        "https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites",
+        "https://wiki.mozilla.org/CA/Root_CA_Lifecycles"
+      ],
+      "since": "2026-11-29",
+      "subject_key_id": "c617d0bca8ea0243f21b06995d2b9020b9d79ce4"
     }
   ]
 }

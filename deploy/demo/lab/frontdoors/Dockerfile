@@ -7,12 +7,12 @@ FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
 RUN apk add --no-cache \
-    nginx=1.30.6-r0 \
-    haproxy=3.4.7-r0 \
-    caddy=2.11.4-r2 \
+    nginx=1.30.8-r0 \
+    haproxy=3.4.9-r0 \
+    caddy=2.11.9-r0 \
     traefik=3.7.1-r2 \
-    postgresql16=16.15-r0 \
-    postgresql16-client=16.15-r0 \
+    postgresql16=16.16-r0 \
+    postgresql16-client=16.16-r0 \
     openssl=3.5.9-r1 \
     && addgroup -S -g 65532 trstctl \
     && adduser -S -D -H -u 65532 -G trstctl trstctl
