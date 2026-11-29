@@ -156,11 +156,15 @@ func (d *issuanceDispatcher) identityRevocationPageWithin(ctx context.Context, t
 			return page, nil
 		}
 		scanned += len(batch)
-		origins, err := d.certificateRevocationOrigins(ctx, tenantID, batch)
+		origins, unresolved, err := d.certificateRevocationOriginsWithUnresolved(ctx, tenantID, batch)
 		if err != nil {
 			return page, err
 		}
 		for _, cert := range batch {
+			if issue, ok := unresolved[cert.Fingerprint]; ok {
+				page.memberErrors = append(page.memberErrors, issue)
+				continue
+			}
 			origin := origins[cert.Fingerprint]
 			if origin.ExternalID == "" && cert.Status == "superseded" {
 				// A retired managed authority cannot publish a new CRL for this
@@ -210,21 +214,40 @@ func publicationRevocationReason(reason string) (string, error) {
 // Resolve origin from retained issuance facts, not mutable inventory source or
 // the identity's current selection. Host recording overwrites source=external-ca
 // with source=issued; the upstream's original event still proves who signed it.
-// One tenant/type-indexed source cut resolves the entire bounded page. Missing
-// or conflicting provenance refuses it before any upstream call or revocation.
+// One tenant/type-indexed source cut resolves the entire bounded page. Strict
+// callers refuse missing provenance; identity revocation reports that member
+// separately and still processes certificates with verified issuers.
 func (d *issuanceDispatcher) certificateRevocationOrigins(ctx context.Context, tenantID string, certs []store.Certificate) (map[string]certificateRevocationOrigin, error) {
+	origins, unresolved, err := d.certificateRevocationOriginsWithUnresolved(ctx, tenantID, certs)
+	if err != nil {
+		return nil, err
+	}
+	if len(unresolved) > 0 {
+		var issues []error
+		for _, cert := range certs {
+			if issue, ok := unresolved[cert.Fingerprint]; ok {
+				issues = append(issues, issue)
+			}
+		}
+		return nil, errors.Join(issues...)
+	}
+	return origins, nil
+}
+
+func (d *issuanceDispatcher) certificateRevocationOriginsWithUnresolved(ctx context.Context, tenantID string, certs []store.Certificate) (map[string]certificateRevocationOrigin, map[string]error, error) {
 	origins := make(map[string]certificateRevocationOrigin, len(certs))
+	unresolved := make(map[string]error)
 	if len(certs) == 0 {
-		return origins, nil
+		return origins, unresolved, nil
 	}
 	if d.log == nil {
-		return nil, errors.New("server: retained issuance evidence is unavailable for revocation")
+		return nil, nil, errors.New("server: retained issuance evidence is unavailable for revocation")
 	}
 	selected := make(map[string]store.Certificate, len(certs))
 	for _, cert := range certs {
 		info, err := certinfo.Inspect(cert.CertificateDER)
 		if err != nil || info.IsCA || info.SHA256Fingerprint != cert.Fingerprint || info.SerialNumber != cert.Serial {
-			return nil, errors.New("server: revocation inventory differs from its public certificate")
+			return nil, nil, errors.New("server: revocation inventory differs from its public certificate")
 		}
 		selected[cert.Fingerprint] = cert
 	}
@@ -358,14 +381,14 @@ func (d *issuanceDispatcher) certificateRevocationOrigins(ctx context.Context, t
 			[]string{projections.EventCertificateRecorded, projections.EventCAEndEntityIssued}, apply)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, cert := range certs {
 		if _, ok := origins[cert.Fingerprint]; !ok {
-			return nil, fmt.Errorf("server: certificate %s has no verified supported issuing authority; no CA was substituted", cert.ID)
+			unresolved[cert.Fingerprint] = fmt.Errorf("server: certificate %s has no verified supported issuing authority; no CA was substituted", cert.ID)
 		}
 	}
-	return origins, nil
+	return origins, unresolved, nil
 }
 
 // errExternalRevocationUnsupported is an external authority that cannot revoke

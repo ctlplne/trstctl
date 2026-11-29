@@ -1658,7 +1658,18 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	// A pre-trstctl pair may already be in the inventory (discovered, or
 	// delivered to another target); the receipt names it without re-recording.
 	if _, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
+		if intent.IdentityID != "" {
+			bound, err := a.store.CertificateBoundToAnotherIdentity(ctx, info.TenantID, intent.IdentityID, fingerprint)
+			if err != nil {
+				return "", err
+			}
+			if bound {
+				return "", errors.New("adopted predecessor is bound to another identity")
+			}
+		}
 		return fingerprint, nil
+	} else if !store.IsNotFound(err) {
+		return "", err
 	}
 	notBefore, notAfter := leaf.NotBefore, leaf.NotAfter
 	if _, err := a.orch.RecordCertificate(ctx, info.TenantID, store.Certificate{

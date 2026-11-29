@@ -12,6 +12,8 @@ import (
 const identityRevocationBinding = `(
     EXISTS (SELECT 1 FROM connector_delivery_receipts r
      WHERE r.tenant_id=$1 AND r.identity_id=$2 AND r.fingerprint=certificates.fingerprint
+      AND COALESCE(certificates.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
+      AND COALESCE(certificates.source,'') NOT LIKE 'host-adopted:%'
       AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
        OR (r.destination='connector.rollback' AND r.status='rolled_back')))
     OR EXISTS (SELECT 1 FROM identity_transitions t
@@ -28,6 +30,36 @@ const identityRevocationBinding = `(
        OR (j.destination='ca.issue' AND certificates.issuance_idempotency_key='issue:' || j.idempotency_key)
        OR (j.destination='ca.renew' AND certificates.issuance_idempotency_key='renew:' || j.idempotency_key)))
    )`
+
+// CertificateBoundToAnotherIdentity checks exact issuance and delivery facts
+// before an existing certificate is named as a predecessor for a new identity.
+func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
+	var found bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates c
+   WHERE c.tenant_id=$1 AND c.fingerprint=$3 AND (
+     EXISTS (SELECT 1 FROM connector_delivery_receipts r
+       WHERE r.tenant_id=$1 AND r.fingerprint=c.fingerprint AND r.identity_id IS NOT NULL
+         AND r.identity_id<>$2::uuid
+         AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
+           OR (r.destination='connector.rollback' AND r.status='rolled_back')))
+     OR EXISTS (SELECT 1 FROM identity_transitions t
+       WHERE t.tenant_id=$1 AND t.identity_id<>$2::uuid
+         AND ((t.event_type='identity.issued'
+           AND c.issuance_idempotency_key='issue:transition:' || t.idempotency_key)
+           OR (t.event_type='identity.renewing'
+           AND c.issuance_idempotency_key='renew:transition:' || t.idempotency_key)))
+     OR EXISTS (SELECT 1 FROM outbox j
+       WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
+         AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'<>$2::text
+         AND ((j.destination='endpoint.renew' AND j.required_agent_role IN ('host','network')
+           AND c.issuance_idempotency_key LIKE 'agentcsr:' || j.id::text || ':%')
+           OR (j.destination='ca.issue' AND c.issuance_idempotency_key='issue:' || j.idempotency_key)
+           OR (j.destination='ca.renew' AND c.issuance_idempotency_key='renew:' || j.idempotency_key)))
+   ))`, tenantID, identityID, fingerprint).Scan(&found)
+	})
+	return found, err
+}
 
 // IdentityRevocationCertificates follows exact issuance or delivery evidence.
 // Owner/SAN similarity is not authority to revoke a different identity's leaf.

@@ -946,6 +946,14 @@ When dual control is required, the bulk request cannot supply the exact one-use
 approval for each identity and is refused. Use the individual reviewed revocation
 workflow below; a standing approval does not authorize a bulk action.
 
+Identity revocation processes certificates with verified issuing authorities
+even if another certificate for that identity has no supported issuer. That
+certificate keeps the job retryable and is reported by its inventory ID;
+confirmed revocations remain recorded. A host-adopted rollback predecessor is
+an observation of an existing certificate, so it is not sent to the platform CA
+for revocation. Revoke it at its actual issuer and verify that the target no
+longer serves it.
+
 To select actual inventory certificates rather than lifecycle identities, send
 `certificate_ids` with 1–100 UUIDs and a named `reason`. An empty array is invalid.
 Do not combine this field with `ids`, `identity_ids`, owner/issuer filters, kind,
