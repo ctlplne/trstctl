@@ -200,6 +200,7 @@ func Parse(b *Bundle) (*Parsed, error) {
 			seen[o.Name] = location
 			out.Objects = append(out.Objects, o)
 			if len(out.Objects) > MaxObjects {
+				wipeEntries(entries[j+1:])
 				out.Wipe()
 				return nil, fmt.Errorf("a migration carries at most %d secrets; split the export by environment or folder", MaxObjects)
 			}

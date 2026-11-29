@@ -333,7 +333,10 @@ folder).
   lines and takes `\n`, `\t`, `\"` and `\\`; a single-quoted one is literal.
   Comment lines above a key are its metadata: plain text is the description,
   `@tags: a, b`, `@owner: team`, and `@exportable: false` for a value the export
-  could not carry.
+  could not carry. A dotenv source accepts at most 1,000 entries; split a larger
+  export by environment or folder. Values above 64 KiB appear as unsupported
+  without retaining their bytes in the parsed plan. A migration imports at most
+  500 secrets.
 - **JSON and YAML**: a map of folders down to values; a record with `$value`,
   `$description`, `$tags`, `$owner` and `$exportable`; or a top-level list of
   records (`key`, `value`, `folder`, …). A null value is a credential the export

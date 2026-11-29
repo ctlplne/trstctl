@@ -16,6 +16,10 @@ import (
 	"trstctl.com/trstctl/internal/secretjson"
 )
 
+const maxDotenvEntries = MaxObjects * 2
+
+var errDotenvValueTooLarge = errors.New("dotenv value exceeds the decoded value bound")
+
 // dotenv: KEY=VALUE lines, optionally "export KEY=VALUE". A double-quoted
 // value may span lines and takes \n, \t, \r, \" and \\ escapes; a single-quoted
 // one is literal; an unquoted one ends at " #". Comment lines directly above a
@@ -55,6 +59,9 @@ func readDotenv(src []byte) ([]entry, error) {
 			continue
 		}
 		text = bytes.TrimPrefix(text, []byte("export "))
+		if len(out) >= maxDotenvEntries {
+			return out, fmt.Errorf("dotenv has at most %d entries", maxDotenvEntries)
+		}
 		eq := bytes.IndexByte(text, '=')
 		if eq <= 0 {
 			return out, fmt.Errorf("line %d is not KEY=VALUE", line)
@@ -69,7 +76,7 @@ func readDotenv(src []byte) ([]entry, error) {
 			eqAt := i + bytes.IndexByte(src[i:end], '=')
 			open := eqAt + 1 + bytes.IndexByte(src[eqAt+1:end], '"')
 			value, consumed, err := doubleQuoted(src[open+1:])
-			if err != nil {
+			if err != nil && !errors.Is(err, errDotenvValueTooLarge) {
 				return out, fmt.Errorf("line %d: %w", line, err)
 			}
 			closeAt := open + 1 + consumed
@@ -79,18 +86,31 @@ func readDotenv(src []byte) ([]entry, error) {
 				secret.Wipe(value)
 				return out, fmt.Errorf("line %d: text after a closing quote", line)
 			}
-			e.value = value
+			if errors.Is(err, errDotenvValueTooLarge) {
+				e.unsupported = fmt.Sprintf("the value is larger than %d bytes", MaxValueBytes)
+			} else {
+				e.value = value
+			}
 		case len(rest) > 0 && rest[0] == '\'':
 			closing := bytes.IndexByte(rest[1:], '\'')
 			if closing < 0 {
 				return out, fmt.Errorf("line %d: unterminated single quote", line)
 			}
-			e.value = append([]byte(nil), rest[1:1+closing]...)
+			if len(rest[1:1+closing]) > MaxValueBytes {
+				e.unsupported = fmt.Sprintf("the value is larger than %d bytes", MaxValueBytes)
+			} else {
+				e.value = append([]byte(nil), rest[1:1+closing]...)
+			}
 		default:
 			if hash := bytes.Index(rest, []byte(" #")); hash >= 0 {
 				rest = rest[:hash]
 			}
-			e.value = append([]byte(nil), bytes.TrimSpace(rest)...)
+			plain := bytes.TrimSpace(rest)
+			if len(plain) > MaxValueBytes {
+				e.unsupported = fmt.Sprintf("the value is larger than %d bytes", MaxValueBytes)
+			} else {
+				e.value = append([]byte(nil), plain...)
+			}
 		}
 		out = append(out, e)
 		meta = entry{exportable: true}
@@ -111,17 +131,41 @@ func lineEnd(src []byte, i int) int {
 // doubleQuoted reads a double-quoted value up to its closing quote and
 // returns it with the number of input bytes consumed (including the quote).
 func doubleQuoted(in []byte) ([]byte, int, error) {
-	out := make([]byte, 0, len(in))
+	decodedBytes := 0
+	closing := -1
+loop:
 	for i := 0; i < len(in); i++ {
-		c := in[i]
-		switch c {
+		switch in[i] {
 		case '"':
-			return out, i + 1, nil
+			closing = i
+			break loop
 		case '\\':
 			if i+1 >= len(in) {
-				secret.Wipe(out)
 				return nil, 0, errors.New("unterminated escape")
 			}
+			i++
+			switch in[i] {
+			case 'n', 't', 'r', '"', '\\', '$':
+				decodedBytes++
+			default:
+				decodedBytes += 2
+			}
+		case '\r':
+			// CRLF inside a multiline value reads as LF.
+		default:
+			decodedBytes++
+		}
+	}
+	if closing < 0 {
+		return nil, 0, errors.New("unterminated double quote")
+	}
+	if decodedBytes > MaxValueBytes {
+		return nil, closing + 1, errDotenvValueTooLarge
+	}
+	out := make([]byte, 0, decodedBytes)
+	for i := 0; i < closing; i++ {
+		switch in[i] {
+		case '\\':
 			i++
 			switch in[i] {
 			case 'n':
@@ -136,35 +180,60 @@ func doubleQuoted(in []byte) ([]byte, int, error) {
 				out = append(out, '\\', in[i])
 			}
 		case '\r':
-			// CRLF inside a multiline value reads as LF.
 		default:
-			out = append(out, c)
+			out = append(out, in[i])
 		}
 	}
-	secret.Wipe(out)
-	return nil, 0, errors.New("unterminated double quote")
+	return out, closing + 1, nil
 }
 
 // applyComment folds one comment line into the next key's metadata.
 func applyComment(meta *entry, text string) {
-	lower := strings.ToLower(text)
 	switch {
-	case strings.HasPrefix(lower, "@tags:"):
-		for _, t := range strings.Split(text[len("@tags:"):], ",") {
-			if t = strings.TrimSpace(t); t != "" {
-				meta.tags = append(meta.tags, t)
+	case commentPrefix(text, "@tags:"):
+		rest := text[len("@tags:"):]
+		for {
+			part, after, more := strings.Cut(rest, ",")
+			tag := strings.TrimSpace(part)
+			if tag != "" {
+				if len(tag) > maxMetaBytes || len(meta.tags) >= maxTags {
+					meta.unsupported = "the metadata is larger than the limit"
+					break
+				}
+				meta.tags = append(meta.tags, strings.Clone(tag))
 			}
+			if !more {
+				break
+			}
+			rest = after
 		}
-	case strings.HasPrefix(lower, "@owner:"):
-		meta.owner = strings.TrimSpace(text[len("@owner:"):])
-	case strings.HasPrefix(lower, "@exportable:"):
-		meta.exportable = strings.TrimSpace(lower[len("@exportable:"):]) != "false"
+	case commentPrefix(text, "@owner:"):
+		owner := strings.TrimSpace(text[len("@owner:"):])
+		if len(owner) > maxMetaBytes {
+			meta.unsupported = "the metadata is larger than the limit"
+		} else {
+			meta.owner = strings.Clone(owner)
+		}
+	case commentPrefix(text, "@exportable:"):
+		meta.exportable = !strings.EqualFold(strings.TrimSpace(text[len("@exportable:"):]), "false")
 	case text != "":
+		separator := 0
 		if meta.description != "" {
+			separator = 1
+		}
+		if len(meta.description)+separator+len(text) > maxMetaBytes {
+			meta.unsupported = "the metadata is larger than the limit"
+			return
+		}
+		if separator != 0 {
 			meta.description += " "
 		}
 		meta.description += text
 	}
+}
+
+func commentPrefix(text, prefix string) bool {
+	return len(text) >= len(prefix) && strings.EqualFold(text[:len(prefix)], prefix)
 }
 
 // node is the shape JSON and YAML share: a map of folders and secrets, a
