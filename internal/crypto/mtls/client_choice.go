@@ -3,6 +3,7 @@
 package mtls
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -50,12 +51,12 @@ func SelfAuthorizingClientTLSServerListenerFromFiles(ln net.Listener, certFile, 
 // PeerCertificateChainDER returns the chain a TLS peer presented, leaf first,
 // after the handshake. On a self-authorizing listener it is not yet trusted:
 // the caller decides.
-func PeerCertificateChainDER(conn net.Conn) ([][]byte, error) {
+func PeerCertificateChainDER(ctx context.Context, conn net.Conn) ([][]byte, error) {
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
 		return nil, fmt.Errorf("mtls: connection is %T, not TLS", conn)
 	}
-	if err := tlsConn.Handshake(); err != nil {
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return nil, fmt.Errorf("mtls: handshake: %w", err)
 	}
 	state := tlsConn.ConnectionState()

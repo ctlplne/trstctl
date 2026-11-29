@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 const (
 	defaultAddr               = ":5696"
 	maxKMIPConnectionLifetime = 15 * time.Minute
+	maxKMIPHandshakeDuration  = 10 * time.Second
+	maxKMIPHandshakesPerIP    = 2
 )
 
 // NewFactory adapts the licensed KMIP runtime to the core server seam.
@@ -43,21 +46,12 @@ func NewFactory() server.KMIPFactory {
 		if bulk == nil {
 			bulk = bulkhead.Default()
 		}
-		// KMIP takes its OWN pool. A worker here is held for a whole client
-		// connection — TLS handshake included — not for one request, so drawing
-		// from the shared protocols pool let a handful of TCP connects that never
-		// send a frame occupy every protocol worker until their deadline,
-		// starving ACME, EST, SCEP, CMP, SSH and SPIFFE. That is the
-		// cross-subsystem starvation AN-7 exists to prevent, so the fix is a
-		// separate bulkhead rather than a bigger shared one.
+		// KMIP sessions have their own connection pool. A separate bounded
+		// pre-auth pool validates TLS before a connection can use that pool.
 		pool := bulk.Pool(bulkhead.SubsystemKMIP)
 		if pool == nil {
-			// No silent fallback: sharing another subsystem's lane is exactly the
-			// AN-7 starvation this pool exists to prevent, and a fallback is how
-			// the config-derived production set ran KMIP on the shared protocols
-			// pool for a whole release (AUD-201 follow-up A2/V11). A set without
-			// the lane is a wiring bug — refuse to serve rather than starve
-			// ACME/EST/SCEP/CMP/SSH/SPIFFE.
+			// Keep KMIP sessions in the dedicated AN-7 lane. A missing lane is
+			// a configuration error, so refuse to serve.
 			return nil, errors.New("KMIP requires its own bulkhead lane (bulkheads.kmip); refusing to fall back to a pool other subsystems depend on")
 		}
 		addr := strings.TrimSpace(cfg.Addr)
@@ -95,10 +89,12 @@ func NewFactory() server.KMIPFactory {
 			keyFile:                   cfg.KeyFile,
 			clientCAFile:              cfg.ClientCAFile,
 			pool:                      pool,
+			sourceHandshakes:          make(map[string]int),
 			log:                       logger,
 			clientCertificateStanding: d.ClientCertificateStanding,
 		}
 		r.connectionLifetime.Store(int64(maxKMIPConnectionLifetime))
+		r.handshakeTimeout.Store(int64(maxKMIPHandshakeDuration))
 		// A197: with client registrations on, every tenant's enrolled clients
 		// share the listener; the configured tenant, when there is one, keeps
 		// the clients the deployment's client CA issued.
@@ -123,6 +119,7 @@ func NewFactory() server.KMIPFactory {
 			}
 			r.service = service
 		}
+		r.handshakePool = bulkhead.New(bulkhead.Config{Name: "kmip_handshake", Workers: 4, Queue: 16})
 		return r, nil
 	}
 }
@@ -142,9 +139,13 @@ type Runtime struct {
 	tenants                   *tenantServers
 	clientCAs                 *mtls.ClientChainVerifier
 	pool                      *bulkhead.Pool
+	handshakePool             *bulkhead.Pool
 	log                       *slog.Logger
 	clientCertificateStanding func(context.Context, string, []byte) error
 	connectionLifetime        atomic.Int64
+	handshakeTimeout          atomic.Int64
+	sourceMu                  sync.Mutex
+	sourceHandshakes          map[string]int
 }
 
 func (r *Runtime) Addr() string { return r.addr }
@@ -189,24 +190,75 @@ func (r *Runtime) serve(ctx context.Context, ln net.Listener) error {
 			}
 			return fmt.Errorf("kmip accept: %w", err)
 		}
-		if err := r.pool.Submit(func() { r.handleConn(ctx, conn) }); err != nil {
-			r.log.Warn("KMIP connection rejected by bulkhead", slog.String("error", err.Error()))
+		release, ok := r.reserveSource(conn.RemoteAddr())
+		if !ok {
+			_ = conn.Close()
+			continue
+		}
+		if err := r.handshakePool.Submit(func() { r.handleHandshake(ctx, conn, release) }); err != nil {
+			r.log.Warn("KMIP handshake rejected by bulkhead", slog.String("error", err.Error()))
+			release()
 			_ = conn.Close()
 		}
 	}
 }
 
-func (r *Runtime) handleConn(ctx context.Context, conn net.Conn) {
-	defer func() { _ = conn.Close() }()
+func (r *Runtime) reserveSource(remote net.Addr) (func(), bool) {
+	tcp, ok := remote.(*net.TCPAddr)
+	if !ok {
+		return func() {}, true
+	}
+	ip := tcp.IP.String()
+	r.sourceMu.Lock()
+	defer r.sourceMu.Unlock()
+	if r.sourceHandshakes[ip] >= maxKMIPHandshakesPerIP {
+		return nil, false
+	}
+	r.sourceHandshakes[ip]++
+	return func() {
+		r.sourceMu.Lock()
+		defer r.sourceMu.Unlock()
+		r.sourceHandshakes[ip]--
+		if r.sourceHandshakes[ip] == 0 {
+			delete(r.sourceHandshakes, ip)
+		}
+	}, true
+}
+
+func (r *Runtime) handleHandshake(ctx context.Context, conn net.Conn, release func()) {
+	defer release()
+	transferred := false
+	defer func() {
+		if !transferred {
+			_ = conn.Close()
+		}
+	}()
 	lifetime := time.Duration(r.connectionLifetime.Load())
 	if lifetime <= 0 {
 		lifetime = maxKMIPConnectionLifetime
 	}
 	end := time.Now().Add(lifetime)
-	_ = conn.SetDeadline(end)
-	chain, err := mtls.PeerCertificateChainDER(conn)
+	handshakeDuration := time.Duration(r.handshakeTimeout.Load())
+	if handshakeDuration <= 0 {
+		handshakeDuration = maxKMIPHandshakeDuration
+	}
+	handshakeEnd := time.Now().Add(handshakeDuration)
+	if handshakeEnd.After(end) {
+		handshakeEnd = end
+	}
+	if err := conn.SetDeadline(handshakeEnd); err != nil {
+		r.log.Warn("KMIP handshake deadline unavailable", slog.String("error", err.Error()))
+		return
+	}
+	handshakeCtx, cancel := context.WithDeadline(ctx, handshakeEnd)
+	chain, err := mtls.PeerCertificateChainDER(handshakeCtx, conn)
+	cancel()
 	if err != nil {
 		r.log.Warn("KMIP mTLS peer rejected", slog.String("error", err.Error()))
+		return
+	}
+	if err := conn.SetDeadline(end); err != nil {
+		r.log.Warn("KMIP connection deadline unavailable", slog.String("error", err.Error()))
 		return
 	}
 	info, err := certinfo.Inspect(chain[0])
@@ -214,6 +266,17 @@ func (r *Runtime) handleConn(ctx context.Context, conn net.Conn) {
 		r.log.Warn("KMIP client certificate inspection failed", slog.String("error", err.Error()))
 		return
 	}
+	if err := r.pool.Submit(func() {
+		r.handleAuthenticatedConn(ctx, conn, chain, info, end)
+	}); err != nil {
+		r.log.Warn("KMIP connection rejected by bulkhead", slog.String("error", err.Error()))
+		return
+	}
+	transferred = true
+}
+
+func (r *Runtime) handleAuthenticatedConn(ctx context.Context, conn net.Conn, chain [][]byte, info certinfo.Info, end time.Time) {
+	defer func() { _ = conn.Close() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return
@@ -328,6 +391,9 @@ func (r *Runtime) refuseClient(ctx context.Context, service *Server, leafDER []b
 }
 
 func (r *Runtime) Close() {
+	if r.handshakePool != nil {
+		r.handshakePool.Close()
+	}
 	if r.service != nil {
 		r.service.Close()
 	}

@@ -61,13 +61,8 @@ const (
 	SubsystemPublicHTTP     = "public_http"
 	SubsystemRevocationHTTP = "revocation_http"
 
-	// SubsystemKMIP is KMIP's OWN pool. KMIP is long-lived and connection
-	// oriented: a worker is held for a whole client connection, TLS handshake
-	// included, not for one request. Sharing the protocols pool therefore let a
-	// handful of TCP connects that never send a frame occupy every protocol
-	// worker until their 30s deadline, starving ACME, EST, SCEP, CMP, SSH and
-	// SPIFFE — which is precisely the cross-subsystem starvation AN-7 exists to
-	// prevent ("one slow connector must never starve another subsystem").
+	// SubsystemKMIP owns the connection workers after a bounded pre-auth TLS
+	// stage. Long-lived KMIP sessions stay separate from other protocols.
 	SubsystemKMIP = "kmip"
 	// SubsystemAgent is the bounded pool for the served agent steady-state gRPC
 	// channel. Heartbeat and renewal fan-in from large fleets can touch PostgreSQL,
