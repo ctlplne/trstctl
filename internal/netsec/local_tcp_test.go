@@ -6,11 +6,11 @@ import "testing"
 
 func TestCanonicalLocalTCPAddressPinsLoopback(t *testing.T) {
 	for input, want := range map[string]string{
-		"localhost:3101": "127.0.0.1:3101",
-		"LOCALHOST:3101": "127.0.0.1:3101",
+		"localhost:3101":   "127.0.0.1:3101",
+		"LOCALHOST:3101":   "127.0.0.1:3101",
 		" localhost :3101": "127.0.0.1:3101",
-		"127.0.0.2:3101": "127.0.0.2:3101",
-		"[::1]:3101":     "[::1]:3101",
+		"127.0.0.2:3101":   "127.0.0.2:3101",
+		"[::1]:3101":       "[::1]:3101",
 	} {
 		got, err := CanonicalLocalTCPAddress(input)
 		if err != nil || got != want {
