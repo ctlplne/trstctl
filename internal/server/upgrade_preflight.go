@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -158,6 +159,9 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 	}
 	report, err := verify()
 	if err != nil {
+		if errors.Is(err, backup.ErrVerificationPending) {
+			return UpgradeBackup{Configured: true, Detail: "backup verification is still running"}
+		}
 		return UpgradeBackup{Configured: true, Detail: "the configured backup directory holds no readable backup"}
 	}
 	out := UpgradeBackup{Configured: true, Verified: report.Verified}

@@ -3,6 +3,8 @@
 package backup
 
 import (
+	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 const (
@@ -138,7 +141,13 @@ func WriteAuthenticatedFullManifest(path string, m FullManifest, key []byte) err
 // ReadAuthenticatedFullManifest rejects missing or altered manifest authority
 // before any artifact role, encryption policy, or restore path is trusted.
 func ReadAuthenticatedFullManifest(path string, key []byte) (FullManifest, error) {
-	m, err := ReadFullManifest(path)
+	return ReadAuthenticatedFullManifestContext(context.Background(), path, key)
+}
+
+// ReadAuthenticatedFullManifestContext bounds the manifest read before
+// validating its deployment proof.
+func ReadAuthenticatedFullManifestContext(ctx context.Context, path string, key []byte) (FullManifest, error) {
+	m, err := ReadFullManifestContext(ctx, path)
 	if err != nil {
 		return m, err
 	}
@@ -172,14 +181,30 @@ func fullManifestMAC(m FullManifest, key []byte) ([]byte, error) {
 }
 
 func ReadFullManifest(path string) (FullManifest, error) {
+	return ReadFullManifestContext(context.Background(), path)
+}
+
+const maxFullManifestBytes = 64 << 20
+
+// ReadFullManifestContext reads one regular manifest within a fixed size bound.
+func ReadFullManifestContext(ctx context.Context, path string) (FullManifest, error) {
 	var m FullManifest
-	f, err := os.Open(path) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return m, fmt.Errorf("backup: open full manifest: %w", err)
 	}
-	defer func() { _ = f.Close() }()
-	if err := json.NewDecoder(f).Decode(&m); err != nil {
+	defer func() { _ = root.Close() }()
+	data, err := safefile.ReadRegularFileNoFollow(ctx, root, filepath.Base(path), maxFullManifestBytes)
+	if err != nil {
+		return m, fmt.Errorf("backup: read full manifest: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&m); err != nil {
 		return m, fmt.Errorf("backup: decode full manifest: %w", err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return FullManifest{}, errors.New("backup: full manifest has trailing data")
 	}
 	if m.Format != fullFormatTag {
 		return m, fmt.Errorf("backup: not a trstctl full backup manifest (format %q)", m.Format)

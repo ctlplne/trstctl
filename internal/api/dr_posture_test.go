@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,16 @@ func TestBackupPostureRequiresDeploymentVerifier(t *testing.T) {
 	}
 	if out := drPostureFor(&API{drVerify: verify}); !out.BackupConfigured || out.Verified {
 		t.Fatalf("DR posture accepted a backup without a deployment verifier: %+v", out)
+	}
+}
+
+func TestBackupPostureReportsPendingVerification(t *testing.T) {
+	t.Parallel()
+	out := drPostureFor(&API{drVerify: func() (backup.VerifyReport, error) {
+		return backup.VerifyReport{}, backup.ErrVerificationPending
+	}})
+	if !out.BackupConfigured || out.Verified || !strings.Contains(out.Detail, "running") {
+		t.Fatalf("pending backup verification posture = %+v", out)
 	}
 }
 

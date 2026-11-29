@@ -90,7 +90,7 @@ func UploadFullBackup(ctx context.Context, store objectstore.Store, dir string) 
 // UploadAuthenticatedFullBackup checks the deployment proof before publishing
 // the completed set to object storage.
 func UploadAuthenticatedFullBackup(ctx context.Context, store objectstore.Store, dir string, key []byte) (ObjectSet, error) {
-	report, err := VerifyAuthenticatedFullBackup(dir, key)
+	report, err := VerifyAuthenticatedFullBackupContext(ctx, dir, key)
 	if err != nil {
 		return ObjectSet{}, err
 	}
@@ -173,7 +173,7 @@ func DownloadFullBackup(ctx context.Context, store objectstore.Store, name, dir 
 // object store has delivered the complete set.
 func DownloadAuthenticatedFullBackup(ctx context.Context, store objectstore.Store, name, dir string, key []byte) (VerifyReport, error) {
 	return downloadFullBackup(ctx, store, name, dir, func(path string) (VerifyReport, error) {
-		return VerifyAuthenticatedFullBackup(path, key)
+		return VerifyAuthenticatedFullBackupContext(ctx, path, key)
 	})
 }
 

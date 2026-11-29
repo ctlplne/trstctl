@@ -171,12 +171,14 @@ func backupIntegrityKey(cfg *config.Config) ([]byte, error) {
 // verifyConfiguredFullBackup checks the manifest against the deployment key
 // before its artifact hashes can support a recovery readiness verdict.
 func verifyConfiguredFullBackup(cfg *config.Config, dir string) (backup.VerifyReport, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
 	key, err := backupIntegrityKey(cfg)
 	if err != nil {
 		return backup.VerifyReport{}, err
 	}
 	defer secret.Wipe(key)
-	return backup.VerifyAuthenticatedFullBackup(dir, key)
+	return backup.VerifyAuthenticatedFullBackupContext(ctx, dir, key)
 }
 
 // configureBackupManifestIdentity installs the deployment key that signs backup

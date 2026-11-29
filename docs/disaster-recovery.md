@@ -282,6 +282,14 @@ take a new full backup before relying on an older set as a recovery point. A
 successful authenticated file check still needs an isolated restore drill to
 prove the recovered services and state work together.
 
+The DR posture and served upgrade preflight share one verification result. A
+first read, or a read after five minutes, starts one background pass and reports
+the backup as unverified while it runs. Concurrent reads do not start more disk
+passes. The pass has a ten-minute deadline; `last_verified_at` is the time the
+completed pass actually checked the files. Retry the read after it finishes.
+Artifact paths must stay inside the set, and verification reads only regular
+files through the backup directory handle with byte bounds from the manifest.
+
 ## Event-log-only backup
 
 ```bash

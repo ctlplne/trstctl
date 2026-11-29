@@ -178,6 +178,10 @@ func (a *API) drPostureView(ctx context.Context, tenantID string) (DRPosture, er
 
 	report, err := a.drVerify()
 	if err != nil {
+		if errors.Is(err, backup.ErrVerificationPending) {
+			out.Detail = "A backup verification pass is running. Integrity is unknown until it completes."
+			return out, nil
+		}
 		// A backup directory that cannot be read is a real finding, not a
 		// missing feature: something is configured and this control plane
 		// cannot see it, which is exactly the state that goes unnoticed until
@@ -190,7 +194,11 @@ func (a *API) drPostureView(ctx context.Context, tenantID string) (DRPosture, er
 	if !report.CreatedAt.IsZero() {
 		out.LastBackupAt = report.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	out.LastVerifiedAt = time.Now().UTC().Format(time.RFC3339)
+	checkedAt := report.CheckedAt
+	if checkedAt.IsZero() {
+		checkedAt = time.Now()
+	}
+	out.LastVerifiedAt = checkedAt.UTC().Format(time.RFC3339)
 	out.Verified = report.Verified
 	out.ArtifactsChecked = len(report.Checks)
 	out.ArtifactsUnverifiable = report.Unverifiable

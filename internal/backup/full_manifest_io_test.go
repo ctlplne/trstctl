@@ -123,3 +123,28 @@ func TestFullManifestIntegrityRequiresOriginalKeyAndMetadata(t *testing.T) {
 		t.Fatal("manifest without an integrity proof verified")
 	}
 }
+
+func TestFullManifestReadRequiresOneRegularDocument(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FullManifestName)
+	if err := WriteFullManifest(path, NewFullManifest(nil)); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(dir, "linked.json")
+	if err := os.Symlink(path, linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFullManifest(linked); err == nil {
+		t.Fatal("manifest reader followed a file link")
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("{}")...), 0o600); err != nil { // #nosec G703 -- test writes its own fixture path (CWE-22)
+		t.Fatal(err)
+	}
+	if _, err := ReadFullManifest(path); err == nil {
+		t.Fatal("manifest reader accepted a second document")
+	}
+}

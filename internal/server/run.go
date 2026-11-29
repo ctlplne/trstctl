@@ -799,15 +799,16 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 	if err != nil {
 		return Deps{}, err
 	}
+	backupVerifier := newBackupVerificationCache(func() (backup.VerifyReport, error) {
+		return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
+	})
 	return Deps{
 		FIPSRequired:       cfg.RuntimeFIPSRequired,
 		MetricsTokenDigest: metricsTokenDigest,
 		// J2: empty when the operator configured no backup directory, which the
 		// DR surface reports as "not configured" rather than as a failure.
-		BackupDirectory: cfg.Backup.Directory,
-		BackupVerifier: func() (backup.VerifyReport, error) {
-			return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
-		},
+		BackupDirectory:              cfg.Backup.Directory,
+		BackupVerifier:               backupVerifier.Verify,
 		CBOMTLSProbeOpenSSL:          cfg.CBOM.TLSProbeOpenSSL,
 		CBOMPrivateEgressCIDRs:       append([]string(nil), cfg.CBOM.PrivateEgressCIDRs...),
 		SecretRepoPrivateEgressCIDRs: append([]string(nil), cfg.Secrets.RepositoryClonePrivateCIDRs...),

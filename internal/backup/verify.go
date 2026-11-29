@@ -3,11 +3,19 @@
 package backup
 
 import (
+	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // Checking a backup by recomputing it, not by reading what it claims (epic J2).
@@ -46,6 +54,8 @@ type VerifyReport struct {
 	ManifestPath string `json:"manifest_path"`
 	// CreatedAt is when the backup was taken, from its manifest.
 	CreatedAt time.Time `json:"created_at"`
+	// CheckedAt is when this verification pass completed.
+	CheckedAt time.Time `json:"checked_at,omitempty"`
 	// Checks is every artifact, verified or not.
 	Checks []ArtifactCheck `json:"checks"`
 	// Verified is true only when every REQUIRED artifact re-hashed correctly.
@@ -67,6 +77,10 @@ type VerifyReport struct {
 // dashboard and the upgrade preflight both hold a deployment to it.
 const FreshFor = 26 * time.Hour
 
+// ErrVerificationPending means a bounded background pass is still checking the
+// configured backup; callers should report unknown until it completes.
+var ErrVerificationPending = errors.New("backup verification is in progress")
+
 // VerifyFullBackup re-hashes every artifact in a backup directory.
 //
 // dir is the directory holding the manifest. Nothing is restored and nothing is
@@ -78,26 +92,44 @@ func VerifyFullBackup(dir string) (VerifyReport, error) {
 	if err != nil {
 		return VerifyReport{ManifestPath: manifestPath}, err
 	}
-	return verifyFullBackupManifest(dir, m)
+	return verifyFullBackupManifest(context.Background(), dir, m, false)
 }
 
 // VerifyAuthenticatedFullBackup checks the deployment proof before reporting
 // whether the files still match their recorded digests.
 func VerifyAuthenticatedFullBackup(dir string, key []byte) (VerifyReport, error) {
+	return VerifyAuthenticatedFullBackupContext(context.Background(), dir, key)
+}
+
+// VerifyAuthenticatedFullBackupContext bounds file reads by their recorded
+// sizes and confines every artifact to regular entries under the set root.
+func VerifyAuthenticatedFullBackupContext(ctx context.Context, dir string, key []byte) (VerifyReport, error) {
 	manifestPath := filepath.Join(dir, FullManifestName)
-	m, err := ReadAuthenticatedFullManifest(manifestPath, key)
+	m, err := ReadAuthenticatedFullManifestContext(ctx, manifestPath, key)
 	if err != nil {
 		return VerifyReport{ManifestPath: manifestPath}, err
 	}
-	return verifyFullBackupManifest(dir, m)
+	return verifyFullBackupManifest(ctx, dir, m, true)
 }
 
-func verifyFullBackupManifest(dir string, m FullManifest) (VerifyReport, error) {
+func verifyFullBackupManifest(ctx context.Context, dir string, m FullManifest, protected bool) (VerifyReport, error) {
 	manifestPath := filepath.Join(dir, FullManifestName)
+	var root *os.Root
+	if protected {
+		var err error
+		root, err = os.OpenRoot(dir)
+		if err != nil {
+			return VerifyReport{ManifestPath: manifestPath}, err
+		}
+		defer func() { _ = root.Close() }()
+	}
 	report := VerifyReport{
 		ManifestPath: manifestPath, CreatedAt: m.CreatedAt, Verified: true,
 	}
 	for _, artifact := range m.Artifacts {
+		if err := ctx.Err(); err != nil {
+			return VerifyReport{ManifestPath: manifestPath}, err
+		}
 		if !artifact.Captured {
 			// Not in the backup at all. That is a fact about what was taken
 			// rather than a corruption, and conflating them would make every
@@ -107,8 +139,21 @@ func verifyFullBackupManifest(dir string, m FullManifest) (VerifyReport, error) 
 		check := ArtifactCheck{Name: artifact.Name, Required: artifact.Required}
 		path := filepath.Join(dir, artifact.Path)
 
-		info, statErr := os.Stat(path)
+		var (
+			info    os.FileInfo
+			statErr error
+		)
+		if protected {
+			statErr = validateProtectedArtifactPath(root, artifact.Path)
+			if statErr == nil {
+				info, statErr = root.Lstat(artifact.Path)
+			}
+		} else {
+			info, statErr = os.Stat(path)
+		}
 		switch {
+		case statErr != nil && protected:
+			check.Detail = "artifact path is not a regular entry inside the backup directory"
 		case statErr != nil:
 			check.Detail = "the manifest lists this artifact and it is not in the backup directory"
 		case artifact.SHA256 == "":
@@ -124,12 +169,16 @@ func verifyFullBackupManifest(dir string, m FullManifest) (VerifyReport, error) 
 				bytes int64
 				hErr  error
 			)
-			if info.IsDir() {
+			if protected {
+				sum, bytes, hErr = hashProtectedArtifact(ctx, root, artifact, info)
+			} else if info.IsDir() {
 				sum, bytes, hErr = HashTree(path)
 			} else {
 				sum, bytes, hErr = HashFile(path)
 			}
 			switch {
+			case hErr != nil && protected:
+				check.Detail = "artifact could not be verified within the backup directory"
 			case hErr != nil:
 				check.Detail = fmt.Sprintf("could not read this artifact to check it: %v", hErr)
 			case sum != artifact.SHA256:
@@ -156,5 +205,139 @@ func verifyFullBackupManifest(dir string, m FullManifest) (VerifyReport, error) 
 		// misleading answer available.
 		report.Verified = false
 	}
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
+	report.CheckedAt = time.Now().UTC()
 	return report, nil
+}
+
+func validateProtectedArtifactPath(root *os.Root, rel string) error {
+	if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
+		return errors.New("backup artifact path is outside the backup directory")
+	}
+	current := ""
+	for _, component := range splitArtifactPath(rel) {
+		current = filepath.Join(current, component)
+		info, err := root.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("backup artifact path contains a symlink")
+		}
+	}
+	return nil
+}
+
+func splitArtifactPath(rel string) []string {
+	var parts []string
+	for rel != "." && rel != "" {
+		dir, file := filepath.Split(rel)
+		if file != "" {
+			parts = append(parts, file)
+		}
+		rel = filepath.Clean(dir)
+	}
+	for left, right := 0, len(parts)-1; left < right; left, right = left+1, right-1 {
+		parts[left], parts[right] = parts[right], parts[left]
+	}
+	return parts
+}
+
+func hashProtectedArtifact(ctx context.Context, root *os.Root, artifact Artifact, info os.FileInfo) (string, int64, error) {
+	if artifact.Bytes < 0 || artifact.Bytes >= math.MaxInt64-1 {
+		return "", 0, errors.New("backup artifact has no usable size bound")
+	}
+	if info.IsDir() {
+		return hashProtectedTree(ctx, root, artifact.Path, artifact.Bytes)
+	}
+	if !info.Mode().IsRegular() || info.Size() != artifact.Bytes {
+		return "", 0, safefile.ErrNotRegular
+	}
+	sum, err := safefile.SHA256RegularFileNoFollow(ctx, root, artifact.Path, artifact.Bytes+1)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(sum), info.Size(), nil
+}
+
+const maxBackupTreeEntries = 100000
+
+func hashProtectedTree(ctx context.Context, root *os.Root, tree string, expectedBytes int64) (string, int64, error) {
+	var files []string
+	entries := 0
+	var collect func(string) error
+	collect = func(dirName string) error {
+		dir, err := safefile.OpenDirectory(ctx, root, dirName)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			batch, readErr := dir.ReadDir(128)
+			for _, entry := range batch {
+				entries++
+				if entries > maxBackupTreeEntries {
+					return errors.New("backup artifact tree exceeds its entry limit")
+				}
+				child := filepath.Join(dirName, entry.Name())
+				info, err := root.Lstat(child)
+				if err != nil {
+					return err
+				}
+				switch {
+				case info.IsDir():
+					if err := collect(child); err != nil {
+						return err
+					}
+				case info.Mode().IsRegular():
+					files = append(files, child)
+				default:
+					return safefile.ErrNotRegular
+				}
+			}
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if readErr != nil {
+				return readErr
+			}
+			if len(batch) == 0 {
+				return errors.New("backup artifact tree enumeration did not advance")
+			}
+		}
+		return nil
+	}
+	if err := collect(tree); err != nil {
+		return "", 0, err
+	}
+	sort.Strings(files)
+	digest := crypto.NewSHA256HMACDigest(nil)
+	var total int64
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return "", total, err
+		}
+		info, err := root.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > expectedBytes-total {
+			return "", total, safefile.ErrFileLimit
+		}
+		sum, err := safefile.SHA256RegularFileNoFollow(ctx, root, file, info.Size()+1)
+		if err != nil {
+			return "", total, err
+		}
+		rel, err := filepath.Rel(tree, file)
+		if err != nil {
+			return "", total, err
+		}
+		if _, err := digest.Write([]byte(filepath.ToSlash(rel) + " " + hex.EncodeToString(sum) + "\n")); err != nil {
+			return "", total, err
+		}
+		total += info.Size()
+	}
+	return digest.SHA256Hex(), total, nil
 }

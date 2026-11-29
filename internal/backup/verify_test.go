@@ -4,6 +4,7 @@ package backup_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,88 @@ import (
 
 	"trstctl.com/trstctl/internal/backup"
 )
+
+func TestAuthenticatedVerificationConfinesArtifactReads(t *testing.T) {
+	t.Parallel()
+	key := bytes.Repeat([]byte{0x53}, 32)
+	for _, tc := range []struct {
+		name string
+		path func(*testing.T, string) string
+	}{
+		{"parent path", func(*testing.T, string) string { return "../outside" }},
+		{"absolute path", func(*testing.T, string) string { return "/tmp/outside" }},
+		{"symlink", func(t *testing.T, dir string) string {
+			if err := os.Symlink(filepath.Join(dir, "events.jsonl"), filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+			return "link"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeBackup(t, map[string]string{"events.jsonl": "event data"}, map[string]bool{"events.jsonl": true})
+			path := filepath.Join(dir, backup.FullManifestName)
+			manifest, err := backup.ReadFullManifest(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.Artifacts[0].Path = tc.path(t, dir)
+			if err := backup.WriteAuthenticatedFullManifest(path, manifest, key); err != nil {
+				t.Fatal(err)
+			}
+			if report, err := backup.VerifyAuthenticatedFullBackup(dir, key); err != nil || report.Verified {
+				t.Fatalf("nonlocal artifact verified: %+v %v", report, err)
+			}
+		})
+	}
+}
+
+func TestAuthenticatedVerificationHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	dir := writeBackup(t, map[string]string{"events.jsonl": "event data"}, map[string]bool{"events.jsonl": true})
+	key := bytes.Repeat([]byte{0x54}, 32)
+	path := filepath.Join(dir, backup.FullManifestName)
+	manifest, err := backup.ReadFullManifest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(path, manifest, key); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if report, err := backup.VerifyAuthenticatedFullBackupContext(ctx, dir, key); err == nil || report.Verified {
+		t.Fatalf("canceled verification continued: %+v %v", report, err)
+	}
+}
+
+func TestAuthenticatedVerificationRequiresRegularTreeEntries(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "set")
+	writeSet(t, dir)
+	key := bytes.Repeat([]byte{0x55}, 32)
+	manifestPath := filepath.Join(dir, backup.FullManifestName)
+	manifest, err := backup.ReadFullManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(manifestPath, manifest, key); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "key-two")
+	if err := os.WriteFile(outside, []byte("sealed-key-two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(dir, "files", "signer-keystore", "key-2.bin")
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, entry); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := backup.VerifyAuthenticatedFullBackup(dir, key); err != nil || report.Verified {
+		t.Fatalf("nonregular tree entry verified: %+v %v", report, err)
+	}
+}
 
 func TestAuthenticatedFullBackupVerificationRequiresDeploymentKey(t *testing.T) {
 	t.Parallel()
