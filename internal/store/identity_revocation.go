@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -31,7 +32,7 @@ const identityRevocationBinding = `(
 // IdentityRevocationCertificates follows exact issuance or delivery evidence.
 // Owner/SAN similarity is not authority to revoke a different identity's leaf.
 // Superseded certificates remain candidates: rollback can make them serve again.
-// The caller drains bounded pages by recording confirmed revocations as events.
+// The caller reviews a bounded set of exact certificates.
 func (s *Store) IdentityRevocationCertificates(ctx context.Context, tenantID, identityID string, limit int) ([]Certificate, error) {
 	if limit <= 0 || limit > 101 {
 		limit = 101
@@ -41,6 +42,44 @@ func (s *Store) IdentityRevocationCertificates(ctx context.Context, tenantID, id
 		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
    WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
    ORDER BY created_at,id LIMIT $3`, tenantID, identityID, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var cert Certificate
+			if err := scanCertificate(rows, &cert); err != nil {
+				return err
+			}
+			out = append(out, cert)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// IdentityRevocationCertificatesPage advances past the last inspected row,
+// including a predecessor whose issuing authority can no longer sign a CRL.
+// The newest certificate is considered first so a served successor is reached
+// before a long history of predecessors. The cursor is a certificate returned
+// by an earlier page for this identity.
+func (s *Store) IdentityRevocationCertificatesPage(ctx context.Context, tenantID, identityID string, after *Certificate, limit int) ([]Certificate, error) {
+	if limit <= 0 || limit > 101 {
+		limit = 101
+	}
+	var afterTime, afterID any
+	if after != nil {
+		if after.ID == "" || after.CreatedAt.IsZero() {
+			return nil, errors.New("store: incomplete identity revocation cursor")
+		}
+		afterTime, afterID = after.CreatedAt, after.ID
+	}
+	var out []Certificate
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
+   WHERE tenant_id=$1 AND status <> 'revoked' AND `+identityRevocationBinding+`
+     AND ($3::timestamptz IS NULL OR (created_at,id) < ($3::timestamptz,$4::uuid))
+   ORDER BY created_at DESC,id DESC LIMIT $5`, tenantID, identityID, afterTime, afterID, limit)
 		if err != nil {
 			return err
 		}

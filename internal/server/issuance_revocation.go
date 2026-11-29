@@ -22,6 +22,19 @@ import (
 
 type certificateRevocationOrigin struct{ ExternalID, CAID string }
 
+type identityRevocationMember struct {
+	certificate store.Certificate
+	origin      certificateRevocationOrigin
+}
+
+type identityRevocationPage struct {
+	members      []identityRevocationMember
+	memberErrors []error
+	more         bool
+}
+
+const identityRevocationScanLimit = 10_000
+
 // A lifecycle state accepts the requested action; certificate.revoked is emitted
 // only after its own authority accepts it. External serials never enter the
 // platform CA's ledger or CRL. Each worker pass handles at most 100 certificates.
@@ -49,11 +62,11 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 		return err
 	}
 	_, err = d.idem.Do(ctx, m.TenantID, "revoke:"+m.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
-		certs, err := d.store.IdentityRevocationCertificates(ctx, m.TenantID, trigger.IdentityID, 101)
+		page, err := d.identityRevocationPage(ctx, m.TenantID, trigger.IdentityID, 100)
 		if err != nil {
 			return nil, err
 		}
-		if len(certs) == 0 {
+		if len(page.members) == 0 {
 			found, err := d.store.IdentityHasRevocationEvidence(ctx, m.TenantID, trigger.IdentityID)
 			if err != nil {
 				return nil, err
@@ -62,39 +75,9 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 				return nil, errors.New("server: no exact certificate issuance or delivery evidence for this identity; revocation is not confirmed")
 			}
 		}
-		more := len(certs) > 100
-		if more {
-			certs = certs[:100]
-		}
-		origins, err := d.certificateRevocationOrigins(ctx, m.TenantID, certs)
-		if err != nil {
-			return nil, err
-		}
-		var memberErrors []error
-		skipped := 0
-		for _, cert := range certs {
-			origin := origins[cert.Fingerprint]
-			if origin.ExternalID == "" && cert.Status == "superseded" {
-				// A superseded predecessor whose managed CA key was destroyed by
-				// signed retirement or revoked cannot be revoked on that CA's CRL.
-				// The reviewed preview excluded it; failing the whole command here
-				// would block the live successor's publication for a leaf nothing
-				// can sign for.
-				destroyed, err := caKeyDestroyed(ctx, d.caKeyRetirementState, m.TenantID, origin.CAID)
-				if err != nil {
-					memberErrors = append(memberErrors, err)
-					continue
-				}
-				revoked, err := d.caKeyRevoked(ctx, m.TenantID, origin.CAID)
-				if err != nil {
-					memberErrors = append(memberErrors, err)
-					continue
-				}
-				if destroyed || revoked {
-					skipped++
-					continue
-				}
-			}
+		memberErrors := page.memberErrors
+		for _, member := range page.members {
+			cert, origin := member.certificate, member.origin
 			if origin.ExternalID != "" {
 				if err := d.revokeExternalCertificate(ctx, m.TenantID, origin.ExternalID, cert, reason,
 					externalRevocationID(m.TenantID, m.IdempotencyKey, cert.Fingerprint)); err != nil {
@@ -112,10 +95,10 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 		if err := errors.Join(memberErrors...); err != nil {
 			return nil, err
 		}
-		if more {
+		if page.more {
 			return nil, orchestrator.DeferDelivery(errors.New("server: confirmed one revocation page; further exact certificates remain"))
 		}
-		return []byte(fmt.Sprintf("revoked:%d", len(certs)-skipped)), nil
+		return []byte(fmt.Sprintf("revoked:%d", len(page.members))), nil
 	})
 	// Keep publication outside the cached mutation result. If publication fails,
 	// the unchanged outbox retry must retry it even after inventory is revoked.
@@ -143,6 +126,75 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 			trigger.IdentityID, trigger.IdempotencyKey, m.ID, m.Attempts)
 	}
 	return nil
+}
+
+// identityRevocationPage scans past predecessors whose CA can no longer sign,
+// then returns at most one page of actionable certificates. The keyset is local
+// to this pass: confirmed revocation events remove actionable rows on retry.
+// A bounded scan failure consumes retry budget instead of deferring forever.
+func (d *issuanceDispatcher) identityRevocationPage(ctx context.Context, tenantID, identityID string, limit int) (identityRevocationPage, error) {
+	return d.identityRevocationPageWithin(ctx, tenantID, identityID, limit, identityRevocationScanLimit)
+}
+
+func (d *issuanceDispatcher) identityRevocationPageWithin(ctx context.Context, tenantID, identityID string, limit, scanLimit int) (identityRevocationPage, error) {
+	var page identityRevocationPage
+	if limit < 1 || limit > 100 || scanLimit < 1 {
+		return page, errors.New("server: invalid identity revocation page size")
+	}
+	var after *store.Certificate
+	scanned := 0
+	for {
+		batchLimit := min(limit+1, scanLimit-scanned)
+		if batchLimit == 0 {
+			return page, errors.New("server: identity revocation scan limit reached")
+		}
+		batch, err := d.store.IdentityRevocationCertificatesPage(ctx, tenantID, identityID, after, batchLimit)
+		if err != nil {
+			return page, err
+		}
+		if len(batch) == 0 {
+			return page, nil
+		}
+		scanned += len(batch)
+		origins, err := d.certificateRevocationOrigins(ctx, tenantID, batch)
+		if err != nil {
+			return page, err
+		}
+		for _, cert := range batch {
+			origin := origins[cert.Fingerprint]
+			if origin.ExternalID == "" && cert.Status == "superseded" {
+				// A retired managed authority cannot publish a new CRL for this
+				// predecessor. Keep scanning for the identity's live successor.
+				destroyed, err := caKeyDestroyed(ctx, d.caKeyRetirementState, tenantID, origin.CAID)
+				if err != nil {
+					page.memberErrors = append(page.memberErrors, err)
+					continue
+				}
+				revoked, err := d.caKeyRevoked(ctx, tenantID, origin.CAID)
+				if err != nil {
+					page.memberErrors = append(page.memberErrors, err)
+					continue
+				}
+				if destroyed || revoked {
+					continue
+				}
+			}
+			page.members = append(page.members, identityRevocationMember{certificate: cert, origin: origin})
+			if len(page.members) > limit {
+				page.members = page.members[:limit]
+				page.more = true
+				return page, nil
+			}
+		}
+		if len(page.members) > 0 {
+			page.more = len(batch) == batchLimit
+			return page, nil
+		}
+		if len(batch) < batchLimit {
+			return page, nil
+		}
+		after = &batch[len(batch)-1]
+	}
 }
 
 func publicationRevocationReason(reason string) (string, error) {
