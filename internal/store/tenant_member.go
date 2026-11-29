@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/privacy"
 )
 
@@ -236,8 +237,12 @@ func (s *Store) TenantMemberSCIMUserNameExists(ctx context.Context, tenantID, us
 // username index cannot reject an identical speculative insert. Distinct
 // principals still use the unique alias constraint to reject real collisions.
 func lockTenantMemberProjection(ctx context.Context, tx pgx.Tx, tenantID, subject string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"tenant-member-projection\x1f"+tenantID+"\x1f"+subject)
+	// The two-int lock form has a distinct PostgreSQL key space from the
+	// single-bigint fences. Hash both identity parts through the crypto boundary.
+	key := crypto.SHA256Sum([]byte("tenant-member-projection\x1f" + tenantID + "\x1f" + subject))
+	class := int32(key[0])<<24 | int32(key[1])<<16 | int32(key[2])<<8 | int32(key[3])
+	object := int32(key[4])<<24 | int32(key[5])<<16 | int32(key[6])<<8 | int32(key[7])
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`, class, object)
 	if err != nil {
 		return fmt.Errorf("store: lock tenant member projection: %w", err)
 	}
