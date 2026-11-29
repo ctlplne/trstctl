@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 var (
@@ -33,14 +35,23 @@ func collectSlack(ctx context.Context, w *writer, req Request) (Result, error) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	var channels []channelEntry
 	res := Result{}
-	posters := map[string]bool{}
+	channels := make([]channelEntry, 0, len(req.Channels))
 	for _, channel := range req.Channels {
 		if !slackChannelID.MatchString(channel) {
 			return res, fmt.Errorf("%w: %q is not a Slack channel ID", ErrRefused, channel)
 		}
-		days := map[string][]json.RawMessage{}
+		channels = append(channels, channelEntry{ID: channel, Name: channel})
+	}
+	if ok, err := w.writeJSON("channels.json", channels); err != nil {
+		return res, err
+	} else if !ok {
+		res.Truncated = true
+		return res, nil
+	}
+	posters := map[string]bool{}
+	for _, channel := range req.Channels {
+		days := map[string]*jsonArrayFile{}
 		seen := map[string]bool{} // a broadcast reply is in the history and its thread
 		cursor := ""
 		for {
@@ -79,14 +90,17 @@ func collectSlack(ctx context.Context, w *writer, req Request) (Result, error) {
 					res.Truncated = true
 					break
 				}
-				m, err := addSlackMessage(raw, channel, days, posters, seen, &res)
+				m, err := addSlackMessage(raw, channel, w, days, posters, seen, &res)
 				if err != nil {
 					return res, err
+				}
+				if res.Truncated {
+					break
 				}
 				// N6-L1: a thread's replies are not in the channel history; read
 				// them from the thread, as Slack's export files them, by day.
 				if m.ReplyCount > 0 && m.ThreadTS == m.TS && !res.Truncated {
-					if err := collectSlackReplies(ctx, req, channel, m.TS, days, posters, seen, &res); err != nil {
+					if err := collectSlackReplies(ctx, req, channel, m.TS, w, days, posters, seen, &res); err != nil {
 						return res, err
 					}
 				}
@@ -96,34 +110,19 @@ func collectSlack(ctx context.Context, w *writer, req Request) (Result, error) {
 			}
 			cursor = page.Meta.NextCursor
 		}
-		names := make([]string, 0, len(days))
-		for day := range days {
-			names = append(names, day)
-		}
-		sort.Strings(names)
-		for _, day := range names {
-			ok, err := w.writeJSON(channel+"/"+day+".json", days[day])
-			if err != nil {
-				return res, err
-			}
-			if !ok {
-				res.Truncated = true
-			}
-		}
-		channels = append(channels, channelEntry{ID: channel, Name: channel})
 		if res.Truncated {
 			break
 		}
 	}
-	if _, err := w.writeJSON("channels.json", channels); err != nil {
-		return res, err
-	}
 	// P14: users.json, as Slack's export holds it, so a finding can name the
 	// poster's owner. A token without users:read.email gets no addresses and
 	// the collection carries on without them.
-	if users := slackPosters(ctx, req, posters); len(users) > 0 {
-		if _, err := w.writeJSON("users.json", users); err != nil {
-			return res, err
+	if !w.full {
+		users := slackPosters(ctx, req, posters)
+		if len(users) > 0 {
+			if _, err := w.writeJSON("users.json", users); err != nil {
+				return res, err
+			}
 		}
 	}
 	return res, nil
@@ -179,10 +178,17 @@ func collectJira(ctx context.Context, w *writer, req Request) (Result, error) {
 	if !req.Since.IsZero() {
 		jql = "(" + jql + ") AND updated >= \"" + req.Since.UTC().Format("2006-01-02 15:04") + "\""
 	}
-	var issues []json.RawMessage
 	res := Result{}
+	issues, ok, err := w.newJSONArray("issues.json", "{\n  \"issues\": [", "\n  ]\n}\n", "    ")
+	if err != nil {
+		return res, err
+	}
+	if !ok {
+		res.Truncated = true
+		return res, nil
+	}
 	for start := 0; ; {
-		if res.Items >= req.MaxItems {
+		if res.Items >= req.MaxItems || w.full {
 			res.Truncated = true
 			break
 		}
@@ -209,20 +215,20 @@ func collectJira(ctx context.Context, w *writer, req Request) (Result, error) {
 			if json.Unmarshal(raw, &probe) != nil || !jiraKey.MatchString(probe.Key) {
 				continue
 			}
-			issues = append(issues, raw)
+			written, err := issues.append(raw)
+			if err != nil {
+				return res, err
+			}
+			if !written {
+				res.Truncated = true
+				break
+			}
 			res.Items++
 		}
 		start += len(page.Issues)
 		if len(page.Issues) == 0 || start >= page.Total || res.Truncated {
 			break
 		}
-	}
-	ok, err := w.writeJSON("issues.json", map[string]any{"issues": issues})
-	if err != nil {
-		return res, err
-	}
-	if !ok {
-		res.Truncated = true
 	}
 	return res, nil
 }
@@ -238,13 +244,10 @@ type slackMessage struct {
 // addSlackMessage files one message under its UTC day with the channel it
 // was posted in, once per timestamp; a message without a valid timestamp is
 // skipped.
-func addSlackMessage(raw json.RawMessage, channel string, days map[string][]json.RawMessage, posters, seen map[string]bool, res *Result) (slackMessage, error) {
+func addSlackMessage(raw json.RawMessage, channel string, w *writer, days map[string]*jsonArrayFile, posters, seen map[string]bool, res *Result) (slackMessage, error) {
 	var m slackMessage
 	if json.Unmarshal(raw, &m) != nil || !slackTS.MatchString(m.TS) || seen[m.TS] {
 		return m, nil
-	}
-	if slackUserID.MatchString(m.User) {
-		posters[m.User] = true
 	}
 	// Each message names its channel, as a per-message export line does.
 	var fields map[string]json.RawMessage
@@ -258,7 +261,31 @@ func addSlackMessage(raw json.RawMessage, channel string, days map[string][]json
 	}
 	seconds, _ := strconv.ParseInt(strings.SplitN(m.TS, ".", 2)[0], 10, 64)
 	day := time.Unix(seconds, 0).UTC().Format("2006-01-02")
-	days[day] = append(days[day], withChannel)
+	file := days[day]
+	if file == nil {
+		var ok bool
+		file, ok, err = w.newJSONArray(channel+"/"+day+".json", "[", "\n]\n", "  ")
+		if err != nil {
+			return m, err
+		}
+		if !ok {
+			res.Truncated = true
+			return m, nil
+		}
+		days[day] = file
+	}
+	written, err := file.append(withChannel)
+	secret.Wipe(withChannel)
+	if err != nil {
+		return m, err
+	}
+	if !written {
+		res.Truncated = true
+		return m, nil
+	}
+	if slackUserID.MatchString(m.User) {
+		posters[m.User] = true
+	}
 	seen[m.TS] = true
 	res.Items++
 	return m, nil
@@ -266,7 +293,7 @@ func addSlackMessage(raw json.RawMessage, channel string, days map[string][]json
 
 // collectSlackReplies reads one thread's replies (conversations.replies,
 // cursor pages) into the channel's days, within the item limit (N6-L1).
-func collectSlackReplies(ctx context.Context, req Request, channel, threadTS string, days map[string][]json.RawMessage, posters, seen map[string]bool, res *Result) error {
+func collectSlackReplies(ctx context.Context, req Request, channel, threadTS string, w *writer, days map[string]*jsonArrayFile, posters, seen map[string]bool, res *Result) error {
 	cursor := ""
 	for {
 		q := url.Values{"channel": {channel}, "ts": {threadTS}, "limit": {"200"}}
@@ -297,8 +324,11 @@ func collectSlackReplies(ctx context.Context, req Request, channel, threadTS str
 				res.Truncated = true
 				return nil
 			}
-			if _, err := addSlackMessage(raw, channel, days, posters, seen, res); err != nil {
+			if _, err := addSlackMessage(raw, channel, w, days, posters, seen, res); err != nil {
 				return err
+			}
+			if res.Truncated {
+				return nil
 			}
 		}
 		if !page.HasMore || page.Meta.NextCursor == "" {

@@ -30,9 +30,10 @@ func Drain(reader io.Reader) error {
 	}
 }
 
-// ReadBounded reads at most limit bytes directly into one caller-owned buffer.
-// The caller owns the returned slice and must Wipe it. On any non-EOF read
-// failure, ReadBounded wipes the entire allocation before returning the error.
+// ReadBounded reads at most limit bytes into an owned buffer. It starts small,
+// grows only when needed, and wipes each retired allocation before replacing
+// it. The caller owns the returned slice and must Wipe it. On any non-EOF read
+// failure, ReadBounded wipes the current allocation before returning the error.
 //
 // This deliberately does not use io.ReadAll or io.Copy: those helpers may grow
 // through backing arrays the caller can no longer reach or use pooled scratch
@@ -41,9 +42,25 @@ func ReadBounded(reader io.Reader, limit int) ([]byte, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	buffer := make([]byte, limit)
+	initial := limit
+	if initial > wipeIOChunkSize {
+		initial = wipeIOChunkSize
+	}
+	buffer := make([]byte, initial)
 	used := 0
-	for used < len(buffer) {
+	for used < limit {
+		if used == len(buffer) {
+			next := len(buffer)
+			if next > limit-next {
+				next = limit
+			} else {
+				next *= 2
+			}
+			grown := make([]byte, next)
+			copy(grown, buffer[:used])
+			Wipe(buffer)
+			buffer = grown
+		}
 		n, err := reader.Read(buffer[used:])
 		used += n
 		if err == io.EOF {
@@ -58,7 +75,7 @@ func ReadBounded(reader io.Reader, limit int) ([]byte, error) {
 			return nil, io.ErrNoProgress
 		}
 	}
-	return buffer, nil
+	return buffer[:used:used], nil
 }
 
 // DrainBounded consumes at most limit bytes through one fixed-size owned

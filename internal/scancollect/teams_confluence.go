@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 var (
@@ -46,14 +48,31 @@ func collectTeams(ctx context.Context, w *writer, req Request) (Result, error) {
 		ChannelID string `json:"channel_id"`
 		Dir       string `json:"dir"`
 	}
-	var channels []channelEntry
 	res := Result{}
-	posters := map[string]bool{}
+	channels := make([]channelEntry, 0, len(req.Channels))
 	for i, channel := range req.Channels {
 		if !teamsChannelID.MatchString(channel) {
 			return res, fmt.Errorf("%w: %q is not a Teams channel ID", ErrRefused, channel)
 		}
-		var messages []json.RawMessage
+		channels = append(channels, channelEntry{TeamID: req.Team, ChannelID: channel, Dir: "channel-" + strconv.Itoa(i+1)})
+	}
+	if ok, err := w.writeJSON("channels.json", channels); err != nil {
+		return res, err
+	} else if !ok {
+		res.Truncated = true
+		return res, nil
+	}
+	posters := map[string]bool{}
+	for i, channel := range req.Channels {
+		dir := "channel-" + strconv.Itoa(i+1)
+		messages, ok, err := w.newJSONArray(dir+"/messages.json", "[", "\n]\n", "  ")
+		if err != nil {
+			return res, err
+		}
+		if !ok {
+			res.Truncated = true
+			return res, nil
+		}
 		keep := func(raw json.RawMessage) error {
 			if res.Items >= req.MaxItems {
 				res.Truncated = true
@@ -63,10 +82,18 @@ func collectTeams(ctx context.Context, w *writer, req Request) (Result, error) {
 			if err != nil || !ok {
 				return err
 			}
+			written, err := messages.append(message)
+			secret.Wipe(message)
+			if err != nil {
+				return err
+			}
+			if !written {
+				res.Truncated = true
+				return nil
+			}
 			if poster != "" {
 				posters[poster] = true
 			}
-			messages = append(messages, message)
 			res.Items++
 			return nil
 		}
@@ -91,6 +118,9 @@ func collectTeams(ctx context.Context, w *writer, req Request) (Result, error) {
 				if err := keep(raw); err != nil {
 					return res, err
 				}
+				if res.Truncated {
+					break
+				}
 				var thread struct {
 					Replies  []json.RawMessage `json:"replies"`
 					NextLink string            `json:"replies@odata.nextLink"`
@@ -101,6 +131,9 @@ func collectTeams(ctx context.Context, w *writer, req Request) (Result, error) {
 				for _, reply := range thread.Replies {
 					if err := keep(reply); err != nil {
 						return res, err
+					}
+					if res.Truncated {
+						break
 					}
 				}
 				// Replies past those Graph expanded inline.
@@ -127,36 +160,30 @@ func collectTeams(ctx context.Context, w *writer, req Request) (Result, error) {
 						if err := keep(reply); err != nil {
 							return res, err
 						}
+						if res.Truncated {
+							break
+						}
 					}
 					more = replies.NextLink
 				}
 			}
 			next = page.NextLink
-			if next != "" && !sameOrigin(req.BaseURL, next) {
+			if !res.Truncated && next != "" && !sameOrigin(req.BaseURL, next) {
 				return res, fmt.Errorf("%w: %w", ErrRefused, ErrPageOrigin)
 			}
 		}
-		dir := "channel-" + strconv.Itoa(i+1)
-		ok, err := w.writeJSON(dir+"/messages.json", messages)
-		if err != nil {
-			return res, err
-		}
-		if !ok {
-			res.Truncated = true
-		}
-		channels = append(channels, channelEntry{TeamID: req.Team, ChannelID: channel, Dir: dir})
 		if res.Truncated {
 			break
 		}
 	}
-	if _, err := w.writeJSON("channels.json", channels); err != nil {
-		return res, err
-	}
 	// P14: the posters' addresses, so a finding can name its owner. A token
 	// without User.Read.All gets none and the collection carries on.
-	if users := teamsPosters(ctx, req, posters); len(users) > 0 {
-		if _, err := w.writeJSON("users.json", users); err != nil {
-			return res, err
+	if !w.full {
+		users := teamsPosters(ctx, req, posters)
+		if len(users) > 0 {
+			if _, err := w.writeJSON("users.json", users); err != nil {
+				return res, err
+			}
 		}
 	}
 	return res, nil
@@ -263,8 +290,15 @@ func collectConfluence(ctx context.Context, w *writer, req Request) (Result, err
 	}
 	q := url.Values{"cql": {cql}, "expand": {"body.storage,version,space"}, "limit": {"50"}}
 	next := req.BaseURL + "/rest/api/content/search?" + q.Encode()
-	var results []json.RawMessage
 	res := Result{}
+	results, ok, err := w.newJSONArray("content.json", "{\n  \"results\": [", "\n  ]\n}\n", "    ")
+	if err != nil {
+		return res, err
+	}
+	if !ok {
+		res.Truncated = true
+		return res, nil
+	}
 	seen := map[string]bool{}
 	for pages := 0; next != ""; pages++ {
 		if res.Items >= req.MaxItems || pages == maxPages {
@@ -296,7 +330,14 @@ func collectConfluence(ctx context.Context, w *writer, req Request) (Result, err
 			if json.Unmarshal(raw, &probe) != nil || !confluenceID.MatchString(probe.ID) {
 				continue
 			}
-			results = append(results, raw)
+			written, err := results.append(raw)
+			if err != nil {
+				return res, err
+			}
+			if !written {
+				res.Truncated = true
+				break
+			}
 			res.Items++
 		}
 		next = ""
@@ -310,13 +351,6 @@ func collectConfluence(ctx context.Context, w *writer, req Request) (Result, err
 				next = candidate
 			}
 		}
-	}
-	ok, err := w.writeJSON("content.json", map[string]any{"results": results})
-	if err != nil {
-		return res, err
-	}
-	if !ok {
-		res.Truncated = true
 	}
 	return res, nil
 }

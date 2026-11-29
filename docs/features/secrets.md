@@ -3063,8 +3063,11 @@ findings name the channel and message, and a reply's finding also names its thre
 (summary, description and comments) with a personal access token, or with
 `username_ref` and an API token; findings name the issue. `since` bounds Slack and
 Jira to a lookback (`720h`), and `max_items` and `max_bytes` bound what one run
-reads. The content goes to a private temporary directory that the run removes when it
-ends; it never enters an event, the database or a log line, and findings carry the
+reads. Each collected message or issue is limited to 4 MiB. The collectors write
+each accepted item to the private export as it arrives; reaching `max_bytes`
+leaves a valid partial export and marks the run truncated. The run removes the
+temporary directory when it ends; content never enters an event, the database,
+or a log line, and findings carry the
 item and byte counts and whether a limit stopped the collection. Credentials are
 operator-approved references resolved by the worker for that one call; a private
 endpoint needs `allow_private_endpoint`, `private_egress_cidrs` and the private-egress

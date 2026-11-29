@@ -20,6 +20,54 @@ const (
 	od4Poster  = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 )
 
+func TestCollectTeamsStopsAtExportByteLimit(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		item := `{"id":"1001","body":{"content":"` + strings.Repeat("x", 900) + `"}}`
+		_, _ = fmt.Fprintf(w, `{"value":[%s,%s],"@odata.nextLink":"https://example.invalid/next"}`,
+			item, strings.Replace(item, "1001", "1002", 1))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	res, err := Collect(context.Background(), dir, Request{Provider: ProviderTeams, BaseURL: srv.URL,
+		Team: od4Team, Channels: []string{od4Channel}, MaxBytes: 1400, Doer: srv.Client()})
+	if err != nil || !res.Truncated || res.Items != 1 || requests != 1 {
+		t.Fatalf("bounded Teams export = %+v, %v, requests %d", res, err, requests)
+	}
+	var messages []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, dir, "channel-1/messages.json")), &messages); err != nil || len(messages) != 1 || messages[0].ID != "1001" {
+		t.Fatalf("bounded Teams messages = %+v, %v", messages, err)
+	}
+}
+
+func TestCollectConfluenceStopsAtExportByteLimit(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		item := `{"id":"101","body":{"storage":{"value":"` + strings.Repeat("x", 900) + `"}}}`
+		_, _ = fmt.Fprintf(w, `{"results":[%s,%s],"_links":{"next":"/rest/api/content/search?cursor=p2"}}`,
+			item, strings.Replace(item, "101", "102", 1))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	res, err := Collect(context.Background(), dir, Request{Provider: ProviderConfluence, BaseURL: srv.URL,
+		CQL: "space = ENG", MaxBytes: 1200, Doer: srv.Client()})
+	if err != nil || !res.Truncated || res.Items != 1 || requests != 1 {
+		t.Fatalf("bounded Confluence export = %+v, %v, requests %d", res, err, requests)
+	}
+	var export struct {
+		Results []struct {
+			ID string `json:"id"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, dir, "content.json")), &export); err != nil || len(export.Results) != 1 || export.Results[0].ID != "101" {
+		t.Fatalf("bounded Confluence content = %+v, %v", export, err)
+	}
+}
+
 // OD-4: a Teams channel's messages and replies are read from Microsoft
 // Graph (pages and further replies followed on Graph's own origin) and
 // written as the Teams export layout: messages.json per channel, each

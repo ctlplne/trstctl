@@ -124,6 +124,69 @@ func TestCollectJiraWritesTheExportLayoutN6(t *testing.T) {
 	}
 }
 
+func TestCollectJiraStopsAtExportByteLimit(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		item := `{"key":"OPS-1","fields":{"description":"` + strings.Repeat("x", 900) + `"}}`
+		_, _ = fmt.Fprintf(w, `{"total":3,"issues":[%s,%s]}`, item, strings.Replace(item, "OPS-1", "OPS-2", 1))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	res, err := Collect(context.Background(), dir, Request{Provider: ProviderJira, BaseURL: srv.URL,
+		JQL: "project = OPS", MaxBytes: 1200, Doer: srv.Client()})
+	if err != nil || !res.Truncated || res.Items != 1 || requests != 1 {
+		t.Fatalf("bounded Jira export = %+v, %v, requests %d", res, err, requests)
+	}
+	var export struct {
+		Issues []struct {
+			Key string `json:"key"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, dir, "issues.json")), &export); err != nil || len(export.Issues) != 1 || export.Issues[0].Key != "OPS-1" {
+		t.Fatalf("bounded Jira export = %+v, %v", export, err)
+	}
+}
+
+func TestCollectSlackStopsAtExportByteLimit(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		item := `{"ts":"1762246800.000100","text":"` + strings.Repeat("x", 900) + `"}`
+		_, _ = fmt.Fprintf(w, `{"ok":true,"messages":[%s,%s],"has_more":true,"response_metadata":{"next_cursor":"p2"}}`,
+			item, strings.Replace(item, "1762246800.000100", "1762246801.000100", 1))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	res, err := Collect(context.Background(), dir, Request{Provider: ProviderSlack, BaseURL: srv.URL,
+		Channels: []string{"C0OPS"}, MaxBytes: 1200, Doer: srv.Client()})
+	if err != nil || !res.Truncated || res.Items != 1 || requests != 1 {
+		t.Fatalf("bounded Slack export = %+v, %v, requests %d", res, err, requests)
+	}
+	var messages []struct {
+		TS string `json:"ts"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, dir, "C0OPS/2025-11-04.json")), &messages); err != nil || len(messages) != 1 {
+		t.Fatalf("bounded Slack day = %+v, %v", messages, err)
+	}
+}
+
+func TestJSONArrayExportCapsIndividualItems(t *testing.T) {
+	dir := t.TempDir()
+	w := &writer{dir: dir, budget: DefaultMaxBytes}
+	array, ok, err := w.newJSONArray("items.json", "[", "\n]\n", "  ")
+	if err != nil || !ok {
+		t.Fatalf("create array = %v, %v", ok, err)
+	}
+	if _, err := array.append(bytes.Repeat([]byte("x"), maxCollectedItemBytes+1)); !errors.Is(err, ErrRefused) {
+		t.Fatalf("item limit = %v", err)
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(readFile(t, dir, "items.json")), &items); err != nil || len(items) != 0 {
+		t.Fatalf("array after refusal = %d items, %v", len(items), err)
+	}
+}
+
 type testImage struct {
 	blobs     map[string][]byte
 	manifests map[string][]byte

@@ -15,9 +15,11 @@ type retainingReader struct {
 	data     []byte
 	readErr  error
 	observed [][]byte
+	sizes    []int
 }
 
 func (r *retainingReader) Read(dst []byte) (int, error) {
+	r.sizes = append(r.sizes, len(dst))
 	if len(r.data) == 0 {
 		if r.readErr != nil {
 			err := r.readErr
@@ -30,6 +32,25 @@ func (r *retainingReader) Read(dst []byte) (int, error) {
 	r.data = r.data[n:]
 	r.observed = append(r.observed, dst[:n])
 	return n, nil
+}
+
+func TestReadBoundedGrowsWithinLimitAndWipesRetiredBuffers(t *testing.T) {
+	content := bytes.Repeat([]byte("owned-buffer-content"), 4096)
+	reader := &retainingReader{data: append([]byte(nil), content...)}
+	got, err := secret.ReadBounded(reader, 32<<20)
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("bounded read length = %d, error = %v", len(got), err)
+	}
+	if len(reader.sizes) == 0 || reader.sizes[0] > 32<<10 {
+		t.Fatalf("initial read allocation = %v", reader.sizes)
+	}
+	secret.Wipe(got)
+	assertObservedWiped(t, reader.observed)
+	failure := &retainingReader{data: append([]byte(nil), content...), readErr: errors.New("read failed")}
+	if got, err := secret.ReadBounded(failure, 32<<20); err == nil || got != nil {
+		t.Fatalf("failed bounded read = (%d bytes, %v)", len(got), err)
+	}
+	assertObservedWiped(t, failure.observed)
 }
 
 func TestDrainBoundedWipesEveryOwnedReadBuffer(t *testing.T) {

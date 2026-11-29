@@ -3091,7 +3091,7 @@ not this file.
 | `internal/reportarchive/archive.go:269` | directory is constructed under the operator archive root and checked as a private real directory. |
 | `internal/safefile/regular.go:163` | destination under the caller's private staging directory (CWE-22) |
 | `internal/safefile/regular.go:194` | agent-owned path; the opened descriptor is regular/size checked before reading |
-| `internal/scancollect/scancollect.go:207` | a path inside the collection directory, checked by w.path (CWE-22) |
+| `internal/scancollect/scancollect.go:209` | a path inside the collection directory, checked by w.path (CWE-22) |
 | `internal/scancollect/scancollect_test.go:27` | the test's own temp directory (CWE-22) |
 | `internal/secretscan/gitleaks.go:353` | reads the report file this process asked gitleaks to write in its own tempdir (CWE-22) |
 | `internal/secretscan/gitleaks_options_test.go:221` | test reads its own fixture/tempdir path (CWE-22) |

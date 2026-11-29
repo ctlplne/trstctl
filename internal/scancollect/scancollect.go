@@ -17,6 +17,7 @@
 package scancollect
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -48,9 +49,10 @@ const (
 	// an image's manifests and layers.
 	DefaultMaxItems = 2000
 	// DefaultMaxBytes bounds what one collection writes.
-	DefaultMaxBytes  int64 = 512 << 20
-	maxResponseBytes       = 32 << 20
-	maxErrorBytes          = 8 << 10
+	DefaultMaxBytes       int64 = 512 << 20
+	maxResponseBytes            = 32 << 20
+	maxErrorBytes               = 8 << 10
+	maxCollectedItemBytes       = 4 << 20
 )
 
 // ErrRefused is a provider answer that no retry changes: bad credentials, a
@@ -215,6 +217,79 @@ func (w *writer) copyFrom(rel string, r io.Reader, size int64) (bool, error) {
 		return false, errors.Join(copyErr, closeErr, fmt.Errorf("scancollect: %s read %d of %d bytes", rel, n, size))
 	}
 	w.written += n
+	return true, nil
+}
+
+// jsonArrayFile keeps a collection's array valid after every appended item.
+// Each item is written to the private export file before the next page is read.
+type jsonArrayFile struct {
+	writer   *writer
+	path     string
+	suffix   string
+	indent   string
+	hasItems bool
+}
+
+func (w *writer) newJSONArray(rel, prefix, suffix, indent string) (*jsonArrayFile, bool, error) {
+	initial := prefix + suffix
+	if int64(len(initial)) > w.budget-w.written {
+		w.full = true
+		return nil, false, nil
+	}
+	full, err := w.path(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		return nil, false, err
+	}
+	if err := os.WriteFile(full, []byte(initial), 0o600); err != nil {
+		return nil, false, err
+	}
+	w.written += int64(len(initial))
+	return &jsonArrayFile{writer: w, path: full, suffix: suffix, indent: indent}, true, nil
+}
+
+func (a *jsonArrayFile) append(raw []byte) (bool, error) {
+	if len(raw) > maxCollectedItemBytes {
+		return false, fmt.Errorf("%w: collected item exceeds the size limit", ErrRefused)
+	}
+	var formatted bytes.Buffer
+	if err := json.Indent(&formatted, raw, a.indent, "  "); err != nil {
+		secret.Wipe(formatted.Bytes())
+		return false, err
+	}
+	defer secret.Wipe(formatted.Bytes())
+	separator := "\n" + a.indent
+	if a.hasItems {
+		separator = ",\n" + separator
+	}
+	addition := int64(len(separator) + formatted.Len())
+	if addition > a.writer.budget-a.writer.written {
+		a.writer.full = true
+		return false, nil
+	}
+	f, err := os.OpenFile(a.path, os.O_RDWR, 0o600)
+	if err != nil {
+		return false, err
+	}
+	if _, err := f.Seek(-int64(len(a.suffix)), io.SeekEnd); err != nil {
+		_ = f.Close()
+		return false, err
+	}
+	_, writeErr := io.WriteString(f, separator)
+	if writeErr == nil {
+		_, writeErr = f.Write(formatted.Bytes())
+	}
+	if writeErr == nil {
+		_, writeErr = io.WriteString(f, a.suffix)
+	}
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return false, err
+	}
+	a.writer.written += addition
+	a.hasItems = true
 	return true, nil
 }
 
