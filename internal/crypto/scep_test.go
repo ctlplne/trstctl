@@ -3,13 +3,108 @@
 package crypto
 
 import (
+	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/smallstep/pkcs7"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
+
+func TestSCEPBoundsSignerSetBeforeVerification(t *testing.T) {
+	signer, err := GenerateLockedKey(RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(signer.Destroy)
+	certDER, err := SelfSignedCACert(signer, "SCEP request signer", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := newX509Signer(signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{2, 9} {
+		sd, err := pkcs7.NewSignedData([]byte("request payload"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+		if count == 2 {
+			for range count {
+				if err := sd.AddSigner(cert, key, pkcs7.SignerInfoConfig{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else {
+			if err := sd.AddSigner(cert, key, pkcs7.SignerInfoConfig{}); err != nil {
+				t.Fatal(err)
+			}
+			for range count {
+				sd.AddCertificate(cert)
+			}
+		}
+		wire, err := sd.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseSCEPRequest(wire, nil, nil); err == nil || !strings.Contains(err.Error(), "bounded signer set") {
+			t.Fatalf("signer set of size %d = %v, want bounded-set refusal", count, err)
+		}
+	}
+}
+
+func TestSCEPVerifierFailureReturnsError(t *testing.T) {
+	ra, err := GenerateLockedKey(RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ra.Destroy)
+	raCert, err := SelfSignedCACert(ra, "SCEP RA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raKey, err := ra.PKCS8()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { secret.Wipe(raKey) })
+	client, err := GenerateLockedKey(RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Destroy)
+	clientCert, err := SelfSignedCACert(client, "SCEP client", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientKey, err := client.PKCS8()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { secret.Wipe(clientKey) })
+	csr, err := CreateCertificateRequest(CertificateRequestTemplate{CommonName: "device"}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := BuildSCEPRequest(csr, clientCert, clientKey, raCert, "request-validation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseSCEPRequestWithVerifier(request, raCert, raKey, func([]byte) error {
+		panic("fixture verifier failure")
+	}); err == nil || !strings.Contains(err.Error(), "processing failed") {
+		t.Fatalf("SCEP verifier failure = %v, want bounded parser error", err)
+	}
+}
 
 func TestSCEPEnvelopesUseAES256CBC(t *testing.T) {
 	caSigner, err := GenerateLockedKey(RSA2048)

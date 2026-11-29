@@ -169,6 +169,12 @@ certificate fingerprint and constraints, uses the remaining signing certificate 
 the protocol RA for `PKIOperation`, and archives both public certificates beside the
 request and response transcript.
 
+`PKIOperation` accepts one CMS signer whose RSA key is 2048–8192 bits and at
+most eight included certificates. The signer certificate must support RSA
+encryption so trstctl can return the encrypted reply. The core verifier checks
+the enclosed CSR's public key before signature verification. Invalid messages
+receive a request error; public protocol HTTP work has its own bounded worker pool.
+
 SCEP also has per-profile SCEP RA material (distinct RA certificates and keys per
 profile, same issuance path), a per-device rate limiter capping repeated attempts, and
 a challenge hook that can require an MDM-issued challenge before any CSR is signed.

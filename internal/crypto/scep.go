@@ -73,7 +73,13 @@ func ParseSCEPRequest(pkiMessageDER, raCertDER, raKeyPKCS8 []byte) (*SCEPRequest
 // CMS signature and the RSA envelope are still verified here unconditionally;
 // only the inner CSR's verification is delegated. A nil verifier keeps the
 // strict core parser.
-func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, verifyCSR func([]byte) error) (*SCEPRequest, error) {
+func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, verifyCSR func([]byte) error) (request *SCEPRequest, err error) {
+	defer func() {
+		if recover() != nil {
+			request = nil
+			err = errors.New("scep: CMS processing failed")
+		}
+	}()
 	if verifyCSR == nil {
 		verifyCSR = VerifyCertificateRequest
 	}
@@ -83,10 +89,24 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse pkiMessage: %w", err)
 	}
+	if len(p7.Signers) != 1 || len(p7.Certificates) == 0 || len(p7.Certificates) > 8 {
+		return nil, errors.New("scep: bounded signer set requires one signer and at most eight certificates")
+	}
+	signerCert := p7.GetOnlySigner()
+	if signerCert == nil {
+		return nil, errors.New("scep: bounded signer set requires a matching signer certificate")
+	}
 	for _, cert := range p7.Certificates {
 		if err := ValidateUntrustedPublicKey(cert.PublicKey); err != nil {
 			return nil, fmt.Errorf("scep: signer certificate: %w", err)
 		}
+	}
+	public, ok := signerCert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("scep: signer public key must support RSA reply encryption")
+	}
+	if public.N.BitLen() < 2048 {
+		return nil, errors.New("scep: signer RSA key requires at least 2048 bits")
 	}
 	if err := p7.Verify(); err != nil {
 		return nil, fmt.Errorf("scep: verify pkiMessage signature: %w", err)
@@ -131,7 +151,7 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 		TransactionID: transactionID,
 		SenderNonce:   senderNonce,
 		CSRDER:        csrDER,
-		signerCert:    p7.GetOnlySigner(),
+		signerCert:    signerCert,
 	}, nil
 }
 
