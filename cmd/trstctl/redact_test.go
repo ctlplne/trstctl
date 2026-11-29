@@ -5,7 +5,31 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/config"
 )
+
+func TestConfigSummaryRedactsEachNATSEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name, servers, secret string
+	}{
+		{"second password after portless host", "nats://node-one,nats://user:second-passphrase-42@node-two:4222", "second-passphrase-42"},
+		{"second password after explicit port", "nats://node-one:4222,nats://user:second-passphrase-42@node-two:4222", "second-passphrase-42"},
+		{"second bearer userinfo", "nats://node-one,nats://second-bearer-42@node-two", "second-bearer-42"},
+		{"second endpoint without scheme", "nats://node-one,second-bearer-42@node-two", "second-bearer-42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.NATS.Mode = config.NATSExternal
+			cfg.NATS.URL = tc.servers
+			summary := configSummary(cfg)
+			if strings.Contains(summary, tc.secret) || !strings.Contains(summary, "node-one") ||
+				!strings.Contains(summary, "node-two") {
+				t.Fatal("NATS endpoint summary did not retain hosts and mask userinfo")
+			}
+		})
+	}
+}
 
 // TestRedactMasksEveryCredentialForm is the regression guard for the
 // datastore-credential disclosure. This string is printed to stderr on every

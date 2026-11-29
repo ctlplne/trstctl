@@ -580,7 +580,7 @@ func configSummary(cfg *config.Config) string {
 	}
 	fmt.Fprintf(&b, "nats.mode: %s\n", cfg.NATS.Mode)
 	if cfg.NATS.Mode == config.NATSExternal {
-		fmt.Fprintf(&b, "nats.url: %s\n", redact(cfg.NATS.URL))
+		fmt.Fprintf(&b, "nats.url: %s\n", redactNATSServerList(cfg.NATS.URL))
 	} else {
 		fmt.Fprintf(&b, "nats.store_dir: %s\n", cfg.NATS.StoreDir)
 	}
@@ -689,19 +689,8 @@ func isTruthy(v string) bool {
 	}
 }
 
-// redact returns a connection string with any embedded credential masked,
-// keeping the host visible so an operator can confirm what the process points at
-// without exposing the secret.
-//
-// url.Redacted() alone was not enough, and this string is printed to stderr on
-// every start:
-//
-//   - PostgreSQL also accepts KEYWORD/VALUE DSNs ("host=db user=u
-//     password=SECRET dbname=d"). url.Parse does not fail on those, so
-//     Redacted() handed the whole string back with the password intact.
-//   - NATS carries a token in the USERINFO USERNAME ("nats://TOKEN@host:4222").
-//     Redacted() masks only the password component, so a token-style credential
-//     survived verbatim.
+// redact masks credentials in a single URL or libpq keyword/value connection
+// string while preserving the endpoint host for the startup summary.
 func redact(conn string) string {
 	if conn == "" {
 		return ""
@@ -738,6 +727,43 @@ func redact(conn string) string {
 		}
 	}
 	return u.Redacted()
+}
+
+// redactNATSServerList parses each NATS endpoint separately and masks its
+// complete userinfo. A malformed entry makes the whole summary value opaque.
+func redactNATSServerList(conn string) string {
+	if conn == "" {
+		return ""
+	}
+	const hidden = "[unparseable connection string; redacted]"
+	parts := strings.Split(conn, ",")
+	masked := make([]string, 0, len(parts))
+	scheme := ""
+	for _, raw := range parts {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			return hidden
+		}
+		if !hasURLScheme(entry) {
+			if scheme == "" {
+				return hidden
+			}
+			entry = scheme + "://" + entry
+		}
+		u, err := url.Parse(entry)
+		if err != nil || u.Host == "" || u.Opaque != "" || u.Path != "" ||
+			u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(u.Host, "@,") {
+			return hidden
+		}
+		if scheme == "" {
+			scheme = u.Scheme
+		}
+		if u.User != nil {
+			u.User = url.User("xxxxx")
+		}
+		masked = append(masked, u.String())
+	}
+	return strings.Join(masked, ", ")
 }
 
 // dsnSecretKeywords are the libpq keywords whose VALUE is a credential.

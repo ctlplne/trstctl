@@ -46,3 +46,15 @@ func TestC0012ExternalNATSRequiresTLSAndOutOfBandIdentity(t *testing.T) {
 		t.Fatalf("explicit evaluation plaintext with NKey was refused: %v", err)
 	}
 }
+
+func TestExternalNATSServerListRejectsPerEndpointUserinfo(t *testing.T) {
+	for _, servers := range []string{
+		"tls://broker-one,tls://user:second-passphrase-42@broker-two:4222",
+		"tls://broker-one:4222,tls://second-bearer-42@broker-two",
+	} {
+		n := config.NATS{Mode: config.NATSExternal, URL: servers}
+		if err := n.ValidateExternalSecurity(); err == nil || !strings.Contains(err.Error(), "URL credentials") {
+			t.Fatal("external NATS endpoint list accepted embedded userinfo")
+		}
+	}
+}
