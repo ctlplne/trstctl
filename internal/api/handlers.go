@@ -471,6 +471,15 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateIdentityRequest(req identityRequest) error {
+	if raw := bytes.TrimSpace(req.Attributes); len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
+		var attributes map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+			return errStatus(http.StatusBadRequest, "identity attributes must be an object")
+		}
+		if _, supplied := attributes["observed_state_inputs"]; supplied {
+			return errStatus(http.StatusBadRequest, "observed_state_inputs is reserved for server-established authority")
+		}
+	}
 	if store.IdentityKind(req.Kind) != store.KindX509Certificate {
 		return nil
 	}
@@ -488,7 +497,7 @@ func identityCreateRequiresRoutingAuthority(raw json.RawMessage) (bool, error) {
 	for key := range attributes {
 		if strings.HasPrefix(key, "deployment_") || strings.HasPrefix(key, "issuing_authority_") ||
 			strings.HasPrefix(key, "endpoint_") || key == "connector" || key == "connector_name" ||
-			key == "target" || key == "renewal_paused" || key == "observed_state_inputs" {
+			key == "target" || key == "renewal_paused" {
 			return true, nil
 		}
 	}

@@ -847,7 +847,6 @@ func (d *issuanceDispatcher) admitIssuance(ctx context.Context, m orchestrator.M
 		IdentityID:      p.IdentityID,
 		IdempotencyKey:  m.IdempotencyKey,
 		Reason:          p.Reason,
-		ObservedInputs:  observedStateInputs(ident.Attributes),
 		ObservedSummary: string(ident.Kind),
 	}
 	decision, err := d.admission.Admit(ctx, req)
@@ -862,28 +861,6 @@ func (d *issuanceDispatcher) admitIssuance(ctx context.Context, m orchestrator.M
 		reason = "operation refused by admission policy"
 	}
 	return fmt.Errorf("server: issuance admission refused: %s", reason)
-}
-
-type observedStateAttributes struct {
-	ObservedInputs []editionseam.ObservedStateInput `json:"observed_state_inputs"`
-}
-
-func observedStateInputs(raw json.RawMessage) []editionseam.ObservedStateInput {
-	if len(raw) == 0 {
-		return nil
-	}
-	var attrs observedStateAttributes
-	if err := json.Unmarshal(raw, &attrs); err != nil {
-		return []editionseam.ObservedStateInput{{Source: "identity.attributes"}}
-	}
-	out := make([]editionseam.ObservedStateInput, 0, len(attrs.ObservedInputs))
-	for _, input := range attrs.ObservedInputs {
-		input.AuthorityID = strings.TrimSpace(input.AuthorityID)
-		input.RecordKey = strings.TrimSpace(input.RecordKey)
-		input.Source = strings.TrimSpace(input.Source)
-		out = append(out, input)
-	}
-	return out
 }
 
 func (d *issuanceDispatcher) completeRecoveredRenewal(ctx context.Context, tenantID, identityID, reason string) error {

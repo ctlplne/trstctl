@@ -29,12 +29,18 @@ issuance layer exists to make each of those hard.
 ### One issuance path, any CA (F4)
 
 Creating an identity with ordinary metadata requires `identities:write`. If its
-`attributes` include an issuer, endpoint, connector, target, deployment, renewal
-pause, or observed-state routing field, the same request also requires
+`attributes` include an issuer, endpoint, connector, target, deployment, or renewal
+pause field, the same request also requires
 `connectors:write` for the tenant and must pass that permission's ABAC rules.
 Use the endpoint binding workflow to review a destination and issuer together
 before issuance; a caller cannot gain deployment authority by placing routing
 fields in an identity-create body.
+
+`observed_state_inputs` is reserved and identity-create requests containing it
+are rejected. While an XREC authority quarantine is open, issuance and renewal
+are refused unless the server can establish independent observed-state provenance.
+The current issuance path does not establish that independence, so it pauses
+issuance and renewal for the quarantined tenant until the quarantine is released.
 
 Every certificate trstctl issues goes through a single, uniform interface — a `CA`
 with one real method, `Issue(request)` — no matter who actually signs. The built-in
