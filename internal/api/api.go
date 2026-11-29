@@ -279,7 +279,8 @@ type config struct {
 	tenantServiceCheck  tenancy.ServiceCheck
 	// backupDir is the full-backup directory this API reports DR posture on
 	// (J2). Empty means none is configured.
-	backupDir string
+	backupDir      string
+	backupVerifier func() (backup.VerifyReport, error)
 	// lastDrill supplies the most recent restore drill (J2).
 	lastDrill        func() *backup.DrillAttestation
 	restoreDrillKeys *jose.JWKSet
@@ -632,7 +633,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		idem:                      idem,
 		orch:                      orch,
 		tenantFn:                  tenantFromHeader,
-		drVerify:                  backupVerifierFor(cfg.backupDir),
+		drVerify:                  backupVerifierFor(cfg.backupDir, cfg.backupVerifier),
 		lastDrill:                 cfg.lastDrill,
 		restoreDrillKeys:          cfg.restoreDrillKeys,
 		roles:                     reg,

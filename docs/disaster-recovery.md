@@ -200,8 +200,9 @@ The artifact directory contains:
 ### Keep a copy in the object store
 
 With an [object store](configuration.md#object-store) configured, a finished set
-uploads as `backups/<directory name>/` beneath the deployment prefix, and a set
-fetched back is re-hashed against its own manifest before you restore it:
+uploads as `backups/<directory name>/` beneath the deployment prefix. Upload and
+download require the original deployment KEK to authenticate the manifest, and
+re-hash every required artifact before reporting success:
 
 ```bash
 trstctl --full-backup-upload=/backups/trstctl-$(date +%F)
@@ -219,7 +220,7 @@ its manifest resumes on the next run: objects already stored with the same bytes
 are kept, and one holding different bytes stops the upload. A download refuses a
 set without its manifest, writes only into a new or empty directory, checks each
 object against its stored checksum as it arrives, and exits non-zero unless every
-required artifact re-hashes against the manifest. A set holds every tenant's data,
+required artifact re-hashes against the authenticated manifest. A set holds every tenant's data,
 with sensitive artifacts already encrypted, so it lives under `backups/` rather
 than a tenant prefix. One artifact can be at most 5 GiB (no multipart upload). The
 served DR posture and the scheduled restore drill still read
@@ -273,12 +274,13 @@ separate key custody before running full restore. This keeps ciphertext and the
 key that opens it out of the same folder.
 
 New full backups authenticate `manifest.json` with the deployment KEK-derived
-backup integrity key. Full restore verifies that proof before trusting artifact
-roles or encryption settings. Older full backup sets without this proof are
-refused by full restore; take a new full backup before relying on an older set
-as a recovery point. The quick verify and download checks currently
-recompute file digests without authenticating the manifest; run a full restore
-drill against an isolated target before treating a backup as a recovery point.
+backup integrity key. Full restore, object-store upload and download, the served
+DR posture, upgrade preflight, and the scheduled restore-drill precheck verify
+that proof before trusting artifact roles, encryption settings, or file hashes.
+Older full backup sets without this proof are refused by these production paths;
+take a new full backup before relying on an older set as a recovery point. A
+successful authenticated file check still needs an isolated restore drill to
+prove the recovered services and state work together.
 
 ## Event-log-only backup
 

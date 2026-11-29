@@ -40,6 +40,20 @@ func TestAnUnconfiguredBackupIsNotReportedAsAFailure(t *testing.T) {
 	}
 }
 
+func TestBackupPostureRequiresDeploymentVerifier(t *testing.T) {
+	t.Parallel()
+	verify := backupVerifierFor(t.TempDir(), nil)
+	if verify == nil {
+		t.Fatal("configured backup directory has no verification status")
+	}
+	if report, err := verify(); err == nil || report.Verified {
+		t.Fatalf("backup verified without a deployment verifier: %+v %v", report, err)
+	}
+	if out := drPostureFor(&API{drVerify: verify}); !out.BackupConfigured || out.Verified {
+		t.Fatalf("DR posture accepted a backup without a deployment verifier: %+v", out)
+	}
+}
+
 func TestAnUnreadableBackupDirectoryIsAFindingRatherThanAnAbsence(t *testing.T) {
 	t.Parallel()
 	a := &API{drVerify: func() (backup.VerifyReport, error) {

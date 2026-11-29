@@ -205,6 +205,12 @@ type RestoreFunc func(ctx context.Context) (RestoreResult, error)
 // when the drill passed makes "no attestation" ambiguous between "nobody ran it"
 // and "it failed", and those are the two states most worth telling apart.
 func RunDrill(ctx context.Context, backupDir string, restore RestoreFunc, now func() time.Time) (DrillAttestation, error) {
+	return RunDrillWithVerifier(ctx, backupDir, VerifyFullBackup, restore, now)
+}
+
+// RunDrillWithVerifier uses the deployment's authenticated backup check before
+// attempting recovery in the isolated target.
+func RunDrillWithVerifier(ctx context.Context, backupDir string, verify func(string) (VerifyReport, error), restore RestoreFunc, now func() time.Time) (DrillAttestation, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -230,7 +236,12 @@ func RunDrill(ctx context.Context, backupDir string, restore RestoreFunc, now fu
 	// Verify first. Restoring a backup already known to be corrupt would produce
 	// a failed drill whose cause is buried in a restore error, when the manifest
 	// could have said so in a sentence.
-	report, verifyErr := VerifyFullBackup(backupDir)
+	if verify == nil {
+		verify = func(string) (VerifyReport, error) {
+			return VerifyReport{}, errors.New("backup: deployment verifier is unavailable")
+		}
+	}
+	report, verifyErr := verify(backupDir)
 	att.BackupCreatedAt = report.CreatedAt
 	if verifyErr != nil || !report.Verified {
 		att.Outcome = DrillFailed

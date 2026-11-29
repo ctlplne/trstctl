@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/backup"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/objectstore/s3test"
 )
 
@@ -26,10 +28,17 @@ func TestFullBackupSetUploadsAndDownloadsThroughTheObjectStore(t *testing.T) {
 	if err := os.WriteFile(secretPath, srv.Secret, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	kekPath := filepath.Join(t.TempDir(), "deployment-kek")
+	kek := bytes.Repeat([]byte{0x43}, 32)
+	if err := secretfile.Create(kekPath, kek); err != nil {
+		t.Fatal(err)
+	}
+	manifestKey := crypto.HMACSHA256(kek, []byte("trstctl/backup-integrity/v1"))
 	env := map[string]string{
 		"TRSTCTL_OBJECT_STORE_ENDPOINT": srv.URL, "TRSTCTL_OBJECT_STORE_BUCKET": srv.Bucket,
 		"TRSTCTL_OBJECT_STORE_PATH_STYLE": "true", "TRSTCTL_OBJECT_STORE_ALLOW_INSECURE_LOOPBACK": "true",
 		"TRSTCTL_OBJECT_STORE_ACCESS_KEY_ID": srv.AccessKeyID, "TRSTCTL_OBJECT_STORE_SECRET_ACCESS_KEY_FILE": secretPath,
+		"TRSTCTL_SECRETS_KEK_FILE": kekPath,
 	}
 	getenv := func(k string) string { return env[k] }
 
@@ -44,9 +53,9 @@ func TestFullBackupSetUploadsAndDownloadsThroughTheObjectStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backup.WriteFullManifest(filepath.Join(set, backup.FullManifestName), backup.NewFullManifest([]backup.Artifact{
+	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(set, backup.FullManifestName), backup.NewFullManifest([]backup.Artifact{
 		{Name: "event-log", Role: "event-log", Path: "events.jsonl", SHA256: sum, Bytes: size, Exists: true, Captured: true, Required: true},
-	})); err != nil {
+	}), manifestKey); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +74,7 @@ func TestFullBackupSetUploadsAndDownloadsThroughTheObjectStore(t *testing.T) {
 	if !strings.Contains(out.String(), "1 artifacts re-hashed against its manifest") {
 		t.Fatalf("download output = %q", out.String())
 	}
-	if report, err := backup.VerifyFullBackup(fetched); err != nil || !report.Verified {
+	if report, err := backup.VerifyAuthenticatedFullBackup(fetched, manifestKey); err != nil || !report.Verified {
 		t.Fatalf("the fetched set = %+v %v", report, err)
 	}
 	if err := run(context.Background(), []string{"--full-backup-download", "nightly-1"}, getenv, io.Discard, io.Discard); err == nil ||

@@ -92,25 +92,29 @@ func writeVerifiedBackup(t *testing.T, takenAt time.Time) string {
 	return dir
 }
 
+func upgradeBackupStateFromFixture(dir string, now time.Time) UpgradeBackup {
+	return upgradeBackupState(dir, now, func() (backup.VerifyReport, error) { return backup.VerifyFullBackup(dir) })
+}
+
 func TestUpgradePreflightReadsTheConfiguredBackup(t *testing.T) {
 	now := time.Now()
-	if got := upgradeBackupState("", now); got.Configured || got.Fresh || got.Detail == "" {
+	if got := upgradeBackupState("", now, nil); got.Configured || got.Fresh || got.Detail == "" {
 		t.Errorf("no directory: %+v", got)
 	}
-	if got := upgradeBackupState(t.TempDir(), now); !got.Configured || got.Fresh || got.Detail == "" {
+	if got := upgradeBackupState(t.TempDir(), now, nil); !got.Configured || got.Fresh || got.Detail == "" {
 		t.Errorf("an empty directory: %+v", got)
 	}
-	if got := upgradeBackupState(writeVerifiedBackup(t, now.Add(-time.Hour)), now); !got.Fresh || !got.Verified {
+	if got := upgradeBackupStateFromFixture(writeVerifiedBackup(t, now.Add(-time.Hour)), now); !got.Fresh || !got.Verified {
 		t.Errorf("a verified backup from an hour ago: %+v", got)
 	}
-	if got := upgradeBackupState(writeVerifiedBackup(t, now.Add(-backup.FreshFor-time.Hour)), now); got.Fresh || !got.Verified {
+	if got := upgradeBackupStateFromFixture(writeVerifiedBackup(t, now.Add(-backup.FreshFor-time.Hour)), now); got.Fresh || !got.Verified {
 		t.Errorf("a verified backup older than %s: %+v", backup.FreshFor, got)
 	}
 	tampered := writeVerifiedBackup(t, now.Add(-time.Hour))
 	if err := os.WriteFile(filepath.Join(tampered, "events.bin"), []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := upgradeBackupState(tampered, now); got.Fresh || got.Verified {
+	if got := upgradeBackupStateFromFixture(tampered, now); got.Fresh || got.Verified {
 		t.Errorf("a backup whose bytes changed: %+v", got)
 	}
 }

@@ -1470,8 +1470,8 @@ not this file.
 | `internal/server/agentchannel_served_test.go:882` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/audit_archive_download_served_test.go:69` | a test fixture count (CWE-190) |
-| `internal/server/backup.go:293` | record counts bounded by the event log (CWE-190) |
-| `internal/server/backup.go:472` | record counts bounded by the event log (CWE-190) |
+| `internal/server/backup.go:304` | record counts bounded by the event log (CWE-190) |
+| `internal/server/backup.go:483` | record counts bounded by the event log (CWE-190) |
 | `internal/server/bundled_pg.go:125` | cfg.Port is checked above and the zero default is 5432 (CWE-190) |
 | `internal/server/crypto_risk_report_served_test.go:58` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/ct_inclusion.go:162` | a log timestamp after 1970 (CWE-190) |
@@ -2452,7 +2452,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/secret_third_party_scan_served_test.go:172` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_rotation_served_test.go:2582` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3325` | served CA certificate directory; the PEM is public material (CWE-276) |
+| `internal/server/server.go:3328` | served CA certificate directory; the PEM is public material (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:24` | the loose mode IS the attack fixture this test defends against (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:56` | the wide mode IS the precondition this test proves gets narrowed (CWE-276) |
 | `internal/tsa/http_test.go:103` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
@@ -2885,10 +2885,10 @@ not this file.
 | `internal/backup/full_manifest_io_test.go:47` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/backup/full_manifest_io_test.go:54` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/backup/manifest_test.go:32` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/backup/objectstore.go:120` | a file inside the operator's own backup set directory (CWE-22) |
-| `internal/backup/objectstore.go:207` | a validated name inside the operator's new download directory (CWE-22) |
-| `internal/backup/objectstore_test.go:82` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/backup/objectstore_test.go:99` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/backup/objectstore.go:133` | a file inside the operator's own backup set directory (CWE-22) |
+| `internal/backup/objectstore.go:232` | a validated name inside the operator's new download directory (CWE-22) |
+| `internal/backup/objectstore_test.go:111` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/backup/objectstore_test.go:128` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/ca/adcs/kerberos_lab_test.go:33` | lab password file named by the test environment, never by a request (CWE-22) |
 | `internal/ca/capability_evidence_test.go:65` | fixed in-tree proof manifest |
 | `internal/ca/external_error_redaction_test.go:62` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3121,14 +3121,14 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:29` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:33` | the runner's lab client certificate and key (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
-| `internal/server/backup.go:204` | operator-configured public trust anchor path (CWE-22) |
-| `internal/server/backup.go:280` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:463` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:537` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:653` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1061` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1204` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1208` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:215` | operator-configured public trust anchor path (CWE-22) |
+| `internal/server/backup.go:291` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:474` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:548` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:664` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1072` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1215` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1219` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3219,9 +3219,9 @@ not this file.
 | `internal/server/restore_consistency.go:76` | the restored backup set's own event log, under the isolated target (CWE-22) |
 | `internal/server/restore_consistency.go:123` | the restored issuing CA certificate under the isolated target (CWE-22) |
 | `internal/server/run.go:608` | operator-configured public recovery kit (CWE-22) |
-| `internal/server/run.go:1259` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1446` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/run.go:1947` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1262` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1449` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1950` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
@@ -3248,9 +3248,9 @@ not this file.
 | `internal/server/serve_test.go:80` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:81` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:125` | test-owned path under t.TempDir (CWE-22) |
-| `internal/server/server.go:1802` | operator-configured key file path (CWE-22) |
-| `internal/server/server.go:3252` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/server.go:3329` | same operator-configured directory as the target certificate (CWE-22) |
+| `internal/server/server.go:1804` | operator-configured key file path (CWE-22) |
+| `internal/server/server.go:3255` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/server.go:3332` | same operator-configured directory as the target certificate (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:62` | the repository's own SOAR pack (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:72` | a playbook the repository's own pack names (CWE-22) |
 | `internal/server/spiffe_ca.go:40` | path derives from operator CA file and canonical tenant UUID |
@@ -3530,7 +3530,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:586` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_scan_served_test.go:27` | isolated executable test fixture |
 | `internal/server/secrets_scan_served_test.go:157` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3335` | served CA certificate PEM is public material (CWE-276) |
+| `internal/server/server.go:3338` | served CA certificate PEM is public material (CWE-276) |
 | `internal/server/signer_authorization_test.go:132` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:192` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/ssh_certificate_lease_served_test.go:76` | public CA/KRL fixture in a test tempdir (CWE-276) |
@@ -3919,7 +3919,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:781` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `internal/server/run.go:1259` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/run.go:1262` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/secret_dynamic_lease_rotation_served_test.go:58` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |

@@ -3,6 +3,7 @@
 package backup_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,38 @@ import (
 
 	"trstctl.com/trstctl/internal/backup"
 )
+
+func TestRestoreDrillChecksDeploymentProofBeforeRecovery(t *testing.T) {
+	dir := drillableBackup(t, time.Hour)
+	key := bytes.Repeat([]byte{0x71}, 32)
+	manifestPath := filepath.Join(dir, backup.FullManifestName)
+	manifest, err := backup.ReadFullManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(manifestPath, manifest, key); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func(context.Context) (backup.RestoreResult, error) {
+		restored = true
+		return healthyRestoreResult(2), nil
+	}
+	wrongKey := func(path string) (backup.VerifyReport, error) {
+		return backup.VerifyAuthenticatedFullBackup(path, bytes.Repeat([]byte{0x72}, 32))
+	}
+	att, err := backup.RunDrillWithVerifier(t.Context(), dir, wrongKey, restore, nil)
+	if err != nil || att.Outcome != backup.DrillFailed || restored {
+		t.Fatalf("drill continued without matching deployment proof: %+v %v restored=%v", att, err, restored)
+	}
+	matchingKey := func(path string) (backup.VerifyReport, error) {
+		return backup.VerifyAuthenticatedFullBackup(path, key)
+	}
+	att, err = backup.RunDrillWithVerifier(t.Context(), dir, matchingKey, restore, nil)
+	if err != nil || !restored || att.Outcome != backup.DrillRestored {
+		t.Fatalf("drill did not restore authenticated set: %+v %v restored=%v", att, err, restored)
+	}
+}
 
 // A drill attests what happened, including when it failed (epic J2).
 //

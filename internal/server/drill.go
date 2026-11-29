@@ -257,7 +257,9 @@ func runRestoreDrillWithMigrations(
 		return backup.RunDrill(ctx, backupDir, nil, nil)
 	}
 
-	return backup.RunDrill(ctx, backupDir, func(ctx context.Context) (backup.RestoreResult, error) {
+	return backup.RunDrillWithVerifier(ctx, backupDir, func(dir string) (backup.VerifyReport, error) {
+		return verifyConfiguredFullBackup(cfg, dir)
+	}, func(ctx context.Context) (backup.RestoreResult, error) {
 		target, drop, err := createEphemeralDatabase(ctx, cfg.Postgres.DSN)
 		if err != nil {
 			return backup.RestoreResult{}, err

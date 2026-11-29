@@ -87,6 +87,19 @@ func UploadFullBackup(ctx context.Context, store objectstore.Store, dir string) 
 	return set, nil
 }
 
+// UploadAuthenticatedFullBackup checks the deployment proof before publishing
+// the completed set to object storage.
+func UploadAuthenticatedFullBackup(ctx context.Context, store objectstore.Store, dir string, key []byte) (ObjectSet, error) {
+	report, err := VerifyAuthenticatedFullBackup(dir, key)
+	if err != nil {
+		return ObjectSet{}, err
+	}
+	if !report.Verified {
+		return ObjectSet{}, errors.New("backup: full backup artifacts did not verify")
+	}
+	return UploadFullBackup(ctx, store, dir)
+}
+
 // setFiles lists the regular files of a set directory, slash-separated and
 // sorted, without the manifest. Anything other than a regular file or a
 // directory is refused: a set never carries links.
@@ -153,6 +166,18 @@ func uploadSetFile(ctx context.Context, store objectstore.Store, name, path stri
 // did not finish and is refused. Every object is checked against its stored
 // SHA-256 as it arrives.
 func DownloadFullBackup(ctx context.Context, store objectstore.Store, name, dir string) (VerifyReport, error) {
+	return downloadFullBackup(ctx, store, name, dir, VerifyFullBackup)
+}
+
+// DownloadAuthenticatedFullBackup validates the deployment proof after the
+// object store has delivered the complete set.
+func DownloadAuthenticatedFullBackup(ctx context.Context, store objectstore.Store, name, dir string, key []byte) (VerifyReport, error) {
+	return downloadFullBackup(ctx, store, name, dir, func(path string) (VerifyReport, error) {
+		return VerifyAuthenticatedFullBackup(path, key)
+	})
+}
+
+func downloadFullBackup(ctx context.Context, store objectstore.Store, name, dir string, verify func(string) (VerifyReport, error)) (VerifyReport, error) {
 	if !setNamePattern.MatchString(name) {
 		return VerifyReport{}, fmt.Errorf("backup: %q is not a set name", name)
 	}
@@ -176,7 +201,7 @@ func DownloadFullBackup(ctx context.Context, store objectstore.Store, name, dir 
 			return VerifyReport{}, err
 		}
 	}
-	return VerifyFullBackup(dir)
+	return verify(dir)
 }
 
 func ensureEmptyDirectory(dir string) error {

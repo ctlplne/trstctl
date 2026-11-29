@@ -147,7 +147,7 @@ func recoveryProjectionOptionsWithCustody(
 // backupIntegrityKey derives the HMAC integrity key for the event-log backup
 // (OPS-006) from the deployment KEK, so a valid keyed backup is bound to THIS
 // deployment without reading or deriving from a signing private key. It returns
-// nil (a checksum-only, still-tamper-evident backup) when no KEK exists yet.
+// nil when no KEK exists yet; full-backup paths reject that missing key.
 // Derivation routes through the crypto boundary and the transient KEK bytes are
 // wiped immediately (AUD-63 / AN-3 / AN-8).
 func backupIntegrityKey(cfg *config.Config) ([]byte, error) {
@@ -159,13 +159,24 @@ func backupIntegrityKey(cfg *config.Config) ([]byte, error) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// No deployment KEK yet (e.g. a never-started fresh deployment):
-			// fall back to a checksum-only backup rather than failing the CLI.
+			// Event-only backup can still use its legacy checksum-only format.
 			return nil, nil
 		}
 		return nil, fmt.Errorf("read deployment KEK for backup integrity: %w", err)
 	}
 	defer secret.Wipe(raw)
 	return crypto.HMACSHA256(raw, []byte(backupIntegrityLabel)), nil
+}
+
+// verifyConfiguredFullBackup checks the manifest against the deployment key
+// before its artifact hashes can support a recovery readiness verdict.
+func verifyConfiguredFullBackup(cfg *config.Config, dir string) (backup.VerifyReport, error) {
+	key, err := backupIntegrityKey(cfg)
+	if err != nil {
+		return backup.VerifyReport{}, err
+	}
+	defer secret.Wipe(key)
+	return backup.VerifyAuthenticatedFullBackup(dir, key)
 }
 
 // configureBackupManifestIdentity installs the deployment key that signs backup

@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -252,16 +253,26 @@ func WithBackupDirectory(dir string) Option {
 	return func(c *config) { c.backupDir = dir }
 }
 
+// WithBackupVerifier supplies the deployment-key check used for DR posture.
+func WithBackupVerifier(verify func() (backup.VerifyReport, error)) Option {
+	return func(c *config) { c.backupVerifier = verify }
+}
+
 // backupVerifierFor returns a verifier for dir, or nil when none is configured.
 //
 // Nil rather than a verifier that always errors: "no backup directory is
 // configured" and "a configured directory cannot be read" are different facts
 // about a deployment, and only the second is something to go and fix.
-func backupVerifierFor(dir string) drVerifier {
+func backupVerifierFor(dir string, verify func() (backup.VerifyReport, error)) drVerifier {
 	if dir == "" {
 		return nil
 	}
-	return func() (backup.VerifyReport, error) { return backup.VerifyFullBackup(dir) }
+	if verify != nil {
+		return verify
+	}
+	return func() (backup.VerifyReport, error) {
+		return backup.VerifyReport{}, errors.New("backup integrity key verifier is unavailable")
+	}
 }
 
 // WithRestoreDrill supplies the most recent restore drill (epic J2).

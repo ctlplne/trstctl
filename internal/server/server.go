@@ -163,6 +163,8 @@ type Deps struct {
 	// serves as such rather than reporting an invented path as a missing
 	// backup.
 	BackupDirectory string
+	// BackupVerifier re-reads the deployment key for each DR posture check.
+	BackupVerifier func() (backup.VerifyReport, error)
 	// RestoreDrill runs one restore drill and returns its attestation (J2).
 	//
 	// A function rather than a config struct because the drill needs the
@@ -2051,6 +2053,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		// is meaningful — the API then serves "not configured" rather than
 		// reporting a path nobody chose as a missing backup.
 		api.WithBackupDirectory(d.BackupDirectory),
+		api.WithBackupVerifier(d.BackupVerifier),
 		// A246-L1: the upgrade preflight, read against this deployment's own
 		// database with the running binary's migrations.
 		api.WithUpgradePreflight(func(ctx context.Context) (any, error) {
@@ -2062,7 +2065,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 				return nil, fmt.Errorf("read the upgrade plan: %w", err)
 			}
 			now := time.Now()
-			return EvaluateUpgradePreflight(plan, upgradeBackupState(d.BackupDirectory, now), now), nil
+			return EvaluateUpgradePreflight(plan, upgradeBackupState(d.BackupDirectory, now, d.BackupVerifier), now), nil
 		}),
 		// J2: the last drill's attestation, or nil when none has run. The API
 		// distinguishes the two; a zero attestation would read as a perfect one.

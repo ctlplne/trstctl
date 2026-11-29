@@ -149,11 +149,14 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 }
 
 // upgradeBackupState reads the configured backup directory's latest backup.
-func upgradeBackupState(dir string, now time.Time) UpgradeBackup {
+func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyReport, error)) UpgradeBackup {
 	if dir == "" {
 		return UpgradeBackup{Detail: "no backup directory is configured (TRSTCTL_BACKUP_DIRECTORY), so a backup taken elsewhere is not visible here"}
 	}
-	report, err := backup.VerifyFullBackup(dir)
+	if verify == nil {
+		return UpgradeBackup{Configured: true, Detail: "the deployment backup verifier is unavailable"}
+	}
+	report, err := verify()
 	if err != nil {
 		return UpgradeBackup{Configured: true, Detail: "the configured backup directory holds no readable backup"}
 	}
@@ -186,7 +189,9 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 	if err != nil {
 		return UpgradePreflight{}, fmt.Errorf("read the upgrade plan: %w", err)
 	}
-	return EvaluateUpgradePreflight(plan, upgradeBackupState(cfg.Backup.Directory, now), now), nil
+	return EvaluateUpgradePreflight(plan, upgradeBackupState(cfg.Backup.Directory, now, func() (backup.VerifyReport, error) {
+		return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
+	}), now), nil
 }
 
 // WriteJSON writes the verdict as JSON for a pipeline (A246-L1): the same

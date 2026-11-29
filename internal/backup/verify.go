@@ -78,6 +78,22 @@ func VerifyFullBackup(dir string) (VerifyReport, error) {
 	if err != nil {
 		return VerifyReport{ManifestPath: manifestPath}, err
 	}
+	return verifyFullBackupManifest(dir, m)
+}
+
+// VerifyAuthenticatedFullBackup checks the deployment proof before reporting
+// whether the files still match their recorded digests.
+func VerifyAuthenticatedFullBackup(dir string, key []byte) (VerifyReport, error) {
+	manifestPath := filepath.Join(dir, FullManifestName)
+	m, err := ReadAuthenticatedFullManifest(manifestPath, key)
+	if err != nil {
+		return VerifyReport{ManifestPath: manifestPath}, err
+	}
+	return verifyFullBackupManifest(dir, m)
+}
+
+func verifyFullBackupManifest(dir string, m FullManifest) (VerifyReport, error) {
+	manifestPath := filepath.Join(dir, FullManifestName)
 	report := VerifyReport{
 		ManifestPath: manifestPath, CreatedAt: m.CreatedAt, Verified: true,
 	}

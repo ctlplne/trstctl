@@ -3,6 +3,7 @@
 package backup_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,33 @@ import (
 
 	"trstctl.com/trstctl/internal/backup"
 )
+
+func TestAuthenticatedFullBackupVerificationRequiresDeploymentKey(t *testing.T) {
+	t.Parallel()
+	key := bytes.Repeat([]byte{0x51}, 32)
+	dir := writeBackup(t, map[string]string{"events.jsonl": "event data"}, map[string]bool{"events.jsonl": true})
+	path := filepath.Join(dir, backup.FullManifestName)
+	manifest, err := backup.ReadFullManifest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(path, manifest, key); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := backup.VerifyAuthenticatedFullBackup(dir, key); err != nil || !report.Verified {
+		t.Fatalf("authenticated backup did not verify: %+v %v", report, err)
+	}
+	if report, err := backup.VerifyAuthenticatedFullBackup(dir, bytes.Repeat([]byte{0x52}, 32)); err == nil || report.Verified {
+		t.Fatalf("backup verified under a different deployment key: %+v %v", report, err)
+	}
+	manifest.Artifacts[0].Required = false
+	if err := backup.WriteFullManifest(path, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := backup.VerifyAuthenticatedFullBackup(dir, key); err == nil || report.Verified {
+		t.Fatalf("backup verified after manifest metadata changed: %+v %v", report, err)
+	}
+}
 
 // Verification must recompute, not read back what the manifest claims (epic J2).
 //

@@ -3,6 +3,7 @@
 package backup_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,34 @@ import (
 	"trstctl.com/trstctl/internal/objectstore"
 	"trstctl.com/trstctl/internal/objectstore/s3test"
 )
+
+func TestAuthenticatedFullBackupSetRequiresMatchingDeploymentKey(t *testing.T) {
+	srv := s3test.NewServer(t)
+	store := srv.Open(t)
+	dir := filepath.Join(t.TempDir(), "authenticated-daily")
+	writeSet(t, dir)
+	key := bytes.Repeat([]byte{0x61}, 32)
+	manifestPath := filepath.Join(dir, backup.FullManifestName)
+	manifest, err := backup.ReadFullManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(manifestPath, manifest, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.UploadAuthenticatedFullBackup(t.Context(), store, dir, bytes.Repeat([]byte{0x62}, 32)); err == nil {
+		t.Fatal("different deployment key published the backup set")
+	}
+	if _, err := backup.UploadAuthenticatedFullBackup(t.Context(), store, dir, key); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := backup.DownloadAuthenticatedFullBackup(t.Context(), store, "authenticated-daily", filepath.Join(t.TempDir(), "other"), bytes.Repeat([]byte{0x62}, 32)); err == nil || report.Verified {
+		t.Fatalf("different deployment key verified a downloaded set: %+v %v", report, err)
+	}
+	if report, err := backup.DownloadAuthenticatedFullBackup(t.Context(), store, "authenticated-daily", filepath.Join(t.TempDir(), "matching"), key); err != nil || !report.Verified {
+		t.Fatalf("matching deployment key did not verify downloaded set: %+v %v", report, err)
+	}
+}
 
 // writeSet builds a small finished full backup set: a file artifact, a
 // directory artifact, and the manifest that hashes both.
