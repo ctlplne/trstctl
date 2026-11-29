@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3683 annotated sites across 35 rules. Each row is
+3685 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2541,7 +2541,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (859 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (861 sites)
 
 | Location | Reason |
 |---|---|
@@ -2877,6 +2877,7 @@ not this file.
 | `internal/backup/encrypted_artifact.go:194` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/encrypted_artifact.go:211` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/encrypted_artifact.go:249` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/backup/full_backup_stage_test.go:39` | test reads its own staged fixture path (CWE-22) |
 | `internal/backup/full_manifest.go:96` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/full_manifest.go:219` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/full_manifest.go:260` | operator-invoked backup/restore over its own configured directory (CWE-22) |
@@ -3088,7 +3089,8 @@ not this file.
 | `internal/reconcile/vaultsource.go:411` | operator-configured token file from the reviewed config (CWE-22) |
 | `internal/reportarchive/archive.go:250` | fixed reports path under operator archive root; both path IDs and digest are validated UUID/SHA-256 components. |
 | `internal/reportarchive/archive.go:269` | directory is constructed under the operator archive root and checked as a private real directory. |
-| `internal/safefile/regular.go:146` | agent-owned path; the opened descriptor is regular/size checked before reading |
+| `internal/safefile/regular.go:163` | destination under the caller's private staging directory (CWE-22) |
+| `internal/safefile/regular.go:194` | agent-owned path; the opened descriptor is regular/size checked before reading |
 | `internal/scancollect/scancollect.go:206` | a path inside the collection directory, checked by w.path (CWE-22) |
 | `internal/scancollect/scancollect_test.go:27` | the test's own temp directory (CWE-22) |
 | `internal/secretscan/gitleaks.go:353` | reads the report file this process asked gitleaks to write in its own tempdir (CWE-22) |
@@ -3126,9 +3128,9 @@ not this file.
 | `internal/server/backup.go:476` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:550` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:666` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1081` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1224` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1228` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1086` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1229` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1233` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |

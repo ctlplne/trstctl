@@ -1026,6 +1026,11 @@ func runFullRestore(
 	if err != nil {
 		return result, err
 	}
+	stagedFiles, err := stageFullRestoreSignerArtifacts(ctx, manifest, dir)
+	if err != nil {
+		return result, err
+	}
+	defer func() { _ = os.RemoveAll(stagedFiles) }()
 	// The marker lives in the destination database and is committed before any
 	// signer file, event stream or imported PostgreSQL row can change. Its
 	// identity is stable across a retry of this artifact on this exact target.
@@ -1053,7 +1058,7 @@ func runFullRestore(
 	if err := admissionStore.BeginFullRestore(ctx, marker); err != nil {
 		return result, fmt.Errorf("begin full restore admission: %w", err)
 	}
-	if err := restoreFullBackupFileArtifacts(manifest, dir, cfg, enc.key); err != nil {
+	if err := restoreFullBackupFileArtifacts(manifest, stagedFiles, cfg, enc.key); err != nil {
 		return result, err
 	}
 	if err := admissionStore.AdvanceFullRestore(ctx, marker, "artifacts_restored"); err != nil {

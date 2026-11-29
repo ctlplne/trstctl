@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 
 	boundarycrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -126,6 +127,53 @@ func SHA256RegularFileNoFollow(ctx context.Context, root *os.Root, name string, 
 		return nil, ErrFileLimit
 	}
 	return hex.DecodeString(hexDigest)
+}
+
+// CopyRegularFileNoFollow stages one root-confined regular file through a
+// checked descriptor. The destination is a caller-owned private directory.
+func CopyRegularFileNoFollow(ctx context.Context, root *os.Root, name, dst string, maxBytes int64) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if maxBytes <= 0 || maxBytes >= math.MaxInt64-1 {
+		return 0, ErrFileLimit
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return 0, ErrNotRegular
+	}
+	in, err := root.OpenFile(name, readOnlyNonblockingNoFollow, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = in.Close() }()
+	info, err = in.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return 0, ErrNotRegular
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return 0, err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination under the caller's private staging directory (CWE-22)
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(contextReader{ctx: ctx, reader: in}, maxBytes+1))
+	closeErr := out.Close()
+	if err := errors.Join(copyErr, closeErr, ctx.Err()); err != nil || n > maxBytes || n > info.Size() {
+		_ = os.Remove(dst)
+		if err != nil {
+			return n, err
+		}
+		return n, ErrFileLimit
+	}
+	return n, nil
 }
 
 // ReadRegularPath is for an agent's own operator-configured path, where a
