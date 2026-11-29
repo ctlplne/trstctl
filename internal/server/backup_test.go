@@ -398,6 +398,33 @@ func TestFullBackupEncryptsSensitiveArtifacts(t *testing.T) {
 	}
 }
 
+func TestFullRestoreEncryptionPolicyUsesFixedArtifactRoles(t *testing.T) {
+	for _, artifact := range []backup.Artifact{
+		{Name: "signer-auth-secret", Role: "signer-auth-secret", Captured: true, Required: true},
+		{Name: "signer-keystore", Role: "signer-keystore", Captured: true, Required: true},
+		{Name: "audit-signing-key", Role: "audit-signing-key", Captured: true, Required: true},
+	} {
+		manifest := backup.NewFullManifest([]backup.Artifact{artifact})
+		if err := requireFullBackupEncryptionForRestore(manifest, &fullBackupEncryption{}); err == nil {
+			t.Fatalf("%s was accepted without required encryption", artifact.Name)
+		}
+		if err := requireFullBackupEncryptionForRestore(manifest, &fullBackupEncryption{allowUnencrypted: true}); err != nil {
+			t.Fatalf("%s explicit plaintext override: %v", artifact.Name, err)
+		}
+		artifact.Role = "ca-certificate"
+		manifest = backup.NewFullManifest([]backup.Artifact{artifact})
+		if err := requireFullBackupEncryptionForRestore(manifest, &fullBackupEncryption{allowUnencrypted: true}); err == nil {
+			t.Fatalf("%s was accepted with inconsistent role", artifact.Name)
+		}
+		artifact.Role = artifact.Name
+		artifact.Captured = false
+		manifest = backup.NewFullManifest([]backup.Artifact{artifact})
+		if err := requireFullBackupEncryptionForRestore(manifest, &fullBackupEncryption{}); err == nil {
+			t.Fatalf("%s was accepted without captured content", artifact.Name)
+		}
+	}
+}
+
 func TestFullRestoreDecryptsEncryptedArtifact(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "audit-signing-key.pem")

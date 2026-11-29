@@ -1835,7 +1835,7 @@ not this file.
 | `internal/auditsink/discard_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/crypto/acmekey/production_guard_test.go:44` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/notify/response_buffer_guard_test.go:37` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/server/backup_test.go:1010` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/server/backup_test.go:1037` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/scan_annotation_served_test.go:48` | test fixture under t.TempDir (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:36` | test fixture under t.TempDir (CWE-22) |
@@ -2159,7 +2159,7 @@ not this file.
 | `internal/server/audit_feed_lab_p5_test.go:227` | the runner's own lab container (CWE-78) |
 | `internal/server/audit_feed_lab_p5_test.go:234` | the runner's own lab container (CWE-78) |
 | `internal/server/aws_honeytoken_trail_served_test.go:41` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/backup_test.go:969` | fixed repository binary and test-owned destination (CWE-78) |
+| `internal/server/backup_test.go:996` | fixed repository binary and test-owned destination (CWE-78) |
 | `internal/server/bundled_pg_dependency_test.go:19` | fixed local Go tool and package pattern (CWE-78) |
 | `internal/server/ca_hierarchy_key_import_served_test.go:99` | fixed tool and package targets, output to this test's temporary directory (CWE-78) |
 | `internal/server/ca_hierarchy_key_import_served_test.go:125` | this test executes a local signer it built in its private fixture (CWE-78) |
@@ -3132,9 +3132,9 @@ not this file.
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/server/backup_test.go:437` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/server/backup_test.go:578` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/server/backup_test.go:1010` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/server/backup_test.go:464` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/server/backup_test.go:605` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/server/backup_test.go:1037` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/breakglass.go:173` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/breakglass_material_test.go:67` | test-owned public kit under t.TempDir (CWE-22) |
 | `internal/server/bundled_pg.go:202` | fixed files in the owned private socket directory (CWE-22) |

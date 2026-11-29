@@ -1747,7 +1747,12 @@ func validateArtifactEncryption(a backup.Artifact, name string) error {
 
 func requireFullBackupEncryptionForRestore(m backup.FullManifest, enc *fullBackupEncryption) error {
 	for _, a := range m.Artifacts {
-		if !a.Sensitive || !a.Captured {
+		fixedSensitive := a.Name == "signer-auth-secret" ||
+			a.Name == "signer-keystore" || a.Name == "audit-signing-key"
+		if fixedSensitive && (a.Role != a.Name || !a.Captured || !a.Required) {
+			return fmt.Errorf("restore: required artifact %s has inconsistent role or capture metadata", a.Name)
+		}
+		if (!fixedSensitive && !a.Sensitive) || !a.Captured {
 			continue
 		}
 		if a.Encryption != nil {
