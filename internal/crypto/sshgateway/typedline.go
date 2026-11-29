@@ -14,17 +14,17 @@ import (
 // A network device's command line is a line editor: the device echoes known
 // editing keys and runs the line on Enter. The gateway withholds controls it
 // cannot model, keeping the device cursor at the end of the line. It keeps
-// its own copy of the line. Only the line's submission waits for the guard: an
-// allowed line's Enter is forwarded; a refused line is killed at the device
+// its own copy of the line. Editing and help keys make that copy uncertain,
+// so the guard receives an unreadable line until the operator starts afresh.
+// Only the line's submission waits for the guard: an allowed line's Enter is
+// forwarded; a refused line is killed at the device
 // (Ctrl-U, then an empty Enter, which shows a fresh prompt) and never runs.
 //
-// The copy follows the keys the IOS-XE, Junos, EOS, FortiOS and tmsh editors
-// share: printable input, erase (Backspace, Delete), kill line (Ctrl-U, and
-// Ctrl-C, which abandons it) and erase word (Ctrl-W). "?" asks the device for
-// help and is not part of the line. Other control keys and escape sequences
-// (history recall, completion, cursor movement) are withheld. That makes the
-// line unreadable until it is submitted or killed, and an unreadable line is
-// refused on submission.
+// The copy follows printable input and line reset (Ctrl-U and Ctrl-C). Other
+// editor behavior, including erase, word erase and help, can differ by device;
+// these keys reach the device but leave the line unreadable. Other control
+// keys and escape sequences (history recall, completion, cursor movement) are
+// withheld. An unreadable line is refused on submission.
 
 const (
 	keyCtrlC     = 0x03
@@ -151,15 +151,18 @@ func pumpTypedLines(ctx context.Context, from io.Reader, to, client io.Writer, c
 				}
 				line.reset()
 			case b == keyBackspace || b == keyDelete:
+				line.readable = false
 				line.erase()
 				out = append(out, b)
 			case b == keyCtrlU || b == keyCtrlC:
 				line.reset()
 				out = append(out, b)
 			case b == keyCtrlW:
+				line.readable = false
 				line.eraseWord()
 				out = append(out, b)
 			case b == '?':
+				line.readable = false
 				out = append(out, b)
 			case b == 0x1b:
 				line.readable = false

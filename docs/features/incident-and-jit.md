@@ -1892,8 +1892,10 @@ password masked. A template's command rules for the `netdevice` protocol name
 device command verbs (`configure`, `write`, `copy`, `reload`, `request`, `commit`,
 `execute`, `save`, `modify`, ...); an abbreviation names every verb it starts, so
 `wr mem` meets a rule on `write`. Rules read exec commands
-(`ssh ... "show version"`); an interactive shell's typed lines are not read, so a
-shell answers to every rule, as on an SSH host.
+(`ssh ... "show version"`) and typed lines in an interactive device shell.
+Navigation prefixes and pipe segments are classified. Unknown verbs and lines
+with editing or help keys answer to every active rule until the operator resets
+the line with Ctrl-U or Ctrl-C and retypes it.
 
 #### Open an internal web admin console
 

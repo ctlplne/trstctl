@@ -50,25 +50,26 @@ func TestTypedLinesHoldOnlyARefusedLinesSubmission(t *testing.T) {
 	}
 }
 
-// The gateway's copy follows the device's editing keys, so the line judged is
-// the line the device would run.
+// The gateway keeps a copy for review, while edits remain unreadable until
+// the operator resets the line because device editors may handle them differently.
 func TestTypedLinesFollowTheDevicesEditingKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, judged string
+		readable            bool
 	}{
-		{"backspace", "show versioX\x7fn\r", "show version"},
-		{"ctrl-h", "show versioX\x08n\r", "show version"},
-		{"kill line", "write mem\x15show version\r", "show version"},
-		{"ctrl-c abandons the line", "write mem\x03show clock\r", "show clock"},
-		{"erase word", "show write\x17version\r", "show version"},
-		{"erase word over trailing spaces", "write me  \x17\x17show run\r", "show run"},
-		{"help is not part of the line", "wr?\r", "wr"},
-		{"a multi-byte rune erases whole", "show caf\xc3\xa9\x7fe\r", "show cafe"},
+		{"backspace", "show versioX\x7fn\r", "show version", false},
+		{"ctrl-h", "show versioX\x08n\r", "show version", false},
+		{"kill line", "write mem\x15show version\r", "show version", true},
+		{"ctrl-c abandons the line", "write mem\x03show clock\r", "show clock", true},
+		{"erase word", "show write\x17version\r", "show version", false},
+		{"erase word over trailing spaces", "write me  \x17\x17show run\r", "show run", false},
+		{"help is not part of the line", "wr?\r", "wr", false},
+		{"a multi-byte rune erases whole", "show caf\xc3\xa9\x7fe\r", "show cafe", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, judged, _ := pumpFor(t, tc.input)
-			if len(judged) != 1 || judged[0] != (judgedLine{tc.judged, true}) {
-				t.Fatalf("judged %+v, want %q readable", judged, tc.judged)
+			if len(judged) != 1 || judged[0] != (judgedLine{tc.judged, tc.readable}) {
+				t.Fatalf("judged %+v, want %q readable=%t", judged, tc.judged, tc.readable)
 			}
 		})
 	}
@@ -94,6 +95,25 @@ func TestTypedLinesTheGatewayCannotFollowAreRefused(t *testing.T) {
 	_, _, judged, refused := pumpFor(t, "\x1b[A\x15show version\r")
 	if len(judged) != 1 || judged[0] != (judgedLine{"show version", true}) || refused != 0 {
 		t.Fatalf("after a kill: judged %+v, refused %d", judged, refused)
+	}
+}
+
+func TestTypedLinesRequireFreshLineAfterAmbiguousEditing(t *testing.T) {
+	for _, input := range []string{
+		"show version\x7f\r",
+		"show version\x08\r",
+		"show version\x17\r",
+		"show version?\r",
+		"show caf\xc3\xa9\x08\r",
+	} {
+		device, _, judged, refused := pumpFor(t, input)
+		if len(judged) != 1 || judged[0].readable || refused != 1 || !strings.HasSuffix(device, "\x15\r") {
+			t.Errorf("edited line %q: judged %+v, refused %d, device %q", input, judged, refused, device)
+		}
+	}
+	_, _, judged, refused := pumpFor(t, "show version\x08\x15show clock\r")
+	if len(judged) != 1 || judged[0] != (judgedLine{"show clock", true}) || refused != 0 {
+		t.Fatalf("fresh line after reset: judged %+v, refused %d", judged, refused)
 	}
 }
 

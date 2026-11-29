@@ -1484,20 +1484,21 @@ certificate) and relays session channels exactly as for SSH; the password stays 
 the gateway's locked memory and is masked in the recording. Rules for the
 `netdevice` protocol name device command verbs, matched by abbreviation; exec
 commands are read, and so are the typed lines of an interactive shell (A270-L1).
-In a ruled shell the gateway forwards printable input and editing keys it can
-model, so the device echoes and edits those keys. It keeps its own copy of the
-line, following the editing keys the five platforms share (Backspace and Delete
-erase, Ctrl-U clears from the cursor to the start, Ctrl-C abandons the line,
-Ctrl-W erases a word, `?` asks for help and is not part of the
-line). The line's submission (Enter, or Ctrl-Z, which on IOS-XE runs the line as it
+In a ruled shell the gateway forwards printable input and common editing keys,
+so the device can echo them. It keeps a copy of the line for the guard. Backspace,
+Delete, Ctrl-W and `?` make that copy uncertain because device editors differ;
+the operator must reset the line with Ctrl-U or Ctrl-C and retype it before a
+ruled submission can proceed. The line's submission (Enter, or Ctrl-Z, which on IOS-XE runs the line as it
 leaves configuration mode) waits for the rules: an allowed line's Enter is
 forwarded; a refused line is killed at the device with Ctrl-U and an empty Enter
 (a fresh prompt), the client is told, the recording is marked `command-refused`,
 and the decision is recorded like an exec command's. The gateway withholds every
 other control key and escape sequence (history recall, completion, cursor
 movement), keeping the device cursor at line end so Ctrl-U clears the entire
-line. Such input makes the line unreadable until it is submitted or killed, and
-an unreadable line is refused as uninspectable. The proof
+line. Such input also makes the line unreadable until it is submitted or killed,
+and an unreadable line is refused as uninspectable. Navigation prefixes and
+pipe segments are classified; unknown verbs receive a decision under active
+rules. The proof
 (`TestServedNetworkDeviceSessionsA270`) runs the stock `ssh` client through the
 CLI tunnel to SSH stand-ins of all five platforms, seals and checks each
 recording, blocks `wr mem` under a `write` rule before the device

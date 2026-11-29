@@ -8,19 +8,18 @@ import (
 )
 
 // netDeviceOperationNames are the network device commands a rule can name
-// (A270): the verbs that change, save, restart or leave a device's command
-// line on IOS-XE, Junos, EOS, FortiOS and BIG-IP's tmsh. Read-only commands
-// (show, get, ping) are never operations.
-var netDeviceOperationNames = []string{"bash", "clear", "commit", "configure", "copy", "create", "debug", "delete", "diagnose", "erase",
-	"execute", "format", "load", "modify", "no", "reload", "request", "restart", "rollback", "run", "save", "set", "start", "write"}
+// (A270): verbs that change, save, restart or leave a device's command line.
+var netDeviceOperationNames = []string{"bash", "clear", "commit", "configure", "copy", "create", "deactivate", "debug", "delete", "diagnose", "edit", "erase",
+	"execute", "format", "guestshell", "insert", "load", "modify", "no", "python", "python3", "reload", "rename", "request", "restart", "rollback", "run", "save", "set", "shutdown", "start", "tclsh", "write"}
 
-// NetDeviceOperations reads each line of a device command (an exec request
-// may carry several) and returns the operations its first word can name. A
-// device command line accepts any unambiguous abbreviation of a command
-// ("conf t", "wr"), so a word of two or more letters names every operation it
-// abbreviates — "co" names commit, configure and copy — and a rule on any of
-// them applies; "do" (configuration mode's exec escape) is skipped. A
-// one-letter word names nothing a device would take unambiguously.
+// These device verbs and output filters have no persistent device effect.
+// An unknown verb remains uninspectable while command rules are active.
+var netDeviceReadOnlyNames = []string{"count", "display", "exclude", "get", "include", "match", "ping", "show", "traceroute"}
+
+// NetDeviceOperations reads each command line and each pipe segment. It
+// follows navigation prefixes to the actual verb, and treats unknown verbs as
+// uninspectable so active command rules receive a decision. An abbreviation
+// of two or more letters names every operation it could mean.
 func NetDeviceOperations(raw []byte) ([]string, error) {
 	if len(raw) > MaxSSHCommandBytes || !utf8.Valid(raw) {
 		return nil, ErrUninspectable
@@ -29,23 +28,67 @@ func NetDeviceOperations(raw []byte) ([]string, error) {
 		if (c < 0x20 && c != '\r' && c != '\n') || c == 0x7f {
 			return nil, ErrUninspectable
 		}
+		if c == ';' || c == '&' || c == '`' {
+			return nil, ErrUninspectable
+		}
 	}
 	out := []string{}
 	for _, line := range bytes.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		words := bytes.Fields(bytes.ToLower(line))
-		if len(words) > 0 && bytes.Equal(words[0], []byte("do")) {
-			words = words[1:]
-		}
-		if len(words) == 0 {
-			continue
-		}
-		word := words[0]
-		for _, name := range netDeviceOperationNames {
-			if (bytes.Equal(word, []byte(name)) || (len(word) >= 2 && bytes.HasPrefix([]byte(name), word))) && !slices.Contains(out, name) {
-				out = append(out, name)
+		for _, segment := range bytes.Split(line, []byte{'|'}) {
+			words := bytes.Fields(bytes.ToLower(segment))
+			for len(words) > 0 {
+				switch string(words[0]) {
+				case "do", "top", "exit":
+					if len(words) > 1 {
+						words = words[1:]
+						continue
+					}
+				case "up":
+					if len(words) > 1 {
+						words = words[1:]
+						if len(words) > 1 && decimalWord(words[0]) {
+							words = words[1:]
+						}
+						continue
+					}
+				}
+				break
+			}
+			if len(words) == 0 {
+				return nil, ErrUninspectable
+			}
+			word := words[0]
+			known := false
+			for _, name := range netDeviceOperationNames {
+				if bytes.Equal(word, []byte(name)) || len(word) >= 2 && bytes.HasPrefix([]byte(name), word) {
+					known = true
+					if !slices.Contains(out, name) {
+						out = append(out, name)
+					}
+				}
+			}
+			for _, name := range netDeviceReadOnlyNames {
+				if bytes.Equal(word, []byte(name)) || len(word) >= 2 && bytes.HasPrefix([]byte(name), word) {
+					known = true
+				}
+			}
+			if !known {
+				return nil, ErrUninspectable
 			}
 		}
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func decimalWord(word []byte) bool {
+	if len(word) == 0 {
+		return false
+	}
+	for _, b := range word {
+		if b < '0' || b > '9' {
+			return false
+		}
+	}
+	return true
 }

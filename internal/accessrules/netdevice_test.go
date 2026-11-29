@@ -15,7 +15,8 @@ import (
 func TestNetDeviceOperationsA270(t *testing.T) {
 	for raw, want := range map[string][]string{
 		"show running-config":                {},
-		"sh run | include username":          {},
+		"sh run | include username":          {"shutdown"},
+		"show configuration | display set":   {},
 		"get system status":                  {},
 		"write memory":                       {"write"},
 		"wr":                                 {"write"},
@@ -27,7 +28,6 @@ func TestNetDeviceOperationsA270(t *testing.T) {
 		"execute reboot":                     {"execute"},
 		"save sys config":                    {"save"},
 		"Configure Terminal":                 {"configure"},
-		"s":                                  {},
 		"start shell":                        {"start"},
 		"copy running-config startup-config": {"copy"},
 		"modify auth user ops password secret-pw": {"modify"},
@@ -69,6 +69,30 @@ func TestNetDeviceOperationsValidatesWholeCommand(t *testing.T) {
 	} {
 		if _, err := NetDeviceOperations([]byte(raw)); !errors.Is(err, ErrUninspectable) {
 			t.Errorf("control in %q was inspected: %v", raw, err)
+		}
+	}
+}
+
+func TestNetDeviceOperationsClassifiesDeviceNavigationAndExtensions(t *testing.T) {
+	for raw, want := range map[string][]string{
+		"top set system host-name edge":        {"set"},
+		"up 2 delete interfaces ge-0/0/0":      {"delete"},
+		"exit commit":                          {"commit"},
+		"show configuration | save config.txt": {"save"},
+		"tclsh":                                {"tclsh"},
+		"guestshell":                           {"guestshell"},
+		"python3":                              {"python3"},
+		"shutdown":                             {"shutdown"},
+		"deactivate interfaces ge-0/0/0":       {"deactivate"},
+	} {
+		got, err := NetDeviceOperations([]byte(raw))
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("operations for %q = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"system services ssh", "unknown command", "s", "show version | custom-filter", "show version; reload"} {
+		if _, err := NetDeviceOperations([]byte(raw)); !errors.Is(err, ErrUninspectable) {
+			t.Errorf("unknown device verb %q was treated as inspectable: %v", raw, err)
 		}
 	}
 }
