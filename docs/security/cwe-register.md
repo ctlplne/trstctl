@@ -2878,12 +2878,12 @@ not this file.
 | `internal/backup/encrypted_artifact.go:211` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/encrypted_artifact.go:249` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/full_manifest.go:93` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/backup/full_manifest.go:117` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/backup/full_manifest.go:135` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/backup/full_manifest.go:176` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/backup/full_manifest.go:185` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/backup/full_manifest_io_test.go:46` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/backup/full_manifest_io_test.go:53` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/backup/full_manifest.go:194` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/backup/full_manifest.go:235` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/backup/full_manifest.go:244` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/backup/full_manifest_io_test.go:47` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/backup/full_manifest_io_test.go:54` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/backup/manifest_test.go:32` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/backup/objectstore.go:120` | a file inside the operator's own backup set directory (CWE-22) |
 | `internal/backup/objectstore.go:207` | a validated name inside the operator's new download directory (CWE-22) |
@@ -3461,7 +3461,7 @@ not this file.
 | `internal/agent/transport/regen_schema_test.go:43` | committed wire contract fixture, reviewed in the diff (CWE-276) |
 | `internal/api/openapi_golden_test.go:62` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/api/vault_compat_contract_test.go:249` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/backup/full_manifest_io_test.go:23` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/backup/full_manifest_io_test.go:24` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/ca/profilelint/profilelint_test.go:241` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/ca/profilelint/profilelint_test.go:254` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/cbom/hostsource/hostsource_test.go:23` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
