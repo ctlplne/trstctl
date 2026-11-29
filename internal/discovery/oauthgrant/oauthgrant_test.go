@@ -4,9 +4,29 @@ package oauthgrant
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestProviderConnectionRequiresAnOriginURL(t *testing.T) {
+	for _, base := range []string{
+		"https://idp.example.test/admin", "https://idp.example.test?route=admin",
+		"https://idp.example.test#admin", "https://idp.example.test?", "https://idp.example.test#",
+		"https://operator@idp.example.test",
+	} {
+		config := fmt.Sprintf(`{"grants":[{"provider":"okta","app_id":"app","resource":"api","scopes":["read"]}],"providers":[{"provider":"okta","base_url":%q,"token_ref":"env:IDP_ADMIN"}]}`, base)
+		if err := ValidateConfig(json.RawMessage(config)); err == nil {
+			t.Errorf("provider connection accepted a non-origin URL %q", base)
+		}
+	}
+	for _, base := range []string{"https://idp.example.test", "https://idp.example.test/"} {
+		config := fmt.Sprintf(`{"grants":[{"provider":"okta","app_id":"app","resource":"api","scopes":["read"]}],"providers":[{"provider":"okta","base_url":%q,"token_ref":"env:IDP_ADMIN"}]}`, base)
+		if err := ValidateConfig(json.RawMessage(config)); err != nil {
+			t.Errorf("provider connection rejected origin URL %q: %v", base, err)
+		}
+	}
+}
 
 func TestFindingsNormalizesOAuthGrantMetadata(t *testing.T) {
 	findings, err := Findings(json.RawMessage(`{

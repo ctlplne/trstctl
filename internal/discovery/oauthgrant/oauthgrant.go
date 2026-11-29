@@ -75,9 +75,9 @@ func validateConnections(connections []ProviderConnection) error {
 			return fmt.Errorf("providers[%d]: one connection per provider (%s appears twice)", i, name)
 		}
 		seen[name] = true
-		u, err := url.Parse(strings.TrimSpace(c.BaseURL))
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !c.AllowPrivateEndpoint)) {
-			return fmt.Errorf("providers[%d].base_url must be the provider's https API URL", i)
+		origin, err := oauthrevoke.ParseProviderOrigin(c.BaseURL)
+		if err != nil || (origin.Scheme == "http" && !c.AllowPrivateEndpoint) {
+			return fmt.Errorf("providers[%d].base_url must be the provider's https API origin", i)
 		}
 		if ref := strings.TrimSpace(c.TokenRef); !strings.HasPrefix(ref, "env:") || strings.TrimSpace(strings.TrimPrefix(ref, "env:")) == "" {
 			return fmt.Errorf("providers[%d].token_ref must be a credential reference (env:NAME), never a token", i)

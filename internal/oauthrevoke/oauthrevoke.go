@@ -115,9 +115,9 @@ func (e *StillPresentError) Error() string {
 // New builds the provider a connection names. The token is copied into
 // locked memory; Close wipes it.
 func New(c Connection) (Provider, func(), error) {
-	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if u, err := url.Parse(base); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, func() {}, errors.New("oauthrevoke: base_url must be an http(s) URL")
+	base, err := ParseProviderOrigin(c.BaseURL)
+	if err != nil {
+		return nil, func() {}, err
 	}
 	if c.Doer == nil || len(c.Token) == 0 {
 		return nil, func() {}, errors.New("oauthrevoke: an egress client and a token are required")
@@ -150,6 +150,21 @@ func New(c Connection) (Provider, func(), error) {
 	}
 }
 
+// ParseProviderOrigin accepts only a provider origin and normalizes its root
+// slash. Admin request paths are selected by the provider implementation.
+func ParseProviderOrigin(raw string) (url.URL, error) {
+	input := strings.TrimSpace(raw)
+	u, err := url.Parse(input)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" ||
+		(u.Scheme != "https" && u.Scheme != "http") ||
+		(u.Path != "" && u.Path != "/") || u.RawPath != "" ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" ||
+		strings.ContainsAny(input, "?#") {
+		return url.URL{}, errors.New("oauthrevoke: base_url must be an http(s) provider origin")
+	}
+	return url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
 // NormalizeProvider maps the provider names discovery exports use onto the
 // three served ones.
 func NormalizeProvider(name string) string {
@@ -176,7 +191,7 @@ func CanBlock(provider string) bool {
 }
 
 type client struct {
-	base     string
+	base     url.URL
 	scheme   string
 	token    *secret.Buffer
 	doer     Doer
@@ -248,7 +263,15 @@ func (c client) do(ctx context.Context, method, path string, body any) (int, []b
 		}
 		reader = strings.NewReader(string(raw))
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	route, err := url.Parse(path)
+	if err != nil || route.IsAbs() || route.Host != "" || !strings.HasPrefix(route.Path, "/") ||
+		route.Fragment != "" || route.RawFragment != "" || strings.Contains(path, "#") {
+		return 0, nil, errors.New("oauthrevoke: provider route is invalid")
+	}
+	endpoint := c.base
+	endpoint.Path, endpoint.RawPath = route.Path, route.RawPath
+	endpoint.RawQuery, endpoint.ForceQuery = route.RawQuery, route.ForceQuery
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), reader)
 	if err != nil {
 		return 0, nil, err
 	}

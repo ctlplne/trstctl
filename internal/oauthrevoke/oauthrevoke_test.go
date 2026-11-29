@@ -23,6 +23,26 @@ func provider(t *testing.T, s *oauthrevoketest.Server, name string, token string
 	return p
 }
 
+func TestProviderClientRequiresAnOriginURL(t *testing.T) {
+	s := oauthrevoketest.New(a170Token)
+	t.Cleanup(s.Close)
+	for _, suffix := range []string{"/admin", "?route=admin", "#admin", "?", "#", "/admin/"} {
+		if _, closeFn, err := oauthrevoke.New(oauthrevoke.Connection{
+			Provider: "okta", BaseURL: s.URL() + suffix, Token: []byte(a170Token), Doer: s.Client(),
+		}); err == nil {
+			closeFn()
+			t.Errorf("provider client accepted a non-origin URL with suffix %q", suffix)
+		}
+	}
+	if _, closeFn, err := oauthrevoke.New(oauthrevoke.Connection{
+		Provider: "okta", BaseURL: s.URL() + "/", Token: []byte(a170Token), Doer: s.Client(),
+	}); err != nil {
+		t.Fatalf("provider client rejected an origin with a trailing slash: %v", err)
+	} else {
+		closeFn()
+	}
+}
+
 // A170/A171: each provider revokes exactly the grants one user gave one client
 // and reports what it confirmed; a second revoke finds nothing left; blocking
 // deactivates the app where the provider's API can, and is refused where it

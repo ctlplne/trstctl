@@ -1001,6 +1001,12 @@ A171):
 ]
 ```
 
+`base_url` must name only the provider API origin (`scheme://host[:port]`, with
+an optional root slash). Paths, query strings, fragments, and URL user
+information are rejected. The provider action builds its own fixed API route
+under that origin. Update older source configurations that included a path or
+query before running another provider action.
+
 Provider actions use only a finding from an `oauth_grant` source. The outbox
 worker checks that source kind again when it performs a queued action.
 
