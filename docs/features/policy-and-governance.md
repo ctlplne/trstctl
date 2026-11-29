@@ -366,7 +366,10 @@ claiming to change or overwrite the first decision. Retrying the original
 idempotency key returns its original receipt.
 
 The served OpenAPI declares this import as a required `text/csv` body (up to
-8 MiB). Scheduled ServiceNow reconciliation is configured with
+8 MiB). An import accepts up to 1,000 records and 1,024 bytes per supported
+field. It checks the complete result before recording ownership changes; if
+the response exceeds 4 MiB, split the CSV and retry with a new idempotency key.
+Scheduled ServiceNow reconciliation is configured with
 `PUT /api/v1/owners/cmdb-schedule` using JSON: an operator-approved HTTPS instance
 URL, a `secret://` token reference, an interval of at least 300 seconds, and
 relay execution. `GET /api/v1/owners/cmdb-schedule` distinguishes never

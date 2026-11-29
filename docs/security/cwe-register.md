@@ -1282,7 +1282,7 @@ not this file.
 | `internal/backup/backup.go:177` | record counts bounded by the event log; fits both int and uint64 (CWE-190) |
 | `internal/backup/backup.go:724` | receiptIndex starts at zero and is bounded by len(affectedOrder) above (CWE-190). |
 | `internal/backup/backup.go:1007` | record counts bounded by the event log; fits both int and uint64 (CWE-190) |
-| `internal/backup/postgres_state.go:335` | records starts at zero and advances only for exported rows; it cannot be negative (CWE-190) |
+| `internal/backup/postgres_state.go:360` | records starts at zero and advances only for exported rows; it cannot be negative (CWE-190) |
 | `internal/ca/hierarchy/hierarchy_test.go:57` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/cli/doctor/doctor_test.go:41` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/clusterfuzz/internal_discovery_adcs_adcs/fuzz_test.go:26` | test SID inputs have at most 255 sub-authorities (CWE-190). |

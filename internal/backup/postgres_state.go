@@ -128,6 +128,30 @@ type AuditCheckpointBoundary struct {
 	RecordCount int    `json:"record_count"`
 }
 
+// The restore reader accepts lines below 64 MiB. Fail an export before writing
+// an oversized row so a completed artifact always fits its restore format.
+const maxPostgresStateRowLineBytes = (64 << 20) - 1024
+
+type boundedPostgresStateRowWriter struct {
+	writer  io.Writer
+	table   string
+	written int
+	limit   int
+}
+
+func (w *boundedPostgresStateRowWriter) Write(p []byte) (int, error) {
+	limit := w.limit
+	if limit == 0 {
+		limit = maxPostgresStateRowLineBytes
+	}
+	if len(p) > limit-w.written {
+		return 0, fmt.Errorf("backup: %s row exceeds restore line limit", w.table)
+	}
+	n, err := w.writer.Write(p)
+	w.written += n
+	return n, err
+}
+
 // WritePostgresState writes all independent PostgreSQL state classified in the
 // backup manifest to w as JSONL with an integrity trailer. Projection/read-model
 // tables are intentionally excluded: the event log restores those.
@@ -332,7 +356,8 @@ func WritePostgresStateTxWithKey(ctx context.Context, snapshot *PostgresStateSna
 				rows.Close()
 				return summary, fmt.Errorf("backup: scan %s: %w", table, err)
 			}
-			if err := encodePostgresStateRow(ctx, enc, header, table, uint64(summary.Records)+1, row, id.Protection); err != nil { // #nosec G115 -- records starts at zero and advances only for exported rows; it cannot be negative (CWE-190)
+			rowEncoder := json.NewEncoder(&boundedPostgresStateRowWriter{writer: mw, table: table})
+			if err := encodePostgresStateRow(ctx, rowEncoder, header, table, uint64(summary.Records)+1, row, id.Protection); err != nil { // #nosec G115 -- records starts at zero and advances only for exported rows; it cannot be negative (CWE-190)
 				rows.Close()
 				return summary, err
 			}

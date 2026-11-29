@@ -4,7 +4,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -61,6 +63,7 @@ const ownershipImportGuidance = "An import fills in ownership nobody recorded an
 
 // maxOwnershipImportBytes is the largest ownership CSV one import takes.
 const maxOwnershipImportBytes = 8 << 20
+const maxOwnershipImportResponseBytes = 4 << 20
 
 // importOwnership ingests a CSV of ownership claims.
 //
@@ -81,54 +84,83 @@ func (a *API) importOwnership(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		byName := map[string]store.Owner{}
-		for _, o := range owners {
-			byName[o.Name] = o
+		out, planned, err := planOwnershipImport(records, owners, time.Now().UTC())
+		if err != nil {
+			return 0, nil, errWithStatus(http.StatusRequestEntityTooLarge, err)
 		}
-
-		out := ownershipImportResponse{Conflicts: []ownershipConflict{}, Guidance: ownershipImportGuidance}
-		now := time.Now().UTC()
-		for _, rec := range records {
-			existing, found := byName[rec.OwnerName]
-			if !found {
-				// An import that invented owners would let a typo create a parallel
-				// estate nobody is looking at. Naming an unknown owner is a conflict
-				// with the estate, not a license to add one.
-				out.Conflicts = append(out.Conflicts, ownershipConflict{
-					Field: "owner", IncomingValue: rec.OwnerName, IncomingRef: rec.SourceRef,
-					IncomingSource: string(ownership.SourceCSVImport),
-					Why: "No owner of that name exists. The import does not create owners: a typo would " +
-						"otherwise produce a parallel estate nobody is looking at.",
-				})
-				continue
-			}
-			plan := ownership.Reconcile(rec, ownership.Existing{
-				OwnerID:       existing.ID,
-				ApplicationID: existing.ApplicationID,
-				Service:       existing.Service,
-				BusinessUnit:  existing.BusinessUnit,
-				Environment:   existing.Environment,
-				Attested:      existing.OwnershipAttested(),
-			}, ownership.SourceCSVImport, now)
-
-			out.Unchanged += plan.Unchanged
-			out.Applied += len(plan.Apply)
-			if err := a.orch.ReconcileOwnership(ctx, tenantID,
-				projections.OwnershipReconciledFrom(existing.ID, string(ownership.SourceCSVImport), rec.SourceRef, now, plan)); err != nil {
+		for _, event := range planned {
+			if err := a.orch.ReconcileOwnership(ctx, tenantID, event); err != nil {
 				return 0, nil, err
 			}
-			for _, c := range plan.Conflicts {
-				out.Conflicts = append(out.Conflicts, ownershipConflict{
-					OwnerID: c.OwnerID, Field: c.Field,
-					CurrentValue: c.CurrentValue, CurrentSource: string(c.CurrentSource),
-					IncomingValue: c.IncomingValue, IncomingSource: string(c.IncomingSource),
-					IncomingRef: c.IncomingRef, CurrentAttested: c.CurrentAttested, Why: c.Why,
-				})
-			}
 		}
-		out.Detail = ownershipImportDetail(out)
 		return http.StatusOK, out, nil
 	})
+}
+
+// planOwnershipImport builds and bounds the complete response before the first
+// event is emitted, so a rejected import cannot leave partial read state.
+func planOwnershipImport(records []ownership.Record, owners []store.Owner, now time.Time) (ownershipImportResponse, []projections.OwnershipReconciled, error) {
+	byName := make(map[string]store.Owner, len(owners))
+	for _, owner := range owners {
+		byName[owner.Name] = owner
+	}
+	out := ownershipImportResponse{Conflicts: []ownershipConflict{}, Guidance: ownershipImportGuidance}
+	planned := make([]projections.OwnershipReconciled, 0, len(records))
+	responseBytes := len(out.Guidance) + 1024
+	appendConflict := func(conflict ownershipConflict) error {
+		encoded, err := json.Marshal(conflict)
+		if err != nil {
+			return err
+		}
+		responseBytes += len(encoded) + 1
+		if responseBytes > maxOwnershipImportResponseBytes {
+			return fmt.Errorf("ownership: import response exceeds %d bytes", maxOwnershipImportResponseBytes)
+		}
+		out.Conflicts = append(out.Conflicts, conflict)
+		return nil
+	}
+	for _, rec := range records {
+		existing, found := byName[rec.OwnerName]
+		if !found {
+			if err := appendConflict(ownershipConflict{
+				Field: "owner", IncomingValue: rec.OwnerName, IncomingRef: rec.SourceRef,
+				IncomingSource: string(ownership.SourceCSVImport),
+				Why: "No owner of that name exists. The import does not create owners: a typo would " +
+					"otherwise produce a parallel estate nobody is looking at.",
+			}); err != nil {
+				return ownershipImportResponse{}, nil, err
+			}
+			continue
+		}
+		plan := ownership.Reconcile(rec, ownership.Existing{
+			OwnerID: existing.ID, ApplicationID: existing.ApplicationID,
+			Service: existing.Service, BusinessUnit: existing.BusinessUnit,
+			Environment: existing.Environment, Attested: existing.OwnershipAttested(),
+		}, ownership.SourceCSVImport, now)
+		out.Unchanged += plan.Unchanged
+		out.Applied += len(plan.Apply)
+		for _, c := range plan.Conflicts {
+			if err := appendConflict(ownershipConflict{
+				OwnerID: c.OwnerID, Field: c.Field,
+				CurrentValue: c.CurrentValue, CurrentSource: string(c.CurrentSource),
+				IncomingValue: c.IncomingValue, IncomingSource: string(c.IncomingSource),
+				IncomingRef: c.IncomingRef, CurrentAttested: c.CurrentAttested, Why: c.Why,
+			}); err != nil {
+				return ownershipImportResponse{}, nil, err
+			}
+		}
+		planned = append(planned, projections.OwnershipReconciledFrom(existing.ID,
+			string(ownership.SourceCSVImport), rec.SourceRef, now, plan))
+	}
+	out.Detail = ownershipImportDetail(out)
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return ownershipImportResponse{}, nil, err
+	}
+	if len(encoded) > maxOwnershipImportResponseBytes {
+		return ownershipImportResponse{}, nil, fmt.Errorf("ownership: import response exceeds %d bytes", maxOwnershipImportResponseBytes)
+	}
+	return out, planned, nil
 }
 
 // ownershipImportDetail says what happened, leading with what was refused.

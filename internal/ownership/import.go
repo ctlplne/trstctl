@@ -113,20 +113,25 @@ type Update struct {
 	Ref     string
 }
 
+const (
+	MaxCSVImportRecords    = 1000
+	MaxCSVImportFieldBytes = 1024
+)
+
 // ParseCSV reads ownership records. The header names the columns, so an export
 // with extra columns in a different order still imports.
 func ParseCSV(r io.Reader) ([]Record, error) {
 	reader := csv.NewReader(r)
 	reader.FieldsPerRecord = -1
-	rows, err := reader.ReadAll()
+	header, err := reader.Read()
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("ownership: csv is empty")
+		}
 		return nil, fmt.Errorf("ownership: parse csv: %w", err)
 	}
-	if len(rows) == 0 {
-		return nil, errors.New("ownership: csv is empty")
-	}
 	index := map[string]int{}
-	for i, name := range rows[0] {
+	for i, name := range header {
 		index[strings.ToLower(strings.TrimSpace(name))] = i
 	}
 	if _, ok := index["owner"]; !ok {
@@ -139,8 +144,18 @@ func ParseCSV(r io.Reader) ([]Record, error) {
 		}
 		return strings.TrimSpace(row[i])
 	}
-	var out []Record
-	for n, row := range rows[1:] {
+	out := make([]Record, 0)
+	for n := 0; ; n++ {
+		row, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("ownership: parse csv: %w", err)
+		}
+		if n >= MaxCSVImportRecords {
+			return nil, fmt.Errorf("ownership: csv record limit is %d", MaxCSVImportRecords)
+		}
 		rec := Record{
 			OwnerName:     at(row, "owner"),
 			Email:         at(row, "email"),
@@ -149,6 +164,12 @@ func ParseCSV(r io.Reader) ([]Record, error) {
 			BusinessUnit:  at(row, "business_unit"),
 			Environment:   at(row, "environment"),
 			SourceRef:     at(row, "source_ref"),
+		}
+		for _, field := range []string{rec.OwnerName, rec.Email, rec.ApplicationID, rec.Service,
+			rec.BusinessUnit, rec.Environment, rec.SourceRef} {
+			if len(field) > MaxCSVImportFieldBytes {
+				return nil, fmt.Errorf("ownership: csv line %d field limit is %d bytes", n+2, MaxCSVImportFieldBytes)
+			}
 		}
 		if rec.OwnerName == "" {
 			// A row naming no owner cannot be attributed to anything. Skipping it
@@ -160,7 +181,6 @@ func ParseCSV(r io.Reader) ([]Record, error) {
 		}
 		out = append(out, rec)
 	}
-	return out, nil
 }
 
 // Reconcile decides what an import may apply.

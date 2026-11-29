@@ -200,3 +200,15 @@ func TestParsingFollowsTheHeaderNotTheColumnOrder(t *testing.T) {
 			"must still import", recs)
 	}
 }
+
+func TestCSVImportBoundsRecordCountAndFieldSize(t *testing.T) {
+	t.Parallel()
+	rows := "owner\n" + strings.Repeat("team\n", 1001)
+	if _, err := ParseCSV(strings.NewReader(rows)); err == nil || !strings.Contains(err.Error(), "record limit") {
+		t.Fatalf("record limit error = %v", err)
+	}
+	rows = "owner,source_ref\nteam," + strings.Repeat("r", 1025) + "\n"
+	if _, err := ParseCSV(strings.NewReader(rows)); err == nil || !strings.Contains(err.Error(), "field limit") {
+		t.Fatalf("field limit error = %v", err)
+	}
+}
