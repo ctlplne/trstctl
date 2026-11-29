@@ -11135,7 +11135,6 @@ NHIReviewCampaignStartRequest = TypedDict(
     'NHIReviewCampaignStartRequest',
     {
         'due_at': str,
-        'id': str,
         'items': list[dict[str, Any]],
         'name': str,
         'reviewer_subject': str,

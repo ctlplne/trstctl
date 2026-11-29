@@ -38841,10 +38841,6 @@
             "format": "date-time",
             "type": "string"
           },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/NHIReviewItemRequest"

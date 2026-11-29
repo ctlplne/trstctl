@@ -22938,8 +22938,6 @@ export interface components {
         NHIReviewCampaignStartRequest: {
             /** Format: date-time */
             due_at?: string;
-            /** Format: uuid */
-            id?: string;
             items: components["schemas"]["NHIReviewItemRequest"][];
             name: string;
             reviewer_subject?: string;

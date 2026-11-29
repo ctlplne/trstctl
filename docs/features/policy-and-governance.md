@@ -1082,7 +1082,8 @@ names an owner (`owner_ref` `wl:<owner id>`), renews that owner's attestation as
 reviewer; it changes no right upstream. A keep whose owner has no application or
 environment is refused before anything is recorded.
 
-A campaign can be generated instead of typed: `POST /api/v1/access/reviews/generate`
+The server assigns each new campaign ID; omit `id` from a manual campaign start
+request. A campaign can be generated instead of typed: `POST /api/v1/access/reviews/generate`
 with `source` `graph_reachers` and a graph `target` lists every credential that
 reaches that node in the access graph, with its holders, approvers and grant as
 evidence and the graph's coverage statement (an empty or short list is not proof

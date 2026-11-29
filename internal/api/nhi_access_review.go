@@ -68,9 +68,6 @@ type nhiReviewItemResponse struct {
 func (a *API) startNHIReviewCampaign(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if a.orch == nil {
-			return 0, nil, errStatus(http.StatusServiceUnavailable, "NHI access reviews are not configured")
-		}
 		var raw json.RawMessage
 		if err := decodeJSON(r, &raw); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
@@ -81,6 +78,12 @@ func (a *API) startNHIReviewCampaign(w http.ResponseWriter, r *http.Request) {
 		}
 		if containsInlineSecret(obj) {
 			return 0, nil, errStatus(http.StatusBadRequest, "NHI access reviews accept evidence references, not inline credential or token values")
+		}
+		if _, supplied := obj["id"]; supplied {
+			return 0, nil, errStatus(http.StatusBadRequest, "the server assigns the NHI access review campaign id")
+		}
+		if a.orch == nil {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, "NHI access reviews are not configured")
 		}
 		var req orchestrator.NHIReviewCampaignStartRequest
 		if err := json.Unmarshal(raw, &req); err != nil {

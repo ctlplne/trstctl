@@ -1887,7 +1887,7 @@ func componentSchemas() map[string]*Schema {
 		"evidence_refs": {Type: "array", Items: str()},
 	}, "nhi_id", "nhi_kind", "resource", "entitlement")
 	nhiReviewCampaignStartReq := object(map[string]*Schema{
-		"id": uuid(), "name": str(), "scope": str(), "reviewer_subject": str(),
+		"name": str(), "scope": str(), "reviewer_subject": str(),
 		"due_at": timestamp(), "items": {Type: "array", Items: ref("NHIReviewItemRequest")},
 	}, "name", "items")
 	nhiReviewDecisionReq := object(map[string]*Schema{
