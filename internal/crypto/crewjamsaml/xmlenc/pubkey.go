@@ -201,5 +201,4 @@ func PKCS1v15() RSA {
 
 func init() {
 	RegisterDecrypter(OAEP())
-	RegisterDecrypter(PKCS1v15())
 }

@@ -1045,53 +1045,23 @@ func (sp *ServiceProvider) parseResponse(responseEl *etree.Element, possibleRequ
 		}
 	}
 
-	var errs []error
-	var assertions []Assertion
-
-	// look for encrypted assertions
-	{
-		encryptedAssertionEls, err := findChildren(responseEl, "urn:oasis:names:tc:SAML:2.0:assertion", "EncryptedAssertion")
-		if err != nil {
-			return nil, err
-		}
-		for _, encryptedAssertionEl := range encryptedAssertionEls {
-			assertion, err := sp.parseEncryptedAssertion(encryptedAssertionEl, possibleRequestIDs, now, signatureRequirement)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			assertions = append(assertions, *assertion)
-		}
+	encryptedAssertionEls, err := findChildren(responseEl, "urn:oasis:names:tc:SAML:2.0:assertion", "EncryptedAssertion")
+	if err != nil {
+		return nil, err
+	}
+	assertionEls, err := findChildren(responseEl, "urn:oasis:names:tc:SAML:2.0:assertion", "Assertion")
+	if err != nil {
+		return nil, err
+	}
+	// A login produces one assertion. Validate its shape before key use.
+	if len(encryptedAssertionEls)+len(assertionEls) != 1 {
+		return nil, fmt.Errorf("response must contain exactly one Assertion or EncryptedAssertion")
 	}
 
-	// look for plaintext assertions
-	{
-		assertionEls, err := findChildren(responseEl, "urn:oasis:names:tc:SAML:2.0:assertion", "Assertion")
-		if err != nil {
-			return nil, err
-		}
-		for _, assertionEl := range assertionEls {
-			assertion, err := sp.parseAssertion(assertionEl, possibleRequestIDs, now, signatureRequirement)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			assertions = append(assertions, *assertion)
-		}
+	if len(encryptedAssertionEls) == 1 {
+		return sp.parseEncryptedAssertion(encryptedAssertionEls[0], possibleRequestIDs, now, signatureRequirement)
 	}
-
-	if len(assertions) == 0 {
-		if len(errs) > 0 {
-			return nil, errs[0]
-		}
-		return nil, fmt.Errorf("expected at least one valid Assertion, none found")
-	}
-
-	// if we have at least one assertion, return the first one. It is almost universally true that valid responses
-	// contain only one assertion. This is less that fully correct, but we didn't realize that there could be more
-	// than one assertion at the time of establishing the public interface of ParseXMLResponse(), so for compatibility
-	// we return the first one.
-	return &assertions[0], nil
+	return sp.parseAssertion(assertionEls[0], possibleRequestIDs, now, signatureRequirement)
 }
 
 func (sp *ServiceProvider) validateRequestID(response Response, possibleRequestIDs []string) error {

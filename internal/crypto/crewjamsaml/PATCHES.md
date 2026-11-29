@@ -6,15 +6,16 @@ fetched through `proxy.golang.org` and checked by the root `go.sum` entry
 `LICENSE` stays with it. The root `go.mod` replaces that exact module with this
 directory so shipped binaries execute the patched source.
 
-Parser changes touch four upstream Go files:
+Parser changes touch five upstream Go files:
 
 - `schema.go` decodes `Subject.NameID` only from the SAML assertion namespace.
   It keeps the original marshal shape so signed artifact fixtures still match.
-- `service_provider.go` rejects missing assertion, subject, conditions,
-  confirmation data, signed XML root, and logout response issuer before reading
-  them.
+- `service_provider.go` requires one assertion before key use and rejects missing
+  subject, conditions, confirmation data, signed XML root, and logout response
+  issuer before reading them.
 - `xmlenc/gcm.go` refuses ciphertext shorter than the nonce.
 - `xmlenc/cbc.go` refuses a missing or partial encrypted block.
+- `xmlenc/pubkey.go` registers only the advertised RSA-OAEP decrypter.
 
 Repository integration also labels the upstream debt comments with the local
 security owner, replaces old gosec suppression comments with registered
@@ -40,4 +41,4 @@ retained archive into a private temporary directory to rerun its full upstream
 `go test ./...` suite.
 `make vuln` remains enabled without exclusions. A local module replacement has
 no upstream fixed-version metadata for govulncheck, so the direct regression
-tests and the four-file parser source diff are required alongside its scan result.
+tests and the parser source diff are required alongside its scan result.
