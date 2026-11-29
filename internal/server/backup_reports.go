@@ -159,7 +159,7 @@ func restoreFullBackupReports(ctx context.Context, manifest backup.FullManifest,
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	tree := filepath.Join(staging, "reports")
-	if err := restoreDirArtifact(manifest, reportArchiveArtifactName, dir, filepath.Join(dir, "files", reportArchiveArtifactName), tree, encryptionKey); err != nil {
+	if err := restoreDirArtifact(manifest, reportArchiveArtifactName, dir, tree, encryptionKey); err != nil {
 		return out, fmt.Errorf("restore report archive: %w", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(tree, "index.json")) // #nosec G304 -- the restore's own staging tree (CWE-22)

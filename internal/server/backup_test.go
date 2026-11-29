@@ -458,7 +458,7 @@ func TestFullRestoreDecryptsEncryptedArtifact(t *testing.T) {
 	}
 	manifest := backup.NewFullManifest([]backup.Artifact{artifact})
 	restored := filepath.Join(dir, "restore", "audit-signing-key.pem")
-	if err := restoreFileArtifact(manifest, "audit-signing-key", backupDir, "files/audit-signing-key.pem", restored, key); err != nil {
+	if err := restoreFileArtifact(manifest, "audit-signing-key", backupDir, restored, key); err != nil {
 		t.Fatalf("restoreFileArtifact: %v", err)
 	}
 	got, err := os.ReadFile(restored) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
@@ -599,7 +599,7 @@ func TestFullBackupDirectoryArtifactsRestoreAndVerify(t *testing.T) {
 		t.Fatalf("verifyStoredDirArtifact: %v", err)
 	}
 	restored := filepath.Join(dir, "restore", "event-log")
-	if err := restoreDirArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "event-log", backupDir, "", restored, nil); err != nil {
+	if err := restoreDirArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "event-log", backupDir, restored, nil); err != nil {
 		t.Fatalf("restoreDirArtifact: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(restored, "stream", "events.dat")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
@@ -617,8 +617,8 @@ func TestFullBackupDirectoryArtifactsRestoreAndVerify(t *testing.T) {
 	if _, ok := manifestArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "event-log"); !ok {
 		t.Fatal("manifestArtifact did not find captured event-log")
 	}
-	if got := artifactPath(backupDir, backup.Artifact{Path: "event-log"}, "fallback"); got != filepath.Join(backupDir, "event-log") {
-		t.Fatalf("artifactPath relative = %q", got)
+	if got, err := artifactPath(backupDir, backup.Artifact{Path: "event-log"}); err != nil || got != filepath.Join(backupDir, "event-log") {
+		t.Fatalf("artifactPath relative = %q, err = %v", got, err)
 	}
 }
 
@@ -655,7 +655,7 @@ func TestFullBackupEncryptedDirectoryAndRestorePolicy(t *testing.T) {
 	if containsPlaintext {
 		t.Fatal("encrypted directory artifact contains plaintext keystore bytes")
 	}
-	if err := restoreDirArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "signer-keystore", backupDir, "", filepath.Join(dir, "restored-keystore"), key); err != nil {
+	if err := restoreDirArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "signer-keystore", backupDir, filepath.Join(dir, "restored-keystore"), key); err != nil {
 		t.Fatalf("restore encrypted dirArtifact: %v", err)
 	}
 	if err := validateArtifactEncryption(artifact, "signer-keystore"); err != nil {
@@ -685,6 +685,44 @@ func TestFullBackupEncryptedDirectoryAndRestorePolicy(t *testing.T) {
 	}
 	if plain.enabled() || !plain.manifestEncryption().AllowUnencryptedSensitiveArtifactsOverride {
 		t.Fatalf("plaintext backup override metadata = %+v", plain.manifestEncryption())
+	}
+}
+
+func TestRestoreFileArtifactRequiresConfinedSource(t *testing.T) {
+	parent := t.TempDir()
+	backupDir := filepath.Join(parent, "backup")
+	if err := os.MkdirAll(filepath.Join(backupDir, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "outside.bin")
+	if err := os.WriteFile(outside, []byte("source fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backupDir, "inside.bin"), []byte("source fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(backupDir, "link.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(parent, filepath.Join(backupDir, "parent-link")); err != nil {
+		t.Fatal(err)
+	}
+	sum, n, err := backup.HashFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{outside, "../outside.bin", "link.bin", "parent-link/outside.bin", "nested/../inside.bin"} {
+		t.Run(rel, func(t *testing.T) {
+			artifact := backup.Artifact{Name: "signer-auth-secret", Path: rel, SHA256: sum, Bytes: n, Captured: true, Required: true}
+			dst := filepath.Join(t.TempDir(), "restored.bin")
+			if err := restoreFileArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), artifact.Name,
+				backupDir, dst, nil); err == nil {
+				t.Fatal("restore accepted an artifact path outside the staged manifest location")
+			}
+			if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("restore destination exists after refusal: %v", err)
+			}
+		})
 	}
 }
 

@@ -1191,23 +1191,22 @@ func restoreFullBackupFileArtifacts(manifest backup.FullManifest, dir string, cf
 	// PEM. Restore it only when present so the signer can migrate it before serving;
 	// new backups recover the audit key exclusively as part of signer-keystore.
 	if _, ok := manifestArtifact(manifest, "audit-signing-key"); ok {
-		if err := restoreFileArtifact(manifest, "audit-signing-key", dir, filepath.Join(dir, "files", "audit-signing-key.pem"), cfg.Audit.SigningKeyFile, encryptionKey); err != nil {
+		if err := restoreFileArtifact(manifest, "audit-signing-key", dir, cfg.Audit.SigningKeyFile, encryptionKey); err != nil {
 			return err
 		}
 	}
 	for _, spec := range []struct {
 		name string
-		src  string
 		dst  string
 	}{
-		{"signer-auth-secret", filepath.Join(dir, "files", "signer-auth-secret.bin"), cfg.Signer.AuthSecretFile},
-		{"ca-certificate", filepath.Join(dir, "files", "issuing-ca.crt"), cfg.CA.CertFile},
+		{"signer-auth-secret", cfg.Signer.AuthSecretFile},
+		{"ca-certificate", cfg.CA.CertFile},
 	} {
-		if err := restoreFileArtifact(manifest, spec.name, dir, spec.src, spec.dst, encryptionKey); err != nil {
+		if err := restoreFileArtifact(manifest, spec.name, dir, spec.dst, encryptionKey); err != nil {
 			return err
 		}
 	}
-	if err := restoreDirArtifact(manifest, "signer-keystore", dir, filepath.Join(dir, "files", "signer-keystore"), cfg.Signer.KeyStoreDir, encryptionKey); err != nil {
+	if err := restoreDirArtifact(manifest, "signer-keystore", dir, cfg.Signer.KeyStoreDir, encryptionKey); err != nil {
 		return fmt.Errorf("restore signer keystore: %w", err)
 	}
 	return nil
@@ -1659,12 +1658,15 @@ func verifyFileArtifact(m backup.FullManifest, name, path string) error {
 	return nil
 }
 
-func restoreFileArtifact(m backup.FullManifest, name, backupDir, fallbackSrc, dst string, encryptionKey []byte) error {
+func restoreFileArtifact(m backup.FullManifest, name, backupDir, dst string, encryptionKey []byte) error {
 	a, ok := manifestArtifact(m, name)
 	if !ok {
 		return fmt.Errorf("restore: manifest missing artifact %s", name)
 	}
-	src := artifactPath(backupDir, a, fallbackSrc)
+	src, err := artifactPath(backupDir, a)
+	if err != nil {
+		return err
+	}
 	if err := verifyStoredFileArtifact(a, name, src); err != nil {
 		return err
 	}
@@ -1690,12 +1692,15 @@ func restoreFileArtifact(m backup.FullManifest, name, backupDir, fallbackSrc, ds
 	return nil
 }
 
-func restoreDirArtifact(m backup.FullManifest, name, backupDir, fallbackSrc, dst string, encryptionKey []byte) error {
+func restoreDirArtifact(m backup.FullManifest, name, backupDir, dst string, encryptionKey []byte) error {
 	a, ok := manifestArtifact(m, name)
 	if !ok {
 		return fmt.Errorf("restore: manifest missing artifact %s", name)
 	}
-	src := artifactPath(backupDir, a, fallbackSrc)
+	src, err := artifactPath(backupDir, a)
+	if err != nil {
+		return err
+	}
 	if err := verifyStoredDirArtifact(a, name, src); err != nil {
 		return err
 	}
@@ -1743,18 +1748,28 @@ func verifyStoredDirArtifact(a backup.Artifact, name, path string) error {
 	return nil
 }
 
-func artifactPath(backupDir string, a backup.Artifact, fallback string) string {
-	if a.Path == "" {
-		return fallback
-	}
+func artifactPath(backupDir string, a backup.Artifact) (string, error) {
 	path := filepath.FromSlash(a.Path)
-	if filepath.IsAbs(path) {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
-		return fallback
+	if path == "" || path == "." || !filepath.IsLocal(path) || filepath.Clean(path) != path {
+		return "", errors.New("restore: artifact path is not local and canonical")
 	}
-	return filepath.Join(backupDir, path)
+	root, err := os.OpenRoot(backupDir)
+	if err != nil {
+		return "", errors.New("restore: artifact directory is unavailable")
+	}
+	defer func() { _ = root.Close() }()
+	current := ""
+	parts := strings.Split(path, string(filepath.Separator))
+	for i, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := root.Lstat(current)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 ||
+			i < len(parts)-1 && !info.IsDir() ||
+			i == len(parts)-1 && !info.IsDir() && !info.Mode().IsRegular() {
+			return "", errors.New("restore: artifact path is not a regular staged file or directory")
+		}
+	}
+	return filepath.Join(backupDir, path), nil
 }
 
 func validateArtifactEncryption(a backup.Artifact, name string) error {

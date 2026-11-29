@@ -87,7 +87,7 @@ type API struct {
 	idem               *orchestrator.Idempotency
 	orch               *orchestrator.Orchestrator
 	tenantFn           func(*http.Request) (string, error)
-	// drVerify re-hashes the configured backup directory (J2). Nil means no
+	// drVerify reads the configured backup's cached verification (J2). Nil means no
 	// backup directory is configured, which the surface reports as such rather
 	// than as a failure — plenty of deployments back up through infrastructure
 	// this product does not see.
