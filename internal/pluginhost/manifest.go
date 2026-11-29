@@ -149,6 +149,9 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if !slices.Contains(m.Permissions.Capabilities, c) {
 			return Manifest{}, fmt.Errorf("pluginhost: manifest resources name %q, which it does not ask for", c)
 		}
+		if len(resources) == 0 {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest resource list for %q has no entries", c)
+		}
 		for _, r := range resources {
 			if strings.TrimSpace(r) == "" {
 				return Manifest{}, fmt.Errorf("pluginhost: manifest resource for %q is empty", c)
@@ -280,8 +283,8 @@ func PermissionDiff(approved, requested Permissions) []string {
 			}
 		}
 	}
-	for c := range approved.Resources {
-		if _, still := requested.Resources[c]; !still && slices.Contains(requested.Capabilities, c) {
+	for c, approvedResources := range approved.Resources {
+		if len(approvedResources) > 0 && len(requested.Resources[c]) == 0 && slices.Contains(requested.Capabilities, c) {
 			added = append(added, "resource "+c+" unconstrained")
 		}
 	}

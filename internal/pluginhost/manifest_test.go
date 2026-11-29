@@ -94,6 +94,42 @@ func TestManifestIsReadStrictlyA242(t *testing.T) {
 	}
 }
 
+func TestManifestRequiresNonemptyResourceLists(t *testing.T) {
+	module := wasmgen.DialGuest("api.example:443")
+	for name, value := range map[string]any{"empty": []string{}, "null": nil} {
+		t.Run(name, func(t *testing.T) {
+			raw := manifestJSON(t, module, func(m map[string]any) {
+				m["permissions"].(map[string]any)["resources"] = map[string]any{"net.http": value}
+			})
+			if _, err := pluginhost.ParseManifest(raw); err == nil {
+				t.Fatal("manifest accepted a resource key without entries")
+			}
+		})
+	}
+	if _, err := pluginhost.ParseManifest(manifestJSON(t, module, func(m map[string]any) {
+		delete(m["permissions"].(map[string]any), "resources")
+	})); err != nil {
+		t.Fatalf("capability with inherited operator limits: %v", err)
+	}
+}
+
+func TestPermissionDiffFlagsUnconstrainedResourceLists(t *testing.T) {
+	for capability, resource := range map[string]string{
+		"net.http": "api.example:443", "net.dial": "api.example:443",
+		"fs.read": "/srv/input", "fs.write": "/srv/output",
+	} {
+		for name, resources := range map[string][]string{"empty": {}, "null": nil} {
+			t.Run(capability+"/"+name, func(t *testing.T) {
+				approved := pluginhost.Permissions{Capabilities: []string{capability}, Resources: map[string][]string{capability: {resource}}}
+				requested := pluginhost.Permissions{Capabilities: []string{capability}, Resources: map[string][]string{capability: resources}}
+				if got := pluginhost.PermissionDiff(approved, requested); !reflect.DeepEqual(got, []string{"resource " + capability + " unconstrained"}) {
+					t.Fatalf("permission diff = %v", got)
+				}
+			})
+		}
+	}
+}
+
 // A242: the operator's grant is the ceiling. A manifest that asks for a
 // capability, a resource or a credential mode outside it refuses the module;
 // within it, the module runs under exactly what it asked for.

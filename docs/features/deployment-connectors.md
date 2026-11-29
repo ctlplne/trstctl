@@ -128,6 +128,9 @@ readback, rollback, revoke), how a retried deploy converges (`replace-by-name`,
 `create-new`, `read-before-write`; the last two need `readback`), what revoke does, the
 setup inputs a destination form asks for, and the resource limits. The reference
 connector's README shows a complete manifest.
+If a capability inherits the relay's full operator limit, omit its `resources`
+key. A present resource list must contain at least one authority or path;
+changing a reviewed list to an omitted key requires a new approval.
 
 The relay's operator grant is the ceiling: a module runs under exactly what its
 manifest asks for, and one that asks beyond the grant, or needs another host ABI, is
