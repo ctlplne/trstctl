@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"os/exec"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -378,6 +379,17 @@ func TestServedPrivilegedAccountDiscoveryA260(t *testing.T) {
 	}
 	if again := runs(); len(again) != 3 {
 		t.Fatalf("the scheduler scanned a source before its interval: %d runs", len(again))
+	}
+
+	// Parser limits fail the run while preserving the last completed inventory.
+	priorHost := accounts("a260-host", false)
+	hostShell("printf 'User_Alias STAFF = STAFF\\nSTAFF ALL=(ALL) ALL\\n' > /etc/sudoers.d/limits && chmod 0440 /etc/sudoers.d/limits")
+	bounded := scan("a260-host")
+	if bounded.Status != "failed" || bounded.Failure != "too_many" || bounded.Accounts != 0 {
+		t.Fatalf("bounded host scan = %+v", bounded)
+	}
+	if currentHost := accounts("a260-host", false); !reflect.DeepEqual(currentHost, priorHost) {
+		t.Fatal("bounded scan changed the completed inventory")
 	}
 
 	// Another tenant sees none of it and cannot use this tenant's provider.

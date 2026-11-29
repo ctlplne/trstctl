@@ -9,6 +9,9 @@
 package pamdiscovery
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -26,6 +29,18 @@ const (
 
 // MaxAccounts bounds one scan's findings.
 const MaxAccounts = 5000
+
+const (
+	maxSudoersTextBytes        = 4 << 20
+	maxSudoersLogicalLineBytes = 64 << 10
+	maxSudoersLines            = 8192
+	maxAliases                 = 256
+	maxAliasMembers            = 512
+	maxAliasDepth              = 64
+	maxMemoSubjects            = 20_000
+)
+
+var ErrSudoersBounds = errors.New("pamdiscovery: too_many sudoers entries")
 
 // Account is one privileged account a scan found.
 type Account struct {
@@ -165,10 +180,16 @@ type localUser struct {
 // when the administrator may read one (sudoers=listed by sudo, A260-L3);
 // otherwise every account says so (sudoers=unreadable): its sudo rights are
 // unknown, not absent.
-func HostAccounts(inv HostInventory) []Account {
+func HostAccounts(ctx context.Context, inv HostInventory) ([]Account, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var users []localUser
 	byName := map[string]localUser{}
 	for _, line := range inv.Passwd {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		f := strings.Split(line, ":")
 		if len(f) < 7 || f[0] == "" {
 			continue
@@ -180,12 +201,18 @@ func HostAccounts(inv HostInventory) []Account {
 	groupMembers := map[string][]string{}
 	groupByGID := map[string]string{}
 	for _, line := range inv.Group {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		f := strings.Split(line, ":")
 		if len(f) < 4 || f[0] == "" {
 			continue
 		}
 		groupByGID[f[2]] = f[0]
 		for _, m := range strings.Split(f[3], ",") {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if m = strings.TrimSpace(m); m != "" {
 				groupMembers[f[0]] = append(groupMembers[f[0]], m)
 			}
@@ -193,6 +220,9 @@ func HostAccounts(inv HostInventory) []Account {
 	}
 	// Primary groups count as membership.
 	for _, u := range users {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if g, ok := groupByGID[u.gid]; ok {
 			groupMembers[g] = append(groupMembers[g], u.name)
 		}
@@ -209,19 +239,32 @@ func HostAccounts(inv HostInventory) []Account {
 		}
 	}
 	for group, members := range groupMembers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if adminGroups[group] {
 			for _, m := range members {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				add(m, "group:"+group)
 			}
 		}
 	}
 	unreadable := false
 	for _, file := range inv.Sudoers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !file.Readable {
 			unreadable = true
 			continue
 		}
-		for name, grant := range sudoersGrants(file.Lines, groupMembers) {
+		grants, err := sudoersGrants(ctx, file.Lines, groupMembers)
+		if err != nil {
+			return nil, err
+		}
+		for name, grant := range grants {
 			add(name, grant)
 		}
 	}
@@ -229,6 +272,9 @@ func HostAccounts(inv HostInventory) []Account {
 	listed := unreadable && len(inv.SudoList) > 0
 	if listed {
 		for name, lines := range inv.SudoList {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if grant := sudoListGrant(lines); grant != "" && !slices.Contains(privileges[name], grant) {
 				if grant == "sudo:ALL" {
 					privileges[name] = slices.DeleteFunc(privileges[name], func(p string) bool { return p == "sudo:commands" })
@@ -242,6 +288,9 @@ func HostAccounts(inv HostInventory) []Account {
 	keys := map[string][]AuthorizedKey{}
 	keysUnreadable := map[string]bool{}
 	for _, k := range inv.Keys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !k.Readable {
 			keysUnreadable[k.Account] = true
 			continue
@@ -250,6 +299,9 @@ func HostAccounts(inv HostInventory) []Account {
 	}
 	var out []Account
 	for _, u := range users {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		p := privileges[u.name]
 		if len(p) == 0 {
 			continue
@@ -287,54 +339,132 @@ func HostAccounts(inv HostInventory) []Account {
 		disabled := strings.HasSuffix(u.shell, "/nologin") || strings.HasSuffix(u.shell, "/false")
 		out = append(out, Account{Key: "user:" + u.name, Name: u.name, Kind: KindLocalUser, Privileges: p, Disabled: disabled, Details: details})
 	}
-	return Normalize(out)
+	return Normalize(out), nil
 }
 
 // sudoersGrants maps each account a sudoers file's rules grant something to
 // "sudo:ALL" (any command) or "sudo:commands" (named commands). Includes are
 // read as their own files; Defaults and host, runas and command aliases are
 // not grants.
-func sudoersGrants(lines []string, groupMembers map[string][]string) map[string]string {
-	logical := joinContinuations(lines)
+func sudoersGrants(ctx context.Context, lines []string, groupMembers map[string][]string) (map[string]string, error) {
+	logical, err := joinContinuations(ctx, lines)
+	if err != nil {
+		return nil, err
+	}
 	aliases := map[string][]string{}
+	aliasMembers := map[string]map[string]bool{}
+	rawMemberCount := map[string]int{}
 	for _, line := range logical {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if rest, ok := strings.CutPrefix(line, "User_Alias"); ok {
 			for _, def := range strings.Split(rest, ":") {
 				name, members, ok := strings.Cut(def, "=")
 				if !ok {
 					continue
 				}
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				if _, exists := aliases[name]; !exists {
+					if len(aliases) >= maxAliases {
+						return nil, ErrSudoersBounds
+					}
+					aliases[name] = []string{}
+					aliasMembers[name] = map[string]bool{}
+				}
 				for _, m := range strings.Split(members, ",") {
-					aliases[strings.TrimSpace(name)] = append(aliases[strings.TrimSpace(name)], strings.TrimSpace(m))
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					rawMemberCount[name]++
+					if rawMemberCount[name] > maxAliasMembers {
+						return nil, ErrSudoersBounds
+					}
+					m = strings.TrimSpace(m)
+					if m == "" || aliasMembers[name][m] {
+						continue
+					}
+					if len(aliases[name]) >= maxAliasMembers {
+						return nil, ErrSudoersBounds
+					}
+					aliases[name] = append(aliases[name], m)
+					aliasMembers[name][m] = true
 				}
 			}
 		}
 	}
 	grants := map[string]string{}
+	expandedSubjects := 0
 	grant := func(name, what string) {
 		if grants[name] != "sudo:ALL" {
 			grants[name] = what
 		}
 	}
-	var expand func(subject string, depth int) []string
-	expand = func(subject string, depth int) []string {
+	memo := map[string]map[string]bool{}
+	visiting := map[string]bool{}
+	memoSubjects := 0
+	var expand func(subject string, depth int) (map[string]bool, error)
+	expand = func(subject string, depth int) (map[string]bool, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		subject = strings.TrimSpace(subject)
-		if depth > 8 || subject == "" || strings.HasPrefix(subject, "!") {
-			return nil
+		if subject == "" || strings.HasPrefix(subject, "!") {
+			return nil, nil
 		}
 		if group, ok := strings.CutPrefix(subject, "%"); ok {
-			return groupMembers[strings.Trim(group, `"`)]
+			out := map[string]bool{}
+			for _, name := range groupMembers[strings.Trim(group, `"`)] {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				out[name] = true
+				if len(out) > MaxAccounts {
+					return nil, ErrSudoersBounds
+				}
+			}
+			return out, nil
 		}
 		if members, ok := aliases[subject]; ok {
-			var out []string
-			for _, m := range members {
-				out = append(out, expand(m, depth+1)...)
+			if cached, ok := memo[subject]; ok {
+				return cached, nil
 			}
-			return out
+			if depth >= maxAliasDepth || visiting[subject] {
+				return nil, ErrSudoersBounds
+			}
+			visiting[subject] = true
+			defer delete(visiting, subject)
+			out := map[string]bool{}
+			for _, m := range members {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				resolved, err := expand(m, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				for name := range resolved {
+					if !out[name] {
+						out[name] = true
+						memoSubjects++
+						if len(out) > MaxAccounts || memoSubjects > maxMemoSubjects {
+							return nil, ErrSudoersBounds
+						}
+					}
+				}
+			}
+			memo[subject] = out
+			return out, nil
 		}
-		return []string{subject}
+		return map[string]bool{subject: true}, nil
 	}
 	for _, line := range logical {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "@") || strings.HasPrefix(line, "Defaults") ||
 			strings.HasSuffix(strings.Fields(line)[0], "_Alias") {
 			continue
@@ -373,19 +503,44 @@ func sudoersGrants(lines []string, groupMembers map[string][]string) map[string]
 			}
 		}
 		for _, s := range strings.Split(subjectList, ",") {
-			for _, name := range expand(s, 0) {
+			resolved, err := expand(s, 0)
+			if err != nil {
+				return nil, err
+			}
+			for name := range resolved {
+				expandedSubjects++
+				if expandedSubjects > maxMemoSubjects {
+					return nil, ErrSudoersBounds
+				}
 				grant(name, what)
+				if len(grants) > MaxAccounts {
+					return nil, ErrSudoersBounds
+				}
 			}
 		}
 	}
-	return grants
+	return grants, nil
 }
 
-func joinContinuations(lines []string) []string {
+func joinContinuations(ctx context.Context, lines []string) ([]string, error) {
+	if len(lines) > maxSudoersLines {
+		return nil, ErrSudoersBounds
+	}
 	var out []string
 	var cur strings.Builder
+	bytesRead := 0
 	for _, line := range lines {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(line) > maxSudoersTextBytes-bytesRead {
+			return nil, ErrSudoersBounds
+		}
+		bytesRead += len(line)
 		trimmed := strings.TrimSpace(line)
+		if cur.Len()+len(trimmed)+1 > maxSudoersLogicalLineBytes {
+			return nil, fmt.Errorf("%w: logical line limit", ErrSudoersBounds)
+		}
 		if strings.HasSuffix(trimmed, "\\") {
 			cur.WriteString(strings.TrimSuffix(trimmed, "\\"))
 			cur.WriteString(" ")
@@ -398,7 +553,7 @@ func joinContinuations(lines []string) []string {
 	if cur.Len() > 0 {
 		out = append(out, strings.TrimSpace(cur.String()))
 	}
-	return out
+	return out, nil
 }
 
 // sudoListGrant reads `sudo -l -U` output (LC_ALL=C): the rules under "may

@@ -637,6 +637,15 @@ discover-admin ALL = (ALL) NOPASSWD: list
 Without it, or for an account sudo refuses to list, the rights stay unknown
 (`sudoers: unreadable`), never read as none.
 
+For readable sudoers, discovery resolves each `User_Alias` once and stops when
+the source exceeds its parser bounds: 4 MiB of sudoers text and 8,192 lines
+per readable file, 64 KiB per joined line, 256 aliases per file, 512 members
+per alias, and 5,000 resolved subjects or 20,000 resolution steps per file.
+A limit or alias cycle fails the
+scan with `too_many`; it does not publish a partial privileged-account
+inventory. The scan deadline also applies
+while these rules are parsed.
+
 ```bash
 echo '{"interval_seconds": 86400}' | trstctl-cli access discovery sources save orders-pg -f -
 trstctl-cli access discovery scan orders-pg

@@ -3,9 +3,19 @@
 package pamdiscovery
 
 import (
+	"context"
 	"reflect"
 	"testing"
 )
+
+func mustHostAccounts(t *testing.T, inv HostInventory) []Account {
+	t.Helper()
+	accounts, err := HostAccounts(context.Background(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accounts
+}
 
 func TestHostAccountsA260(t *testing.T) {
 	inv := HostInventory{
@@ -44,7 +54,7 @@ func TestHostAccountsA260(t *testing.T) {
 		},
 	}
 	got := map[string]Account{}
-	for _, a := range HostAccounts(inv) {
+	for _, a := range mustHostAccounts(t, inv) {
 		got[a.Name] = a
 	}
 	want := map[string][]string{
@@ -76,7 +86,7 @@ func TestHostAccountsA260(t *testing.T) {
 
 	// An unreadable sudoers file leaves sudo rights unknown, not absent.
 	inv.Sudoers = append(inv.Sudoers, SudoersFile{Path: "/etc/sudoers.d/secret"})
-	for _, a := range HostAccounts(inv) {
+	for _, a := range mustHostAccounts(t, inv) {
 		if a.Details["sudoers"] != "unreadable" {
 			t.Fatalf("%s does not say a sudoers file was unreadable", a.Name)
 		}
@@ -113,13 +123,13 @@ func TestHostAccountsNameTheirKeyFilesA260L2(t *testing.T) {
 		KeyFiles:    []string{"/etc/ssh/keys.d/%u", "%h/.ssh/authorized_keys"},
 		KeysCommand: true,
 	}
-	accounts := HostAccounts(inv)
+	accounts := mustHostAccounts(t, inv)
 	if len(accounts) != 1 || accounts[0].Details["authorized_keys_files"] != "/etc/ssh/keys.d/%u %h/.ssh/authorized_keys" ||
 		accounts[0].Details["authorized_keys_command"] != "configured" {
 		t.Fatalf("accounts = %+v", accounts)
 	}
 	inv.KeyFiles, inv.KeysCommand = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}, false
-	if details := HostAccounts(inv)[0].Details; details["authorized_keys_files"] != "" || details["authorized_keys_command"] != "" {
+	if details := mustHostAccounts(t, inv)[0].Details; details["authorized_keys_files"] != "" || details["authorized_keys_command"] != "" {
 		t.Fatalf("a host on sshd's defaults = %+v", details)
 	}
 }
@@ -152,7 +162,7 @@ func TestHostAccountsUseSudoListingWhenSudoersAreHiddenA260L3(t *testing.T) {
 		},
 	}
 	got := map[string]Account{}
-	for _, a := range HostAccounts(inv) {
+	for _, a := range mustHostAccounts(t, inv) {
 		got[a.Name] = a
 	}
 	want := map[string][]string{
@@ -177,7 +187,7 @@ func TestHostAccountsUseSudoListingWhenSudoersAreHiddenA260L3(t *testing.T) {
 	// Without a listing the rights stay unknown; with readable files the
 	// listing is not read.
 	inv.SudoList = nil
-	if a := accountNamed(HostAccounts(inv), "orders-svc-a"); a.Details["sudoers"] != "unreadable" || slicesContain(a.Privileges, "sudo:ALL") {
+	if a := accountNamed(mustHostAccounts(t, inv), "orders-svc-a"); a.Details["sudoers"] != "unreadable" || slicesContain(a.Privileges, "sudo:ALL") {
 		t.Fatalf("without a listing orders-svc-a reads %v %v", a.Privileges, a.Details)
 	}
 }

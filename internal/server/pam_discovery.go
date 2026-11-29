@@ -84,7 +84,7 @@ func discoveryFailure(err error) string {
 	switch {
 	case errors.Is(err, dynsecret.ErrDiscoveryNotSupported):
 		return "not_supported"
-	case errors.Is(err, errDiscoveryTooMany):
+	case errors.Is(err, errDiscoveryTooMany), errors.Is(err, pamdiscovery.ErrSudoersBounds):
 		return "too_many"
 	}
 	switch class := dynsecret.SignInStatusOf(err); class {

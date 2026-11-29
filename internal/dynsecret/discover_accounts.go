@@ -235,7 +235,10 @@ func (b *UnixAccountsBackend) DiscoverPrivilegedAccounts(ctx context.Context) ([
 		}
 		host.Keys = append(host.Keys, keys)
 	}
-	accounts := pamdiscovery.HostAccounts(host)
+	accounts, err := pamdiscovery.HostAccounts(ctx, host)
+	if err != nil {
+		return nil, err
+	}
 	if len(accounts) > pamdiscovery.MaxAccounts {
 		return nil, errors.New("dynsecret unix: more privileged accounts than one discovery holds")
 	}
