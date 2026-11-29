@@ -64,6 +64,45 @@ func TestSecretsMachineAuthValidation(t *testing.T) {
 	}
 }
 
+func TestMachineAuthMethodPrincipalNamespaces(t *testing.T) {
+	const tenantA = "11111111-1111-1111-1111-111111111111"
+	const tenantB = "22222222-2222-2222-2222-222222222222"
+	kubernetes := MachineAuthMethod{Name: "kubernetes", TenantID: tenantA,
+		Issuer: "https://kubernetes.example.test", Audience: "trstctl", JWKSJSON: `{"keys":[]}`, Scopes: []string{"secrets:read"}}
+	oidc := MachineAuthMethod{Name: "oidc", TenantID: tenantA,
+		Issuer: "https://oidc.example.test", Audience: "trstctl", JWKSJSON: `{"keys":[]}`, Scopes: []string{"secrets:read"}}
+	for _, method := range []string{"oidc", "jwt"} {
+		candidate := oidc
+		candidate.Name = method
+		if errs := validateSecretsMachineAuth([]MachineAuthMethod{kubernetes, candidate}); !machineAuthErrorsContain(errs, "principal_prefix") {
+			t.Errorf("%s without a principal namespace: %v", method, errs)
+		}
+		candidate.PrincipalPrefix = "issuer-a:"
+		if errs := validateSecretsMachineAuth([]MachineAuthMethod{kubernetes, candidate}); len(errs) != 0 {
+			t.Errorf("%s with a principal namespace: %v", method, errs)
+		}
+		candidate.PrincipalPrefix = ""
+		candidate.TenantID = tenantB
+		if errs := validateSecretsMachineAuth([]MachineAuthMethod{kubernetes, candidate}); len(errs) != 0 {
+			t.Errorf("%s for another tenant: %v", method, errs)
+		}
+		candidate.TenantID = ""
+		candidate.TenantClaim = "trstctl.io/tenant"
+		if errs := validateSecretsMachineAuth([]MachineAuthMethod{kubernetes, candidate}); !machineAuthErrorsContain(errs, "principal_prefix") {
+			t.Errorf("%s with a tenant claim and no principal namespace: %v", method, errs)
+		}
+	}
+}
+
+func machineAuthErrorsContain(errs []error, part string) bool {
+	for _, err := range errs {
+		if strings.Contains(err.Error(), part) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCR214AWSIAMServerIDIsUniqueAcrossTenants(t *testing.T) {
 	const serverID = "trstctl.example.test"
 	c := Default()

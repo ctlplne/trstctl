@@ -4498,6 +4498,17 @@ replayed token is still refused as a replay. Each check counts the tenant's live
 up to the limit, and logins arriving at the same moment may each pass it, so the limit
 can be exceeded by the logins in flight.
 
+For token exchange, a verified `kubernetes` method maps a service account to
+`spiffe://<trust-domain>/ns/<namespace>/sa/<name>`. Other verified methods map
+their principals under `/machine/<method>/`. If an `oidc` or `jwt` method and a
+`kubernetes` method apply to the same tenant, set a non-empty
+`principal_prefix` on the `oidc` or `jwt` method. Config validation rejects an
+overlapping method without that prefix, including methods that use a tenant
+claim and therefore apply to every tenant.
+If an existing non-Kubernetes method issued a service-account-shaped subject,
+its exchanged SPIFFE ID now uses `/machine/<method>/`; update relying-party
+allow rules that named its old subject before rolling out the change.
+
 Treat the credential-store KEK as the root that also protects the signer's sealed
 audit-evidence handle: **protect it and back it up** (a lost KEK means sealed
 credentials and software-backed signer keys cannot be opened) with the same care

@@ -370,9 +370,11 @@ func withReplayGuard(m authmethod.Method, guard authmethod.ReplayGuard) authmeth
 // maps to /ns/<namespace>/sa/<name>; any other principal to
 // /machine/<method>/<escaped principal>.
 func exchangeSPIFFEID(trustDomain, method, principal string) string {
-	if rest, ok := strings.CutPrefix(principal, "system:serviceaccount:"); ok {
-		if ns, sa, ok := strings.Cut(rest, ":"); ok && ns != "" && sa != "" && !strings.Contains(sa, ":") {
-			return "spiffe://" + trustDomain + "/ns/" + url.PathEscape(ns) + "/sa/" + url.PathEscape(sa)
+	if method == "kubernetes" {
+		if rest, ok := strings.CutPrefix(principal, "system:serviceaccount:"); ok {
+			if ns, sa, ok := strings.Cut(rest, ":"); ok && ns != "" && sa != "" && !strings.Contains(sa, ":") {
+				return "spiffe://" + trustDomain + "/ns/" + url.PathEscape(ns) + "/sa/" + url.PathEscape(sa)
+			}
 		}
 	}
 	return "spiffe://" + trustDomain + "/machine/" + url.PathEscape(method) + "/" + url.PathEscape(principal)

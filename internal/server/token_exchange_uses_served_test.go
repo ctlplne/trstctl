@@ -43,9 +43,14 @@ func TestServedTokenExchangeHonorsTheMethodsExchangeUsesM4L4(t *testing.T) {
 	}
 	const ciIssuer = "https://ci-m4l4.example.test"
 	cfgs := []config.MachineAuthMethod{
-		{Name: "oidc", TenantID: servedTestTenant, Issuer: ciIssuer, Audience: "trstctl", JWKSJSON: string(jwks), Scopes: []string{"secrets:read"}},
+		{Name: "oidc", TenantID: servedTestTenant, Issuer: ciIssuer, Audience: "trstctl", JWKSJSON: string(jwks), Scopes: []string{"secrets:read"}, PrincipalPrefix: "ci:"},
 		{Name: "kubernetes", TenantID: servedTestTenant, Issuer: m4K8sIssuer, Audience: "trstctl", JWKSJSON: string(jwks),
 			AllowedNamespaces: []string{"m4l4"}, Scopes: []string{"secrets:read"}, ExchangeUses: 3},
+	}
+	validated := config.Default()
+	validated.Secrets.MachineAuth = cfgs
+	if err := validated.Validate(); err != nil {
+		t.Fatalf("token-exchange method configuration: %v", err)
 	}
 	methods, err := machineAuthMethodsFromConfig(cfgs)
 	if err != nil {
@@ -113,6 +118,35 @@ func TestServedTokenExchangeHonorsTheMethodsExchangeUsesM4L4(t *testing.T) {
 	}
 	if status, out := exchange(ci); status != http.StatusBadRequest || out["error_description"] != "the subject token was already used" {
 		t.Fatalf("a CI token's second exchange: HTTP %d %v; want it refused as used", status, out)
+	}
+	ciNamedAccount := mint(map[string]any{"iss": ciIssuer, "sub": "system:serviceaccount:m4l4:api"})
+	status, exchanged := exchange(ciNamedAccount)
+	issuedToken, _ := exchanged["access_token"].(string)
+	if status != http.StatusOK || issuedToken == "" {
+		t.Fatalf("OIDC exchange: HTTP %d %v", status, exchanged)
+	}
+	bundleResponse, err := h.ts.Client().Get(h.ts.URL + "/oauth2/jwks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published crypto.JWKS
+	decodeErr := json.NewDecoder(bundleResponse.Body).Decode(&published)
+	_ = bundleResponse.Body.Close()
+	if decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	claimsJSON, err := crypto.VerifyJWTBytes([]byte(issuedToken), published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exchangedClaims struct {
+		Subject string `json:"sub"`
+	}
+	if err := json.Unmarshal(claimsJSON, &exchangedClaims); err != nil {
+		t.Fatal(err)
+	}
+	if want := "spiffe://served.test/machine/oidc/ci:system:serviceaccount:m4l4:api"; exchangedClaims.Subject != want {
+		t.Fatalf("OIDC SPIFFE identity = %q, want %q", exchangedClaims.Subject, want)
 	}
 
 	var uses int

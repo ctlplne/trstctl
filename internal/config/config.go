@@ -6280,6 +6280,18 @@ func validateSecretsMachineAuth(methods []MachineAuthMethod) []error {
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].name %q is invalid (want kubernetes, aws-iam, gcp, azure, oidc, or jwt)", i, name))
 			continue
 		}
+		if (name == "oidc" || name == "jwt") && strings.TrimSpace(m.PrincipalPrefix) == "" {
+			for _, peer := range methods {
+				if strings.TrimSpace(peer.Name) != "kubernetes" {
+					continue
+				}
+				tenantID, peerTenantID := strings.TrimSpace(m.TenantID), strings.TrimSpace(peer.TenantID)
+				if tenantID == "" || peerTenantID == "" || tenantID == peerTenantID {
+					errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].principal_prefix is required when %s and kubernetes apply to the same tenant", i, name))
+					break
+				}
+			}
+		}
 		// The inventory and preview keep config order, while login selects one
 		// method by name. Reject overlapping reach so the verifier and authority
 		// an operator reviews are exactly those used for the exchange. A blank
