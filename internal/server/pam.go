@@ -248,6 +248,7 @@ type pamService struct {
 	maxTTL                              time.Duration
 	expiryInterval                      time.Duration
 	checkoutExpiryCursor                *store.PAMCheckout
+	accountRotationTenantCursor         string
 	// recordingStagingBytes and uploader (A278): staged recording bound and the
 	// eager per-process uploader.
 	recordingStagingBytes int64

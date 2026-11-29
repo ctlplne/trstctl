@@ -152,19 +152,31 @@ type PAMSessionAccountRotation struct {
 	EndedAt                            time.Time
 }
 
-// ListPAMSessionsAwaitingAccountRotation returns ended sessions whose
-// account rotation has not been queued, oldest end first (A273-O4).
-func (s *Store) ListPAMSessionsAwaitingAccountRotation(ctx context.Context, limit int) ([]PAMSessionAccountRotation, error) {
+// ListPAMSessionsAwaitingAccountRotation gives each tenant a bounded share of
+// one worker pass. The cursor moves around the tenant ring between passes.
+func (s *Store) ListPAMSessionsAwaitingAccountRotation(ctx context.Context, now time.Time, afterTenant string, limit int) ([]PAMSessionAccountRotation, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx,
-		//trstctl:system-query — cross-tenant system expiry worker finds ended web console sessions whose account still rotates; it returns no credential material, and each follow-up mutation appends a tenant_id-scoped pam.session.account_rotation_queued event.
-		`SELECT tenant_id::text, id::text, target_type, target_id, role, account_rotation_provider, started_at, ended_at
-		   FROM pam_sessions
-		  WHERE account_rotation_provider <> '' AND account_rotation_command_id = '' AND ended_at IS NOT NULL
-		  ORDER BY ended_at ASC, tenant_id, id
-		  LIMIT $1`, limit)
+		//trstctl:system-query — the cross-tenant expiry worker selects a bounded fair queue; per-session retry writes and rotation events are tenant scoped.
+		`SELECT t.tenant_id::text, p.id::text, p.target_type, p.target_id, p.role,
+		       p.account_rotation_provider, p.started_at, p.ended_at
+		  FROM tenants t
+		 CROSS JOIN LATERAL (
+		    SELECT p.id, p.target_type, p.target_id, p.role,
+		           p.account_rotation_provider, p.started_at, p.ended_at
+		      FROM pam_sessions p
+		      LEFT JOIN pam_account_rotation_retries r
+		        ON r.tenant_id=p.tenant_id AND r.session_id=p.id
+		     WHERE p.tenant_id=t.tenant_id AND p.account_rotation_provider <> ''
+		       AND p.account_rotation_command_id = '' AND p.ended_at IS NOT NULL
+		       AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= $1)
+		     ORDER BY p.ended_at, p.id
+		     LIMIT 5
+		 ) p
+		 ORDER BY (t.tenant_id::text > $2) DESC, t.tenant_id, p.ended_at, p.id
+		 LIMIT $3`, now, afterTenant, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -180,14 +192,35 @@ func (s *Store) ListPAMSessionsAwaitingAccountRotation(ctx context.Context, limi
 	return out, rows.Err()
 }
 
+// RecordPAMSessionAccountRotationRetry schedules a failed queue attempt.
+// This is worker scheduling state, separate from the event-sourced session.
+func (s *Store) RecordPAMSessionAccountRotationRetry(ctx context.Context, tenantID, sessionID string, now time.Time) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO pam_account_rotation_retries
+			(tenant_id,session_id,attempts,next_attempt_at)
+			VALUES($1,$2,1,$3::timestamptz + interval '1 minute')
+			ON CONFLICT (tenant_id,session_id) DO UPDATE
+			SET attempts=LEAST(pam_account_rotation_retries.attempts+1,7),
+			    next_attempt_at=$3::timestamptz + interval '1 minute' *
+			        (1 << LEAST(pam_account_rotation_retries.attempts,6))`, tenantID, sessionID, now)
+		return err
+	})
+}
+
 // ApplyPAMSessionAccountRotationQueuedTx records the rotation a session's end
-// queued for its console account (A273-O4). The first recorded command stays.
+// queued for its console account (A273-O4). The first recorded command stays;
+// projection also clears the worker's retry schedule.
 func (s *Store) ApplyPAMSessionAccountRotationQueuedTx(ctx context.Context, tx pgx.Tx, tenantID, id, commandID string) error {
 	if commandID == "" {
 		return errors.New("store: an account rotation names its command")
 	}
 	_, err := tx.Exec(ctx, `UPDATE pam_sessions SET account_rotation_command_id = $3
 		WHERE tenant_id = $1 AND id = $2 AND account_rotation_command_id = ''`, tenantID, id, commandID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM pam_account_rotation_retries
+		WHERE tenant_id=$1 AND session_id=$2`, tenantID, id)
 	return err
 }
 

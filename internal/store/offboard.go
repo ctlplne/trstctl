@@ -124,6 +124,7 @@ var TenantScopedTables = []string{
 	"outbox_reconciliation_conflicts",
 	"incident_fleet_reissuance_runs",
 	"incident_executions",
+	"pam_account_rotation_retries",
 	"pam_sessions",
 	"pam_targets",
 	"pam_ssh_activations",

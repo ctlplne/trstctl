@@ -35,14 +35,20 @@ func (s *pamService) rotateEndedWebConsoleAccounts(ctx context.Context) error {
 	if s.rotation.afterSession == nil {
 		return nil
 	}
-	due, err := s.store.ListPAMSessionsAwaitingAccountRotation(ctx, 100)
+	due, err := s.store.ListPAMSessionsAwaitingAccountRotation(ctx, s.clock().UTC(), s.accountRotationTenantCursor, 100)
 	if err != nil {
 		return err
+	}
+	if len(due) > 0 {
+		s.accountRotationTenantCursor = due[len(due)-1].TenantID
 	}
 	var first error
 	for _, r := range due {
 		if err := s.rotateWebConsoleAccount(ctx, r); err != nil {
 			s.alertSessionAccountRotationBlocked(ctx, r, err)
+			if retryErr := s.store.RecordPAMSessionAccountRotationRetry(ctx, r.TenantID, r.ID, s.clock().UTC()); retryErr != nil {
+				err = fmt.Errorf("record account rotation retry: %w; rotation: %w", retryErr, err)
+			}
 			if first == nil {
 				first = err
 			}
@@ -105,7 +111,7 @@ func pamSessionAccountRotationBlockedAlert(r store.PAMSessionAccountRotation, ca
 		Subject: r.TargetType + "/" + r.TargetID, Severity: notify.AlertSeverityCritical,
 		Detail: fmt.Sprintf("Web console session %s to %s/%s ended, and the rotation of the account its gateway signed in as "+
 			"could not be queued through provider %s (%s), so that password still signs in. Restore the provider, or rotate "+
-			"the account; the rotation is queued at the next expiry tick once it can be.", r.ID, r.TargetType, r.TargetID, r.Provider, why),
+			"the account; the rotation is queued after its retry delay once it can be.", r.ID, r.TargetType, r.TargetID, r.Provider, why),
 	})
 	if err != nil {
 		return orchestrator.Entry{}, err
