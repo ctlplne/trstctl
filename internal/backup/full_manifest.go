@@ -3,7 +3,9 @@
 package backup
 
 import (
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -67,6 +69,7 @@ type FullManifest struct {
 	Artifacts       []Artifact           `json:"artifacts"`
 	Encryption      FullBackupEncryption `json:"encryption,omitempty"`
 	RecoveryClasses map[string][]string  `json:"recovery_classes"`
+	HMACSHA256      string               `json:"hmac_sha256,omitempty"`
 }
 
 func NewFullManifest(artifacts []Artifact) FullManifest {
@@ -85,10 +88,7 @@ func NewFullManifest(artifacts []Artifact) FullManifest {
 }
 
 func WriteFullManifest(path string, m FullManifest) error {
-	for class := range m.RecoveryClasses {
-		sort.Strings(m.RecoveryClasses[class])
-	}
-	sort.Slice(m.Artifacts, func(i, j int) bool { return m.Artifacts[i].Name < m.Artifacts[j].Name })
+	sortFullManifest(&m)
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
 	if err != nil {
@@ -110,6 +110,65 @@ func WriteFullManifest(path string, m FullManifest) error {
 		return fmt.Errorf("backup: publish full manifest: %w", err)
 	}
 	return nil
+}
+
+func sortFullManifest(m *FullManifest) {
+	for class := range m.RecoveryClasses {
+		sort.Strings(m.RecoveryClasses[class])
+	}
+	sort.SliceStable(m.Artifacts, func(i, j int) bool { return m.Artifacts[i].Name < m.Artifacts[j].Name })
+}
+
+// WriteAuthenticatedFullManifest binds the complete artifact inventory to the
+// deployment's backup integrity key before publishing the manifest.
+func WriteAuthenticatedFullManifest(path string, m FullManifest, key []byte) error {
+	if len(key) == 0 {
+		return errors.New("backup: full manifest requires an integrity key")
+	}
+	sortFullManifest(&m)
+	m.HMACSHA256 = ""
+	mac, err := fullManifestMAC(m, key)
+	if err != nil {
+		return err
+	}
+	m.HMACSHA256 = hex.EncodeToString(mac)
+	return WriteFullManifest(path, m)
+}
+
+// ReadAuthenticatedFullManifest rejects missing or altered manifest authority
+// before any artifact role, encryption policy, or restore path is trusted.
+func ReadAuthenticatedFullManifest(path string, key []byte) (FullManifest, error) {
+	m, err := ReadFullManifest(path)
+	if err != nil {
+		return m, err
+	}
+	if len(key) == 0 || m.HMACSHA256 == "" {
+		return FullManifest{}, errors.New("backup: full manifest has no HMAC integrity proof")
+	}
+	stored, err := hex.DecodeString(m.HMACSHA256)
+	if err != nil || len(stored) != 32 {
+		return FullManifest{}, errors.New("backup: full manifest HMAC integrity proof is invalid")
+	}
+	m.HMACSHA256 = ""
+	want, err := fullManifestMAC(m, key)
+	if err != nil {
+		return FullManifest{}, err
+	}
+	if !crypto.ConstantTimeEqual(stored, want) {
+		return FullManifest{}, errors.New("backup: full manifest HMAC integrity proof does not match")
+	}
+	m.HMACSHA256 = hex.EncodeToString(stored)
+	return m, nil
+}
+
+func fullManifestMAC(m FullManifest, key []byte) ([]byte, error) {
+	m.HMACSHA256 = ""
+	encoded, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("backup: encode full manifest integrity payload: %w", err)
+	}
+	message := append([]byte("trstctl.full-backup-manifest.v1\x00"), encoded...)
+	return crypto.HMACSHA256(key, message), nil
 }
 
 func ReadFullManifest(path string) (FullManifest, error) {

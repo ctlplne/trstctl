@@ -517,7 +517,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 
 	manifest := backup.NewFullManifest(artifacts)
 	manifest.Encryption = enc.manifestEncryption()
-	if err := backup.WriteFullManifest(filepath.Join(dir, backup.FullManifestName), manifest); err != nil {
+	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), manifest, key); err != nil {
 		return backup.FullManifest{}, err
 	}
 	return manifest, nil
@@ -973,18 +973,6 @@ func runFullRestore(
 		return result, err
 	}
 	defer manifestIdentity.Close()
-	manifest, err := backup.ReadFullManifest(filepath.Join(dir, backup.FullManifestName))
-	if err != nil {
-		return result, err
-	}
-	enc, err := fullBackupEncryptionFromConfig(cfg)
-	if err != nil {
-		return result, err
-	}
-	defer enc.wipe()
-	if err := requireFullBackupEncryptionForRestore(manifest, enc); err != nil {
-		return result, err
-	}
 	if err := requireExistingFile(cfg.Secrets.KEKFile, "deployment KEK"); err != nil {
 		return result, err
 	}
@@ -995,6 +983,18 @@ func runFullRestore(
 	defer secret.Wipe(key)
 	if len(key) == 0 {
 		return result, errors.New("full restore requires the deployment KEK for authenticated backup verification")
+	}
+	manifest, err := backup.ReadAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), key)
+	if err != nil {
+		return result, err
+	}
+	enc, err := fullBackupEncryptionFromConfig(cfg)
+	if err != nil {
+		return result, err
+	}
+	defer enc.wipe()
+	if err := requireFullBackupEncryptionForRestore(manifest, enc); err != nil {
+		return result, err
 	}
 	if err := verifyFullRestoreManifestArtifacts(manifest, dir); err != nil {
 		return result, err

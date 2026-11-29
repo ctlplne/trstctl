@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,5 +85,41 @@ func TestWriteReadFullManifestSortsAndValidates(t *testing.T) {
 	}
 	if _, err := ReadFullManifest(path); err == nil {
 		t.Fatal("ReadFullManifest accepted wrong format")
+	}
+}
+
+func TestFullManifestIntegrityRequiresOriginalKeyAndMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FullManifestName)
+	key := bytes.Repeat([]byte{0x31}, 32)
+	m := NewFullManifest([]Artifact{{
+		Name: "signer-auth-secret", Role: "signer-auth-secret",
+		Captured: true, Sensitive: true, Required: true,
+	}})
+	if err := WriteAuthenticatedFullManifest(path, m, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAuthenticatedFullManifest(path, key); err != nil {
+		t.Fatalf("authenticated manifest: %v", err)
+	}
+	if _, err := ReadAuthenticatedFullManifest(path, bytes.Repeat([]byte{0x32}, 32)); err == nil {
+		t.Fatal("manifest verified with another key")
+	}
+	changed, err := ReadFullManifest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Artifacts[0].Sensitive = false
+	if err := WriteFullManifest(path, changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAuthenticatedFullManifest(path, key); err == nil {
+		t.Fatal("changed manifest metadata verified")
+	}
+	changed.HMACSHA256 = ""
+	if err := WriteFullManifest(path, changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAuthenticatedFullManifest(path, key); err == nil {
+		t.Fatal("manifest without an integrity proof verified")
 	}
 }

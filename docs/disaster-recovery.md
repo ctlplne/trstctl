@@ -272,6 +272,14 @@ its configured path as a sensitive reference, and operators restore that file fr
 separate key custody before running full restore. This keeps ciphertext and the
 key that opens it out of the same folder.
 
+New full backups authenticate `manifest.json` with the deployment KEK-derived
+backup integrity key. Full restore verifies that proof before trusting artifact
+roles or encryption settings. Older full backup sets without this proof are
+refused by full restore; take a new full backup before relying on an older set
+as a recovery point. The quick verify and download checks currently
+recompute file digests without authenticating the manifest; run a full restore
+drill against an isolated target before treating a backup as a recovery point.
+
 ## Event-log-only backup
 
 ```bash
