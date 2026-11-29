@@ -74,6 +74,58 @@ func TestTailWorkerConfinesRejectedTenantEvent(t *testing.T) {
 	}
 }
 
+func TestTailWorkerConfinesTenantIdentityConflict(t *testing.T) {
+	st := newStore(t)
+	log := openLog(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenant, Name: tenant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventOwnerCreated,
+		TenantID: tenantA, Data: ownerCreated("00000000-0000-4000-8000-0000000000c1", "conflict")}); err != nil {
+		t.Fatal(err)
+	}
+	last, err := log.Append(ctx, events.Event{Type: projections.EventOwnerCreated,
+		TenantID: tenantB, Data: ownerCreated("00000000-0000-4000-8000-0000000000c2", "healthy")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA}))
+	worker := projections.NewTailWorker(log, p, nil, time.Second)
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if count := ownerCount(t, st, tenantB); count == 1 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("tail stopped before healthy tenant projected: %v", err)
+		default:
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if count := ownerCount(t, st, tenantB); count != 1 {
+		t.Fatalf("healthy tenant owner count=%d, want 1", count)
+	}
+	if quarantined, err := st.ProjectionTenantQuarantined(ctx, tenantA); err != nil || !quarantined {
+		t.Fatalf("conflicting tenant quarantine=%t, err=%v", quarantined, err)
+	}
+	if health, err := st.ProjectionTailHealth(ctx); err != nil || health.AppliedSequence != last.Sequence || health.FailedSequence != 0 {
+		t.Fatalf("tail health=%+v, err=%v", health, err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tail did not stop")
+	}
+}
+
 func TestStartupReplayConfinesRejectedTenantEvent(t *testing.T) {
 	st := newStore(t)
 	log := openLog(t)

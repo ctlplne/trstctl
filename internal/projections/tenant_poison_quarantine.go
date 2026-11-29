@@ -25,9 +25,8 @@ import (
 
 // tenantPoisonQuarantine caches positive durable lookups during an ordered
 // replay. A healthy answer is checked again on the next event, because a peer
-// projector may quarantine that tenant between events. Only known,
-// deterministic text, workload-target uniqueness, or signed PCAS floor range
-// failures are quarantined;
+// projector may quarantine that tenant between events. Known deterministic
+// text, identity, data, and range failures are quarantined;
 // transport, custody, and unknown projection errors still stop replay.
 type tenantPoisonQuarantine struct {
 	store                    *store.Store
@@ -267,7 +266,8 @@ func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx
 	var typeErr *json.UnmarshalTypeError
 	var syntaxErr *json.SyntaxError
 	projectableDataError := errors.As(applyErr, &typeErr) || errors.As(applyErr, &syntaxErr) ||
-		errors.Is(applyErr, store.ErrNotificationRoutingIdentityConflict)
+		errors.Is(applyErr, store.ErrNotificationRoutingIdentityConflict) ||
+		errors.Is(applyErr, store.ErrIdempotencyConflict)
 	if errors.As(applyErr, &pgErr) {
 		// Data exceptions and integrity constraints are stable for the same
 		// event and read-model state. Connection, resource, and transaction
