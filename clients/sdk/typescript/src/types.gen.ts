@@ -22188,6 +22188,7 @@ export interface components {
             mutation_path: string;
             /** @enum {string} */
             provider_plane_mode: "enabled" | "read_only" | "off";
+            provisioning_available: boolean;
             served: boolean;
             tenant_band?: number;
             /** @enum {string} */

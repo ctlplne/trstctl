@@ -42,10 +42,9 @@ func (a *API) platformRoutes() []route {
 		// B-5: what is running and is the spine reachable — the readout an
 		// operator wants on /admin/system, which only /healthz answered.
 		// Platform posture routes live in routes_platform.go (served-surface file budget).
-		// Provider-plane tenant creation is a tenant-scoped system operation: the
-		// provider tenant is authorized by the bearer principal, while the command
-		// emits tenant.registered for the hosted tenant so PostgreSQL RLS creates a
-		// separate boundary from the first projected row.
-		{method: "POST", path: "/api/v1/managed-offering/tenants", opID: "provisionManagedTenant", summary: "Provision a hosted tenant in the managed offering", handler: a.provisionManagedTenant, reqSchema: "ManagedTenantProvisionRequest", resSchema: "ManagedTenant", successCode: "201", mutation: true, perm: authz.AccessWrite},
+		// Provider-plane tenant creation requires the operator's dedicated grant
+		// and the configured Provider tenant. The command emits tenant.registered
+		// for the hosted tenant so PostgreSQL RLS creates its separate boundary.
+		{method: "POST", path: "/api/v1/managed-offering/tenants", opID: "provisionManagedTenant", summary: "Provision a hosted tenant in the managed offering", handler: a.provisionManagedTenant, reqSchema: "ManagedTenantProvisionRequest", resSchema: "ManagedTenant", successCode: "201", mutation: true, perm: authz.ProviderTenantsProvision},
 	}
 }

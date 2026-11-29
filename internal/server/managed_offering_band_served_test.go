@@ -50,9 +50,10 @@ func testManagedOfferingLicenseWithBand(t *testing.T, band int) *license.Manager
 func TestServedManagedOfferingTenantBandGatesProvisioningA92(t *testing.T) {
 	provider := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, func(d *Deps) {
 		d.License = testManagedOfferingLicenseWithBand(t, 1)
+		d.ManagedOfferingProviderTenantID = servedTestTenant
 	})
 	registerServedTenant(t, provider, "Provider band fixture")
-	token := seedScopedTokenSubject(t, provider.store, provider.tenant, "provider-admin", "access:read", "access:write")
+	token := seedScopedTokenSubject(t, provider.store, provider.tenant, "provider-admin", "access:read", "access:write", "provider:tenants.provision")
 	provision := func(key, tenantID, name string) (int, []byte) {
 		return doBearer(t, provider.ts, http.MethodPost, "/api/v1/managed-offering/tenants", token, key, map[string]any{"tenant_id": tenantID, "name": name})
 	}

@@ -36017,6 +36017,9 @@
             ],
             "type": "string"
           },
+          "provisioning_available": {
+            "type": "boolean"
+          },
           "served": {
             "type": "boolean"
           },
@@ -36034,6 +36037,7 @@
         },
         "required": [
           "served",
+          "provisioning_available",
           "deployment_model",
           "tier",
           "license_state",
@@ -96989,7 +96993,7 @@
           }
         ],
         "summary": "Provision a hosted tenant in the managed offering",
-        "x-trstctl-permission": "access:write"
+        "x-trstctl-permission": "provider:tenants.provision"
       }
     },
     "/api/v1/mcp/tools": {

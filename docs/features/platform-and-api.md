@@ -314,12 +314,23 @@ tenant receives its own PostgreSQL RLS boundary immediately. No managed-service 
 customer secret, or billing credential belongs in this request; those use the normal
 tenant-scoped secret/API-token/session paths.
 
-In the console, open **System health → Exceptions → Managed offering**. An operator
-with `access:write` and an enabled Provider license can review the customer, placement
+In the console, open **System health → Exceptions → Managed offering**. Set
+`server.managed_offering_provider_tenant_id` to the canonical UUID of the Provider
+tenant before enabling this core registration path. An operator in that tenant
+needs the dedicated `provider:tenants.provision` permission and an enabled Provider
+license to review the customer, placement
 and service details before provisioning. Region, residency and service fields record
 metadata; this operation creates the isolated tenant, without deploying or relocating
 customer infrastructure. Configure the customer's access and credentials through the
 [team onboarding journey](../journeys/onboard-a-team.md).
+
+The setting is empty by default, so the registration mutation refuses requests
+until the operator names the Provider tenant. Tenant custom roles and default CLI
+tokens cannot grant `provider:tenants.provision`; a Provider tenant operator can
+delegate it to an API token after review. The status response reports
+`provisioning_available` for the authenticated tenant, and the console enables
+the form only when that status and the user's permission both allow it. The
+status response omits Provider capacity and managed-tenant counts for other tenants.
 
 If the result is uncertain, keep the original request and retry key. The console saves
 pending provisioning requests for the signed-in tenant and operator in this browser.

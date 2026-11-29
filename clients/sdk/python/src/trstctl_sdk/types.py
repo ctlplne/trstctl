@@ -10220,6 +10220,7 @@ ManagedOfferingStatus = TypedDict(
         'managed_customer_band': int,
         'mutation_path': str,
         'provider_plane_mode': str,
+        'provisioning_available': bool,
         'served': bool,
         'tenant_band': int,
         'tier': str,

@@ -105,8 +105,11 @@ type API struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
-	oidcPreLogin           *oidcPreLoginStore
-	scim                   *SCIMConfig
+
+	managedOfferingProviderTenantID string
+
+	oidcPreLogin *oidcPreLoginStore
+	scim         *SCIMConfig
 
 	agentTokens              BootstrapTokenIssuer
 	agentConnection          agentEnrollmentConnection
@@ -300,12 +303,15 @@ type config struct {
 	// real authenticated resolver (so test servers still accept bearer tokens and
 	// sessions). It is referenced only from WithInsecureHeaderResolver, so it is
 	// not linked into the production build. See WithInsecureHeaderResolver.
-	principalFromReg           func(reg *authz.Registry, fallback func(*http.Request) (authz.Principal, error)) func(*http.Request) (authz.Principal, error)
-	audit                      *audit.Service
-	auditAnchor                AuditAnchorFunc
-	retirementChecklist        RetirementChecklistSource
-	auth                       *AuthConfig
-	providerPlaneAvailable     bool
+	principalFromReg       func(reg *authz.Registry, fallback func(*http.Request) (authz.Principal, error)) func(*http.Request) (authz.Principal, error)
+	audit                  *audit.Service
+	auditAnchor            AuditAnchorFunc
+	retirementChecklist    RetirementChecklistSource
+	auth                   *AuthConfig
+	providerPlaneAvailable bool
+
+	managedOfferingProviderTenantID string
+
 	scim                       *SCIMConfig
 	agentTokens                BootstrapTokenIssuer
 	agentConnection            agentEnrollmentConnection
@@ -455,6 +461,12 @@ func WithAuth(cfg AuthConfig) Option {
 // dark namespace and turning a known edition state into avoidable 404 traffic.
 func WithProviderPlaneAvailable(available bool) Option {
 	return func(c *config) { c.providerPlaneAvailable = available }
+}
+
+// WithManagedOfferingProviderTenantID binds core managed-tenant registration
+// to one operator-configured Provider tenant. Empty disables that mutation.
+func WithManagedOfferingProviderTenantID(tenantID string) Option {
+	return func(c *config) { c.managedOfferingProviderTenantID = tenantID }
 }
 
 func copySchemaMap(in map[string]*Schema) map[string]*Schema {
@@ -778,6 +790,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		auditAnchorReader:           cfg.auditAnchorReader,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
+	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
 		a.oidcPreLogin = newOIDCPreLoginStore(a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())

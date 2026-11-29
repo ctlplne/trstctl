@@ -7372,6 +7372,7 @@ export interface ManagedOfferingStatus {
   managed_customer_band?: number;
   mutation_path: string;
   provider_plane_mode: "enabled" | "read_only" | "off";
+  provisioning_available: boolean;
   served: boolean;
   tenant_band?: number;
   tier: "community" | "enterprise" | "provider";

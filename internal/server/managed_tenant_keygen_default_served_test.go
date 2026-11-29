@@ -22,9 +22,10 @@ import (
 func TestServedManagedTenantStartsWithControlPlaneKeygenOffFromItsRegistration(t *testing.T) {
 	provider := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, func(d *Deps) {
 		d.License = testManagedOfferingLicenseManager(t)
+		d.ManagedOfferingProviderTenantID = servedTestTenant
 	})
 	registerServedTenant(t, provider, "Provider keygen default fixture")
-	providerToken := seedScopedTokenSubject(t, provider.store, provider.tenant, "provider-admin", "access:read", "access:write")
+	providerToken := seedScopedTokenSubject(t, provider.store, provider.tenant, "provider-admin", "access:read", "access:write", "provider:tenants.provision")
 	const hosted = "33333333-3333-4333-8333-333333333339"
 	request := map[string]any{"tenant_id": hosted, "name": "Keygen Default Hosted"}
 	if status, body := doBearer(t, provider.ts, http.MethodPost, "/api/v1/managed-offering/tenants", providerToken,

@@ -1546,6 +1546,9 @@ func (p Protocols) ValidateTenantBindings(defaultTenant string) []error {
 type Server struct {
 	Addr string `json:"addr"`
 	TLS  TLS    `json:"tls"`
+	// ManagedOfferingProviderTenantID is the sole tenant allowed to register
+	// hosted tenants through the core Provider-licensed route. Empty disables it.
+	ManagedOfferingProviderTenantID string `json:"managed_offering_provider_tenant_id,omitempty"`
 	// MetricsTokenFile is an operator-owned file containing a 256-bit scrape
 	// token as 64 lowercase hex characters. Empty disables /metrics.
 	MetricsTokenFile string `json:"metrics_token_file,omitempty"`
@@ -4303,6 +4306,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_SERVER_TLS_MIN_VERSION", &c.Server.TLS.MinVersion)
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
 	setCSV(getenv, "TRSTCTL_SERVER_TRUSTED_PROXIES", &c.Server.TrustedProxies)
+	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
 	setString(getenv, "TRSTCTL_POSTGRES_DSN", &c.Postgres.DSN)
 	setString(getenv, "TRSTCTL_POSTGRES_REWRAP_OLD_LOGIN_ROLE", &c.Postgres.RewrapOldLoginRole)
@@ -5097,6 +5101,12 @@ func validateServerConfig(c *Config) []error {
 	var errs []error
 	if c.Server.Addr == "" {
 		errs = append(errs, errors.New("server.addr must not be empty"))
+	}
+	if tenantID := c.Server.ManagedOfferingProviderTenantID; tenantID != "" {
+		parsed, err := uuid.Parse(tenantID)
+		if err != nil || parsed.String() != tenantID {
+			errs = append(errs, errors.New("server.managed_offering_provider_tenant_id must be a canonical UUID"))
+		}
 	}
 	if _, err := netsec.ParseTrustedProxies(c.Server.TrustedProxies); err != nil {
 		errs = append(errs, fmt.Errorf("server.trusted_proxies: %w", err))

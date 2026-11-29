@@ -18,10 +18,11 @@ import (
 func TestServedManagedTenantChecksReviewedAccountBeforeMutationAndReplay(t *testing.T) {
 	h := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, func(d *Deps) {
 		d.License = testManagedOfferingLicenseManager(t)
+		d.ManagedOfferingProviderTenantID = servedTestTenant
 	})
 	registerServedTenant(t, h, "Reviewed provider account fixture")
 	const subject = "provider-operator+東京"
-	token := seedScopedTokenSubject(t, h.store, h.tenant, subject, "access:read", "access:write")
+	token := seedScopedTokenSubject(t, h.store, h.tenant, subject, "access:read", "access:write", "provider:tenants.provision")
 	const customer = "77777777-7777-4777-8777-777777777777"
 	const key = "reviewed-account-registration"
 	requestBody, err := json.Marshal(map[string]string{"tenant_id": customer, "name": "Reviewed customer"})

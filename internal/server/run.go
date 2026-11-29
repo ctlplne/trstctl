@@ -803,8 +803,9 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
 	})
 	return Deps{
-		FIPSRequired:       cfg.RuntimeFIPSRequired,
-		MetricsTokenDigest: metricsTokenDigest,
+		FIPSRequired:                    cfg.RuntimeFIPSRequired,
+		MetricsTokenDigest:              metricsTokenDigest,
+		ManagedOfferingProviderTenantID: cfg.Server.ManagedOfferingProviderTenantID,
 		// J2: empty when the operator configured no backup directory, which the
 		// DR surface reports as "not configured" rather than as a failure.
 		BackupDirectory:              cfg.Backup.Directory,

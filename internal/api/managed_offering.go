@@ -18,13 +18,14 @@ import (
 )
 
 type managedOfferingStatus struct {
-	Served              bool          `json:"served"`
-	DeploymentModel     string        `json:"deployment_model"`
-	Tier                license.Tier  `json:"tier"`
-	LicenseState        license.State `json:"license_state"`
-	ProviderPlaneMode   license.Mode  `json:"provider_plane_mode"`
-	TenantBand          int           `json:"tenant_band,omitempty"`
-	ManagedCustomerBand int           `json:"managed_customer_band,omitempty"`
+	Served                bool          `json:"served"`
+	ProvisioningAvailable bool          `json:"provisioning_available"`
+	DeploymentModel       string        `json:"deployment_model"`
+	Tier                  license.Tier  `json:"tier"`
+	LicenseState          license.State `json:"license_state"`
+	ProviderPlaneMode     license.Mode  `json:"provider_plane_mode"`
+	TenantBand            int           `json:"tenant_band,omitempty"`
+	ManagedCustomerBand   int           `json:"managed_customer_band,omitempty"`
 	// ManagedTenantsRegistered (A92): hosted tenants the band already holds.
 	ManagedTenantsRegistered int    `json:"managed_tenants_registered"`
 	BillingUnit              string `json:"billing_unit"`
@@ -36,8 +37,16 @@ type managedOfferingStatus struct {
 
 func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 	mgr := a.licenseManager()
+	tenantID, authenticated := a.tenant(r)
+	providerTenant := authenticated && tenantID != "" && tenantID == a.managedOfferingProviderTenantID
 	registered := 0
-	if a.store != nil {
+	tenantBand := 0
+	managedCustomerBand := 0
+	if providerTenant {
+		tenantBand = mgr.TenantBand()
+		managedCustomerBand = mgr.ManagedCustomerBand()
+	}
+	if providerTenant && a.store != nil {
 		if n, err := a.store.CountManagedTenants(r.Context()); err == nil {
 			registered = n
 		}
@@ -45,12 +54,13 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, managedOfferingStatus{
 		ManagedTenantsRegistered: registered,
 		Served:                   true,
+		ProvisioningAvailable:    providerTenant && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
 		DeploymentModel:          orchestrator.ManagedOfferingDeploymentModel,
 		Tier:                     mgr.Tier(),
 		LicenseState:             mgr.State(),
 		ProviderPlaneMode:        mgr.Mode(license.FeatureProviderPlane),
-		TenantBand:               mgr.TenantBand(),
-		ManagedCustomerBand:      mgr.ManagedCustomerBand(),
+		TenantBand:               tenantBand,
+		ManagedCustomerBand:      managedCustomerBand,
 		BillingUnit:              usage.BillingUnitManagedCustomerBand,
 		ManagedBoundary:          "Provider/MSP normally uses one shared control plane with multiple customer tenants; dedicated customer deployments are also supported.",
 		IdempotencyRequired:      true,
@@ -60,6 +70,12 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
+	providerTenantID, authenticated := a.tenant(r)
+	if !authenticated || a.managedOfferingProviderTenantID == "" ||
+		providerTenantID != a.managedOfferingProviderTenantID {
+		a.writeError(w, errStatus(http.StatusForbidden, "managed tenant provisioning requires the configured Provider tenant"))
+		return
+	}
 	if err := a.checkManagedTenantReviewedAccount(r); err != nil {
 		a.writeError(w, err)
 		return

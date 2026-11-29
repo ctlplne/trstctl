@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Building2, ChevronDown, Gauge, Headphones, Network, Plus } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { PageHeader } from "@/components/PageHeader";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
@@ -801,7 +802,7 @@ export function AdminSystem() {
                     <dd>{managedOffering?.idempotency_required ? translateNow("source.required.d0a3630555") : "-"}</dd>
                   </div>
                 </dl>
-                <ManagedTenantProvisioning enabled={managedOffering?.provider_plane_mode === "enabled"} />
+                <ManagedTenantProvisioning enabled={managedOffering?.provisioning_available === true && hasPermission(user, "provider:tenants.provision")} />
               </div>
             </section>
           </div>

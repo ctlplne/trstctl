@@ -132,9 +132,10 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
-	eventProtection    *eventProtectionRuntime // owned by the opened source, never recreated by Build
-	FIPSRequired       bool                    // resolved, fail-closed control-plane startup assertion
-	MetricsTokenDigest []byte                  // hash of operator scrape credential; absent disables /metrics
+	eventProtection                 *eventProtectionRuntime // owned by the opened source, never recreated by Build
+	FIPSRequired                    bool                    // resolved, fail-closed control-plane startup assertion
+	MetricsTokenDigest              []byte                  // hash of operator scrape credential; absent disables /metrics
+	ManagedOfferingProviderTenantID string                  // trusted Provider tenant for core hosted-tenant registration
 	// TenantAuthFactory is supplied only by the licensed tenant-auth attach seam.
 	TenantAuthFactory editionseam.TenantAuthFactory
 	// AuditComplianceFactory is attached only for licensed audit compliance.
@@ -1972,6 +1973,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	// through the public auth bootstrap so the browser can fail closed without
 	// probing the intentionally dark /provider/v1 namespace.
 	defaults = append(defaults, api.WithProviderPlaneAvailable(d.ProviderHandler != nil))
+	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs))
 	a := api.New(d.Store, idem, orch, append(defaults, d.APIOptions...)...)

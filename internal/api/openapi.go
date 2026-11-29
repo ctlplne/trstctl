@@ -1585,19 +1585,20 @@ func componentSchemas() map[string]*Schema {
 		"packaging":              ref("EditionPackaging"),
 	}, "tier", "state", "features", "fips", "packaging")
 	managedOfferingStatus := object(map[string]*Schema{
-		"served":                {Type: "boolean"},
-		"deployment_model":      str(),
-		"tier":                  {Type: "string", Enum: editionTiers},
-		"license_state":         {Type: "string", Enum: editionStates},
-		"provider_plane_mode":   {Type: "string", Enum: featureModes},
-		"tenant_band":           {Type: "integer"},
-		"managed_customer_band": {Type: "integer"},
-		"billing_unit":          str(),
-		"managed_boundary":      str(),
-		"idempotency_required":  {Type: "boolean"},
-		"event_type":            str(),
-		"mutation_path":         str(),
-	}, "served", "deployment_model", "tier", "license_state", "provider_plane_mode", "billing_unit", "managed_boundary", "idempotency_required", "event_type", "mutation_path")
+		"served":                 {Type: "boolean"},
+		"provisioning_available": {Type: "boolean"},
+		"deployment_model":       str(),
+		"tier":                   {Type: "string", Enum: editionTiers},
+		"license_state":          {Type: "string", Enum: editionStates},
+		"provider_plane_mode":    {Type: "string", Enum: featureModes},
+		"tenant_band":            {Type: "integer"},
+		"managed_customer_band":  {Type: "integer"},
+		"billing_unit":           str(),
+		"managed_boundary":       str(),
+		"idempotency_required":   {Type: "boolean"},
+		"event_type":             str(),
+		"mutation_path":          str(),
+	}, "served", "provisioning_available", "deployment_model", "tier", "license_state", "provider_plane_mode", "billing_unit", "managed_boundary", "idempotency_required", "event_type", "mutation_path")
 	platformRunMode := object(map[string]*Schema{
 		"id":                   str(),
 		"label":                str(),

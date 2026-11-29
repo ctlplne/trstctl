@@ -173,6 +173,9 @@ const (
 	// and nothing else: it reads nothing and changes no configuration, so a
 	// leaked webhook token reports events and does no more.
 	DecoyEventsReport Permission = "decoys:events.report"
+	// ProviderTenantsProvision is reserved for the operator of the configured
+	// Provider tenant. Tenant custom roles and default CLI tokens cannot grant it.
+	ProviderTenantsProvision Permission = "provider:tenants.provision"
 )
 
 // Wildcard is a permission that allows every action; it is held by admin.
@@ -248,7 +251,7 @@ func BuiltinRoles() map[string]Role {
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport), AuditRead)
 	return map[string]Role{
 		"admin":    {Name: "admin", Permissions: []Permission{Wildcard}},
-		"operator": {Name: "operator", Permissions: allResourcePermissions()},
+		"operator": {Name: "operator", Permissions: withPermissions(allResourcePermissions(), ProviderTenantsProvision)},
 		"viewer":   {Name: "viewer", Permissions: readOnly},
 		"auditor":  {Name: "auditor", Permissions: []Permission{AuditRead, AuditArchiveRead, CapabilitiesRead, RecordingsRead, RecordingsExport}},
 		"agent":    {Name: "agent", Permissions: agent},
