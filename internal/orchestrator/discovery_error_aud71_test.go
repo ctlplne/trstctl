@@ -215,6 +215,17 @@ func TestDiscoveryRelayCountDiagnosticUsesReceiverEvidence(t *testing.T) {
 	}
 }
 
+func TestDiscoveryMCPDiagnosticUsesTheBoundTarget(t *testing.T) {
+	t.Parallel()
+	target := "10.42.0.10:8443"
+	authority := DiscoveryDiagnosticAuthority{RelayInvalidMCPObservationTarget: &target}
+	got := authority.runSummary("untrusted report text", nil)
+	if !strings.Contains(got, target) || !strings.Contains(got, "no findings imported") ||
+		strings.Contains(got, "untrusted report text") {
+		t.Fatalf("MCP diagnostic did not use only bound target evidence: %q", got)
+	}
+}
+
 func TestDiscoveryCloudTransportDiagnosticKeepsStatusOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ raw, want string }{

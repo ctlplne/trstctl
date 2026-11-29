@@ -5,6 +5,7 @@ package segmentscan
 import (
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -81,9 +82,17 @@ func TestReportsCarryOnlyMCPFindingsTheCommandAskedForP7(t *testing.T) {
 		})),
 		"fingerprint not over the observation": report(mutate(func(f *MCPFinding) { f.Observation.ServerVersion = "9.9.9" })),
 	} {
-		if err := ValidateReport(intent, bad); err == nil {
-			t.Errorf("%s was accepted", name)
+		if err := ValidateReport(intent, bad); !errors.Is(err, ErrInvalidMCPFindings) {
+			t.Errorf("%s did not return the MCP validation class: %v", name, err)
 		}
+	}
+	bad := report(mutate(func(f *MCPFinding) {
+		f.Observation.ServerName = strings.Repeat("m", mcpprobe.MaxObservationTextBytes+1)
+		f.Fingerprint = f.Observation.Fingerprint()
+	}))
+	var invalid *MCPValidationError
+	if err := ValidateReport(intent, bad); !errors.As(err, &invalid) || invalid.Target != good.Target {
+		t.Fatalf("invalid MCP finding did not identify its assigned target: error=%v finding=%+v", err, invalid)
 	}
 	notAsked := intent
 	notAsked.MCP, notAsked.MCPSchemes = false, nil

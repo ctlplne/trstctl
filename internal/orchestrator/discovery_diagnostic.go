@@ -52,19 +52,20 @@ type DiscoveryRelayFindingCounts struct {
 // DiscoveryDiagnosticAuthority permits display only of parameters verified
 // against this run's bound configuration. Error text alone grants no authority.
 type DiscoveryDiagnosticAuthority struct {
-	AllowsEnvironmentName    func(string) bool
-	AllowsRefusedOrigin      func(string) bool
-	KubernetesOwnerID        string
-	KubernetesNamespace      string
-	KubernetesNamespaces     map[string]string
-	KubernetesNotDelivered   int
-	KubernetesOutcomesListed int
-	ArtifactCleanup          netscan.ArtifactCleanup
-	RelayFindingCounts       *DiscoveryRelayFindingCounts
-	ProviderFailures         []netscan.ProviderFailure
-	WeakKeysOmitted          int
-	RefusedOrigins           map[string]string
-	refusedOrigin            string
+	AllowsEnvironmentName            func(string) bool
+	AllowsRefusedOrigin              func(string) bool
+	KubernetesOwnerID                string
+	KubernetesNamespace              string
+	KubernetesNamespaces             map[string]string
+	KubernetesNotDelivered           int
+	KubernetesOutcomesListed         int
+	ArtifactCleanup                  netscan.ArtifactCleanup
+	RelayFindingCounts               *DiscoveryRelayFindingCounts
+	RelayInvalidMCPObservationTarget *string
+	ProviderFailures                 []netscan.ProviderFailure
+	WeakKeysOmitted                  int
+	RefusedOrigins                   map[string]string
+	refusedOrigin                    string
 }
 
 // SanitizeDiscoveryRunError classifies a single diagnostic, including rows
@@ -392,6 +393,12 @@ func (authority DiscoveryDiagnosticAuthority) runSummary(detail string, targets 
 			return discoveryRelayCountMismatch + " (count exceeds receiver bounds); no findings imported; rerun discovery"
 		}
 		return fmt.Sprintf("%s (reported %d, retained %d); no findings imported; rerun discovery", discoveryRelayCountMismatch, counts.Reported, counts.Retained)
+	}
+	if target := authority.RelayInvalidMCPObservationTarget; target != nil {
+		if *target == "" {
+			return "relay report rejected: invalid MCP observation; no findings imported; rerun discovery"
+		}
+		return fmt.Sprintf("relay report rejected: invalid MCP observation for target %s; no findings imported; rerun discovery", *target)
 	}
 	if authority.WeakKeysOmitted > 0 {
 		_, summary := WeakKeyAuditOutcome(authority.WeakKeysOmitted)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
@@ -46,10 +47,12 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	}
 	validationErr := segmentscan.ValidateReport(intent, report)
 	countMismatch := errors.Is(validationErr, segmentscan.ErrFindingCountMismatch)
-	if validationErr != nil && !countMismatch {
+	var invalidMCP *segmentscan.MCPValidationError
+	mcpRejected := errors.As(validationErr, &invalidMCP)
+	if validationErr != nil && !countMismatch && !mcpRejected {
 		return validationErr
 	}
-	if intent.Mode == segmentscan.ModeTLS && !intent.DryRun && !countMismatch {
+	if intent.Mode == segmentscan.ModeTLS && !intent.DryRun && validationErr == nil {
 		for _, finding := range report.Findings {
 			if _, err := relayCertificateInfo(finding); err != nil {
 				return err
@@ -69,6 +72,9 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	if discoveryRunTerminal(run.Status) {
 		if run.ExecutedByAgentID == agentID {
 			if countMismatch && run.Status == "failed" && strings.HasPrefix(run.Error, "relay report rejected: findings count mismatch") {
+				return validationErr
+			}
+			if mcpRejected && run.Status == "failed" && strings.HasPrefix(run.Error, "relay report rejected: invalid MCP observation") {
 				return validationErr
 			}
 			if validationErr != nil {
@@ -98,6 +104,20 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 				ID: intent.ID, Status: "failed", Targets: len(intent.Targets), Rejected: len(intent.Targets),
 				Segment: intent.Segment, ExecutedByAgentID: agentID,
 			}, orchestrator.DiscoveryDiagnosticAuthority{RelayFindingCounts: &counts}); err != nil {
+			return err
+		}
+		return validationErr
+	}
+	if mcpRejected {
+		target := ""
+		if slices.Contains(intent.Targets, invalidMCP.Target) {
+			target = invalidMCP.Target
+		}
+		if err := s.orch.CompleteDiscoveryRunWithEventIDAndDiagnostics(ctx, tenantID,
+			orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "run-completed"), store.DiscoveryRun{
+				ID: intent.ID, Status: "failed", Targets: len(intent.Targets), Rejected: len(intent.Targets),
+				Segment: intent.Segment, ExecutedByAgentID: agentID,
+			}, orchestrator.DiscoveryDiagnosticAuthority{RelayInvalidMCPObservationTarget: &target}); err != nil {
 			return err
 		}
 		return validationErr

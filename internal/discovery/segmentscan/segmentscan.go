@@ -598,6 +598,29 @@ type MCPFinding struct {
 
 const maxListedMCPValues = 32
 
+// ErrInvalidMCPFindings identifies a deterministic MCP report rejection.
+var ErrInvalidMCPFindings = errors.New("segment scan: invalid MCP findings")
+
+// MCPValidationError identifies the finding and target that failed validation.
+type MCPValidationError struct {
+	Index  int
+	Target string
+	Reason string
+}
+
+func (e *MCPValidationError) Error() string {
+	if e.Index < 0 {
+		return "segment scan: " + e.Reason
+	}
+	return fmt.Sprintf("segment scan: MCP finding %d: %s", e.Index, e.Reason)
+}
+
+func (e *MCPValidationError) Unwrap() error { return ErrInvalidMCPFindings }
+
+func invalidMCPFinding(index int, target, reason string) error {
+	return &MCPValidationError{Index: index, Target: target, Reason: reason}
+}
+
 // validateMCPFindings binds each MCP observation to an assigned target, its
 // endpoint to that target's host and port, and its fingerprint to its content.
 func validateMCPFindings(intent Intent, report Report, assigned map[string]struct{}) error {
@@ -605,42 +628,42 @@ func validateMCPFindings(intent Intent, report Report, assigned map[string]struc
 		return nil
 	}
 	if !intent.MCP || intent.DryRun || len(report.MCPFindings) > len(intent.Targets) {
-		return errors.New("segment scan: MCP findings the command did not ask for")
+		return invalidMCPFinding(-1, "", "MCP findings the command did not ask for")
 	}
 	seen := make(map[string]struct{}, len(report.MCPFindings))
 	for i, f := range report.MCPFindings {
 		if _, ok := assigned[f.Target]; !ok {
-			return fmt.Errorf("segment scan: MCP finding %d names an unassigned target", i)
+			return invalidMCPFinding(i, f.Target, "names an unassigned target")
 		}
 		if _, dup := seen[f.Target]; dup {
-			return fmt.Errorf("segment scan: MCP finding %d repeats a target", i)
+			return invalidMCPFinding(i, f.Target, "repeats a target")
 		}
 		seen[f.Target] = struct{}{}
 		o := f.Observation
 		u, err := url.Parse(o.Endpoint)
 		if err != nil || u.Host != f.Target || !slices.Contains(intent.MCPSchemes, u.Scheme) || u.User != nil {
-			return fmt.Errorf("segment scan: MCP finding %d's endpoint is not on its target", i)
+			return invalidMCPFinding(i, f.Target, "endpoint is not on its target")
 		}
 		if o.Transport != "streamable-http" || (o.Auth != mcpprobe.AuthNone && o.Auth != mcpprobe.AuthOAuth && o.Auth != mcpprobe.AuthOther) {
-			return fmt.Errorf("segment scan: MCP finding %d has an unknown transport or authorization", i)
+			return invalidMCPFinding(i, f.Target, "unknown transport or authorization")
 		}
 		if len(o.AuthorizationServers) > maxListedMCPValues || len(o.ScopesSupported) > maxListedMCPValues {
-			return fmt.Errorf("segment scan: MCP finding %d lists too many values", i)
+			return invalidMCPFinding(i, f.Target, "lists too many values")
 		}
 		values := append([]string{o.Endpoint, o.ResourceMetadataURL, o.Resource, o.ProtocolVersion, o.ServerName, o.ServerVersion},
 			append(append([]string(nil), o.AuthorizationServers...), o.ScopesSupported...)...)
 		for _, v := range values {
 			if err := boundedText("MCP observation", v); err != nil {
-				return fmt.Errorf("segment scan: MCP finding %d: %w", i, err)
+				return invalidMCPFinding(i, f.Target, err.Error())
 			}
 		}
 		if o.ResourceMetadataURL != "" {
 			if mu, err := url.Parse(o.ResourceMetadataURL); err != nil || (mu.Scheme != "https" && mu.Scheme != "http") || mu.User != nil {
-				return fmt.Errorf("segment scan: MCP finding %d's resource metadata URL is malformed", i)
+				return invalidMCPFinding(i, f.Target, "resource metadata URL is malformed")
 			}
 		}
 		if f.Fingerprint == "" || f.Fingerprint != o.Fingerprint() {
-			return fmt.Errorf("segment scan: MCP finding %d's fingerprint does not cover its observation", i)
+			return invalidMCPFinding(i, f.Target, "fingerprint does not cover its observation")
 		}
 	}
 	return nil

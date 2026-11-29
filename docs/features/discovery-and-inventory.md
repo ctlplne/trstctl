@@ -720,7 +720,11 @@ every reported metadata field before adding an MCP observation. An endpoint with
 oversized metadata is left out of the MCP inventory; the sweep's TLS findings
 still reach the control plane. TLS certificate metadata is checked against the
 same report bounds at the relay; an out-of-bound certificate is a failed target
-with a visible per-target result, while other targets continue.
+with a visible per-target result, while other targets continue. If a signed
+relay report nevertheless carries invalid MCP metadata, the control plane
+records the target and closes the run and exact job as failed, without importing
+any of that report's findings. The operator can correct or upgrade the relay
+before retrying the discovery source.
 
 **Is the token in that file still live? (P14-L2).** With
 `--inventory-mcp-validity-providers` naming `github`, `gitlab` or `slack`, the agent

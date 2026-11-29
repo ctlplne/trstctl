@@ -608,6 +608,9 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if claim.Destination == relay.KindDiscoveryRun && errors.Is(ingestErr, segmentscan.ErrFindingCountMismatch) {
 			return a.failInconsistentDiscoveryReport(ctx, info, agentID, claim, req, now)
 		}
+		if claim.Destination == relay.KindDiscoveryRun && errors.Is(ingestErr, segmentscan.ErrInvalidMCPFindings) {
+			return a.failInvalidMCPDiscoveryReport(ctx, info, agentID, claim, req, now)
+		}
 		if claim.Destination == relay.KindRevocationProbe && errors.Is(ingestErr, errRevocationReportRefused) {
 			return a.failRefusedRevocationReport(ctx, info, agentID, claim, req, now, ingestErr)
 		}
@@ -694,7 +697,18 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 func (a *agentService) failInconsistentDiscoveryReport(ctx context.Context, info mtls.PeerCertInfo,
 	agentID string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest,
 	now time.Time) (*transport.ReportJobResultResponse, error) {
-	const reason = "discovery_findings_count_mismatch"
+	return a.failRefusedDiscoveryReport(ctx, info, agentID, claim, req, now, "discovery_findings_count_mismatch")
+}
+
+func (a *agentService) failInvalidMCPDiscoveryReport(ctx context.Context, info mtls.PeerCertInfo,
+	agentID string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest,
+	now time.Time) (*transport.ReportJobResultResponse, error) {
+	return a.failRefusedDiscoveryReport(ctx, info, agentID, claim, req, now, "discovery_mcp_observation_invalid")
+}
+
+func (a *agentService) failRefusedDiscoveryReport(ctx context.Context, info mtls.PeerCertInfo,
+	agentID string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest,
+	now time.Time, reason string) (*transport.ReportJobResultResponse, error) {
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed discovery receipt could not be stored; retry the same report")
 	}
@@ -707,7 +721,7 @@ func (a *agentService) failInconsistentDiscoveryReport(ctx context.Context, info
 		a.attachJobReceipt(failed, info, req)
 		a.recordAgentJobEvent(ctx, info.TenantID, "agent.job.failed", failed)
 		if a.logger != nil {
-			a.logger.Warn("signed discovery report had inconsistent counts; no findings imported and exact job failed",
+			a.logger.Warn("signed discovery report was refused; no findings imported and exact job failed",
 				slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.String("reason", reason))
 		}
 	}
