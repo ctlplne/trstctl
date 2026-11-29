@@ -95,7 +95,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 	textErr := events.ValidateEventText(e)
 	if textErr == nil {
 		if err := ValidateSchemaVersion(e); err != nil {
-			if !errors.Is(err, ErrUnknownSchemaVersion) || !OrdinaryCoreEvent(e) {
+			if !errors.Is(err, ErrUnknownSchemaVersion) || !tenantCoreProjectionCandidate(e) {
 				return false, err
 			}
 			if err := q.record(ctx, tx, e.TenantID, e.Sequence, "unknown_core_schema"); err != nil {
