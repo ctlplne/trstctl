@@ -289,6 +289,7 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 		if cloudFindings[f.ID] || gcpFindings[f.ID] || azureFindings[f.ID] {
 			continue
 		}
+		diagnostic := ""
 		// A finding's kind and metadata are author-controlled for manual imports.
 		// Only a terminal report bound to the mTLS-authenticated agent may drive
 		// executable trust and dependency edges.
@@ -300,9 +301,8 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 			if verified {
 				dependency, err := addServiceDependencyFinding(g, f, ownerByName)
 				if err != nil {
-					return nil, fmt.Errorf("graph: service dependency finding %s: %w", f.ID, err)
-				}
-				if dependency {
+					diagnostic = "dependency edge omitted: " + err.Error()
+				} else if dependency {
 					continue
 				}
 				if addTrustStoreFinding(g, f, issuerAnchors) {
@@ -310,22 +310,26 @@ func BuildWith(ctx context.Context, st *store.Store, tenantID string, opts Build
 				}
 			}
 		}
-		// Imports without authenticated run evidence remain visible as generic
-		// discovery rows, without a host trust or service dependency edge.
+		// Findings without a verified edge remain visible as generic discovery
+		// rows, without a host trust or service dependency edge.
 		nid := "disc:" + f.ID
+		attrs := map[string]string{
+			"credential_kind": f.Kind,
+			"discovery_ref":   f.Ref,
+			"source_id":       f.SourceID,
+			"run_id":          f.RunID,
+			"provenance":      f.Provenance,
+			"fingerprint":     f.Fingerprint,
+			"risk_score":      strconv.Itoa(f.RiskScore),
+		}
+		if diagnostic != "" {
+			attrs["diagnostic"] = diagnostic
+		}
 		g.AddNode(Node{
-			ID:   nid,
-			Kind: KindCredential,
-			Name: f.Ref,
-			Attrs: map[string]string{
-				"credential_kind": f.Kind,
-				"discovery_ref":   f.Ref,
-				"source_id":       f.SourceID,
-				"run_id":          f.RunID,
-				"provenance":      f.Provenance,
-				"fingerprint":     f.Fingerprint,
-				"risk_score":      strconv.Itoa(f.RiskScore),
-			},
+			ID:    nid,
+			Kind:  KindCredential,
+			Name:  f.Ref,
+			Attrs: attrs,
 		})
 		if f.Provenance != "" {
 			ensureResource(g, f.Provenance)
