@@ -8043,7 +8043,6 @@ export interface NHIReviewCampaignList {
 
 export interface NHIReviewCampaignStartRequest {
   due_at?: string;
-  id?: string;
   items: NHIReviewItemRequest[];
   name: string;
   reviewer_subject?: string;
