@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -74,7 +75,16 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, runtime, err := openConfiguredEventSourceWithCustody(t.Context(), cfg, st, key, true, nil, core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +107,30 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire}); err != nil {
+	requestedEvent, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := eventprotect.KeyRef{TenantID: tenant, ID: requested.KeyID}
+	if err := runtime.custody.Provision(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	creation, err := runtime.custody.CreationEvidence(t.Context(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := eventprivacy.Activated{
+		RegistrationIdentity: registration.ID, OperationID: requested.KeyID,
+		KeyID: requested.KeyID, RetentionNanos: requested.RetentionNanos,
+		RequestedEventID: requestedEvent.ID, RequestedSequence: requestedEvent.Sequence,
+		RequestedAt: requestedEvent.Time, Creation: creation,
+	}
+	wire, err = json.Marshal(activation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(t.Context(), events.Event{ID: requested.KeyID,
+		Type: eventprivacy.EventActivated, TenantID: tenant, Data: wire}); err != nil {
 		t.Fatal(err)
 	}
 	if err := projections.New(st, runtime.projectionOptions()...).Rebuild(t.Context(), log); err != nil {
@@ -170,7 +203,6 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 	if remote.refused.Load() == 0 {
 		t.Fatal("fixture never reached destruction signing after removal")
 	}
-	ref := eventprotect.KeyRef{TenantID: tenant, ID: requested.KeyID}
 	if _, err := os.Stat(filepath.Join(cfg.Privacy.EventProtection.KeyDirectory, ref.TenantID, ref.ID+".key")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("first attempt did not actually unlink owned key material: %v", err)
 	}
@@ -260,7 +292,7 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 	callsBeforeReopen := remote.calls.Load()
 	reopenCtx, cancelReopen := context.WithTimeout(t.Context(), reopenBudget)
 	defer cancelReopen()
-	again, after, err := openConfiguredEventSource(reopenCtx, cfg, againStore, key, true, nil)
+	again, after, err := openConfiguredEventSourceWithCustody(reopenCtx, cfg, againStore, key, true, nil, core)
 	if mode == "missing-original-intent" {
 		if err == nil {
 			_ = again.Close()
@@ -274,7 +306,7 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 		if readErr != nil || !bytes.Equal(current, metadata) {
 			t.Fatal("orphan journal changed despite missing original claim")
 		}
-		raw, reader, readErr := openConfiguredEventSource(t.Context(), cfg, againStore, key, false, nil)
+		raw, reader, readErr := openConfiguredEventSourceWithCustody(t.Context(), cfg, againStore, key, false, nil, core)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}

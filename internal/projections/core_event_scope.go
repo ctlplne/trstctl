@@ -13,11 +13,21 @@ import (
 // can be staged before publication and confined to one tenant during replay.
 // Key custody, tenant lifecycle, and audit authority use separate admission.
 func OrdinaryCoreEvent(event events.Event) bool {
+	return tenantCoreProjectionCandidate(event) && !events.SealedBearingEvent(event)
+}
+
+// ProtectedCoreEvent identifies sealed tenant events whose core read model can
+// be validated in a savepoint before publication without staging a digest of
+// protected event data.
+func ProtectedCoreEvent(event events.Event) bool {
+	return tenantCoreProjectionCandidate(event) && events.SealedBearingEvent(event)
+}
+
+func tenantCoreProjectionCandidate(event events.Event) bool {
 	if _, err := uuid.Parse(event.TenantID); err != nil {
 		return false
 	}
-	return !events.SealedBearingEvent(event) &&
-		CoreEventTypeKnown(event.Type) &&
+	return CoreEventTypeKnown(event.Type) &&
 		!events.RequiresExclusiveKeyStateAdmission(event.Type) &&
 		event.Type != audit.EventTypeArchived &&
 		event.Type != EventTenantRegistered &&

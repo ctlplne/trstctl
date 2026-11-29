@@ -194,7 +194,30 @@ func eventProtectionPostgresBackupFixture(t *testing.T, retention time.Duration,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(request), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire}); err != nil {
+		requestedEvent, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(request), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := eventprotect.KeyRef{TenantID: tenant, ID: request.KeyID}
+		if err := runtime.custody.Provision(t.Context(), ref); err != nil {
+			t.Fatal(err)
+		}
+		creation, err := runtime.custody.CreationEvidence(t.Context(), ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activation := eventprivacy.Activated{
+			RegistrationIdentity: registration.ID, OperationID: request.KeyID,
+			KeyID: request.KeyID, RetentionNanos: request.RetentionNanos,
+			RequestedEventID: requestedEvent.ID, RequestedSequence: requestedEvent.Sequence,
+			RequestedAt: requestedEvent.Time, Creation: creation,
+		}
+		wire, err = json.Marshal(activation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := log.Append(t.Context(), events.Event{ID: request.KeyID,
+			Type: eventprivacy.EventActivated, TenantID: tenant, Data: wire}); err != nil {
 			t.Fatal(err)
 		}
 	}

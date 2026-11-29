@@ -31,3 +31,25 @@ func (p *Projector) PreviewTx(ctx context.Context, tx pgx.Tx, candidate events.E
 	defer cancel()
 	return errors.Join(applyErr, preview.Rollback(rollbackCtx))
 }
+
+// PreviewProtectedCoreTx checks the protected core event and its transactional
+// extensions in one savepoint. Neither read-model writes nor protected data
+// digests survive the preview; ordered replay still applies the published event.
+func (p *Projector) PreviewProtectedCoreTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if p == nil || tx == nil || candidate.ID == "" || candidate.Sequence == 0 ||
+		!ProtectedCoreEvent(candidate) {
+		return errors.New("projections: incomplete protected preappend candidate")
+	}
+	preview, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	previewCtx := context.WithValue(ctx, preappendPreviewContextKey{}, true)
+	applyErr := p.ApplyTx(previewCtx, preview, candidate)
+	if applyErr == nil {
+		applyErr = p.previewTransactionalExtensionsTx(previewCtx, preview, candidate)
+	}
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(applyErr, preview.Rollback(rollbackCtx))
+}

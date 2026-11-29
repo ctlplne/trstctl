@@ -22,6 +22,7 @@ func eventProtectionRuntimeConfigFixture(t *testing.T) *config.Config {
 	t.Helper()
 	base := t.TempDir()
 	cfg := config.Default()
+	cfg.NATS.AllowPlaintextDev = true
 	cfg.NATS.StoreDir = filepath.Join(base, "events")
 	cfg.Postgres.DataDir = filepath.Join(base, "postgres")
 	cfg.Signer.KeyStoreDir = filepath.Join(base, "signer")

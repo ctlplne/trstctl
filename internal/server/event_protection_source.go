@@ -201,13 +201,14 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 			activeProjector = currentProjector()
 		}
 		stageCore := stagedCoreIngressEligible(event)
+		previewProtectedCore := projections.ProtectedCoreEvent(event)
 		// Startup recovery can record verified extension facts before catch-up.
 		// Once the served projector attaches, extension admission uses its rules.
-		if stageCore || (activeProjector != nil && projections.OrdinaryExtensionCandidate(event)) {
+		if stageCore || previewProtectedCore || (activeProjector != nil && projections.OrdinaryExtensionCandidate(event)) {
 			if activeProjector == nil {
 				return events.Event{}, errProjectionAdmissionNotReady
 			}
-			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish, stageCore)
+			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish, stageCore, previewProtectedCore)
 		}
 		var published events.Event
 		err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type,
@@ -237,12 +238,12 @@ func stagedCoreIngressEligible(event events.Event) bool {
 	return projections.OrdinaryCoreEvent(event)
 }
 
-// Stage the core read model or validate extension-only events in the producer's
-// tenant transaction; direct producers get a short projection transaction.
-// Both paths retain key-state admission through publication and SQL commit.
+// Stage ordinary core events or preview protected core and extension events
+// in the producer's tenant transaction. Direct producers get a short projection
+// transaction. Admission remains held through publication and SQL commit.
 func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *projections.Projector,
 	access func() tenantseal.Access, event events.Event,
-	publish func(context.Context) (events.Event, error), stageCore bool,
+	publish func(context.Context) (events.Event, error), stageCore, previewProtectedCore bool,
 ) (events.Event, error) {
 	var published events.Event
 	err := st.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
@@ -293,6 +294,8 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					var stageErr error
 					if stageCore {
 						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
+					} else if previewProtectedCore {
+						stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 					} else {
 						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
 					}

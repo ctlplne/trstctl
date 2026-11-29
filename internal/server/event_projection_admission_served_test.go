@@ -89,6 +89,12 @@ func TestStagedIngressPreservesProtectedControlBoundary(t *testing.T) {
 	if stagedCoreIngressEligible(events.Event{Type: "secret.created", TenantID: tenantID}) {
 		t.Fatal("protected secret entered core staging")
 	}
+	if !projections.ProtectedCoreEvent(events.Event{Type: "secret.created", TenantID: tenantID}) {
+		t.Fatal("protected secret skipped core preview")
+	}
+	if projections.ProtectedCoreEvent(events.Event{Type: projections.EventTenantOffboarded, TenantID: tenantID}) {
+		t.Fatal("tenant lifecycle entered protected core preview")
+	}
 	if !stagedCoreIngressEligible(events.Event{Type: projections.EventOwnerCreated, TenantID: tenantID}) {
 		t.Fatal("ordinary core event skipped staged validation")
 	}

@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -31,7 +32,16 @@ func TestEventProtectionSnapshotCaptureProtectsTenantPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer signer.Close()
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deployment.Destroy()
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, signer.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, runtime, err := openConfiguredEventSourceWithCustody(t.Context(), cfg, st, key, true, nil, core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +132,16 @@ func TestEventProtectionSnapshotRestoreHonorsCurrentDestruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer signer.Close()
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deployment.Destroy()
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, signer.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, runtime, err := openConfiguredEventSourceWithCustody(t.Context(), cfg, st, key, true, nil, core)
 	if err != nil {
 		t.Fatal(err)
 	}

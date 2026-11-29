@@ -75,7 +75,30 @@ func eventProtectionCompletedRebuild(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire}); err != nil {
+	requestedEvent, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := eventprotect.KeyRef{TenantID: tenant, ID: requested.KeyID}
+	if err := runtime.custody.Provision(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	creation, err := runtime.custody.CreationEvidence(t.Context(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := eventprivacy.Activated{
+		RegistrationIdentity: registration.ID, OperationID: requested.KeyID,
+		KeyID: requested.KeyID, RetentionNanos: requested.RetentionNanos,
+		RequestedEventID: requestedEvent.ID, RequestedSequence: requestedEvent.Sequence,
+		RequestedAt: requestedEvent.Time, Creation: creation,
+	}
+	wire, err = json.Marshal(activation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(t.Context(), events.Event{ID: requested.KeyID,
+		Type: eventprivacy.EventActivated, TenantID: tenant, Data: wire}); err != nil {
 		t.Fatal(err)
 	}
 	if err := projections.New(st, runtime.projectionOptions()...).Rebuild(t.Context(), log); err != nil {
@@ -134,11 +157,15 @@ func eventProtectionCompletedRebuild(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	syncWire, err := json.Marshal(projections.SecretSyncQueued{ID: "erased-rebuild-sync", SecretName: "erased/database", SecretVersion: 1, Target: "ci", RemoteKey: "TOKEN", ValueDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", IdempotencyKey: "erased-rebuild-sync-command", Sealed: syncSealed})
+	epoch, err := st.ApplicationSecretTenantEpoch(t.Context(), tenant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []events.Event{{Type: projections.EventDynamicSecretLeasePending, Data: pendingWire}, {Type: projections.EventSecretSyncQueued, Data: syncWire}} {
+	syncWire, err := json.Marshal(projections.SecretSyncQueued{TenantEpoch: epoch, ID: "erased-rebuild-sync", SecretName: "erased/database", SecretVersion: 1, Target: "ci", RemoteKey: "TOKEN", ValueDigest: crypto.SHA256Hex([]byte("private preflight value")), IdempotencyKey: "erased-rebuild-sync-command", Sealed: syncSealed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []events.Event{{Type: projections.EventDynamicSecretLeasePending, Data: pendingWire}, {ID: store.SecretSyncQueuedEventID(tenant, "erased-rebuild-sync"), Type: projections.EventSecretSyncQueued, SchemaVersion: projections.SecretSyncEventSchemaVersion, Data: syncWire}} {
 		event.TenantID = tenant
 		if stored, err := log.Append(t.Context(), event); err != nil || stored.Protection == nil {
 			t.Fatalf("private preflight source fixture not protected: %v", err)
@@ -165,7 +192,6 @@ func eventProtectionCompletedRebuild(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	eventKeyAssertNoTenantSQLResidue(t, st, tenant)
-	ref := eventprotect.KeyRef{TenantID: tenant, ID: requested.KeyID}
 	receipt, erased, err := runtime.custody.DestructionReceipt(t.Context(), ref)
 	if err != nil || !erased {
 		t.Fatalf("no actual signed destruction: %v", err)
