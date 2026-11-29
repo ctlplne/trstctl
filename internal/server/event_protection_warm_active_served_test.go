@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -42,7 +43,16 @@ func eventProtectionActiveWarmRecovery(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(signer.Close)
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deployment.Destroy)
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, signer.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, runtime, err := openConfiguredEventSourceWithCustody(t.Context(), cfg, st, key, true, nil, core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +75,27 @@ func eventProtectionActiveWarmRecovery(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire}); err != nil {
+	requestEvent, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(requested), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := eventprotect.KeyRef{TenantID: tenant, ID: requested.KeyID}
+	if err := runtime.custody.Provision(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	creation, err := runtime.custody.CreationEvidence(t.Context(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := eventprivacy.Activated{RegistrationIdentity: registration.ID, OperationID: requested.KeyID,
+		KeyID: requested.KeyID, RetentionNanos: requested.RetentionNanos, RequestedEventID: requestEvent.ID,
+		RequestedSequence: requestEvent.Sequence, RequestedAt: requestEvent.Time, Creation: creation}
+	wire, err = json.Marshal(activation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(t.Context(), events.Event{ID: requested.KeyID, Type: eventprivacy.EventActivated,
+		TenantID: tenant, Data: wire}); err != nil {
 		t.Fatal(err)
 	}
 	if err := projections.New(st, runtime.projectionOptions()...).Rebuild(t.Context(), log); err != nil {

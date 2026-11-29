@@ -5,13 +5,11 @@ package server
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/seal"
-	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
@@ -32,34 +30,16 @@ func (unusedAdmissionKeys) WithKey(context.Context, eventprotect.KeyRef, func(se
 // The live PostgreSQL fence can briefly belong to a projector when a KMIP
 // mutation or another event producer attempts its immutable append. Admission
 // should wait before executing the publication callback and append only once.
-func TestProtectedEventAppendWaitsForTenantAdmissionBeforePublication(t *testing.T) {
+func TestTenantEventAppendWaitsForAdmissionBeforePublication(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	dsn := serverTestPostgresDSN(t)
-	st, err := store.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	resetServerTestStore(t, st)
-	const tenant = "11111111-1111-4111-8111-111111111111"
-	cfg := config.Default()
-	cfg.Postgres = config.Postgres{Mode: config.PostgresExternal, DSN: dsn}
-	cfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}
-	cfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
-	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "credential-kek.bin")
-	configureExternalAuditTestSigner(t, cfg)
-	token, err := RunTokenCreate(ctx, cfg, TokenCreateOptions{TenantID: tenant, TenantName: "contention", Subject: "setup"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret.Wipe(token)
+	h := newOperatingServedHarness(t, config.Protocols{})
+	st := h.store
+	tenant := h.tenant
 
 	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		events.WithEventProtection(events.EventProtection{Admission: legacyStoreAdmission{st}, Keys: unusedAdmissionKeys{}}))
+		events.WithEventProtection(events.EventProtection{Admission: legacyStoreAdmission{st}, Keys: unusedAdmissionKeys{}}),
+		CustodyValidatedEventIngressOption(st, publicJournalIngressAccess{}))
 	if err != nil {
 		t.Fatal(err)
 	}
