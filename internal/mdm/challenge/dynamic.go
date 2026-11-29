@@ -108,7 +108,9 @@ func VerifyDynamic(tenantID string, policy DynamicPolicy, token string, now time
 	expb, err1 := dec(parts[2])
 	nonce, err2 := dec(parts[3])
 	mac, err3 := dec(parts[4])
-	if err1 != nil || err2 != nil || err3 != nil || len(expb) != 8 || len(nonce) != 12 {
+	enc := base64.RawURLEncoding.EncodeToString
+	if err1 != nil || err2 != nil || err3 != nil || len(expb) != 8 || len(nonce) != 12 || len(mac) != 32 ||
+		enc(expb) != parts[2] || enc(nonce) != parts[3] || enc(mac) != parts[4] {
 		return "", time.Time{}, ErrDynamicChallengeMalformed
 	}
 	if !crypto.ConstantTimeEqual(mac, dynamicMAC(tenantID, policy, expb, nonce)) {
@@ -118,7 +120,7 @@ func VerifyDynamic(tenantID string, policy DynamicPolicy, token string, now time
 	if now.After(expires) {
 		return "", time.Time{}, ErrDynamicChallengeExpired
 	}
-	return parts[3], expires, nil
+	return enc(nonce), expires, nil
 }
 
 func dynamicParts(token string) ([]string, error) {
@@ -126,10 +128,28 @@ func dynamicParts(token string) ([]string, error) {
 		return nil, ErrDynamicChallengeMalformed
 	}
 	parts := strings.Split(token, ".")
-	if len(parts) != 5 || parts[1] == "" {
+	if len(parts) != 5 || parts[1] == "" ||
+		!canonicalDynamicAlphabet(parts[2]) ||
+		!canonicalDynamicAlphabet(parts[3]) ||
+		!canonicalDynamicAlphabet(parts[4]) {
 		return nil, ErrDynamicChallengeMalformed
 	}
 	return parts, nil
+}
+
+func canonicalDynamicAlphabet(field string) bool {
+	if field == "" {
+		return false
+	}
+	for i := 0; i < len(field); i++ {
+		c := field[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+			(c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func dynamicMAC(tenantID string, policy DynamicPolicy, expb, nonce []byte) []byte {

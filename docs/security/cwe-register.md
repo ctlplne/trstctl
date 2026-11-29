@@ -1418,7 +1418,7 @@ not this file.
 | `internal/mdm/challenge/challenge.go:79` | unix-epoch seconds round-trip; in int64 range until year 292e9 (CWE-190) |
 | `internal/mdm/challenge/challenge.go:90` | unix-epoch seconds round-trip; in int64 range until year 292e9 (CWE-190) |
 | `internal/mdm/challenge/dynamic.go:80` | unix-epoch seconds; in int64 range until year 292e9 (CWE-190) |
-| `internal/mdm/challenge/dynamic.go:117` | unix-epoch seconds round-trip (CWE-190) |
+| `internal/mdm/challenge/dynamic.go:119` | unix-epoch seconds round-trip (CWE-190) |
 | `internal/netsec/relay_egress.go:157` | LookupPort returned 0-65535, checked above (CWE-190) |
 | `internal/objectstore/s3.go:407` | page is at most listPageSize (CWE-190) |
 | `internal/objectstore/s3.go:489` | limit is at most listPageSize (CWE-190) |

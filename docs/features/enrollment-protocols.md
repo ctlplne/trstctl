@@ -376,7 +376,9 @@ as `challenge_path`). In Jamf Pro that is the SCEP payload's challenge type
 username and password. Each challenge names its policy, is bound to the tenant,
 the policy, its certificate profile and its challenge rotation version, expires
 after an hour, and is consumed once in the same durable fence as Intune
-challenges. A wrong credential gets 401 and any other policy 404; the page is
+challenges. Send the challenge page's value unchanged: its encoded fields must
+have canonical base64url spelling so each challenge has one durable fence
+identity. A wrong credential gets 401 and any other policy 404; the page is
 rate limited per tenant. Rotating the credential, or the policy's challenge
 version, invalidates every outstanding challenge. A static shared challenge is
 not offered because it cannot be single-use.

@@ -93,6 +93,65 @@ func TestDynamicChallengeIsBoundToTenantPolicyProfileAndRotation(t *testing.T) {
 	}
 }
 
+func TestDynamicChallengeRequiresCanonicalEncoding(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	policy := dynamicPolicy("jamf:correct horse")
+	token, _, err := challenge.IssueDynamic(dynTenant, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token, ".")
+	nonce, _, err := challenge.VerifyDynamic(dynTenant, policy, token, now)
+	if err != nil || nonce != parts[3] {
+		t.Fatalf("canonical nonce = %q, err = %v", nonce, err)
+	}
+	for _, field := range []int{2, 3, 4} {
+		changed := append([]string(nil), parts...)
+		changed[field] = changed[field][:2] + "\n" + changed[field][2:]
+		if _, _, err := challenge.VerifyDynamic(dynTenant, policy, strings.Join(changed, "."), now); !errors.Is(err, challenge.ErrDynamicChallengeMalformed) {
+			t.Fatalf("field %d encoding error = %v", field, err)
+		}
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := parts[2][len(parts[2])-1]
+	position := strings.IndexByte(alphabet, last)
+	if position < 0 || position%4 != 0 {
+		t.Fatalf("unexpected canonical final digit %q", last)
+	}
+	changed := append([]string(nil), parts...)
+	changed[2] = changed[2][:len(changed[2])-1] + string(alphabet[position+1])
+	if _, _, err := challenge.VerifyDynamic(dynTenant, policy, strings.Join(changed, "."), now); !errors.Is(err, challenge.ErrDynamicChallengeMalformed) {
+		t.Fatalf("noncanonical final digit error = %v", err)
+	}
+}
+
+func TestDynamicChallengeValidatorKeepsOneCanonicalFence(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	policy := dynamicPolicy("jamf:correct horse")
+	token, _, err := challenge.IssueDynamic(dynTenant, policy, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fence{}
+	resolve := func(context.Context, string, string) (challenge.DynamicPolicy, error) {
+		return dynamicPolicy("jamf:correct horse"), nil
+	}
+	validator := challenge.NewDynamicChallengeValidator(dynTenant, resolve, f.consume, nil, func() time.Time { return now })
+	request := challenge.IntuneChallengeRequest{TenantID: dynTenant, Challenge: token}
+	if _, err := validator.ValidateProfile(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token, ".")
+	parts[3] = parts[3][:2] + "\n" + parts[3][2:]
+	request.Challenge = strings.Join(parts, ".")
+	if _, err := validator.ValidateProfile(context.Background(), request); !errors.Is(err, challenge.ErrDynamicChallengeMalformed) {
+		t.Fatalf("noncanonical challenge error = %v", err)
+	}
+	if len(f.seen) != 1 {
+		t.Fatalf("canonical fence count = %d", len(f.seen))
+	}
+}
+
 func TestDynamicChallengeValidatorConsumesOnceAndReturnsThePolicyProfile(t *testing.T) {
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	token, _, err := challenge.IssueDynamic(dynTenant, dynamicPolicy("jamf:correct horse"), now)
