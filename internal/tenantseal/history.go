@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
@@ -122,7 +124,7 @@ func (r *HistoryRewrapper) fromSource(containerDomain []byte) bool {
 // remain in the signature so callers can record precise failure evidence; the
 // rewrite itself recognizes authenticated container formats rather than a
 // brittle allowlist of event names.
-func (r *HistoryRewrapper) Transform(_ string, _ int, data []byte) ([]byte, bool, error) {
+func (r *HistoryRewrapper) Transform(eventType string, _ int, data []byte) ([]byte, bool, error) {
 	if bytes.HasPrefix(data, []byte("CSL1")) {
 		next, changed, err := r.rewriteContainer(data)
 		if err != nil {
@@ -137,7 +139,14 @@ func (r *HistoryRewrapper) Transform(_ string, _ int, data []byte) ([]byte, bool
 	if err != nil {
 		return nil, false, err
 	}
-	changed, err := r.rewriteValue(&value, 0)
+	// Declared sealed fields require a complete scan. Ordinary text in the
+	// same event remains inert unless it authenticates as a source container.
+	declared := events.SealedBearingEvent(events.Event{Type: eventType})
+	strictRoot := false
+	if root, ok := value.(map[string]any); ok {
+		strictRoot = declared && isPopulatedLegacyEnvelope(root)
+	}
+	changed, err := r.rewriteValue(&value, 0, strictRoot, declared)
 	if err != nil {
 		return nil, false, err
 	}
@@ -204,6 +213,9 @@ func (r *HistoryRewrapper) validateRewrappedPair(before, after []byte) error {
 
 func (r *HistoryRewrapper) validateValuePair(before, after any, depth int) (bool, error) {
 	if depth > maxNestedHistoryDepth {
+		if reflect.DeepEqual(before, after) {
+			return false, nil
+		}
 		return false, errors.New("tenantseal: nested event payload exceeds rewrite depth")
 	}
 	switch beforeTyped := before.(type) {
@@ -243,6 +255,9 @@ func (r *HistoryRewrapper) validateValuePair(before, after any, depth int) (bool
 		afterTyped, ok := after.(string)
 		if !ok {
 			return false, errors.New("tenantseal: history rewrite changed JSON scalar type")
+		}
+		if beforeTyped == afterTyped {
+			return false, nil
 		}
 		beforeDecoded, beforeErr := base64.StdEncoding.DecodeString(beforeTyped)
 		afterDecoded, afterErr := base64.StdEncoding.DecodeString(afterTyped)
@@ -325,18 +340,25 @@ func scalarValuesEqual(before, after any) bool {
 	}
 }
 
-func (r *HistoryRewrapper) rewriteValue(value *any, depth int) (bool, error) {
+func (r *HistoryRewrapper) rewriteValue(value *any, depth int, strict, declared bool) (bool, error) {
 	if depth > maxNestedHistoryDepth {
+		if !strict {
+			return false, nil
+		}
 		return false, errors.New("tenantseal: nested event payload exceeds rewrite depth")
 	}
 	switch typed := (*value).(type) {
 	case map[string]any:
-		if isPopulatedLegacyEnvelope(typed) {
+		if strict && isPopulatedLegacyEnvelope(typed) {
 			return false, ErrLegacyEnvelope
 		}
 		changed := false
 		for key, child := range typed {
-			childChanged, err := r.rewriteValue(&child, depth+1)
+			name := strings.ToLower(key)
+			childStrict := strict || (declared && (name == "sealed" || name == "envelope" ||
+				name == "requester_sealed" || strings.HasPrefix(name, "sealed_") ||
+				name == "ciphertext" || strings.HasPrefix(name, "ciphertext_")))
+			childChanged, err := r.rewriteValue(&child, depth+1, childStrict, declared)
 			if err != nil {
 				return false, err
 			}
@@ -349,7 +371,7 @@ func (r *HistoryRewrapper) rewriteValue(value *any, depth int) (bool, error) {
 	case []any:
 		changed := false
 		for index, child := range typed {
-			childChanged, err := r.rewriteValue(&child, depth+1)
+			childChanged, err := r.rewriteValue(&child, depth+1, strict, declared)
 			if err != nil {
 				return false, err
 			}
@@ -367,6 +389,9 @@ func (r *HistoryRewrapper) rewriteValue(value *any, depth int) (bool, error) {
 		if bytes.HasPrefix(decoded, []byte("CSL1")) {
 			next, changed, err := r.rewriteContainer(decoded)
 			if err != nil {
+				if !strict {
+					return false, nil
+				}
 				return false, err
 			}
 			if changed {
@@ -381,7 +406,7 @@ func (r *HistoryRewrapper) rewriteValue(value *any, depth int) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		changed, err := r.rewriteValue(&nested, depth+1)
+		changed, err := r.rewriteValue(&nested, depth+1, strict, strict && declared)
 		if err != nil || !changed {
 			return changed, err
 		}
