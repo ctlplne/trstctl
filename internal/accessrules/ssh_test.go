@@ -4,6 +4,7 @@ package accessrules
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,8 +47,52 @@ func TestSSHCommandPositionsExcludeArgumentsAndExposeGuardrailLimits(t *testing.
 	}
 }
 
+func TestSSHCommandPositionsPreserveRedirectionsAndShellClauses(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    []string
+	}{
+		{"2>&1 sudo rm -rf /srv", []string{"sudo"}},
+		{">&2 reboot", []string{"reboot"}},
+		{"<&0 rm /owned/file", []string{"rm"}},
+		{"2>&- systemctl stop example", []string{"systemctl"}},
+		{"&>/tmp/command.log bash -c true", []string{"bash"}},
+		{"&>>/tmp/command.log bash -c true", []string{"bash"}},
+		{">|/tmp/command.log bash -c true", []string{"bash"}},
+		{"case x in x) reboot;; esac", []string{"reboot"}},
+		{"MODE=${VALUE} rm /owned/file", []string{"rm"}},
+	} {
+		got, err := SSHOperations([]byte(tc.command))
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%q: got %v, %v; want %v", tc.command, got, err, tc.want)
+		}
+	}
+	ops, err := SSHRuleOperations([]byte("2>&1 sudo rm -rf /srv"))
+	if err != nil || !slices.Equal(ops, []string{SSHRiskBulkDelete, "sudo"}) {
+		t.Errorf("rule facts after descriptor redirection: %v, %v", ops, err)
+	}
+	const ruleID = "11111111-1111-4111-8111-111111111111"
+	rules, err := CanonicalRules([]Rule{{ID: ruleID, Name: "Privileged commands", Enabled: true, Protocol: "ssh", Operations: []string{"sudo"}, Effect: EffectBlock}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := ForTarget("22222222-2222-4222-8222-222222222222", 1, rules, "ssh")
+	for descriptor := 0; descriptor < 64; descriptor++ {
+		command := []byte("2>&" + strconv.Itoa(descriptor) + " sudo rm -rf /srv")
+		facts, err := SSHRuleOperations(command)
+		if err != nil || !slices.Equal(Match(policy, facts), []string{ruleID}) {
+			t.Errorf("descriptor %d: facts %v, match %v, error %v", descriptor, facts, Match(policy, facts), err)
+		}
+	}
+	for _, command := range []string{"2>&", "MODE=${VALUE rm /owned/file", "${COMMAND} /owned/file", "${PREFIX}rm /owned/file", "MODE=${VALUE:-\"default\"} rm /owned/file"} {
+		if _, err := SSHRuleOperations([]byte(command)); err == nil {
+			t.Errorf("incomplete shell syntax was inspectable: %q", command)
+		}
+	}
+}
+
 func FuzzSSHOperationMetadata(f *testing.F) {
-	for _, raw := range []string{"rm /owned/file", "sh -c 'rm file'", "X='value' rm file", "echo $(rm file)", "cat <<EOF\nrm file\nEOF", "'unterminated"} {
+	for _, raw := range []string{"rm /owned/file", "sh -c 'rm file'", "X='value' rm file", "echo $(rm file)", "cat <<EOF\nrm file\nEOF", "'unterminated", "2>&1 sudo rm -rf /srv", "MODE=${VALUE} rm /owned/file", "case x in x) reboot;; esac"} {
 		f.Add([]byte(raw))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {

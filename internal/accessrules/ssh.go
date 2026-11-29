@@ -24,6 +24,14 @@ func SSHOperations(raw []byte) ([]string, error) {
 			i++
 			continue
 		}
+		if next, target, ok, err := sshRedirection(raw, i); ok {
+			if err != nil {
+				return nil, err
+			}
+			redirect = target
+			i = next
+			continue
+		}
 		if c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == '{' {
 			command = true
 			redirect = false
@@ -31,7 +39,7 @@ func SSHOperations(raw []byte) ([]string, error) {
 			continue
 		}
 		if c == ')' || c == '}' {
-			command = false
+			command = c == ')'
 			i++
 			continue
 		}
@@ -48,19 +56,15 @@ func SSHOperations(raw []byte) ([]string, error) {
 			}
 			if n < len(raw) && (raw[n] == '<' || raw[n] == '>') {
 				i = n
-				c = raw[i]
+				if next, target, ok, err := sshRedirection(raw, i); ok {
+					if err != nil {
+						return nil, err
+					}
+					redirect = target
+					i = next
+					continue
+				}
 			}
-		}
-		if c == '<' || c == '>' {
-			if c == '<' && i+1 < len(raw) && raw[i+1] == '<' {
-				return nil, ErrUninspectable
-			}
-			redirect = true
-			i++
-			if i < len(raw) && raw[i] == c {
-				i++
-			}
-			continue
 		}
 		capture := command && !redirect
 		word, next, dynamic, quoted, err := sshCommandWord(raw, i, capture)
@@ -85,23 +89,60 @@ func SSHOperations(raw []byte) ([]string, error) {
 			clear(word)
 			continue
 		}
+		if dynamic {
+			clear(word)
+			return nil, ErrUninspectable
+		}
 		command = false
-		if !dynamic {
-			base := word
-			if n := bytes.LastIndexByte(base, '/'); n >= 0 {
-				base = base[n+1:]
-			}
-			for _, name := range sshOperationNames {
-				if bytes.Equal(base, []byte(name)) && !slices.Contains(out, name) {
-					out = append(out, name)
-					break
-				}
+		base := word
+		if n := bytes.LastIndexByte(base, '/'); n >= 0 {
+			base = base[n+1:]
+		}
+		for _, name := range sshOperationNames {
+			if bytes.Equal(base, []byte(name)) && !slices.Contains(out, name) {
+				out = append(out, name)
+				break
 			}
 		}
 		clear(word)
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// sshRedirection returns the first byte after a shell redirection operator.
+// A descriptor target is part of the operator; a path target is the next word.
+func sshRedirection(raw []byte, start int) (int, bool, bool, error) {
+	i := start
+	if raw[i] == '&' && i+1 < len(raw) && raw[i+1] == '>' {
+		i++
+	} else if raw[i] != '<' && raw[i] != '>' {
+		return 0, false, false, nil
+	}
+	c := raw[i]
+	if c == '<' && i+1 < len(raw) && raw[i+1] == '<' {
+		return 0, false, true, ErrUninspectable
+	}
+	i++
+	if i < len(raw) && (raw[i] == c || c == '>' && raw[i] == '|') {
+		i++
+	} else if i < len(raw) && raw[i] == '&' {
+		i++
+		if i < len(raw) && raw[i] == '-' {
+			return i + 1, false, true, nil
+		}
+		startDescriptor := i
+		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
+			i++
+		}
+		if i > startDescriptor {
+			return i, false, true, nil
+		}
+		if i == len(raw) {
+			return 0, false, true, ErrUninspectable
+		}
+	}
+	return i, true, true, nil
 }
 
 func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, bool, error) {
@@ -118,6 +159,42 @@ func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, boo
 	i := start
 	for i < len(raw) {
 		c := raw[i]
+		if c == '$' && i+1 < len(raw) && raw[i+1] == '{' {
+			dynamic = true
+			add(c)
+			i++
+			depth := 0
+			for i < len(raw) {
+				c = raw[i]
+				if c == '\'' || c == '"' || c == '`' {
+					clear(word)
+					return nil, 0, false, false, ErrUninspectable
+				}
+				if c == '\\' && i+1 < len(raw) {
+					add(c)
+					i++
+					add(raw[i])
+					i++
+					continue
+				}
+				switch c {
+				case '{':
+					depth++
+				case '}':
+					depth--
+				}
+				add(c)
+				i++
+				if depth == 0 {
+					break
+				}
+			}
+			if depth != 0 {
+				clear(word)
+				return nil, 0, false, false, ErrUninspectable
+			}
+			continue
+		}
 		if bytes.IndexByte([]byte(" \t\r\n;|&(){}<>"), c) >= 0 {
 			break
 		}

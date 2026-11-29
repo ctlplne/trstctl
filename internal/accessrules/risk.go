@@ -421,6 +421,14 @@ func SSHRiskCategories(raw []byte) ([]string, error) {
 	redirect, redirectOut := false, false
 	for i := 0; i < len(raw); {
 		c := raw[i]
+		if next, target, ok, err := sshRedirection(raw, i); ok {
+			if err != nil {
+				return nil, err
+			}
+			redirect, redirectOut = target, c == '>' || c == '&'
+			i = next
+			continue
+		}
 		switch c {
 		case ' ', '\t', '\r':
 			i++
@@ -432,16 +440,6 @@ func SSHRiskCategories(raw []byte) ([]string, error) {
 			continue
 		case '#':
 			for i < len(raw) && raw[i] != '\n' {
-				i++
-			}
-			continue
-		case '<', '>':
-			if c == '<' && i+1 < len(raw) && raw[i+1] == '<' {
-				return nil, ErrUninspectable
-			}
-			redirect, redirectOut = true, c == '>'
-			i++
-			for i < len(raw) && (raw[i] == c || raw[i] == '|' || raw[i] == '&') {
 				i++
 			}
 			continue
