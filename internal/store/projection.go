@@ -507,18 +507,23 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE certificates
-		    SET owner_id = $2, subject = $3, sans = $4, issuer = $5, serial = $6,
-		        key_algorithm = $8,
-		        not_before = CASE WHEN validity_anchor IS NULL THEN $9 ELSE not_before END,
-		        not_after = CASE WHEN validity_anchor IS NULL THEN $10 ELSE not_after END,
+		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE $2 END,
+		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
+		        sans = CASE WHEN $28::boolean THEN sans ELSE $4 END,
+		        issuer = CASE WHEN $28::boolean THEN issuer ELSE $5 END,
+		        serial = CASE WHEN $28::boolean THEN serial ELSE $6 END,
+		        key_algorithm = CASE WHEN $28::boolean THEN key_algorithm ELSE $8 END,
+		        not_before = CASE WHEN NOT $28::boolean AND validity_anchor IS NULL THEN $9 ELSE not_before END,
+		        not_after = CASE WHEN NOT $28::boolean AND validity_anchor IS NULL THEN $10 ELSE not_after END,
 		        validity_anchor = coalesce(validity_anchor, $23),
-		        deployment_location = $11, source = $12,
+		        deployment_location = $11,
+		        source = CASE WHEN $28::boolean THEN source ELSE $12 END,
 		        certificate_der = CASE WHEN octet_length($13::bytea) > 0 THEN $13 ELSE certificate_der END,
 		        certificate_pem = CASE WHEN octet_length($14::bytea) > 0 THEN $14 ELSE certificate_pem END,
 		        issuance_response = CASE WHEN octet_length($15::bytea) > 0 THEN $15 ELSE issuance_response END,
 		        issuance_idempotency_key = CASE WHEN $16::text <> '' THEN $16 ELSE issuance_idempotency_key END,
 		        issuance_request_binding = CASE WHEN $17::text <> '' THEN $17 ELSE issuance_request_binding END,
-		        replaces_id = $18,
+		        replaces_id = CASE WHEN $28::boolean THEN replaces_id ELSE $18 END,
 		        -- An external CA returns the public certificate before the edge
 		        -- collector's CSR correlation supplies the custody fact. Permit
 		        -- that one-way UNKNOWN -> KNOWN enrichment, but never erase or
@@ -563,7 +568,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly)
 	if err != nil {
 		return err
 	}

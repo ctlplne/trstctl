@@ -154,7 +154,7 @@ func TestRequesterRenewalRefusesMissingOrMismatchedCustodyBeforeSigner(t *testin
 	}
 	other := ident
 	other.ID = "22222222-2222-4222-8222-222222222222"
-	if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, other, old, ident.Name, []string{ident.Name}, "negative"); err == nil {
+	if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, other, old, "negative"); err == nil {
 		t.Fatal("same-name identity borrowed another transition")
 	}
 	if _, err := h.store.IdentityRenewalCSR(ctx, "22222222-2222-2222-2222-222222222222", ident.ID, old.ID); err == nil {
@@ -163,13 +163,13 @@ func TestRequesterRenewalRefusesMissingOrMismatchedCustodyBeforeSigner(t *testin
 	for _, origin := range []string{"", "unknown", "host_agent"} {
 		copy := old
 		copy.KeyOrigin = origin
-		if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, copy, ident.Name, []string{ident.Name}, "negative"); err == nil {
+		if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, copy, "negative"); err == nil {
 			t.Fatalf("unproved custody %q accepted", origin)
 		}
 	}
 	copy := old
 	copy.Fingerprint = "wrong"
-	if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, copy, ident.Name, []string{ident.Name}, "negative"); err == nil {
+	if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, copy, "negative"); err == nil {
 		t.Fatal("predecessor bytes did not bind fingerprint")
 	}
 	otherKey, err := crypto.GenerateHostSubjectKey(ident.Name, []string{ident.Name})
@@ -187,7 +187,7 @@ func TestRequesterRenewalRefusesMissingOrMismatchedCustodyBeforeSigner(t *testin
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, old, ident.Name, []string{ident.Name}, "negative"); err == nil {
+		if _, err := h.handler.mintServedLeafForRenewal(ctx, h.tenant, ident, old, "negative"); err == nil {
 			t.Fatal("missing, malformed or wrong-key transition admitted")
 		}
 	}

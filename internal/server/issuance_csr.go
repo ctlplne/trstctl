@@ -70,7 +70,7 @@ func (d *issuanceDispatcher) mintServedLeafForTrigger(ctx context.Context, tenan
 // protocol/agent flow. Only an explicitly recorded legacy control-plane key
 // can use the existing announced control-plane generation path.
 func (d *issuanceDispatcher) mintServedLeafForRenewal(
-	ctx context.Context, tenantID string, ident store.Identity, predecessor store.Certificate, commonName string, dnsNames []string, issueKey string,
+	ctx context.Context, tenantID string, ident store.Identity, predecessor store.Certificate, issueKey string,
 	issuance ...*store.OperationApprovalIssuanceBinding,
 ) (issuedLeafMaterial, error) {
 	selection, err := endpointIssuingAuthority(ident.Attributes)
@@ -95,8 +95,29 @@ func (d *issuanceDispatcher) mintServedLeafForRenewal(
 	if err := d.requireControlPlaneKeygen(ctx, tenantID); err != nil {
 		return issuedLeafMaterial{}, err
 	}
+	commonName, dnsNames, err := verifiedControlPlaneRenewalNames(predecessor)
+	if err != nil {
+		return issuedLeafMaterial{}, err
+	}
 	d.recordServerSideKeygenDeprecation(ctx, tenantID, ident)
 	return d.mintServedLeafMaterialForSelection(ctx, tenantID, ident.OwnerID, commonName, dnsNames, selection, issueKey, issuance...)
+}
+
+func verifiedControlPlaneRenewalNames(predecessor store.Certificate) (string, []string, error) {
+	info, err := certinfo.InspectDER(predecessor.CertificateDER)
+	if err != nil || info.SHA256Fingerprint != predecessor.Fingerprint {
+		return "", nil, errors.New("server: control-plane renewal requires the retained predecessor certificate")
+	}
+	if info.IsCA || len(info.DNSNames) == 0 || len(info.IPAddresses) != 0 ||
+		len(info.EmailAddresses) != 0 || len(info.URIs) != 0 || len(info.SmtpUTF8Mailboxes) != 0 {
+		return "", nil, errors.New("server: control-plane renewal requires a DNS-only predecessor leaf")
+	}
+	dnsNames := append([]string(nil), info.DNSNames...)
+	commonName := info.CommonName
+	if commonName == "" && len(dnsNames) > 0 {
+		commonName = dnsNames[0]
+	}
+	return commonName, dnsNames, nil
 }
 
 // Existing crypto-boundary parsers supply both verified request attributes and

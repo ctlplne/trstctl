@@ -1031,14 +1031,6 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 	deployFingerprint := ""
 	defer func() { deployMaterial.destroyKey() }()
 	for _, old := range certs {
-		dnsNames := old.SANs
-		if len(dnsNames) == 0 {
-			dnsNames = []string{ident.Name}
-		}
-		commonName := ident.Name
-		if len(dnsNames) > 0 {
-			commonName = dnsNames[0]
-		}
 		// B2: a renewal honors the identity's CSR exactly as first
 		// issuance does.
 		//
@@ -1051,7 +1043,7 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		// the server-side-keygen deprecation event the issue path emits.
 		// Custody that degrades automatically is worse than custody that
 		// was never claimed, because the claim outlives the property.
-		material, err := d.mintServedLeafForRenewal(withLeafSlot(ctx, old.ID), m.TenantID, ident, old, commonName, dnsNames, idemKey, binding)
+		material, err := d.mintServedLeafForRenewal(withLeafSlot(ctx, old.ID), m.TenantID, ident, old, idemKey, binding)
 		if err != nil {
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 			return nil, err

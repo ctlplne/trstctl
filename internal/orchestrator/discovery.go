@@ -962,7 +962,7 @@ func (o *Orchestrator) RecordCertificateWithEventID(ctx context.Context, tenantI
 		return store.Certificate{}, err
 	}
 	if _, err := o.emitPreparedExact(ctx, events.Event{
-		ID: eventID, Type: projections.EventCertificateRecorded, TenantID: tenantID, Data: payload,
+		ID: eventID, Type: projections.EventCertificateRecorded, SchemaVersion: certificateRecordingSchema(in), TenantID: tenantID, Data: payload,
 	}); err != nil {
 		return store.Certificate{}, err
 	}

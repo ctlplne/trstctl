@@ -77,8 +77,9 @@ func (s *relayScanSink) Record(_ context.Context, f netscan.Found) error {
 	finding.ChainSPKISHA256 = f.Keys.ChainSPKISHA256
 	finding.ChainCertSHA256 = f.Keys.ChainCertSHA256
 	finding.WeakKeyChecks = f.Keys.WeakKeyChecks
+	finding.CertificateDER = f.Keys.LeafDER
 	if s.keepChain {
-		finding.CertificateDER, finding.ChainDER = f.Keys.LeafDER, f.Keys.ChainDER
+		finding.ChainDER = f.Keys.ChainDER
 	}
 	s.findings = append(s.findings, finding)
 	return nil

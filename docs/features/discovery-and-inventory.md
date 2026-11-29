@@ -98,6 +98,15 @@ to search historical revoked and superseded rows as well.
 
 ### Recover the certificate behind a scanned row
 
+For a relay TLS scan, the control plane parses the leaf certificate and checks its
+SHA-256 fingerprint before recording its subject, names, issuer, serial, and
+validity. The relay sends the public leaf bytes for this check even when scanned
+certificate retention is off. With retention off, the control plane discards those
+bytes after validation. A later scan records the observed location without
+changing an existing certificate's issued identity or custody fields. Relays
+that omit the public leaf bytes must be upgraded before their TLS findings can
+enter certificate inventory.
+
 Some paths record what a certificate says without the certificate itself: a network
 scan or a cloud listing without `agent_channel.probe_scanned_certificates`, an older
 import. With that setting on, a `cloud_certificate` run keeps the certificate the

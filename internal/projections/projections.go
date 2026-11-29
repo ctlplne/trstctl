@@ -7170,7 +7170,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Issuer: pl.Issuer, Serial: pl.Serial, Fingerprint: pl.Fingerprint, KeyAlgorithm: pl.KeyAlgorithm,
 			NotBefore: pl.NotBefore, NotAfter: pl.NotAfter, DeploymentLocation: pl.DeploymentLocation,
 			ValidityAnchor: pl.ValidityAnchor,
-			Source:         pl.Source, IssuingExternalCAID: externalIssuerID,
+			Source:         pl.Source, ObservationOnly: pl.ObservationOnly || strings.HasPrefix(pl.Source, "discovery:"), IssuingExternalCAID: externalIssuerID,
 			CertificateDER: pl.CertificateDER, CertificatePEM: pl.CertificatePEM,
 			IssuanceResponse:       pl.IssuanceResponse,
 			IssuanceIdempotencyKey: pl.IssuanceIdempotencyKey, IssuanceRequestBinding: pl.IssuanceRequestBinding,

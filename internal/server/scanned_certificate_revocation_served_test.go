@@ -100,7 +100,7 @@ func newScannedRevocationFixture(t *testing.T) scannedRevocationFixture {
 
 // sweepScannedListener queues a relay TLS sweep of the fixture's listener,
 // runs it the way the relay does and reports it signed.
-func sweepScannedListener(t *testing.T, h *roleHarness, f scannedRevocationFixture, token string) relay.DiscoveryScanIntent {
+func sweepScannedListener(t *testing.T, h *roleHarness, f scannedRevocationFixture, token string, adjust ...func(*relay.DiscoveryReport)) relay.DiscoveryScanIntent {
 	t.Helper()
 	segment, err := h.srv.orch.UpsertDiscoverySegment(t.Context(), h.tenant, store.DiscoverySegment{
 		Name: "a211-loopback", Ranges: []string{"127.0.0.1"}, StalenessHours: 24,
@@ -135,6 +135,9 @@ func sweepScannedListener(t *testing.T, h *roleHarness, f scannedRevocationFixtu
 	report, err := relay.Sweep(t.Context(), intent)
 	if err != nil || len(report.Findings) != 1 {
 		t.Fatalf("relay sweep = %+v err=%v", report, err)
+	}
+	for _, change := range adjust {
+		change(&report)
 	}
 	encoded, err := json.Marshal(report)
 	if err != nil {
@@ -273,5 +276,46 @@ func TestServedScannedCertificatesKeepNoBytesByDefault(t *testing.T) {
 	}
 	if n, err := h.srv.RunRevocationHealthOnce(ctx); err != nil || n != 0 {
 		t.Fatalf("scheduler queued %d endpoints (%v) for a certificate known only from a scan", n, err)
+	}
+}
+
+func TestServedRelayObservationPreservesIssuedCertificateIdentity(t *testing.T) {
+	ctx := t.Context()
+	h := newRoleHarness(t, []string{mtls.AgentRoleNetwork}, relay.KindDiscoveryRun)
+	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "inventory-test", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	f := newScannedRevocationFixture(t)
+	owner, err := h.store.CreateOwner(ctx, store.Owner{TenantID: h.tenant, Kind: store.OwnerService, Name: "relay-inventory-owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := h.srv.orch.RecordCertificate(ctx, h.tenant, store.Certificate{
+		OwnerID: &owner.ID, Subject: f.leaf.Subject, SANs: append([]string(nil), f.leaf.DNSNames...),
+		Issuer: f.leaf.Issuer, Serial: f.leaf.SerialNumber, Fingerprint: f.leaf.SHA256Fingerprint,
+		KeyAlgorithm: f.leaf.KeyAlgorithm, NotBefore: &f.leaf.NotBefore, NotAfter: &f.leaf.NotAfter,
+		Source: "issued", CertificateDER: f.leafDER,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "certs:read")
+	sweepScannedListener(t, h, f, token, func(report *relay.DiscoveryReport) {
+		finding := &report.Findings[0]
+		finding.Subject = "CN=unverified.example.test"
+		finding.Issuer = "CN=Unverified CA"
+		finding.Serial = "other-serial"
+		finding.SANs = []string{"unverified.example.test"}
+		finding.NotAfter = time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	})
+	got, err := h.store.GetCertificate(ctx, h.tenant, issued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnerID == nil || *got.OwnerID != owner.ID || got.Subject != issued.Subject ||
+		got.Issuer != issued.Issuer || got.Serial != issued.Serial ||
+		got.Source != issued.Source || !got.NotAfter.Equal(*issued.NotAfter) ||
+		len(got.SANs) != len(issued.SANs) || got.DeploymentLocation != f.listener.Addr {
+		t.Fatalf("issued identity or scan location changed unexpectedly: %+v", got)
 	}
 }

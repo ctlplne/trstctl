@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/discovery/mcpprobe"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/keyposture"
@@ -48,6 +48,13 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	countMismatch := errors.Is(validationErr, segmentscan.ErrFindingCountMismatch)
 	if validationErr != nil && !countMismatch {
 		return validationErr
+	}
+	if intent.Mode == segmentscan.ModeTLS && !intent.DryRun && !countMismatch {
+		for _, finding := range report.Findings {
+			if _, err := relayCertificateInfo(finding); err != nil {
+				return err
+			}
+		}
 	}
 
 	run, err := s.store.GetDiscoveryRun(ctx, tenantID, intent.ID)
@@ -130,14 +137,15 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 	provenance := "network-relay:" + intent.Segment + ":" + finding.Address
 	riskScore := 50
 	if intent.Mode == segmentscan.ModeTLS {
-		notBefore, err := relayFindingTime(finding.NotBefore)
+		info, err := relayCertificateInfo(finding)
 		if err != nil {
 			return err
 		}
-		notAfter, err := relayFindingTime(finding.NotAfter)
-		if err != nil {
-			return err
-		}
+		finding.Subject, finding.Issuer, finding.Serial = info.Subject, info.Issuer, info.SerialNumber
+		finding.KeyType, finding.PublicKeyBits, finding.IsCA = info.KeyAlgorithm, info.PublicKeyBits, info.IsCA
+		finding.SPKISHA256, finding.AuthorityKeyID = info.SPKISHA256, info.AuthorityKeyID
+		finding.SANs = append(append(append(append([]string{}, info.DNSNames...), info.IPAddresses...), info.EmailAddresses...), info.URIs...)
+		notBefore, notAfter := info.NotBefore, info.NotAfter
 		metadata["subject"] = finding.Subject
 		metadata["issuer"] = finding.Issuer
 		metadata["serial"] = finding.Serial
@@ -151,12 +159,16 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		riskScore = applyRelayKeyObservation(metadata, finding, riskScore)
 		observation := intent.Mode + "\x00" + finding.Address + "\x00" + finding.Fingerprint
 		leafDER, chain := keptScanBytes(finding)
+		if !intent.KeepChain {
+			leafDER = nil
+			chain.Issuers = nil
+		}
 		if _, err := s.orch.RecordCertificateWithEventID(ctx, tenantID,
 			orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "certificate\x00"+observation), store.Certificate{
 				Subject: finding.Subject, SANs: finding.SANs, Issuer: finding.Issuer, Serial: finding.Serial,
 				Fingerprint: finding.Fingerprint, KeyAlgorithm: finding.KeyType,
 				NotBefore: &notBefore, NotAfter: &notAfter, DeploymentLocation: finding.Address,
-				Source: "discovery:network", CertificateDER: leafDER,
+				Source: "discovery:network", ObservationOnly: true, CertificateDER: leafDER,
 			}); err != nil {
 			return err
 		}
@@ -265,15 +277,18 @@ func keptScanBytes(finding segmentscan.Finding) ([]byte, projections.ScannedCert
 	return finding.CertificateDER, chain
 }
 
-func relayFindingTime(value string) (time.Time, error) {
-	if value == "" {
-		return time.Time{}, nil
+func relayCertificateInfo(finding segmentscan.Finding) (certinfo.Info, error) {
+	if len(finding.CertificateDER) == 0 {
+		return certinfo.Info{}, errors.New("discovery relay certificate bytes are required for inventory")
 	}
-	parsed, err := time.Parse(time.RFC3339, value)
+	info, err := certinfo.InspectDER(finding.CertificateDER)
 	if err != nil {
-		return time.Time{}, errors.New("discovery relay report contains an invalid timestamp")
+		return certinfo.Info{}, fmt.Errorf("discovery relay certificate is invalid: %w", err)
 	}
-	return parsed.UTC(), nil
+	if info.SHA256Fingerprint != finding.Fingerprint {
+		return certinfo.Info{}, errors.New("discovery relay certificate fingerprint differs from its bytes")
+	}
+	return info, nil
 }
 
 func decodeStrictJSON(raw []byte, out any) error {

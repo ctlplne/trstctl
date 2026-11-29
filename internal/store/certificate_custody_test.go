@@ -88,6 +88,55 @@ func TestCertificateProjectionEnrichesBlankCustodyAndRejectsConflict(t *testing.
 	}
 }
 
+func TestCertificateProjectionKeepsIssuedIdentityOnObservation(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "Acme"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	owner := "10000000-0000-4000-8000-000000000124"
+	if err := s.UpsertOwner(ctx, store.Owner{ID: owner, TenantID: tenantA, Kind: store.OwnerService, Name: "issued-certificate-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	issued := store.Certificate{
+		ID: "10000000-0000-4000-8000-000000000125", TenantID: tenantA,
+		OwnerID: &owner, Subject: "CN=issued.example.test", SANs: []string{"issued.example.test"},
+		Issuer: "CN=Issuing CA", Serial: "125", Fingerprint: "fp-projection-issued-identity",
+		KeyAlgorithm: "ECDSA-P256", NotBefore: &now, NotAfter: &now,
+		Source: "issued", CreatedAt: now,
+	}
+	apply := func(c store.Certificate) error {
+		return s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplyCertificateRecordedTx(ctx, tx, c)
+		})
+	}
+	if err := apply(issued); err != nil {
+		t.Fatal(err)
+	}
+	observed := issued
+	observed.ID = "10000000-0000-4000-8000-000000000126"
+	observed.ObservationOnly = true
+	observed.OwnerID = nil
+	observed.Subject, observed.SANs = "CN=observed.example.test", []string{"observed.example.test"}
+	observed.Issuer, observed.Serial = "CN=Other CA", "126"
+	observed.KeyAlgorithm, observed.Source = "RSA", "discovery:network"
+	observed.DeploymentLocation = "edge.example.test:443"
+	if err := apply(observed); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetCertificate(ctx, tenantA, issued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnerID == nil || *got.OwnerID != owner || got.Subject != issued.Subject ||
+		len(got.SANs) != 1 || got.SANs[0] != issued.SANs[0] || got.Issuer != issued.Issuer ||
+		got.Serial != issued.Serial || got.KeyAlgorithm != issued.KeyAlgorithm ||
+		got.Source != issued.Source || got.DeploymentLocation != observed.DeploymentLocation {
+		t.Fatalf("observation changed issued identity or lost its location: %+v", got)
+	}
+}
+
 // Custody is recorded at issuance and survives every later observation (B5).
 //
 // The dangerous case is ordinary: trstctl issues a certificate from an
