@@ -272,6 +272,9 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		    SET applied_seq = 0, failed_seq = NULL, last_error = NULL,
 		        failed_at = NULL, breakglass_issue_checked_through = NULL,
 		        breakglass_authority_checked_through = NULL,
+		        legacy_managed_ca_inventory_checked_through = 0,
+		        external_issuer_checked_through = 0,
+		        key_origin_derivation_checked_through = 0,
 		        ca_reprotection_name_checked_through = NULL, updated_at = now()
 		  WHERE id = 1`); err != nil {
 		t.Fatalf("reset projection checkpoint: %v", err)
@@ -281,21 +284,30 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	}
 }
 
-func TestServerFixtureResetsCAReprotectionNameCursor(t *testing.T) {
+func TestServerFixtureResetsProjectionRecoveryCursors(t *testing.T) {
 	st := newServerTestStore(t)
 	if _, err := st.SystemPool().Exec(t.Context(),
-		`UPDATE projection_checkpoint SET ca_reprotection_name_checked_through = 9 WHERE id = 1`); err != nil {
+		`UPDATE projection_checkpoint SET ca_reprotection_name_checked_through = 9,
+		 legacy_managed_ca_inventory_checked_through = 9,
+		 external_issuer_checked_through = 9,
+		 key_origin_derivation_checked_through = 9 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 	resetServerTestStore(t, st)
 	var checkedThrough *int64
+	var legacyManagedCA, externalIssuer, keyOrigin int64
 	if err := st.SystemPool().QueryRow(t.Context(),
-		`SELECT ca_reprotection_name_checked_through FROM projection_checkpoint WHERE id = 1`).
-		Scan(&checkedThrough); err != nil {
+		`SELECT ca_reprotection_name_checked_through,
+		 legacy_managed_ca_inventory_checked_through,
+		 external_issuer_checked_through,
+		 key_origin_derivation_checked_through
+		 FROM projection_checkpoint WHERE id = 1`).
+		Scan(&checkedThrough, &legacyManagedCA, &externalIssuer, &keyOrigin); err != nil {
 		t.Fatal(err)
 	}
-	if checkedThrough != nil {
-		t.Fatalf("fresh event stream retained CA re-protection name cursor %d", *checkedThrough)
+	if checkedThrough != nil || legacyManagedCA != 0 || externalIssuer != 0 || keyOrigin != 0 {
+		t.Fatalf("fresh event stream retained projection recovery cursors: ca=%v managed_ca=%d external_issuer=%d key_origin=%d",
+			checkedThrough, legacyManagedCA, externalIssuer, keyOrigin)
 	}
 }
 

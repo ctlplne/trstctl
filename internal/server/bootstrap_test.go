@@ -69,6 +69,7 @@ func TestBootstrapTokenAuthenticatesServedRequest(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	resetServerTestStore(t, st)
+	historyDir := t.TempDir()
 
 	// withServed builds the production control-plane handler (server.Build -> the
 	// default authenticated resolver), runs fn against a live httptest server, then
@@ -80,7 +81,7 @@ func TestBootstrapTokenAuthenticatesServedRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open served store: %v", err)
 		}
-		log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+		log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: historyDir})
 		if err != nil {
 			phaseStore.Close()
 			t.Fatalf("open served event log: %v", err)
@@ -134,8 +135,7 @@ func TestBootstrapTokenAuthenticatesServedRequest(t *testing.T) {
 	// opens/closes its own event log internally (no NATS overlaps the served one).
 	bootCfg := config.Default()
 	bootCfg.Postgres = config.Postgres{Mode: config.PostgresExternal, DSN: dsn}
-	bootNATSDir := t.TempDir()
-	bootCfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: bootNATSDir}
+	bootCfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: historyDir}
 	bootCfg.Audit.SigningKeyFile = filepath.Join(t.TempDir(), "audit-signing-key.pem")
 	bootCfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "credential-kek.bin")
 	configureExternalAuditTestSigner(t, bootCfg)

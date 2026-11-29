@@ -168,6 +168,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// plus signer/audit custody is already this server-admin command's boundary;
 	// the HTTP API remains fully authenticated.
 	_, tenantErr := st.GetTenant(ctx, opts.TenantID)
+	newTenant := false
 	switch {
 	case tenantErr == nil:
 		if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, opts.TenantID); err != nil {
@@ -177,6 +178,22 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		if err := svc.RegisterTenant(ctx, opts.TenantID, opts.TenantName, "bootstrap-tenant:"+opts.TenantID); err != nil {
 			return nil, fmt.Errorf("bootstrap: register tenant: %w", err)
 		}
+		newTenant = true
+	default:
+		return nil, fmt.Errorf("bootstrap: inspect tenant: %w", tenantErr)
+	}
+	// The local command has no served startup worker. Catch the read model up
+	// before attaching the same projection admission used by served mutations.
+	// A failed catch-up leaves the guarded event source closed to new core writes.
+	projector, err := catchUpReadModel(ctx, Deps{
+		Store: st, Log: log, TenantCrypto: core.access,
+		AuditSigningKey: auditKey, eventProtection: protection,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
+	}
+	protection.attachAdmissionProjector(projector)
+	if newTenant {
 		// Owner decision 2026-10-24: a new tenant starts with control-plane key
 		// generation off. The decision has a stable ID, so a rerun after a crash
 		// records it once.
@@ -187,8 +204,6 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		}); err != nil {
 			return nil, fmt.Errorf("bootstrap: record the new tenant's key generation default: %w", err)
 		}
-	default:
-		return nil, fmt.Errorf("bootstrap: inspect tenant: %w", tenantErr)
 	}
 
 	// Bootstrap is a local custody-authorized command, not the target subject's
