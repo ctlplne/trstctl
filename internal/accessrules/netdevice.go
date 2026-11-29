@@ -22,11 +22,16 @@ var netDeviceOperationNames = []string{"bash", "clear", "commit", "configure", "
 // them applies; "do" (configuration mode's exec escape) is skipped. A
 // one-letter word names nothing a device would take unambiguously.
 func NetDeviceOperations(raw []byte) ([]string, error) {
-	if len(raw) > MaxSSHCommandBytes || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+	if len(raw) > MaxSSHCommandBytes || !utf8.Valid(raw) {
 		return nil, ErrUninspectable
 	}
+	for _, c := range raw {
+		if (c < 0x20 && c != '\r' && c != '\n') || c == 0x7f {
+			return nil, ErrUninspectable
+		}
+	}
 	out := []string{}
-	for _, line := range bytes.Split(raw, []byte("\n")) {
+	for _, line := range bytes.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		words := bytes.Fields(bytes.ToLower(line))
 		if len(words) > 0 && bytes.Equal(words[0], []byte("do")) {
 			words = words[1:]
@@ -35,11 +40,6 @@ func NetDeviceOperations(raw []byte) ([]string, error) {
 			continue
 		}
 		word := words[0]
-		for _, c := range word {
-			if c < 0x20 || c == 0x7f {
-				return nil, ErrUninspectable
-			}
-		}
 		for _, name := range netDeviceOperationNames {
 			if (bytes.Equal(word, []byte(name)) || (len(word) >= 2 && bytes.HasPrefix([]byte(name), word))) && !slices.Contains(out, name) {
 				out = append(out, name)

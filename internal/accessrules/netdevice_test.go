@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestNetDeviceOperationsA270: a device command's first word names the
@@ -49,4 +50,56 @@ func TestNetDeviceOperationsA270(t *testing.T) {
 	if _, err := CanonicalRules([]Rule{{ID: "6f1f1b8e-5b0e-4b8e-9e27-0b0d5f6b1a02", Name: "Shell verb", Enabled: true, Protocol: "netdevice", Operations: []string{"rm"}, Effect: EffectBlock}}); err == nil {
 		t.Fatal("a shell operation was accepted for the netdevice protocol")
 	}
+}
+
+func TestNetDeviceOperationsValidatesWholeCommand(t *testing.T) {
+	for raw, want := range map[string][]string{
+		"show version\rreload in 5":    {"reload"},
+		"show version\r\nwrite memory": {"write"},
+		"show version\ncommit":         {"commit"},
+	} {
+		got, err := NetDeviceOperations([]byte(raw))
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("operations for %q = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{
+		"show version\x15", "show version\x7f", "show\x08 version",
+		"show\tversion", "show version\x1b[A", "show version\x03",
+	} {
+		if _, err := NetDeviceOperations([]byte(raw)); !errors.Is(err, ErrUninspectable) {
+			t.Errorf("control in %q was inspected: %v", raw, err)
+		}
+	}
+}
+
+func FuzzNetDeviceOperationsPreservesCommandBoundaries(f *testing.F) {
+	for _, seed := range []string{"show version", "show version\rwrite memory", "do commit\nreload", "show\x15 version"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		operations, err := NetDeviceOperations(raw)
+		if err != nil {
+			if !errors.Is(err, ErrUninspectable) {
+				t.Fatalf("unexpected classification error: %v", err)
+			}
+			return
+		}
+		if len(raw) > MaxSSHCommandBytes || !utf8.Valid(raw) {
+			t.Fatal("uninspectable command was classified")
+		}
+		for _, c := range raw {
+			if (c < 0x20 && c != '\r' && c != '\n') || c == 0x7f {
+				t.Fatal("command with unsupported control was classified")
+			}
+		}
+		if !slices.IsSorted(operations) {
+			t.Fatalf("operations are not sorted: %v", operations)
+		}
+		for i, operation := range operations {
+			if !slices.Contains(netDeviceOperationNames, operation) || i > 0 && operation == operations[i-1] {
+				t.Fatalf("unexpected operation list: %v", operations)
+			}
+		}
+	})
 }
