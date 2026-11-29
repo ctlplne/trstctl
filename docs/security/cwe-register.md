@@ -3126,9 +3126,9 @@ not this file.
 | `internal/server/backup.go:476` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:550` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:666` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1074` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1217` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1221` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1081` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1224` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1228` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |

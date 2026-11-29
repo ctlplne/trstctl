@@ -410,6 +410,9 @@ trstctl \
 ```
 
 `--full-restore-dir` requires the original deployment KEK. It checks the HMAC on
+the manifest and verifies every required artifact through the bounded,
+root-confined reader before recording a restore marker or changing signer files.
+It then checks the HMAC on
 both `events.jsonl` and `postgres-state.jsonl` before restoring either artifact,
 and checks the PostgreSQL HMAC again when reopening the file for import. A
 recomputed SHA-256 or edited manifest cannot authorize added database rows.

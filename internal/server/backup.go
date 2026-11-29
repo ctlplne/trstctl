@@ -1009,6 +1009,13 @@ func runFullRestore(
 	if err := requireFullBackupEncryptionForRestore(manifest, enc); err != nil {
 		return result, err
 	}
+	artifactReport, err := backup.VerifyAuthenticatedFullBackupContext(ctx, dir, key)
+	if err != nil {
+		return result, fmt.Errorf("verify full restore artifact set: %w", err)
+	}
+	if !artifactReport.Verified {
+		return result, errors.New("full restore artifact set did not verify")
+	}
 	if err := verifyFullRestoreManifestArtifacts(manifest, dir); err != nil {
 		return result, err
 	}
