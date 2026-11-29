@@ -1312,7 +1312,7 @@ func TestTailFromFollowsGenerationAndRestartsAtProjectionCheckpoint(t *testing.T
 	}
 }
 
-func TestTenantDataRewritePreservesOldEventDeduplicationIdentity(t *testing.T) {
+func TestTenantDataRewriteRetainsCanonicalIdentityAcrossGenerations(t *testing.T) {
 	ctx := context.Background()
 	const (
 		tenantID = "11111111-1111-1111-1111-111111111111"
@@ -1353,8 +1353,9 @@ func TestTenantDataRewritePreservesOldEventDeduplicationIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read replacement event: %v", err)
 	}
-	if got := raw.Header.Values(jetstream.MsgIDHeader); len(got) != 1 || got[0] != eventID {
-		t.Fatalf("replacement %s = %q, want exactly %q", jetstream.MsgIDHeader, got, eventID)
+	positionID := rewritePositionMessageID(eventID, original.Sequence)
+	if got := raw.Header.Values(jetstream.MsgIDHeader); len(got) != 1 || got[0] != positionID {
+		t.Fatalf("replacement %s = %q, want exactly %q", jetstream.MsgIDHeader, got, positionID)
 	}
 	headBeforeRetry, err := log.LastSequence(ctx)
 	if err != nil {
@@ -1377,6 +1378,92 @@ func TestTenantDataRewritePreservesOldEventDeduplicationIdentity(t *testing.T) {
 	}
 	if headAfterRetry != headBeforeRetry {
 		t.Fatalf("retry appended sequence %d after replacement head %d", headAfterRetry, headBeforeRetry)
+	}
+}
+
+func TestTenantDataRewritePreservesEveryRetainedPosition(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		WithHistoryRewriteContinuityVerifier(rewriteTestContinuityVerifier),
+		WithDuplicateWindowForTesting(100*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	const (
+		tenantA = "11111111-1111-1111-1111-111111111111"
+		tenantB = "22222222-2222-2222-2222-222222222222"
+	)
+	retained := Event{ID: "stable-retained-id", Type: "fixture.opaque.rewrite", TenantID: tenantB,
+		Time: time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC), Data: []byte(`{"opaque":"other-tenant"}`)}
+	first, err := log.Append(ctx, retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, source, err := log.resolveActiveStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRaw, err := source.GetMsg(ctx, first.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(4 * log.duplicateWindow)
+	second, err := log.js.Publish(ctx, firstRaw.Subject, firstRaw.Data, jetstream.WithMsgID(retained.ID))
+	if err != nil || second.Sequence != first.Sequence+1 {
+		t.Fatalf("retained positions = %d, %d, %v; want consecutive positions", first.Sequence, second.Sequence, err)
+	}
+	target, err := log.Append(ctx, Event{ID: "tenant-rewrite-target", Type: "fixture.opaque.rewrite",
+		TenantID: tenantA, Data: []byte(`{"opaque":"deployment-ciphertext"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := log.RewriteTenantData(ctx, tenantA,
+		func(_ string, _ int, data []byte) ([]byte, bool, error) {
+			return bytes.ReplaceAll(data, []byte("deployment-ciphertext"), []byte("tenant-ciphertext")), true, nil
+		}, rewriteProofOptions(t)...)
+	if err != nil || changed != 1 {
+		t.Fatalf("rewrite = changed %d, err %v; want one changed event", changed, err)
+	}
+	for _, sequence := range []uint64{first.Sequence, second.Sequence} {
+		event, found, err := log.EventAtSequence(ctx, sequence)
+		if err != nil || !found || event.ID != retained.ID || event.TenantID != tenantB {
+			t.Fatalf("retained sequence %d = found %t, err %v, event %+v", sequence, found, err, event)
+		}
+	}
+	if event, found, err := log.EventAtSequence(ctx, target.Sequence); err != nil || !found ||
+		!bytes.Contains(event.Data, []byte("tenant-ciphertext")) {
+		t.Fatalf("rewritten target = found %t, err %v, event %+v", found, err, event)
+	}
+	var records []BackupHistoryRecord
+	if err := log.ExportBackupHistoryThrough(ctx, target.Sequence, func(record BackupHistoryRecord) error {
+		records = append(records, record)
+		return nil
+	}); err != nil || len(records) != 3 {
+		t.Fatalf("backup prefix = %d records, err %v; want three retained positions", len(records), err)
+	}
+	for _, record := range records {
+		if record.MessageID != rewritePositionMessageID(record.Event.ID, record.Sequence) {
+			t.Fatalf("backup position %d message id = %q", record.Sequence, record.MessageID)
+		}
+		if err := log.validateBackupLiveRecord(record); err != nil {
+			t.Fatalf("backup position %d validation: %v", record.Sequence, err)
+		}
+	}
+	misplaced := records[0]
+	misplaced.MessageID = records[1].MessageID
+	if err := log.validateBackupLiveRecord(misplaced); err == nil {
+		t.Fatal("backup validation accepted a message id from another source position")
+	}
+	restored := openBackupHistoryTestLog(t)
+	count, err := restored.RestoreBackupHistory(ctx, target.Sequence, strings.Repeat("a", 64), backupHistorySource(records))
+	if err != nil || count != 3 {
+		t.Fatalf("restore retained prefix = %d records, err %v; want three", count, err)
+	}
+	for _, sequence := range []uint64{first.Sequence, second.Sequence, target.Sequence} {
+		if _, found, err := restored.EventAtSequence(ctx, sequence); err != nil || !found {
+			t.Fatalf("restored position %d = found %t, err %v", sequence, found, err)
+		}
 	}
 }
 

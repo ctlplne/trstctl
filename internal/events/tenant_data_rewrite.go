@@ -1189,7 +1189,7 @@ func (l *Log) copyRewriteMessage(
 	publishOpts := []jetstream.PublishOpt{
 		jetstream.WithExpectStream(target.CachedInfo().Config.Name),
 		jetstream.WithExpectLastSequence(sourceRaw.Sequence - 1),
-		jetstream.WithMsgID(sourceEvent.ID),
+		jetstream.WithMsgID(rewritePositionMessageID(sourceEvent.ID, sourceRaw.Sequence)),
 	}
 	ack, err := l.js.Publish(
 		ctx, rewriteStagingSubject(operationID, sourceRaw.Subject), targetData, publishOpts...,
@@ -1202,6 +1202,13 @@ func (l *Log) copyRewriteMessage(
 	}
 	if ack.Sequence != sourceRaw.Sequence {
 		return false, fmt.Errorf("events: staged source seq %d at target seq %d", sourceRaw.Sequence, ack.Sequence)
+	}
+	if ack.Duplicate {
+		existing, err := target.GetMsg(ctx, sourceRaw.Sequence)
+		if err != nil {
+			return false, fmt.Errorf("events: inspect duplicate staged seq %d: %w", sourceRaw.Sequence, err)
+		}
+		return l.validateRewritePair(sourceRaw, existing, validate)
 	}
 	return changed, nil
 }
@@ -1358,6 +1365,17 @@ type rewriteInvariant struct {
 	SchemaVersion int    `json:"schema_version"`
 }
 
+// A rewrite copies source positions one for one. Its broker identity follows
+// the position so retained events with the same logical ID are not collapsed.
+func rewritePositionMessageID(eventID string, sequence uint64) string {
+	identity := "trstctl.rewrite.position.v1\x1f" + strconv.FormatUint(sequence, 10) + "\x1f" + eventID
+	return "__trstctl_rewrite_position_" + crypto.SHA256Hex([]byte(identity))
+}
+
+func validEventMessageID(messageID, eventID string, sequence uint64) bool {
+	return messageID == eventID || messageID == rewritePositionMessageID(eventID, sequence)
+}
+
 func rewriteInvariantFor(raw *jetstream.RawStreamMsg) (rewriteInvariant, error) {
 	var event storedEvent
 	if err := json.Unmarshal(raw.Data, &event); err != nil {
@@ -1370,14 +1388,14 @@ func rewriteInvariantFor(raw *jetstream.RawStreamMsg) (rewriteInvariant, error) 
 			raw.Sequence, jetstream.MsgIDHeader,
 		)
 	}
-	if messageIDs[0] != event.ID {
+	if !validEventMessageID(messageIDs[0], event.ID, raw.Sequence) {
 		return rewriteInvariant{}, fmt.Errorf(
-			"events: rewrite source seq %d %s %q does not match event id %q",
+			"events: rewrite source seq %d %s %q does not match event id %q or its position",
 			raw.Sequence, jetstream.MsgIDHeader, messageIDs[0], event.ID,
 		)
 	}
 	return rewriteInvariant{
-		Sequence: raw.Sequence, Subject: raw.Subject, MessageID: messageIDs[0],
+		Sequence: raw.Sequence, Subject: raw.Subject, MessageID: event.ID,
 		ID: event.ID, Type: event.Type,
 		TenantID: event.TenantID, Time: event.Time.UTC().Format(time.RFC3339Nano),
 		SchemaVersion: normalizedSchemaVersion(event.SchemaVersion),

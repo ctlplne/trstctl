@@ -621,9 +621,9 @@ func (l *Log) ExportBackupHistoryThrough(
 					sequence, jetstream.MsgIDHeader,
 				)
 			}
-			if messageIDs[0] != event.ID {
+			if !validEventMessageID(messageIDs[0], event.ID, sequence) {
 				return fmt.Errorf(
-					"events: backup seq %d message id %q does not match event id %q",
+					"events: backup seq %d message id %q does not match event id %q or its position",
 					sequence, messageIDs[0], event.ID,
 				)
 			}
@@ -1266,9 +1266,9 @@ func validateBackupLiveRecord(record BackupHistoryRecord) error {
 	if event.ID == "" || event.Type == "" || event.TenantID == "" {
 		return fmt.Errorf("events: backup live record %d has an incomplete event envelope", record.Sequence)
 	}
-	if event.ID != record.MessageID {
+	if !validEventMessageID(record.MessageID, event.ID, record.Sequence) {
 		return fmt.Errorf(
-			"events: backup live record %d message id %q does not match stored event id %q",
+			"events: backup live record %d message id %q does not match stored event id %q or its position",
 			record.Sequence, record.MessageID, event.ID,
 		)
 	}
