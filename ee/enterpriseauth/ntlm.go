@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // NTLM browser login (A80) relays the NTLMSSP handshake to a domain-joined
@@ -134,13 +135,18 @@ func NTLMCommandHelper(command string, args []string, timeout time.Duration) NTL
 	}
 }
 
-// NTLMSocketHelper reaches a helper exposed over tcp://host:port or
-// unix:///path, one connection per handshake.
+// NTLMSocketHelper reaches a helper over local TCP or a Unix socket,
+// one connection per handshake.
 func NTLMSocketHelper(address string, timeout time.Duration) (NTLMHelperFactory, error) {
 	network, target := "", ""
 	switch {
 	case strings.HasPrefix(address, "tcp://"):
-		network, target = "tcp", strings.TrimPrefix(address, "tcp://")
+		var err error
+		target, err = netsec.CanonicalLocalTCPAddress(strings.TrimPrefix(address, "tcp://"))
+		if err != nil {
+			return nil, fmt.Errorf("ntlm helper: %w", err)
+		}
+		network = "tcp"
 	case strings.HasPrefix(address, "unix://"):
 		network, target = "unix", strings.TrimPrefix(address, "unix://")
 	default:

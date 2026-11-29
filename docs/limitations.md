@@ -7566,8 +7566,8 @@ non-Windows servers serve it (`auth.ntlm`, Enterprise SSO): trstctl holds no
 NT hashes and validates no NTLM response itself; `GET /auth/ntlm/login` runs
 the NTLM challenge sequence over the client's connection and relays each
 message to a domain-joined helper speaking the squid-2.5-ntlmssp line protocol
-(Samba's `ntlm_auth`, reached as a local `helper_command` or over a
-`helper_address` socket), and only an account the helper reports as
+(Samba's `ntlm_auth`, reached as a local `helper_command`, Unix socket, or
+loopback-only TCP `helper_address`), and only an account the helper reports as
 authenticated (`DOMAIN\user`, normalized to `user@DOMAIN`, optionally pinned to
 `domain`) maps to a tenant through `tenant_mappings`. A handshake is bound to
 the connection that started it, expires after thirty seconds, and a refused or

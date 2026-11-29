@@ -53,3 +53,27 @@ func TestNTLMEnabledFailsClosed(t *testing.T) {
 		t.Fatalf("disabled NTLM must not fail validation: %v", err)
 	}
 }
+
+func TestNTLMHelperAddressRequiresLocalTransport(t *testing.T) {
+	for _, tc := range []struct {
+		address string
+		valid   bool
+	}{
+		{"tcp://127.0.0.1:3101", true},
+		{"tcp://[::1]:3101", true},
+		{"tcp://localhost:3101", true},
+		{"unix:///run/trstctl/ntlm-helper.sock", true},
+		{"tcp://helper.example.test:3101", false},
+		{"tcp://10.0.0.8:3101", false},
+		{"tcp://127.0.0.1:3101/path", false},
+	} {
+		t.Run(tc.address, func(t *testing.T) {
+			n := fullNTLM()
+			n.HelperCommand = ""
+			n.HelperAddress = tc.address
+			if got := n.ValidateEnabled() == nil; got != tc.valid {
+				t.Fatalf("helper address valid = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}

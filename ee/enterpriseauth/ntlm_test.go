@@ -74,6 +74,28 @@ func fakeNTLMHelper(t *testing.T, account string) (address string, handshakes *i
 	return "tcp://" + ln.Addr().String(), &count
 }
 
+func TestNTLMSocketHelperRequiresLocalTransport(t *testing.T) {
+	for _, tc := range []struct {
+		address string
+		valid   bool
+	}{
+		{"tcp://127.0.0.1:3101", true},
+		{"tcp://[::1]:3101", true},
+		{"tcp://localhost:3101", true},
+		{"unix:///run/trstctl/ntlm-helper.sock", true},
+		{"tcp://helper.example.test:3101", false},
+		{"tcp://10.0.0.8:3101", false},
+		{"tcp://127.0.0.1:3101/path", false},
+	} {
+		t.Run(tc.address, func(t *testing.T) {
+			_, err := NTLMSocketHelper(tc.address, time.Second)
+			if got := err == nil; got != tc.valid {
+				t.Fatalf("helper address valid = %t, want %t: %v", got, tc.valid, err)
+			}
+		})
+	}
+}
+
 // A80: the handler challenges with NTLM, relays the negotiate message to the
 // helper and returns its challenge, binds the handshake to the client
 // connection, and admits only what the helper reports AF for; the account is

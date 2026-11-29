@@ -2588,7 +2588,7 @@ domain-joined host; the helper, not trstctl, validates the NTLM response):
 auth:
   ntlm:
     enabled: true
-    helper_command: /usr/bin/ntlm_auth        # or helper_address: tcp://ntlm-helper.internal:3101
+    helper_command: /usr/bin/ntlm_auth        # or helper_address: unix:///run/trstctl/ntlm-helper.sock
     domain: CORP
     session_secret_file: /var/lib/trstctl/ntlm-session.secret
     tenant_mappings:

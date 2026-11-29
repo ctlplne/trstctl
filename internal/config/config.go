@@ -745,8 +745,8 @@ type NTLM struct {
 	// HelperCommand and HelperAddress is required.
 	HelperCommand string   `json:"helper_command,omitempty"`
 	HelperArgs    []string `json:"helper_args,omitempty"`
-	// HelperAddress reaches a helper exposed over a socket: tcp://host:port or
-	// unix:///path, one connection per handshake, the same line protocol.
+	// HelperAddress reaches a helper exposed over a local socket:
+	// tcp://loopback:port or unix:///path, one connection per handshake.
 	HelperAddress string `json:"helper_address,omitempty"`
 	// HelperTimeout bounds one handshake with the helper; empty means 10s.
 	HelperTimeout string `json:"helper_timeout,omitempty"`
@@ -793,6 +793,10 @@ func (n NTLM) validate() []error {
 		errs = append(errs, errors.New("auth.ntlm.helper_command must be an absolute path"))
 	case address != "" && !strings.HasPrefix(address, "tcp://") && !strings.HasPrefix(address, "unix://"):
 		errs = append(errs, errors.New("auth.ntlm.helper_address must be tcp://host:port or unix:///path"))
+	case strings.HasPrefix(address, "tcp://"):
+		if _, err := netsec.CanonicalLocalTCPAddress(strings.TrimPrefix(address, "tcp://")); err != nil {
+			errs = append(errs, fmt.Errorf("auth.ntlm.helper_address must use local TCP: %w", err))
+		}
 	}
 	if strings.TrimSpace(n.SessionSecretFile) == "" {
 		errs = append(errs, errors.New("auth.ntlm.session_secret_file is required when auth.ntlm.enabled is true"))
