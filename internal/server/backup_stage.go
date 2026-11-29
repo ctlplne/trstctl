@@ -41,6 +41,27 @@ func stageFullRestoreSignerArtifacts(ctx context.Context, manifest backup.FullMa
 			return "", fmt.Errorf("restore: stage artifact %s: %w", name, err)
 		}
 	}
+	if err := stageFullRestoreReportArchive(ctx, manifest, sourceDir, stageDir); err != nil {
+		return "", err
+	}
 	keep = true
 	return stageDir, nil
+}
+
+// stageFullRestoreReportArchive pins an optional report artifact in the same
+// verified private directory as the signer inputs before restore admission.
+func stageFullRestoreReportArchive(ctx context.Context, manifest backup.FullManifest, sourceDir, stageDir string) error {
+	artifact, ok := manifestArtifact(manifest, reportArchiveArtifactName)
+	if !ok || !artifact.Captured {
+		return nil
+	}
+	root, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := backup.StageFullBackupArtifact(ctx, root, artifact, stageDir); err != nil {
+		return fmt.Errorf("restore: stage report archive: %w", err)
+	}
+	return nil
 }

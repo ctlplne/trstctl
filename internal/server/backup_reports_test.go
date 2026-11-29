@@ -121,6 +121,43 @@ func TestFullBackupCarriesAndRestoresComplianceReports(t *testing.T) {
 		t.Fatalf("verify the stored artifact: %v", err)
 	}
 	manifest := backup.NewFullManifest([]backup.Artifact{artifact})
+	stagedDir := t.TempDir()
+	if err := stageFullRestoreReportArchive(ctx, manifest, backupDir, stagedDir); err != nil {
+		t.Fatalf("stage verified report archive: %v", err)
+	}
+	var storedPath string
+	if err := filepath.WalkDir(filepath.Join(backupDir, filepath.FromSlash(artifact.Path)), func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			storedPath = path
+			return filepath.SkipAll
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if storedPath == "" {
+		t.Fatal("captured report archive has no stored file")
+	}
+	original, err := os.ReadFile(storedPath) // #nosec G304 -- test file is enumerated from its owned backup directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storedPath, []byte("changed backup input"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stagedTarget := reportarchive.Archive{Dir: reportarchive.Dir{Root: filepath.Join(dir, "staged-archive")}, Objects: newA206ObjectStore()}
+	if staged, err := restoreFullBackupReports(ctx, manifest, stagedDir, stagedTarget, key, false); err != nil || staged.Restored != 2 {
+		t.Fatalf("restore from verified stage = %+v %v", staged, err)
+	}
+	if _, err := restoreFullBackupReports(ctx, manifest, backupDir, stagedTarget, key, false); err == nil {
+		t.Fatal("changed original backup input passed report verification")
+	}
+	if err := os.WriteFile(storedPath, original, 0o600); err != nil { // #nosec G703 -- test restores its own backup fixture
+		t.Fatal(err)
+	}
 
 	// A full restore into a fresh deployment's archive directory and store.
 	target := reportarchive.Archive{Dir: reportarchive.Dir{Root: filepath.Join(dir, "restored-archive")}, Objects: newA206ObjectStore()}

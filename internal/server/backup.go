@@ -1064,7 +1064,7 @@ func runFullRestore(
 	if err := admissionStore.AdvanceFullRestore(ctx, marker, "artifacts_restored"); err != nil {
 		return result, err
 	}
-	reports, err := restoreFullBackupReportsFor(ctx, cfg, manifest, dir, enc.key, isolatedEventTarget)
+	reports, err := restoreFullBackupReportsFor(ctx, cfg, manifest, stagedFiles, enc.key, isolatedEventTarget)
 	if err != nil {
 		return result, err
 	}
