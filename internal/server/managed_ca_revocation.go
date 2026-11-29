@@ -128,6 +128,13 @@ func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
 			return count, err
 		}
 		for _, caID := range ids {
+			service, err := s.managedCARevocationService(ctx, tenant.TenantID, caID, true)
+			if err != nil {
+				return count, err
+			}
+			if _, err := service.activeOCSPResponder(ctx, tenant.TenantID); err != nil {
+				return count, err
+			}
 			due, err := s.store.CRLDueForRegeneration(ctx, tenant.TenantID, caID, time.Now(), crlRefreshLead)
 			if err != nil {
 				return count, err

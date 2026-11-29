@@ -7355,8 +7355,9 @@ and POST `application/ocsp-request`), an RFC 5280 full CRL endpoint at
 `/crl/{tenant}`, a manifest at `/crl/{tenant}/manifest.json`, partitioned
 shard CRLs at `/crl/{tenant}/shards/{index}`, and RFC 5280 delta CRLs at
 `/crl/{tenant}/delta/{base}`. The freshness scheduler regenerates each
-tenant's CRL set ahead of `nextUpdate`. Trusted issue, renewal, revocation,
-protocol-enrollment, and scheduler paths publish CRLs; public CRL reads
+tenant's CRL set ahead of `nextUpdate` and renews delegated OCSP responder
+certificates. Trusted issue, renewal, revocation, protocol-enrollment, and
+scheduler paths publish CRLs and provision OCSP responders; public CRL reads
 are read-only and return 404 until artifacts are already published for a
 tenant that has issued certificates.
 

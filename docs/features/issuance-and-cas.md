@@ -913,7 +913,12 @@ certificate; rotations emit `ca.ocsp_responder.rotated`, and the responder runs 
 its own bounded [lane](../glossary.md) so a flood can't starve the API.
 Public OCSP GET and POST requests are capped at 1 KiB. The responder accepts
 only positive certificate serials of at most 20 octets and does not cache
-answers for serials its issued-certificate ledger does not know.
+answers for serials its issued-certificate ledger does not know. Each request's
+issuer hashes must match the configured CA. Issuance provisions the delegated
+responder certificate, and the scheduler renews it before expiry. Public status
+requests read that certificate but cannot create or rotate it. A tenant with no
+issued certificates receives an unsigned OCSP unauthorized response; a tenant
+waiting for trusted responder provisioning receives an unsigned tryLater response.
 
 RFCs 6960 (OCSP), 5280 (CRL).
 

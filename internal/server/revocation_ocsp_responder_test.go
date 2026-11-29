@@ -5,12 +5,56 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestServedOCSPNeedsIssuedTenantSurface(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{})
+	issuerDER, err := firstCertDER(string(h.caPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqDER, err := crypto.BuildOCSPRequestForSerial(issuerDER, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tenantID = "22222222-2222-4222-8222-222222222222"
+	for range 2 {
+		response, err := h.ts.Client().Post(h.ts.URL+"/ocsp/"+tenantID,
+			"application/ocsp-request", bytes.NewReader(reqDER))
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil || response.StatusCode != http.StatusOK ||
+			!bytes.Equal(der, []byte{0x30, 0x03, 0x0a, 0x01, 0x06}) {
+			t.Fatalf("served OCSP response = HTTP %d, %x, read=%v", response.StatusCode, der, readErr)
+		}
+	}
+	if _, found, err := h.store.ActiveOCSPResponder(t.Context(), tenantID, IssuingCAID()); err != nil || found {
+		t.Fatalf("unissued tenant responder: found=%v, error=%v", found, err)
+	}
+	if err := h.log.Replay(t.Context(), 0, func(event events.Event) error {
+		if event.TenantID == tenantID && event.Type == projections.EventOCSPResponderRotated {
+			return errors.New("public OCSP request published a responder rotation")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestServedOCSPUsesDelegatedResponderAndRotates(t *testing.T) {
 	ctx := context.Background()
@@ -51,6 +95,9 @@ func TestServedOCSPUsesDelegatedResponderAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildOCSPRequestForSerial: %v", err)
 	}
+	if err := svc.ensureCRL(ctx, publicCRLTestTenant); err != nil {
+		t.Fatalf("provision responder on issuance: %v", err)
+	}
 
 	firstDER, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER)
 	if err != nil {
@@ -67,7 +114,7 @@ func TestServedOCSPUsesDelegatedResponderAndRotates(t *testing.T) {
 		t.Fatalf("first responder metadata EKU=%v noCheck=%v, want delegated OCSP responder", first.ResponderHasOCSPSigningEKU, first.ResponderHasOCSPNoCheck)
 	}
 	if st.rotations != 1 {
-		t.Fatalf("rotations after first response = %d, want 1 bootstrap rotation", st.rotations)
+		t.Fatalf("rotations after first response = %d, want 1 trusted provisioning", st.rotations)
 	}
 
 	secondDER, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER)
@@ -86,6 +133,9 @@ func TestServedOCSPUsesDelegatedResponderAndRotates(t *testing.T) {
 	}
 
 	st.responder.NotAfter = now.Add(10 * time.Minute)
+	if n, err := svc.regenerateDue(ctx); err != nil || n != 0 {
+		t.Fatalf("renew responder while CRL is fresh: CRLs=%d, error=%v", n, err)
+	}
 	rotatedDER, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER)
 	if err != nil {
 		t.Fatalf("respondOCSP rotated: %v", err)
@@ -146,6 +196,10 @@ func TestServedOCSPCachesIdenticalFreshResponses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildOCSPRequestForSerial: %v", err)
 	}
+	if _, err := svc.activeOCSPResponder(ctx, publicCRLTestTenant); err != nil {
+		t.Fatalf("provision responder: %v", err)
+	}
+	st.activeCalls = 0
 
 	firstDER, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER)
 	if err != nil {
@@ -173,6 +227,75 @@ func TestServedOCSPCachesIdenticalFreshResponses(t *testing.T) {
 	}
 	if size := len(svc.ocspCache.entries); size != 1 {
 		t.Fatalf("cache holds %d entries after unknown serial, want only the issued serial", size)
+	}
+}
+
+func TestPublicOCSPReadsOnlyProvisionedTenantResponder(t *testing.T) {
+	ctx := context.Background()
+	caKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(caKey.Destroy)
+	caDER, err := crypto.SelfSignedCACert(caKey, "OCSP Admission Test CA", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responderKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(responderKey.Destroy)
+	countedCA := &countingDigestSigner{inner: caKey}
+	countedResponder := &countingDigestSigner{inner: responderKey}
+	st := &ocspResponderRotationStore{issued: store.IssuedCert{
+		TenantID: publicCRLTestTenant, CAID: IssuingCAID(), Serial: "42", IssuedAt: time.Now().Add(-time.Hour),
+	}}
+	svc := &revocationService{store: st, caID: IssuingCAID(), caSigner: countedCA,
+		caCertDER: caDER, ocspSigner: countedResponder, now: time.Now}
+	reqDER, err := crypto.BuildOCSPRequestForSerial(caDER, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const absentTenant = "22222222-2222-4222-8222-222222222222"
+	if got, err := svc.respondOCSP(ctx, absentTenant, reqDER); err != nil || !bytes.Equal(got, []byte{0x30, 0x03, 0x0a, 0x01, 0x06}) {
+		t.Fatalf("absent tenant response = %x, %v", got, err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /ocsp/{tenant}", svc.ocspHandler())
+	req := httptest.NewRequest(http.MethodPost, "/ocsp/"+absentTenant, bytes.NewReader(reqDER))
+	req.Header.Set("Content-Type", "application/ocsp-request")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/ocsp-response" ||
+		!bytes.Equal(rec.Body.Bytes(), []byte{0x30, 0x03, 0x0a, 0x01, 0x06}) {
+		t.Fatalf("served absent tenant response = HTTP %d, %s, %x", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Bytes())
+	}
+	if got, err := svc.respondOCSP(ctx, publicCRLTestTenant, reqDER); err != nil || !bytes.Equal(got, []byte{0x30, 0x03, 0x0a, 0x01, 0x03}) {
+		t.Fatalf("unprovisioned responder response = %x, %v", got, err)
+	}
+	if countedCA.signs != 0 || countedResponder.signs != 0 || st.rotations != 0 {
+		t.Fatalf("public read changed responder state: CA signs=%d responder signs=%d rotations=%d",
+			countedCA.signs, countedResponder.signs, st.rotations)
+	}
+	otherCA, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(otherCA.Destroy)
+	otherDER, err := crypto.SelfSignedCACert(otherCA, "Other OCSP Test CA", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherReq, err := crypto.BuildOCSPRequestForSerial(otherDER, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.respondOCSP(ctx, publicCRLTestTenant, otherReq); !errors.Is(err, crypto.ErrMalformedOCSPRequest) {
+		t.Fatalf("issuer-specific request validation = %v", err)
+	}
+	if countedCA.signs != 0 || countedResponder.signs != 0 || st.rotations != 0 {
+		t.Fatal("request validation changed responder state")
 	}
 }
 
@@ -220,8 +343,8 @@ func (f *ocspResponderRotationStore) UpsertOCSPResponder(_ context.Context, resp
 	return nil
 }
 
-func (f *ocspResponderRotationStore) HasIssuedCerts(context.Context, string, string) (bool, error) {
-	return true, nil
+func (f *ocspResponderRotationStore) HasIssuedCerts(_ context.Context, tenantID, caID string) (bool, error) {
+	return f.issued.TenantID == tenantID && f.issued.CAID == caID && f.issued.Serial != "", nil
 }
 
 func (f *ocspResponderRotationStore) ListRevokedCerts(context.Context, string, string) ([]store.IssuedCert, error) {

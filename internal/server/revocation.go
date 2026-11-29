@@ -94,15 +94,9 @@ type revocationService struct {
 	lastCatchUp time.Time
 }
 
-// ocspCatchUpInterval is the shortest gap between two projection catch-ups
-// driven by the OCSP serving path.
-//
-// /ocsp is unauthenticated, and activeOCSPResponder ran a FULL ProjectCatchUp on
-// every cache miss — so a client that varied the requested serial (which is part
-// of the cache key) could drive one whole-event-log replay per request, each
-// under the global projection lock, starving every other projection consumer.
-// The tail worker is what actually keeps the read model current; this catch-up
-// is a freshness backstop, and a backstop does not need to run per request.
+// ocspCatchUpInterval is the shortest gap between projection catch-ups on the
+// responder maintenance path. The tail worker keeps the read model current;
+// this bounded freshness backstop avoids replaying the log on every request.
 const ocspCatchUpInterval = 5 * time.Second
 
 type revocationStore interface {
@@ -140,12 +134,10 @@ func newRevocationService(st *store.Store, log *events.Log, caID string, caSigne
 	return &revocationService{store: st, log: log, caID: caID, caSigner: caSigner, caCertDER: caCertDER, ocspSigner: ocspSigner, ocspCache: newOCSPResponseCache(), now: time.Now}
 }
 
-// respondOCSP resolves the queried serial's revocation status for the tenant and
-// returns a signed OCSP response (DER). An unknown serial (not issued by this CA
-// for this tenant) yields a signed "unknown" response (RFC 6960), never a leak of
-// another tenant's status. All access is tenant-scoped under RLS (AN-1).
+// respondOCSP resolves the queried serial's revocation status from an existing
+// tenant surface and delegated responder. All reads are tenant-scoped under RLS.
 func (s *revocationService) respondOCSP(ctx context.Context, tenantID string, reqDER []byte) ([]byte, error) {
-	serial, err := crypto.ParseOCSPRequestSerial(reqDER)
+	serial, err := crypto.ValidateOCSPRequestForIssuer(reqDER, s.caCertDER)
 	if err != nil {
 		return nil, fmt.Errorf("server: parse OCSP request: %w", err)
 	}
@@ -157,13 +149,20 @@ func (s *revocationService) respondOCSP(ctx context.Context, tenantID string, re
 	if noncePresent {
 		s.observeOCSPNonce("echoed")
 	}
-	return s.signedStatus(ctx, tenantID, serial, nonce, noncePresent)
+	issued, err := s.store.HasIssuedCerts(ctx, tenantID, s.caID)
+	if err != nil {
+		return nil, err
+	}
+	if !issued {
+		return crypto.OCSPUnauthorizedResponse(), nil
+	}
+	return s.signedStatus(ctx, tenantID, serial, nonce, noncePresent, false)
 }
 
 // statusResponse is the signed OCSP response for one serial the tenant's
 // responder would serve, for evidence a caller carries away (A146).
 func (s *revocationService) statusResponse(ctx context.Context, tenantID, serial string) ([]byte, error) {
-	return s.signedStatus(ctx, tenantID, serial, nil, false)
+	return s.signedStatus(ctx, tenantID, serial, nil, false, true)
 }
 
 // issuedCertStanding is a platform-CA serial's standing in one tenant.
@@ -204,7 +203,7 @@ func issuedCertStatus(ctx context.Context, st issuedCertReader, tenantID, caID, 
 	return issuedCertGood, rec, nil
 }
 
-func (s *revocationService) signedStatus(ctx context.Context, tenantID, serial string, nonce []byte, noncePresent bool) ([]byte, error) {
+func (s *revocationService) signedStatus(ctx context.Context, tenantID, serial string, nonce []byte, noncePresent, provision bool) ([]byte, error) {
 	standing, rec, err := issuedCertStatus(ctx, s.store, tenantID, s.caID, serial)
 	if err != nil {
 		return nil, err
@@ -237,7 +236,16 @@ func (s *revocationService) signedStatus(ctx context.Context, tenantID, serial s
 		}
 		s.observeOCSPCache("miss")
 	}
-	responder, err := s.activeOCSPResponder(ctx, tenantID)
+	var responder store.OCSPResponder
+	if provision {
+		responder, err = s.activeOCSPResponder(ctx, tenantID)
+	} else {
+		var found bool
+		responder, found, err = s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+		if err == nil && (!found || !responder.NotAfter.After(s.now().Add(ocspCacheTTL)) || !s.ocspResponderUsable(responder)) {
+			return crypto.OCSPTryLaterResponse(), nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -275,19 +283,32 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 	if err := s.catchUp(ctx); err != nil {
 		return store.OCSPResponder{}, err
 	}
-	now := s.now().UTC()
-	active, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
-	if err != nil {
+	var active store.OCSPResponder
+	refresh := func(ctx context.Context) error {
+		now := s.now().UTC()
+		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+		if err != nil {
+			return err
+		}
+		if found && current.NotAfter.After(now.Add(ocspResponderRotateBefore)) && s.ocspResponderUsable(current) {
+			active = current
+			return nil
+		}
+		var previousSerial string
+		if found {
+			previousSerial = current.Serial
+		}
+		active, err = s.rotateOCSPResponder(ctx, tenantID, previousSerial, now)
+		return err
+	}
+	if st, ok := s.store.(*store.Store); ok {
+		if err := st.WithTenantResourceCreation(ctx, tenantID, "ocsp-responder:"+s.caID, refresh); err != nil {
+			return store.OCSPResponder{}, err
+		}
+	} else if err := refresh(ctx); err != nil {
 		return store.OCSPResponder{}, err
 	}
-	if found && active.NotAfter.After(now.Add(ocspResponderRotateBefore)) && s.ocspResponderUsable(active) {
-		return active, nil
-	}
-	var previousSerial string
-	if found {
-		previousSerial = active.Serial
-	}
-	return s.rotateOCSPResponder(ctx, tenantID, previousSerial, now)
+	return active, nil
 }
 
 func (s *revocationService) ocspResponderUsable(active store.OCSPResponder) bool {
@@ -509,6 +530,11 @@ func crlDeltaEntries(entries []crypto.RevokedSerial, since time.Time) []crypto.R
 }
 
 func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) error {
+	if s.ocspSigner != nil {
+		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+			return err
+		}
+	}
 	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
 	if err != nil {
 		return err
@@ -752,9 +778,9 @@ func crlIfNoneMatch(header, etag string) bool {
 	return false
 }
 
-// regenerateDue regenerates the CRL for every tenant whose latest CRL is missing
-// or about to expire (within crlRefreshLead), keeping the served CRL fresh. It is
-// the scheduler's per-sweep body. It returns the number of CRLs regenerated.
+// regenerateDue keeps each issued tenant's delegated responder current and
+// regenerates CRLs that are missing or near expiry. It returns the number of
+// CRLs regenerated.
 func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 	tenants, err := s.store.TenantsWithIssuedCerts(ctx, s.caID)
 	if err != nil {
@@ -763,6 +789,9 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 	now := s.now()
 	count := 0
 	for _, tenantID := range tenants {
+		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+			return count, err
+		}
 		due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, now, crlRefreshLead)
 		if err != nil {
 			return count, err
@@ -784,9 +813,7 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// catchUp advances the projection, at most once per ocspCatchUpInterval. The
-// rate limit is the security-relevant part: without it an unauthenticated caller
-// chooses how often the control plane replays its entire event log.
+// catchUp advances the projection at most once per ocspCatchUpInterval.
 func (s *revocationService) catchUp(ctx context.Context) error {
 	s.catchUpMu.Lock()
 	if now := s.now(); now.Sub(s.lastCatchUp) < ocspCatchUpInterval {
@@ -1063,11 +1090,9 @@ func (s *revocationService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}", s.crlHandler())
 }
 
-// runScheduler runs the CRL freshness scheduler until ctx is canceled: it sweeps
-// once on start (so a freshly booted, overdue deployment regenerates promptly) and
-// then on a fixed cadence, regenerating any CRL whose nextUpdate is within the
-// refresh lead. A sweep error is logged and the next tick retries — the same
-// resilient pattern the outbox dispatcher and the other background workers use.
+// runScheduler keeps tenant CRLs and delegated OCSP responders fresh until ctx
+// is canceled. It sweeps on start and then on a fixed cadence; an error is
+// logged and retried on the next sweep.
 func (s *revocationService) runScheduler(ctx context.Context, logf func(msg string, n int, err error)) {
 	if s == nil {
 		return

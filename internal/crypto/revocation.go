@@ -36,6 +36,14 @@ const (
 	OCSPUnknown = "unknown"
 )
 
+// OCSPUnauthorizedResponse returns the protocol response for a tenant without
+// a published certificate status surface.
+func OCSPUnauthorizedResponse() []byte { return append([]byte(nil), ocsp.UnauthorizedErrorResponse...) }
+
+// OCSPTryLaterResponse returns the protocol response while a tenant's
+// delegated responder is awaiting trusted provisioning or renewal.
+func OCSPTryLaterResponse() []byte { return append([]byte(nil), ocsp.TryLaterErrorResponse...) }
+
 var oidOCSPNoCheck = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 48, 1, 5}
 var oidOCSPNonce = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 48, 1, 2}
 var oidDeltaCRLIndicator = asn1.ObjectIdentifier{2, 5, 29, 27}
