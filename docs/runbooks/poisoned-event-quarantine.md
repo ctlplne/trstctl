@@ -13,9 +13,11 @@ producer's tenant transaction before publishing. A receipt binds the committed
 row to the exact event during ordered replay. Protected core events use a
 purpose-bound keyed receipt so the receipt does not disclose a digest of sealed
 content. Direct producers pass through this admission path once the served
-projector is attached and caught up. Tenant lifecycle, certificate recording,
-key-state changes, startup recovery before attachment, and nontransactional
-extension projections retain their own admission rules.
+projector is attached and caught up. An attached extension must implement the
+rollback-safe transactional projection interface; the source refuses new
+appends if it cannot preview every attached extension. Tenant lifecycle,
+certificate recording, key-state changes, and startup recovery before
+attachment retain their own admission rules.
 
 On catch-up, live tail, full replay, or atomic rebuild, the projector records the first
 affected sequence in `projection_tenant_quarantines`. It advances the global

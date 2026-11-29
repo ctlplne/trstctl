@@ -209,6 +209,11 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 		if currentProjector != nil {
 			activeProjector = currentProjector()
 		}
+		if activeProjector != nil {
+			if err := activeProjector.ValidatePreappendExtensions(); err != nil {
+				return events.Event{}, err
+			}
+		}
 		stageCore := stagedCoreIngressEligible(event)
 		previewProtectedCore := projections.ProtectedCoreEvent(event)
 		// Startup recovery can record verified extension facts before catch-up.

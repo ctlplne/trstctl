@@ -314,6 +314,48 @@ func TestAttachedProjectorValidatesDirectEvent(t *testing.T) {
 
 type admissionExtensionPreview struct{ applied int }
 
+type admissionWithoutTransaction struct{ applied int }
+
+func (*admissionWithoutTransaction) Name() string                { return "admission-without-transaction" }
+func (*admissionWithoutTransaction) Reset(context.Context) error { return nil }
+func (p *admissionWithoutTransaction) Apply(context.Context, events.Event) error {
+	p.applied++
+	return nil
+}
+
+func TestEventAdmissionRequiresPreviewableProjection(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	extension := &admissionWithoutTransaction{}
+	runtime.attachAdmissionProjector(projections.New(h.store,
+		projections.WithCanonicalEventSource(log), projections.WithEventProjection(extension)))
+	for _, candidate := range []events.Event{
+		{Type: projections.EventOwnerCreated, TenantID: h.tenant,
+			Data: []byte(`{"id":"a09e83c6-fdbe-4ca4-9e3c-c9f8dcd32001","kind":"Service","name":"Previewed owner"}`)},
+		{Type: "test.extension.created", TenantID: h.tenant,
+			Data: []byte(`{"name":"Previewed extension"}`)},
+	} {
+		if _, err := log.Append(ctx, candidate); !errors.Is(err, projections.ErrProjectionAdmissionUnavailable) {
+			t.Fatalf("projection without transaction admission = %v; want preview refusal", err)
+		}
+		if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+			t.Fatalf("source head after preview refusal = %d, %v; want 0", head, err)
+		}
+	}
+	if extension.applied != 0 {
+		t.Fatalf("unpreviewed projection applied %d events", extension.applied)
+	}
+}
+
 func (*admissionExtensionPreview) Name() string { return "admission-extension-preview" }
 func (p *admissionExtensionPreview) Reset(context.Context) error {
 	p.applied = 0

@@ -15,6 +15,10 @@ import (
 	"trstctl.com/trstctl/internal/events"
 )
 
+// ErrProjectionAdmissionUnavailable means an attached read model cannot join
+// the producer's rollback-safe admission preview.
+var ErrProjectionAdmissionUnavailable = errors.New("projections: attached read model cannot be previewed before append")
+
 // StagePreappendTx applies the core projection in a transaction that must
 // publish the exact event before it commits. The staged receipt lets the
 // command path and ordered replay recognize that committed projection.
@@ -45,6 +49,9 @@ func (p *Projector) StageProtectedPreappendTx(ctx context.Context, tx pgx.Tx, ca
 }
 
 func (p *Projector) stagePreappendTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if err := p.ValidatePreappendExtensions(); err != nil {
+		return err
+	}
 	previewCtx := context.WithValue(ctx, preappendPreviewContextKey{}, true)
 	if err := p.ApplyTx(previewCtx, tx, candidate); err != nil {
 		return err
@@ -92,14 +99,31 @@ func (p *Projector) PreviewTransactionalExtensionsTx(ctx context.Context, tx pgx
 	return p.previewTransactionalExtensionsTx(context.WithValue(ctx, preappendPreviewContextKey{}, true), tx, candidate)
 }
 
+// ValidatePreappendExtensions refuses an attached read model that cannot join
+// the producer's rollback-safe preview. An unchecked Apply could fail only
+// after the event has become immutable.
+func (p *Projector) ValidatePreappendExtensions() error {
+	if p == nil {
+		return ErrProjectionAdmissionUnavailable
+	}
+	for _, extension := range p.eventProjections {
+		if _, ok := extension.(TransactionalEventProjection); !ok {
+			return fmt.Errorf("%w: %s", ErrProjectionAdmissionUnavailable, extension.Name())
+		}
+	}
+	return nil
+}
+
 // A savepoint lets each transactional extension validate against the producer's
 // tenant rows while leaving derived writes for ordered projection after append.
 func (p *Projector) previewTransactionalExtensionsTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if err := p.ValidatePreappendExtensions(); err != nil {
+		return err
+	}
 	var transactional []TransactionalEventProjection
 	for _, extension := range p.eventProjections {
-		if projection, ok := extension.(TransactionalEventProjection); ok {
-			transactional = append(transactional, projection)
-		}
+		projection := extension.(TransactionalEventProjection)
+		transactional = append(transactional, projection)
 	}
 	if len(transactional) == 0 {
 		return nil

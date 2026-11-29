@@ -4521,7 +4521,9 @@ func (p *Projector) pairVerifierFor(ctx context.Context) func(context.Context, s
 // EventProjection is a feature-neutral registration seam for derived projections
 // that consume the AN-2 event stream but own their own materialization. Edition
 // packages can register one through the tagged attach path; core only calls the
-// interface and does not know the projection's domain.
+// interface and does not know the projection's domain. A projection attached
+// to a served event source must also implement TransactionalEventProjection so
+// append admission can preview it before the immutable event is published.
 type EventProjection interface {
 	Name() string
 	Reset(context.Context) error
