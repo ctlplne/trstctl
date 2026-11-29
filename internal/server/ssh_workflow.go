@@ -266,6 +266,9 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 	if err != nil {
 		return normalizedSSHCertificate{}, nil, fmt.Errorf("%w: public_key must be one valid OpenSSH public key", api.ErrSSHWorkflowInvalid)
 	}
+	if strings.HasSuffix(keyInfo.Type, "-cert-v01@openssh.com") {
+		return normalizedSSHCertificate{}, nil, fmt.Errorf("%w: public_key must contain a public key", api.ErrSSHWorkflowInvalid)
+	}
 	keyID := strings.TrimSpace(req.KeyID)
 	if keyID == "" || len(keyID) > 256 {
 		return normalizedSSHCertificate{}, nil, fmt.Errorf("%w: key_id is required and must be at most 256 characters", api.ErrSSHWorkflowInvalid)

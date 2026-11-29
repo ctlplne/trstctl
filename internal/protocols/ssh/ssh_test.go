@@ -5,6 +5,7 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	xssh "golang.org/x/crypto/ssh"
 
 	"trstctl.com/trstctl/internal/auditsink"
+	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/crypto"
 )
 
@@ -56,6 +58,56 @@ func newCA(t *testing.T, rec auditsink.Auditor) (*CA, crypto.DigestSigner) {
 		t.Fatal(err)
 	}
 	return ca, caKey
+}
+
+func TestSSHCAWorkerReturnsFailureAndReleasesCapacity(t *testing.T) {
+	ca, _ := newCA(t, nil)
+	pool := bulkhead.New(bulkhead.Config{Name: "ssh-issuance", Workers: 1, Queue: 0})
+	t.Cleanup(pool.Close)
+	ca.cfg.Pool = pool
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := ca.run(ctx, func() error { panic("fixture worker failure") }); !errors.Is(err, errSSHWorkerFailed) {
+		t.Fatalf("worker result = %v, want bounded failure", err)
+	}
+	for {
+		err := ca.run(ctx, func() error { return nil })
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, bulkhead.ErrRejected) || ctx.Err() != nil {
+			t.Fatalf("worker capacity was not released: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestSSHCAWorkerWaitHonorsContext(t *testing.T) {
+	ca, _ := newCA(t, nil)
+	pool := bulkhead.New(bulkhead.Config{Name: "ssh-issuance", Workers: 1, Queue: 0})
+	t.Cleanup(pool.Close)
+	ca.cfg.Pool = pool
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ca.run(ctx, func() error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not start")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("worker wait = %v, want context cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker did not return after cancellation")
+	}
 }
 
 func subjectKey(t *testing.T) []byte {
@@ -123,6 +175,31 @@ func TestSSHCAIssuesValidUserCert(t *testing.T) {
 	validateWithOpenSSH(t, iss.Certificate, "alice")
 	if rec.Count("ssh.cert.issued") != 1 {
 		t.Error("issuance not audited")
+	}
+}
+
+func TestSSHCAKeepsIssuanceAvailableAfterInvalidSubject(t *testing.T) {
+	rec := &auditsink.Recorder{}
+	ca, _ := newCA(t, rec)
+	pool := bulkhead.New(bulkhead.Config{Name: "ssh-issuance", Workers: 1, Queue: 0})
+	t.Cleanup(pool.Close)
+	ca.cfg.Pool = pool
+	profile := Profile{Name: "user", MaxTTL: time.Hour, AllowUserCerts: true}
+	req := IssueRequest{SubjectPublicKey: subjectKey(t), KeyID: "subject", Principals: []string{"subject"}, TTL: time.Minute}
+	issued, err := ca.IssueUserCert(t.Context(), profile, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SubjectPublicKey = issued.Certificate
+	if _, err := ca.IssueUserCert(t.Context(), profile, req); err == nil {
+		t.Fatal("certificate accepted as subject public key")
+	}
+	req.SubjectPublicKey = subjectKey(t)
+	if _, err := ca.IssueUserCert(t.Context(), profile, req); err != nil {
+		t.Fatalf("later issuance failed: %v", err)
+	}
+	if got := rec.Count("ssh.cert.issued"); got != 2 {
+		t.Fatalf("issued audit count = %d, want 2", got)
 	}
 }
 

@@ -276,6 +276,38 @@ func TestServedDirectSSHUserCertsNeedPrincipalAllowlist(t *testing.T) {
 	}
 }
 
+func TestServedSSHSubjectValidationKeepsIssuanceAvailable(t *testing.T) {
+	protocols := sshServedProtocols()
+	protocols.SSHHostPrincipals = []string{"web-1.internal"}
+	h := newOperatingServedHarness(t, protocols)
+	token := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "ssh-issuer", []string{"certs:issue"})
+	request := map[string]any{"public_key": sshTestPublicKey(t), "key_id": "web-1", "principals": []string{"web-1.internal"}, "ttl_seconds": 600}
+	code, body := sshPost(t, h.ts, "/ssh/issue/host", token, "subject-valid-first", request)
+	if code != http.StatusOK {
+		t.Fatalf("initial issuance = %d %s", code, body)
+	}
+	var issued sshIssueResponse
+	if err := json.Unmarshal([]byte(body), &issued); err != nil || issued.Certificate == "" {
+		t.Fatalf("decode initial certificate: %v", err)
+	}
+	request["public_key"] = issued.Certificate
+	for _, route := range []struct{ path, key string }{
+		{"/ssh/issue/host", "subject-validation-raw"},
+		{"/api/v1/ssh/certificates", "subject-validation-product"},
+	} {
+		body := map[string]any{"public_key": request["public_key"], "key_id": request["key_id"],
+			"principals": request["principals"], "ttl_seconds": request["ttl_seconds"], "certificate_type": "host"}
+		if code, out := sshPost(t, h.ts, route.path, token, route.key, body); code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s subject validation = %d %s, want 422", route.path, code, out)
+		}
+	}
+	request["public_key"] = sshTestPublicKey(t)
+	request["key_id"] = "web-1-later"
+	if code, body := sshPost(t, h.ts, "/ssh/issue/host", token, "subject-valid-later", request); code != http.StatusOK {
+		t.Fatalf("later issuance = %d %s", code, body)
+	}
+}
+
 // RV-08d: raw host certificates get the product option checks.
 func TestServedRawSSHHostCertRejectsUserOptions(t *testing.T) {
 	protocols := sshServedProtocols()

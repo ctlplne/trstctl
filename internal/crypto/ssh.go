@@ -64,6 +64,9 @@ func SignSSHCertificate(caSigner DigestSigner, p SSHCertParams) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("crypto: parse subject SSH key: %w", err)
 	}
+	if _, certificate := subjectKey.(*ssh.Certificate); certificate {
+		return nil, fmt.Errorf("crypto: subject SSH key must be a public key")
+	}
 	cert := &ssh.Certificate{
 		Key:             subjectKey,
 		Serial:          p.Serial,

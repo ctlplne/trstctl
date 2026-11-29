@@ -34,6 +34,8 @@ import (
 // restoring the event log; no certificate bytes are returned to the caller.
 var ErrAuditUnavailable = errors.New("ssh: issuance audit append unavailable")
 
+var errSSHWorkerFailed = errors.New("ssh: issuance worker failed")
+
 // Profile governs SSH issuance.
 type Profile struct {
 	Name              string
@@ -156,7 +158,7 @@ func (ca *CA) issue(ctx context.Context, profile Profile, req IssueRequest, cert
 	}
 
 	var out Issued
-	err := ca.run(func() error {
+	err := ca.run(ctx, func() error {
 		now := ca.cfg.Clock()
 		ca.mu.Lock()
 		ca.serial++
@@ -228,15 +230,36 @@ func (ca *CA) issue(ctx context.Context, profile Profile, req IssueRequest, cert
 	return out, nil
 }
 
-func (ca *CA) run(fn func() error) error {
-	if ca.cfg.Pool == nil {
-		return fn()
-	}
-	errc := make(chan error, 1)
-	if err := ca.cfg.Pool.Submit(func() { errc <- fn() }); err != nil {
+func (ca *CA) run(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return <-errc
+	runTask := func() (err error) {
+		defer func() {
+			if recover() != nil {
+				err = errSSHWorkerFailed
+			}
+		}()
+		return fn()
+	}
+	if ca.cfg.Pool == nil {
+		return runTask()
+	}
+	errc := make(chan error, 1)
+	if err := ca.cfg.Pool.Submit(func() { errc <- runTask() }); err != nil {
+		return err
+	}
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		select {
+		case err := <-errc:
+			return err
+		default:
+			return ctx.Err()
+		}
+	}
 }
 
 // KRL is an SSH key-revocation list: a distributable registry of revoked

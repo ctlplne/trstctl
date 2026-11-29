@@ -75,3 +75,26 @@ func TestSignSSHUserAndHostCerts(t *testing.T) {
 		t.Fatalf("host cert failed validation: %v", err)
 	}
 }
+
+func TestSignSSHCertificateRequiresSubjectPublicKey(t *testing.T) {
+	ca, err := GenerateLockedKey(ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ca.Destroy()
+	subject, err := SSHPublicKeyFromSigner(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	params := SSHCertParams{SubjectPublicKey: subject, KeyID: "subject", Principals: []string{"subject"},
+		CertType: SSHUserCert, ValidAfter: now.Add(-time.Minute), ValidBefore: now.Add(time.Hour)}
+	issued, err := SignSSHCertificate(ca, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params.SubjectPublicKey = issued
+	if _, err := SignSSHCertificate(ca, params); err == nil {
+		t.Fatal("certificate accepted as subject public key")
+	}
+}
