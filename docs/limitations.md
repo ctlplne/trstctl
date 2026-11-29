@@ -7511,8 +7511,10 @@ as before. Single logout is served (`auth.saml.single_logout` with
 then hands the browser a signed LogoutRequest for the IdP's SingleLogoutService
 (the console follows the `logout_url` that `POST /auth/logout` returns); the
 IdP's LogoutResponse at `/auth/saml/slo` must answer that browser's own
-request. An IdP-initiated LogoutRequest at the same route is verified against
-the IdP metadata (signature, destination, issuer, freshness), every session of
+request. Redirect and POST logout messages are limited to 256 KiB of decoded
+XML before the signature validator parses them. An IdP-initiated LogoutRequest
+at the same route is verified against the IdP metadata (signature, destination,
+issuer, freshness), every session of
 that NameID in the tenant the SAML mapping resolves is revoked, and the IdP
 receives a Success LogoutResponse; a NameID the mapping cannot place in a
 tenant signs nothing out and is refused, and a tenant SAML login that

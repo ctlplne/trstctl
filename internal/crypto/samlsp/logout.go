@@ -62,16 +62,16 @@ func (p *ServiceProvider) VerifyLogoutResponse(r *http.Request, requestID string
 	if !p.slo {
 		return errors.New("samlsp: single logout is not enabled for this service provider")
 	}
+	raw, err := decodeLogoutMessage(r, "SAMLResponse")
+	if err != nil {
+		return err
+	}
 	if err := p.validateLogoutResponseSafely(r); err != nil {
 		var invalid *saml.InvalidResponseError
 		if errors.As(err, &invalid) && invalid.PrivateErr != nil {
 			return fmt.Errorf("samlsp: verify logout response: %w: %v", err, invalid.PrivateErr)
 		}
 		return fmt.Errorf("samlsp: verify logout response: %w", err)
-	}
-	raw, err := decodeLogoutMessage(r, "SAMLResponse")
-	if err != nil {
-		return err
 	}
 	var resp saml.LogoutResponse
 	if err := xml.Unmarshal(raw, &resp); err != nil {
@@ -174,7 +174,9 @@ func decodeLogoutMessage(r *http.Request, param string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("samlsp: %s is not base64", param)
 		}
-		inflated, err := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(raw)), maxLogoutMessageBytes+1))
+		reader := flate.NewReader(bytes.NewReader(raw))
+		defer func() { _ = reader.Close() }()
+		inflated, err := io.ReadAll(io.LimitReader(reader, maxLogoutMessageBytes+1))
 		if err != nil {
 			return nil, fmt.Errorf("samlsp: %s does not inflate", param)
 		}
