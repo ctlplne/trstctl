@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3685 annotated sites across 35 rules. Each row is
+3688 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2541,7 +2541,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (861 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (863 sites)
 
 | Location | Reason |
 |---|---|
@@ -3128,11 +3128,13 @@ not this file.
 | `internal/server/backup.go:476` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:550` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:666` | operator-invoked backup/restore over its own configured directory (CWE-22) |
-| `internal/server/backup.go:1086` | operator-invoked backup/restore over its own configured directory (CWE-22) |
+| `internal/server/backup.go:1086` | verified private restore stage (CWE-22) |
 | `internal/server/backup.go:1229` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup.go:1233` | operator-invoked backup/restore over its own configured directory (CWE-22) |
 | `internal/server/backup_reports.go:165` | the restore's own staging tree (CWE-22) |
 | `internal/server/backup_reports.go:181` | the restore's own staging tree; names validated above (CWE-22) |
+| `internal/server/backup_reports_test.go:144` | test file is enumerated from its owned backup directory |
+| `internal/server/backup_spine_stage_test.go:43` | test reads its private stage fixture |
 | `internal/server/backup_test.go:389` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/backup_test.go:464` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/backup_test.go:605` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3785,7 +3787,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1340` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:978` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (183 sites)
+### G703 — CWE-22 Path traversal (taint) (184 sites)
 
 | Location | Reason |
 |---|---|
@@ -3885,6 +3887,7 @@ not this file.
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:33` | the runner's lab client certificate and key (CWE-22) |
 | `internal/server/audit_feed_syslog_mtls_lab_test.go:82` | the runner's lab output file (CWE-22) |
 | `internal/server/backup_reports.go:117` | the staging tree is this backup's own temp directory (CWE-22) |
+| `internal/server/backup_reports_test.go:158` | test restores its own backup fixture |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:116` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:119` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/codesign_cosign_lab_p9_test.go:58` | a public payload, signature and keys the cosign container reads (CWE-22) |

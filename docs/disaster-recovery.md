@@ -413,13 +413,14 @@ trstctl \
 the manifest and verifies every captured artifact through the bounded,
 root-confined reader before recording a restore marker or changing signer files.
 It checks the HMAC on both `events.jsonl` and `postgres-state.jsonl` before
-restoring either artifact. Signer authorization, CA certificate, signer
-key-store, and captured compliance report archive bytes are then copied through
-checked file handles into an owned private staging directory and hashed again.
-Restore reads those staged bytes
-after admission, so later changes to the backup directory do not change the
-signer, CA, or report material being installed. Restore checks the PostgreSQL HMAC again
-when reopening the file for import. A
+restoring either artifact. Event history, PostgreSQL state, signer authorization,
+CA certificate, signer key-store, and captured compliance report archive bytes
+are copied through checked file handles into an owned private staging directory
+and hashed again.
+Restore reads those staged bytes after admission, so later changes to the
+backup directory do not change the event, PostgreSQL, signer, CA, or report
+material being installed. Restore checks the PostgreSQL HMAC again when
+reopening the file for import. A
 recomputed SHA-256 or edited manifest cannot authorize added database rows.
 The command also verifies the manifest hashes for captured keys/certs and the
 signer key-store tree, decrypts encrypted sensitive artifacts with the backup

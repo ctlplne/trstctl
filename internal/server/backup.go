@@ -1026,7 +1026,7 @@ func runFullRestore(
 	if err != nil {
 		return result, err
 	}
-	stagedFiles, err := stageFullRestoreSignerArtifacts(ctx, manifest, dir)
+	stagedFiles, err := stageFullRestoreArtifacts(ctx, manifest, dir)
 	if err != nil {
 		return result, err
 	}
@@ -1070,7 +1070,7 @@ func runFullRestore(
 	}
 	result.ReportsRestored, result.ReportsMissingAtBackup = reports.Restored, reports.MissingAtBackup
 
-	eventsRestored, err := restoreEventLog(ctx, cfg, filepath.Join(dir, "events.jsonl"), true, isolatedEventTarget, extraMigrations, &marker, factories...)
+	eventsRestored, err := restoreEventLog(ctx, cfg, filepath.Join(stagedFiles, "events.jsonl"), true, isolatedEventTarget, extraMigrations, &marker, factories...)
 	if err != nil {
 		return result, err
 	}
@@ -1083,7 +1083,7 @@ func runFullRestore(
 		return result, fmt.Errorf("open store for postgres state restore: %w", err)
 	}
 	defer st.Close()
-	f, err := os.Open(filepath.Join(dir, "postgres-state.jsonl")) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	f, err := os.Open(filepath.Join(stagedFiles, "postgres-state.jsonl")) // #nosec G304 -- verified private restore stage (CWE-22)
 	if err != nil {
 		return result, fmt.Errorf("open postgres state backup: %w", err)
 	}
@@ -1094,7 +1094,7 @@ func runFullRestore(
 			if err != nil {
 				return nil, nil, err
 			}
-			_, current, _, closeSource, err := openConfiguredEventSourceWithExistingCustody(openCtx, cfg, st, key, signer.signer, true, []string{dir})
+			_, current, _, closeSource, err := openConfiguredEventSourceWithExistingCustody(openCtx, cfg, st, key, signer.signer, true, []string{stagedFiles})
 			if err != nil {
 				signer.Close()
 				return nil, nil, err
@@ -1136,7 +1136,7 @@ func runFullRestore(
 		return result, fmt.Errorf("audit signing key for final full-restore rebuild: %w", err)
 	}
 	defer signerRuntime.Close()
-	log, protection, core, closeSource, err := openConfiguredEventSourceWithExistingCustody(ctx, cfg, st, auditKey, signerRuntime.signer, true, []string{dir})
+	log, protection, core, closeSource, err := openConfiguredEventSourceWithExistingCustody(ctx, cfg, st, auditKey, signerRuntime.signer, true, []string{stagedFiles})
 	if err != nil {
 		return result, fmt.Errorf("open event log for final full-restore rebuild: %w", err)
 	}
@@ -1176,7 +1176,7 @@ func runFullRestore(
 	}
 	sort.Strings(result.ArtifactsRestored)
 	if proveRecoveredRuntime {
-		if err := proveFullRestoreRuntime(ctx, cfg, dir, st, log, signerRuntime, auditKey, options, &result); err != nil {
+		if err := proveFullRestoreRuntime(ctx, cfg, stagedFiles, st, log, signerRuntime, auditKey, options, &result); err != nil {
 			return result, err
 		}
 	}

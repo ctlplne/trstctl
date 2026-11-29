@@ -10,10 +10,10 @@ import (
 	"trstctl.com/trstctl/internal/backup"
 )
 
-// stageFullRestoreSignerArtifacts pins the signer and CA input bytes in an
-// owned directory before target restore admission. The ordinary restore path
-// reads only these verified private copies after the marker is recorded.
-func stageFullRestoreSignerArtifacts(ctx context.Context, manifest backup.FullManifest, sourceDir string) (string, error) {
+// stageFullRestoreArtifacts pins source, signer, CA, and report input bytes in
+// an owned directory before target restore admission. Restore reads these
+// verified private copies after the marker is recorded.
+func stageFullRestoreArtifacts(ctx context.Context, manifest backup.FullManifest, sourceDir string) (string, error) {
 	stageDir, err := os.MkdirTemp("", "trstctl-full-restore-files-")
 	if err != nil {
 		return "", err
@@ -44,8 +44,31 @@ func stageFullRestoreSignerArtifacts(ctx context.Context, manifest backup.FullMa
 	if err := stageFullRestoreReportArchive(ctx, manifest, sourceDir, stageDir); err != nil {
 		return "", err
 	}
+	if err := stageFullRestoreSpineArtifacts(ctx, manifest, sourceDir, stageDir); err != nil {
+		return "", err
+	}
 	keep = true
 	return stageDir, nil
+}
+
+// stageFullRestoreSpineArtifacts pins the event and independent PostgreSQL
+// inputs whose authenticated cuts were checked before the restore marker.
+func stageFullRestoreSpineArtifacts(ctx context.Context, manifest backup.FullManifest, sourceDir, stageDir string) error {
+	root, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range []string{"event-log", "postgres-state"} {
+		artifact, ok := manifestArtifact(manifest, name)
+		if !ok || !artifact.Captured {
+			return fmt.Errorf("restore: manifest missing captured artifact %s", name)
+		}
+		if err := backup.StageFullBackupArtifact(ctx, root, artifact, stageDir); err != nil {
+			return fmt.Errorf("restore: stage artifact %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // stageFullRestoreReportArchive pins an optional report artifact in the same
