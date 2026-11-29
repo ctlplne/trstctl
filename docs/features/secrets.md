@@ -3077,6 +3077,10 @@ repository and commit, so its findings name the system, repository, commit and r
 job; an annotation on a collected CI log or image names only its connection (and a CI
 log's `system`), because the object comes from the collection: a collected image's
 finding is annotated as a referrer on the image the collection read (N6-L3).
+GitHub log archives may have at most 1,024 entries and 128 MiB of declared
+expanded content each, with a 512 MiB expanded-content limit for the collection.
+An archive beyond either limit fails the run; reaching `max_bytes` stops fetching
+further runs and marks the result truncated.
 
 Microsoft Teams and Confluence are two more sources (OD-4), for an export's
 `artifact_path` or a native `collect`:

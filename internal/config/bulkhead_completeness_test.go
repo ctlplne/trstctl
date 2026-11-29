@@ -73,7 +73,7 @@ func TestBulkheadNewLanesKeepIndependentDefaultsAndOverrides(t *testing.T) {
 	for _, item := range defaultBulkheads().items() {
 		got[item.name] = item.limit
 	}
-	for _, name := range []string{bulkhead.SubsystemOutboxCloudMachine, bulkhead.SubsystemOutboxPAMDiscovery, bulkhead.SubsystemGatewayCommands} {
+	for _, name := range []string{bulkhead.SubsystemOutboxCloudMachine, bulkhead.SubsystemOutboxPAMDiscovery, bulkhead.SubsystemOutboxDiscovery, bulkhead.SubsystemGatewayCommands} {
 		limit, ok := got[name]
 		if !ok || limit.Workers != want[name].Workers || limit.Queue != want[name].Queue {
 			t.Errorf("%s default = %+v, present=%t; want independent %+v", name, limit, ok, want[name])
@@ -82,6 +82,7 @@ func TestBulkheadNewLanesKeepIndependentDefaultsAndOverrides(t *testing.T) {
 	env := map[string]string{
 		"TRSTCTL_BULKHEAD_OUTBOX_CLOUD_MACHINE_WORKERS": "3",
 		"TRSTCTL_BULKHEAD_OUTBOX_PAM_DISCOVERY_QUEUE":   "17",
+		"TRSTCTL_BULKHEAD_OUTBOX_DISCOVERY_WORKERS":     "3",
 		"TRSTCTL_BULKHEAD_GATEWAY_COMMANDS_WORKERS":     "6",
 	}
 	cfg, err := Load(func(k string) string { return env[k] })
@@ -95,6 +96,7 @@ func TestBulkheadNewLanesKeepIndependentDefaultsAndOverrides(t *testing.T) {
 	for name, expected := range map[string]bulkhead.Config{
 		bulkhead.SubsystemOutboxCloudMachine: {Workers: 3, Queue: want[bulkhead.SubsystemOutboxCloudMachine].Queue},
 		bulkhead.SubsystemOutboxPAMDiscovery: {Workers: want[bulkhead.SubsystemOutboxPAMDiscovery].Workers, Queue: 17},
+		bulkhead.SubsystemOutboxDiscovery:    {Workers: 3, Queue: want[bulkhead.SubsystemOutboxDiscovery].Queue},
 		bulkhead.SubsystemGatewayCommands:    {Workers: 6, Queue: want[bulkhead.SubsystemGatewayCommands].Queue},
 	} {
 		value, ok := actual[name]

@@ -260,8 +260,8 @@ not this file.
 | `internal/config/audit_test.go:108` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:14` | test-only file reference paths, no credential values (CWE-798) |
 | `internal/config/aws_honey_trail_queue_test.go:21` | test-only file reference path (CWE-798) |
-| `internal/config/config.go:3888` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/config/config.go:4774` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:3892` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/config/config.go:4783` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/config/config_awskms_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:25` | credential file paths only, no credential value (CWE-798) |
 | `internal/config/config_gcpkms_azurekv_test.go:28` | credential file paths only, no credential value (CWE-798) |
@@ -1465,7 +1465,7 @@ not this file.
 | `internal/protocols/ssh/ssh.go:590` | SSH wire string length, far under the uint32 bound for certificate fields (CWE-190) |
 | `internal/query/adversarial_test.go:52` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/reconcile/stepcasource_test.go:50` | a TCP port from the kernel (CWE-190) |
-| `internal/scancollect/cilogs.go:187` | bounded by the archive's own size check below (CWE-190) |
+| `internal/scancollect/cilogs.go:245` | bounded by maxLogArchiveExpanded above |
 | `internal/secretmigrate/assess.go:354` | bounded by MaxValueBytes (CWE-190) |
 | `internal/server/agentchannel_served_test.go:882` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
@@ -2229,7 +2229,7 @@ not this file.
 | `internal/server/pam_discovery_ad_served_test.go:32` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_discovery_ad_served_test.go:47` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_discovery_import_served_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/pam_discovery_served_test.go:71` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/server/pam_discovery_served_test.go:72` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_gateway_aws_console_served_test.go:35` | fixed local tool and already-approved fixture image (CWE-78) |
 | `internal/server/pam_gateway_aws_console_served_test.go:166` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:38` | pinned local fixture image, fixed stock client, and loopback endpoint (CWE-78) |
@@ -2952,9 +2952,9 @@ not this file.
 | `internal/cloudauth/cloudauth.go:402` | operator-configured projected token path (CWE-22) |
 | `internal/cloudauth/gcp_token_source.go:115` | operator-configured projected token path (CWE-22) |
 | `internal/cloudhttp/adoption_guard_test.go:127` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/config/config.go:3990` | the config loader reading the operator's own config file (CWE-22) |
-| `internal/config/config.go:5434` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5453` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:3994` | the config loader reading the operator's own config file (CWE-22) |
+| `internal/config/config.go:5443` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5462` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
 | `internal/connector/localops.go:340` | operator-configured local-ops connector path; local file deploy is the feature (CWE-22) |
@@ -3091,7 +3091,7 @@ not this file.
 | `internal/reportarchive/archive.go:269` | directory is constructed under the operator archive root and checked as a private real directory. |
 | `internal/safefile/regular.go:163` | destination under the caller's private staging directory (CWE-22) |
 | `internal/safefile/regular.go:194` | agent-owned path; the opened descriptor is regular/size checked before reading |
-| `internal/scancollect/scancollect.go:206` | a path inside the collection directory, checked by w.path (CWE-22) |
+| `internal/scancollect/scancollect.go:207` | a path inside the collection directory, checked by w.path (CWE-22) |
 | `internal/scancollect/scancollect_test.go:27` | the test's own temp directory (CWE-22) |
 | `internal/secretscan/gitleaks.go:353` | reads the report file this process asked gitleaks to write in its own tempdir (CWE-22) |
 | `internal/secretscan/gitleaks_options_test.go:221` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3837,8 +3837,8 @@ not this file.
 | `internal/ca/shellca/shellca_test.go:182` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/cli/pcas_succession_approval_test.go:58` | test writes under t.TempDir |
 | `internal/cli/pcas_succession_approval_test.go:129` | test writes under t.TempDir |
-| `internal/config/config.go:5434` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/config/config.go:5453` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5443` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/config/config.go:5462` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:36` | a developer tool reading the module the make target just built (CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:52` | a public build artifact at a fixed repository path (CWE-276, CWE-22). |
 | `internal/connector/wasm/host/gen/main.go:56` | a public digest at a fixed repository path (CWE-276, CWE-22). |

@@ -2946,6 +2946,7 @@ type Bulkheads struct {
 	OutboxConnectors          *BulkheadLimit `json:"outbox_connectors,omitempty"`
 	OutboxCloudMachine        *BulkheadLimit `json:"outbox_cloud_machine,omitempty"`
 	OutboxPAMDiscovery        *BulkheadLimit `json:"outbox_pam_discovery,omitempty"`
+	OutboxDiscovery           *BulkheadLimit `json:"outbox_discovery,omitempty"`
 	OutboxSecrets             *BulkheadLimit `json:"outbox_secrets,omitempty"`
 	OutboxSecretSync          *BulkheadLimit `json:"outbox_secret_sync,omitempty"`
 	OutboxManagedKeys         *BulkheadLimit `json:"outbox_managed_keys,omitempty"`
@@ -2997,6 +2998,8 @@ func defaultBulkheads() Bulkheads {
 			out.OutboxCloudMachine = &limit
 		case bulkhead.SubsystemOutboxPAMDiscovery:
 			out.OutboxPAMDiscovery = &limit
+		case bulkhead.SubsystemOutboxDiscovery:
+			out.OutboxDiscovery = &limit
 		case bulkhead.SubsystemSigning:
 			out.Signing = limit
 		case bulkhead.SubsystemQuery:
@@ -3039,6 +3042,7 @@ func (b Bulkheads) items() []bulkheadLimitItem {
 		{name: bulkhead.SubsystemOutboxConnectors, limit: familyLimit(b.OutboxConnectors)},
 		{name: bulkhead.SubsystemOutboxCloudMachine, limit: familyLimit(b.OutboxCloudMachine)},
 		{name: bulkhead.SubsystemOutboxPAMDiscovery, limit: familyLimit(b.OutboxPAMDiscovery)},
+		{name: bulkhead.SubsystemOutboxDiscovery, limit: familyLimit(b.OutboxDiscovery)},
 		{name: bulkhead.SubsystemOutboxSecrets, limit: familyLimit(b.OutboxSecrets)},
 		{name: bulkhead.SubsystemOutboxSecretSync, limit: familyLimit(b.OutboxSecretSync)},
 		{name: bulkhead.SubsystemOutboxManagedKeys, limit: familyLimit(b.OutboxManagedKeys)},
@@ -4654,6 +4658,11 @@ func applyBulkheadEnv(getenv func(string) string, b *Bulkheads) {
 		pamDiscoveryBase = *b.OutboxPAMDiscovery
 	}
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_PAM_DISCOVERY", pamDiscoveryBase, &b.OutboxPAMDiscovery)
+	discoveryBase := b.Outbox
+	if b.OutboxDiscovery != nil {
+		discoveryBase = *b.OutboxDiscovery
+	}
+	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_DISCOVERY", discoveryBase, &b.OutboxDiscovery)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_SECRETS", b.Outbox, &b.OutboxSecrets)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_SECRET_SYNC", b.Outbox, &b.OutboxSecretSync)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_MANAGED_KEYS", b.Outbox, &b.OutboxManagedKeys)

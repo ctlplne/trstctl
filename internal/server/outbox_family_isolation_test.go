@@ -438,6 +438,7 @@ func TestOutboxDispatchFamiliesAreDisjointAndComplete(t *testing.T) {
 		"third-party.destination":         bulkhead.SubsystemOutbox,
 		"cloud.machine.change":            bulkhead.SubsystemOutboxCloudMachine,
 		"pam.discovery.scan":              bulkhead.SubsystemOutboxPAMDiscovery,
+		"discovery.run":                   bulkhead.SubsystemOutboxDiscovery,
 	}
 	for destination, wantPool := range cases {
 		matches := make([]string, 0, 1)

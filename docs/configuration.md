@@ -5712,10 +5712,13 @@ answering can fill only the connector lane; it cannot occupy the workers that is
 through an upstream CA, synchronize a secret, publish code-signing evidence, or page
 an operator. JSON config may override a family with `outbox_external_ca`,
 `outbox_connectors`, `outbox_secrets`, `outbox_secret_sync`,
+`outbox_discovery` (which handles `discovery.run` scan and collection work),
 `outbox_managed_keys`, `outbox_transparency`, `outbox_code_signing`, or
 `outbox_notifications`, `outbox_audit_feeds`, `outbox_event_key_preparation`,
 `outbox_event_key_destruction`, `outbox_tenant_seal`, or
 `outbox_fleet_reissuance` inside `bulkheads`.
+`TRSTCTL_BULKHEAD_OUTBOX_DISCOVERY_WORKERS` and
+`TRSTCTL_BULKHEAD_OUTBOX_DISCOVERY_QUEUE` set that lane's limits.
 
 ## Config file
 

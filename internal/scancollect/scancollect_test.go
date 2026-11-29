@@ -369,6 +369,82 @@ func TestCollectCILogsFromGitHubAndGitLabN6(t *testing.T) {
 	}
 }
 
+func TestCollectGitHubStopsAtByteLimit(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	for _, name := range []string{"first.log", "second.log"} {
+		f, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte("two bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	logRequests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/logs") {
+			logRequests++
+			_, _ = w.Write(archive.Bytes())
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"workflow_runs":[{"id":101,"head_sha":"%s"},{"id":102,"head_sha":"%s"}]}`, sha, sha)
+	}))
+	defer srv.Close()
+	res, err := Collect(context.Background(), t.TempDir(), Request{Provider: ProviderCICDLog, BaseURL: srv.URL,
+		System: SystemGitHub, Repo: "acme/app", MaxBytes: 1, Doer: srv.Client()})
+	if err != nil || !res.Truncated || logRequests != 1 {
+		t.Fatalf("bounded collection = %+v, %v, requests %d", res, err, logRequests)
+	}
+}
+
+func TestCollectLogArchiveHonorsCancellationAndEntryLimit(t *testing.T) {
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	for i := 0; i <= maxLogArchiveEntries; i++ {
+		f, err := zw.Create(fmt.Sprintf("%d.log", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := &writer{dir: t.TempDir(), budget: DefaultMaxBytes}
+	if err := w.unzip(context.Background(), "logs/", archive.Bytes()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("entry limit = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.unzip(ctx, "logs/", archive.Bytes()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation = %v", err)
+	}
+}
+
+func TestCollectLogArchiveHonorsExpandedSizeLimit(t *testing.T) {
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	_, err := zw.CreateRaw(&zip.FileHeader{Name: "large.log", Method: zip.Store,
+		UncompressedSize64: uint64(maxLogArchiveExpanded) + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := &writer{dir: t.TempDir(), budget: DefaultMaxBytes}
+	if err := w.unzip(context.Background(), "logs/", archive.Bytes()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("expanded size limit = %v", err)
+	}
+}
+
 // N6-L1: a thread's replies are not in the channel history, so the collector
 // reads each thread parent's replies (conversations.replies, cursor pages)
 // and files them by their own day, as Slack's export does; a reply also

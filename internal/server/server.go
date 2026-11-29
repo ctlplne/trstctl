@@ -3609,6 +3609,7 @@ type outboxDispatchFamily struct {
 var outboxDispatchFamilies = func() []outboxDispatchFamily {
 	named := []outboxDispatchFamily{
 		{pool: bulkhead.SubsystemOutboxPAMDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"pam.discovery."}}},
+		{pool: bulkhead.SubsystemOutboxDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"discovery."}}},
 		{pool: bulkhead.SubsystemOutboxCloudMachine, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"cloud.machine."}}},
 		{pool: bulkhead.SubsystemOutboxExternalCA, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"external-ca."}}},
 		{pool: bulkhead.SubsystemOutboxConnectors, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"connector."}}},

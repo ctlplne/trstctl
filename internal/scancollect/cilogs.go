@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,12 @@ const (
 	SystemGitLab = "gitlab"
 )
 
-const maxLogArchiveBytes = 256 << 20
+const (
+	maxLogArchiveBytes       = 256 << 20
+	maxLogArchiveEntries     = 1024
+	maxLogArchiveExpanded    = 128 << 20
+	maxLogCollectionExpanded = 512 << 20
+)
 
 var (
 	githubRepo   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
@@ -80,6 +86,13 @@ func collectGitHubRuns(ctx context.Context, w *writer, req Request) (Result, err
 	header := authorization(req)
 	header.Set("Accept", "application/vnd.github+json")
 	for page := 1; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if w.full {
+			res.Truncated = true
+			return res, nil
+		}
 		q := url.Values{"per_page": {"50"}, "page": {strconv.Itoa(page)}}
 		if !req.Since.IsZero() {
 			q.Set("created", ">="+req.Since.UTC().Format("2006-01-02T15:04:05Z"))
@@ -98,6 +111,13 @@ func collectGitHubRuns(ctx context.Context, w *writer, req Request) (Result, err
 			return res, fmt.Errorf("scancollect: GitHub runs: %w", err)
 		}
 		for _, run := range list.Runs {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			if w.full {
+				res.Truncated = true
+				return res, nil
+			}
 			if res.Items >= req.MaxItems {
 				res.Truncated = true
 				return res, nil
@@ -109,7 +129,7 @@ func collectGitHubRuns(ctx context.Context, w *writer, req Request) (Result, err
 			if err != nil {
 				return res, err
 			}
-			if err := w.unzip(ciFolder(SystemGitHub, req.Repo, run.HeadSHA, strconv.FormatInt(run.ID, 10)), archive); err != nil {
+			if err := w.unzip(ctx, ciFolder(SystemGitHub, req.Repo, run.HeadSHA, strconv.FormatInt(run.ID, 10)), archive); err != nil {
 				return res, err
 			}
 			res.Items++
@@ -166,7 +186,13 @@ func collectGitLabJobs(ctx context.Context, w *writer, req Request) (Result, err
 }
 
 // unzip writes the regular files of a log archive under dir.
-func (w *writer) unzip(dir string, archive []byte) error {
+func (w *writer) unzip(ctx context.Context, dir string, archive []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w.full {
+		return nil
+	}
 	if len(archive) > maxLogArchiveBytes {
 		return fmt.Errorf("scancollect: a log archive of %d bytes is over the bound", len(archive))
 	}
@@ -174,26 +200,78 @@ func (w *writer) unzip(dir string, archive []byte) error {
 	if err != nil {
 		return fmt.Errorf("scancollect: log archive: %w", err)
 	}
+	if len(zr.File) > maxLogArchiveEntries {
+		return fmt.Errorf("%w: log archive has too many entries", ErrRefused)
+	}
+	type span struct{ start, end uint64 }
+	spans := make([]span, 0, len(zr.File))
+	var expanded uint64
 	for _, f := range zr.File {
+		if f.UncompressedSize64 > uint64(maxLogArchiveExpanded)-expanded {
+			return fmt.Errorf("%w: log archive exceeds expanded size limit", ErrRefused)
+		}
+		expanded += f.UncompressedSize64
+		offset, err := f.DataOffset()
+		if err != nil || offset < 0 || uint64(offset) > uint64(len(archive)) || f.CompressedSize64 > uint64(len(archive))-uint64(offset) {
+			return fmt.Errorf("%w: log archive has invalid entry offsets", ErrRefused)
+		}
+		spans = append(spans, span{uint64(offset), uint64(offset) + f.CompressedSize64})
+	}
+	if expanded > uint64(maxLogCollectionExpanded)-w.logExpanded {
+		return fmt.Errorf("%w: log collection exceeds expanded size limit", ErrRefused)
+	}
+	w.logExpanded += expanded
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	for i := 1; i < len(spans); i++ {
+		if spans[i].start == spans[i-1].start || spans[i].start < spans[i-1].end {
+			return fmt.Errorf("%w: log archive has overlapping entries", ErrRefused)
+		}
+	}
+	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if w.full {
+			return nil
+		}
 		name := path.Clean("/" + f.Name)[1:]
 		if f.FileInfo().IsDir() || !f.Mode().IsRegular() || name == "" {
 			continue
 		}
 		name = ciFolderPart.ReplaceAllString(strings.ReplaceAll(name, "/", "__"), "_")
+		if f.UncompressedSize64 > uint64(maxLayerFileBytes) {
+			continue
+		}
+		size := int64(f.UncompressedSize64) // #nosec G115 -- bounded by maxLogArchiveExpanded above
+		if size > w.budget-w.written {
+			w.full = true
+			return nil
+		}
 		r, err := f.Open()
 		if err != nil {
 			return err
 		}
-		size := int64(f.UncompressedSize64) // #nosec G115 -- bounded by the archive's own size check below (CWE-190)
-		if f.UncompressedSize64 > uint64(maxLayerFileBytes) {
-			_ = r.Close()
-			continue
-		}
-		_, err = w.copyFrom(dir+name, io.LimitReader(r, size), size)
+		_, err = w.copyFrom(dir+name, &contextReader{ctx: ctx, r: r}, size)
 		_ = r.Close()
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.r.Read(p)
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return n, ctxErr
+	}
+	return n, err
 }

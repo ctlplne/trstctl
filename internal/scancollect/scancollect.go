@@ -151,10 +151,11 @@ func Collect(ctx context.Context, dir string, req Request) (Result, error) {
 
 // writer writes collected files under one directory within a byte budget.
 type writer struct {
-	dir     string
-	budget  int64
-	written int64
-	full    bool
+	dir         string
+	budget      int64
+	written     int64
+	full        bool
+	logExpanded uint64
 }
 
 // path joins a provider-derived relative name under the directory, refusing
