@@ -11,12 +11,12 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
-func TestDynamicSecretIssuanceFailureProducersCarryLiveTenantEpochAUD108(t *testing.T) {
+func TestDynamicSecretDispatcherOwnsEpochBoundIssuanceOutcomesAUD108(t *testing.T) {
 	for _, item := range []struct {
 		file      string
 		producers int
 	}{
-		{file: "dynamic_secret_lifecycle.go", producers: 2},
+		{file: "dynamic_secret_lifecycle.go", producers: 0},
 		{file: "secret_integrations_outbox.go", producers: 4},
 	} {
 		raw, err := os.ReadFile(item.file) // #nosec G304 -- closed sibling-source fixture list.

@@ -5,6 +5,7 @@ package projections
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -34,6 +35,7 @@ type secretSyncTenantLifecycle struct {
 // registered again.
 type secretSyncLifecycleAuthority struct {
 	head               uint64
+	quarantinePlan     *retainedLifecycleQuarantinePlan
 	skipSequences      map[uint64]struct{}
 	lifecycles         map[string]secretSyncTenantLifecycle
 	erasedJobs         map[string]struct{}
@@ -55,14 +57,14 @@ func newSecretSyncLifecycleAuthority() *secretSyncLifecycleAuthority {
 	}
 }
 
-func classifySecretSyncLifecycle(ctx context.Context, log *events.Log) (*secretSyncLifecycleAuthority, error) {
+func classifySecretSyncLifecycle(ctx context.Context, log *events.Log, quarantine ...*tenantPoisonQuarantine) (*secretSyncLifecycleAuthority, error) {
 	var authority *secretSyncLifecycleAuthority
 	err := log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := projectionHistoryHead(readCtx, log)
 		if err != nil {
 			return err
 		}
-		authority, err = classifySecretSyncLifecycleThrough(readCtx, log, head)
+		authority, err = classifySecretSyncLifecycleThrough(readCtx, log, head, quarantine...)
 		return err
 	})
 	if err != nil {
@@ -78,17 +80,35 @@ func classifySecretSyncLifecycleThrough(
 	ctx context.Context,
 	log *events.Log,
 	head uint64,
+	quarantine ...*tenantPoisonQuarantine,
 ) (*secretSyncLifecycleAuthority, error) {
 	authority := newSecretSyncLifecycleAuthority()
 	authority.head = head
-	if err := replayProjectionThrough(ctx, log, 0, head, func(event events.Event) error {
-		_, err := authority.observe(event)
-		return err
-	}); err != nil {
+	var q *tenantPoisonQuarantine
+	if len(quarantine) != 0 {
+		q = quarantine[0]
+	}
+	plan, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
+	if err != nil {
 		return nil, err
 	}
-	if err := authority.validateTargetOrder(); err != nil {
-		return nil, err
+	authority.quarantinePlan = plan
+	for {
+		event, err := authority.validateTargetOrder()
+		if err == nil {
+			break
+		}
+		if q == nil {
+			return nil, err
+		}
+		confined, quarantineErr := q.confineApplyFailure(ctx, nil, event, err)
+		if quarantineErr != nil {
+			return nil, errors.Join(err, quarantineErr)
+		}
+		if !confined {
+			return nil, err
+		}
+		delete(authority.lifecycles, event.TenantID)
 	}
 	return authority, nil
 }
@@ -267,8 +287,9 @@ func (a *secretSyncLifecycleAuthority) observeQueuedJob(
 // newer command while an older command for the same receiver target is still
 // live. ELI5: event sequence is the queue number. If ticket 3 has a terminal
 // receipt while ticket 2 can still run, replay cannot safely guess whether
-// ticket 2 would overwrite ticket 3, so startup stops before creating workers.
-func (a *secretSyncLifecycleAuthority) validateTargetOrder() error {
+// ticket 2 would overwrite ticket 3, so replay confines that tenant before
+// creating receiver workers.
+func (a *secretSyncLifecycleAuthority) validateTargetOrder() (events.Event, error) {
 	for tenantID, lifecycle := range a.lifecycles {
 		for olderID, older := range lifecycle.jobs {
 			olderKey := secretSyncLifecycleJobKey(tenantID, olderID)
@@ -283,7 +304,7 @@ func (a *secretSyncLifecycleAuthority) validateTargetOrder() error {
 				if _, terminal := a.activeTerminal[newerKey]; !terminal {
 					continue
 				}
-				return fmt.Errorf(
+				return newer.source, fmt.Errorf(
 					"%w: retained secret-sync target %s has active older command %s at sequence %d overtaken by terminal command %s at sequence %d",
 					store.ErrIdempotencyConflict, older.target, olderID, older.source.Sequence,
 					newerID, newer.source.Sequence,
@@ -291,7 +312,7 @@ func (a *secretSyncLifecycleAuthority) validateTargetOrder() error {
 			}
 		}
 	}
-	return nil
+	return events.Event{}, nil
 }
 
 func (a *secretSyncLifecycleAuthority) decodeTerminal(

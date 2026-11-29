@@ -59,6 +59,7 @@ type dynamicSecretTenantLifecycle struct {
 // duplicate as inert even when it was physically appended after re-registration.
 type dynamicSecretLifecycleAuthority struct {
 	head                 uint64
+	quarantinePlan       *retainedLifecycleQuarantinePlan
 	skipSequences        map[uint64]struct{}
 	lifecycles           map[string]dynamicSecretTenantLifecycle
 	erasedLeaseIDs       map[string]struct{}
@@ -80,14 +81,14 @@ func newDynamicSecretLifecycleAuthority() *dynamicSecretLifecycleAuthority {
 	}
 }
 
-func classifyDynamicSecretLifecycle(ctx context.Context, log *events.Log) (*dynamicSecretLifecycleAuthority, error) {
+func classifyDynamicSecretLifecycle(ctx context.Context, log *events.Log, quarantine ...*tenantPoisonQuarantine) (*dynamicSecretLifecycleAuthority, error) {
 	var authority *dynamicSecretLifecycleAuthority
 	err := log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := projectionHistoryHead(readCtx, log)
 		if err != nil {
 			return err
 		}
-		authority, err = classifyDynamicSecretLifecycleThrough(readCtx, log, head)
+		authority, err = classifyDynamicSecretLifecycleThrough(readCtx, log, head, quarantine...)
 		return err
 	})
 	if err != nil {
@@ -100,15 +101,19 @@ func classifyDynamicSecretLifecycleThrough(
 	ctx context.Context,
 	log *events.Log,
 	head uint64,
+	quarantine ...*tenantPoisonQuarantine,
 ) (*dynamicSecretLifecycleAuthority, error) {
 	authority := newDynamicSecretLifecycleAuthority()
 	authority.head = head
-	if err := replayProjectionThrough(ctx, log, 0, head, func(event events.Event) error {
-		_, err := authority.observe(event)
-		return err
-	}); err != nil {
+	var q *tenantPoisonQuarantine
+	if len(quarantine) != 0 {
+		q = quarantine[0]
+	}
+	plan, err := classifyRetainedTenantLifecycle(ctx, log, head, q, authority.observe)
+	if err != nil {
 		return nil, err
 	}
+	authority.quarantinePlan = plan
 	return authority, nil
 }
 

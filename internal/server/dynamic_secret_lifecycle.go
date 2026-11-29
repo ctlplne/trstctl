@@ -195,16 +195,10 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 		}
 	}
 
-	if time.Until(record.HardExpiresAt) <= 0 {
-		_ = l.appendAndProjectID(ctx, dynamicSecretEventID(l.tenantID, record.TenantEpoch, "provider-issue-failed", leaseID), projections.EventDynamicSecretLeaseIssuanceFailed, projections.DynamicSecretLeaseIssuanceFailure{
-			TenantEpoch: record.TenantEpoch, ID: leaseID,
-			Error: "provider credential validity window elapsed before issuance",
-		})
-		return dynsecret.Lease{}, nil, errors.New("dynsecret: provider credential validity window elapsed before issuance")
-	}
 	// The request thread only signals the normal bounded dispatcher and polls this
-	// exact tenant/lease projection. It never calls Dispatch, a provider, or any
-	// unrelated destination itself (AN-6/AN-7).
+	// exact tenant/lease projection. The dispatcher alone decides and records
+	// the terminal issue outcome, including when the validity window elapsed.
+	// The request never calls Dispatch or a provider itself (AN-6/AN-7).
 	l.wake()
 	return l.waitForIssued(ctx, leaseID)
 }
@@ -253,12 +247,7 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 				if outboxRecord.LastError != "" {
 					message = outboxRecord.LastError
 				}
-				if err := l.appendAndProjectID(waitCtx, dynamicSecretEventID(l.tenantID, record.TenantEpoch, "provider-issue-failed", leaseID), projections.EventDynamicSecretLeaseIssuanceFailed, projections.DynamicSecretLeaseIssuanceFailure{
-					TenantEpoch: record.TenantEpoch, ID: leaseID, Error: message,
-				}); err != nil {
-					return dynsecret.Lease{}, nil, err
-				}
-				continue
+				return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: %s", message)
 			}
 		default:
 			return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: unsupported projected lease state %q", record.State)
@@ -799,7 +788,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 			return err
 		}
 	}
-	return projections.New(l.store).Apply(ctx, canonical)
+	return secretIntegrationProjector(l.store, l.log, l.crypto).Apply(ctx, canonical)
 }
 
 func (l *durableDynamicSecretLifecycle) appendAndProjectID(ctx context.Context, eventID, eventType string, payload any, position ...events.AppendSubjectPosition) error {
@@ -849,7 +838,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectID(ctx context.Context, 
 			return err
 		}
 	}
-	return projections.New(l.store).Apply(ctx, canonical)
+	return secretIntegrationProjector(l.store, l.log, l.crypto).Apply(ctx, canonical)
 }
 
 type dynamicSecretOperationResponse struct {

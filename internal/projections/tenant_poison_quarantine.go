@@ -248,6 +248,17 @@ func (q *tenantPoisonQuarantine) record(ctx context.Context, tx pgx.Tx, tenantID
 // event's tenant. Transport, datastore availability, and key-custody failures
 // still stop replay so they cannot be mistaken for tenant data errors.
 func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx.Tx, e events.Event, applyErr error) (bool, error) {
+	if !tenantConfinedApplyFailure(e, applyErr) {
+		return false, nil
+	}
+	if err := q.record(ctx, tx, e.TenantID, e.Sequence, "projection_rejected"); err != nil {
+		return false, err
+	}
+	q.known[e.TenantID] = true
+	return true, nil
+}
+
+func tenantConfinedApplyFailure(e events.Event, applyErr error) bool {
 	var networkErr net.Error
 	if isKeyStateMutationEventType(e.Type) || events.IsLegacyProviderGlobalAudit(e) ||
 		uuid.Validate(e.TenantID) != nil || e.Sequence == 0 ||
@@ -260,7 +271,7 @@ func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx
 		errors.Is(applyErr, store.ErrRestoreAdmissionLost) ||
 		errors.Is(applyErr, store.ErrKeyStateOwnerUnavailable) ||
 		errors.Is(applyErr, ErrCanonicalEventRequired) {
-		return false, nil
+		return false
 	}
 	var pgErr *pgconn.PgError
 	var typeErr *json.UnmarshalTypeError
@@ -274,14 +285,7 @@ func (q *tenantPoisonQuarantine) confineApplyFailure(ctx context.Context, tx pgx
 		// failures remain retryable and must stop the ordered replay.
 		projectableDataError = len(pgErr.Code) >= 2 && (pgErr.Code[:2] == "22" || pgErr.Code[:2] == "23")
 	}
-	if !projectableDataError {
-		return false, nil
-	}
-	if err := q.record(ctx, tx, e.TenantID, e.Sequence, "projection_rejected"); err != nil {
-		return false, err
-	}
-	q.known[e.TenantID] = true
-	return true, nil
+	return projectableDataError
 }
 
 func (q *tenantPoisonQuarantine) apply(ctx context.Context, e events.Event, step func() error) error {

@@ -5817,6 +5817,7 @@ func (p *Projector) rebuildEventProjectionsThrough(
 	log *events.Log,
 	replayHead uint64,
 	quarantine *tenantPoisonQuarantine,
+	plans ...*retainedLifecycleQuarantinePlan,
 ) error {
 	if len(p.eventProjections) == 0 {
 		return nil
@@ -5828,6 +5829,11 @@ func (p *Projector) rebuildEventProjectionsThrough(
 		return nil
 	}
 	return replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
+		for _, plan := range plans {
+			if plan.contains(e) {
+				return nil
+			}
+		}
 		if skip, err := quarantine.skipForExtensions(ctx, e); err != nil {
 			return err
 		} else if skip {
@@ -11802,11 +11808,11 @@ func (p *Projector) projectFromPlannedHistory(ctx context.Context, log *events.L
 	if err := p.validateSecretSyncRetainedHistory(ctx, log, false, false); err != nil {
 		return err
 	}
-	secretAuthority, err := classifySecretSyncLifecycle(ctx, log)
+	secretAuthority, err := classifySecretSyncLifecycle(ctx, log, quarantine)
 	if err != nil {
 		return err
 	}
-	dynamicSecretAuthority, err := classifyDynamicSecretLifecycle(ctx, log)
+	dynamicSecretAuthority, err := classifyDynamicSecretLifecycle(ctx, log, quarantine)
 	if err != nil {
 		return err
 	}
@@ -11814,6 +11820,12 @@ func (p *Projector) projectFromPlannedHistory(ctx context.Context, log *events.L
 		return err
 	}
 	if err := replayProjection(ctx, log, 0, func(e events.Event) error {
+		if err := secretAuthority.quarantinePlan.recordForEvent(ctx, nil, e, quarantine); err != nil {
+			return err
+		}
+		if err := dynamicSecretAuthority.quarantinePlan.recordForEvent(ctx, nil, e, quarantine); err != nil {
+			return err
+		}
 		quarantined, err := quarantine.skip(ctx, e)
 		if err != nil {
 			return err
@@ -12005,21 +12017,28 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err := p.backfillCertificateReprotectionIssuerNames(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill CA re-protection issuer names: %w", err)
 			}
-			secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead)
+			secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 			if err != nil {
 				return fmt.Errorf("projections: classify catch-up secret-sync lifecycle: %w", err)
 			}
-			dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead)
+			dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead, quarantine)
 			if err != nil {
 				return fmt.Errorf("projections: classify catch-up dynamic-secret lifecycle: %w", err)
 			}
-			if err := p.rebuildEventProjectionsThrough(readCtx, log, replayHead, quarantine); err != nil {
+			if err := p.rebuildEventProjectionsThrough(readCtx, log, replayHead, quarantine,
+				secretAuthority.quarantinePlan, dynamicSecretAuthority.quarantinePlan); err != nil {
 				return err
 			}
 			var last uint64
 			sinceCheckpoint := 0
 			if from < replayHead {
 				err = replayProjectionThrough(readCtx, log, from+1, replayHead, func(e events.Event) error {
+					if err := secretAuthority.quarantinePlan.recordForEvent(readCtx, nil, e, quarantine); err != nil {
+						return err
+					}
+					if err := dynamicSecretAuthority.quarantinePlan.recordForEvent(readCtx, nil, e, quarantine); err != nil {
+						return err
+					}
 					quarantined, err := quarantine.skip(readCtx, e)
 					if err != nil {
 						return err
@@ -12112,11 +12131,12 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			return fmt.Errorf("projections: capture rebuild history head: %w", err)
 		}
 		eventCheckpoints := map[string]audit.Checkpoint{}
-		secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead)
+		quarantine := newTenantPoisonQuarantine(p.store)
+		secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: preflight secret-sync lifecycle: %w", err)
 		}
-		dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead)
+		dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: preflight dynamic-secret lifecycle: %w", err)
 		}
@@ -12186,7 +12206,6 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			}
 		}
 		recoveryOperationID := ""
-		quarantine := newTenantPoisonQuarantine(p.store)
 		var verifier func(context.Context, string, ApplicationSecretMutation) error
 		var pairVerifier func(context.Context, string, []byte, []byte, []byte) (bool, error)
 		if p.applicationSecretRecoveryVerifierFactory != nil || p.rewrapRecoveryPairVerifierFactory != nil {
@@ -12241,6 +12260,12 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			}
 			if err := replayProjectionThrough(readCtx, log, 0, replayHead, func(e events.Event) error {
 				applyCtx := readCtx
+				if err := secretAuthority.quarantinePlan.recordForEvent(applyCtx, tx, e, quarantine); err != nil {
+					return err
+				}
+				if err := dynamicSecretAuthority.quarantinePlan.recordForEvent(applyCtx, tx, e, quarantine); err != nil {
+					return err
+				}
 				quarantined, err := quarantine.skipWithReplayTx(applyCtx, e, tx)
 				if err != nil {
 					return err
@@ -12493,11 +12518,12 @@ func (p *Projector) restoreFromSnapshotWithPrivacyBarrier(
 			if herr != nil {
 				return fmt.Errorf("projections: capture snapshot-tail history head: %w", herr)
 			}
-			secretAuthority, herr := classifySecretSyncLifecycleThrough(readCtx, log, replayHead)
+			quarantine := newTenantPoisonQuarantine(p.store)
+			secretAuthority, herr := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 			if herr != nil {
 				return fmt.Errorf("projections: classify snapshot-tail secret-sync lifecycle: %w", herr)
 			}
-			dynamicSecretAuthority, herr := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead)
+			dynamicSecretAuthority, herr := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead, quarantine)
 			if herr != nil {
 				return fmt.Errorf("projections: classify snapshot-tail dynamic-secret lifecycle: %w", herr)
 			}
@@ -12523,6 +12549,19 @@ func (p *Projector) restoreFromSnapshotWithPrivacyBarrier(
 					return serr
 				}
 				if rerr := replayProjectionThrough(replayCtx, log, from+1, replayHead, func(e events.Event) error {
+					if err := secretAuthority.quarantinePlan.recordForEvent(replayCtx, tx, e, quarantine); err != nil {
+						return err
+					}
+					if err := dynamicSecretAuthority.quarantinePlan.recordForEvent(replayCtx, tx, e, quarantine); err != nil {
+						return err
+					}
+					quarantined, err := quarantine.skipWithReplayTx(replayCtx, e, tx)
+					if err != nil {
+						return err
+					}
+					if quarantined {
+						return nil
+					}
 					_, skipSecretSync := secretAuthority.skipSequences[e.Sequence]
 					_, skipDynamicSecret := dynamicSecretAuthority.skipSequences[e.Sequence]
 					if skipSecretSync || skipDynamicSecret {

@@ -223,7 +223,7 @@ func appendLegacySecretSyncEvent(
 	return event
 }
 
-func TestSecretSyncFreshRebuildRejectsRetainedTargetInversionBeforeIOAUD109(t *testing.T) {
+func TestSecretSyncFreshRebuildQuarantinesInvalidTargetOrderBeforeIOAUD109(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	log := openSecretIntegrationsLog(t)
@@ -247,8 +247,14 @@ func TestSecretSyncFreshRebuildRejectsRetainedTargetInversionBeforeIOAUD109(t *t
 	appendSecretSyncEvent(t, s, log, projections.EventSecretSyncDelivered, tenantA,
 		projections.SecretSyncDelivered{ID: "sync-inversion-new", Attempts: 1, RemoteVersion: "new"})
 
-	if err := projections.New(s).Rebuild(ctx, log); !errors.Is(err, store.ErrIdempotencyConflict) {
-		t.Fatalf("fresh rebuild retained inversion error = %v, want fail-closed idempotency conflict", err)
+	if err := projections.New(s).Rebuild(ctx, log); err != nil {
+		t.Fatalf("fresh rebuild stopped instead of quarantining tenant: %v", err)
+	}
+	if quarantined, err := s.ProjectionTenantQuarantined(ctx, tenantA); err != nil || !quarantined {
+		t.Fatalf("invalid target order quarantine = %v, err = %v", quarantined, err)
+	}
+	if err := s.RequireLiveTenantService(ctx, tenantA); err == nil {
+		t.Fatal("quarantined tenant retained receiver service")
 	}
 	var outboxRows int
 	if err := s.SystemPool().QueryRow(ctx,
@@ -257,7 +263,7 @@ func TestSecretSyncFreshRebuildRejectsRetainedTargetInversionBeforeIOAUD109(t *t
 		t.Fatal(err)
 	}
 	if outboxRows != 0 {
-		t.Fatalf("failed preflight wrote %d secret-sync outbox rows, want atomic zero", outboxRows)
+		t.Fatalf("quarantined tenant wrote %d secret-sync outbox rows, want zero", outboxRows)
 	}
 	receiverCalls := 0
 	n, err := orchestrator.NewOutbox(s).Dispatch(ctx, orchestrator.HandlerFunc(func(context.Context, orchestrator.Message) error {
@@ -265,7 +271,7 @@ func TestSecretSyncFreshRebuildRejectsRetainedTargetInversionBeforeIOAUD109(t *t
 		return nil
 	}))
 	if err != nil || n != 0 || receiverCalls != 0 {
-		t.Fatalf("dispatch after refused rebuild = (processed:%d calls:%d err:%v), want zero I/O", n, receiverCalls, err)
+		t.Fatalf("dispatch after quarantine = (processed:%d calls:%d err:%v), want zero I/O", n, receiverCalls, err)
 	}
 }
 

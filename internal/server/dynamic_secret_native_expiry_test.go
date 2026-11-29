@@ -81,7 +81,7 @@ func TestDynamicSecretRenewalMovesTheBackendExpiryA239L2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := projections.New(st).Apply(ctx, event); err != nil {
+		if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
 			t.Fatal(err)
 		}
 		record, err := st.GetDynamicSecretLease(ctx, tenant, id)

@@ -91,13 +91,14 @@ func (w *TailWorker) Run(ctx context.Context) error {
 	}
 	var secretAuthority *secretSyncLifecycleAuthority
 	var dynamicSecretAuthority *dynamicSecretLifecycleAuthority
+	quarantine := newTenantPoisonQuarantine(w.proj.store)
 	err := w.proj.withErasedHistory(ctx, w.log, func(read context.Context) error {
 		var inspectErr error
-		secretAuthority, inspectErr = classifySecretSyncLifecycle(read, w.log)
+		secretAuthority, inspectErr = classifySecretSyncLifecycle(read, w.log, quarantine)
 		if inspectErr != nil {
 			return inspectErr
 		}
-		dynamicSecretAuthority, inspectErr = classifyDynamicSecretLifecycle(read, w.log)
+		dynamicSecretAuthority, inspectErr = classifyDynamicSecretLifecycle(read, w.log, quarantine)
 		return inspectErr
 	})
 	if err != nil {
@@ -122,7 +123,6 @@ func (w *TailWorker) Run(ctx context.Context) error {
 	advance := func(ctx context.Context, e events.Event) error {
 		return retryWhileBusy(ctx, func() error { return w.proj.AdvanceCheckpoint(ctx, e.Sequence) })
 	}
-	quarantine := newTenantPoisonQuarantine(w.proj.store)
 	var batchEventStarted bool
 	var retryExclusive bool
 	tailErr := w.log.TailFromAdmitted(runCtx, w.proj.store.ProjectionCheckpoint,
@@ -182,6 +182,12 @@ func (w *TailWorker) Run(ctx context.Context) error {
 						w.applied.Store(e.Sequence)
 						return nil
 					}
+					if err := secretAuthority.quarantinePlan.recordForEvent(ownerCtx, nil, e, quarantine); err != nil {
+						return w.persistFailure(ownerCtx, e.Sequence, err)
+					}
+					if err := dynamicSecretAuthority.quarantinePlan.recordForEvent(ownerCtx, nil, e, quarantine); err != nil {
+						return w.persistFailure(ownerCtx, e.Sequence, err)
+					}
 					quarantined, err := quarantine.skip(ownerCtx, e)
 					if err != nil {
 						return w.persistFailure(ownerCtx, e.Sequence, err)
@@ -203,14 +209,25 @@ func (w *TailWorker) Run(ctx context.Context) error {
 					// The lifecycle authorities observe each event once; only the store
 					// steps below are retried.
 					skip, err := secretAuthority.skip(e)
-					if err != nil {
-						return w.persistFailure(ownerCtx, e.Sequence, err)
+					if err == nil {
+						var skipDynamicSecret bool
+						skipDynamicSecret, err = dynamicSecretAuthority.skip(e)
+						skip = skip || skipDynamicSecret
 					}
-					skipDynamicSecret, err := dynamicSecretAuthority.skip(e)
 					if err != nil {
-						return w.persistFailure(ownerCtx, e.Sequence, err)
+						confined, quarantineErr := quarantine.confineApplyFailure(ownerCtx, nil, e, err)
+						if quarantineErr != nil {
+							return w.persistFailure(ownerCtx, e.Sequence, errors.Join(err, quarantineErr))
+						}
+						if !confined {
+							return w.persistFailure(ownerCtx, e.Sequence, err)
+						}
+						if err := advance(ownerCtx, e); err != nil {
+							return w.persistFailure(ownerCtx, e.Sequence, err)
+						}
+						w.applied.Store(e.Sequence)
+						return nil
 					}
-					skip = skip || skipDynamicSecret
 					if err := retryWhileBusy(ownerCtx, func() error {
 						switch {
 						case skip:

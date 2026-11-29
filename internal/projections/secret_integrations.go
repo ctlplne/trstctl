@@ -44,7 +44,8 @@ func (p *Projector) validateSecretSyncRetainedHistory(
 		if err != nil {
 			return fmt.Errorf("projections: read secret-sync history head: %w", err)
 		}
-		authority, err := classifySecretSyncLifecycleThrough(readCtx, log, head)
+		quarantine := newTenantPoisonQuarantine(p.store)
+		authority, err := classifySecretSyncLifecycleThrough(readCtx, log, head, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: classify retained secret-sync lifecycle: %w", err)
 		}
@@ -64,6 +65,9 @@ func (p *Projector) validateSecretSyncRetainedHistory(
 		}
 		sqlTerminal := make(map[string]struct{}, len(rows))
 		for _, item := range rows {
+			if quarantine.known[item.Job.TenantID] {
+				continue
+			}
 			key := item.Job.TenantID + "\x1f" + item.Job.ID
 			if _, active := activeTerminal[key]; !active {
 				erasedSequence, erased := authority.erasedAt[key]
@@ -111,6 +115,9 @@ func (p *Projector) validateSecretSyncRetainedHistory(
 		}
 		if requireActiveSQL {
 			for key, terminal := range activeTerminal {
+				if quarantine.known[terminal.event.TenantID] {
+					continue
+				}
 				if _, ok := sqlTerminal[key]; ok {
 					continue
 				}
