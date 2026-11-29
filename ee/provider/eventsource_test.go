@@ -1069,20 +1069,21 @@ func TestProviderAuthorityFailedFullRebuildRollsBackItsProjection(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("seed event: %v", err)
 	}
-	// This sentinel is the currently served state. A failed rebuild must leave
-	// it untouched; only a successful rebuild may replace it with From Event.
+	// This sentinel is the currently served state. An unavailable projector
+	// must leave it untouched until a successful rebuild can replace it.
 	if _, err := st.SystemPool().Exec(ctx,
 		`UPDATE provider_tenants SET name = 'Before Failed Rebuild' WHERE tenant_id = $1`, tenantID); err != nil {
 		t.Fatalf("seed served sentinel: %v", err)
 	}
-	if _, err := log.Append(ctx, events.Event{
-		Type: AuditTenantSuspended, TenantID: tenantID, Data: []byte(`{"tenant":`),
-	}); err != nil {
-		t.Fatalf("append malformed provider event: %v", err)
+	runtime.Projection.applyHook = func(_ context.Context, event events.Event) error {
+		if event.Type == AuditTenantProvisioned {
+			return errors.New("fixture: Provider projector unavailable")
+		}
+		return nil
 	}
 	projector := projections.New(st, runtime.ProjectionOptions...)
 	if err := projector.Rebuild(ctx, log); err == nil {
-		t.Fatal("malformed provider event did not fail full rebuild")
+		t.Fatal("unavailable Provider projector did not fail full rebuild")
 	}
 	got, err := NewPGStore(st).Tenant(ctx, tenantID)
 	if err != nil {

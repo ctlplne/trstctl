@@ -92,12 +92,27 @@ func (s *Store) GetTenant(ctx context.Context, tenantID string) (Tenant, error) 
 	return t, err
 }
 
-// CountManagedTenants (A92) counts the hosted tenants provisioned through the
-// managed offering that are still registered. It is the number the licensed
-// tenant band is compared against at the create path.
+// CountManagedTenants counts each live customer once across core managed
+// registrations and the Provider customer registry. Core-only deployments have
+// no Provider registry, so the same query falls back to core registrations.
 func (s *Store) CountManagedTenants(ctx context.Context) (int, error) {
 	var n int
-	//trstctl:system-query — cross-tenant by design: the licensed tenant band is a deployment-wide cap, so this counts managed tenants across ALL tenants on the pool, not under one tenant's RLS (AN-1 exemption, like the tenant list it sits beside).
-	err := s.pool.QueryRow(ctx, "SELECT count(*) FROM tenants WHERE managed_offering").Scan(&n)
+	var providerRegistry bool
+	//trstctl:system-query — the licensed band is deployment-wide; this metadata read only checks whether the Provider registry exists in this build.
+	if err := s.pool.QueryRow(ctx, "SELECT to_regclass('provider_tenants') IS NOT NULL").Scan(&providerRegistry); err != nil {
+		return 0, err
+	}
+	if !providerRegistry {
+		//trstctl:system-query — deployment-wide licensed count across managed tenant registrations.
+		err := s.pool.QueryRow(ctx, "SELECT count(*) FROM tenants WHERE managed_offering").Scan(&n)
+		return n, err
+	}
+	//trstctl:system-query — deployment-wide licensed count across both registries; UNION removes a customer that appears in each.
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (
+		SELECT tenant_id FROM tenants WHERE managed_offering
+		UNION
+		SELECT tenant_id FROM provider_tenants
+		 WHERE status IN ('active','suspended','offboarding','offboard_failed')
+	) AS licensed_customers`).Scan(&n)
 	return n, err
 }

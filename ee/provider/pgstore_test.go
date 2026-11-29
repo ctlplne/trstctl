@@ -191,6 +191,31 @@ func TestProviderRegistrySurvivesARestart(t *testing.T) {
 	}
 }
 
+func TestLicensedTenantCountIncludesBothRegistriesOnce(t *testing.T) {
+	ctx := t.Context()
+	st, _, _ := isolatedTemplateFixture(t)
+	providerOnly := CustomerID("licensed-provider-only")
+	shared := CustomerID("licensed-shared")
+	coreOnly := CustomerID("licensed-core-only")
+	for _, id := range []string{providerOnly, shared} {
+		projectTenantFixture(t, st, Tenant{ID: id, Slug: id, Name: id, Status: TenantActive})
+	}
+	for _, id := range []string{shared, coreOnly} {
+		if err := st.UpsertTenant(ctx, corestore.Tenant{TenantID: id, Name: id, Managed: true}); err != nil {
+			t.Fatalf("project managed tenant %s: %v", id, err)
+		}
+	}
+	for label, count := range map[string]func(context.Context) (int, error){
+		"provider": NewPGStore(st).CountBillableTenants,
+		"core":     st.CountManagedTenants,
+	} {
+		got, err := count(ctx)
+		if err != nil || got != 3 {
+			t.Fatalf("%s licensed count = %d, %v; want 3", label, got, err)
+		}
+	}
+}
+
 func TestProviderBreakGlassQueueColdReadIsTenantFiltered(t *testing.T) {
 	ctx := context.Background()
 	st := openProviderStore(t)

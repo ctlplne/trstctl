@@ -84,23 +84,25 @@ func (o *Orchestrator) ProvisionManagedTenantWithinBand(
 		return o.provisionManagedTenant(ctx, providerTenantID, idempotencyKey, in)
 	}
 	var out ManagedTenant
-	err := o.store.WithProjectionLock(ctx, func(lockCtx context.Context) error {
-		// An exact replay of an admitted request must still answer, so the
-		// band is compared before a NEW registration only: a tenant already
-		// registered under this idempotency key is returned by the
-		// registration command itself.
-		if _, err := o.store.GetTenant(lockCtx, strings.TrimSpace(in.TenantID)); err != nil {
-			count, err := o.store.CountManagedTenants(lockCtx)
-			if err != nil {
-				return fmt.Errorf("%w: managed tenant count: %v", usage.ErrQuotaUnavailable, err)
+	err := o.store.WithPrivacyReadModelReplacementBarrier(ctx, func(privacyCtx context.Context) error {
+		return o.store.WithProjectionLock(privacyCtx, func(lockCtx context.Context) error {
+			// An exact replay of an admitted request must still answer, so the
+			// band is compared before a NEW registration only: a tenant already
+			// registered under this idempotency key is returned by the
+			// registration command itself.
+			if _, err := o.store.GetTenant(lockCtx, strings.TrimSpace(in.TenantID)); err != nil {
+				count, err := o.store.CountManagedTenants(lockCtx)
+				if err != nil {
+					return fmt.Errorf("%w: managed tenant count: %v", usage.ErrQuotaUnavailable, err)
+				}
+				if count >= band {
+					return fmt.Errorf("%w: the licensed tenant band already holds %d of %d managed tenants; offboard a hosted tenant or license a larger band before provisioning another", ErrManagedTenantBandExhausted, count, band)
+				}
 			}
-			if count >= band {
-				return fmt.Errorf("%w: the licensed tenant band already holds %d of %d managed tenants; offboard a hosted tenant or license a larger band before provisioning another", ErrManagedTenantBandExhausted, count, band)
-			}
-		}
-		var err error
-		out, err = o.provisionManagedTenant(lockCtx, providerTenantID, idempotencyKey, in)
-		return err
+			var err error
+			out, err = o.provisionManagedTenant(lockCtx, providerTenantID, idempotencyKey, in)
+			return err
+		})
 	})
 	return out, err
 }

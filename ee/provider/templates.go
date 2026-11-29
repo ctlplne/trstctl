@@ -68,9 +68,10 @@ type TemplateApplication struct {
 // TemplateDeps are what templates need beyond the Provider plane: the durable
 // read store, core's tenant baseline, and core tenant registration.
 type TemplateDeps struct {
-	Store          TemplateStore
-	Baselines      api.TenantBaselineService
-	RegisterTenant func(ctx context.Context, tenantID, name, idempotencyKey string) error
+	Store            TemplateStore
+	Baselines        api.TenantBaselineService
+	RegisterTenant   func(ctx context.Context, tenantID, name, idempotencyKey string) error
+	ProviderTenantID string
 }
 
 // TemplateStore reads projected templates and customer bindings.
@@ -334,13 +335,33 @@ func (s *Service) applyTemplate(ctx context.Context, actor Operator, customerID 
 		return TemplateApplication{}, fmt.Errorf("%w: customer %s is %s", ErrTenantStateConflict, customerID, tenant.Status)
 	}
 	coreCtx := events.ContextWithActor(ctx, events.Actor{Subject: "provider:" + firstNonEmptyString(actor.Email, actor.ID), Roles: []string{"provider:" + string(actor.Role)}})
-	applied, err := s.templates.Baselines.ApplyTenantBaseline(coreCtx, customerID, templateScope(tmpl.ID), tmpl.Baseline)
-	if errors.Is(err, api.ErrBaselineTenantNotRegistered) && s.templates.RegisterTenant != nil {
+	verifier, ok := s.mutations.(interface {
+		TemplateRegistration(context.Context, string, string, string) (bool, bool, events.Actor, error)
+	})
+	if !ok {
+		return TemplateApplication{}, errTemplatesNotAttached
+	}
+	exists, managed, registrationActor, err := verifier.TemplateRegistration(ctx, customerID, tenant.Name, s.templates.ProviderTenantID)
+	if err != nil {
+		return TemplateApplication{}, err
+	}
+	if !exists {
+		if s.templates.RegisterTenant == nil {
+			return TemplateApplication{}, errTemplatesNotAttached
+		}
 		if err := s.templates.RegisterTenant(coreCtx, customerID, tenant.Name, "provider-template-onboard:"+customerID); err != nil {
 			return TemplateApplication{}, fmt.Errorf("provider: register the customer's tenant: %w", err)
 		}
-		applied, err = s.templates.Baselines.ApplyTenantBaseline(coreCtx, customerID, templateScope(tmpl.ID), tmpl.Baseline)
+	} else if !managed {
+		if s.templates.RegisterTenant == nil {
+			return TemplateApplication{}, errTemplatesNotAttached
+		}
+		proofCtx := events.ContextWithActor(ctx, registrationActor)
+		if err := s.templates.RegisterTenant(proofCtx, customerID, tenant.Name, "provider-template-onboard:"+customerID); err != nil {
+			return TemplateApplication{}, fmt.Errorf("%w: core registration does not match Provider onboarding: %v", ErrTenantStateConflict, err)
+		}
 	}
+	applied, err := s.templates.Baselines.ApplyTenantBaseline(coreCtx, customerID, templateScope(tmpl.ID), tmpl.Baseline)
 	if err != nil {
 		return TemplateApplication{}, err
 	}

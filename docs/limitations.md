@@ -2252,12 +2252,16 @@ never live in the API process. What you can do end to end against the running bi
   idempotent retries, rotations, and deletion of existing objects. New writes
   over the cap return 429; concurrent first writes can return a retryable 503.
   The licensed tenant band gates the managed-offering create path:
-  `POST /api/v1/managed-offering/tenants` counts the hosted tenants already
-  registered under the projection lock and refuses the next one with a 429
-  naming the band and the count once it is full (an unreadable count is a
-  retryable 503, never a zero); the Provider plane's own provisioning enforced
-  the same band already, and `GET /api/v1/managed-offering/status` now reports
-  `managed_tenants_registered` beside `tenant_band`.
+  `POST /api/v1/managed-offering/tenants` and Provider customer provisioning
+  count the union of registered managed tenants and active or pending Provider
+  customers, counting a customer present in both registries once. Both create
+  paths serialize the count with the append under the projection lock; an exact
+  replay remains available at the limit. Core provisioning refuses the next
+  customer with a 429 naming the band and count (an unreadable count is a
+  retryable 503, never a zero). Provider provisioning returns its structured
+  `tenant_band_exhausted` refusal. The configured Provider tenant can read the
+  same count as `managed_tenants_registered` in
+  `GET /api/v1/managed-offering/status`.
   Quota-read/count outages return a retryable 503 for new capped creation rather than silently
   treating an unknown count as zero. The tenant-self-service
   route still serves only the caller's own
@@ -4765,7 +4769,9 @@ than sending an operator looking for a credential that was never there.
   correctly on this estate.
 - Provider tenant templates: `/provider/v1/templates` records versioned templates
   of customer objects, `/provider/v1/tenants/{id}/template` onboards a customer
-  from one (registering its core tenant when needed), `.../template-drift` reads
+  from one (registering its core tenant when needed). An existing core tenant
+  must match the Provider's registration receipt or the configured managed
+  Provider identity before a template can use it. `.../template-drift` reads
   its drift, and a rollout applies a new version across customers after a
   preview whose fingerprint it must match. Provider templates refuse `members`
   and `custom_roles`; customer administrators manage those through the tenant

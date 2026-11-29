@@ -65,10 +65,7 @@ func (p *PGStore) WithCustomerServiceBarrier(ctx context.Context, tenantID strin
 }
 
 func (p *PGStore) CountBillableTenants(ctx context.Context) (int, error) {
-	var n int
-	err := p.store.SystemPool().QueryRow(ctx,
-		`SELECT count(*) FROM provider_tenants WHERE status IN ('active','suspended','offboarding','offboard_failed')`).Scan(&n)
-	return n, err
+	return p.store.CountManagedTenants(ctx)
 }
 
 func (p *PGStore) ListTenants(ctx context.Context) ([]Tenant, error) {

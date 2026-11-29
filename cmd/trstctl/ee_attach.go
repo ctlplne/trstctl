@@ -301,7 +301,7 @@ func attachEEProviderAPI(
 		EvidenceVerificationJWKS: billingEvidence.verificationJWKS,
 		Brands:                   providerBrandStore(brandInstall),
 		Drills:                   isolationDrillerAdapter{store: deps.Store, lanes: laneDrillFor(siloInstall, deps.Log)},
-		Templates:                eeprovider.TemplateDeps{Store: eeprovider.NewPGStore(deps.Store)},
+		Templates:                eeprovider.TemplateDeps{Store: eeprovider.NewPGStore(deps.Store), ProviderTenantID: cfg.Server.ManagedOfferingProviderTenantID},
 		BillingTargets:           providerBillingTargets(cfg.Provider.BillingSync),
 		BillingCompanies:         eeprovider.NewPGBillingCompanyStore(deps.Store),
 		BillingSyncPushes:        deps.Store,

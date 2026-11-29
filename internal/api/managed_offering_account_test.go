@@ -3,15 +3,22 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 func TestManagedTenantBrowserCannotOmitReviewedAccount(t *testing.T) {
 	a := New(nil, nil, nil)
+	providerTenantID := "11111111-1111-4111-8111-111111111111"
+	a.managedOfferingProviderTenantID = providerTenantID
 	for _, authorization := range []string{"", "Bearer non-secret-fixture"} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/managed-offering/tenants", nil)
+		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey,
+			authz.Principal{Subject: "provider-operator", TenantID: providerTenantID}))
 		r.Header.Set("Authorization", authorization)
 		// The normal route guard authenticates before this handler. Presence of
 		// the browser cookie requires a reviewed account even if another auth

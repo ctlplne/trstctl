@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
@@ -97,6 +99,93 @@ certificate_posture contains {"rule": "provider-template", "severity": "low", "r
 		DeploymentTargets: []api.BaselineDeploymentTarget{{Key: "edge-lb", Name: "edge-lb", Connector: "f5",
 			Config: json.RawMessage(`{"address_ref":"edge-lb"}`)}},
 		NotificationChannels: []api.BaselineNotificationChannel{{ChannelType: "webhook", Label: channelLabel, EndpointURL: "https://hooks.example.com/trstctl"}},
+	}
+}
+
+func TestProviderTemplateRequiresAuthorizedCoreRegistration(t *testing.T) {
+	ctx := t.Context()
+	st, log, sink := isolatedTemplateFixture(t)
+	customer := CustomerID("template-registration-proof")
+	otherCustomer := CustomerID("template-registration-receipt")
+	var orch *orchestrator.Orchestrator
+	srv, err := server.Build(ctx, server.Deps{Store: st, Log: log, EnablePolicyGate: true,
+		ProviderHandlerFactory: func(o *orchestrator.Orchestrator, baselines api.ProviderTenantServices) (http.Handler, error) {
+			orch = o
+			return NewHandler(Config{
+				License: providerLicense(t, 10), Store: NewPGStore(st), Mutations: sink,
+				Activity:      NewEventLogActivitySource(log),
+				Authenticator: stubAuth{accept: templateOperatorCredential},
+				Delegations:   fullyDelegated("op-1", customer, otherCustomer),
+				Templates:     TemplateDeps{Store: NewPGStore(st), Baselines: baselines, RegisterTenant: o.RegisterTenant},
+			}), nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	h := srv.Handler()
+	if rec := templateRequest(t, h, http.MethodPost, "/provider/v1/tenants", "register-provider-customer",
+		ProvisionRequest{Slug: "template-registration-proof", Name: "Template Registration Proof"}); rec.Code != http.StatusCreated {
+		t.Fatalf("provider customer registration = %d %s", rec.Code, rec.Body.String())
+	}
+	other := events.ContextWithActor(ctx, events.Actor{Subject: "other:registrar", Roles: []string{"operator"}})
+	if err := orch.RegisterTenant(other, customer, "Template Registration Proof", "other-registration"); err != nil {
+		t.Fatalf("seed core registration: %v", err)
+	}
+	if rec := templateRequest(t, h, http.MethodPost, "/provider/v1/templates", "record-registration-proof",
+		TemplateRequest{ID: "registration-proof", Name: "Registration Proof", Baseline: templateBaseline("Ops")}); rec.Code != http.StatusOK {
+		t.Fatalf("record template = %d %s", rec.Code, rec.Body.String())
+	}
+	rec := templateRequest(t, h, http.MethodPost, "/provider/v1/tenants/"+customer+"/template", "apply-registration-proof",
+		TemplateApplyRequest{TemplateID: "registration-proof"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("unrelated core registration was accepted: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := st.GetActiveProfile(ctx, customer, "web-server"); !corestore.IsNotFound(err) {
+		t.Fatalf("template wrote a profile without registration authority: %v", err)
+	}
+	if rec := templateRequest(t, h, http.MethodPost, "/provider/v1/tenants", "register-provider-receipt-customer",
+		ProvisionRequest{Slug: "template-registration-receipt", Name: "Template Registration Receipt"}); rec.Code != http.StatusCreated {
+		t.Fatalf("provider receipt customer registration = %d %s", rec.Code, rec.Body.String())
+	}
+	providerActor := events.ContextWithActor(ctx, events.Actor{Subject: "provider:registrar", Roles: []string{"provider:admin"}})
+	if err := orch.RegisterTenant(providerActor, otherCustomer, "Template Registration Receipt", "separate-registration"); err != nil {
+		t.Fatalf("seed separate Provider registration: %v", err)
+	}
+	rec = templateRequest(t, h, http.MethodPost, "/provider/v1/tenants/"+otherCustomer+"/template", "apply-registration-receipt",
+		TemplateApplyRequest{TemplateID: "registration-proof"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("separate Provider registration was accepted: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := st.GetActiveProfile(ctx, otherCustomer, "web-server"); !corestore.IsNotFound(err) {
+		t.Fatalf("template wrote a profile without the onboarding receipt: %v", err)
+	}
+}
+
+func TestTemplateRegistrationBindsManagedProvider(t *testing.T) {
+	ctx := t.Context()
+	st, log, sink := isolatedTemplateFixture(t)
+	customer := CustomerID("template-managed-registration")
+	providerID := CustomerID("template-provider-root")
+	name := "Template Managed Registration"
+	request := []byte(`{"name":"Template Managed Registration"}`)
+	_, err := orchestrator.ExecuteTenantRegistration(ctx, log, st, projections.New(st), orchestrator.NewIdempotency(st),
+		orchestrator.TenantRegistrationCommand{TenantID: customer, Name: name, IdempotencyKey: "managed-registration",
+			RequestMaterial: request, PayloadAt: func(at time.Time) ([]byte, error) {
+				return json.Marshal(projections.ManagedTenantRegistered{Name: name,
+					ManagedOffering: projections.ManagedOfferingMetadata{Enabled: true,
+						DeploymentModel:  orchestrator.ManagedOfferingDeploymentModel,
+						ProviderTenantID: providerID, ProvisionedAt: at}})
+			}})
+	if err != nil {
+		t.Fatalf("register managed customer: %v", err)
+	}
+	if _, _, _, err := sink.TemplateRegistration(ctx, customer, name, CustomerID("another-provider")); !errors.Is(err, ErrTenantStateConflict) {
+		t.Fatalf("different Provider registration = %v; want customer conflict", err)
+	}
+	exists, managed, _, err := sink.TemplateRegistration(ctx, customer, name, providerID)
+	if err != nil || !exists || !managed {
+		t.Fatalf("configured Provider registration = exists %t, managed %t, error %v", exists, managed, err)
 	}
 }
 

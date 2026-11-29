@@ -369,44 +369,66 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	if err := s.authorize(ctx, actor, id, OpProvision); err != nil {
 		return Tenant{}, err
 	}
-	if band := s.license.TenantBand(); band > 0 {
-		count, err := s.store.CountBillableTenants(ctx)
-		if err != nil {
-			return Tenant{}, err
+	var result Tenant
+	provision := func(commandCtx context.Context) error {
+		if band := s.license.TenantBand(); band > 0 {
+			replay := false
+			if sink, ok := s.mutations.(*EventMutationSink); ok {
+				var err error
+				replay, err = sink.HasMutationReceipt(commandCtx, id, mutationKeyFromContext(commandCtx))
+				if err != nil {
+					return err
+				}
+			}
+			if !replay {
+				count, err := s.store.CountBillableTenants(commandCtx)
+				if err != nil {
+					return err
+				}
+				if count >= band {
+					return ErrTenantBandExhausted
+				}
+			}
 		}
-		if count >= band {
-			return Tenant{}, ErrTenantBandExhausted
+		now := s.clock()
+		tenant := Tenant{ID: id, Slug: slug, Name: name, Status: TenantActive, CreatedAt: now, UpdatedAt: now}
+		if s.mutations != nil {
+			canonical, err := s.emit(commandCtx, AuditTenantProvisioned, tenant.ID, AuthorityEvent{Tenant: &tenant,
+				Audit: AuditEvent{Type: AuditTenantProvisioned, TenantID: tenant.ID,
+					OperatorID: actor.ID, OperatorEmail: actor.Email, At: now}})
+			if err != nil {
+				return err
+			}
+			if canonical.Tenant == nil {
+				return errors.New("provider: canonical provision event has no tenant result")
+			}
+			tenant = *canonical.Tenant
+		} else {
+			legacy, ok := s.store.(legacyMutableStore)
+			if !ok {
+				return errors.New("provider: production stores require the event mutation sink")
+			}
+			var err error
+			tenant, err = legacy.CreateTenant(commandCtx, tenant)
+			if err != nil {
+				return err
+			}
+			if err := s.record(commandCtx, AuditEvent{Type: AuditTenantProvisioned, TenantID: tenant.ID,
+				OperatorID: actor.ID, OperatorEmail: actor.Email, At: now}); err != nil {
+				return err
+			}
 		}
+		result = tenant
+		return nil
 	}
-	now := s.clock()
-	tenant := Tenant{ID: id, Slug: slug, Name: name, Status: TenantActive, CreatedAt: now, UpdatedAt: now}
-	if s.mutations != nil {
-		canonical, err := s.emit(ctx, AuditTenantProvisioned, tenant.ID, AuthorityEvent{Tenant: &tenant,
-			Audit: AuditEvent{Type: AuditTenantProvisioned, TenantID: tenant.ID,
-				OperatorID: actor.ID, OperatorEmail: actor.Email, At: now}})
-		if err != nil {
+	if sink, ok := s.mutations.(*EventMutationSink); ok {
+		if err := sink.withMutationFence(ctx, provision); err != nil {
 			return Tenant{}, err
 		}
-		if canonical.Tenant == nil {
-			return Tenant{}, errors.New("provider: canonical provision event has no tenant result")
-		}
-		tenant = *canonical.Tenant
-	} else {
-		legacy, ok := s.store.(legacyMutableStore)
-		if !ok {
-			return Tenant{}, errors.New("provider: production stores require the event mutation sink")
-		}
-		var err error
-		tenant, err = legacy.CreateTenant(ctx, tenant)
-		if err != nil {
-			return Tenant{}, err
-		}
-		if err := s.record(ctx, AuditEvent{Type: AuditTenantProvisioned, TenantID: tenant.ID,
-			OperatorID: actor.ID, OperatorEmail: actor.Email, At: now}); err != nil {
-			return Tenant{}, err
-		}
+	} else if err := provision(ctx); err != nil {
+		return Tenant{}, err
 	}
-	return tenant, nil
+	return result, nil
 }
 
 // ListTenants returns only the customers this operator is delegated.

@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
 )
@@ -154,6 +155,62 @@ func NewEventMutationSink(log *events.Log, projection *AuthorityProjection) *Eve
 	return &EventMutationSink{log: log, projection: projection}
 }
 
+// TemplateRegistration returns the current core registration's retained
+// authority. A Provider template may use a managed customer registered by the
+// configured Provider, or an ordinary customer registered by a Provider
+// operator through the template command's exact idempotency receipt.
+func (s *EventMutationSink) TemplateRegistration(ctx context.Context, tenantID, name, providerTenantID string) (bool, bool, events.Actor, error) {
+	if s == nil || s.log == nil || s.projection == nil || s.projection.store == nil {
+		return false, false, events.Actor{}, errors.New("provider: core registration verifier is not configured")
+	}
+	core, err := s.projection.store.GetTenant(ctx, tenantID)
+	if corestore.IsNotFound(err) {
+		return false, false, events.Actor{}, nil
+	}
+	if err != nil {
+		return false, false, events.Actor{}, err
+	}
+	if core.Name != name {
+		return true, false, events.Actor{}, ErrTenantStateConflict
+	}
+	authority, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.projection.store, tenantID)
+	if err != nil {
+		return true, false, events.Actor{}, fmt.Errorf("%w: core registration cannot be verified: %v", ErrTenantStateConflict, err)
+	}
+	registration, found, err := s.log.EventAtSequence(ctx, authority.EventSequence)
+	if err != nil {
+		return true, false, events.Actor{}, err
+	}
+	if !found || registration.ID != authority.EventID || registration.Type != projections.EventTenantRegistered || registration.TenantID != tenantID {
+		return true, false, events.Actor{}, ErrTenantStateConflict
+	}
+	var payload projections.ManagedTenantRegistered
+	if err := json.Unmarshal(registration.Data, &payload); err != nil || payload.Name != name {
+		return true, false, events.Actor{}, ErrTenantStateConflict
+	}
+	if core.Managed {
+		if providerTenantID == "" || core.ProviderTenantID != providerTenantID ||
+			!payload.ManagedOffering.Enabled || payload.ManagedOffering.ProviderTenantID != providerTenantID {
+			return true, true, events.Actor{}, ErrTenantStateConflict
+		}
+		return true, true, events.Actor{}, nil
+	}
+	if registration.Actor == nil || !strings.HasPrefix(registration.Actor.Subject, "provider:") {
+		return true, false, events.Actor{}, ErrTenantStateConflict
+	}
+	providerRole := false
+	for _, role := range registration.Actor.Roles {
+		if strings.HasPrefix(role, "provider:") {
+			providerRole = true
+			break
+		}
+	}
+	if !providerRole {
+		return true, false, events.Actor{}, ErrTenantStateConflict
+	}
+	return true, false, *registration.Actor, nil
+}
+
 // Append records one stable-keyed provider mutation and synchronously projects
 // it for read-your-write API behavior. The event ID depends only on tenant and
 // raw idempotency key: reusing a key for another route reaches the canonical
@@ -191,6 +248,18 @@ func (s *EventMutationSink) withMutationFence(ctx context.Context, fn func(conte
 		return fn(ctx)
 	}
 	return withAuthorityFence(ctx, s.projection.store, fn)
+}
+
+// HasMutationReceipt reports whether the retained log already owns this
+// customer's idempotency key. The normal append path checks its type and
+// request binding before returning the canonical result.
+func (s *EventMutationSink) HasMutationReceipt(ctx context.Context, tenantID, key string) (bool, error) {
+	if s == nil || s.log == nil {
+		return false, errors.New("provider: durable event mutation sink is not configured")
+	}
+	eventID := uuid.NewSHA1(providerMutationNamespace, []byte(tenantID+"\x00"+strings.TrimSpace(key))).String()
+	_, found, err := s.log.EventByID(ctx, eventID)
+	return found, err
 }
 
 // The deployment projection lock orders concurrent Provider append/apply pairs

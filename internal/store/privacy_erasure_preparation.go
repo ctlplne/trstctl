@@ -684,6 +684,21 @@ func (s *Store) WithPrivacyRecoveryBarrier(
 	if fn == nil {
 		return errors.New("store: privacy recovery barrier callback is nil")
 	}
+	if lease, ok := ctx.Value(privacyReadModelBarrierContextKey{}).(*privacyReadModelBarrierLease); ok &&
+		lease.acquire(s) {
+		defer lease.release()
+		if err := ctx.Err(); err != nil {
+			return context.Cause(ctx)
+		}
+		active, err := s.hasPrivacySubjectErasurePreparation(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if active {
+			return ErrPrivacySubjectErasurePreparationActive
+		}
+		return fn(ctx)
+	}
 	return NewHistoryRewriteCoordinator(s).withLock(
 		ctx, HistoryRewriteOperationAdvisoryLockKey, true, label,
 		func(barrierCtx context.Context) error {
