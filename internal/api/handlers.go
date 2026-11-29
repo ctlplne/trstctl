@@ -428,6 +428,18 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 		if err := validateIdentityRequest(req); err != nil {
 			return 0, nil, err
 		}
+		routing, err := identityCreateRequiresRoutingAuthority(req.Attributes)
+		if err != nil {
+			return 0, nil, err
+		}
+		if routing {
+			principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+			scope := authz.Scope{TenantID: tenantID}
+			if !principal.Can(authz.ConnectorsWrite, scope) ||
+				a.checkABAC(ctx, r, principal, authz.ConnectorsWrite, scope) != nil {
+				return 0, nil, errStatus(http.StatusForbidden, "identity routing requires connectors:write authority")
+			}
+		}
 		if _, err := a.store.GetOwner(ctx, tenantID, req.OwnerID); err != nil {
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusUnprocessableEntity, "owner_id does not reference an existing owner")
@@ -463,6 +475,24 @@ func validateIdentityRequest(req identityRequest) error {
 		return nil
 	}
 	return validateWildcardIdentityPolicy(req.Name, req.Attributes)
+}
+
+func identityCreateRequiresRoutingAuthority(raw json.RawMessage) (bool, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return false, nil
+	}
+	var attributes map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+		return false, errStatus(http.StatusBadRequest, "attributes must be an object")
+	}
+	for key := range attributes {
+		if strings.HasPrefix(key, "deployment_") || strings.HasPrefix(key, "issuing_authority_") ||
+			strings.HasPrefix(key, "endpoint_") || key == "connector" || key == "connector_name" ||
+			key == "target" || key == "renewal_paused" || key == "observed_state_inputs" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func validateWildcardIdentityPolicy(name string, attrs json.RawMessage) error {

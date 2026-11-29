@@ -28,7 +28,7 @@ func TestServedPostureRemediationRenewsTheViolatingIdentity(t *testing.T) {
 	})
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write", "identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "lifecycle:read", "policy:read", "policy:write")
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "policy:read", "policy:write")
 
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/owners", tok, map[string]any{"kind": "workload", "name": "a47-owner"})
 	if status != http.StatusCreated {

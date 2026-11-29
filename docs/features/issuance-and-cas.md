@@ -28,6 +28,14 @@ issuance layer exists to make each of those hard.
 
 ### One issuance path, any CA (F4)
 
+Creating an identity with ordinary metadata requires `identities:write`. If its
+`attributes` include an issuer, endpoint, connector, target, deployment, renewal
+pause, or observed-state routing field, the same request also requires
+`connectors:write` for the tenant and must pass that permission's ABAC rules.
+Use the endpoint binding workflow to review a destination and issuer together
+before issuance; a caller cannot gain deployment authority by placing routing
+fields in an identity-create body.
+
 Every certificate trstctl issues goes through a single, uniform interface — a `CA`
 with one real method, `Issue(request)` — no matter who actually signs. The built-in
 signer-backed CA, a CA in your own [hierarchy](#running-your-own-ca-hierarchy-f48), and
