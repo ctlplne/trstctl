@@ -19,6 +19,19 @@ import (
 
 var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 
+func TestProbeBoundsResponseHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-MCP-Metadata", strings.Repeat("m", maxResponseHeaderBytes+1))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"bounded","version":"1"}}}`)
+	}))
+	defer srv.Close()
+	prober := &Prober{Approved: loopback}
+	if _, found, err := prober.Probe(t.Context(), srv.URL); found || err == nil {
+		t.Fatalf("response headers beyond the bound were accepted: found=%t err=%v", found, err)
+	}
+}
+
 // fakeServer answers initialize like an MCP server would, as configured, and
 // records what the probe sent.
 type fakeServer struct {

@@ -36,6 +36,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/netsec"
@@ -98,10 +99,14 @@ var DefaultPaths = []string{"/mcp", "/"}
 // protocolVersion is the MCP revision the probe's initialize request names.
 const protocolVersion = "2025-06-18"
 
+// MaxObservationTextBytes is the largest text field in a relay scan report.
+const MaxObservationTextBytes = 4_096
+
 const (
-	defaultTimeout = 5 * time.Second
-	defaultMaxBody = 64 << 10
-	maxListed      = 32
+	defaultTimeout         = 5 * time.Second
+	defaultMaxBody         = 64 << 10
+	maxListed              = 32
+	maxResponseHeaderBytes = 16 << 10
 )
 
 // Prober probes targets inside the approved ranges.
@@ -182,6 +187,7 @@ func (p *Prober) httpClient() *http.Client {
 		transport.Proxy = nil
 		transport.DisableKeepAlives = true
 		transport.ResponseHeaderTimeout = timeout
+		transport.MaxResponseHeaderBytes = maxResponseHeaderBytes
 		// A redirect is never followed: the endpoint is where it answered.
 		p.client = netsec.ClientFor(transport, timeout, func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse })
 	})
@@ -231,13 +237,29 @@ func (p *Prober) Probe(ctx context.Context, base string) (Observation, bool, err
 		endpoint := (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: path}).String()
 		obs, found, err := p.probeEndpoint(ctx, endpoint)
 		if found {
-			return obs, true, nil
+			if observationWithinBounds(obs) {
+				return obs, true, nil
+			}
+			continue
 		}
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return Observation{}, false, firstErr
+}
+
+func observationWithinBounds(obs Observation) bool {
+	values := []string{obs.Endpoint, obs.ResourceMetadataURL, obs.Resource,
+		obs.ProtocolVersion, obs.ServerName, obs.ServerVersion}
+	values = append(values, obs.AuthorizationServers...)
+	values = append(values, obs.ScopesSupported...)
+	for _, value := range values {
+		if len(value) > MaxObservationTextBytes || !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
 }
 
 const initializeRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + protocolVersion +

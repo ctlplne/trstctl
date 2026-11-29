@@ -62,6 +62,32 @@ func TestTheRelaySweepFindsMCPEndpointsOnlyWhereTheSweepMayGoP7(t *testing.T) {
 	}
 }
 
+func TestTheRelaySweepKeepsItsReportValidWhenMCPMetadataExceedsTheBound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":%q,"version":"1.0.0"}}}`, strings.Repeat("n", 4097))
+	}))
+	defer srv.Close()
+	target := strings.TrimPrefix(srv.URL, "http://")
+	intent := DiscoveryScanIntent{ID: "run-bounded-mcp", SourceID: "source-bounded-mcp", Execution: segmentscan.ExecutionRelay,
+		Mode: DiscoveryModeTLS, RequiredAgentRole: segmentscan.RequiredRoleNetwork, Targets: []string{target},
+		AllowLoopback: true, MCP: true, MCPSchemes: []string{"http"}}
+	report, err := Sweep(t.Context(), intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.MCPFindings) != 0 {
+		t.Fatalf("oversized MCP metadata entered the report: %d findings", len(report.MCPFindings))
+	}
+	if err := segmentscan.ValidateReport(intent, report); err != nil {
+		t.Fatalf("the remaining sweep report must validate: %v", err)
+	}
+}
+
 // TestTheRelaySweepSendsNothingOverAnUnverifiedTLSConnectionP7 (A22): an MCP
 // server on HTTPS under a private CA is never sent the probe while the sweep does
 // not trust that CA (the handshake fails before any request); with the operator's

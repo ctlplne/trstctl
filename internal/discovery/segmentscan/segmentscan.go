@@ -36,7 +36,7 @@ const (
 	RequiredRoleNetwork   = "network"
 	MaxTargets            = 10_000
 	maxFindings           = MaxTargets
-	maxTextBytes          = 4_096
+	maxTextBytes          = mcpprobe.MaxObservationTextBytes
 )
 
 // Intent is the immutable discovery.run command. For relay-owned source kinds,
@@ -702,28 +702,8 @@ func ValidateReport(intent Intent, report Report) error {
 		if _, ok := assigned[finding.Address]; !ok {
 			return fmt.Errorf("segment scan: finding %d names an unassigned target", i)
 		}
-		if strings.TrimSpace(finding.Fingerprint) == "" {
-			return fmt.Errorf("segment scan: finding %d has no fingerprint", i)
-		}
-		for name, value := range map[string]string{
-			"address": finding.Address, "fingerprint": finding.Fingerprint,
-			"subject": finding.Subject, "issuer": finding.Issuer, "serial": finding.Serial,
-			"key_type": finding.KeyType, "not_before": finding.NotBefore, "not_after": finding.NotAfter,
-		} {
-			if err := boundedText(name, value); err != nil {
-				return fmt.Errorf("segment scan: finding %d: %w", i, err)
-			}
-		}
-		if finding.PublicKeyBits < 0 || len(finding.SANs) > 256 {
-			return fmt.Errorf("segment scan: finding %d has invalid public-key metadata", i)
-		}
-		if err := validateKeyObservation(finding); err != nil {
+		if err := ValidateFinding(finding); err != nil {
 			return fmt.Errorf("segment scan: finding %d: %w", i, err)
-		}
-		for _, san := range finding.SANs {
-			if err := boundedText("SAN", san); err != nil {
-				return fmt.Errorf("segment scan: finding %d: %w", i, err)
-			}
 		}
 		key := finding.Address + "\x00" + finding.Fingerprint
 		if _, duplicate := seen[key]; duplicate {
@@ -735,6 +715,34 @@ func ValidateReport(intent Intent, report Report) error {
 		return err
 	}
 	return validateTargetResults(report, assigned)
+}
+
+// ValidateFinding applies the same metadata bounds at the relay and receiver.
+func ValidateFinding(finding Finding) error {
+	if strings.TrimSpace(finding.Fingerprint) == "" {
+		return errors.New("finding has no fingerprint")
+	}
+	for name, value := range map[string]string{
+		"address": finding.Address, "fingerprint": finding.Fingerprint,
+		"subject": finding.Subject, "issuer": finding.Issuer, "serial": finding.Serial,
+		"key_type": finding.KeyType, "not_before": finding.NotBefore, "not_after": finding.NotAfter,
+	} {
+		if err := boundedText(name, value); err != nil {
+			return err
+		}
+	}
+	if finding.PublicKeyBits < 0 || len(finding.SANs) > 256 {
+		return errors.New("finding has invalid public-key metadata")
+	}
+	if err := validateKeyObservation(finding); err != nil {
+		return err
+	}
+	for _, san := range finding.SANs {
+		if err := boundedText("SAN", san); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateTargetResults binds the optional per-target outcomes to the assigned

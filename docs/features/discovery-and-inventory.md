@@ -713,9 +713,14 @@ inventory, so a server the newest report no longer lists is gone from the host: 
 finding reads `removed_at` (the time of that report), the console shows it as removed
 from the host, and it leaves the open shadow posture (counted under `removed`). Its
 triage is kept, and it reads present again if a later report lists it. When the last
-configuration is removed, the agent sends one empty report saying so. Finding MCP endpoints by probing approved
-network ranges is what comes next (P7's network probe, after P8's design). Status:
-served (host detectors).
+configuration is removed, the agent sends one empty report saying so. Status:
+served (host detectors). An MCP-enabled network relay sweep also probes only its
+approved targets, without a credential. The relay bounds response headers and
+every reported metadata field before adding an MCP observation. An endpoint with
+oversized metadata is left out of the MCP inventory; the sweep's TLS findings
+still reach the control plane. TLS certificate metadata is checked against the
+same report bounds at the relay; an out-of-bound certificate is a failed target
+with a visible per-target result, while other targets continue.
 
 **Is the token in that file still live? (P14-L2).** With
 `--inventory-mcp-validity-providers` naming `github`, `gitlab` or `slack`, the agent

@@ -81,6 +81,9 @@ func (s *relayScanSink) Record(_ context.Context, f netscan.Found) error {
 	if s.keepChain {
 		finding.ChainDER = f.Keys.ChainDER
 	}
+	if err := segmentscan.ValidateFinding(finding); err != nil {
+		return err
+	}
 	s.findings = append(s.findings, finding)
 	return nil
 }
