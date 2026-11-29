@@ -871,7 +871,10 @@ uses the retained window. A leaf that arrived through discovery has no authentic
 issuer; set `ari_issuer_key_ids` on the `letsencrypt`-type authority to the Subject
 Key Identifiers of its issuing intermediates and a discovered leaf whose Authority
 Key Identifier matches is polled the same way, with its posture labeled as matched
-by issuer key id rather than by an issuance fact.
+by issuer key id rather than by an issuance fact. The control plane checks the
+discovered leaf's fingerprint, serial, and expiry against its retained public DER
+before queueing ARI. An inconsistent row is logged and skipped;
+later candidates still receive their ARI checks.
 
 Operators inspect the same chain through the read-only
 `GET /api/v1/acme/ari/posture` route, the `trstctl-cli acme ari posture` command,

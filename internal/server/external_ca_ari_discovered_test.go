@@ -3,9 +3,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +18,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -33,11 +38,29 @@ func TestExternalARIDiscoveredLeafIsPolledByDeclaredIssuerKeyID(t *testing.T) {
 	h := newIssuanceDispatcherHarness(t)
 	ctx := t.Context()
 	projector := projections.New(h.store)
-	recordDiscovered := func(name, issuer string) (store.Certificate, string) {
+	issuerKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(issuerKey.Destroy)
+	issuerDER, err := crypto.SelfSignedCACert(issuerKey, "Declared Public Issuer", 48*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordDiscovered := func(name, issuer, id string) (store.Certificate, string) {
 		t.Helper()
-		issued, err := testExternalCACertificate(ca.IssueRequest{
-			CSR: serverTestCSR(t, name, nil), DNSNames: []string{name}, TTL: 24 * time.Hour,
-		}, issuer)
+		csr := serverTestCSR(t, name, nil)
+		var issued ca.Certificate
+		var err error
+		if issuer == "Declared Public Issuer" {
+			leafDER, signErr := crypto.SignLeafFromCSR(issuerDER, issuerKey, csr, 24*time.Hour)
+			err = signErr
+			issued.CertificatePEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+		} else {
+			issued, err = testExternalCACertificate(ca.IssueRequest{
+				CSR: csr, DNSNames: []string{name}, TTL: 24 * time.Hour,
+			}, issuer)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,8 +72,11 @@ func TestExternalARIDiscoveredLeafIsPolledByDeclaredIssuerKeyID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if id == "" {
+			id = uuid.NewString()
+		}
 		fact := projections.CertificateRecorded{
-			ID: uuid.NewString(), Subject: info.Subject, SANs: info.DNSNames,
+			ID: id, Subject: info.Subject, SANs: info.DNSNames,
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &info.NotBefore, NotAfter: &info.NotAfter,
 			Source: "discovery:network", CertificateDER: der, CertificatePEM: issued.CertificatePEM,
@@ -75,8 +101,21 @@ func TestExternalARIDiscoveredLeafIsPolledByDeclaredIssuerKeyID(t *testing.T) {
 		}
 		return cert, info.AuthorityKeyID
 	}
-	matched, issuerKeyID := recordDiscovered("matched.discovered.test", "Declared Public Issuer")
-	stranger, _ := recordDiscovered("stranger.discovered.test", "Undeclared Issuer")
+	olderSerial, issuerKeyID := recordDiscovered("older-serial.discovered.test", "Declared Public Issuer", "00000000-0000-4000-8000-000000000496")
+	olderValidity, _ := recordDiscovered("older-validity.discovered.test", "Declared Public Issuer", "00000000-0000-4000-8000-000000000497")
+	matched, _ := recordDiscovered("matched.discovered.test", "Declared Public Issuer", "")
+	stranger, _ := recordDiscovered("stranger.discovered.test", "Undeclared Issuer", "")
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE certificates SET serial=$3 WHERE tenant_id=$1 AND id=$2`,
+			h.tenant, olderSerial.ID, "different-serial"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE certificates SET not_after=$3 WHERE tenant_id=$1 AND id=$2`,
+			h.tenant, olderValidity.ID, time.Now().UTC().Add(48*time.Hour))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// A CA's ARI window is RFC 3339 (whole seconds in practice), and the store
 	// keeps microseconds: a nanosecond time.Now() (Linux) never reads back equal.
@@ -92,7 +131,9 @@ func TestExternalARIDiscoveredLeafIsPolledByDeclaredIssuerKeyID(t *testing.T) {
 			},
 		},
 	}}
-	server := &Server{store: h.store, log: h.log, proj: projector, externalCAs: h.handler.externalCAs}
+	var warnings bytes.Buffer
+	server := &Server{store: h.store, log: h.log, proj: projector, externalCAs: h.handler.externalCAs,
+		logger: slog.New(slog.NewTextHandler(&warnings, nil))}
 
 	// Discovery matches the declared issuer and only it; a second sweep is quiet.
 	for _, want := range []int{1, 0} {
@@ -107,6 +148,14 @@ func TestExternalARIDiscoveredLeafIsPolledByDeclaredIssuerKeyID(t *testing.T) {
 	}
 	if _, err := h.store.GetACMEUpstreamARI(ctx, h.tenant, stranger.ID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("a discovered leaf from an undeclared issuer must not be polled: err=%v", err)
+	}
+	for _, candidate := range []store.Certificate{olderSerial, olderValidity} {
+		if _, err := h.store.GetACMEUpstreamARI(ctx, h.tenant, candidate.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("a discovered leaf with inconsistent retained metadata must not be polled: id=%s err=%v", candidate.ID, err)
+		}
+		if !strings.Contains(warnings.String(), candidate.ID) {
+			t.Fatalf("inconsistent retained metadata for %s was not logged", candidate.ID)
+		}
 	}
 
 	var m orchestrator.Message

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -115,12 +116,19 @@ func (s *Server) discoverIssuerKeyIDARICandidates(ctx context.Context, authority
 	return queued, nil
 }
 
-// matchDiscoveredLeafToAuthority reads the leaf's Authority Key Identifier and
-// returns the candidate bound to the first declaring authority (in id order)
-// that is configured for the tenant and names that key id.
+// matchDiscoveredLeafToAuthority verifies retained leaf metadata and binds the
+// leaf's Authority Key Identifier to the first declaring tenant authority.
 func (s *Server) matchDiscoveredLeafToAuthority(tenantID string, candidate store.ACMEUpstreamARIDiscoveredCandidate, declaring []string) (store.ACMEUpstreamARICandidate, bool) {
-	leaf, err := certinfo.Inspect(candidate.CertificateDER)
+	leaf, err := certinfo.InspectDER(candidate.CertificateDER)
 	if err != nil || leaf.IsCA || leaf.AuthorityKeyID == "" {
+		return store.ACMEUpstreamARICandidate{}, false
+	}
+	if leaf.SHA256Fingerprint != candidate.Fingerprint || leaf.SerialNumber != candidate.Serial ||
+		!leaf.NotAfter.Equal(candidate.NotAfter) {
+		if s.logger != nil {
+			s.logger.Warn("external ACME ARI discovery skipped inconsistent certificate metadata",
+				slog.String("tenant_id", tenantID), slog.String("certificate_id", candidate.CertificateID))
+		}
 		return store.ACMEUpstreamARICandidate{}, false
 	}
 	for _, authorityID := range declaring {
@@ -131,7 +139,7 @@ func (s *Server) matchDiscoveredLeafToAuthority(tenantID string, candidate store
 		if entry.matchesARIIssuer(leaf.AuthorityKeyID) {
 			return store.ACMEUpstreamARICandidate{
 				CertificateID: candidate.CertificateID, AuthorityID: authorityID, Fingerprint: candidate.Fingerprint,
-				Serial: candidate.Serial, CertificateDER: candidate.CertificateDER, NotAfter: candidate.NotAfter,
+				Serial: leaf.SerialNumber, CertificateDER: candidate.CertificateDER, NotAfter: leaf.NotAfter,
 			}, true
 		}
 	}
