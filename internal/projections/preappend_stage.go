@@ -25,6 +25,26 @@ func (p *Projector) StagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 	if events.SealedBearingEvent(candidate) {
 		return errors.New("projections: protected event requires a keyed staged receipt")
 	}
+	return p.stagePreappendTx(ctx, tx, candidate)
+}
+
+// ProtectedStagingReady reports whether this projector can bind a protected
+// core projection to the deployment's purpose-bound receipt key.
+func (p *Projector) ProtectedStagingReady() bool {
+	return p != nil && p.protectedStagedDigest != nil
+}
+
+// StageProtectedPreappendTx stages a protected core read-model change and keyed
+// exact-event receipt in the producer's transaction before publication.
+func (p *Projector) StageProtectedPreappendTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if p == nil || tx == nil || candidate.ID == "" || candidate.Sequence == 0 || candidate.Time.IsZero() ||
+		!ProtectedCoreEvent(candidate) || !p.ProtectedStagingReady() {
+		return errors.New("projections: protected staged event requires a keyed receipt")
+	}
+	return p.stagePreappendTx(ctx, tx, candidate)
+}
+
+func (p *Projector) stagePreappendTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
 	previewCtx := context.WithValue(ctx, preappendPreviewContextKey{}, true)
 	if err := p.ApplyTx(previewCtx, tx, candidate); err != nil {
 		return err
@@ -32,13 +52,33 @@ func (p *Projector) StagePreappendTx(ctx context.Context, tx pgx.Tx, candidate e
 	if err := p.previewTransactionalExtensionsTx(previewCtx, tx, candidate); err != nil {
 		return err
 	}
-	digest, err := stagedProjectionEventDigest(candidate)
+	digest, err := p.stagedProjectionEventDigest(candidate)
 	if err != nil {
 		return err
 	}
 	defer secret.Wipe(digest)
 	return p.store.RecordStagedProjectionEventReceiptTx(ctx, tx,
 		candidate.TenantID, candidate.ID, candidate.Sequence, digest)
+}
+
+func (p *Projector) stagedProjectionEventDigest(event events.Event) ([]byte, error) {
+	digest, err := stagedProjectionEventDigest(event)
+	if err != nil || !events.SealedBearingEvent(event) {
+		return digest, err
+	}
+	defer secret.Wipe(digest)
+	if !p.ProtectedStagingReady() {
+		return nil, errors.New("projections: protected staged receipt key is unavailable")
+	}
+	keyed, err := p.protectedStagedDigest(digest)
+	if err != nil {
+		return nil, err
+	}
+	if len(keyed) != 32 {
+		secret.Wipe(keyed)
+		return nil, errors.New("projections: protected staged receipt has invalid length")
+	}
+	return keyed, nil
 }
 
 // PreviewTransactionalExtensionsTx validates an extension-only candidate in

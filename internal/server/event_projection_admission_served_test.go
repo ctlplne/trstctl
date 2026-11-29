@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -90,13 +91,51 @@ func TestStagedIngressPreservesProtectedControlBoundary(t *testing.T) {
 		t.Fatal("protected secret entered core staging")
 	}
 	if !projections.ProtectedCoreEvent(events.Event{Type: "secret.created", TenantID: tenantID}) {
-		t.Fatal("protected secret skipped core preview")
+		t.Fatal("protected secret skipped core admission")
 	}
 	if projections.ProtectedCoreEvent(events.Event{Type: projections.EventTenantOffboarded, TenantID: tenantID}) {
-		t.Fatal("tenant lifecycle entered protected core preview")
+		t.Fatal("tenant lifecycle entered protected core admission")
 	}
 	if !stagedCoreIngressEligible(events.Event{Type: projections.EventOwnerCreated, TenantID: tenantID}) {
 		t.Fatal("ordinary core event skipped staged validation")
+	}
+}
+
+func TestProtectedCoreIngressCommitsKeyedReceipt(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	key := []byte("protected-ingress-test-key-32-byte")
+	projector := projections.New(h.store, projections.WithCanonicalEventSource(log),
+		projections.WithProtectedStagedDigest(func(material []byte) ([]byte, error) {
+			return crypto.HMACSHA256(key, material), nil
+		}))
+	runtime.attachAdmissionProjector(projector)
+	event, err := log.Append(ctx, events.Event{ID: uuid.NewString(),
+		Type: projections.EventApplicationSecretDeleted, TenantID: h.tenant, Data: []byte(`{}`)})
+	if err != nil {
+		t.Fatalf("append protected core event: %v", err)
+	}
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		digest, found, err := h.store.StagedProjectionEventReceiptTx(ctx, tx,
+			event.TenantID, event.ID, event.Sequence)
+		if err != nil || !found || len(digest) != 32 {
+			return errors.New("protected core read model has no keyed receipt")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := projector.Apply(ctx, event); err != nil {
+		t.Fatalf("replay exact protected core event: %v", err)
 	}
 }
 

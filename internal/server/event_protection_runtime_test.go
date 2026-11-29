@@ -97,6 +97,9 @@ func TestEventProtectionRuntimeBindsAdmissionAndKeysBeforeOpenAndRefusesMissingC
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !projections.New(st, runtime.projectionOptions()...).ProtectedStagingReady() {
+		t.Fatal("event source did not carry its deployment-keyed projection receipt into the read model")
+	}
 	t.Cleanup(func() { _ = runtime.Close() })
 	t.Cleanup(func() { _ = log.Close() })
 	const tenant = "11111111-1111-1111-1111-111111111111"

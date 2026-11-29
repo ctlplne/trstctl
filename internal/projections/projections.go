@@ -4355,12 +4355,20 @@ type Projector struct {
 	rewrapPairVerifier                       func(context.Context, string, []byte, []byte, []byte) (bool, error)
 	applicationSecretRecoveryVerifierFactory func(string) (func(context.Context, string, ApplicationSecretMutation) error, error)
 	rewrapRecoveryPairVerifierFactory        func(string) (func(context.Context, string, []byte, []byte, []byte) (bool, error), error)
+	protectedStagedDigest                    func([]byte) ([]byte, error)
 	canonicalEventSource                     *events.Log
 }
 
 // Option customizes the generic projector without coupling core to any
 // edition package.
 type Option func(*Projector)
+
+// WithProtectedStagedDigest supplies the deployment's purpose-bound digest
+// for exact protected-event projection receipts. It must remain stable across
+// deployment key rotations and retain no plaintext event bytes.
+func WithProtectedStagedDigest(digest func([]byte) ([]byte, error)) Option {
+	return func(p *Projector) { p.protectedStagedDigest = digest }
+}
 
 // WithApplicationSecretReceiptVerifier supplies the tenant-key custody needed
 // when a retained v1 receipt names the same v2 payload after a key rewrap. The

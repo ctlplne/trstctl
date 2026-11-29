@@ -31,7 +31,8 @@ type eventProtectionRuntime struct {
 	// readbacks shares and bounds the status route's key readbacks (A233-L4).
 	readbacks *keyReadbacks
 	// retentionFloor is the operator's audit retention floor (OD-11).
-	retentionFloor time.Duration
+	retentionFloor        time.Duration
+	protectedStagedDigest func([]byte) ([]byte, error)
 	// The served projector is attached after catch-up and before mutation
 	// workers start. Admission uses its exact core validation options.
 	ingressProjector atomic.Pointer[projections.Projector]
@@ -130,6 +131,9 @@ func (r *eventProtectionRuntime) projectionOptions() []projections.Option {
 		planner.Custody = r.custody
 	}
 	options := []projections.Option{projections.WithEventProtectionOffboardPolicy(&r.policy), projections.WithEventProtectionErasurePlanner(planner)}
+	if r.protectedStagedDigest != nil {
+		options = append(options, projections.WithProtectedStagedDigest(r.protectedStagedDigest))
+	}
 	activation := &eventprivacy.ActivationVerifier{Policy: r.policy}
 	completion := &eventprivacy.CompletionVerifier{Policy: r.policy}
 	if r.custody != nil {

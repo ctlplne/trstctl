@@ -102,6 +102,15 @@ func openConfiguredEventSourceWithCustodyBeforeOpen(ctx context.Context, cfg *co
 	if err != nil {
 		return nil, nil, fmt.Errorf("configure event protection: %w", err)
 	}
+	if core != nil {
+		if digest, ok := core.keyring.(interface {
+			DerivedDigest([]byte, []byte) ([]byte, error)
+		}); ok {
+			protection.protectedStagedDigest = func(material []byte) ([]byte, error) {
+				return digest.DerivedDigest([]byte("trstctl.projection.protected-stage.v1"), material)
+			}
+		}
+	}
 	if beforeOpen != nil {
 		if err := beforeOpen(protection); err != nil {
 			_ = protection.Close()
@@ -238,8 +247,8 @@ func stagedCoreIngressEligible(event events.Event) bool {
 	return projections.OrdinaryCoreEvent(event)
 }
 
-// Stage ordinary core events or preview protected core and extension events
-// in the producer's tenant transaction. Direct producers get a short projection
+// Stage core events in the producer's tenant transaction, using a keyed
+// receipt for protected events. Preview extension events in the same
 // transaction. Admission remains held through publication and SQL commit.
 func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *projections.Projector,
 	access func() tenantseal.Access, event events.Event,
@@ -295,7 +304,11 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					if stageCore {
 						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
 					} else if previewProtectedCore {
-						stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
+						if projector.ProtectedStagingReady() {
+							stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
+						} else {
+							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
+						}
 					} else {
 						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
 					}

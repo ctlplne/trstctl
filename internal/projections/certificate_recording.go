@@ -207,7 +207,7 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 		return err
 	}
 	if staged {
-		currentDigest, err := stagedProjectionEventDigest(e)
+		currentDigest, err := p.stagedProjectionEventDigest(e)
 		if err != nil {
 			return err
 		}

@@ -17,8 +17,7 @@ func OrdinaryCoreEvent(event events.Event) bool {
 }
 
 // ProtectedCoreEvent identifies sealed tenant events whose core read model can
-// be validated in a savepoint before publication without staging a digest of
-// protected event data.
+// be staged before publication with a keyed exact-event receipt.
 func ProtectedCoreEvent(event events.Event) bool {
 	return tenantCoreProjectionCandidate(event) && events.SealedBearingEvent(event)
 }

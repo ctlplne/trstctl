@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -180,6 +181,57 @@ func TestStagedProjectionRequiresProtectedReceiptForSealedEvent(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProtectedStagedReceiptBindsCommittedReadModel(t *testing.T) {
+	st := newStore(t)
+	key := []byte("protected-stage-test-key-material-32")
+	projector := projections.New(st, projections.WithProtectedStagedDigest(func(material []byte) ([]byte, error) {
+		return crypto.HMACSHA256(key, material), nil
+	}))
+	ctx := context.Background()
+	ownerID := uuid.NewString()
+	data, err := json.Marshal(struct {
+		projections.OwnerCreated
+		Sealed string `json:"sealed"`
+	}{OwnerCreated: projections.OwnerCreated{ID: ownerID, Kind: "Service", Name: "Protected owner"}, Sealed: "AQ=="})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := events.Event{ID: uuid.NewString(), Type: projections.EventOwnerCreated,
+		TenantID: tenantA, Sequence: 1, Time: time.Now().UTC(), SchemaVersion: 1, Data: data}
+	if !projections.ProtectedCoreEvent(event) {
+		t.Fatal("protected core event was not classified for staged validation")
+	}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return projector.StageProtectedPreappendTx(ctx, tx, event)
+	}); err != nil {
+		t.Fatalf("stage protected read model: %v", err)
+	}
+	if count := ownerCount(t, st, tenantA); count != 1 {
+		t.Fatalf("committed owner count = %d, want 1", count)
+	}
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return projector.ApplyTx(ctx, tx, event)
+	}); err != nil {
+		t.Fatalf("replay exact protected event: %v", err)
+	}
+	changed := event
+	changed.Data = bytes.Replace(data, []byte("AQ=="), []byte("Ag=="), 1)
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return projector.ApplyTx(ctx, tx, changed)
+	}); !errors.Is(err, store.ErrProjectionStagedEventMismatch) {
+		t.Fatalf("replay changed protected event: %v", err)
+	}
+	otherKey := []byte("separate-protected-stage-key-material")
+	otherProjector := projections.New(st, projections.WithProtectedStagedDigest(func(material []byte) ([]byte, error) {
+		return crypto.HMACSHA256(otherKey, material), nil
+	}))
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return otherProjector.ApplyTx(ctx, tx, event)
+	}); !errors.Is(err, store.ErrProjectionStagedEventMismatch) {
+		t.Fatalf("replay with a different receipt key: %v", err)
 	}
 }
 
