@@ -634,6 +634,13 @@ one client keeps the verifier busy. The table of clients is bounded (10,000; cli
 whose buckets have refilled are dropped, and when it is full of clients still
 refilling, new ones share one bucket), and the API bulkhead still bounds the endpoint
 as a whole.
+
+Token exchange applies the tenant's machine-auth method disable and member
+offboarding admission before recording use or returning a token. A disabled
+method or offboarded principal receives `invalid_grant`; if admission state
+cannot be read, the endpoint returns `temporarily_unavailable`. A token refused
+while its method is disabled remains usable after enable, subject to its expiry.
+
 Kubernetes hands a pod the same projected token until kubelet rotates it, and RFC 8693
 does not require a subject token to be used once. A method may therefore set
 `exchange_uses` (M4-L4; 1 to 10, every method but `aws-iam`): one subject token of that

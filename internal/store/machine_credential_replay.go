@@ -49,48 +49,74 @@ func (s *Store) FirstMachineCredentialUse(ctx context.Context, tenantID, method,
 // further use of a live record adds no record, so only a first use is held to
 // the tenant's limit of live records.
 func (s *Store) UseMachineCredential(ctx context.Context, tenantID, method, keyDigest string, expires time.Time, limit, maxUses int) (bool, error) {
-	if maxUses < 1 {
-		maxUses = 1
-	}
-	if tenantID == "" || method == "" || keyDigest == "" || expires.IsZero() {
-		return false, fmt.Errorf("store: UseMachineCredential requires a tenant, method, key and expiry (AN-1)")
+	if err := validateMachineCredentialUse(tenantID, method, keyDigest, expires); err != nil {
+		return false, err
 	}
 	first := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM machine_credential_replays
+		return useMachineCredentialTx(ctx, tx, tenantID, method, keyDigest, expires, limit, maxUses, &first)
+	})
+	return first, err
+}
+
+// UseMachineCredentialTx records a bounded use on the caller's tenant
+// transaction, so bearer admission and its audit event share the same decision.
+func (s *Store) UseMachineCredentialTx(ctx context.Context, tx pgx.Tx,
+	tenantID, method, keyDigest string, expires time.Time, limit, maxUses int) (bool, error) {
+	if err := validateMachineCredentialUse(tenantID, method, keyDigest, expires); err != nil {
+		return false, err
+	}
+	first := false
+	err := useMachineCredentialTx(ctx, tx, tenantID, method, keyDigest, expires, limit, maxUses, &first)
+	return first, err
+}
+
+func validateMachineCredentialUse(tenantID, method, keyDigest string, expires time.Time) error {
+	if tenantID == "" || method == "" || keyDigest == "" || expires.IsZero() {
+		return fmt.Errorf("store: UseMachineCredential requires a tenant, method, key and expiry (AN-1)")
+	}
+	return nil
+}
+
+func useMachineCredentialTx(ctx context.Context, tx pgx.Tx, tenantID, method, keyDigest string,
+	expires time.Time, limit, maxUses int, first *bool) error {
+	if maxUses < 1 {
+		maxUses = 1
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM machine_credential_replays
 			WHERE ctid IN (SELECT ctid FROM machine_credential_replays
 			                WHERE tenant_id = $1 AND expires_at <= now() LIMIT 100)`, tenantID); err != nil {
+		return err
+	}
+	if limit > 0 {
+		var replayed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM machine_credential_replays
+				WHERE tenant_id = $1 AND method = $2 AND key_digest = $3 AND expires_at > now())`,
+			tenantID, method, keyDigest).Scan(&replayed); err != nil {
 			return err
 		}
-		if limit > 0 {
-			var replayed bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM machine_credential_replays
-				WHERE tenant_id = $1 AND method = $2 AND key_digest = $3 AND expires_at > now())`,
-				tenantID, method, keyDigest).Scan(&replayed); err != nil {
-				return err
-			}
-			if replayed && maxUses == 1 {
-				return nil
-			}
-			var live int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM machine_credential_replays
-				WHERE tenant_id = $1 AND expires_at > now() LIMIT $2) AS live`, tenantID, limit).Scan(&live); err != nil {
-				return err
-			}
-			if !replayed && live >= limit {
-				var oldest *time.Time
-				if err := tx.QueryRow(ctx, `SELECT min(expires_at) FROM machine_credential_replays
-					WHERE tenant_id = $1 AND expires_at > now()`, tenantID).Scan(&oldest); err != nil {
-					return err
-				}
-				out := &SingleUseLimitError{Limit: limit, RetryAt: time.Now().UTC()}
-				if oldest != nil {
-					out.RetryAt = oldest.UTC()
-				}
-				return out
-			}
+		if replayed && maxUses == 1 {
+			return nil
 		}
-		tag, err := tx.Exec(ctx, `
+		var live int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM machine_credential_replays
+				WHERE tenant_id = $1 AND expires_at > now() LIMIT $2) AS live`, tenantID, limit).Scan(&live); err != nil {
+			return err
+		}
+		if !replayed && live >= limit {
+			var oldest *time.Time
+			if err := tx.QueryRow(ctx, `SELECT min(expires_at) FROM machine_credential_replays
+					WHERE tenant_id = $1 AND expires_at > now()`, tenantID).Scan(&oldest); err != nil {
+				return err
+			}
+			out := &SingleUseLimitError{Limit: limit, RetryAt: time.Now().UTC()}
+			if oldest != nil {
+				out.RetryAt = oldest.UTC()
+			}
+			return out
+		}
+	}
+	tag, err := tx.Exec(ctx, `
 			INSERT INTO machine_credential_replays (tenant_id, method, key_digest, expires_at, used_at, uses)
 			VALUES ($1, $2, $3, $4, now(), 1)
 			ON CONFLICT (tenant_id, method, key_digest) DO UPDATE
@@ -100,12 +126,10 @@ func (s *Store) UseMachineCredential(ctx context.Context, tenantID, method, keyD
 			                   ELSE machine_credential_replays.uses + 1 END,
 			       used_at = now()
 			 WHERE machine_credential_replays.expires_at <= now() OR machine_credential_replays.uses < $5`,
-			tenantID, method, keyDigest, expires.UTC(), maxUses)
-		if err != nil {
-			return err
-		}
-		first = tag.RowsAffected() == 1
-		return nil
-	})
-	return first, err
+		tenantID, method, keyDigest, expires.UTC(), maxUses)
+	if err != nil {
+		return err
+	}
+	*first = tag.RowsAffected() == 1
+	return nil
 }

@@ -15,10 +15,9 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
-	"trstctl.com/trstctl/internal/store"
 )
 
-func TestPreparedEventSerializesSharedIdentityAcrossTenants(t *testing.T) {
+func TestPreparedEventAdmitsTenantScopedPolicyIdentity(t *testing.T) {
 	st := newStore(t)
 	log := openLog(t)
 	data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
@@ -41,25 +40,18 @@ func TestPreparedEventSerializesSharedIdentityAcrossTenants(t *testing.T) {
 		}()
 	}
 	close(start)
-	succeeded := 0
 	for range 2 {
-		err := <-results
-		if err == nil {
-			succeeded++
-		} else if !errors.Is(err, store.ErrNotificationRoutingIdentityConflict) {
-			t.Fatalf("unexpected policy admission error: %v", err)
+		if err := <-results; err != nil {
+			t.Fatalf("tenant policy admission: %v", err)
 		}
 	}
-	if succeeded != 1 {
-		t.Fatalf("accepted policies = %d, want one", succeeded)
-	}
 	sequence, err := log.LastSequence(t.Context())
-	if err != nil || sequence != 1 {
-		t.Fatalf("retained sequence = %d, err=%v, want 1", sequence, err)
+	if err != nil || sequence != 2 {
+		t.Fatalf("retained sequence = %d, err=%v, want 2", sequence, err)
 	}
 }
 
-func TestPreparedEventChecksProjectionBeforePublication(t *testing.T) {
+func TestPreparedEventRejectsInvalidPolicyBeforePublication(t *testing.T) {
 	ctx := context.Background()
 	st := newStore(t)
 	log := openLog(t)
@@ -84,9 +76,15 @@ func TestPreparedEventChecksProjectionBeforePublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	invalid, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+		ID: "invalid-policy-id", Name: "Invalid policy", ScopeKind: "manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := orchestrator.EmitPreparedForTest(ctx, orch, events.Event{Type: projections.EventNotificationRoutingPolicyUpserted,
-		TenantID: secondTenant, Data: data}); !errors.Is(err, store.ErrNotificationRoutingIdentityConflict) {
-		t.Fatalf("second policy error = %v, want tenant-owned identity refusal", err)
+		TenantID: secondTenant, Data: invalid}); err == nil {
+		t.Fatal("invalid policy passed preappend validation")
 	}
 	after, err := log.LastSequence(ctx)
 	if err != nil {
@@ -94,6 +92,10 @@ func TestPreparedEventChecksProjectionBeforePublication(t *testing.T) {
 	}
 	if after != before {
 		t.Fatalf("rejected policy advanced event sequence from %d to %d", before, after)
+	}
+	if _, err := orchestrator.EmitPreparedForTest(ctx, orch, events.Event{Type: projections.EventNotificationRoutingPolicyUpserted,
+		TenantID: secondTenant, Data: data}); err != nil {
+		t.Fatalf("tenant-owned policy identity was refused: %v", err)
 	}
 }
 

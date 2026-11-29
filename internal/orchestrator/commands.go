@@ -260,121 +260,128 @@ func (o *Orchestrator) emitPrepared(ctx context.Context, next events.Event) (eve
 
 	var ev events.Event
 	err = o.store.WithTenantEvent(ctx, next.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		// An offboard claim and a bearer/member source append take the same
-		// subject transaction lock. A token may have a different authenticated
-		// minter, so fence both people in a stable order before the source append.
-		if next.Type == projections.EventTenantMemberUpserted || next.Type == projections.EventAPITokenCreated {
-			var subject string
-			if next.Type == projections.EventTenantMemberUpserted {
-				var pl projections.TenantMemberUpserted
-				if err := json.Unmarshal(next.Data, &pl); err != nil {
-					return err
-				}
-				subject = pl.Subject
-			} else {
-				var pl projections.APITokenCreated
-				if err := json.Unmarshal(next.Data, &pl); err != nil {
-					return err
-				}
-				subject = pl.Subject
+		return o.emitPreparedTx(ctx, tx, next, certificateMetadata, &ev)
+	})
+	return ev, err
+}
+
+// emitPreparedTx keeps preappend validation and projection on the caller's
+// admitted tenant transaction. Callers must hold tenant command admission.
+func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next events.Event,
+	certificateMetadata bool, ev *events.Event) error {
+	// An offboard claim and a bearer/member source append take the same
+	// subject transaction lock. A token may have a different authenticated
+	// minter, so fence both people in a stable order before the source append.
+	if next.Type == projections.EventTenantMemberUpserted || next.Type == projections.EventAPITokenCreated {
+		var subject string
+		if next.Type == projections.EventTenantMemberUpserted {
+			var pl projections.TenantMemberUpserted
+			if err := json.Unmarshal(next.Data, &pl); err != nil {
+				return err
 			}
-			subjects := []string{subject}
-			if next.Type == projections.EventAPITokenCreated {
-				actor := next.Actor
-				if actor == nil {
-					if fromContext, ok := events.ActorFromContext(ctx); ok {
-						actor = &fromContext
-					}
-				}
-				if actor != nil {
-					if minter := strings.TrimSpace(actor.Subject); minter != "" && minter != subject {
-						subjects = append(subjects, minter)
-					}
-				}
+			subject = pl.Subject
+		} else {
+			var pl projections.APITokenCreated
+			if err := json.Unmarshal(next.Data, &pl); err != nil {
+				return err
 			}
-			sort.Strings(subjects)
-			for _, locked := range subjects {
-				if err := o.store.LockTenantMemberSubjectTx(ctx, tx, next.TenantID, locked); err != nil {
-					return err
+			subject = pl.Subject
+		}
+		subjects := []string{subject}
+		if next.Type == projections.EventAPITokenCreated {
+			actor := next.Actor
+			if actor == nil {
+				if fromContext, ok := events.ActorFromContext(ctx); ok {
+					actor = &fromContext
 				}
 			}
-			if next.Type == projections.EventAPITokenCreated {
-				for _, checked := range subjects {
-					if err := o.store.CheckTenantMemberBearerAdmissionTx(ctx, tx, next.TenantID, checked); err != nil {
-						return err
-					}
-				}
-			} else {
-				if err := o.store.CheckTenantMemberUpsertAdmissionTx(ctx, tx, next.TenantID, subject); err != nil {
-					return err
-				}
-				if required, _ := ctx.Value(requireActiveMemberUpsertKey{}).(bool); required {
-					if err := o.store.CheckTenantMemberCurrentlyActiveTx(ctx, tx, next.TenantID, subject); err != nil {
-						return err
-					}
+			if actor != nil {
+				if minter := strings.TrimSpace(actor.Subject); minter != "" && minter != subject {
+					subjects = append(subjects, minter)
 				}
 			}
 		}
-		if certificateMetadata {
-			// Admission covers the source append, not just SQL projection. A
-			// recording that already owns this fence must finish before we get
-			// an event sequence; otherwise it can project a later sequence and
-			// make this unapplied revocation/ownership event unsafe to replay.
-			if err := o.store.LockCertificateMetadataOrderTx(ctx, tx, next.TenantID); err != nil {
+		sort.Strings(subjects)
+		for _, locked := range subjects {
+			if err := o.store.LockTenantMemberSubjectTx(ctx, tx, next.TenantID, locked); err != nil {
 				return err
 			}
 		}
-		// A candidate and its SQL projection use this same transaction. Peers
-		// preparing the same event type take one transaction lock to close
-		// same-type races over shared read-model identities.
-		if _, err := tx.Exec(ctx,
-			`SELECT pg_advisory_xact_lock(1953657716, hashtext($1::text))`, next.Type); err != nil {
+		if next.Type == projections.EventAPITokenCreated {
+			for _, checked := range subjects {
+				if err := o.store.CheckTenantMemberBearerAdmissionTx(ctx, tx, next.TenantID, checked); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := o.store.CheckTenantMemberUpsertAdmissionTx(ctx, tx, next.TenantID, subject); err != nil {
+				return err
+			}
+			if required, _ := ctx.Value(requireActiveMemberUpsertKey{}).(bool); required {
+				if err := o.store.CheckTenantMemberCurrentlyActiveTx(ctx, tx, next.TenantID, subject); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if certificateMetadata {
+		// Admission covers the source append, not just SQL projection. A
+		// recording that already owns this fence must finish before we get
+		// an event sequence; otherwise it can project a later sequence and
+		// make this unapplied revocation/ownership event unsafe to replay.
+		if err := o.store.LockCertificateMetadataOrderTx(ctx, tx, next.TenantID); err != nil {
 			return err
 		}
-		previous := false
-		if next.ID != "" {
-			_, found, lookupErr := o.log.EventByID(ctx, next.ID)
-			if lookupErr != nil {
-				return lookupErr
-			}
-			previous = found
+	}
+	// A candidate and its SQL projection use this same transaction. Peers
+	// preparing the same event type take one transaction lock to close
+	// same-type races over shared read-model identities.
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(1953657716, hashtext($1::text))`, next.Type); err != nil {
+		return err
+	}
+	previous := false
+	if next.ID != "" {
+		_, found, lookupErr := o.log.EventByID(ctx, next.ID)
+		if lookupErr != nil {
+			return lookupErr
 		}
-		if !previous && !events.RequiresExclusiveKeyStateAdmission(next.Type) {
-			if next.ID == "" {
-				next.ID = events.NewID()
-			}
-			candidate := next
-			if candidate.Time.IsZero() {
-				candidate.Time = time.Now().UTC()
-			}
-			if candidate.SchemaVersion == 0 {
-				candidate.SchemaVersion = events.DefaultSchemaVersion
-			}
-			if candidate.Actor == nil {
-				if actor, ok := events.ActorFromContext(ctx); ok {
-					candidate.Actor = &actor
-				}
-			}
-			latest, err := o.log.LastSequence(ctx)
-			if err != nil {
-				return err
-			}
-			if latest == ^uint64(0) {
-				return errors.New("orchestrator: event sequence exhausted")
-			}
-			candidate.Sequence = latest + 1
-			if err := o.proj.PreviewTx(ctx, tx, candidate); err != nil {
-				return err
+		previous = found
+	}
+	if !previous && !events.RequiresExclusiveKeyStateAdmission(next.Type) {
+		if next.ID == "" {
+			next.ID = events.NewID()
+		}
+		candidate := next
+		if candidate.Time.IsZero() {
+			candidate.Time = time.Now().UTC()
+		}
+		if candidate.SchemaVersion == 0 {
+			candidate.SchemaVersion = events.DefaultSchemaVersion
+		}
+		if candidate.Actor == nil {
+			if actor, ok := events.ActorFromContext(ctx); ok {
+				candidate.Actor = &actor
 			}
 		}
-		var err error
-		ev, err = o.log.Append(ctx, next)
+		latest, err := o.log.LastSequence(ctx)
 		if err != nil {
 			return err
 		}
-		return o.proj.ApplyTx(ctx, tx, ev)
-	})
-	return ev, err
+		if latest == ^uint64(0) {
+			return errors.New("orchestrator: event sequence exhausted")
+		}
+		candidate.Sequence = latest + 1
+		if err := o.proj.PreviewTx(ctx, tx, candidate); err != nil {
+			return err
+		}
+	}
+	var err error
+	*ev, err = o.log.Append(ctx, next)
+	if err != nil {
+		return err
+	}
+	return o.proj.ApplyTx(ctx, tx, *ev)
 }
 
 // RecordAuthzDecision appends an immutable authorization decision event. It does

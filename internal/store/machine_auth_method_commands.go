@@ -239,42 +239,60 @@ func (s *Store) WithMachineAuthMethodAdmission(ctx context.Context, tenantID, na
 		return errors.New("store: incomplete machine-auth admission")
 	}
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := lockUpsertArbiterTx(ctx, tx, "machine_auth_method_commands", tenantID, name); err != nil {
-			return err
-		}
-		if err := s.LockTenantMemberSubjectTx(ctx, tx, tenantID, subject); err != nil {
-			return err
-		}
-		if err := s.CheckTenantMemberBearerAdmissionTx(ctx, tx, tenantID, subject); err != nil {
-			return err
-		}
-		var disabled bool
-		var status string
-		err := tx.QueryRow(ctx,
-			`SELECT target_disabled, status FROM machine_auth_method_commands
-			 WHERE tenant_id = $1 AND method_name = $2`, tenantID, name).Scan(&disabled, &status)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			if status != "pending" && status != "completed" {
-				return errors.New("store: invalid machine-auth method command state")
-			}
-			if status == "pending" || disabled {
-				return ErrMachineAuthMethodDisabled
-			}
-		} else {
-			// Pre-command legacy overlays retain their original admission rule.
-			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM machine_auth_method_overrides
-				 WHERE tenant_id = $1 AND method_name = $2 AND disabled)`,
-				tenantID, name).Scan(&disabled); err != nil {
-				return err
-			}
-			if disabled {
-				return ErrMachineAuthMethodDisabled
-			}
-		}
-		return issue()
+		return s.checkMachineAuthMethodAdmissionTx(ctx, tx, tenantID, name, subject, issue)
 	})
+}
+
+// WithMachineAuthMethodAdmissionEventTx keeps the admission locks, replay
+// record, and source event on one tenant transaction and one request connection.
+func (s *Store) WithMachineAuthMethodAdmissionEventTx(ctx context.Context, tenantID, name, subject string,
+	issue func(context.Context, pgx.Tx) error) error {
+	if tenantID == "" || name == "" || subject == "" || issue == nil {
+		return errors.New("store: incomplete machine-auth admission")
+	}
+	return s.WithTenantEvent(ctx, tenantID, func(eventCtx context.Context, tx pgx.Tx) error {
+		return s.checkMachineAuthMethodAdmissionTx(eventCtx, tx, tenantID, name, subject,
+			func() error { return issue(eventCtx, tx) })
+	})
+}
+
+func (s *Store) checkMachineAuthMethodAdmissionTx(ctx context.Context, tx pgx.Tx,
+	tenantID, name, subject string, issue func() error) error {
+	if err := lockUpsertArbiterTx(ctx, tx, "machine_auth_method_commands", tenantID, name); err != nil {
+		return err
+	}
+	if err := s.LockTenantMemberSubjectTx(ctx, tx, tenantID, subject); err != nil {
+		return err
+	}
+	if err := s.CheckTenantMemberBearerAdmissionTx(ctx, tx, tenantID, subject); err != nil {
+		return err
+	}
+	var disabled bool
+	var status string
+	err := tx.QueryRow(ctx,
+		`SELECT target_disabled, status FROM machine_auth_method_commands
+			 WHERE tenant_id = $1 AND method_name = $2`, tenantID, name).Scan(&disabled, &status)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		if status != "pending" && status != "completed" {
+			return errors.New("store: invalid machine-auth method command state")
+		}
+		if status == "pending" || disabled {
+			return ErrMachineAuthMethodDisabled
+		}
+	} else {
+		// Pre-command legacy overlays retain their original admission rule.
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM machine_auth_method_overrides
+				 WHERE tenant_id = $1 AND method_name = $2 AND disabled)`,
+			tenantID, name).Scan(&disabled); err != nil {
+			return err
+		}
+		if disabled {
+			return ErrMachineAuthMethodDisabled
+		}
+	}
+	return issue()
 }

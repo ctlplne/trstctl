@@ -191,7 +191,18 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	if err != nil {
 		return tokenExchangeResponse{}, err
 	}
-	method, issuer := exchangeMethodFor(methods(tenantID), []byte(subject))
+	disabled, err := s.store.DisabledMachineAuthMethods(r.Context(), tenantID)
+	if err != nil {
+		return tokenExchangeResponse{}, oauthFail(http.StatusServiceUnavailable, "temporarily_unavailable", "the exchange could not be completed")
+	}
+	configured := methods(tenantID)
+	available := make([]authmethod.Method, 0, len(configured))
+	for _, candidate := range configured {
+		if !disabled[candidate.Name()] {
+			available = append(available, candidate)
+		}
+	}
+	method, issuer := exchangeMethodFor(available, []byte(subject))
 	if method == nil {
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "no login method trusts the subject token's issuer")
 	}
@@ -217,26 +228,6 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	key, keyExpiry, err := authmethod.UseKey([]byte(subject))
 	if err != nil {
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was not accepted")
-	}
-	guard := machineCredentialReplayGuard{store: s.store, tenantID: tenantID, limit: s.machineCredentialUseLimit}
-	var full *store.SingleUseLimitError
-	// M4-L4: a method may let one subject token make exchange_uses
-	// exchanges before it expires; by default each makes one.
-	if allowed, err := guard.Use(r.Context(), method.Name(), key, keyExpiry, exchangeUsesOf(method)); errors.As(err, &full) {
-		// M4-L2: the tenant's single-use records are at their limit; the
-		// subject token is not used up and works once older ones expire.
-		oe := oauthFail(http.StatusTooManyRequests, "temporarily_unavailable",
-			"this tenant's single-use token records are at their limit; retry after the Retry-After interval")
-		oe.retryAfter = max(time.Until(full.RetryAt), time.Second)
-		return tokenExchangeResponse{}, oe
-	} else if err != nil {
-		return tokenExchangeResponse{}, err
-	} else if !allowed {
-		if uses := exchangeUsesOf(method); uses > 1 {
-			return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant",
-				fmt.Sprintf("the subject token has made its %d exchanges", uses))
-		}
-		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was already used")
 	}
 	spiffeID := exchangeSPIFFEID(ex.trustDomain, method.Name(), principal)
 	jti := uuid.NewString()
@@ -268,11 +259,32 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	if err != nil {
 		return tokenExchangeResponse{}, err
 	}
-	if err := s.orch.RecordTokenExchange(r.Context(), tenantID, projections.TokenExchanged{
-		Method: method.Name(), Principal: principal, SPIFFEID: spiffeID, Audience: audience, Scopes: scopes,
-		JTI: jti, ExpiresAt: expires, SubjectTokenDigest: crypto.SHA256Hex([]byte(subject)), IssuedTokenType: issued, Opaque: opaque,
-	}); err != nil {
+	// M4-L4: the replay record and audited event share the final method and
+	// member admission decision. The signed token stays private until commit.
+	allowed, err := s.orch.RecordTokenExchangeAdmitted(r.Context(), tenantID, method.Name(), principal,
+		key, keyExpiry, machineCredentialUseLimit(s.machineCredentialUseLimit), exchangeUsesOf(method), projections.TokenExchanged{
+			Method: method.Name(), Principal: principal, SPIFFEID: spiffeID, Audience: audience, Scopes: scopes,
+			JTI: jti, ExpiresAt: expires, SubjectTokenDigest: crypto.SHA256Hex([]byte(subject)), IssuedTokenType: issued, Opaque: opaque,
+		})
+	var full *store.SingleUseLimitError
+	if errors.As(err, &full) {
+		oe := oauthFail(http.StatusTooManyRequests, "temporarily_unavailable",
+			"this tenant's single-use token records are at their limit; retry after the Retry-After interval")
+		oe.retryAfter = max(time.Until(full.RetryAt), time.Second)
+		return tokenExchangeResponse{}, oe
+	}
+	if errors.Is(err, store.ErrMachineAuthMethodDisabled) || errors.Is(err, store.ErrTenantMemberOffboarded) {
+		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was not accepted")
+	}
+	if err != nil {
 		return tokenExchangeResponse{}, err
+	}
+	if !allowed {
+		if uses := exchangeUsesOf(method); uses > 1 {
+			return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant",
+				fmt.Sprintf("the subject token has made its %d exchanges", uses))
+		}
+		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was already used")
 	}
 	return tokenExchangeResponse{
 		AccessToken: token, IssuedTokenType: issued, TokenType: "Bearer",
