@@ -116,7 +116,7 @@ func TestServedDiscoveryKeepsWeakKeyAuditOmissionCount(t *testing.T) {
 	}
 	token := seedScopedToken(t, h.store, h.tenant, "discovery:read")
 	status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/discovery/runs/"+run.ID, token, nil)
-	if status != http.StatusOK || !strings.Contains(string(raw), "7 distinct RSA keys were left out") {
+	if status != http.StatusOK || !strings.Contains(string(raw), "7 RSA key records were left out") {
 		t.Errorf("served partial audit omitted the skipped-key count: status=%d", status)
 	}
 }

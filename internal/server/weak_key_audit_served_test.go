@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/weakkey"
 	"trstctl.com/trstctl/internal/crypto/weakkey/weakkeytest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -124,6 +125,54 @@ func TestServedWeakKeyAuditFindsKeysThatShareAPrime(t *testing.T) {
 	}
 	if !audited {
 		t.Fatalf("no succeeded audit run over three keys with two findings: %+v", runs)
+	}
+}
+
+func TestServedWeakKeyAuditRecordsSizeLimitedPartialRun(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{}, withAgentChannel)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chCtx, chCancel := context.WithCancel(context.Background())
+	t.Cleanup(chCancel)
+	chDone := make(chan struct{})
+	go func() { defer close(chDone); h.srv.serveAgentChannel(chCtx, ln) }()
+	t.Cleanup(func() { chCancel(); <-chDone })
+	a, err := enrollAgent(t, h, "edge-agent-audit-bound", "agent.trstctl.local").Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := transport.Dial(ln.Addr().String(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := transport.NewAgentClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	registerInventoryAgent(t, client)
+	spki, err := weakkeytest.SizedRSASPKI(weakkey.MaxSharedFactorKeyBits+1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: "filesystem", Findings: []transport.InventoryFinding{{
+		Kind: "x509_certificate", Ref: "/etc/ssl/large.pem", Provenance: "filesystem:/etc/ssl/large.pem",
+		Fingerprint: strings.Repeat("a", 64), Metadata: map[string]string{
+			"subject": "CN=large", "spki_sha256": crypto.SHA256Hex(spki),
+			"rsa_spki": base64.StdEncoding.EncodeToString(spki),
+		},
+	}}})
+	if err != nil || result.Recorded != 1 {
+		t.Fatalf("record sized key: result=%+v err=%v", result, err)
+	}
+	report, err := h.srv.AuditTenantSharedFactors(ctx, h.tenant)
+	if err != nil || report.Distinct != 0 {
+		t.Fatalf("bounded audit report=%+v err=%v, want no batch keys", report, err)
+	}
+	run, err := h.store.GetLatestDiscoveryRunForSource(ctx, h.tenant, orchestrator.WeakKeyAuditSourceID(h.tenant))
+	if err != nil || run.Status != "partial" || !strings.Contains(run.Error, "1 RSA key records were left out") {
+		t.Fatalf("partial run=%+v err=%v", run, err)
 	}
 }
 

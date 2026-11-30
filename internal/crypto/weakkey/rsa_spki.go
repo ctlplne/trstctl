@@ -7,9 +7,20 @@ import (
 	"crypto/x509"
 )
 
-// MaxRSAModulusBits bounds an RSA key the inventory accepts for rating and
-// for batch GCD; a larger modulus is not a real deployment.
+// MaxRSAModulusBits bounds an RSA key the inventory accepts for rating. The
+// shared-factor audit has a lower per-key budget because its product tree
+// multiplies every admitted modulus.
 const MaxRSAModulusBits = 16384
+
+// RSAModulusBitLength reports the size of an RSA public modulus without
+// returning key material to a caller outside the cryptography boundary.
+func RSAModulusBitLength(der []byte) (int, bool) {
+	n, ok := rsaModulus(der)
+	if !ok {
+		return 0, false
+	}
+	return n.BitLen(), true
+}
 
 // RSASubjectPublicKeyInfo returns the DER SubjectPublicKeyInfo of an RSA key,
 // given a DER certificate (its raw SubjectPublicKeyInfo, the bytes the

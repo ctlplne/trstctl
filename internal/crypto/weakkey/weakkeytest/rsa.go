@@ -36,6 +36,17 @@ func SharedPrimeRSASPKIs(bits int) ([]byte, []byte, error) {
 	return out[0], out[1], nil
 }
 
+// SizedRSASPKI provides a public key of the requested modulus size for audit
+// limit tests without spending time generating private factors.
+func SizedRSASPKI(bits int, variation uint64) ([]byte, error) {
+	if bits < 1024 || bits > 16384 {
+		return nil, errors.New("weakkeytest: modulus size is outside the inventory range")
+	}
+	n := new(big.Int).Lsh(big.NewInt(1), uint(bits-1))
+	n.Add(n, new(big.Int).SetUint64(variation|1))
+	return x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: n, E: 65537})
+}
+
 // DebianBlocklistLine returns the line Debian's openssl-blacklist format
 // carries for an RSA SubjectPublicKeyInfo: the last 20 hex digits of
 // SHA-1("Modulus=" + uppercase hex modulus + "\n").

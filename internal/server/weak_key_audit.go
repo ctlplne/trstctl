@@ -22,10 +22,12 @@ import (
 )
 
 const (
-	weakKeyAuditInterval      = 6 * time.Hour
-	weakKeyAuditFirstDelay    = 15 * time.Minute
-	weakKeyAuditTenantTimeout = 15 * time.Minute
-	weakKeyAuditPageSize      = 500
+	weakKeyAuditInterval          = 6 * time.Hour
+	weakKeyAuditFirstDelay        = 15 * time.Minute
+	weakKeyAuditTenantTimeout     = 15 * time.Minute
+	weakKeyAuditPageSize          = 500
+	weakKeyAuditReportedPerTenant = 5000
+	weakKeyAuditReportedPerSource = 1000
 	// weakKeyAuditRisk is a factorable key's risk: anyone holding the two
 	// public keys can compute both private keys.
 	weakKeyAuditRisk = 95
@@ -35,7 +37,8 @@ const (
 // hours (eMudhra, Part 4): two keys that share a prime can both be factored by
 // anyone holding the two public keys, which are public. It runs on the leader
 // only, one tenant at a time, never in a request path, and each run is bounded
-// to weakkey.MaxSharedFactorModuli distinct keys. The first sweep waits so a
+// to weakkey.MaxSharedFactorModuli distinct keys and the aggregate modulus
+// budget. The first sweep waits so a
 // restart does not add the work to startup.
 func (s *Server) RunWeakKeyAudit(ctx context.Context) {
 	timer := time.NewTimer(weakKeyAuditFirstDelay)
@@ -96,7 +99,7 @@ type weakKeyAuditKey struct {
 // keys records nothing.
 func (s *Server) AuditTenantSharedFactors(ctx context.Context, tenantID string) (weakkey.SharedFactorReport, error) {
 	rep, leftOut, findings, err := weakKeyAuditFindings(ctx, s.store, tenantID)
-	if err != nil || rep.Distinct < 2 {
+	if err != nil || (rep.Distinct < 2 && leftOut == 0) {
 		return rep, err
 	}
 	if _, err := s.orch.RecordWeakKeyAudit(ctx, tenantID, rep, leftOut, findings); err != nil {
@@ -135,7 +138,7 @@ func (d *issuanceDispatcher) executeWeakKeyAuditRun(ctx context.Context, tenantI
 
 // weakKeyAuditFindings collects the tenant's distinct RSA keys, runs batch
 // GCD over them and returns a weak-key finding for every place a key that
-// shares a prime appears, with how many distinct keys the bound left out.
+// shares a prime appears, with how many key records the bounds left out.
 func weakKeyAuditFindings(ctx context.Context, st *store.Store, tenantID string) (weakkey.SharedFactorReport, int, []store.DiscoveryFinding, error) {
 	keys, leftOut, err := collectTenantRSAKeys(ctx, st, tenantID)
 	if err != nil {
@@ -177,20 +180,32 @@ func weakKeyAuditFindings(ctx context.Context, st *store.Store, tenantID string)
 
 // collectTenantRSAKeys gathers distinct RSA public keys in a fixed order — CA
 // authorities, then inventory certificates, then reported keys — up to the
-// batch-GCD bound, and counts the distinct keys it had to leave out.
+// batch-GCD bounds, and counts the key records it had to leave out.
 func collectTenantRSAKeys(ctx context.Context, st *store.Store, tenantID string) ([]weakKeyAuditKey, int, error) {
 	var keys []weakKeyAuditKey
 	bySPKI := map[string]int{}
 	leftOut := 0
-	add := func(spki []byte, place weakKeyAuditRef) {
+	totalBits, reported := 0, 0
+	reportedBySource := map[string]int{}
+	add := func(spki []byte, place weakKeyAuditRef, sourceID string, isReported bool) {
 		h := crypto.SHA256Hex(spki)
 		if i, ok := bySPKI[h]; ok {
 			keys[i].refs = append(keys[i].refs, place)
 			return
 		}
-		if len(keys) >= weakkey.MaxSharedFactorModuli {
+		bits, ok := weakkey.RSAModulusBitLength(spki)
+		if !ok || bits > weakkey.MaxSharedFactorKeyBits ||
+			len(keys) >= weakkey.MaxSharedFactorModuli ||
+			totalBits > weakkey.MaxSharedFactorModulusBits-bits ||
+			(isReported && (reported >= weakKeyAuditReportedPerTenant ||
+				reportedBySource[sourceID] >= weakKeyAuditReportedPerSource)) {
 			leftOut++
 			return
+		}
+		totalBits += bits
+		if isReported {
+			reported++
+			reportedBySource[sourceID]++
 		}
 		bySPKI[h] = len(keys)
 		keys = append(keys, weakKeyAuditKey{spki: spki, refs: []weakKeyAuditRef{place}})
@@ -202,7 +217,7 @@ func collectTenantRSAKeys(ctx context.Context, st *store.Store, tenantID string)
 	for _, ca := range cas {
 		der := firstCertificateDER([]byte(ca.CertificatePEM))
 		if spki, ok := weakkey.RSASubjectPublicKeyInfo(der); ok {
-			add(spki, weakKeyAuditRef{ref: "ca:" + ca.ID, fingerprint: crypto.SHA256Hex(der), subject: ca.CommonName})
+			add(spki, weakKeyAuditRef{ref: "ca:" + ca.ID, fingerprint: crypto.SHA256Hex(der), subject: ca.CommonName}, "", false)
 		}
 	}
 	for after := store.ZeroUUID; ; {
@@ -219,7 +234,7 @@ func collectTenantRSAKeys(ctx context.Context, st *store.Store, tenantID string)
 				raw = cert.CertificateDER
 			}
 			if spki, ok := weakkey.RSASubjectPublicKeyInfo(firstCertificateDER(raw)); ok {
-				add(spki, weakKeyAuditRef{ref: "certificate:" + cert.ID, fingerprint: cert.Fingerprint, subject: cert.Subject})
+				add(spki, weakKeyAuditRef{ref: "certificate:" + cert.ID, fingerprint: cert.Fingerprint, subject: cert.Subject}, "", false)
 			}
 		}
 		if len(page) < weakKeyAuditPageSize {
@@ -247,7 +262,7 @@ func collectTenantRSAKeys(ctx context.Context, st *store.Store, tenantID string)
 			spkiHash, _ := meta["spki_sha256"].(string)
 			subject, _ := meta["subject"].(string)
 			if spki, ok := keyposture.ReportedRSAKey(value, spkiHash); ok {
-				add(spki, weakKeyAuditRef{ref: "finding:" + f.ID, fingerprint: f.Fingerprint, subject: subject})
+				add(spki, weakKeyAuditRef{ref: "finding:" + f.ID, fingerprint: f.Fingerprint, subject: subject}, f.SourceID, true)
 			}
 		}
 		if len(page) < weakKeyAuditPageSize {

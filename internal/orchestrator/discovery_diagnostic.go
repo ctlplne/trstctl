@@ -26,7 +26,7 @@ var (
 	discoveryNativeStatus   = regexp.MustCompile(`^native collection refused: scancollect: (?:the provider refused the collection: )?HTTP ([45][0-9]{2}) from `)
 	discoveryProviderIndex  = regexp.MustCompile(`^provider [1-9][0-9]{0,3}: `)
 	discoveryProviderStatus = regexp.MustCompile(`^(?:(?:awskms|awsiamkeys|awselb): [A-Za-z]+: status ([45][0-9]{2})(?: [A-Za-z0-9_.#-]{1,128})? \(response body redacted\)|bigip: GET [^[:space:]]{1,512}: status ([45][0-9]{2}) \(response body redacted\)|status ([45][0-9]{2}))$`)
-	discoveryWeakKeyLimit   = regexp.MustCompile(`^[1-9][0-9]{0,18} distinct RSA keys were left out: one run checks at most [1-9][0-9]{0,18}$`)
+	discoveryWeakKeyLimit   = regexp.MustCompile(`^[1-9][0-9]{0,18} RSA key records were left out: batch size, modulus size, total modulus bits, or reported-source capacity was reached$`)
 	discoveryLegacyCTCount  = regexp.MustCompile(`^[0-9]{1,19} of [0-9]{1,19} CT logs failed(?:: |$)`)
 	discoveryUnsetEnv       = regexp.MustCompile(`(?:^|: )env credential reference ([A-Za-z_][A-Za-z0-9_]{0,127}) is not set$`)
 	discoveryHost           = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
@@ -405,7 +405,7 @@ func (authority DiscoveryDiagnosticAuthority) runSummary(detail string, targets 
 		return summary
 	}
 	if discoveryWeakKeyLimit.MatchString(detail) {
-		return "some distinct RSA keys were left out because the audit reached its per-run bound"
+		return "some RSA key records were left out because the audit reached its per-run bound"
 	}
 	for _, prefix := range []string{
 		"some load-balancer TLS providers failed", "every load-balancer TLS provider failed",

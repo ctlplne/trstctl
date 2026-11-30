@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"strings"
@@ -341,6 +342,30 @@ func TestSharedFactorsFindModuliSharingAPrime(t *testing.T) {
 	cancel()
 	if _, err := SharedFactors(ctx, keys); err == nil {
 		t.Fatal("a cancelled run returned no error")
+	}
+}
+
+func TestSharedFactorsBoundsTotalModulusWork(t *testing.T) {
+	keys := make([][]byte, MaxSharedFactorModulusBits/MaxSharedFactorKeyBits+1)
+	base := new(big.Int).Lsh(big.NewInt(1), MaxSharedFactorKeyBits-1)
+	for i := range keys {
+		modulus := new(big.Int).Add(base, big.NewInt(int64(2*i+1)))
+		keys[i] = rsaSPKI(t, modulus, 65537)
+	}
+	report, err := SharedFactors(context.Background(), keys)
+	if !errors.Is(err, ErrSharedFactorBudget) || report.Distinct != len(keys) {
+		t.Fatalf("bounded batch report=%+v err=%v, want budget refusal before product-tree construction", report, err)
+	}
+}
+
+func TestSharedFactorsSkipsKeysBeyondBatchSize(t *testing.T) {
+	large := new(big.Int).Lsh(big.NewInt(1), MaxSharedFactorKeyBits)
+	ordinary := new(big.Int).Lsh(big.NewInt(1), 2047)
+	report, err := SharedFactors(context.Background(), [][]byte{
+		rsaSPKI(t, large, 65537), rsaSPKI(t, ordinary, 65537),
+	})
+	if err != nil || report.Skipped != 1 || report.Distinct != 1 {
+		t.Fatalf("oversized modulus report=%+v err=%v, want one skipped key", report, err)
 	}
 }
 

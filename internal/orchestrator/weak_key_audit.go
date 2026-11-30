@@ -49,10 +49,10 @@ func (o *Orchestrator) EnsureWeakKeyAuditSource(ctx context.Context, tenantID st
 }
 
 // WeakKeyAuditOutcome is an audit run's status and message: partial, naming
-// how many distinct keys the bound left out, when it left any out.
+// how many key records its bounded batch could not include.
 func WeakKeyAuditOutcome(leftOut int) (string, string) {
 	if leftOut > 0 {
-		return "partial", fmt.Sprintf("%d distinct RSA keys were left out: one run checks at most %d", leftOut, weakkey.MaxSharedFactorModuli)
+		return "partial", fmt.Sprintf("%d RSA key records were left out: batch size, modulus size, total modulus bits, or reported-source capacity was reached", leftOut)
 	}
 	return "succeeded", ""
 }

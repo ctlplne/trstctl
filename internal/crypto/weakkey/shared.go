@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"math/big"
 )
@@ -15,6 +16,15 @@ import (
 // stay under about 80 MB. A caller with more runs the most recent first and
 // records what it left out.
 const MaxSharedFactorModuli = 20000
+
+// The total bit budget preserves the memory envelope of 20,000 ordinary
+// 2048-bit keys, even when a source reports much larger RSA moduli.
+const (
+	MaxSharedFactorModulusBits = MaxSharedFactorModuli * 2048
+	MaxSharedFactorKeyBits     = 8192
+)
+
+var ErrSharedFactorBudget = errors.New("weakkey: shared-factor work budget reached")
 
 // SharedFactor names one key (by its index in the caller's slice) whose
 // modulus shares a prime with at least one other distinct modulus in the set,
@@ -46,23 +56,27 @@ func SharedFactors(ctx context.Context, keys [][]byte) (SharedFactorReport, erro
 	rep := SharedFactorReport{Keys: len(keys)}
 	byModulus := map[string][]int{}
 	var moduli []*big.Int
+	totalBits := 0
 	for i, der := range keys {
 		n, ok := rsaModulus(der)
-		if !ok {
+		if !ok || n.BitLen() > MaxSharedFactorKeyBits {
 			rep.Skipped++
 			continue
 		}
 		rep.RSA++
 		k := string(n.Bytes())
 		if _, seen := byModulus[k]; !seen {
+			if len(moduli) >= MaxSharedFactorModuli || totalBits > MaxSharedFactorModulusBits-n.BitLen() {
+				rep.Distinct = len(moduli) + 1
+				return rep, fmt.Errorf("%w: %d distinct keys require more than %d total modulus bits or %d keys",
+					ErrSharedFactorBudget, rep.Distinct, MaxSharedFactorModulusBits, MaxSharedFactorModuli)
+			}
+			totalBits += n.BitLen()
 			moduli = append(moduli, n)
 		}
 		byModulus[k] = append(byModulus[k], i)
 	}
 	rep.Distinct = len(moduli)
-	if len(moduli) > MaxSharedFactorModuli {
-		return rep, fmt.Errorf("weakkey: %d distinct moduli exceed the bound of %d for one run", len(moduli), MaxSharedFactorModuli)
-	}
 	if len(moduli) < 2 {
 		return rep, nil
 	}
