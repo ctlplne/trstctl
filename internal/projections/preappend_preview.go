@@ -53,3 +53,22 @@ func (p *Projector) PreviewProtectedCoreTx(ctx context.Context, tx pgx.Tx, candi
 	defer cancel()
 	return errors.Join(applyErr, preview.Rollback(rollbackCtx))
 }
+
+// PreviewTenantRegistrationTx validates a registration against the current
+// tenant lifecycle and its transactional extensions. The savepoint keeps the
+// command's existing post-append lifecycle projection as the only committed
+// writer.
+func (p *Projector) PreviewTenantRegistrationTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if p == nil || tx == nil || candidate.ID == "" || candidate.Sequence == 0 ||
+		candidate.Type != EventTenantRegistered {
+		return errors.New("projections: incomplete tenant registration preview")
+	}
+	preview, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	applyErr := p.ApplyTenantLifecycleTx(context.WithValue(ctx, preappendPreviewContextKey{}, true), preview, candidate)
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(applyErr, preview.Rollback(rollbackCtx))
+}

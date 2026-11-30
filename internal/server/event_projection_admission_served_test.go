@@ -72,6 +72,42 @@ func TestDirectEventAdmissionChecksReadModelBeforePublication(t *testing.T) {
 	}
 }
 
+func TestTenantRegistrationAdmissionChecksCurrentLifecycle(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered,
+		TenantID: h.tenant, Data: []byte(`{"name":"Different tenant name"}`)}); err == nil {
+		t.Fatal("registration admission accepted a conflicting tenant lifecycle")
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("source head after registration refusal = %d, %v, want 0", head, err)
+	}
+	secondTenant := uuid.NewString()
+	accepted, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered,
+		TenantID: secondTenant, Data: []byte(`{"name":"Independent tenant"}`)})
+	if err != nil {
+		t.Fatalf("independent registration: %v", err)
+	}
+	if accepted.Sequence != 1 {
+		t.Fatalf("independent registration sequence = %d, want 1", accepted.Sequence)
+	}
+	projector := projections.New(h.store, projections.WithCanonicalEventSource(log))
+	if err := projector.ApplyRetainedTenantLifecycle(ctx, accepted); err != nil {
+		t.Fatalf("project independent registration: %v", err)
+	}
+	registered, err := h.store.GetTenant(ctx, secondTenant)
+	if err != nil || registered.Name != "Independent tenant" {
+		t.Fatalf("independent tenant read model: tenant=%+v err=%v", registered, err)
+	}
+}
+
 func TestDirectEventAdmissionHonorsTenantProjectionQuarantine(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()

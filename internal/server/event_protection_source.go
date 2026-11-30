@@ -260,13 +260,16 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 		}
 		stageCore := stagedCoreIngressEligible(event)
 		previewProtectedCore := projections.ProtectedCoreEvent(event)
+		previewRegistration := activeProjector != nil && event.Type == projections.EventTenantRegistered
 		// Startup recovery can record verified extension facts before catch-up.
 		// Once the served projector attaches, extension admission uses its rules.
-		if stageCore || previewProtectedCore || (activeProjector != nil && projections.OrdinaryExtensionCandidate(event)) {
+		if stageCore || previewProtectedCore || previewRegistration ||
+			(activeProjector != nil && projections.OrdinaryExtensionCandidate(event)) {
 			if activeProjector == nil {
 				return events.Event{}, errProjectionAdmissionNotReady
 			}
-			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish, stageCore, previewProtectedCore)
+			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish,
+				stageCore, previewProtectedCore, previewRegistration)
 		}
 		var published events.Event
 		err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type,
@@ -301,7 +304,7 @@ func stagedCoreIngressEligible(event events.Event) bool {
 // transaction. Admission remains held through publication and SQL commit.
 func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *projections.Projector,
 	access func() tenantseal.Access, event events.Event,
-	publish func(context.Context) (events.Event, error), stageCore, previewProtectedCore bool,
+	publish func(context.Context) (events.Event, error), stageCore, previewProtectedCore, previewRegistration bool,
 ) (events.Event, error) {
 	var published events.Event
 	err := st.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
@@ -365,6 +368,8 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						} else {
 							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 						}
+					} else if previewRegistration {
+						stageErr = projector.PreviewTenantRegistrationTx(ingress, tx, candidate)
 					} else {
 						stageErr = projector.PreviewTransactionalExtensionsTx(ingress, tx, candidate)
 					}
