@@ -106,6 +106,9 @@ func (a *API) resumeExternalCAHeldIssue(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
+		if a.gate.Policy != nil {
+			return 0, nil, errStatus(http.StatusForbidden, "held external CA issuance needs its original policy-bound profile before it can resume")
+		}
 		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
 		if !ok || principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")

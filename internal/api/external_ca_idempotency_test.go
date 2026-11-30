@@ -147,7 +147,7 @@ func (s *boundHeldCAService) ResumeExternalCAHeldIssue(context.Context, string, 
 	return ExternalCAHeldIssueResume{}, nil
 }
 
-func TestExternalCAHeldResumeUsesConfiguredIssuancePolicy(t *testing.T) {
+func TestExternalCAHeldResumeRequiresOriginatingPolicyBinding(t *testing.T) {
 	decision := &externalCARecordingPolicy{}
 	service := &boundHeldCAService{}
 	handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
@@ -163,9 +163,8 @@ func TestExternalCAHeldResumeUsesConfiguredIssuancePolicy(t *testing.T) {
 	if response.Code != http.StatusForbidden || service.resumes != 0 {
 		t.Fatalf("held admission status=%d resumes=%d body=%s", response.Code, service.resumes, response.Body.String())
 	}
-	if len(decision.inputs) != 1 || decision.inputs[0].Profile != "default-tls" ||
-		decision.inputs[0].Action != policy.ActionIssue {
-		t.Fatalf("held issuance policy input=%+v", decision.inputs)
+	if len(decision.inputs) != 0 {
+		t.Fatalf("held issuance evaluated an unrelated profile: %+v", decision.inputs)
 	}
 }
 

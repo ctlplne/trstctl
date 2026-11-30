@@ -63,9 +63,11 @@ The direct external CA route uses the configured default profile when the reques
 does not name one. With an issuance policy enabled, an active profile is required
 and the policy must allow the request before any upstream work is queued. When
 dual control is required by the deployment or the selected profile, this direct
-route and held-request resume refuse the operation: they do not yet have an
-event-backed single-use approval command. Use the identity lifecycle issuance
-workflow for approved issuance through a configured CA.
+route refuses the operation: it does not yet have an event-backed single-use
+approval command. Held-request resume refuses when issuance policy or dual
+control is enabled, because the resume request cannot bind a decision to the
+original profile or consume a single-use approval. Use the identity lifecycle
+issuance workflow for governed issuance through a configured CA.
 
 The same binary exposes read-only CA discovery at `GET /api/v1/ca/discovery`: one
 response normalizing configured public/private upstream CAs and imported private
