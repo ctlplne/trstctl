@@ -74,7 +74,7 @@ func FuzzSudoersAliasBounds(f *testing.F) {
 		if len(raw) > maxSudoersLogicalLineBytes {
 			t.Skip()
 		}
-		_, _ = HostAccounts(t.Context(), HostInventory{Sudoers: []SudoersFile{{
+		_, _ = HostAccounts(context.Background(), HostInventory{Sudoers: []SudoersFile{{
 			Readable: true, Lines: strings.Split(string(raw), "\n"),
 		}}})
 	})
