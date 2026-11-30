@@ -92,39 +92,48 @@ func validateStoredProtection(stored storedEvent) error {
 
 func (l *Log) appendWithEventProtection(ctx context.Context, e Event, explicitTime bool) (Event, error) {
 	if l.eventProtection == nil {
-		name, err := l.activeStreamName(ctx)
-		if err != nil {
-			return Event{}, err
-		}
-		if strings.HasPrefix(name, rewriteStreamPrefix) {
-			// A rewritten generation uses position-bound broker IDs. Resolve the
-			// logical event through retained history before another publication.
-			canonical, found, err := l.rawEventByID(ctx, e.ID)
+		var result Event
+		err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
+			name, stream, err := l.resolveActiveStream(readCtx)
 			if err != nil {
-				return Event{}, err
+				return err
 			}
-			if found {
-				if normalizedTenantScope(canonical.TenantID) != normalizedTenantScope(e.TenantID) ||
-					canonical.Type != e.Type || canonical.SchemaVersion != e.SchemaVersion {
-					return Event{}, ErrConflictingEventIdentity
-				}
-				if l.ingressCanonicalProof != nil {
-					opened, rawHash, err := l.acknowledgedCanonicalRaw(ctx, "", canonical.Sequence)
-					if err != nil {
-						return Event{}, err
-					}
-					if opened.ID != canonical.ID || opened.TenantID != canonical.TenantID ||
-						opened.Type != canonical.Type || opened.SchemaVersion != canonical.SchemaVersion {
-						return Event{}, ErrConflictingEventIdentity
-					}
-					if err := l.ingressCanonicalProof(ctx, e, opened, rawHash, true); err != nil {
-						return Event{}, err
-					}
-				}
-				return canonical, nil
+			if err := l.requireNoPendingBackupRestoreStream(readCtx, stream); err != nil {
+				return err
 			}
-		}
-		return l.publishPreparedEvent(ctx, e)
+			if strings.HasPrefix(name, rewriteStreamPrefix) {
+				// A rewritten generation uses position-bound broker IDs. Resolve the
+				// logical event through retained history before another publication.
+				canonical, found, err := l.rawEventByID(readCtx, e.ID)
+				if err != nil {
+					return err
+				}
+				if found {
+					if normalizedTenantScope(canonical.TenantID) != normalizedTenantScope(e.TenantID) ||
+						canonical.Type != e.Type || canonical.SchemaVersion != e.SchemaVersion {
+						return ErrConflictingEventIdentity
+					}
+					if l.ingressCanonicalProof != nil {
+						opened, rawHash, err := l.acknowledgedCanonicalRaw(readCtx, "", canonical.Sequence)
+						if err != nil {
+							return err
+						}
+						if opened.ID != canonical.ID || opened.TenantID != canonical.TenantID ||
+							opened.Type != canonical.Type || opened.SchemaVersion != canonical.SchemaVersion {
+							return ErrConflictingEventIdentity
+						}
+						if err := l.ingressCanonicalProof(readCtx, e, opened, rawHash, true); err != nil {
+							return err
+						}
+					}
+					result = canonical
+					return nil
+				}
+			}
+			result, err = l.publishPreparedEvent(readCtx, e)
+			return err
+		})
+		return result, err
 	}
 	// A projector can briefly hold the same tenant fence. Retry only when
 	// admission refused BEFORE its callback ran. Once it begins, an error can

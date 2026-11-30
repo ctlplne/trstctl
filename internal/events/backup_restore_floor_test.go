@@ -287,12 +287,20 @@ func TestBackupRestoreBrokerFenceRejectsCrossReplicaPublishAfterMetadataCheck(t 
 		err   error
 	}, 1)
 	go func() {
-		event, appendErr := replica.Append(ctx, Event{
-			ID:       "ordinary-writer-racing-restore",
-			Type:     "owner.updated",
-			TenantID: "11111111-1111-1111-1111-111111111111",
-			Data:     []byte(`{"name":"must-not-append"}`),
-		})
+		candidate := Event{
+			ID:            "ordinary-writer-racing-restore",
+			Type:          "owner.updated",
+			TenantID:      "11111111-1111-1111-1111-111111111111",
+			Time:          time.Now().UTC(),
+			SchemaVersion: DefaultSchemaVersion,
+			Data:          []byte(`{"name":"must-not-append"}`),
+		}
+		// Exercise the publisher's broker fence directly. Normal Append now
+		// holds the history read wall through publication.
+		event, appendErr := replica.withAppendGrant(ctx, candidate, true,
+			func(granted context.Context) (Event, error) {
+				return replica.publishPreparedEvent(granted, candidate)
+			})
 		appendDone <- struct {
 			event Event
 			err   error

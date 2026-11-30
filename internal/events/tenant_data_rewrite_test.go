@@ -892,6 +892,20 @@ func TestTenantKeyDomainRewriteRequiresValidatorContinuityAndExternalCoordinator
 	}
 }
 
+type rewriteReadProbe struct {
+	HistoryRewriteCoordinator
+	armed   atomic.Bool
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (p *rewriteReadProbe) WithRead(ctx context.Context, fn func(context.Context) error) error {
+	if p.armed.Load() {
+		p.once.Do(func() { close(p.entered) })
+	}
+	return p.HistoryRewriteCoordinator.WithRead(ctx, fn)
+}
+
 func TestTenantKeyDomainRewriteTwoReplicasPreserveConcurrentAcknowledgedAppends(t *testing.T) {
 	ctx := context.Background()
 	const (
@@ -905,7 +919,8 @@ func TestTenantKeyDomainRewriteTwoReplicasPreserveConcurrentAcknowledgedAppends(
 	t.Cleanup(func() { _ = primary.Close() })
 	history := newLocalHistoryRewriteCoordinator()
 	primary.history = history
-	replica := openSecondReplicaLog(t, primary, history)
+	readProbe := &rewriteReadProbe{HistoryRewriteCoordinator: history, entered: make(chan struct{})}
+	replica := openSecondReplicaLog(t, primary, readProbe)
 
 	first, err := primary.Append(ctx, Event{
 		ID: "before-rewrite", Type: "fixture.opaque.rewrite", TenantID: targetTenant,
@@ -917,15 +932,11 @@ func TestTenantKeyDomainRewriteTwoReplicasPreserveConcurrentAcknowledgedAppends(
 	stageEntered := make(chan struct{})
 	releaseStage := make(chan struct{})
 	frozen := make(chan struct{})
-	publishEntered := make(chan struct{})
-	var publishOnce sync.Once
 	primary.rewriteTestHook = func(phase rewritePhase) error {
 		if phase == rewritePhaseFrozen {
-			replica.publishAttemptTestHook = func() {
-				publishOnce.Do(func() { close(publishEntered) })
-			}
+			readProbe.armed.Store(true)
 			close(frozen)
-			<-publishEntered
+			<-readProbe.entered
 		}
 		return nil
 	}
