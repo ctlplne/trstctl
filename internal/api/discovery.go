@@ -1881,6 +1881,9 @@ func validatePrivateEgressCIDRs(cidrs []string) error {
 			return errStatus(http.StatusBadRequest, "private_egress_cidrs entry is unusable: "+
 				strings.TrimPrefix(err.Error(), "netsec: "))
 		}
+		if _, err := netsec.ParsePrivateEgressPrefix(cidr); err != nil {
+			return errStatus(http.StatusBadRequest, "private_egress_cidrs must stay within a private network")
+		}
 	}
 	return nil
 }

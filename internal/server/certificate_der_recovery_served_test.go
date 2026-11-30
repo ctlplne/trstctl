@@ -135,6 +135,14 @@ func TestServedCertificateDERRecoveredFromTheEndpoint(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(body, &before) != nil || before.CertificateBytesHeld {
 		t.Fatalf("scanned row detail = %d %s; want no bytes held", status, body)
 	}
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/certificates/"+row.ID+"/der-recovery",
+		token, "a215-private-range-required", map[string]any{
+			"method": "endpoint", "allow_private_endpoint": true,
+			"private_egress_cidrs": []string{"8.8.8.0/24"},
+		})
+	if status != http.StatusBadRequest {
+		t.Fatalf("non-private egress range = %d %s; want 400", status, body)
+	}
 
 	egress := map[string]any{"method": "endpoint", "allow_private_endpoint": true,
 		"private_egress_cidrs": []string{serviceNowSinkCIDR(t, "https://"+leaf.listener.Addr)}}

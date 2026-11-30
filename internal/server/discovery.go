@@ -1338,16 +1338,11 @@ func privateEgressSafeClientOptions(cidrs []string) (netsec.SafeClientOptions, e
 		if raw == "" {
 			continue
 		}
-		prefix, err := netsec.ParseEgressAllowPrefix(raw)
+		prefix, err := netsec.ParsePrivateEgressPrefix(raw)
 		if err != nil {
-			// A legacy stored integration row (written before the API-side
-			// host-bits reject existed) may carry an entry the shared parser now
-			// refuses. Skip it rather than hard-failing the whole egress client:
-			// the pre-J1 dial path silently skipped such entries too, so one dead
-			// CIDR does not become a full integration outage on upgrade. New
-			// writes are validated at the API boundary, and dropping an entry is
-			// fail-closed — it narrows the allowlist, never widens it (AUD-201
-			// follow-up, egress-regression).
+			// A legacy stored integration may contain a noncanonical or
+			// non-private range. Ignore that entry so delivery retains only
+			// valid private destinations; new writes are rejected at admission.
 			continue
 		}
 		opts.AllowPrivateCIDRs = append(opts.AllowPrivateCIDRs, prefix)
