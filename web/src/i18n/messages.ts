@@ -23088,9 +23088,9 @@ export const messages = {
     defaultMessage: "Playbook delivery method",
     description: "Label for remediation connector input and table column.",
   },
-  "incidents.playbooks.providerTarget": {
-    defaultMessage: "Provider target",
-    description: "Label for provider target input on the remediation playbook form.",
+  "incidents.playbooks.targetFromFinding": {
+    defaultMessage: "The entitlement target comes from the current over-privilege finding.",
+    description: "Guidance for finding-bound right-size target selection.",
   },
   "incidents.playbooks.removeScopes": {
     defaultMessage: "Remove scopes",
@@ -23117,12 +23117,12 @@ export const messages = {
     description: "Placeholder for identity picker inputs on incident intake forms (C-P1/DA-10).",
   },
   "incidents.playbooks.connectorPlaceholder": {
-    defaultMessage: "aws-iam",
+    defaultMessage: "least-privilege",
     description: "Placeholder for remediation playbook connector input.",
   },
-  "incidents.playbooks.providerTargetPlaceholder": {
-    defaultMessage: "role, service account, secret path",
-    description: "Placeholder for remediation playbook provider target input.",
+  "incidents.playbooks.connectorHint": {
+    defaultMessage: "Leave blank for least-privilege. Another delivery method requires connector management permission.",
+    description: "Guidance for choosing a non-default right-size connector.",
   },
   "incidents.playbooks.removeScopesPlaceholder": {
     defaultMessage: "optional comma-separated subset",

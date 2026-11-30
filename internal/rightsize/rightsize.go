@@ -52,8 +52,32 @@ type Mutation struct {
 
 // ScopeDelta is the intent's scope change.
 type ScopeDelta struct {
+	InventoryID       string   `json:"inventory_id"`
+	Ref               string   `json:"ref"`
 	RemoveScopes      []string `json:"remove_scopes"`
 	RecommendedScopes []string `json:"recommended_scopes"`
+}
+
+// ValidateFindingTarget binds an execution target to the recorded inventory
+// finding before either executor contacts an entitlement service.
+func ValidateFindingTarget(inventoryID, target string, raw json.RawMessage) error {
+	var delta ScopeDelta
+	if err := json.Unmarshal(raw, &delta); err != nil {
+		return errors.New("right-size: invalid recorded finding")
+	}
+	inventoryID = strings.TrimSpace(inventoryID)
+	target = strings.TrimSpace(target)
+	if inventoryID == "" || strings.TrimSpace(delta.InventoryID) != inventoryID {
+		return errors.New("right-size: inventory does not match the recorded finding")
+	}
+	want := strings.TrimSpace(delta.Ref)
+	if want == "" {
+		want = inventoryID
+	}
+	if target == "" || target != want {
+		return errors.New("right-size: target does not match the recorded finding")
+	}
+	return nil
 }
 
 type request struct {
@@ -92,6 +116,9 @@ func Apply(ctx context.Context, client *http.Client, in Input) (Mutation, error)
 	}
 	if len(in.Token) == 0 {
 		return Mutation{}, errors.New("right-size: no bearer token was redeemed for this attempt")
+	}
+	if err := ValidateFindingTarget(in.InventoryID, target, in.ScopeDelta); err != nil {
+		return Mutation{}, err
 	}
 	var delta ScopeDelta
 	if err := json.Unmarshal(in.ScopeDelta, &delta); err != nil {

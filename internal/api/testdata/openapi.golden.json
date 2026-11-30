@@ -41932,6 +41932,7 @@
       "OwnerRemediationAcceptRequest": {
         "properties": {
           "connector": {
+            "description": "Optional; when supplied, must equal the current owner action connector.",
             "type": "string"
           },
           "reason": {
@@ -52967,7 +52968,7 @@
       "RemediationPlaybookRunRequest": {
         "properties": {
           "connector": {
-            "description": "nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead",
+            "description": "nhi-right-size uses least-privilege by default; another connector requires connectors:write. credential-rotate uses the original identity's deployment connector",
             "type": "string"
           },
           "inventory_id": {
@@ -52999,7 +53000,7 @@
             "type": "string"
           },
           "target": {
-            "description": "nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead",
+            "description": "nhi-right-size always uses the current finding ref or inventory id; a supplied target must match it. credential-rotate uses the original identity's deployment target",
             "type": "string"
           },
           "target_identity_id": {

@@ -138,7 +138,7 @@ func seedDurableRightSizeOperation(t *testing.T, h *issuanceDispatcherHarness, k
 		InventoryID: "identity/" + targetIdentityID, Status: "queued", Phase: "right_size_connector_intent_queued",
 		Action: "right_size", Reason: "usage-backed right-size", Connector: "least-privilege", Target: "service-1",
 		ConnectorDeliveryID: &deliveryID,
-		ScopeDelta:          json.RawMessage(`{"remove_scopes":["write"],"recommended_scopes":["read"]}`),
+		ScopeDelta:          json.RawMessage(`{"inventory_id":"identity/10000000-0000-4000-8000-000000000001","ref":"service-1","remove_scopes":["write"],"recommended_scopes":["read"]}`),
 		EvidenceRefs:        []string{"nhi_posture:CAP-POST-01"}, RollbackRefs: []string{"restore write"},
 		IdempotencyKey: key, RequestBinding: "binding-" + key,
 		InitialHTTPStatus: 201, InitialResponse: json.RawMessage(`{"status":"queued"}`), CreatedBy: "operator",

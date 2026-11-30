@@ -464,7 +464,7 @@ export function Incidents() {
         inventory_id: inventoryID,
         reason: playbookForm.reason?.trim() || t("incidents.playbooks.defaultReason"),
         connector: playbookForm.connector?.trim() ?? "",
-        target: playbookForm.target?.trim() ?? "",
+        target: "",
         remove_scopes: splitList(removeScopesText),
         rollback_ref: playbookForm.rollback_ref?.trim() ?? "",
       });
@@ -823,15 +823,8 @@ export function Incidents() {
               list="incident-delivery-method-options"
             />
           </label>
-          <label className="grid gap-1 text-sm font-medium">
-            {t("incidents.playbooks.providerTarget")}
-            <input
-              className="ui-input"
-              value={playbookForm.target ?? ""}
-              onChange={(event) => setPlaybookForm({ ...playbookForm, target: event.target.value })}
-              placeholder={t("incidents.playbooks.providerTargetPlaceholder")}
-            />
-          </label>
+          <p className="text-xs text-muted-foreground">{t("incidents.playbooks.connectorHint")}</p>
+          <p className="text-sm text-muted-foreground">{t("incidents.playbooks.targetFromFinding")}</p>
           <label className="grid gap-1 text-sm font-medium">
             {t("incidents.playbooks.removeScopes")}
             <input

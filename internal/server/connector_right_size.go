@@ -46,6 +46,8 @@ type connectorRightSizeRuntime struct {
 }
 
 type connectorRightSizeScopeDelta struct {
+	InventoryID       string   `json:"inventory_id"`
+	Ref               string   `json:"ref"`
 	RemoveScopes      []string `json:"remove_scopes"`
 	RecommendedScopes []string `json:"recommended_scopes"`
 }
@@ -57,6 +59,9 @@ func (d *issuanceDispatcher) handleConnectorRightSize(ctx context.Context, messa
 	}
 	if playbook.Action != "right_size" || strings.TrimSpace(playbook.Connector) == "" || strings.TrimSpace(playbook.Target) == "" {
 		return fmt.Errorf("server: connector right-size intent is incomplete")
+	}
+	if err := rightsize.ValidateFindingTarget(playbook.InventoryID, playbook.Target, playbook.ScopeDelta); err != nil {
+		return fmt.Errorf("server: connector right-size intent is not bound to its finding: %w", err)
 	}
 	// A64: a binding that names a network relay hands the operation to the
 	// relay. The row is stamped for the network role the first time the
@@ -328,6 +333,9 @@ func (d *issuanceDispatcher) completeRelayRightSize(ctx context.Context, tenantI
 	var playbook projections.RemediationPlaybookRunRecorded
 	if err := json.Unmarshal(payload, &playbook); err != nil {
 		return fmt.Errorf("server: decode relay right-size intent: %w", err)
+	}
+	if err := rightsize.ValidateFindingTarget(playbook.InventoryID, playbook.Target, playbook.ScopeDelta); err != nil {
+		return fmt.Errorf("server: relay right-size receipt is not bound to its finding: %w", err)
 	}
 	if _, relayBound := d.relayRightSizeBinding(tenantID, playbook); !relayBound {
 		return errors.New("server: right-size binding no longer names a network relay; the result is not recorded")

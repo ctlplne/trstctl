@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/revocationhealth"
+	"trstctl.com/trstctl/internal/rightsize"
 	"trstctl.com/trstctl/internal/servicedependents"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
@@ -209,12 +210,15 @@ func (r *relayCredentialResolver) resolveJobCredential(
 // operation: its token (a same-tenant secret reference) plus, as non-secret
 // items the relay needs and the queue never carries, the endpoint and tenant.
 func (r *relayCredentialResolver) resolveRightSizeBinding(ctx context.Context, tenantID string, job store.AgentJobForRedemption) (redeemedMaterial, error) {
-	if r == nil || r.store == nil {
-		return redeemedMaterial{}, errors.New("credential reference resolver is not configured")
-	}
 	var intent relay.RightSizeIntent
 	if err := json.Unmarshal(job.Payload, &intent); err != nil || strings.TrimSpace(intent.Connector) == "" {
 		return redeemedMaterial{}, errors.New("right-size job payload names no connector")
+	}
+	if err := rightsize.ValidateFindingTarget(intent.InventoryID, intent.Target, intent.ScopeDelta); err != nil {
+		return redeemedMaterial{}, fmt.Errorf("right-size job is not bound to its finding: %w", err)
+	}
+	if r == nil || r.store == nil {
+		return redeemedMaterial{}, errors.New("credential reference resolver is not configured")
 	}
 	binding, ok := r.rightSizeBindings[rightSizeBindingKey(tenantID, strings.TrimSpace(intent.Connector))]
 	if !ok || !binding.ExecutesOnRelay() {

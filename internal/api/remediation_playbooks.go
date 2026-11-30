@@ -567,13 +567,13 @@ func (a *API) prepareRightSizePlaybook(ctx context.Context, tenantID string, pri
 	remove := normalizedScopeSelection(req.RemoveScopes, finding.UnusedScopes)
 	recommended := normalizedScopeSelection(req.RecommendedScopes, finding.RecommendedScopes)
 	reason := remediationReason(req.Reason, "right-size NHI grants")
-	connector := strings.TrimSpace(req.Connector)
-	if connector == "" {
-		connector = "least-privilege"
+	connector, err := rightSizeConnector(principal, tenantID, req.Connector)
+	if err != nil {
+		return store.RemediationPlaybookRun{}, err
 	}
-	target := strings.TrimSpace(req.Target)
-	if target == "" {
-		target = firstNonEmpty(finding.Ref, finding.InventoryID)
+	target, err := rightSizeFindingTarget(finding, req.Target)
+	if err != nil {
+		return store.RemediationPlaybookRun{}, err
 	}
 	identityID := ""
 	if strings.HasPrefix(finding.InventoryID, "identity/") {
@@ -609,6 +609,26 @@ func (a *API) prepareRightSizePlaybook(ctx context.Context, tenantID string, pri
 	}, nil
 }
 
+func rightSizeConnector(principal authz.Principal, tenantID, requested string) (string, error) {
+	connector := strings.TrimSpace(requested)
+	if connector == "" {
+		connector = "least-privilege"
+	}
+	if connector != "least-privilege" && !principal.Can(authz.ConnectorsWrite, authz.Scope{TenantID: tenantID}) {
+		return "", errStatus(http.StatusForbidden, "a non-default right-size connector requires connector write permission")
+	}
+	return connector, nil
+}
+
+func rightSizeFindingTarget(finding nhiOverPrivilegeFinding, requested string) (string, error) {
+	target := firstNonEmpty(strings.TrimSpace(finding.Ref), strings.TrimSpace(finding.InventoryID))
+	requested = strings.TrimSpace(requested)
+	if target == "" || (requested != "" && requested != target) {
+		return "", errStatus(http.StatusBadRequest, "right-size target must match the current finding")
+	}
+	return target, nil
+}
+
 func (a *API) rightSizeFinding(ctx context.Context, tenantID string, req remediationPlaybookRunRequest) (nhiOverPrivilegeFinding, error) {
 	inventoryID := strings.TrimSpace(req.InventoryID)
 	identityID := strings.TrimSpace(req.TargetIdentityID)
@@ -622,10 +642,18 @@ func (a *API) rightSizeFinding(ctx context.Context, tenantID string, req remedia
 	if err != nil {
 		return nhiOverPrivilegeFinding{}, err
 	}
-	for _, finding := range posture.Findings {
-		if finding.InventoryID == inventoryID || (finding.Ref != "" && finding.Ref == identityID) {
-			return finding, nil
+	return selectRightSizeFinding(posture.Findings, inventoryID, identityID)
+}
+
+func selectRightSizeFinding(findings []nhiOverPrivilegeFinding, inventoryID, identityID string) (nhiOverPrivilegeFinding, error) {
+	for _, finding := range findings {
+		if finding.InventoryID != inventoryID {
+			continue
 		}
+		if identityID != "" && finding.InventoryID != "identity/"+identityID && finding.Ref != identityID {
+			return nhiOverPrivilegeFinding{}, errStatus(http.StatusBadRequest, "target_identity_id must identify the selected inventory record")
+		}
+		return finding, nil
 	}
 	return nhiOverPrivilegeFinding{}, errStatus(http.StatusConflict, "right-size playbook requires usage-backed over-privilege posture evidence")
 }

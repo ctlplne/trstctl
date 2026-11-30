@@ -1720,7 +1720,11 @@ never live in the API process. What you can do end to end against the running bi
   `POST /api/v1/remediation/owner-actions/{id}/accept`: an incident operator with
   `incidents:read` can review the queue and `incidents:write` can accept a
   CAP-POST-01 least-privilege recommendation. The connector target is fixed to
-  the current finding. trstctl records the same
+  the current finding, and the connector is fixed to the owner action. Direct
+  right-size playbooks also pin the target; choosing another connector requires
+  `connectors:write`. The entitlement service must address that canonical
+  finding ref or inventory id; a separate provider target mapping is not yet
+  configured. trstctl records the same
   `remediation.playbook_run.recorded` evidence plus a `connector.right_size` outbox
   intent. When the operator configures the matching tenant/connector binding, the
   shipped dispatcher authenticates to the entitlement service with a tenant-secret

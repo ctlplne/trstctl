@@ -80,7 +80,8 @@ func ValidateRightSizeReport(intent RightSizeIntent, report RightSizeReport, dig
 func validRightSizeIntent(intent RightSizeIntent) bool {
 	return intent.Action == "right_size" && strings.TrimSpace(intent.ID) != "" &&
 		strings.TrimSpace(intent.Connector) != "" && strings.TrimSpace(intent.Target) != "" &&
-		len(intent.ScopeDelta) > 0 && strings.TrimSpace(intent.OutboxKey) != ""
+		len(intent.ScopeDelta) > 0 && strings.TrimSpace(intent.OutboxKey) != "" &&
+		rightsize.ValidateFindingTarget(intent.InventoryID, intent.Target, intent.ScopeDelta) == nil
 }
 
 func runRightSize(ctx context.Context, ch Channel, client *http.Client, job Job) bool {

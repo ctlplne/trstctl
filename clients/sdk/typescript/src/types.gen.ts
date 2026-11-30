@@ -23800,6 +23800,7 @@ export interface components {
             next_cursor?: string;
         };
         OwnerRemediationAcceptRequest: {
+            /** @description Optional; when supplied, must equal the current owner action connector. */
             connector?: string;
             reason?: string;
             recommended_scopes?: string[];
@@ -26778,7 +26779,7 @@ export interface components {
             next_cursor?: string;
         };
         RemediationPlaybookRunRequest: {
-            /** @description nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead */
+            /** @description nhi-right-size uses least-privilege by default; another connector requires connectors:write. credential-rotate uses the original identity's deployment connector */
             connector?: string;
             inventory_id?: string;
             reason?: string;
@@ -26788,7 +26789,7 @@ export interface components {
             /** @description RFC 5280 reason the identity-revoke (default unspecified) and credential-rotate (default superseded) playbooks revoke with; keyCompromise goes through the identity transition */
             revocation_reason?: string;
             rollback_ref?: string;
-            /** @description nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead */
+            /** @description nhi-right-size always uses the current finding ref or inventory id; a supplied target must match it. credential-rotate uses the original identity's deployment target */
             target?: string;
             /** Format: uuid */
             target_identity_id?: string;

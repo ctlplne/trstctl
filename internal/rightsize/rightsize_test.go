@@ -79,8 +79,8 @@ func TestApplyMutatesAndReadsBackTheEffectiveScopes(t *testing.T) {
 	defer srv.Close()
 	in := rightsize.Input{
 		Endpoint: srv.URL, Token: []byte("right-size-token"), TenantID: "tenant-a", IdempotencyKey: "op-1",
-		Connector: "least-privilege", Target: "service-1",
-		ScopeDelta: json.RawMessage(`{"remove_scopes":["write"],"recommended_scopes":["read"]}`),
+		Connector: "least-privilege", Target: "service-1", InventoryID: "identity/service-1",
+		ScopeDelta: json.RawMessage(`{"inventory_id":"identity/service-1","ref":"service-1","remove_scopes":["write"],"recommended_scopes":["read"]}`),
 	}
 	mutation, err := rightsize.Apply(context.Background(), srv.Client(), in)
 	if err != nil {
@@ -99,6 +99,8 @@ func TestApplyMutatesAndReadsBackTheEffectiveScopes(t *testing.T) {
 	fake.scopes["service-2"] = []string{"read", "write"}
 	fake.stale = true
 	in.Target = "service-2"
+	in.InventoryID = "identity/service-2"
+	in.ScopeDelta = json.RawMessage(`{"inventory_id":"identity/service-2","ref":"service-2","remove_scopes":["write"],"recommended_scopes":["read"]}`)
 	if _, err := rightsize.Apply(context.Background(), srv.Client(), in); err == nil || !strings.Contains(err.Error(), "still contains removed scope") {
 		t.Fatalf("stale readback = %v, want a refusal naming the scope", err)
 	}
@@ -109,6 +111,8 @@ func TestApplyMutatesAndReadsBackTheEffectiveScopes(t *testing.T) {
 	fake.reflectBody = true
 	fake.scopes["service-3"] = []string{"read", "write"}
 	in.Target = "service-3"
+	in.InventoryID = "identity/service-3"
+	in.ScopeDelta = json.RawMessage(`{"inventory_id":"identity/service-3","ref":"service-3","remove_scopes":["write"],"recommended_scopes":["read"]}`)
 	_, err = rightsize.Apply(context.Background(), srv.Client(), in)
 	if err == nil || !strings.Contains(err.Error(), "reflected the request credential") || strings.Contains(err.Error(), "right-size-token") {
 		t.Fatalf("reflected credential = %v", err)
@@ -116,5 +120,29 @@ func TestApplyMutatesAndReadsBackTheEffectiveScopes(t *testing.T) {
 
 	if _, err := rightsize.Apply(context.Background(), srv.Client(), rightsize.Input{Endpoint: srv.URL, TenantID: "t", IdempotencyKey: "k", Target: "x", ScopeDelta: in.ScopeDelta}); err == nil || !strings.Contains(err.Error(), "no bearer token") {
 		t.Fatalf("missing token = %v", err)
+	}
+}
+
+func TestApplyRequiresRecordedFindingTargetBeforeDelivery(t *testing.T) {
+	fake := &fakeEntitlements{scopes: map[string][]string{"service-1": {"read", "write"}}, token: "right-size-token"}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handle))
+	defer srv.Close()
+	in := rightsize.Input{
+		Endpoint: srv.URL, Token: []byte("right-size-token"), TenantID: "tenant-a", IdempotencyKey: "op-2",
+		Connector: "least-privilege", Target: "service-1", InventoryID: "identity/service-1",
+		ScopeDelta: json.RawMessage(`{"inventory_id":"identity/service-1","ref":"service-2","remove_scopes":["write"],"recommended_scopes":["read"]}`),
+	}
+	if _, err := rightsize.Apply(context.Background(), srv.Client(), in); err == nil || !strings.Contains(err.Error(), "target does not match") {
+		t.Fatalf("finding target result = %v", err)
+	}
+	if fake.patches != 0 {
+		t.Fatalf("endpoint calls = %d, want zero", fake.patches)
+	}
+	in.ScopeDelta = json.RawMessage(`{"inventory_id":"identity/service-2","ref":"service-1","remove_scopes":["write"],"recommended_scopes":["read"]}`)
+	if _, err := rightsize.Apply(context.Background(), srv.Client(), in); err == nil || !strings.Contains(err.Error(), "inventory does not match") {
+		t.Fatalf("finding inventory result = %v", err)
+	}
+	if fake.patches != 0 {
+		t.Fatalf("endpoint calls = %d, want zero", fake.patches)
 	}
 }

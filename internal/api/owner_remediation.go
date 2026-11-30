@@ -149,11 +149,15 @@ func (a *API) acceptOwnerRemediationAction(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			return 0, nil, err
 		}
+		connector, err := ownerRemediationConnector(action, req.Connector)
+		if err != nil {
+			return 0, nil, err
+		}
 		runReq := remediationPlaybookRunRequest{
 			TargetIdentityID:  action.TargetIdentityID,
 			InventoryID:       action.InventoryID,
 			Reason:            firstNonEmpty(strings.TrimSpace(req.Reason), action.Reason),
-			Connector:         firstNonEmpty(strings.TrimSpace(req.Connector), action.Connector),
+			Connector:         connector,
 			Target:            target,
 			RemoveScopes:      normalizedScopeSelection(req.RemoveScopes, action.RemoveScopes),
 			RecommendedScopes: normalizedScopeSelection(req.RecommendedScopes, action.RecommendedScopes),
@@ -206,6 +210,14 @@ func ownerRemediationTarget(action ownerRemediationAction, requested string) (st
 		return "", errStatus(http.StatusBadRequest, "remediation target must match the current finding")
 	}
 	return action.Target, nil
+}
+
+func ownerRemediationConnector(action ownerRemediationAction, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if action.Connector == "" || (requested != "" && requested != action.Connector) {
+		return "", errStatus(http.StatusBadRequest, "remediation connector must match the current action")
+	}
+	return action.Connector, nil
 }
 
 func (a *API) ownerRemediationActionByID(ctx context.Context, tenantID, id string) (ownerRemediationAction, error) {

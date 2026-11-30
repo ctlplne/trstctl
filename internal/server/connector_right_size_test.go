@@ -11,11 +11,13 @@ import (
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 type rightSizeRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -73,14 +75,14 @@ func TestConnectorRightSizeMutatesAndIndependentlyReadsBackScopes(t *testing.T) 
 			}
 		})},
 	}
-	delta, err := json.Marshal(connectorRightSizeScopeDelta{RemoveScopes: []string{"write"}, RecommendedScopes: []string{"read"}})
+	delta, err := json.Marshal(connectorRightSizeScopeDelta{InventoryID: "identity/service-1", Ref: "service-1", RemoveScopes: []string{"write"}, RecommendedScopes: []string{"read"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mutation, err := runtime.Mutate(context.Background(), orchestrator.Message{
 		TenantID: tenantID, Destination: orchestrator.DestinationConnectorRightSize, IdempotencyKey: "event-1",
 	}, projections.RemediationPlaybookRunRecorded{
-		Action: "right_size", Connector: "least-privilege", Target: "service-1", ScopeDelta: delta,
+		Action: "right_size", Connector: "least-privilege", Target: "service-1", InventoryID: "identity/service-1", ScopeDelta: delta,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,11 +158,11 @@ func TestConnectorRightSizeRejectsEscapedCredentialEchoesBeforeRetention(t *test
 					return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body}, nil
 				})},
 			}
-			delta := json.RawMessage(`{"remove_scopes":["write"],"recommended_scopes":["read"]}`)
+			delta := json.RawMessage(`{"inventory_id":"identity/service-3","ref":"service-3","remove_scopes":["write"],"recommended_scopes":["read"]}`)
 			_, err := runtime.Mutate(context.Background(), orchestrator.Message{
 				TenantID: tenantID, Destination: orchestrator.DestinationConnectorRightSize, IdempotencyKey: "event-3",
 			}, projections.RemediationPlaybookRunRecorded{
-				Action: "right_size", Connector: "least-privilege", Target: "service-3", ScopeDelta: delta,
+				Action: "right_size", Connector: "least-privilege", Target: "service-3", InventoryID: "identity/service-3", ScopeDelta: delta,
 			})
 			if err == nil || !strings.Contains(err.Error(), "reflected the request credential") {
 				t.Fatalf("credential echo error = %v", err)
@@ -200,14 +202,39 @@ func TestConnectorRightSizeRejectsStaleReadback(t *testing.T) {
 			return rightSizeHTTPResponse(http.StatusOK, `{"scopes":["read","write"]}`), nil
 		})},
 	}
-	delta := json.RawMessage(`{"remove_scopes":["write"],"recommended_scopes":["read"]}`)
+	delta := json.RawMessage(`{"inventory_id":"identity/service-2","ref":"service-2","remove_scopes":["write"],"recommended_scopes":["read"]}`)
 	_, err := runtime.Mutate(context.Background(), orchestrator.Message{
 		TenantID: tenantID, Destination: orchestrator.DestinationConnectorRightSize, IdempotencyKey: "event-2",
 	}, projections.RemediationPlaybookRunRecorded{
-		Action: "right_size", Connector: "least-privilege", Target: "service-2", ScopeDelta: delta,
+		Action: "right_size", Connector: "least-privilege", Target: "service-2", InventoryID: "identity/service-2", ScopeDelta: delta,
 	})
 	if err == nil || !strings.Contains(err.Error(), "still contains removed scope") {
 		t.Fatalf("stale readback error = %v", err)
+	}
+}
+
+func TestConnectorRightSizeChecksFindingAtServerBoundaries(t *testing.T) {
+	mutator := &durableRightSizeMutator{}
+	dispatcher := &issuanceDispatcher{connectorRightSize: mutator}
+	payload, err := json.Marshal(projections.RemediationPlaybookRunRecorded{
+		Action: "right_size", Connector: "least-privilege", Target: "service-2",
+		InventoryID: "identity/service-1",
+		ScopeDelta:  json.RawMessage(`{"inventory_id":"identity/service-1","ref":"service-1","remove_scopes":["write"]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = dispatcher.handleConnectorRightSize(context.Background(), orchestrator.Message{
+		TenantID: "tenant-a", Destination: orchestrator.DestinationConnectorRightSize, Payload: payload,
+	})
+	if err == nil || mutator.calls != 0 {
+		t.Fatalf("finding check result = %v, external calls = %d", err, mutator.calls)
+	}
+	if _, err := (&relayCredentialResolver{}).resolveRightSizeBinding(context.Background(), "tenant-a", store.AgentJobForRedemption{Payload: payload}); err == nil || !strings.Contains(err.Error(), "finding") {
+		t.Fatalf("relay credential decision = %v, want finding check", err)
+	}
+	if err := dispatcher.completeRelayRightSize(context.Background(), "tenant-a", 1, 1, payload, relay.RightSizeReport{}); err == nil || !strings.Contains(err.Error(), "finding") {
+		t.Fatalf("relay receipt decision = %v, want finding check", err)
 	}
 }
 

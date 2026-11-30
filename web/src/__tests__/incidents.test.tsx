@@ -760,7 +760,7 @@ describe("incident response served execution surface", () => {
     await user.type(screen.getByLabelText("Target identity"), "11111111-1111-1111-1111-111111111111");
     await user.clear(screen.getByLabelText("Playbook delivery method"));
     await user.type(screen.getByLabelText("Playbook delivery method"), "aws-iam");
-    await user.type(screen.getByLabelText("Provider target"), "arn:aws:iam::123456789012:role/payments-bot");
+    expect(screen.getByText("The entitlement target comes from the current over-privilege finding.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Remove scopes"), "secrets:write");
     await user.type(screen.getByLabelText("Playbook rollback instructions"), "restore iam policy version v17");
     await user.click(screen.getByRole("button", { name: "Run right-size" }));
@@ -771,7 +771,7 @@ describe("incident response served execution surface", () => {
         inventory_id: "",
         reason: "right-size unused grants",
         connector: "aws-iam",
-        target: "arn:aws:iam::123456789012:role/payments-bot",
+        target: "",
         remove_scopes: ["secrets:write"],
         recommended_scopes: [],
         rollback_ref: "restore iam policy version v17",

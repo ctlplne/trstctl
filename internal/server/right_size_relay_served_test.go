@@ -105,12 +105,19 @@ func TestServedRightSizeBindingOnANetworkRelayExecutesThereAndRecordsTheEvidence
 		t.Helper()
 		identity := orchestrator.ConnectorRightSizeIdentityFor(h.tenant, key)
 		deliveryID := identity.DeliveryID
+		delta, err := json.Marshal(map[string]any{
+			"inventory_id": "identity/10000000-0000-4000-8000-000000000064",
+			"ref":          target, "remove_scopes": []string{"write"}, "recommended_scopes": []string{"read"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := h.srv.orch.RecordConnectorRightSizeOperation(ctx, h.tenant, store.RemediationPlaybookRun{
 			ID: identity.OperationID, PlaybookID: "nhi-right-size", TargetIdentityID: "10000000-0000-4000-8000-000000000064",
 			InventoryID: "identity/10000000-0000-4000-8000-000000000064", Status: "queued", Phase: "right_size_connector_intent_queued",
 			Action: "right_size", Reason: "usage-backed right-size", Connector: "least-privilege", Target: target,
 			ConnectorDeliveryID: &deliveryID,
-			ScopeDelta:          json.RawMessage(`{"remove_scopes":["write"],"recommended_scopes":["read"]}`),
+			ScopeDelta:          delta,
 			EvidenceRefs:        []string{"nhi_posture:CAP-POST-01"}, RollbackRefs: []string{"restore write"},
 			IdempotencyKey: key, RequestBinding: "binding-" + key,
 			InitialHTTPStatus: 201, InitialResponse: json.RawMessage(`{"status":"queued"}`), CreatedBy: "operator",

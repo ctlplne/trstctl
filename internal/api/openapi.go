@@ -4663,8 +4663,8 @@ func componentSchemas() map[string]*Schema {
 	}, "capability", "status", "generated_at", "items")
 	remediationPlaybookRunReq := object(map[string]*Schema{
 		"target_identity_id": uuid(), "inventory_id": str(), "reason": str(),
-		"connector":                    {Type: "string", Description: "nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead"},
-		"target":                       {Type: "string", Description: "nhi-right-size routing; credential-rotate delivers to the original identity's deployment target instead"},
+		"connector":                    {Type: "string", Description: "nhi-right-size uses least-privilege by default; another connector requires connectors:write. credential-rotate uses the original identity's deployment connector"},
+		"target":                       {Type: "string", Description: "nhi-right-size always uses the current finding ref or inventory id; a supplied target must match it. credential-rotate uses the original identity's deployment target"},
 		"replacement_name":             str(),
 		"remove_scopes":                {Type: "array", Items: str()},
 		"recommended_scopes":           {Type: "array", Items: str()},
@@ -4703,7 +4703,7 @@ func componentSchemas() map[string]*Schema {
 		"evidence_refs": {Type: "array", Items: str()},
 	}, "capability", "status", "generated_at", "summary", "items", "evidence_refs")
 	ownerRemediationAcceptReq := object(map[string]*Schema{
-		"reason": str(), "connector": str(), "target": {Type: "string", Description: "Optional; when supplied, must equal the current finding target. The recorded run always uses the finding target."},
+		"reason": str(), "connector": {Type: "string", Description: "Optional; when supplied, must equal the current owner action connector."}, "target": {Type: "string", Description: "Optional; when supplied, must equal the current finding target. The recorded run always uses the finding target."},
 		"remove_scopes":      {Type: "array", Items: str()},
 		"recommended_scopes": {Type: "array", Items: str()},
 		"rollback_ref":       str(),

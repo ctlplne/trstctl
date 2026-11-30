@@ -1229,16 +1229,17 @@ trstctl-cli incidents executions get 22222222-2222-2222-2222-222222222222
 ```
 
 `right-size.json` names the identity whose usage-backed posture finding supplies the
-allowed scope delta. The `connector` must match an operator
-`connectors.right_size` binding, and `target` is the entitlement resource at that
-provider:
+allowed scope delta. trstctl uses that finding's `ref` or `inventory_id` as the
+entitlement target. A supplied `target` must match it. The default connector is
+`least-privilege`; selecting another operator-configured `connectors.right_size`
+binding also requires `connectors:write`. Owner-action acceptance uses the action's
+connector and finding target, even when the request omits both:
 
 ```json
 {
   "target_identity_id": "11111111-1111-1111-1111-111111111111",
   "reason": "remove the unused deployment grant",
   "connector": "least-privilege",
-  "target": "payments-deployer",
   "remove_scopes": ["deploy:write"],
   "recommended_scopes": ["deploy:read"]
 }
