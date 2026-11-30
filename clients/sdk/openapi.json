@@ -76164,7 +76164,7 @@
           }
         ],
         "summary": "Start a staged rollout that halts automatically when a ring fails",
-        "x-trstctl-permission": "agents:write"
+        "x-trstctl-permission": "agents:relay.grant"
       }
     },
     "/api/v1/agents/upgrade-campaign/pause": {
@@ -76280,7 +76280,7 @@
           }
         ],
         "summary": "Resume at the ring that halted, never past it",
-        "x-trstctl-permission": "agents:write"
+        "x-trstctl-permission": "agents:relay.grant"
       }
     },
     "/api/v1/agents/upgrade-ring": {
@@ -76341,7 +76341,7 @@
           }
         ],
         "summary": "Place an agent in a rollout ring; empty unassigns and is never read as broad",
-        "x-trstctl-permission": "agents:write"
+        "x-trstctl-permission": "agents:relay.grant"
       }
     },
     "/api/v1/agents/upgrade-rings/auto-assign": {
@@ -76409,7 +76409,7 @@
           }
         ],
         "summary": "Place every unassigned agent in a rollout ring deterministically: fresh, longest-enrolled agents become the canary; assigned agents are never moved",
-        "x-trstctl-permission": "agents:write"
+        "x-trstctl-permission": "agents:relay.grant"
       }
     },
     "/api/v1/agents/{id}/cert-revocations": {

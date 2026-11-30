@@ -63,7 +63,7 @@ func seedAgent(t *testing.T, h *servedHarness, name, version string) store.Agent
 
 func TestInvalidUpgradeRingAgentIDNeverEntersEventLog(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	head, err := h.log.LastSequence(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestInvalidUpgradeRingAgentIDNeverEntersEventLog(t *testing.T) {
 
 func TestServedStagedUpgradeHaltsOnCanaryFailureAndResumesThere(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 
 	canary := seedAgent(t, h, "canary-1", "1.0.0")
 	broad := seedAgent(t, h, "broad-1", "1.0.0")
@@ -173,7 +173,7 @@ func TestServedStagedUpgradeHaltsOnCanaryFailureAndResumesThere(t *testing.T) {
 // A pause must stop dispatch, not merely change a label.
 func TestServedPauseActuallyGatesTheSweep(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	a := seedAgent(t, h, "canary-1", "1.0.0")
 	if status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-ring", tok,
 		"ring-p", map[string]any{"agent_id": a.ID, "ring": "canary"}); status != http.StatusOK {
@@ -201,7 +201,7 @@ func TestServedPauseActuallyGatesTheSweep(t *testing.T) {
 // An unassigned fleet must not let a rollout skip its canary.
 func TestServedAnEmptyCanaryRingHaltsRatherThanBeingSkipped(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	seedAgent(t, h, "unassigned-1", "1.0.0")
 	if status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-campaign", tok,
 		"campaign-e", map[string]any{"target_version": "2.0.0"}); status != http.StatusCreated {
@@ -227,7 +227,7 @@ func TestServedAnEmptyCanaryRingHaltsRatherThanBeingSkipped(t *testing.T) {
 func TestServedDispatchingCampaignDispatchesAndGatesOnReceipts(t *testing.T) {
 	publisher, signedArtifact := signedUpgradeFixture(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, publisher)
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 
 	canary := seedAgent(t, h, "canary-1", "1.0.0")
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-ring", tok,
@@ -370,7 +370,7 @@ func TestServedDispatchingCampaignDispatchesAndGatesOnReceipts(t *testing.T) {
 func TestServedDispatchedSilenceHaltsAfterGrace(t *testing.T) {
 	publisher, signedArtifact := signedUpgradeFixture(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, publisher)
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	a := seedAgent(t, h, "canary-quiet", "1.0.0")
 	if status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-ring", tok,
 		"ring-q", map[string]any{"agent_id": a.ID, "ring": "canary"}); status != http.StatusOK {

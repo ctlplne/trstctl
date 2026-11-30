@@ -3,6 +3,8 @@
 package server
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,19 +13,19 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/projections"
 )
 
-// DP2-048: a second campaign open while one is active is refused with a 409
-// problem that names the active campaign, and it is refused BEFORE anything
-// reaches the event log, even when the opens arrive at the same instant. On the
-// starting candidate the check ran outside any lock and before the append, so
-// concurrent opens all appended events whose projection could never apply; the
-// request answered 500, the durable tail wedged on the first loser, and /readyz
-// went to 503.
+// Concurrent campaign opens commit one source event. Every other opener gets
+// the active campaign's identity before any second source event is published.
 func TestServedSecondCampaignOpenIsRefusedBeforeAppend(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	proxy, err := netsec.ParseTrustedProxies([]string{"127.0.0.1/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.TrustedProxies = proxy })
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	ctx := t.Context()
 
 	countOpened := func() int {
@@ -50,9 +52,30 @@ func TestServedSecondCampaignOpenIsRefusedBeforeAppend(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-campaign", tok,
-				"campaign-burst-"+strconv.Itoa(i), map[string]any{"target_version": "2.0.0"})
-			statuses[i], bodies[i] = st, string(body)
+			// The loopback test proxy identifies distinct clients so the
+			// per-client safety limit stays active for every request.
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.ts.URL+"/api/v1/agents/upgrade-campaign",
+				bytes.NewBufferString(`{"target_version":"2.0.0"}`))
+			if err != nil {
+				bodies[i] = err.Error()
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("X-Forwarded-For", "192.0.2."+strconv.Itoa(i+1))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "campaign-burst-"+strconv.Itoa(i))
+			resp, err := h.ts.Client().Do(req) // #nosec G704 -- the test sends to its own loopback server
+			if err != nil {
+				bodies[i] = err.Error()
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				bodies[i] = err.Error()
+				return
+			}
+			statuses[i], bodies[i] = resp.StatusCode, string(body)
 		}(i)
 	}
 	close(start)

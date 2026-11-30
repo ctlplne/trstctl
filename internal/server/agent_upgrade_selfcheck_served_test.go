@@ -31,7 +31,7 @@ func TestServedUpgradeVerificationRequiresTheAgentsFunctionalSelfCheck(t *testin
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "1.0.0", Status: "active"}); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	agentID := agentRowID(h.tenant, h.agent)
 	if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/agents/upgrade-ring", tok,
 		"ring-a71", map[string]any{"agent_id": agentID, "ring": "canary"}); status != http.StatusOK {

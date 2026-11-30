@@ -5360,6 +5360,11 @@ over its sha256 (`artifacts[].signature`, base64). An observe-only campaign has
 no artifacts and needs no key. Each self-upgrading agent must pin the same key
 with `--upgrade-publisher-key <pem>`; without it the agent fails at startup.
 The agent verifies the signature before fetching and the digest before staging.
+Opening or resuming a campaign and assigning rollout rings require
+`agents:relay.grant`; routine `agents:write` can pause a running campaign but
+cannot start or resume executable delivery. A scoped automation token needs the
+privileged grant even for an observe-only campaign, because its ring membership
+and later resume controls the same fleet rollout.
 
 **Access gateways upgrade too, after draining (A278).** A gateway-role agent started with
 `--self-upgrade` takes `agent.upgrade` (and its `agent.self_check`) like host agents and

@@ -30,7 +30,7 @@ func TestServedUpgradeSoakKeepsTheDispatchRoundAndTheSoakStart(t *testing.T) {
 		if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "1.0.0", Status: "active"}); err != nil {
 			t.Fatalf("heartbeat: %v", err)
 		}
-		tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+		tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/agents/upgrade-ring", tok,
 			"soak-round-ring", map[string]any{"agent_id": agentRowID(h.tenant, h.agent), "ring": "canary"}); status != http.StatusOK {
 			t.Fatalf("assign ring: %d %s", status, body)
@@ -103,7 +103,7 @@ func TestServedUpgradeSoakKeepsTheDispatchRoundAndTheSoakStart(t *testing.T) {
 
 	t.Run("observe-only", func(t *testing.T) {
 		h := newOperatingServedHarness(t, config.Protocols{})
-		tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+		tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 		canary := seedAgent(t, h, "soak-start-canary", "1.0.0")
 		if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-ring", tok, "soak-start-ring", map[string]any{"agent_id": canary.ID, "ring": "canary"}); status != http.StatusOK {
 			t.Fatalf("assign ring: %d %s", status, body)

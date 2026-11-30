@@ -19,7 +19,7 @@ import (
 // immediate advance every earlier campaign had.
 func TestServedUpgradeCampaignSoaksAVerifiedRingBeforeTheNextOne(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	canary := seedAgent(t, h, "soak-canary", "1.0.0")
 	early := seedAgent(t, h, "soak-early", "1.0.0")
 	broad := seedAgent(t, h, "soak-broad", "1.0.0")

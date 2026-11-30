@@ -21,7 +21,7 @@ import (
 // to fill three rings is refused rather than planned into a halt.
 func TestServedAutomaticRingAssignmentPicksTheCanaryAndLeavesManualChoicesAlone(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	now := time.Now().UTC()
 	seed := func(name string, enrolled time.Time, seen *time.Time, status string) store.Agent {
 		t.Helper()

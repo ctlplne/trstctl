@@ -4696,7 +4696,10 @@ than sending an operator looking for a credential that was never there.
   /api/v1/agents/upgrade-campaign`, `/pause`, `/resume`, and
   `POST /api/v1/agents/upgrade-ring` (`trstctl agents upgrade-campaign
   show|start|pause|resume`, `trstctl agents upgrade-ring`) run a rollout through
-  canary, early, then broad rings, and a leader-only sweep advances it. The halt
+  canary, early, then broad rings. Opening or resuming a campaign and assigning
+  rings require `agents:relay.grant`; `agents:write` may pause a campaign. A
+  caller with only routine fleet-write authority cannot dispatch an upgrade.
+  A leader-only sweep advances the rollout. The halt
   is the product: ONE unhealthy agent halts, with no percentage tolerance,
   because a tolerance on a deliberately small canary means the ring can never
   stop anything — which is the entire reason the ring exists. SILENCE halts too;

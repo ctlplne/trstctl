@@ -61,7 +61,7 @@ func TestServedUpgradeCampaignRequiresThePublisherSignatureWhenAKeyIsPinned(t *t
 	if len(h.srv.agentUpgradePublisherKeyDER) != len(pub.DER) {
 		t.Fatal("the pinned publisher key was not loaded from the configured file")
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	artifact := map[string]any{"os": "linux", "arch": "amd64", "url": "https://mirror.example.test/trstctl-agent", "sha256": strings.Repeat("ab", 32)}
 	open := func(key string, artifacts []map[string]any) (int, []byte) {
 		t.Helper()
@@ -84,7 +84,7 @@ func TestServedUpgradeCampaignRequiresThePublisherSignatureWhenAKeyIsPinned(t *t
 
 func TestServedUpgradeCampaignRefusesExecutableWithoutPublisherTrustAnchor(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "agents:read", "agents:write", "agents:relay.grant")
 	artifact := map[string]any{"os": "linux", "arch": "amd64", "url": "http://mirror.example.test/trstctl-agent", "sha256": strings.Repeat("ab", 32)}
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/upgrade-campaign", tok,
 		"unsigned-without-publisher-key", map[string]any{"target_version": "9.9.9", "artifacts": []map[string]any{artifact}})
