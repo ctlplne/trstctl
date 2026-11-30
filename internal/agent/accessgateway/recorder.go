@@ -124,7 +124,7 @@ func (r *sessionRecorder) connection() *connRecorder {
 	r.conns++
 	n := r.conns
 	r.mu.Unlock()
-	c := &connRecorder{r: r, conn: n, maskers: map[string]*masker{}, sftp: map[int]*sftpTracker{}}
+	c := &connRecorder{r: r, conn: n, maskers: map[string]*masker{}, sftp: map[int]*sftpTracker{}, sftpPending: map[int]*pendingSFTP{}, rawSFTP: map[int]bool{}}
 	r.write(frame{Conn: n, Event: "connect"})
 	return c
 }
@@ -249,6 +249,18 @@ type connRecorder struct {
 	mu           sync.Mutex
 	maskers      map[string]*masker
 	sftp         map[int]*sftpTracker
+	sftpPending  map[int]*pendingSFTP
+	rawSFTP      map[int]bool
+}
+
+type stagedSFTPData struct {
+	stream string
+	data   []byte
+}
+
+type pendingSFTP struct {
+	data []stagedSFTPData
+	size int
 }
 
 func (c *connRecorder) maskerFor(key string) *masker {
@@ -267,35 +279,108 @@ func (c *connRecorder) Data(ch int, stream string, p []byte) {
 		return
 	}
 	c.mu.Lock()
-	if tracker := c.sftp[ch]; tracker != nil {
-		switch stream {
-		case "in":
-			tracker.Client(p)
-		case "out":
-			tracker.Target(p)
+	defer c.mu.Unlock()
+	if pending := c.sftpPending[ch]; pending != nil && (stream == "in" || stream == "out") {
+		if pending.size+len(p) <= sftpMaxFrame {
+			pending.data = append(pending.data, stagedSFTPData{stream: stream, data: append([]byte(nil), p...)})
+			pending.size += len(p)
+			return
 		}
-		c.mu.Unlock()
+		c.fallbackSFTPLocked(ch, "SFTP response pending beyond recording buffer")
+		for _, item := range pending.data {
+			c.writeMaskedDataLocked(ch, item.stream, item.data)
+		}
+		c.writeMaskedDataLocked(ch, stream, p)
 		return
 	}
+	if c.sftp[ch] != nil {
+		if stream == "err" {
+			c.writeMaskedDataLocked(ch, stream, p)
+		} else {
+			c.recordSFTPDataLocked(ch, stream, p)
+		}
+		return
+	}
+	c.writeMaskedDataLocked(ch, stream, p)
+}
+
+func (c *connRecorder) writeMaskedDataLocked(ch int, stream string, p []byte) {
 	out := c.maskerFor(strconv.Itoa(ch) + "/" + stream).Write(p)
-	c.mu.Unlock()
 	if len(out) > 0 {
 		c.r.write(frame{Conn: c.conn, Ch: ch, Stream: stream, Data: base64.StdEncoding.EncodeToString(out)})
 	}
+}
+
+func (c *connRecorder) fallbackSFTPLocked(ch int, reason string) {
+	delete(c.sftpPending, ch)
+	delete(c.sftp, ch)
+	c.rawSFTP[ch] = true
+	c.r.write(frame{Conn: c.conn, Ch: ch, Event: "recording-mode", Kind: "raw", Text: reason})
 }
 
 // Request records a session request with its payload read as text.
 func (c *connRecorder) Request(ch int, from, kind string, payload []byte) {
 	text := requestText(kind, payload)
 	c.mu.Lock()
-	if kind == "subsystem" && text == "sftp" {
-		c.sftp[ch] = newSFTPTracker(func(op sftpOp) { c.r.write(frame{Conn: c.conn, Ch: ch, Event: "sftp", SFTP: &op}) })
+	if from == "client" && kind == "subsystem" && text == "sftp" && !c.rawSFTP[ch] && c.sftp[ch] == nil {
+		if c.sftpPending == nil {
+			c.sftpPending = map[int]*pendingSFTP{}
+		}
+		c.sftpPending[ch] = &pendingSFTP{}
 	}
 	m := newMasker(c.r.secrets...)
 	masked := string(append(m.Write([]byte(text)), m.Flush()...))
 	m.Close()
 	c.mu.Unlock()
 	c.r.write(frame{Conn: c.conn, Ch: ch, Event: "request", From: from, Kind: kind, Text: masked})
+}
+
+// RequestResult resolves a pending SFTP request after the target's reply.
+func (c *connRecorder) RequestResult(ch int, from, kind string, accepted bool) {
+	if from != "client" || kind != "subsystem" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pending := c.sftpPending[ch]
+	if pending == nil {
+		return
+	}
+	delete(c.sftpPending, ch)
+	if accepted && !c.rawSFTP[ch] {
+		c.sftp[ch] = newSFTPTracker(func(op sftpOp) { c.r.write(frame{Conn: c.conn, Ch: ch, Event: "sftp", SFTP: &op}) })
+		for _, item := range pending.data {
+			c.recordSFTPDataLocked(ch, item.stream, item.data)
+		}
+		return
+	}
+	for _, item := range pending.data {
+		c.writeMaskedDataLocked(ch, item.stream, item.data)
+	}
+}
+
+func (c *connRecorder) recordSFTPDataLocked(ch int, stream string, p []byte) {
+	tracker := c.sftp[ch]
+	if tracker == nil {
+		c.writeMaskedDataLocked(ch, stream, p)
+		return
+	}
+	var invalid []byte
+	var bad bool
+	if stream == "in" {
+		invalid, bad = tracker.Client(p)
+	} else {
+		invalid, bad = tracker.Target(p)
+	}
+	if bad {
+		c.fallbackSFTPLocked(ch, "SFTP framing invalid; channel data recorded with masking")
+		c.writeMaskedDataLocked(ch, stream, invalid)
+		if stream == "in" {
+			c.writeMaskedDataLocked(ch, "out", tracker.out)
+		} else {
+			c.writeMaskedDataLocked(ch, "in", tracker.in)
+		}
+	}
 }
 
 // event records a structured event (database statements and results).
@@ -311,6 +396,20 @@ func (c *connRecorder) event(name, kind, text string, columns int) {
 // close flushes the connection's masked tails.
 func (c *connRecorder) close() {
 	c.mu.Lock()
+	for ch, pending := range c.sftpPending {
+		c.fallbackSFTPLocked(ch, "SFTP response unavailable; channel data recorded with masking")
+		for _, item := range pending.data {
+			c.writeMaskedDataLocked(ch, item.stream, item.data)
+		}
+	}
+	for ch, tracker := range c.sftp {
+		if len(tracker.in) == 0 && len(tracker.out) == 0 {
+			continue
+		}
+		c.fallbackSFTPLocked(ch, "SFTP framing incomplete; channel data recorded with masking")
+		c.writeMaskedDataLocked(ch, "in", tracker.in)
+		c.writeMaskedDataLocked(ch, "out", tracker.out)
+	}
 	type tail struct {
 		ch     int
 		stream string

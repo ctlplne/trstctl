@@ -23,9 +23,10 @@ func ExecCommand(payload []byte) ([]byte, bool) {
 
 // A separate bounded pump notices channel CLOSE during a human review. Input EOF
 // is deliberately different: stock exec clients close stdin before exec finishes.
-func forwardGuardedRequests(ctx context.Context, in <-chan *ssh.Request, up, down ssh.Channel, replying *sync.Mutex, guard *RequestGuard, seen func(*ssh.Request)) {
+func forwardGuardedRequests(ctx context.Context, in <-chan *ssh.Request, up, down ssh.Channel, replying *sync.Mutex, guard *RequestGuard, seen func(*ssh.Request), result func(*ssh.Request, bool)) {
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
+	started := false
 	type heldRequest struct {
 		request *ssh.Request
 		release func()
@@ -65,7 +66,7 @@ func forwardGuardedRequests(ctx context.Context, in <-chan *ssh.Request, up, dow
 	}()
 	for held := range pending {
 		req := held.request
-		allowed := work.Err() == nil && slices.Contains(clientRequests, req.Type) && guard.Inspect(work, req.Type, req.Payload) && work.Err() == nil
+		allowed := work.Err() == nil && slices.Contains(clientRequests, req.Type) && (!started || !sessionStart(req.Type)) && guard.Inspect(work, req.Type, req.Payload) && work.Err() == nil
 		if !allowed {
 			// Recording records a fixed refusal marker; the held command is not sent
 			// to the target or represented as an executed request.
@@ -80,6 +81,10 @@ func forwardGuardedRequests(ctx context.Context, in <-chan *ssh.Request, up, dow
 		seen(req)
 		replying.Lock()
 		ok, err := up.SendRequest(req.Type, req.WantReply, req.Payload)
+		result(req, req.WantReply && ok && err == nil)
+		if sessionStart(req.Type) && err == nil && (!req.WantReply || ok) {
+			started = true
+		}
 		if req.WantReply {
 			_ = req.Reply(ok && err == nil, nil)
 		}

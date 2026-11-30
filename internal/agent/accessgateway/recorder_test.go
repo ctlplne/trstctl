@@ -79,6 +79,135 @@ func TestRecorderUploadsMaskedFramesInOrderA255(t *testing.T) {
 	}
 }
 
+func TestRecorderKeepsMaskedDataUntilSubsystemAccepted(t *testing.T) {
+	up := &fakeUploader{}
+	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 8, Attempt: 1}, time.Now, []byte("owned-secret"))
+	c := rec.connection()
+	name := binary.BigEndian.AppendUint32(nil, 4)
+	c.Request(1, "client", "subsystem", append(name, "sftp"...))
+	c.Data(1, "out", []byte("before owned-secret\n"))
+	c.RequestResult(1, "client", "subsystem", false)
+	c.Data(1, "in", []byte("after owned-secret\n"))
+	c.close()
+	rec.close()
+	frames := recordedFrames(t, up)
+	var got strings.Builder
+	for _, f := range frames {
+		if f.Stream == "" {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(f.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Write(b)
+	}
+	if text := got.String(); !strings.Contains(text, "before [masked:session-credential]") || !strings.Contains(text, "after [masked:session-credential]") {
+		t.Fatalf("recorded data = %q", text)
+	}
+}
+
+func TestRecorderUsesOperationsAfterSubsystemAccepted(t *testing.T) {
+	up := &fakeUploader{}
+	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 9, Attempt: 1}, time.Now)
+	c := rec.connection()
+	name := binary.BigEndian.AppendUint32(nil, 4)
+	c.Request(1, "client", "subsystem", append(name, "sftp"...))
+	c.Data(1, "in", sftpPacket(sftpRemove, 1, sftpStr("/tmp/one")))
+	c.RequestResult(1, "client", "subsystem", true)
+	c.Data(1, "out", sftpPacket(sftpStatus, 1, u32(0)))
+	c.Data(1, "err", []byte("diagnostic\n"))
+	c.close()
+	rec.close()
+	frames := recordedFrames(t, up)
+	var sawOp, sawErr bool
+	for _, f := range frames {
+		if f.SFTP != nil && f.SFTP.Op == "remove" && f.SFTP.Path == "/tmp/one" {
+			sawOp = true
+		}
+		if f.Stream == "in" || f.Stream == "out" {
+			t.Fatalf("SFTP data was recorded as raw bytes: %+v", f)
+		}
+		if f.Stream == "err" {
+			sawErr = true
+		}
+	}
+	if !sawOp || !sawErr {
+		t.Fatalf("operation=%v stderr=%v", sawOp, sawErr)
+	}
+}
+
+func TestRecorderFallsBackToMaskedDataOnInvalidSFTPFrame(t *testing.T) {
+	up := &fakeUploader{}
+	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 10, Attempt: 1}, time.Now, []byte("owned-secret"))
+	c := rec.connection()
+	name := binary.BigEndian.AppendUint32(nil, 4)
+	c.Request(1, "client", "subsystem", append(name, "sftp"...))
+	c.RequestResult(1, "client", "subsystem", true)
+	c.Data(1, "out", []byte{0xff, 0xff, 0xff, 0xff, 'o', 'w', 'n', 'e', 'd', '-', 's', 'e', 'c', 'r', 'e', 't', '\n'})
+	c.Data(1, "in", []byte("subsequent\n"))
+	c.close()
+	rec.close()
+	frames := recordedFrames(t, up)
+	var marker, raw, later bool
+	for _, f := range frames {
+		if f.Event == "recording-mode" && f.Kind == "raw" {
+			marker = true
+		}
+		if f.Stream != "" {
+			b, err := base64.StdEncoding.DecodeString(f.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = raw || bytes.Contains(b, []byte("[masked:session-credential]"))
+			later = later || bytes.Contains(b, []byte("subsequent"))
+		}
+	}
+	if !marker || !raw || !later {
+		t.Fatalf("marker=%v masked=%v later=%v", marker, raw, later)
+	}
+}
+
+func TestRecorderFlushesUnresolvedSubsystemDataOnClose(t *testing.T) {
+	up := &fakeUploader{}
+	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 11, Attempt: 1}, time.Now, []byte("owned-secret"))
+	c := rec.connection()
+	name := binary.BigEndian.AppendUint32(nil, 4)
+	c.Request(1, "client", "subsystem", append(name, "sftp"...))
+	c.Data(1, "out", []byte("owned-secret\n"))
+	c.close()
+	rec.close()
+	var marker, masked bool
+	for _, f := range recordedFrames(t, up) {
+		if f.Event == "recording-mode" && f.Kind == "raw" {
+			marker = true
+		}
+		if f.Stream == "out" {
+			b, err := base64.StdEncoding.DecodeString(f.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			masked = bytes.Contains(b, []byte("[masked:session-credential]"))
+		}
+	}
+	if !marker || !masked {
+		t.Fatalf("marker=%v masked=%v", marker, masked)
+	}
+}
+
+func recordedFrames(t *testing.T, up *fakeUploader) []frame {
+	t.Helper()
+	var frames []frame
+	for _, line := range bytes.Split(bytes.TrimSpace(bytes.Join(up.chunks, nil)), []byte{'\n'}) {
+		var f frame
+		if err := json.Unmarshal(line, &f); err != nil {
+			t.Fatal(err)
+		}
+		frames = append(frames, f)
+	}
+	return frames
+}
+
 func TestRecorderStopsWhenTheControlPlaneStopsTakingItA255(t *testing.T) {
 	stopped := uploaderFunc(func(context.Context, int64, int, int, []byte, bool) error { return relay.ErrJobClaimLost })
 	rec := newSessionRecorder(context.Background(), stopped, relay.Job{JobID: 7, Attempt: 1}, time.Now)

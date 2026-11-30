@@ -72,16 +72,23 @@ func newSFTPTracker(report func(sftpOp)) *sftpTracker {
 }
 
 // Client feeds bytes the client sent; Target bytes the target sent.
-func (t *sftpTracker) Client(p []byte) { t.in = t.feed(t.in, p, t.request) }
-func (t *sftpTracker) Target(p []byte) { t.out = t.feed(t.out, p, t.response) }
+func (t *sftpTracker) Client(p []byte) ([]byte, bool) {
+	var invalid bool
+	t.in, invalid = t.feed(t.in, p, t.request)
+	return t.in, invalid
+}
+func (t *sftpTracker) Target(p []byte) ([]byte, bool) {
+	var invalid bool
+	t.out, invalid = t.feed(t.out, p, t.response)
+	return t.out, invalid
+}
 
-func (t *sftpTracker) feed(buf, p []byte, handle func(kind byte, body []byte)) []byte {
+func (t *sftpTracker) feed(buf, p []byte, handle func(kind byte, body []byte)) ([]byte, bool) {
 	buf = append(buf, p...)
 	for len(buf) >= 5 {
 		n := binary.BigEndian.Uint32(buf)
 		if n == 0 || n > sftpMaxFrame {
-			// Not SFTP framing any more; stop reading this stream.
-			return nil
+			return buf, true
 		}
 		if uint64(len(buf)) < 4+uint64(n) {
 			break
@@ -89,7 +96,7 @@ func (t *sftpTracker) feed(buf, p []byte, handle func(kind byte, body []byte)) [
 		handle(buf[4], buf[5:4+n])
 		buf = buf[4+n:]
 	}
-	return append([]byte(nil), buf...)
+	return append([]byte(nil), buf...), false
 }
 
 func (t *sftpTracker) request(kind byte, body []byte) {

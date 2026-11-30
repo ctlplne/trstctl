@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ type upstreamSSH struct {
 	ca          ssh.Signer
 }
 
-func startUpstream(t *testing.T, principal string) upstreamSSH {
+func startUpstream(t *testing.T, principal string, handler ...func(ssh.Channel, <-chan *ssh.Request)) upstreamSSH {
 	t.Helper()
 	_, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -84,6 +85,10 @@ func startUpstream(t *testing.T, principal string) upstreamSSH {
 					}
 					go func() {
 						defer func() { _ = ch.Close() }()
+						if len(handler) != 0 {
+							handler[0](ch, reqs)
+							return
+						}
 						for req := range reqs {
 							if req.Type != "exec" {
 								_ = req.Reply(false, nil)
@@ -122,7 +127,7 @@ func certify(t *testing.T, key *SessionKey, ca ssh.Signer, principal string, cer
 
 // gatewayFor serves one client connection through the gateway and returns a
 // stock-style SSH client (no key, no password) connected through it.
-func gatewayFor(t *testing.T, host *HostKey, key *SessionKey, up Upstream) *ssh.Client {
+func gatewayFor(t *testing.T, host *HostKey, key *SessionKey, up Upstream, guards ...func() *RequestGuard) *ssh.Client {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -134,7 +139,11 @@ func gatewayFor(t *testing.T, host *HostKey, key *SessionKey, up Upstream) *ssh.
 		if err != nil {
 			return
 		}
-		_ = Serve(context.Background(), conn, host, key, up, nil)
+		if len(guards) == 0 {
+			_ = Serve(context.Background(), conn, host, key, up, nil)
+		} else {
+			_ = ServeGuarded(context.Background(), conn, host, key, up, nil, guards[0])
+		}
 		_ = conn.Close()
 	}()
 	hostPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(host.AuthorizedKey()))
@@ -147,6 +156,68 @@ func gatewayFor(t *testing.T, host *HostKey, key *SessionKey, up Upstream) *ssh.
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	return client
+}
+
+func TestGatewayConfirmsOneSessionStartPerChannel(t *testing.T) {
+	for _, guarded := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary", true: "guarded"}[guarded], func(t *testing.T) {
+			var starts, requests atomic.Int32
+			target := startUpstream(t, "alice", func(_ ssh.Channel, reqs <-chan *ssh.Request) {
+				for req := range reqs {
+					requests.Add(1)
+					switch req.Type {
+					case "shell", "exec":
+						starts.Add(1)
+						_ = req.Reply(true, nil)
+					default:
+						_ = req.Reply(false, nil)
+					}
+				}
+			})
+			host, err := NewHostKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer host.Destroy()
+			key, err := NewSessionKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer key.Destroy()
+			if _, err := key.Certify(certify(t, key, target.ca, "alice", ssh.UserCert)); err != nil {
+				t.Fatal(err)
+			}
+			var guards []func() *RequestGuard
+			if guarded {
+				guards = append(guards, func() *RequestGuard {
+					return &RequestGuard{Inspect: func(context.Context, string, []byte) bool { return true }, Reserve: func(int) (func(), bool) { return func() {}, true }}
+				})
+			}
+			client := gatewayFor(t, host, key, Upstream{Address: target.addr, User: "alice", HostKeyFingerprints: []string{target.fingerprint}}, guards...)
+			session, err := client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			name := binary.BigEndian.AppendUint32(nil, 4)
+			if ok, err := session.SendRequest("subsystem", true, append(name, "sftp"...)); ok || err != nil {
+				t.Fatalf("refused session start = %v, %v", ok, err)
+			}
+			if ok, err := session.SendRequest("shell", true, nil); !ok || err != nil {
+				t.Fatalf("first session start = %v, %v", ok, err)
+			}
+			command := binary.BigEndian.AppendUint32(nil, 4)
+			if ok, err := session.SendRequest("exec", true, append(command, "date"...)); ok || err != nil {
+				t.Fatalf("second session start = %v, %v", ok, err)
+			}
+			if got := starts.Load(); got != 1 {
+				t.Fatalf("target received %d session starts, want one", got)
+			}
+			if got := requests.Load(); got != 2 {
+				t.Fatalf("target received %d requests, want two", got)
+			}
+		})
+	}
 }
 
 func TestGatewaySignsInAsThePrincipalForAClientWithNoCredentialA254(t *testing.T) {

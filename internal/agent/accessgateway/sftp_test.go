@@ -63,3 +63,23 @@ func TestSFTPTrackerRecordsOperationsNotContentsA255(t *testing.T) {
 		t.Fatalf("ops = %+v\nwant %+v", ops, want)
 	}
 }
+
+func FuzzSFTPTrackerBoundsPartialFrames(f *testing.F) {
+	f.Add(sftpPacket(sftpRemove, 1, sftpStr("/tmp/file")), []byte{0, 0, 0, 9, sftpStatus, 0, 0, 0, 1, 0, 0, 0, 0})
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 1}, []byte{0, 0, 0, 0, 1})
+	f.Fuzz(func(t *testing.T, client, target []byte) {
+		tracker := newSFTPTracker(func(sftpOp) {})
+		clientSplit := len(client) / 2
+		if _, bad := tracker.Client(client[:clientSplit]); !bad {
+			if _, bad = tracker.Client(client[clientSplit:]); !bad && len(tracker.in) > sftpMaxFrame+4 {
+				t.Fatal("client framing buffer exceeded its packet bound")
+			}
+		}
+		targetSplit := len(target) / 2
+		if _, bad := tracker.Target(target[:targetSplit]); !bad {
+			if _, bad = tracker.Target(target[targetSplit:]); !bad && len(tracker.out) > sftpMaxFrame+4 {
+				t.Fatal("target framing buffer exceeded its packet bound")
+			}
+		}
+	})
+}

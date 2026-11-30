@@ -140,6 +140,8 @@ type Recorder interface {
 	// (pty-req, env, shell, exec, subsystem, window-change, signal, ...) or
 	// from the target (exit-status, exit-signal, ...).
 	Request(ch int, from, kind string, payload []byte)
+	// RequestResult reports whether the target confirmed a session request.
+	RequestResult(ch int, from, kind string, accepted bool)
 }
 
 // clientRequests are the session requests a client may make through the
@@ -334,9 +336,9 @@ func relaySession(ctx context.Context, nc ssh.NewChannel, upstream *ssh.Client, 
 	var replying sync.Mutex
 	go func() {
 		if guard == nil {
-			forwardRequests(downRequests, up, &replying, func(kind string) bool { return slices.Contains(clientRequests, kind) }, recordRequest(rec, ch, "client"))
+			forwardRequests(downRequests, up, &replying, func(kind string) bool { return slices.Contains(clientRequests, kind) }, true, recordRequest(rec, ch, "client"), recordRequestResult(rec, ch, "client"))
 		} else {
-			forwardGuardedRequests(ctx, downRequests, up, down, &replying, guard, recordRequest(rec, ch, "client"))
+			forwardGuardedRequests(ctx, downRequests, up, down, &replying, guard, recordRequest(rec, ch, "client"), recordRequestResult(rec, ch, "client"))
 		}
 		// The client closed its channel: close the target's, so a process
 		// that outlives its input does not hold the relay open.
@@ -345,7 +347,7 @@ func relaySession(ctx context.Context, nc ssh.NewChannel, upstream *ssh.Client, 
 	targetRequestsDone := make(chan struct{})
 	go func() {
 		defer close(targetRequestsDone)
-		forwardRequests(upRequests, down, nil, func(string) bool { return true }, recordRequest(rec, ch, "target"))
+		forwardRequests(upRequests, down, nil, func(string) bool { return true }, false, recordRequest(rec, ch, "target"), recordRequestResult(rec, ch, "target"))
 	}()
 	go func() {
 		input := recorded(down, rec, ch, "in")
@@ -380,9 +382,15 @@ func relaySession(ctx context.Context, nc ssh.NewChannel, upstream *ssh.Client, 
 	_ = up.Close()
 }
 
-func forwardRequests(in <-chan *ssh.Request, out ssh.Channel, replying *sync.Mutex, allowed func(string) bool, seen func(*ssh.Request)) {
+func sessionStart(kind string) bool { return kind == "shell" || kind == "exec" || kind == "subsystem" }
+
+func forwardRequests(in <-chan *ssh.Request, out ssh.Channel, replying *sync.Mutex, allowed func(string) bool, singleStart bool, seen func(*ssh.Request), result func(*ssh.Request, bool)) {
+	started := false
 	for req := range in {
-		if !allowed(req.Type) {
+		if !allowed(req.Type) || (singleStart && started && sessionStart(req.Type)) {
+			if singleStart && started && sessionStart(req.Type) {
+				seen(&ssh.Request{Type: "command-refused", Payload: []byte("gateway permits one session start per channel")})
+			}
 			if req.WantReply {
 				_ = req.Reply(false, nil)
 			}
@@ -393,6 +401,10 @@ func forwardRequests(in <-chan *ssh.Request, out ssh.Channel, replying *sync.Mut
 			replying.Lock()
 		}
 		ok, err := out.SendRequest(req.Type, req.WantReply, req.Payload)
+		result(req, req.WantReply && ok && err == nil)
+		if singleStart && sessionStart(req.Type) && err == nil && (!req.WantReply || ok) {
+			started = true
+		}
 		if req.WantReply {
 			_ = req.Reply(ok && err == nil, nil)
 		}
@@ -431,4 +443,11 @@ func recordRequest(rec Recorder, ch int, from string) func(*ssh.Request) {
 		return func(*ssh.Request) {}
 	}
 	return func(req *ssh.Request) { rec.Request(ch, from, req.Type, req.Payload) }
+}
+
+func recordRequestResult(rec Recorder, ch int, from string) func(*ssh.Request, bool) {
+	if rec == nil {
+		return func(*ssh.Request, bool) {}
+	}
+	return func(req *ssh.Request, accepted bool) { rec.RequestResult(ch, from, req.Type, accepted) }
 }
