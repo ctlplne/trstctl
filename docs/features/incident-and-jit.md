@@ -1158,8 +1158,8 @@ playbook format is a separate, approved integration).
 The `/incidents` screen is the response console: a served **blast-radius** preview for the
 compromised identity, replacement-before-revoke execution with the resulting evidence,
 automated remediation playbooks for revoke / rotate / NHI right-size, a
-CAP-REM-02 owner self-remediation queue where bound owners can accept least-privilege
-right-size recommendations without broad incident authority, a
+CAP-REM-02 owner remediation queue where incident operators can accept
+least-privilege right-size recommendations, a
 SIEM/SOAR/chat/ITSM response-dispatch form for Splunk, Jira, Slack, and ServiceNow, a
 ServiceNow ITSM ticket form that queues the Table API call through the outbox, and a
 guided **emergency certificate access** workspace. That workspace collects a structured
@@ -1459,11 +1459,13 @@ notifications use the [notification integrations](policy-and-governance.md).
   original stays valid, the run reads `failed` (`replacement_verify_failed_original_kept`
   or `replacement_unverified_original_kept`), and a
   `rotation-replacement-unverified` finding names the replacement, the original
-  and the target. Owner-driven self-remediation (CAP-REM-02) is served through
+  and the target. Incident-operator owner remediation (CAP-REM-02) is served through
   `/api/v1/remediation/owner-actions`,
   `/api/v1/remediation/owner-actions/{id}/accept`,
   `trstctl-cli remediation owner-actions *`, and the `/incidents` console; NHI
-  right-size runs require usage-backed CAP-POST-01 posture evidence and queue
+  right-size runs require `incidents:read` for the queue and `incidents:write`
+  for acceptance. The connector target must match the current finding. Runs
+  require usage-backed CAP-POST-01 posture evidence and queue
   `connector.right_size` through the outbox. A configured tenant/connector binding
   applies the least-privilege scope removal to the external entitlement API, reads
   the effective scopes back, and records a delivered/failed connector receipt; a

@@ -1715,10 +1715,12 @@ never live in the API process. What you can do end to end against the running bi
   store while the tenant runs no relay) carries no such signature: that rotation
   keeps the original valid and raises a `rotation-replacement-unverified` finding
   at its deadline, and the operator completes the change through the identity
-  transitions. Owner-driven self-remediation is served through
+  transitions. Owner remediation is served through
   `GET /api/v1/remediation/owner-actions` and
-  `POST /api/v1/remediation/owner-actions/{id}/accept`: a bound owner can accept the
-  CAP-POST-01 least-privilege recommendation, and trstctl records the same
+  `POST /api/v1/remediation/owner-actions/{id}/accept`: an incident operator with
+  `incidents:read` can review the queue and `incidents:write` can accept a
+  CAP-POST-01 least-privilege recommendation. The connector target is fixed to
+  the current finding. trstctl records the same
   `remediation.playbook_run.recorded` evidence plus a `connector.right_size` outbox
   intent. When the operator configures the matching tenant/connector binding, the
   shipped dispatcher authenticates to the entitlement service with a tenant-secret

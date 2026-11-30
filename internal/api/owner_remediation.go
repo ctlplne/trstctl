@@ -87,6 +87,10 @@ func (a *API) listOwnerRemediationActions(w http.ResponseWriter, r *http.Request
 	}
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	ownerIDFilter := strings.TrimSpace(r.URL.Query().Get("owner_id"))
+	if !ownerRemediationAuthorized(principal, tenantID, false) {
+		a.writeError(w, errStatus(http.StatusForbidden, "owner remediation actions require incident read permission"))
+		return
+	}
 	actions, err := a.ownerRemediationActions(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -95,18 +99,6 @@ func (a *API) listOwnerRemediationActions(w http.ResponseWriter, r *http.Request
 	visible := make([]ownerRemediationAction, 0, len(actions))
 	for _, action := range actions {
 		if ownerIDFilter != "" && action.OwnerID != ownerIDFilter {
-			continue
-		}
-		owner, err := a.store.GetOwner(r.Context(), tenantID, action.OwnerID)
-		if err != nil {
-			a.writeError(w, err)
-			return
-		}
-		if !ownerRemediationAuthorized(principal, tenantID, owner, false) {
-			if ownerIDFilter != "" {
-				a.writeError(w, errStatus(http.StatusForbidden, "owner remediation actions are visible only to the bound owner or incident operators"))
-				return
-			}
 			continue
 		}
 		visible = append(visible, action)
@@ -146,19 +138,23 @@ func (a *API) acceptOwnerRemediationAction(w http.ResponseWriter, r *http.Reques
 			return replay.InitialHTTPStatus, json.RawMessage(replay.InitialResponse), nil
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-		action, owner, err := a.ownerRemediationActionByID(ctx, tenantID, actionID)
+		if !ownerRemediationAuthorized(principal, tenantID, true) {
+			return 0, nil, errStatus(http.StatusForbidden, "owner remediation actions require incident write permission")
+		}
+		action, err := a.ownerRemediationActionByID(ctx, tenantID, actionID)
 		if err != nil {
 			return 0, nil, err
 		}
-		if !ownerRemediationAuthorized(principal, tenantID, owner, true) {
-			return 0, nil, errStatus(http.StatusForbidden, "owner remediation action can be accepted only by the bound owner or incident operators")
+		target, err := ownerRemediationTarget(action, req.Target)
+		if err != nil {
+			return 0, nil, err
 		}
 		runReq := remediationPlaybookRunRequest{
 			TargetIdentityID:  action.TargetIdentityID,
 			InventoryID:       action.InventoryID,
 			Reason:            firstNonEmpty(strings.TrimSpace(req.Reason), action.Reason),
 			Connector:         firstNonEmpty(strings.TrimSpace(req.Connector), action.Connector),
-			Target:            firstNonEmpty(strings.TrimSpace(req.Target), action.Target),
+			Target:            target,
 			RemoveScopes:      normalizedScopeSelection(req.RemoveScopes, action.RemoveScopes),
 			RecommendedScopes: normalizedScopeSelection(req.RecommendedScopes, action.RecommendedScopes),
 			RollbackRef:       firstNonEmpty(strings.TrimSpace(req.RollbackRef), action.RollbackRef),
@@ -204,22 +200,26 @@ func canonicalOwnerRightSizeCommand(req ownerRemediationAcceptRequest) ownerReme
 	}
 }
 
-func (a *API) ownerRemediationActionByID(ctx context.Context, tenantID, id string) (ownerRemediationAction, store.Owner, error) {
+func ownerRemediationTarget(action ownerRemediationAction, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if action.Target == "" || (requested != "" && requested != action.Target) {
+		return "", errStatus(http.StatusBadRequest, "remediation target must match the current finding")
+	}
+	return action.Target, nil
+}
+
+func (a *API) ownerRemediationActionByID(ctx context.Context, tenantID, id string) (ownerRemediationAction, error) {
 	actions, err := a.ownerRemediationActions(ctx, tenantID)
 	if err != nil {
-		return ownerRemediationAction{}, store.Owner{}, err
+		return ownerRemediationAction{}, err
 	}
 	for _, action := range actions {
 		if action.ID != id {
 			continue
 		}
-		owner, err := a.store.GetOwner(ctx, tenantID, action.OwnerID)
-		if err != nil {
-			return ownerRemediationAction{}, store.Owner{}, err
-		}
-		return action, owner, nil
+		return action, nil
 	}
-	return ownerRemediationAction{}, store.Owner{}, errStatus(http.StatusNotFound, "owner remediation action not found")
+	return ownerRemediationAction{}, errStatus(http.StatusNotFound, "owner remediation action not found")
 }
 
 func (a *API) ownerRemediationActions(ctx context.Context, tenantID string) ([]ownerRemediationAction, error) {
@@ -295,7 +295,7 @@ func ownerRemediationActionFromFinding(finding nhiOverPrivilegeFinding, owner st
 		RiskScore:         finding.RiskScore,
 		Connector:         "least-privilege",
 		Target:            target,
-		Reason:            "owner accepted least-privilege right-size remediation",
+		Reason:            "incident operator accepted least-privilege right-size remediation",
 		Recommendation:    finding.Recommendation,
 		RemoveScopes:      append([]string(nil), finding.UnusedScopes...),
 		RecommendedScopes: append([]string(nil), finding.RecommendedScopes...),
@@ -309,28 +309,12 @@ func ownerRemediationActionID(finding nhiOverPrivilegeFinding) string {
 	return "right-size-" + base64.RawURLEncoding.EncodeToString([]byte(source))
 }
 
-func ownerRemediationAuthorized(principal authz.Principal, tenantID string, owner store.Owner, accept bool) bool {
+func ownerRemediationAuthorized(principal authz.Principal, tenantID string, accept bool) bool {
 	scope := authz.Scope{TenantID: tenantID}
-	if accept && principal.Can(authz.IncidentsWrite, scope) {
-		return true
+	if accept {
+		return principal.Can(authz.IncidentsWrite, scope)
 	}
-	if !accept && principal.Can(authz.IncidentsRead, scope) {
-		return true
-	}
-	return ownerPrincipalMatches(principal.Subject, owner)
-}
-
-func ownerPrincipalMatches(subject string, owner store.Owner) bool {
-	subject = strings.ToLower(strings.TrimSpace(subject))
-	if subject == "" {
-		return false
-	}
-	for _, candidate := range []string{owner.Email, owner.Name, owner.ID} {
-		if subject == strings.ToLower(strings.TrimSpace(candidate)) {
-			return true
-		}
-	}
-	return false
+	return principal.Can(authz.IncidentsRead, scope)
 }
 
 func ownerRemediationSummaryFor(actions []ownerRemediationAction) ownerRemediationSummary {

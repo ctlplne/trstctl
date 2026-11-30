@@ -366,7 +366,7 @@ const ownerAction = {
   risk_score: 82,
   connector: "aws-iam",
   target: "arn:aws:iam::123456789012:role/payments-bot",
-  reason: "owner accepted least-privilege right-size remediation",
+  reason: "incident operator accepted least-privilege right-size remediation",
   recommendation: "Remove unused admin grants and keep observed read scope.",
   remove_scopes: ["admin:*", "secrets:write"],
   recommended_scopes: ["secrets:read"],
@@ -781,11 +781,11 @@ describe("incident response served execution surface", () => {
     expect(screen.getAllByText("connector.right_size").length).toBeGreaterThan(0);
   });
 
-  it("accepts a served owner self-remediation action", async () => {
+  it("accepts a served owner remediation action as an incident operator", async () => {
     const user = userEvent.setup();
     renderIncidents();
 
-    const ownerHeading = await screen.findByRole("heading", { name: "Owner self-remediation" });
+    const ownerHeading = await screen.findByRole("heading", { name: "Owner remediation" });
     const ownerSection = ownerHeading.closest("section");
     expect(ownerSection).not.toBeNull();
     const ownerWorkspace = within(ownerSection as HTMLElement);
@@ -796,7 +796,7 @@ describe("incident response served execution surface", () => {
 
     await waitFor(() =>
       expect(apiMock.acceptOwnerRemediationAction).toHaveBeenCalledWith(ownerAction.id, {
-        reason: "owner accepted least-privilege right-size remediation",
+        reason: "incident operator accepted least-privilege right-size remediation",
         connector: "aws-iam",
         target: "arn:aws:iam::123456789012:role/payments-bot",
         remove_scopes: ["admin:*", "secrets:write"],

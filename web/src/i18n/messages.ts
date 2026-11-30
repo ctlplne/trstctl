@@ -23193,12 +23193,12 @@ export const messages = {
     description: "Fallback when a playbook run has no rollback refs.",
   },
   "incidents.ownerRemediation.heading": {
-    defaultMessage: "Owner self-remediation",
-    description: "Heading for owner-driven remediation actions.",
+    defaultMessage: "Owner remediation",
+    description: "Heading for incident-operator owner remediation actions.",
   },
   "incidents.ownerRemediation.description": {
-    defaultMessage: "Owners can accept least-privilege recommendations from live posture evidence without broad incident authority.",
-    description: "Description for owner-driven remediation actions.",
+    defaultMessage: "Incident operators can review and accept owner-linked least-privilege recommendations from live posture evidence.",
+    description: "Description for incident-operator owner remediation actions.",
   },
   "incidents.ownerRemediation.summary": {
     defaultMessage: "{open} open / {accepted} accepted",
@@ -23206,7 +23206,7 @@ export const messages = {
   },
   "incidents.ownerRemediation.failedTitle": {
     defaultMessage: "Owner remediation failed",
-    description: "Error title for owner-driven remediation failures.",
+    description: "Error title for owner remediation failures.",
   },
   "incidents.ownerRemediation.loadError": {
     defaultMessage: "Could not accept owner remediation action",
@@ -23217,11 +23217,11 @@ export const messages = {
     description: "Loading text for owner remediation queue.",
   },
   "incidents.ownerRemediation.empty": {
-    defaultMessage: "No owner self-remediation actions are open.",
+    defaultMessage: "No owner remediation actions are open.",
     description: "Empty state for owner remediation queue.",
   },
   "incidents.ownerRemediation.caption": {
-    defaultMessage: "Owner self-remediation actions",
+    defaultMessage: "Owner remediation actions",
     description: "Accessible caption for owner remediation table.",
   },
   "incidents.ownerRemediation.identity": {

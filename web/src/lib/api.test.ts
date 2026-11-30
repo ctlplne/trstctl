@@ -2219,7 +2219,7 @@ describe("remediation playbook contract", () => {
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/remediation/playbook-runs?limit=5&cursor=run-0&playbook_id=nhi-right-size");
   });
 
-  it("lists CAP-REM-02 owner-driven self-remediation actions", async () => {
+  it("lists CAP-REM-02 owner remediation actions", async () => {
     mockFetch(200, JSON.stringify({ capability: "CAP-REM-02", status: "served", generated_at: "2026-06-30T00:00:00Z", summary: {}, items: [] }));
 
     await api.ownerRemediationActions({ ownerId: "owner-1" });

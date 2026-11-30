@@ -9402,7 +9402,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List owner-driven self-remediation actions */
+        /** List owner remediation actions for incident operators */
         get: operations["listOwnerRemediationActions"];
         put?: never;
         post?: never;
@@ -9421,7 +9421,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept an owner-driven self-remediation action */
+        /** Accept an owner remediation action as an incident operator */
         post: operations["acceptOwnerRemediationAction"];
         delete?: never;
         options?: never;
@@ -23805,6 +23805,7 @@ export interface components {
             recommended_scopes?: string[];
             remove_scopes?: string[];
             rollback_ref?: string;
+            /** @description Optional; when supplied, must equal the current finding target. The recorded run always uses the finding target. */
             target?: string;
         };
         OwnerRemediationAction: {

@@ -445,7 +445,7 @@ export const apiWorkflowCoverage = [
     owner: "SURFACE/incidents",
     kind: "console-flow",
     workflow: "Owner remediation queue",
-    rationale: "The Incidents remediation evidence section renders the owner-driven self-remediation queue with severity, scope, and rollback references.",
+    rationale: "The Incidents remediation evidence section renders the incident-operator owner queue with severity, scope, and rollback references.",
   },
   {
     path: "/api/v1/platform/distribution",

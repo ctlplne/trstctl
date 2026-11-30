@@ -4703,7 +4703,7 @@ func componentSchemas() map[string]*Schema {
 		"evidence_refs": {Type: "array", Items: str()},
 	}, "capability", "status", "generated_at", "summary", "items", "evidence_refs")
 	ownerRemediationAcceptReq := object(map[string]*Schema{
-		"reason": str(), "connector": str(), "target": str(),
+		"reason": str(), "connector": str(), "target": {Type: "string", Description: "Optional; when supplied, must equal the current finding target. The recorded run always uses the finding target."},
 		"remove_scopes":      {Type: "array", Items: str()},
 		"recommended_scopes": {Type: "array", Items: str()},
 		"rollback_ref":       str(),

@@ -41953,6 +41953,7 @@
             "type": "string"
           },
           "target": {
+            "description": "Optional; when supplied, must equal the current finding target. The recorded run always uses the finding target.",
             "type": "string"
           }
         },
@@ -106732,8 +106733,8 @@
             "SessionCookie": []
           }
         ],
-        "summary": "List owner-driven self-remediation actions",
-        "x-trstctl-permission": "owners:read"
+        "summary": "List owner remediation actions for incident operators",
+        "x-trstctl-permission": "incidents:read"
       }
     },
     "/api/v1/remediation/owner-actions/{id}/accept": {
@@ -106809,8 +106810,8 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Accept an owner-driven self-remediation action",
-        "x-trstctl-permission": "owners:write"
+        "summary": "Accept an owner remediation action as an incident operator",
+        "x-trstctl-permission": "incidents:write"
       }
     },
     "/api/v1/remediation/playbook-runs": {
