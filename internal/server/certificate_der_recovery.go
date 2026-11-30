@@ -142,11 +142,11 @@ func derFromEndpoint(ctx context.Context, row store.Certificate, req api.Certifi
 	}
 	res, err := tlsprobe.Probe(ctx, address, tlsprobe.WithDialControl(control), tlsprobe.WithTimeout(derRecoveryProbeTimeout))
 	if err != nil {
-		return nil, address, derUnreachable, err.Error(), nil
+		return nil, address, derUnreachable, "the endpoint could not be reached for certificate recovery", nil
 	}
 	served := res.PeerCertificates[0]
 	if fingerprint := crypto.SHA256Hex(served); fingerprint != row.Fingerprint {
-		return nil, address, derMismatch, "the endpoint serves another certificate (" + fingerprint + ")", nil
+		return nil, address, derMismatch, "the endpoint serves a different certificate", nil
 	}
 	return served, address, "", "", nil
 }

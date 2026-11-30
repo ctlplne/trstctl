@@ -250,6 +250,8 @@ checkpoints, queue a poll, and review `ct_unexpected_issuance` findings. The wor
 records tenant-scoped findings, and queues notifications via the outbox.
 An unexpected issuance is a **critical** notification, matching the rogue-certificate
 posture, so a severity-based routing rule can page the configured incident channel.
+Each CT log URL must be an absolute base URL without credentials, a query, or a
+fragment. The API and the worker both check this before polling a saved source.
 
 Before the console exposes **Save and run now**, it sends the proposed `ct_log` source to
 `POST /api/v1/discovery/plans/preview`. The server uses the same CT validator as execution

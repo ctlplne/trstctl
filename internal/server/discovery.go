@@ -866,6 +866,11 @@ func ctLogDiscoverySettings(raw json.RawMessage) ([]string, []string, int, *http
 	if len(logs) == 0 {
 		return nil, nil, 0, nil, errors.New("ct_log discovery requires at least one log URL")
 	}
+	for _, logURL := range logs {
+		if err := ctmonitor.ValidateLogBaseURL(logURL); err != nil {
+			return nil, nil, 0, nil, err
+		}
+	}
 	domains := append([]string(nil), cfg.WatchedDomains...)
 	if cfg.Domain != "" {
 		domains = append(domains, cfg.Domain)

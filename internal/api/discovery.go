@@ -1018,6 +1018,11 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if kind == "ct_log" {
+			if err := validateCTLogSourceURLs(cfg); err != nil {
+				return 0, nil, err
+			}
+		}
 		privateEgress, err := discoveryPrivateEgressRequested(cfg)
 		if err != nil {
 			return 0, nil, err

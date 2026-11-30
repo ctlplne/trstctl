@@ -173,8 +173,8 @@ func TestServedCertificateDERRecoveredFromTheEndpoint(t *testing.T) {
 
 	other := newDERRecoveryLeaf(t, h, "other.a215.example")
 	elsewhere := recordScannedRow(t, h, other.info, leaf.listener.Addr)
-	if got := recoverDER(t, h, token, "a215-mismatch", elsewhere.ID, egress); got.Outcome != "mismatch" {
-		t.Fatalf("recovery from an endpoint serving another certificate = %+v; want mismatch", got)
+	if got := recoverDER(t, h, token, "a215-mismatch", elsewhere.ID, egress); got.Outcome != "mismatch" || got.Detail != "the endpoint serves a different certificate" {
+		t.Fatalf("recovery from an endpoint serving another certificate = %+v; want a fixed mismatch detail", got)
 	}
 	if stored, _ := h.store.GetCertificate(ctx, h.tenant, elsewhere.ID); len(stored.CertificateDER) != 0 {
 		t.Fatal("a mismatched endpoint attached bytes")

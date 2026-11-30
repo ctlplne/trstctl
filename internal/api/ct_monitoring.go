@@ -224,6 +224,9 @@ func cleanCTLogURLs(in []string) ([]string, error) {
 		if u.User != nil {
 			return nil, errStatus(http.StatusBadRequest, "logs must not contain credentials")
 		}
+		if err := ctmonitor.ValidateLogBaseURL(raw); err != nil {
+			return nil, errStatus(http.StatusBadRequest, err.Error())
+		}
 		u.Fragment = ""
 		normalized := u.String()
 		if _, ok := seen[normalized]; ok {
@@ -234,6 +237,19 @@ func cleanCTLogURLs(in []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func validateCTLogSourceURLs(raw json.RawMessage) error {
+	var cfg struct {
+		Log  string   `json:"log"`
+		Logs []string `json:"logs"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return errStatus(http.StatusBadRequest, "CT monitoring config must be valid JSON")
+	}
+	urls := append(append([]string(nil), cfg.Logs...), cfg.Log)
+	_, err := cleanCTLogURLs(urls)
+	return err
 }
 
 // ctWatchedTarget names a watched entry in a plan preview: "ip:" for an IP

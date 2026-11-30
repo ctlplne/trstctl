@@ -5122,7 +5122,9 @@ than sending an operator looking for a credential that was never there.
   a private address needs `egress:private` and its CIDR). Bytes are attached
   only when they hash to the row's fingerprint, only to a row that holds none,
   and with where they came from (`certificate.der.recovered`); the row then
-  joins the comparison. An address only a relay reaches gets its bytes from a
+  joins the comparison. Endpoint failures return a fixed detail; they do not
+  expose the dial error or the other endpoint certificate's fingerprint.
+  An address only a relay reaches gets its bytes from a
   sweep with `agent_channel.probe_scanned_certificates` on, a cloud listing from
   its next run with that setting on, and fetching by serial from external CAs is
   what comes next.
