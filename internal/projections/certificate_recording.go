@@ -100,7 +100,7 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 				CertificateDER: p.CertificateDER,
 				CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER})}, true, nil
 		}
-		if schemaVersionOf(e) != CAEndEntityInventorySchemaVersion {
+		if !caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)) {
 			return store.Certificate{}, false, nil
 		}
 		var p CAEndEntityInventoried
@@ -311,7 +311,7 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 			(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
 			e.Type == EventCACertificateInventoryRecovered ||
 			(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
-				schemaVersionOf(e) == CAEndEntityInventorySchemaVersion)))
+				caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))
 	return p.store.ApplyCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint, e.ID, e.Sequence, issued)
 }
 
@@ -349,7 +349,7 @@ func CertificateMetadataEvent(e events.Event) (bool, error) {
 		if schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion {
 			return LegacyManagedCALeafEvidence(e)
 		}
-		return schemaVersionOf(e) == CAEndEntityInventorySchemaVersion, nil
+		return caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)), nil
 	case EventCAIssuedCertificate:
 		return schemaVersionOf(e) == CASecretInventorySchemaVersion, nil
 	case EventOwnershipAssigned:

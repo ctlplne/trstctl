@@ -461,6 +461,8 @@ func approvalRecordPermission(resourceKind, action string) (authz.Permission, bo
 	switch resourceKind {
 	case "identity":
 		return authz.CertsIssue, action == "issue" || action == "rotate" || action == "revoke" || action == "sign"
+	case "ca_authority":
+		return authz.CertsIssue, action == "issue"
 	case "ephemeral":
 		return authz.CertsIssue, action == "issue"
 	case "code_signing":

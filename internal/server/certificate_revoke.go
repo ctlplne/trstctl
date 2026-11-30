@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -116,7 +117,7 @@ func (s *Server) certificateRevocationAuthority(ctx context.Context, certificate
 			}
 			return origin.CAID, nil
 		}
-		if found && event.Type == projections.EventCAEndEntityIssued && event.SchemaVersion == projections.CAEndEntityInventorySchemaVersion {
+		if found && event.Type == projections.EventCAEndEntityIssued && caevent.ManagedLeafInventoryVersion(event.SchemaVersion) {
 			if event.TenantID != certificate.TenantID {
 				return "", orchestrator.ErrCertificateRevocationUnsupported
 			}

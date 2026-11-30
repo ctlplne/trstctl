@@ -128,7 +128,7 @@ func (r *Reviewer) Preview(ctx context.Context, tenantID, keyID string, request 
 	if !found || source.TenantID != tenantID || source.ID != cert.IssuanceEventID || source.Sequence == 0 ||
 		source.Type != caevent.EventCAEndEntityIssued ||
 		(source.SchemaVersion != caevent.CAIssuedCertificateEvidenceSchemaVersion &&
-			source.SchemaVersion != caevent.CAEndEntityInventorySchemaVersion) {
+			!caevent.ManagedLeafInventoryVersion(source.SchemaVersion)) {
 		return empty, fmt.Errorf("%w: no exact historical managed-CA mint event", ErrConflict)
 	}
 	review, err := r.reviewMint(ctx, tenantID, keyID, request, cert, source)

@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
@@ -41,6 +42,80 @@ func TestCAIssueLeafRejectsUnrepresentableTTLBeforeAuthorityLookup(t *testing.T)
 	})
 	if !errors.Is(err, api.ErrCAHierarchyInvalid) {
 		t.Fatalf("unrepresentable ttl error = %v, want invalid request before CA lookup", err)
+	}
+}
+
+func TestServedManagedCALeafConsumesReviewedIssuanceAuthority(t *testing.T) {
+	const profileName = "reviewed-managed-leaf"
+	h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.RequiredApprovals = 1
+		d.DefaultProfile = profileName
+	})
+	registerServedTenant(t, h, "Managed CA approval fixture")
+	storeServerTestProfile(t, h.store, h.tenant, profileName, profile.CertificateProfile{
+		Name: profileName, RequiresApproval: true,
+		MaxValidity: profile.Duration(24 * time.Hour), AllowedProtocols: []string{"api"},
+	})
+	issuer := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "managed-leaf-issuer", []string{
+		"issuers:write", "issuers:read", "certs:issue", "certs:read",
+	})
+	reviewer := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "managed-leaf-reviewer", []string{
+		"issuers:write", "issuers:read", "certs:issue",
+	})
+	rootSpec := map[string]any{
+		"common_name": "reviewed managed CA", "max_path_len": 1,
+		"ttl_seconds":           int64((30 * 24 * time.Hour).Seconds()),
+		"permitted_dns_domains": []string{"svc.example.test"},
+		"extended_key_usages":   []string{"serverAuth"},
+		"signature_algorithm":   "ecdsa-p256",
+	}
+	ceremony := createCACeremony(t, h, issuer, "create_root", "", rootSpec, 1, "managed-review-root-ceremony")
+	approveCACeremony(t, h, reviewer, ceremony.ID, 1, "managed-review-root-decision")
+	root := createRootCA(t, h, issuer, ceremony.ID, rootSpec, "managed-review-root-create")
+	csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST",
+		Bytes: hierarchyLeafCSR(t, "leaf.svc.example.test")}))
+	issue := func(key string, ttl int64) (int, []byte) {
+		return doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/"+root.ID+"/issue", issuer, key,
+			map[string]any{"csr_pem": csrPEM, "ttl_seconds": ttl})
+	}
+	firstCode, firstBody := issue("managed-review-leaf", 3600)
+	if firstCode != http.StatusForbidden {
+		t.Fatalf("reviewed issuance before approval = %d body=%s", firstCode, firstBody)
+	}
+	pending, err := h.store.ListOperationApprovals(t.Context(), h.tenant, store.ApprovalStatusPending, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("managed leaf approval queue = (%d, %v), response=%s", len(pending), err, firstBody)
+	}
+	request := pending[0]
+	if code, body := doBearer(t, h.ts, http.MethodGet,
+		"/api/v1/approval-requests?status=pending", reviewer, "", nil); code != http.StatusOK ||
+		!strings.Contains(string(body), request.ID) {
+		t.Fatalf("reviewer queue omitted managed CA request = %d body=%s", code, body)
+	}
+	if code, body := doBearer(t, h.ts, http.MethodPost,
+		"/api/v1/approval-requests/"+request.ID+"/approvals", reviewer,
+		"managed-review-decision", map[string]string{"intent_digest": request.IntentDigest}); code != http.StatusOK {
+		t.Fatalf("review managed leaf = %d body=%s", code, body)
+	}
+	if code, body := issue("managed-review-leaf", 3600); code != http.StatusCreated {
+		t.Fatalf("reviewed issuance = %d body=%s", code, body)
+	}
+	consumed, err := h.store.GetOperationApproval(t.Context(), h.tenant, request.ID)
+	if err != nil || consumed.Status != store.ApprovalStatusConsumed || consumed.ConsumedEventID == "" {
+		t.Fatalf("managed leaf approval consumption = (%+v, %v)", consumed, err)
+	}
+	event, found, err := h.log.EventByID(t.Context(), consumed.ConsumedEventID)
+	if err != nil || !found || event.Type != projections.EventCAEndEntityIssued ||
+		event.SchemaVersion != projections.CAEndEntityApprovedInventorySchemaVersion {
+		t.Fatalf("reviewed leaf event = (%+v, %v, %v)", event, found, err)
+	}
+	var leaf projections.CAEndEntityInventoried
+	if err := json.Unmarshal(event.Data, &leaf); err != nil || leaf.Approval == nil ||
+		leaf.Approval.RequestID != request.ID || leaf.CAID != root.ID {
+		t.Fatalf("reviewed leaf binding = (%+v, %v)", leaf, err)
+	}
+	if code, body := issue("managed-review-leaf-again", 3600); code != http.StatusForbidden {
+		t.Fatalf("consumed authority accepted a second command = %d body=%s", code, body)
 	}
 }
 

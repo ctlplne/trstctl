@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -214,8 +215,14 @@ type CAImportOfflineIntermediateRequest struct {
 }
 
 type CAIssueLeafRequest struct {
-	CSRDER     []byte
-	TTLSeconds int64
+	CSRDER            []byte
+	TTLSeconds        int64
+	Approval          *store.OperationApprovalUse
+	ApprovedCAID      string
+	ProfileName       string
+	ProfileID         string
+	ProfileVersion    int
+	ProfileSpecDigest string
 }
 
 type CAAuthorityRotationRequest struct {
@@ -866,28 +873,76 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
 		}
 		gate := a.gate
+		profileRequirement := orchestrator.ProfileApprovalRequirement{ProfileName: gate.Profile}
+		if a.orch != nil && gate.Profile != "" {
+			profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, gate.Profile)
+			if err != nil {
+				return 0, nil, err
+			}
+			gate = gateWithProfileApproval(gate, profileRequirement)
+		}
 		if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
 		}
 		csrDigest := crypto.SHA256Hex(block.Bytes)
-		_, err = gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, id, orchestrator.StateIssued,
-			map[string]string{"issuer": id, "profile": gate.Profile, "csr_sha256": csrDigest}, nil,
-			authz.Scope{TenantID: tenantID, Issuer: id, Profile: gate.Profile},
-			map[string]any{"issuer_id": id, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
+		evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
+			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds,
+		})
+		if err != nil {
+			return 0, nil, err
+		}
+		if !evaluation.Allowed {
+			return 0, nil, errStatus(http.StatusBadRequest, evaluation.Reason)
+		}
+		intent := &ApprovalIntent{
+			ResourceKind: "ca_authority", ResourceID: evaluation.CAID,
+			ResourceName: evaluation.CAID, FromState: "active", ToState: "issued", TargetVersion: 1,
+			Reason: "managed CA leaf issuance",
+			EvidenceRefs: caevent.ManagedLeafApprovalEvidence(csrDigest, req.TTLSeconds,
+				gate.Profile, profileRequirement.ProfileID, profileRequirement.ProfileVersion,
+				profileRequirement.ProfileSpecDigest, id, evaluation.CAID),
+		}
+		authority, err := gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
+			map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
+			authz.Scope{TenantID: tenantID, Issuer: evaluation.CAID, Profile: gate.Profile},
+			map[string]any{"issuer_id": evaluation.CAID, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
 				"dns_names": csr.Info.DNSNames, "ip_addresses": csr.Info.IPAddresses,
 				"email_addresses": csr.Info.EmailAddresses, "uris": csr.Info.URIs,
 				"requested_ekus": csr.Info.RequestedEKUs})
 		if err != nil {
 			var denial *gateError
 			if errors.As(err, &denial) {
-				return 0, nil, errStatus(denial.status, denial.detail)
+				problem := errStatus(denial.status, denial.detail)
+				if denial.approval != nil && denial.approval.RequestID != "" {
+					problem.ext = map[string]any{"code": "ca_leaf_approval_required",
+						"approval_request_id": denial.approval.RequestID,
+						"approval_status":     denial.approval.Disposition}
+				}
+				return 0, nil, problem
 			}
 			return 0, nil, err
 		}
-		issued, err := a.caHierarchy.IssueLeaf(ctx, tenantID, id, CAIssueLeafRequest{
+		issueRequest := CAIssueLeafRequest{
 			CSRDER:     block.Bytes,
 			TTLSeconds: req.TTLSeconds,
-		})
+		}
+		if authority != nil {
+			issueRequest.ApprovedCAID = evaluation.CAID
+			issueRequest.ProfileName = gate.Profile
+			issueRequest.ProfileID = profileRequirement.ProfileID
+			issueRequest.ProfileVersion = profileRequirement.ProfileVersion
+			issueRequest.ProfileSpecDigest = profileRequirement.ProfileSpecDigest
+			issueRequest.Approval = &store.OperationApprovalUse{
+				RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
+				Requester: authority.Requester, ResourceKind: authority.ResourceKind,
+				ResourceID: authority.ResourceID, Action: authority.Action,
+				FromState: authority.FromState, ToState: authority.ToState,
+				TargetVersion: authority.TargetVersion, RequiredApprovals: authority.RequiredApprovals,
+				Reason: authority.Reason, EvidenceRefs: append([]string(nil), authority.EvidenceRefs...),
+				Issuance: authority.Issuance,
+			}
+		}
+		issued, err := a.caHierarchy.IssueLeaf(ctx, tenantID, id, issueRequest)
 		if err != nil {
 			return 0, nil, err
 		}

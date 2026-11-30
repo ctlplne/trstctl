@@ -15,7 +15,7 @@ func TestCADependencyEventVersionsFailClosed(t *testing.T) {
 		versions  []int
 	}{
 		{EventCAIssuedCertificate, []int{0, 1, 2, 3}},
-		{EventCAEndEntityIssued, []int{0, 1, 2, 3}},
+		{EventCAEndEntityIssued, []int{0, 1, 2, 3, 4}},
 		{EventCAAuthorityImported, []int{0, 1, 2}},
 		{EventCAIntermediateCreated, []int{0, 1, 2}},
 		{EventCAAuthorityRekeyed, []int{0, 1}},
@@ -26,7 +26,7 @@ func TestCADependencyEventVersionsFailClosed(t *testing.T) {
 		if !IsDependencyEvent(tc.eventType) {
 			t.Errorf("%s absent from signer CA dependency family", tc.eventType)
 		}
-		for version := 0; version <= 4; version++ {
+		for version := 0; version <= 5; version++ {
 			event := eventspec.Event{Type: tc.eventType, SchemaVersion: version, Sequence: 42}
 			err := ValidateSchemaVersion(event)
 			allowed := false

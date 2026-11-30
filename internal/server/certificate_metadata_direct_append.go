@@ -4,10 +4,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -42,6 +45,28 @@ func appendAndProjectOrderedCertificateMetadata(ctx context.Context, st *store.S
 			}
 		} else if err := st.LockCertificateMetadataOrderTx(ctx, tx, candidate.TenantID); err != nil {
 			return err
+		}
+		if candidate.Type == caevent.EventCAEndEntityIssued &&
+			candidate.SchemaVersion == caevent.CAEndEntityApprovedInventorySchemaVersion {
+			var leaf projections.CAEndEntityInventoried
+			if err := json.Unmarshal(candidate.Data, &leaf); err != nil {
+				return err
+			}
+			if err := projections.ValidateManagedLeafApprovalBinding(leaf, candidate.SchemaVersion); err != nil {
+				return err
+			}
+			if _, err := st.ValidateOperationApprovalUseTx(ctx, tx, candidate.TenantID, *leaf.Approval, time.Now().UTC()); err != nil {
+				return err
+			}
+			if leaf.ProfileID != "" {
+				if err := st.ValidateActiveProfileApprovalBindingTx(ctx, tx, candidate.TenantID,
+					store.OperationApprovalIssuanceBinding{
+						ProfileName: leaf.ProfileName, ProfileID: leaf.ProfileID,
+						ProfileVersion: leaf.ProfileVersion, ProfileSpecDigest: leaf.ProfileSpecDigest,
+					}); err != nil {
+					return err
+				}
+			}
 		}
 		var err error
 		published, err = log.Append(ctx, candidate)

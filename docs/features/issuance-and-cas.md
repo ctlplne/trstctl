@@ -295,10 +295,15 @@ The served hierarchy API lives at `/api/v1/ca/ceremonies/preview`,
 import at `/api/v1/ca/authorities/{id}/offline-rekey`, and offline-root-produced
 cross-certificate verification at `/api/v1/ca/authorities/{id}/offline-cross-signs`.
 The direct managed-CA leaf route evaluates the configured issuance policy against
-the requested authority, CSR digest and names, and requested lifetime before it
-signs. When deployment dual control is required, this route refuses issuance
-until an exact approval can be consumed with its certificate event; use an
-approved identity lifecycle issuance path for that workflow.
+the active issuing authority, CSR digest and names, and requested lifetime before
+it signs. A configured profile's `requires_approval` setting also applies here.
+When approval is required, the first request returns HTTP 403 with an
+`approval_request_id`; a different reviewer approves that request through the
+operation approvals workflow. Retry the same CSR, lifetime, authority and
+`Idempotency-Key` afterward. The certificate event records the exact approved
+request and consumes it in the same tenant transaction as certificate inventory,
+responder state and first CRL publication. A changed issuer or profile revision
+needs a new review, and a consumed approval cannot authorize another issuance.
 Online root/intermediate private keys live only in the isolated signing service,
 referenced by signer handles; the control plane stores certificates, chains,
 metadata, and ceremony state, never the CA private key. Existing-CA import verifies a

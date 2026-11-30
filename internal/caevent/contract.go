@@ -8,6 +8,8 @@ package caevent
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/eventspec"
@@ -24,12 +26,40 @@ const (
 	// EventCACertificateInventoryRecovered gives a historical PKI-secret leaf
 	// the inventory row its v1/v2 mint never projected (A111). It is not a
 	// mint: the original event stays the issuance authority.
-	EventCACertificateInventoryRecovered     = "ca.certificate.inventory_recovered"
-	CAAuthorityCreatedEventSchemaVersion     = 2
-	CAIssuedCertificateEvidenceSchemaVersion = 2
-	CASecretInventorySchemaVersion           = 3
-	CAEndEntityInventorySchemaVersion        = 3
+	EventCACertificateInventoryRecovered      = "ca.certificate.inventory_recovered"
+	CAAuthorityCreatedEventSchemaVersion      = 2
+	CAIssuedCertificateEvidenceSchemaVersion  = 2
+	CASecretInventorySchemaVersion            = 3
+	CAEndEntityInventorySchemaVersion         = 3
+	CAEndEntityApprovedInventorySchemaVersion = 4
 )
+
+// ManagedLeafInventoryVersion recognizes both inventory-bearing managed-leaf
+// shapes. The approved shape adds one-use issuance authority to the same public
+// certificate evidence.
+func ManagedLeafInventoryVersion(version int) bool {
+	return version == CAEndEntityInventorySchemaVersion ||
+		version == CAEndEntityApprovedInventorySchemaVersion
+}
+
+// ManagedLeafApprovalEvidence binds a reviewed managed-CA leaf request to its
+// public request digest, requested validity, profile revision and issuing CA.
+func ManagedLeafApprovalEvidence(csrSHA256 string, ttlSeconds int64, profileName,
+	profileID string, profileVersion int, profileDigest, requestedCAID, activeCAID string,
+) []string {
+	refs := []string{
+		"managed_ca_csr_sha256:" + csrSHA256,
+		"managed_ca_ttl_seconds:" + strconv.FormatInt(ttlSeconds, 10),
+		"managed_ca_profile_name:" + profileName,
+		"managed_ca_profile_id:" + profileID,
+		"managed_ca_profile_version:" + strconv.Itoa(profileVersion),
+		"managed_ca_profile_digest:" + profileDigest,
+		"managed_ca_requested_id:" + requestedCAID,
+		"managed_ca_active_id:" + activeCAID,
+	}
+	sort.Strings(refs)
+	return refs
+}
 
 var ErrUnknownSchemaVersion = errors.New("caevent: unknown event schema version")
 
@@ -56,9 +86,12 @@ func ValidateSchemaVersion(e eventspec.Event) error {
 	}
 	accepted := false
 	switch e.Type {
-	case EventCAIssuedCertificate, EventCAEndEntityIssued:
+	case EventCAIssuedCertificate:
 		accepted = version == 1 || version == CAIssuedCertificateEvidenceSchemaVersion ||
 			version == CASecretInventorySchemaVersion
+	case EventCAEndEntityIssued:
+		accepted = version == 1 || version == CAIssuedCertificateEvidenceSchemaVersion ||
+			ManagedLeafInventoryVersion(version)
 	case EventCAAuthorityImported, EventCAIntermediateCreated:
 		accepted = version == 1 || version == CAAuthorityCreatedEventSchemaVersion
 	case EventCAAuthorityRekeyed, EventCAIntermediateCSRIssued, EventCACrossSigned:

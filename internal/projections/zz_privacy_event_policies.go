@@ -183,6 +183,17 @@ type privacyHierarchyInventoriedLeafV3 struct {
 	MigrationExactAuthority bool       `json:"migration_exact_authority,omitempty"`
 }
 
+type privacyHierarchyInventoriedLeafV4 struct {
+	privacyHierarchyInventoriedLeafV3
+	Approval            *store.OperationApprovalUse `json:"approval,omitempty"`
+	CSRSHA256           string                      `json:"csr_sha256,omitempty"`
+	RequestedTTLSeconds int64                       `json:"requested_ttl_seconds,omitempty"`
+	ProfileName         string                      `json:"profile_name,omitempty"`
+	ProfileID           string                      `json:"profile_id,omitempty"`
+	ProfileVersion      int                         `json:"profile_version,omitempty"`
+	ProfileSpecDigest   string                      `json:"profile_spec_digest,omitempty"`
+}
+
 func privacyRules(rules ...events.PrivacyFieldRule) events.PrivacyEventPolicy {
 	return events.PrivacyEventPolicy{Rules: rules}
 }
@@ -399,6 +410,29 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/approval/evidence_refs", clear),
 		privacyRule("/approval/issuance", opaque),
 		privacyRule("/approval_binding", opaque),
+	)
+	managedLeafV3 := privacyRules(
+		privacyRule("/id", opaque), privacyRule("/ca_id", opaque),
+		privacyRule("/subject", token), privacyRule("/sans/*", token),
+		privacyRule("/issuer", opaque), privacyRule("/serial", opaque),
+		privacyRule("/fingerprint", opaque), privacyRule("/key_algorithm", opaque),
+		privacyRule("/not_before", opaque), privacyRule("/not_after", opaque),
+		privacyRule("/certificate_der", opaque), privacyRule("/certificate_pem", opaque),
+		privacyRule("/key_origin", opaque), privacyRule("/requested_ca_id", opaque),
+		privacyRule("/rotation_routed", opaque), privacyRule("/migration_exact_authority", opaque),
+	)
+	managedLeafV4 := managedLeafV3
+	managedLeafV4.Rules = append(append([]events.PrivacyFieldRule{}, managedLeafV3.Rules...),
+		privacyRule("/csr_sha256", opaque), privacyRule("/requested_ttl_seconds", opaque),
+		privacyRule("/profile_name", opaque), privacyRule("/profile_id", opaque),
+		privacyRule("/profile_version", opaque), privacyRule("/profile_spec_digest", opaque),
+		privacyRule("/approval/request_id", opaque), privacyRule("/approval/intent_digest", opaque),
+		privacyRule("/approval/requester", exact), privacyRule("/approval/resource_kind", opaque),
+		privacyRule("/approval/resource_id", opaque), privacyRule("/approval/action", opaque),
+		privacyRule("/approval/from_state", opaque), privacyRule("/approval/to_state", opaque),
+		privacyRule("/approval/target_version", opaque), privacyRule("/approval/required_approvals", opaque),
+		privacyRule("/approval/reason", opaque), privacyRule("/approval/evidence_refs", opaque),
+		privacyRule("/approval/issuance", opaque),
 	)
 	issuanceRequestOpened := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/subject", token),
@@ -1332,24 +1366,16 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventCertificateRevocationBatchApplied, 1}:                                          revocationBatchPrivacyPolicy(),
 		{EventCertificateRevocationBatchApplied, CertificateExternalRevocationSchemaVersion}: revocationBatchPrivacyPolicy(),
 		{EventCertificateRecorded, 1}:                                                        certificateRecorded,
-		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}: privacyRules(
-			privacyRule("/id", opaque), privacyRule("/ca_id", opaque),
-			privacyRule("/subject", token), privacyRule("/sans/*", token),
-			privacyRule("/issuer", opaque), privacyRule("/serial", opaque),
-			privacyRule("/fingerprint", opaque), privacyRule("/key_algorithm", opaque),
-			privacyRule("/not_before", opaque), privacyRule("/not_after", opaque),
-			privacyRule("/certificate_der", opaque), privacyRule("/certificate_pem", opaque),
-			privacyRule("/key_origin", opaque), privacyRule("/requested_ca_id", opaque),
-			privacyRule("/rotation_routed", opaque), privacyRule("/migration_exact_authority", opaque),
-		),
-		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:            approvedCertificate,
-		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:            anchoredCertificate,
-		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:         observedCertificate,
-		{EventCertificateCustodyAttested, 1}:                                         certificateCustodyAttested,
-		{EventCertificateCustodyDeviceAttested, 1}:                                   certificateCustodyDeviceAttested,
-		{EventPrivacySubjectErased, 1}:                                               privacyErasedV1,
-		{EventPrivacySubjectErased, PrivacySubjectErasedOperationEventSchemaVersion}: privacyErasedV2,
-		{EventPrivacySubjectErased, PrivacySubjectErasedEventSchemaVersion}:          privacyErasedV3,
+		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          managedLeafV3,
+		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  managedLeafV4,
+		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    approvedCertificate,
+		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    anchoredCertificate,
+		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 observedCertificate,
+		{EventCertificateCustodyAttested, 1}:                                                 certificateCustodyAttested,
+		{EventCertificateCustodyDeviceAttested, 1}:                                           certificateCustodyDeviceAttested,
+		{EventPrivacySubjectErased, 1}:                                                       privacyErasedV1,
+		{EventPrivacySubjectErased, PrivacySubjectErasedOperationEventSchemaVersion}:         privacyErasedV2,
+		{EventPrivacySubjectErased, PrivacySubjectErasedEventSchemaVersion}:                  privacyErasedV3,
 		{EventPrivacyRetentionEnforced, 1}: privacyRules(
 			privacyRule("/run_id", opaque), privacyRule("/requested_by_ref", opaque),
 			privacyRule("/cutoffs", opaque), privacyRule("/counts", opaque),
@@ -1974,6 +2000,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventCertificateRevocationBatchApplied, CertificateExternalRevocationSchemaVersion}: privacyPayloadShape[CertificateRevocationBatchApplied](),
 		{EventCertificateRecorded, 1}:                                                        privacyPayloadShape[privacyCertificateRecordedV1](),
 		{EventCAEndEntityIssued, CAEndEntityInventorySchemaVersion}:                          privacyPayloadShape[privacyHierarchyInventoriedLeafV3](),
+		{EventCAEndEntityIssued, CAEndEntityApprovedInventorySchemaVersion}:                  privacyPayloadShape[privacyHierarchyInventoriedLeafV4](),
 		{EventCertificateRecorded, CertificateApprovalEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV3](),
 		{EventCertificateRecorded, CertificateValidityEventSchemaVersion}:                    privacyPayloadShape[privacyCertificateRecordedV4](),
 		{EventCertificateRecorded, CertificateObservationEventSchemaVersion}:                 privacyPayloadShape[privacyCertificateObservedV5](),

@@ -466,7 +466,7 @@ func payloadChange(p Payload) (change, bool) {
 func (b *keyBuilder) rememberManagedLeaf(e eventspec.Event, dep Dependent) error {
 	if e.Type != caevent.EventCAEndEntityIssued ||
 		(e.SchemaVersion != caevent.CAIssuedCertificateEvidenceSchemaVersion &&
-			e.SchemaVersion != caevent.CAEndEntityInventorySchemaVersion) {
+			!caevent.ManagedLeafInventoryVersion(e.SchemaVersion)) {
 		return nil
 	}
 	var issued struct {

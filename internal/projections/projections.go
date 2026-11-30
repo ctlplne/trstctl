@@ -2130,24 +2130,62 @@ const CASecretInventorySchemaVersion = caevent.CASecretInventorySchemaVersion
 // for both inventory and the CA responder serial. Older responder-only events
 // retain their original projection contract during replay.
 const CAEndEntityInventorySchemaVersion = caevent.CAEndEntityInventorySchemaVersion
+const CAEndEntityApprovedInventorySchemaVersion = caevent.CAEndEntityApprovedInventorySchemaVersion
 
 type CAEndEntityInventoried struct {
-	ID                      string     `json:"id"`
-	CAID                    string     `json:"ca_id"`
-	Subject                 string     `json:"subject"`
-	SANs                    []string   `json:"sans"`
-	Issuer                  string     `json:"issuer"`
-	Serial                  string     `json:"serial"`
-	Fingerprint             string     `json:"fingerprint"`
-	KeyAlgorithm            string     `json:"key_algorithm"`
-	NotBefore               *time.Time `json:"not_before"`
-	NotAfter                *time.Time `json:"not_after"`
-	CertificateDER          []byte     `json:"certificate_der"`
-	CertificatePEM          []byte     `json:"certificate_pem"`
-	KeyOrigin               string     `json:"key_origin"`
-	RequestedCAID           string     `json:"requested_ca_id,omitempty"`
-	RotationRouted          bool       `json:"rotation_routed,omitempty"`
-	MigrationExactAuthority bool       `json:"migration_exact_authority,omitempty"`
+	ID                      string                      `json:"id"`
+	CAID                    string                      `json:"ca_id"`
+	Subject                 string                      `json:"subject"`
+	SANs                    []string                    `json:"sans"`
+	Issuer                  string                      `json:"issuer"`
+	Serial                  string                      `json:"serial"`
+	Fingerprint             string                      `json:"fingerprint"`
+	KeyAlgorithm            string                      `json:"key_algorithm"`
+	NotBefore               *time.Time                  `json:"not_before"`
+	NotAfter                *time.Time                  `json:"not_after"`
+	CertificateDER          []byte                      `json:"certificate_der"`
+	CertificatePEM          []byte                      `json:"certificate_pem"`
+	KeyOrigin               string                      `json:"key_origin"`
+	RequestedCAID           string                      `json:"requested_ca_id,omitempty"`
+	RotationRouted          bool                        `json:"rotation_routed,omitempty"`
+	MigrationExactAuthority bool                        `json:"migration_exact_authority,omitempty"`
+	Approval                *store.OperationApprovalUse `json:"approval,omitempty"`
+	CSRSHA256               string                      `json:"csr_sha256,omitempty"`
+	RequestedTTLSeconds     int64                       `json:"requested_ttl_seconds,omitempty"`
+	ProfileName             string                      `json:"profile_name,omitempty"`
+	ProfileID               string                      `json:"profile_id,omitempty"`
+	ProfileVersion          int                         `json:"profile_version,omitempty"`
+	ProfileSpecDigest       string                      `json:"profile_spec_digest,omitempty"`
+}
+
+// ValidateManagedLeafApprovalBinding keeps the reviewed request and the
+// certificate event on the same immutable issuer, CSR, validity and profile.
+func ValidateManagedLeafApprovalBinding(pl CAEndEntityInventoried, schemaVersion int) error {
+	if schemaVersion != CAEndEntityApprovedInventorySchemaVersion {
+		if pl.Approval != nil || pl.CSRSHA256 != "" || pl.RequestedTTLSeconds != 0 ||
+			pl.ProfileName != "" || pl.ProfileID != "" || pl.ProfileVersion != 0 || pl.ProfileSpecDigest != "" {
+			return errors.New("projections: managed CA inventory version has undeclared approval evidence")
+		}
+		return nil
+	}
+	if pl.Approval == nil || pl.Approval.RequestID == "" || pl.CSRSHA256 == "" ||
+		pl.RequestedTTLSeconds <= 0 || pl.Approval.ResourceKind != "ca_authority" ||
+		pl.Approval.ResourceID != pl.CAID || pl.Approval.Action != "issue" ||
+		pl.Approval.FromState != "active" || pl.Approval.ToState != "issued" ||
+		pl.Approval.TargetVersion != 1 ||
+		!slices.Equal(pl.Approval.EvidenceRefs, caevent.ManagedLeafApprovalEvidence(
+			pl.CSRSHA256, pl.RequestedTTLSeconds, pl.ProfileName, pl.ProfileID,
+			pl.ProfileVersion, pl.ProfileSpecDigest, pl.RequestedCAIDOrCAID(), pl.CAID)) {
+		return errors.New("projections: managed CA approval does not bind the issued leaf")
+	}
+	return nil
+}
+
+func (pl CAEndEntityInventoried) RequestedCAIDOrCAID() string {
+	if pl.RequestedCAID != "" {
+		return pl.RequestedCAID
+	}
+	return pl.CAID
 }
 
 // CAIssuedCertificate is a responder-only issued-serial event. It is used by
@@ -6019,7 +6057,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCARootCreated:                            {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAAuthorityImported:                      {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAIntermediateCreated:                    {1: true, CAAuthorityCreatedEventSchemaVersion: true},
-	EventCAEndEntityIssued:                        {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CAEndEntityInventorySchemaVersion: true},
+	EventCAEndEntityIssued:                        {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CAEndEntityInventorySchemaVersion: true, CAEndEntityApprovedInventorySchemaVersion: true},
 	EventCAAuthorityRotated:                       {1: true},
 	EventCAAuthorityRekeyed:                       {1: true},
 	EventCAAuthorityRevoked:                       {1: true},
@@ -7452,9 +7490,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 			return p.store.EnsureCertificateCRLPublicationTx(ctx, tx, e.TenantID, e.ID, pl.CAID)
 		}
-		if schemaVersionOf(e) == CAEndEntityInventorySchemaVersion {
+		if caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)) {
 			var pl CAEndEntityInventoried
 			if err := decode(e, &pl); err != nil {
+				return err
+			}
+			if err := ValidateManagedLeafApprovalBinding(pl, schemaVersionOf(e)); err != nil {
 				return err
 			}
 			info, err := certinfo.Inspect(pl.CertificateDER)
@@ -7497,6 +7538,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 			if err := cryptoboundary.VerifyLeafSignedByCA(pl.CertificateDER, caDER); err != nil {
 				return fmt.Errorf("projections: managed CA leaf signature disagrees with issuer: %w", err)
+			}
+			if pl.Approval != nil {
+				if err := p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *pl.Approval, e.ID, e.Time); err != nil {
+					return err
+				}
 			}
 			if err := p.store.ApplyCertificateRecordedTx(ctx, tx, store.Certificate{
 				ID: pl.ID, TenantID: e.TenantID, CAID: pl.CAID,

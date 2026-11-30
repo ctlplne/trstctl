@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
@@ -43,7 +44,7 @@ func certificateIssuanceReceipt(e events.Event) (store.CertificateIssuanceReceip
 		return summary, nil
 	}
 	if (e.Type == EventCAIssuedCertificate && schemaVersionOf(e) != CASecretInventorySchemaVersion) ||
-		(e.Type == EventCAEndEntityIssued && schemaVersionOf(e) != CAEndEntityInventorySchemaVersion) {
+		(e.Type == EventCAEndEntityIssued && !caevent.ManagedLeafInventoryVersion(schemaVersionOf(e))) {
 		summary.Status = "unverifiable"
 		if schemaVersionOf(e) != CAIssuedCertificateEvidenceSchemaVersion {
 			return summary, nil

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"testing"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
@@ -19,11 +20,17 @@ import (
 
 type managedCALeafGateService struct {
 	CAHierarchyService
-	issueCalls int
+	issueCalls    int
+	issuedRequest CAIssueLeafRequest
 }
 
-func (s *managedCALeafGateService) IssueLeaf(context.Context, string, string, CAIssueLeafRequest) (CAIssuedLeaf, error) {
+func (s *managedCALeafGateService) EvaluateLeaf(_ context.Context, _ string, id string, _ CAIssueLeafRequest) (CALeafEvaluation, error) {
+	return CALeafEvaluation{Allowed: true, CAID: id}, nil
+}
+
+func (s *managedCALeafGateService) IssueLeaf(_ context.Context, _, _ string, req CAIssueLeafRequest) (CAIssuedLeaf, error) {
 	s.issueCalls++
+	s.issuedRequest = req
 	return CAIssuedLeaf{Serial: "issued"}, nil
 }
 
@@ -54,11 +61,13 @@ func TestManagedCALeafRequiresConfiguredIssuanceGate(t *testing.T) {
 		name            string
 		policyAllow     bool
 		requireApproval bool
+		approved        bool
 		wantStatus      int
 		wantCalls       int
 	}{
 		{name: "policy denies issuance", wantStatus: http.StatusForbidden},
-		{name: "approval requires an exact authority", policyAllow: true, requireApproval: true, wantStatus: http.StatusForbidden},
+		{name: "approval waits for review", policyAllow: true, requireApproval: true, wantStatus: http.StatusForbidden},
+		{name: "approved issuance carries exact authority", policyAllow: true, requireApproval: true, approved: true, wantStatus: http.StatusCreated, wantCalls: 1},
 		{name: "policy permits issuance", policyAllow: true, wantStatus: http.StatusCreated, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,7 +76,7 @@ func TestManagedCALeafRequiresConfiguredIssuanceGate(t *testing.T) {
 			handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
 				WithInsecureHeaderResolver(), WithCAHierarchy(service),
 				WithMutationGate(MutationGate{Policy: decision, Profile: "default-tls",
-					RequireApproval: tc.requireApproval, Checker: &fakeChecker{approved: true}}))
+					RequireApproval: tc.requireApproval, Checker: &fakeChecker{approved: tc.approved}}))
 			body, err := json.Marshal(caIssueLeafJSON{
 				CSRPem:     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})),
 				TTLSeconds: 3600,
@@ -97,6 +106,14 @@ func TestManagedCALeafRequiresConfiguredIssuanceGate(t *testing.T) {
 			if names, ok := decision.inputs[0].Attrs["dns_names"].([]string); !ok ||
 				!slices.Equal(names, []string{"service.example.test"}) {
 				t.Fatalf("issuance policy names=%+v", decision.inputs[0].Attrs["dns_names"])
+			}
+			if tc.approved {
+				issued := service.issuedRequest
+				if issued.Approval == nil || issued.ApprovedCAID != caID ||
+					!slices.Equal(issued.Approval.EvidenceRefs, caevent.ManagedLeafApprovalEvidence(
+						crypto.SHA256Hex(csr), 3600, "default-tls", "", 0, "", caID, caID)) {
+					t.Fatalf("managed CA approval binding=%+v", issued)
+				}
 			}
 		})
 	}

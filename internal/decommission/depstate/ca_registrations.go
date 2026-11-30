@@ -38,7 +38,7 @@ func CARegistrations(e eventspec.Event) ([]DependencyRegisteredV1, error) {
 		}
 		keyID = leaf.CAID
 		switch {
-		case e.Type == caevent.EventCAEndEntityIssued && e.SchemaVersion == caevent.CAEndEntityInventorySchemaVersion:
+		case e.Type == caevent.EventCAEndEntityIssued && caevent.ManagedLeafInventoryVersion(e.SchemaVersion):
 			if leaf.ID == "" {
 				return nil, fmt.Errorf("depstate: managed CA leaf requires inventory id")
 			}

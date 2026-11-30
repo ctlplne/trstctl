@@ -974,6 +974,21 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	if err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
+	if req.Approval != nil {
+		if req.ApprovedCAID == "" || ca.ID != req.ApprovedCAID {
+			return api.CAIssuedLeaf{}, fmt.Errorf("%w: approved issuer or profile changed", api.ErrCAHierarchyConflict)
+		}
+		if req.ProfileID != "" {
+			active, err := h.store.GetActiveProfile(ctx, tenantID, req.ProfileName)
+			if err != nil {
+				return api.CAIssuedLeaf{}, err
+			}
+			if active.ID != req.ProfileID || active.Version != req.ProfileVersion ||
+				store.ProfileSpecDigest(active.Spec) != req.ProfileSpecDigest {
+				return api.CAIssuedLeaf{}, fmt.Errorf("%w: approved profile changed", api.ErrCAHierarchyConflict)
+			}
+		}
+	}
 	// A key the tenant recorded as compromised is refused before the authority
 	// is asked to sign, as on every other certifying path.
 	if err := refuseCompromisedLeafKey(ctx, h.store, tenantID, req.CSRDER); err != nil {
@@ -1018,15 +1033,32 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 		event.RequestedCAID = requestedCA.ID
 		event.RotationRouted = true
 	}
+	schemaVersion := projections.CAEndEntityInventorySchemaVersion
+	eventID := ""
+	if req.Approval != nil {
+		eventID = uuid.NewString()
+		event.Approval = req.Approval
+		event.CSRSHA256 = crypto.SHA256Hex(req.CSRDER)
+		event.RequestedTTLSeconds = req.TTLSeconds
+		event.ProfileName = req.ProfileName
+		event.ProfileID = req.ProfileID
+		event.ProfileVersion = req.ProfileVersion
+		event.ProfileSpecDigest = req.ProfileSpecDigest
+		if err := projections.ValidateManagedLeafApprovalBinding(event,
+			projections.CAEndEntityApprovedInventorySchemaVersion); err != nil {
+			return api.CAIssuedLeaf{}, err
+		}
+		schemaVersion = projections.CAEndEntityApprovedInventorySchemaVersion
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
 	if _, err := appendAndProjectOrderedCertificateMetadata(ctx, h.store, h.log, events.Event{
-		Type: projections.EventCAEndEntityIssued, TenantID: tenantID,
-		SchemaVersion: projections.CAEndEntityInventorySchemaVersion, Data: payload,
+		ID: eventID, Type: projections.EventCAEndEntityIssued, TenantID: tenantID,
+		SchemaVersion: schemaVersion, Data: payload,
 	}); err != nil {
-		return api.CAIssuedLeaf{}, err
+		return api.CAIssuedLeaf{}, caHierarchyConflict(err)
 	}
 	return api.CAIssuedLeaf{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
 }
@@ -1919,7 +1951,14 @@ func caHierarchyConflict(err error) error {
 		errors.Is(err, store.ErrKeyCeremonyPurposeMismatch),
 		errors.Is(err, store.ErrSelfApproval),
 		errors.Is(err, store.ErrAnonymousApproval),
-		errors.Is(err, store.ErrCASignerHandleClaimed):
+		errors.Is(err, store.ErrCASignerHandleClaimed),
+		errors.Is(err, store.ErrApprovalDrifted),
+		errors.Is(err, store.ErrApprovalConsumed),
+		errors.Is(err, store.ErrApprovalExpired),
+		errors.Is(err, store.ErrApprovalSuperseded),
+		errors.Is(err, store.ErrApprovalNotReady),
+		errors.Is(err, store.ErrApprovalDigestMismatch),
+		errors.Is(err, store.ErrApprovalRequestNotFound):
 		return fmt.Errorf("%w: %v", api.ErrCAHierarchyConflict, err)
 	default:
 		return err
