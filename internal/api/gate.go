@@ -233,6 +233,10 @@ func (g MutationGate) checkWithApproval(ctx context.Context, p authz.Principal, 
 }
 
 func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope) (*ApprovalAuthority, error) {
+	return g.checkWithApprovalScopeAttrs(ctx, p, tenantID, identityID, to, resource, intent, target, nil)
+}
+
+func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope, attrs map[string]any) (*ApprovalAuthority, error) {
 	action, privileged, ok := privilegedActionFor(to)
 	if !ok {
 		// Not an issue/deploy/revoke transition — out of this gate's scope; the
@@ -280,6 +284,7 @@ func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Princi
 			Profile:  g.Profile,
 			Subject:  identityID,
 			Actor:    p.Subject,
+			Attrs:    attrs,
 		}
 		d, err := g.Policy.Evaluate(ctx, in)
 		switch {

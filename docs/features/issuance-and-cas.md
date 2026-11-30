@@ -294,6 +294,11 @@ The served hierarchy API lives at `/api/v1/ca/ceremonies/preview`,
 `/api/v1/ca/authorities/{id}/cross-sign`, offline-root successor/cross-certificate
 import at `/api/v1/ca/authorities/{id}/offline-rekey`, and offline-root-produced
 cross-certificate verification at `/api/v1/ca/authorities/{id}/offline-cross-signs`.
+The direct managed-CA leaf route evaluates the configured issuance policy against
+the requested authority, CSR digest and names, and requested lifetime before it
+signs. When deployment dual control is required, this route refuses issuance
+until an exact approval can be consumed with its certificate event; use an
+approved identity lifecycle issuance path for that workflow.
 Online root/intermediate private keys live only in the isolated signing service,
 referenced by signer handles; the control plane stores certificates, chains,
 metadata, and ceremony state, never the CA private key. Existing-CA import verifies a

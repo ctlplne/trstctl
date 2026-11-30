@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -855,6 +856,33 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		block, _ := pem.Decode([]byte(req.CSRPem))
 		if block == nil || block.Type != "CERTIFICATE REQUEST" {
 			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block")
+		}
+		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+		if !ok || principal.Subject == "" {
+			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
+		}
+		csr, err := crypto.InspectOpaqueCSR(block.Bytes)
+		if err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
+		}
+		gate := a.gate
+		if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
+		}
+		csrDigest := crypto.SHA256Hex(block.Bytes)
+		_, err = gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, id, orchestrator.StateIssued,
+			map[string]string{"issuer": id, "profile": gate.Profile, "csr_sha256": csrDigest}, nil,
+			authz.Scope{TenantID: tenantID, Issuer: id, Profile: gate.Profile},
+			map[string]any{"issuer_id": id, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
+				"dns_names": csr.Info.DNSNames, "ip_addresses": csr.Info.IPAddresses,
+				"email_addresses": csr.Info.EmailAddresses, "uris": csr.Info.URIs,
+				"requested_ekus": csr.Info.RequestedEKUs})
+		if err != nil {
+			var denial *gateError
+			if errors.As(err, &denial) {
+				return 0, nil, errStatus(denial.status, denial.detail)
+			}
+			return 0, nil, err
 		}
 		issued, err := a.caHierarchy.IssueLeaf(ctx, tenantID, id, CAIssueLeafRequest{
 			CSRDER:     block.Bytes,
