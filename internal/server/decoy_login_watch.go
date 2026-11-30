@@ -25,6 +25,14 @@ import (
 // establishes no session.
 
 const defaultDecoyLoginWatchInterval = 30 * time.Second
+const defaultDecoyProviderReadTimeout = 5 * time.Second
+const defaultDecoyTenantWatchTimeout = 20 * time.Second
+const defaultDecoyWatchAlertTimeout = 5 * time.Second
+const decoyTenantWatchWorkers = 4
+
+func decoyProviderReadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, defaultDecoyProviderReadTimeout)
+}
 
 // defaultDecoyWatchGapGrace is how long a decoy login may go unread before
 // its monitoring gap is recorded and alerted (Q6-L10): long enough that a
@@ -153,7 +161,9 @@ func (s *Server) watchDecoyAuthLogs(ctx context.Context, tenantID string, decoys
 			byRole[decoy.DBRole] = decoy
 		}
 		key := tenantID + "/" + provider.Name()
-		refusals, next, err := reader.DecoyFailedLogins(ctx, s.decoyAuthLogs.get(key), roles)
+		readCtx, cancel := decoyProviderReadContext(ctx)
+		refusals, next, err := reader.DecoyFailedLogins(readCtx, s.decoyAuthLogs.get(key), roles)
+		cancel()
 		if err != nil {
 			for _, decoy := range watched {
 				failed[decoy.ID] = fmt.Errorf("refused sign-ins unreadable: %w", err)
@@ -250,12 +260,6 @@ func (s *Server) WatchDecoyLoginsOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var firstErr error
-	note := func(err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
 	// Q6-L10: a decoy that stays unreadable past the grace records a
 	// monitoring gap (one alert through the outbox); reading it again closes
 	// the gap.
@@ -264,74 +268,167 @@ func (s *Server) WatchDecoyLoginsOnce(ctx context.Context) error {
 		grace = defaultDecoyWatchGapGrace
 	}
 	now := time.Now().UTC()
+	return runTenantDecoyChecks(ctx, tenants, func(parent context.Context, tenantID string) error {
+		tenantCtx, cancel := context.WithTimeout(parent, defaultDecoyTenantWatchTimeout)
+		defer cancel()
+		return s.watchDecoyTenant(tenantCtx, parent, tenantID, grace, now)
+	})
+}
+
+func runTenantDecoyChecks(ctx context.Context, tenants []string, check func(context.Context, string) error) error {
+	if len(tenants) == 0 {
+		return nil
+	}
+	jobs := make(chan string)
+	results := make(chan error, len(tenants))
+	workers := min(decoyTenantWatchWorkers, len(tenants))
+	for range workers {
+		go func() {
+			for tenantID := range jobs {
+				results <- check(ctx, tenantID)
+			}
+		}()
+	}
+	scheduled := 0
 	for _, tenantID := range tenants {
-		decoys, err := s.store.ListActiveDatabaseDecoys(ctx, tenantID)
-		if err != nil {
-			note(err)
+		select {
+		case jobs <- tenantID:
+			scheduled++
+		case <-ctx.Done():
+			close(jobs)
+			return ctx.Err()
+		}
+	}
+	close(jobs)
+	var firstErr error
+	for range scheduled {
+		select {
+		case err := <-results:
+			if firstErr == nil && err != nil {
+				firstErr = err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return firstErr
+}
+
+func (s *Server) watchDecoyTenant(ctx, parent context.Context, tenantID string, grace time.Duration, now time.Time) error {
+	var firstErr error
+	note := func(err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	var alertDeadline time.Time
+	decoys, err := s.store.ListActiveDatabaseDecoys(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	providers := s.secretIntegrations.dynamicProvidersForTenant(tenantID)
+	// Q6-L6: refused sign-ins first, from the providers that watch them.
+	refused, authLogFailed := s.watchDecoyAuthLogs(ctx, tenantID, decoys, providers)
+	for _, decoy := range decoys {
+		if refused[decoy.ID] {
+			s.decoyWatchFailures.read(decoy.ID)
 			continue
 		}
-		providers := s.secretIntegrations.dynamicProvidersForTenant(tenantID)
-		// Q6-L6: refused sign-ins first, from the providers that watch them.
-		refused, authLogFailed := s.watchDecoyAuthLogs(ctx, tenantID, decoys, providers)
-		for _, decoy := range decoys {
-			if refused[decoy.ID] {
-				s.decoyWatchFailures.read(decoy.ID)
-				continue
+		unwatched := func(cause error) {
+			note(fmt.Errorf("decoy %s: %w", decoy.ID, cause))
+			since := s.decoyWatchFailures.failing(decoy.ID, now)
+			if decoy.WatchGapSince != nil || now.Sub(since) < grace {
+				return
 			}
-			unwatched := func(cause error) {
-				note(fmt.Errorf("decoy %s: %w", decoy.ID, cause))
-				since := s.decoyWatchFailures.failing(decoy.ID, now)
-				if decoy.WatchGapSince != nil || now.Sub(since) < grace {
-					return
-				}
-				if err := s.orch.OpenHoneyTokenWatchGap(ctx, tenantID, decoy.ID, cause.Error(), since); err != nil {
-					note(fmt.Errorf("decoy %s: record its monitoring gap: %w", decoy.ID, err))
-				}
+			if alertDeadline.IsZero() {
+				alertDeadline = time.Now().Add(defaultDecoyWatchAlertTimeout)
 			}
-			watched := func() {
-				// Q6-L6: a decoy whose refused sign-ins cannot be read is not
-				// fully watched, however its session counter reads.
-				if cause := authLogFailed[decoy.ID]; cause != nil {
-					unwatched(cause)
-					return
-				}
-				s.decoyWatchFailures.read(decoy.ID)
-				if decoy.WatchGapSince == nil {
-					return
-				}
-				if err := s.orch.CloseHoneyTokenWatchGap(ctx, tenantID, decoy.ID); err != nil {
-					note(fmt.Errorf("decoy %s: close its monitoring gap: %w", decoy.ID, err))
-				}
-			}
-			// Q6-L9: a decoy lives as long as its lease. Once the lease has
-			// ended, its login and database are gone or going: one last read
-			// still catches a use before the end, then the decoy retires, so it
-			// no longer reads as watching.
-			ended, err := s.decoyLeaseEnded(ctx, tenantID, decoy.DBLeaseID)
+			writeCtx, cancel := context.WithDeadline(parent, alertDeadline)
+			err := s.orch.OpenHoneyTokenWatchGap(writeCtx, tenantID, decoy.ID, cause.Error(), since)
+			cancel()
 			if err != nil {
+				note(fmt.Errorf("decoy %s: record its monitoring gap: %w", decoy.ID, err))
+			}
+		}
+		watched := func() {
+			// Q6-L6: a decoy whose refused sign-ins cannot be read is not
+			// fully watched, however its session counter reads.
+			if cause := authLogFailed[decoy.ID]; cause != nil {
+				unwatched(cause)
+				return
+			}
+			s.decoyWatchFailures.read(decoy.ID)
+			if decoy.WatchGapSince == nil {
+				return
+			}
+			if err := s.orch.CloseHoneyTokenWatchGap(ctx, tenantID, decoy.ID); err != nil {
+				note(fmt.Errorf("decoy %s: close its monitoring gap: %w", decoy.ID, err))
+			}
+		}
+		// Q6-L9: a decoy lives as long as its lease. Once the lease has
+		// ended, its login and database are gone or going: one last read
+		// still catches a use before the end, then the decoy retires, so it
+		// no longer reads as watching.
+		if ctx.Err() != nil {
+			unwatched(ctx.Err())
+			continue
+		}
+		ended, err := s.decoyLeaseEnded(ctx, tenantID, decoy.DBLeaseID)
+		if err != nil {
+			if ctx.Err() != nil {
+				unwatched(ctx.Err())
+			} else {
 				note(fmt.Errorf("decoy %s: %w", decoy.ID, err))
+			}
+			continue
+		}
+		retire := func() {
+			if err := s.orch.RevokeHoneyToken(ctx, tenantID, decoy.ID); err != nil {
+				note(fmt.Errorf("decoy %s: retire after its lease ended: %w", decoy.ID, err))
+			}
+		}
+		var reader decoySessionReader
+		for _, provider := range providers {
+			if provider.Name() == decoy.DBProviderID {
+				reader, _ = provider.(decoySessionReader)
+			}
+		}
+		if reader == nil {
+			if ended {
+				retire()
 				continue
 			}
-			retire := func() {
-				if err := s.orch.RevokeHoneyToken(ctx, tenantID, decoy.ID); err != nil {
-					note(fmt.Errorf("decoy %s: retire after its lease ended: %w", decoy.ID, err))
-				}
-			}
-			var reader decoySessionReader
-			for _, provider := range providers {
-				if provider.Name() == decoy.DBProviderID {
-					reader, _ = provider.(decoySessionReader)
-				}
-			}
-			if reader == nil {
-				if ended {
-					retire()
-					continue
-				}
-				unwatched(fmt.Errorf("provider %q is not configured for decoy logins", decoy.DBProviderID))
+			unwatched(fmt.Errorf("provider %q is not configured for decoy logins", decoy.DBProviderID))
+			continue
+		}
+		readCtx, cancelRead := decoyProviderReadContext(ctx)
+		counter, exists, err := reader.DecoyCounter(readCtx, decoy.DBRole)
+		cancelRead()
+		if err != nil {
+			if ended {
+				retire()
 				continue
 			}
-			counter, exists, err := reader.DecoyCounter(ctx, decoy.DBRole)
+			unwatched(err)
+			continue
+		}
+		sessions := counter.Sessions
+		// Q6-L7: a statistics reset during the decoy's life zeroed its
+		// counter, so a use before it is not counted: recorded once as a
+		// monitoring gap (one warning alert), which the next read closes.
+		if exists && counter.StatsReset != nil && counter.StatsReset.After(decoy.CreatedAt) && decoy.WatchGapSince == nil &&
+			(decoy.StatsResetSeen == nil || counter.StatsReset.After(*decoy.StatsResetSeen)) {
+			if err := s.orch.RecordDecoyStatsReset(ctx, tenantID, decoy.ID, *counter.StatsReset); err != nil {
+				note(fmt.Errorf("decoy %s: record its statistics reset: %w", decoy.ID, err))
+			}
+		}
+		database := dynsecret.DecoyDatabaseName(decoy.DBRole)
+		if !exists || sessions == 0 {
+			// Q6-L8: a session in another database open to PUBLIC does not
+			// count on the decoy's own; the live sessions name it.
+			readCtx, cancelRead := decoyProviderReadContext(ctx)
+			elsewhere, err := reader.DecoyElsewhere(readCtx, decoy.DBRole)
+			cancelRead()
 			if err != nil {
 				if ended {
 					retire()
@@ -340,46 +437,22 @@ func (s *Server) WatchDecoyLoginsOnce(ctx context.Context) error {
 				unwatched(err)
 				continue
 			}
-			sessions := counter.Sessions
-			// Q6-L7: a statistics reset during the decoy's life zeroed its
-			// counter, so a use before it is not counted: recorded once as a
-			// monitoring gap (one warning alert), which the next read closes.
-			if exists && counter.StatsReset != nil && counter.StatsReset.After(decoy.CreatedAt) && decoy.WatchGapSince == nil &&
-				(decoy.StatsResetSeen == nil || counter.StatsReset.After(*decoy.StatsResetSeen)) {
-				if err := s.orch.RecordDecoyStatsReset(ctx, tenantID, decoy.ID, *counter.StatsReset); err != nil {
-					note(fmt.Errorf("decoy %s: record its statistics reset: %w", decoy.ID, err))
+			if len(elsewhere) == 0 {
+				switch {
+				case ended:
+					retire()
+				case !exists:
+					unwatched(errors.New("its database is gone while its lease is active"))
+				default:
+					watched()
 				}
+				continue
 			}
-			database := dynsecret.DecoyDatabaseName(decoy.DBRole)
-			if !exists || sessions == 0 {
-				// Q6-L8: a session in another database open to PUBLIC does not
-				// count on the decoy's own; the live sessions name it.
-				elsewhere, err := reader.DecoyElsewhere(ctx, decoy.DBRole)
-				if err != nil {
-					if ended {
-						retire()
-						continue
-					}
-					unwatched(err)
-					continue
-				}
-				if len(elsewhere) == 0 {
-					switch {
-					case ended:
-						retire()
-					case !exists:
-						unwatched(errors.New("its database is gone while its lease is active"))
-					default:
-						watched()
-					}
-					continue
-				}
-				database = elsewhere[0]
-			}
-			watched()
-			if err := s.orch.RecordHoneyTokenTrigger(ctx, tenantID, decoy.ID, "LOGIN", "postgres/"+database); err != nil {
-				note(fmt.Errorf("decoy %s: %w", decoy.ID, err))
-			}
+			database = elsewhere[0]
+		}
+		watched()
+		if err := s.orch.RecordHoneyTokenTrigger(ctx, tenantID, decoy.ID, "LOGIN", "postgres/"+database); err != nil {
+			note(fmt.Errorf("decoy %s: %w", decoy.ID, err))
 		}
 	}
 	return firstErr

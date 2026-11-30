@@ -61,6 +61,21 @@ func TestAdmittedPostgresProfileMatchesNativeFields(t *testing.T) {
 	}
 }
 
+func TestPostgresAdminConnectionUsesBoundedTimeout(t *testing.T) {
+	for _, raw := range []string{
+		"host=db.test user=reader password=plain dbname=orders sslmode=disable connect_timeout=60",
+		"postgresql://reader:plain@db.test/orders?sslmode=disable&connect_timeout=60",
+	} {
+		config, err := postgresDriverConfig([]byte(raw), nil, dbdsn.Admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.ConnectTimeout != postgresTemplate.ConnectTimeout {
+			t.Fatalf("admin connection timeout = %s, want %s", config.ConnectTimeout, postgresTemplate.ConnectTimeout)
+		}
+	}
+}
+
 // CR-274/CR-071: only an explicit refusal on the fallback socket itself may
 // authorize its plaintext startup. A refusal on another socket is not enough.
 func TestNativePostgresPreferPlaintextRequiresRefusal(t *testing.T) {

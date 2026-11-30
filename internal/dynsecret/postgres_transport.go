@@ -80,7 +80,7 @@ func postgresTargetConfig(target dbdsn.Target, transport *DatabaseTransport) (*p
 		}
 	}
 	if timeout, _ := strconv.Atoi(target.Options["connect_timeout"]); timeout > 0 {
-		config.ConnectTimeout = time.Duration(timeout) * time.Second
+		config.ConnectTimeout = time.Duration(min(timeout, int(postgresTemplate.ConnectTimeout/time.Second))) * time.Second
 	}
 	if negotiation := target.Options["sslnegotiation"]; negotiation != "" {
 		config.SSLNegotiation = negotiation
