@@ -942,6 +942,14 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 		if req.Serial == "" && req.Fingerprint == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "serial or fingerprint is required")
 		}
+		known, err := a.store.AgentCertificateSelectorKnown(ctx, tenantID, agentID, req.Serial, req.Fingerprint)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !known {
+			return 0, nil, errStatus(http.StatusBadRequest,
+				"agent certificate selector is not recorded for this agent; offboard the agent to end its identity")
+		}
 		revokedAt := time.Now().UTC()
 		result, err := a.orch.RevokeAgentCertificate(ctx, tenantID, agentID, req.Agent, req.Serial, req.Fingerprint, req.Reason, revokedAt)
 		if err != nil {

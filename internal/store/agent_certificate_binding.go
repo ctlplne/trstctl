@@ -50,6 +50,26 @@ func (s *Store) AgentCertificateMatches(ctx context.Context, tenantID, agentID, 
 	return
 }
 
+// AgentCertificateSelectorKnown checks that an operator's serial and fingerprint
+// identify the same recorded certificate for this tenant and agent.
+func (s *Store) AgentCertificateSelectorKnown(ctx context.Context, tenantID, agentID, serial, fingerprint string) (bool, error) {
+	serial = normalizeAgentCertSelector(AgentCertSelectorSerial, serial)
+	fingerprint = normalizeAgentCertSelector(AgentCertSelectorFingerprint, fingerprint)
+	if serial == "" && fingerprint == "" {
+		return false, nil
+	}
+	var known bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM agent_certificate_bindings
+			 WHERE tenant_id=$1 AND agent_id=$2
+			   AND ($3='' OR serial=$3)
+			   AND ($4='' OR fingerprint=$4))`,
+			tenantID, agentID, serial, fingerprint).Scan(&known)
+	})
+	return known, err
+}
+
 func (s *Store) ApplyAgentCertificateBindingTx(ctx context.Context, tx pgx.Tx, binding AgentCertificateBinding) error {
 	if binding.TenantID == "" || binding.AgentID == "" || binding.Serial == "" || binding.Fingerprint == "" || binding.NotAfter.IsZero() || binding.EventSeq == 0 {
 		return errors.New("store: incomplete agent certificate binding event")

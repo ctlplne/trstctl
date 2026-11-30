@@ -68,3 +68,37 @@ func TestAgentCertificateSerialFenceMatchesRecordedCanonicalForm(t *testing.T) {
 		t.Fatalf("canonical retry command=%+v created=%t err=%v", command, created, err)
 	}
 }
+
+func TestAgentCertificateSelectorMustMatchBinding(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "selector fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	const agentID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	check := func(tenant, serial, fingerprint string, want bool) {
+		t.Helper()
+		known, err := s.AgentCertificateSelectorKnown(ctx, tenant, agentID, serial, fingerprint)
+		if err != nil || known != want {
+			t.Errorf("tenant=%s serial=%q fingerprint=%q known=%t err=%v, want %t",
+				tenant, serial, fingerprint, known, err, want)
+		}
+	}
+	check(tenantA, "abc", "", false)
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
+			TenantID: tenantA, AgentID: agentID, Serial: "abc", Fingerprint: "f00",
+			NotAfter: time.Now().Add(time.Hour), EventSeq: 1,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(tenantA, "abc", "", true)
+	check(tenantA, "0ABC", "", true)
+	check(tenantA, "", "f00", true)
+	check(tenantA, "abc", "f00", true)
+	check(tenantA, "abd", "", false)
+	check(tenantA, "", "f01", false)
+	check(tenantA, "abc", "f01", false)
+	check(tenantB, "abc", "f00", false)
+}

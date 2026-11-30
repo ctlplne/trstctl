@@ -343,7 +343,10 @@ exact client certificate with its serial or SHA-256 fingerprint. On the agent ho
 without exposing the private key. Hex serials are accepted with the leading zero,
 uppercase letters, or colon separators that certificate tools may display; the
 revocation receipt returns the canonical serial. A malformed or zero serial is
-rejected. The console requires at least one selector and
+rejected. The selector must identify a certificate recorded for that agent;
+an unmatched selector returns HTTP 400 without recording a revocation. If an
+older certificate has no recorded binding, offboard the agent identity. The
+console requires at least one selector and
 explains that the next agent request is refused, including a request on a connection
 opened before revocation. If the certificate cannot be inspected, **Offboard agent**
 denies the whole agent identity. Operators can use the same selector with the API or

@@ -589,6 +589,12 @@ func TestServedAgentChannelCanonicalSerialRevocation(t *testing.T) {
 	if invalidCode != http.StatusBadRequest {
 		t.Fatalf("invalid serial status=%d body=%s, want 400", invalidCode, invalidBody)
 	}
+	unknownCode, unknownBody := secretsReqKey(t, h, http.MethodPost,
+		"/api/v1/agents/"+agentID+"/cert-revocations", token,
+		"agent-serial-binding", map[string]any{"serial": "1"})
+	if unknownCode != http.StatusBadRequest || servedEventCount(t, h, projections.EventAgentCertRevoked) != 0 {
+		t.Fatalf("unmatched serial status=%d body=%s, want 400 and no revocation event", unknownCode, unknownBody)
+	}
 	code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/"+agentID+"/cert-revocations", token, "agent-revoked-cert-rejected", map[string]any{
 		"agent":  agentName,
 		"serial": "0" + strings.ToUpper(a.CertificateSerial()),
