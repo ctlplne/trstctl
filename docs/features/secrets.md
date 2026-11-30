@@ -1715,6 +1715,13 @@ rekey, and shutdown. The served OASIS 1.4 profile is stock-client-tested: Query,
 DiscoverVersions, Create/Register an AES-256 `SymmetricKey`, Get it plain or
 AES-GCM-wrapped (and register the wrapped value back), Locate, Revoke, and Destroy over
 TTLV. Unsupported operations get a KMIP failure response, not an unframed TCP close.
+One RequestMessage may contain at most 32 batch items and at most one Create Key
+Pair item; a larger request receives Invalid Message before tenant key access.
+Each served frame has at most 30 seconds, with no more than two active frames per
+tenant on one listener. A full tenant lane returns a retryable capacity response
+and closes that connection. Each tenant may retain at most 10,000 KMIP managed
+objects, including destroyed object records; further Create, Register, and Create
+Key Pair requests fail while existing objects remain readable and manageable.
 
 The listener also serves key pairs. Create Key Pair generates an RSA (2048, 3072 or
 4096 bits) or ECDSA (P-256 or P-384) pair inside the server; each half links to the

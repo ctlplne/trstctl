@@ -90,11 +90,26 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 	if err != nil {
 		return "", "", err
 	}
+	s.mu.Lock()
+	err = s.catchUpLocked(ctx)
+	if err == nil {
+		err = s.requireManagedObjectCapacityLocked(2)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return "", "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	der, err := crypto.GeneratePKCS8(alg)
 	if err != nil {
 		return "", "", fmt.Errorf("kmip: generate key pair: %w", err)
 	}
 	defer secret.Wipe(der)
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	signer, err := crypto.NewLockedSignerFromPKCS8(alg, der)
 	if err != nil {
 		return "", "", fmt.Errorf("kmip: read generated key pair: %w", err)
@@ -117,6 +132,9 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 	if err := s.catchUpLocked(ctx); err != nil {
 		return "", "", err
 	}
+	if err := s.requireManagedObjectCapacityLocked(2); err != nil {
+		return "", "", err
+	}
 	privateID, publicID := s.nextObjectIDLocked(), s.nextObjectIDLocked()
 	priv := &ManagedObject{ID: privateID, Type: ObjectPrivateKey, Algorithm: spec.Algorithm, Length: spec.Length,
 		State: StatePreActive, Version: 1, UsageMask: privateMask, Link: publicID,
@@ -137,12 +155,14 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 		// public key. A competing append can advance the stream between the
 		// failed public-half append and compensation, so refresh and retry
 		// broker position conflicts within a fixed bound.
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		var stopErr error
 		for attempt := 0; attempt < 8; attempt++ {
-			if stopErr = s.catchUpLocked(ctx); stopErr != nil {
+			if stopErr = s.catchUpLocked(recoveryCtx); stopErr != nil {
 				break
 			}
-			stopErr = s.persistState(ctx, kmipStateDestroyedEventType, kmipStateEvent{ID: privateID, State: StateDestroyed, Version: 1})
+			stopErr = s.persistState(recoveryCtx, kmipStateDestroyedEventType, kmipStateEvent{ID: privateID, State: StateDestroyed, Version: 1})
 			if !errors.Is(stopErr, events.ErrAppendPositionChanged) {
 				break
 			}

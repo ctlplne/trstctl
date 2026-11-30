@@ -140,6 +140,16 @@ type Server struct {
 	catchUpErr         error
 }
 
+const maxKMIPManagedObjectsPerTenant = 10_000
+
+func (s *Server) requireManagedObjectCapacityLocked(add int) error {
+	if len(s.objects) > maxKMIPManagedObjectsPerTenant-add {
+		return wireError{reason: resultReasonGeneralFailure,
+			message: "tenant KMIP managed-object capacity reached"}
+	}
+	return nil
+}
+
 // New constructs a KMIP Server.
 func New(tenantID string, auth Authenticator, audit auditsink.Auditor) *Server {
 	if audit == nil {
@@ -279,6 +289,9 @@ func (s *Server) register(ctx context.Context, algorithm string, key []byte, aud
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.catchUpLocked(ctx); err != nil {
+		return "", err
+	}
+	if err := s.requireManagedObjectCapacityLocked(1); err != nil {
 		return "", err
 	}
 	id := s.nextObjectIDLocked()
@@ -482,17 +495,16 @@ func (s *Server) persistKeyState(ctx context.Context, eventType string, obj *Man
 		return append([]byte(nil), key...), nil
 	}
 	var sealed []byte
-	err := s.withTenantCipher(ctx, func(_ context.Context, cipher tenantseal.Cipher) (err error) {
+	err := s.withTenantCipher(ctx, func(scoped context.Context, cipher tenantseal.Cipher) (err error) {
 		sealed, err = cipher.Seal(key, s.stateAAD(obj.ID, obj.Version))
-		return err
+		if err != nil {
+			return err
+		}
+		return s.persistState(scoped, eventType, stateEventFor(obj, sealed))
 	})
 	if err != nil {
 		secret.Wipe(sealed)
-		return nil, fmt.Errorf("kmip: seal state key: %w", err)
-	}
-	if err := s.persistState(ctx, eventType, stateEventFor(obj, sealed)); err != nil {
-		secret.Wipe(sealed)
-		return nil, err
+		return nil, fmt.Errorf("kmip: persist state key: %w", err)
 	}
 	return sealed, nil
 }

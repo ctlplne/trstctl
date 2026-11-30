@@ -216,11 +216,16 @@ func DecodeRequestMessage(frame []byte) (RequestMessage, error) {
 	if err != nil {
 		return RequestMessage{}, err
 	}
-	username, password := headerCredential(header)
-
+	if batchCount < 0 || batchCount > maxKMIPBatchItems {
+		return RequestMessage{}, fmt.Errorf("kmip ttlv: batch count %d exceeds the %d-item limit", batchCount, maxKMIPBatchItems)
+	}
 	var ops []Operation
 	var batchItems []RequestBatchItem
+	keyPairItems := 0
 	for _, item := range root.ChildrenByTag(TagBatchItem) {
+		if len(batchItems) >= maxKMIPBatchItems {
+			return RequestMessage{}, fmt.Errorf("kmip ttlv: batch exceeds the %d-item limit", maxKMIPBatchItems)
+		}
 		if item.Type != TTLVStructure {
 			return RequestMessage{}, errors.New("kmip ttlv: batch item is not a structure")
 		}
@@ -229,6 +234,12 @@ func DecodeRequestMessage(frame []byte) (RequestMessage, error) {
 			return RequestMessage{}, err
 		}
 		operation := Operation(op)
+		if operation == OperationCreateKeyPair {
+			keyPairItems++
+			if keyPairItems > maxKMIPKeyPairItems {
+				return RequestMessage{}, errors.New("kmip ttlv: only one key pair creation is allowed per frame")
+			}
+		}
 		ops = append(ops, operation)
 		payload, _ := item.FirstChild(TagRequestPayload)
 		batchItems = append(batchItems, RequestBatchItem{Operation: operation, Payload: payload})
@@ -236,6 +247,7 @@ func DecodeRequestMessage(frame []byte) (RequestMessage, error) {
 	if int(batchCount) != len(ops) {
 		return RequestMessage{}, fmt.Errorf("kmip ttlv: batch count %d does not match %d batch items", batchCount, len(ops))
 	}
+	username, password := headerCredential(header)
 
 	return RequestMessage{
 		ProtocolMajor: major,

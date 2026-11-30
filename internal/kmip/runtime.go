@@ -30,6 +30,8 @@ const (
 	maxKMIPConnectionLifetime = 15 * time.Minute
 	maxKMIPHandshakeDuration  = 10 * time.Second
 	maxKMIPHandshakesPerIP    = 2
+	maxKMIPFrameDuration      = 30 * time.Second
+	maxKMIPFramesPerTenant    = 2
 )
 
 // NewFactory adapts the licensed KMIP runtime to the core server seam.
@@ -146,6 +148,8 @@ type Runtime struct {
 	handshakeTimeout          atomic.Int64
 	sourceMu                  sync.Mutex
 	sourceHandshakes          map[string]int
+	tenantFrameMu             sync.Mutex
+	tenantFrames              map[string]int
 }
 
 func (r *Runtime) Addr() string { return r.addr }
@@ -221,6 +225,26 @@ func (r *Runtime) reserveSource(remote net.Addr) (func(), bool) {
 		r.sourceHandshakes[ip]--
 		if r.sourceHandshakes[ip] == 0 {
 			delete(r.sourceHandshakes, ip)
+		}
+	}, true
+}
+
+func (r *Runtime) reserveTenantFrame(tenantID string) (func(), bool) {
+	r.tenantFrameMu.Lock()
+	defer r.tenantFrameMu.Unlock()
+	if r.tenantFrames == nil {
+		r.tenantFrames = make(map[string]int)
+	}
+	if r.tenantFrames[tenantID] >= maxKMIPFramesPerTenant {
+		return nil, false
+	}
+	r.tenantFrames[tenantID]++
+	return func() {
+		r.tenantFrameMu.Lock()
+		defer r.tenantFrameMu.Unlock()
+		r.tenantFrames[tenantID]--
+		if r.tenantFrames[tenantID] == 0 {
+			delete(r.tenantFrames, tenantID)
 		}
 	}, true
 }
@@ -333,11 +357,27 @@ func (r *Runtime) handleAuthenticatedConn(ctx context.Context, conn net.Conn, ch
 				resp = refusedResponse(frame, "client certificate is no longer authorized")
 				refused = true
 			} else {
-				resp, err = service.HandleFrame(ctx, chain[0], frame)
-				if err != nil {
-					secret.Wipe(frame)
-					r.log.Warn("KMIP frame handling failed", slog.String("error", err.Error()))
-					return
+				release, admitted := r.reserveTenantFrame(service.tenantID)
+				if !admitted {
+					resp = tenantBusyResponse(frame)
+					refused = true
+				} else {
+					frameEnd := time.Now().Add(maxKMIPFrameDuration)
+					if end.Before(frameEnd) {
+						frameEnd = end
+					}
+					if info.NotAfter.Before(frameEnd) {
+						frameEnd = info.NotAfter
+					}
+					frameCtx, cancel := context.WithDeadline(ctx, frameEnd)
+					resp, err = service.HandleFrame(frameCtx, chain[0], frame)
+					cancel()
+					release()
+					if err != nil {
+						secret.Wipe(frame)
+						r.log.Warn("KMIP frame handling failed", slog.String("error", err.Error()))
+						return
+					}
 				}
 			}
 		}

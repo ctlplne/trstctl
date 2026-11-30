@@ -97,6 +97,14 @@ func (r *Runtime) enroll(ctx context.Context, certDER, frame []byte) (string, er
 // refusedResponse answers every batch item of a request the listener will not
 // serve with Authentication Not Successful.
 func refusedResponse(frame []byte, reason string) []byte {
+	return frameFailureResponse(frame, resultReasonAuthFailed, reason)
+}
+
+func tenantBusyResponse(frame []byte) []byte {
+	return frameFailureResponse(frame, resultReasonGeneralFailure, "tenant KMIP capacity is busy; retry on a new connection")
+}
+
+func frameFailureResponse(frame []byte, resultReason int32, reason string) []byte {
 	msg, err := DecodeRequestMessage(frame)
 	secret.Wipe(msg.Password)
 	if err != nil {
@@ -104,7 +112,7 @@ func refusedResponse(frame []byte, reason string) []byte {
 	}
 	items := make([]wireResponseItem, 0, len(msg.BatchItems))
 	for _, item := range msg.BatchItems {
-		items = append(items, failureItem(item.Operation, resultReasonAuthFailed, reason))
+		items = append(items, failureItem(item.Operation, resultReason, reason))
 	}
 	return encodeResponse(msg.ProtocolMajor, msg.ProtocolMinor, items)
 }

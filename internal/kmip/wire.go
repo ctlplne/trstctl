@@ -20,6 +20,11 @@ import (
 
 const defaultWireFrameCap = 1 << 20
 
+const (
+	maxKMIPBatchItems   = 32
+	maxKMIPKeyPairItems = 1
+)
+
 // ReadFrame reads one complete KMIP TTLV frame from r. KMIP frames are length-
 // prefixed by the standard 8-byte TTLV item header; this helper reads exactly one
 // top-level item and enforces the same bounded frame cap as the parser.
@@ -51,31 +56,34 @@ func ReadFrame(r io.Reader, maxFrameSize int) ([]byte, error) {
 // Revoke/Destroy, Query, and DiscoverVersions. Unsupported operations receive a
 // parseable KMIP failure instead of an unframed TCP close.
 func (s *Server) HandleFrame(ctx context.Context, clientCertDER []byte, frame []byte) ([]byte, error) {
-	if s.log == nil {
-		return s.handleFrame(ctx, clientCertDER, frame)
-	}
-	var response []byte
-	err := s.withTenantCipher(ctx, func(scoped context.Context, _ tenantseal.Cipher) (err error) {
-		if err := s.catchUp(scoped); err != nil {
-			return err
-		}
-		response, err = s.handleFrame(scoped, clientCertDER, frame)
-		return err
-	})
-	return response, err
-}
-
-func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, frame []byte) ([]byte, error) {
 	msg, err := DecodeRequestMessage(frame)
+	defer secret.Wipe(msg.Password)
 	if err != nil {
 		return encodeResponse(1, 2, []wireResponseItem{failureItem(0, resultReasonInvalidMessage, err.Error())}), nil
 	}
 	if msg.BatchCount == 0 || len(msg.BatchItems) == 0 {
 		return encodeResponse(msg.ProtocolMajor, msg.ProtocolMinor, []wireResponseItem{failureItem(0, resultReasonInvalidMessage, "empty KMIP batch")}), nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.log != nil {
+		if err := s.withTenantCipher(ctx, func(context.Context, tenantseal.Cipher) error { return nil }); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.catchUp(ctx); err != nil {
+		return nil, err
+	}
+	return s.handleFrame(ctx, clientCertDER, msg)
+}
 
+func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, msg RequestMessage) ([]byte, error) {
 	items := make([]wireResponseItem, 0, len(msg.BatchItems))
 	for _, item := range msg.BatchItems {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		handle, served := operationHandlers[item.Operation]
 		if !served {
 			items = append(items, failureItem(item.Operation, resultReasonUnsupported, "KMIP operation is not served yet"))
@@ -87,6 +95,9 @@ func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, frame []
 			continue
 		}
 		items = append(items, resp)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return encodeResponse(msg.ProtocolMajor, msg.ProtocolMinor, items), nil
 }
