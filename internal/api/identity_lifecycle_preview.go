@@ -76,6 +76,9 @@ func transitionReadback(id, to, eventType string, sideEffect bool) []string {
 }
 
 func lifecyclePreviewAPIError(err error) error {
+	if errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {
+		return errWithStatus(http.StatusConflict, err)
+	}
 	if errors.Is(err, store.ErrIdentityIssuanceBusy) {
 		return errWithStatus(http.StatusConflict, err)
 	}

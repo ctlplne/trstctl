@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 
+	uuidpkg "github.com/google/uuid"
+
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api/problem"
@@ -61,12 +63,16 @@ type secretResponse interface {
 }
 
 // allowHTTPIdempotencyKey reserves colon-separated recorder keys for internal
-// receivers. A completed or pending pre-upgrade HTTP claim with the same exact
+// receivers, except the exact request-scoped keys on the issuance workflow's
+// own routes. A completed or pending pre-upgrade HTTP claim with the same exact
 // authenticated binding remains replayable; an unclaimed or foreign claim never
 // reaches the recorder. The latter two cases have one response, so callers
 // cannot probe whether an internal receiver key exists.
 func (a *API) allowHTTPIdempotencyKey(w http.ResponseWriter, r *http.Request, tenantID, key, binding string) bool {
 	if !strings.Contains(key, ":") || strings.TrimSpace(r.Header.Get("Idempotency-Key")) != key {
+		return true
+	}
+	if issuanceRequestHTTPKey(r, key) {
 		return true
 	}
 	_, err := a.idem.BoundResultCompleted(r.Context(), tenantID, key, binding)
@@ -80,6 +86,37 @@ func (a *API) allowHTTPIdempotencyKey(w http.ResponseWriter, r *http.Request, te
 		a.writeError(w, err)
 		return false
 	}
+}
+
+// issuanceRequestHTTPKey admits the product's request-scoped public workflow
+// keys only on their exact mutation routes. Other colon keys remain reserved.
+func issuanceRequestHTTPKey(r *http.Request, key string) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "issuance-requests" {
+		id, err := uuidpkg.Parse(parts[3])
+		if err != nil || id.String() != parts[3] {
+			return false
+		}
+		switch parts[4] {
+		case "prepare":
+			return key == "issuance-request-prepare:"+parts[3]
+		case "complete":
+			return key == "issuance-request-complete:"+parts[3]
+		}
+	}
+	if len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "identities" && parts[4] == "transitions" {
+		identityID, err := uuidpkg.Parse(parts[3])
+		if err != nil || identityID.String() != parts[3] {
+			return false
+		}
+		const prefix = "issuance-request-issue:"
+		id, err := uuidpkg.Parse(strings.TrimPrefix(key, prefix))
+		return strings.HasPrefix(key, prefix) && err == nil && key == prefix+id.String()
+	}
+	return false
 }
 
 // mutate runs a mutating operation under an idempotency key (AN-5): a replay

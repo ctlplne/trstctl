@@ -1749,6 +1749,10 @@ func (s *Server) configureMutationSpine(
 	// reason that needs no key is refused before anything is recorded. The
 	// check reads the served mint's own configuration when it runs.
 	orchOptions = append(orchOptions, orchestrator.WithIssuanceAdmissionGuard(s.issuanceAdmissionGuard))
+	orchOptions = append(orchOptions, orchestrator.WithIssuanceRequestCSRInspector(func(der []byte) (crypto.CSRInfo, error) {
+		info, _, err := inspectSubjectCSR(der, s.licensedCSRParser, s.licensedCSRInspector)
+		return info, err
+	}))
 	idem := orchestrator.NewIdempotency(
 		d.Store,
 		orchestrator.WithResultProtector(d.IdempotencyResultProtector),

@@ -111,7 +111,8 @@ type Orchestrator struct {
 	// issuanceAdmissionGuard refuses a first issuance the effective
 	// certificate profile would refuse at the mint for reasons that need no
 	// key (its protocol and validity); nil allows it.
-	issuanceAdmissionGuard IssuanceAdmissionGuard
+	issuanceAdmissionGuard      IssuanceAdmissionGuard
+	issuanceRequestCSRInspector func([]byte) (crypto.CSRInfo, error)
 	// ownershipAttestationCadence enables the I1 steady-state authority gate.
 	// Zero keeps source-compatible embedded/test orchestrators disabled; the
 	// shipped composition always supplies its validated production setting.
@@ -505,6 +506,11 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		return fmt.Errorf("orchestrator: load identity %s: %w", identityID, err)
 	}
 	from := State(ident.Status)
+	if from == StateRequested && to == StateIssued {
+		if err := o.validateIssuanceRequestTransition(ctx, tenantID, identityID, idempotencyKey, subjectCSRPEM); err != nil {
+			return err
+		}
+	}
 	if from == StateRequested && to == StateIssued && o.controlPlaneKeygenGuard != nil && completedDestination == "" {
 		if err := o.controlPlaneKeygenGuard(ctx, tenantID, ident, subjectCSRPEM); err != nil {
 			return err

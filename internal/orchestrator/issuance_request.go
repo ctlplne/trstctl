@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/projections"
@@ -42,6 +44,20 @@ var ErrIssuanceRequestWrongRequester = errors.New("orchestrator: only the reques
 // become an immutable event or reach the read model.
 var ErrIssuanceDecisionIdentityInvalid = errors.New("orchestrator: identity_id must name an existing identity in this tenant and is only allowed on approval or issuance")
 
+// WithIssuanceRequestCSRInspector uses the served signer's public CSR proof
+// verifier when the request is reviewed and reconciled.
+func WithIssuanceRequestCSRInspector(inspect func([]byte) (crypto.CSRInfo, error)) OrchestratorOption {
+	return func(o *Orchestrator) { o.issuanceRequestCSRInspector = inspect }
+}
+
+func (o *Orchestrator) inspectIssuanceRequestCSR(raw string) ([]byte, crypto.CSRInfo, error) {
+	inspect := o.issuanceRequestCSRInspector
+	if inspect == nil {
+		inspect = crypto.InspectCSR
+	}
+	return crypto.ParsePublicCSRPEMWithInspector([]byte(raw), inspect)
+}
+
 // IssuanceRequestIssueIdempotencyKey is the stable mint identity shared by the
 // preparation response, browser client, certificate record, and completion
 // verifier. Retrying the same approved request can never mint under a new key.
@@ -53,6 +69,31 @@ func IssuanceRequestIssueIdempotencyKey(id string) string {
 // identity derived by the guarded requested->issued transition.
 func IssuanceRequestCertificateIdempotencyKey(id string) string {
 	return "issue:transition:" + IssuanceRequestIssueIdempotencyKey(id)
+}
+
+// validateIssuanceRequestTransition keeps the request's approved public CSR
+// attached to its one issuance command, including direct orchestrator callers.
+func (o *Orchestrator) validateIssuanceRequestTransition(ctx context.Context, tenantID, identityID, key, csrPEM string) error {
+	const prefix = "issuance-request-issue:"
+	if !strings.HasPrefix(key, prefix) {
+		return nil
+	}
+	id, err := uuid.Parse(strings.TrimPrefix(key, prefix))
+	if err != nil || key != prefix+id.String() {
+		return nil
+	}
+	request, err := o.store.GetIssuanceRequest(ctx, tenantID, id.String())
+	if store.IsNotFound(err) {
+		return fmt.Errorf("%w: request for issuance key is unavailable", ErrIssuanceRequestNotReady)
+	}
+	if err != nil {
+		return err
+	}
+	if request.IdentityID != identityID || request.Status != issuancerequest.StateApproved ||
+		strings.TrimSpace(request.CSRPEM) != csrPEM {
+		return fmt.Errorf("%w: issuance command does not match the approved request and CSR", ErrIssuanceRequestNotReady)
+	}
+	return nil
 }
 
 // OpenIssuanceRequest records a new request (I3).
@@ -74,6 +115,20 @@ func (o *Orchestrator) OpenIssuanceRequestFromRelay(ctx context.Context, tenantI
 func (o *Orchestrator) openIssuanceRequest(ctx context.Context, tenantID string, in projections.IssuanceRequestOpened, eventID string) (store.IssuanceRequest, error) {
 	if strings.TrimSpace(in.Subject) == "" {
 		return store.IssuanceRequest{}, fmt.Errorf("orchestrator: issuance request needs a subject")
+	}
+	in.CSRPEM = strings.TrimSpace(in.CSRPEM)
+	in.CSRIdentifiers = nil
+	if in.CSRPEM != "" {
+		der, info, err := o.inspectIssuanceRequestCSR(in.CSRPEM)
+		if err != nil {
+			return store.IssuanceRequest{}, fmt.Errorf("%w: request CSR cannot be inspected: %v", ErrIssuanceRequestNotReady, err)
+		}
+		in.CSRIdentifiers = &projections.IssuanceRequestCSRIdentifiers{
+			CommonName: info.CommonName, DNSNames: append([]string{}, info.DNSNames...), IPAddresses: append([]string{}, info.IPAddresses...),
+			EmailAddresses: append([]string{}, info.EmailAddresses...), URIs: append([]string{}, info.URIs...),
+			RequestedEKUs: append([]string{}, info.RequestedEKUs...),
+			KeyAlgorithm:  info.KeyAlgorithm, SPKISHA256: info.SPKISHA256, CSRSHA256: crypto.SHA256Hex(der),
+		}
 	}
 	if strings.TrimSpace(in.Requester) == "" {
 		// Fail closed. A request with no requester cannot be separated from its
@@ -170,9 +225,17 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 		}
 	}
 	at := time.Now().UTC()
+	csrDigest := ""
+	if to == issuancerequest.StateApproved && strings.TrimSpace(current.CSRPEM) != "" {
+		der, _, err := o.inspectIssuanceRequestCSR(current.CSRPEM)
+		if err != nil {
+			return store.IssuanceRequest{}, fmt.Errorf("%w: request CSR is unavailable for review: %v", ErrIssuanceRequestNotReady, err)
+		}
+		csrDigest = crypto.SHA256Hex(der)
+	}
 	payload, err := json.Marshal(projections.IssuanceRequestDecided{
 		ID: id, Status: to, DecidedBy: decidedBy, Reason: reason,
-		IdentityID: identityID, DecidedAt: at,
+		IdentityID: identityID, DecidedAt: at, CSRSHA256: csrDigest,
 	})
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -470,10 +533,29 @@ func (o *Orchestrator) CompleteIssuanceRequest(ctx context.Context, tenantID, id
 			return fmt.Errorf("%w: signer-backed certificate for request %s is not in inventory yet",
 				ErrIssuanceRequestNotReady, current.ID)
 		}
+		if strings.TrimSpace(current.CSRPEM) != "" {
+			_, requested, err := o.inspectIssuanceRequestCSR(current.CSRPEM)
+			if err != nil {
+				return fmt.Errorf("%w: approved CSR cannot be inspected", ErrIssuanceRequestNotReady)
+			}
+			issued, err := certinfo.InspectDER(certificate.CertificateDER)
+			if err != nil || issued.CommonName != requested.CommonName || issued.SPKISHA256 != requested.SPKISHA256 ||
+				!sameCertificateNames(issued.DNSNames, requested.DNSNames) ||
+				!sameCertificateNames(issued.IPAddresses, requested.IPAddresses) ||
+				!sameCertificateNames(append(issued.EmailAddresses, issued.SmtpUTF8Mailboxes...), requested.EmailAddresses) ||
+				!sameCertificateNames(issued.URIs, requested.URIs) {
+				return fmt.Errorf("%w: issued certificate identifiers differ from the approved CSR", ErrIssuanceRequestNotReady)
+			}
+		} else {
+			issued, err := certinfo.InspectDER(certificate.CertificateDER)
+			if err != nil || issued.CommonName != current.Subject {
+				return fmt.Errorf("%w: generated certificate name differs from the approved request", ErrIssuanceRequestNotReady)
+			}
+		}
 		// Attribute signing to its immutable original command, not to the person
 		// or worker who later reconciles the request. Unattributed historical
 		// events remain unattributed rather than fabricating a human issuer.
-		issuedBy, err := o.issuanceRequestOriginalIssuer(lockCtx, tenantID, identity.ID, current.ID)
+		issuedBy, err := o.issuanceRequestOriginalIssuer(lockCtx, tenantID, identity.ID, current.ID, current.CSRPEM)
 		if err != nil {
 			return err
 		}
@@ -497,7 +579,15 @@ func (o *Orchestrator) CompleteIssuanceRequest(ctx context.Context, tenantID, id
 	return completed, err
 }
 
-func (o *Orchestrator) issuanceRequestOriginalIssuer(ctx context.Context, tenantID, identityID, requestID string) (string, error) {
+func sameCertificateNames(a, b []string) bool {
+	a = append([]string(nil), a...)
+	b = append([]string(nil), b...)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+func (o *Orchestrator) issuanceRequestOriginalIssuer(ctx context.Context, tenantID, identityID, requestID, csrPEM string) (string, error) {
 	initial, found, err := o.store.IdentityInitialIssuance(ctx, tenantID, identityID)
 	if err != nil {
 		return "", err
@@ -519,7 +609,8 @@ func (o *Orchestrator) issuanceRequestOriginalIssuer(ctx context.Context, tenant
 	if err := json.Unmarshal(event.Data, &command); err != nil {
 		return "", err
 	}
-	if command.IdentityID != identityID || command.From != StateRequested || command.To != StateIssued || command.IdempotencyKey != initial.IdempotencyKey {
+	if command.IdentityID != identityID || command.From != StateRequested || command.To != StateIssued || command.IdempotencyKey != initial.IdempotencyKey ||
+		strings.TrimSpace(command.SubjectCSRPEM) != strings.TrimSpace(csrPEM) {
 		return "", fmt.Errorf("%w: original issuance event names another command", ErrIssuanceRequestNotReady)
 	}
 	if event.Actor == nil {

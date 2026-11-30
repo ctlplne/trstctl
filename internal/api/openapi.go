@@ -6798,10 +6798,17 @@ func componentSchemas() map[string]*Schema {
 		"source": {Type: "string", Enum: []string{endpointIssuerPlatform, endpointIssuerPrivate, endpointIssuerExternal}},
 		"id":     str(), "name": str(),
 	}, "source", "id", "name")
+	issuanceRequestCSRIdentifiers := object(map[string]*Schema{
+		"common_name": str(), "dns_names": {Type: "array", Items: str()},
+		"ip_addresses": {Type: "array", Items: str()}, "email_addresses": {Type: "array", Items: str()},
+		"uris": {Type: "array", Items: str()}, "requested_ekus": {Type: "array", Items: str()},
+		"key_algorithm": str(), "spki_sha256": str(), "csr_sha256": str(),
+	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
-		"issuer": ref("IssuanceRequestIssuer"),
+		"issuer":          ref("IssuanceRequestIssuer"),
+		"csr_identifiers": ref("IssuanceRequestCSRIdentifiers"),
 		// status is an enum drawn from issuancerequest.States, the same list the
 		// server validates against — a hand-copied second enum drifts, and the
 		// one that drifts accepts a state the other rejects.
@@ -9682,6 +9689,7 @@ func componentSchemas() map[string]*Schema {
 		"MDMDeviceTrace":                          mdmDeviceTraceSchema,
 		"IssuanceRequestInput":                    issuanceRequestInput,
 		"IssuanceRequestIssuer":                   issuanceRequestIssuer,
+		"IssuanceRequestCSRIdentifiers":           issuanceRequestCSRIdentifiers,
 		"IssuanceRequestPreview":                  issuanceRequestPreview,
 		"IssuanceRequestIssuerList":               issuanceRequestIssuerList,
 		"IssuanceDecisionInput":                   issuanceDecisionInput,

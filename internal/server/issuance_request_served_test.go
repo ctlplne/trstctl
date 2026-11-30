@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -16,7 +17,10 @@ import (
 	"trstctl.com/trstctl/internal/ca/digicert/digicertfake"
 	"trstctl.com/trstctl/internal/config"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/issuancerequest"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -36,6 +40,13 @@ type servedRequest struct {
 	IssuedBy       string `json:"issued_by"`
 	IssuedAt       string `json:"issued_at"`
 	ExpiresAt      string `json:"expires_at"`
+	CSRIdentifiers *struct {
+		CommonName  string   `json:"common_name"`
+		DNSNames    []string `json:"dns_names"`
+		IPAddresses []string `json:"ip_addresses"`
+		SPKISHA256  string   `json:"spki_sha256"`
+		CSRSHA256   string   `json:"csr_sha256"`
+	} `json:"csr_identifiers"`
 }
 
 func openRequest(t *testing.T, h *servedHarness, tok, key, subject string) servedRequest {
@@ -387,6 +398,43 @@ func TestServedIssuanceRequestPreviewIsEffectFreeAndMatchesAdmission(t *testing.
 		created.Issuer != preview.Issuer {
 		t.Fatalf("admitted request = %+v, preview = %+v", created, preview)
 	}
+
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
+		"preview-name-profile", map[string]any{
+			"name": "reviewed-names", "spec": map[string]any{
+				"allowed_dns_suffixes": []string{".approved.example.test"},
+			},
+		})
+	if status != http.StatusCreated {
+		t.Fatalf("create reviewed-name profile: %d %s", status, body)
+	}
+	requestedName := "service.other.example.test"
+	requestedKey, err := trstcrypto.GenerateHostSubjectKey(requestedName, []string{requestedName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer requestedKey.Destroy()
+	otherInput := map[string]any{
+		"subject": "payments-api", "owner_id": ownerID, "profile": "reviewed-names:1",
+		"csr_pem": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: requestedKey.CSRDER})),
+		"issuer":  map[string]any{"source": "platform", "id": "trstctl-issuing-ca"},
+	}
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/issuance-requests/preview", requester, otherInput)
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"ready":false`)) {
+		t.Fatalf("profile preview: status %d body %s", status, body)
+	}
+	beforeRejectedOpen, err := h.log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/issuance-requests", requester,
+		"preview-name-admission", otherInput)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("profile admission: status %d body %s", status, body)
+	}
+	if afterRejectedOpen, err := h.log.LastSequence(t.Context()); err != nil || afterRejectedOpen != beforeRejectedOpen {
+		t.Fatalf("profile admission advanced event head from %d to %d: %v", beforeRejectedOpen, afterRejectedOpen, err)
+	}
 }
 
 // A request's selected CA must survive every durable boundary. A green preview
@@ -483,14 +531,16 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 			ID         string          `json:"id"`
 			Attributes json.RawMessage `json:"attributes"`
 		} `json:"identity"`
+		IssueIdempotencyKey string `json:"issue_idempotency_key"`
 	}
 	if err := json.Unmarshal(body, &prepared); err != nil || prepared.Identity.ID == "" ||
+		prepared.IssueIdempotencyKey != orchestrator.IssuanceRequestIssueIdempotencyKey(opened.ID) ||
 		!jsonContains(t, prepared.Identity.Attributes, `"issuing_authority_source":"external"`) ||
 		!jsonContains(t, prepared.Identity.Attributes, `"issuing_authority_id":"request-external-ca"`) {
 		t.Fatalf("prepared identity lost selected CA: %v %s", err, body)
 	}
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+prepared.Identity.ID+"/transitions",
-		issuer, "issuance-request-issue-"+opened.ID, map[string]any{
+		issuer, prepared.IssueIdempotencyKey, map[string]any{
 			"to": "issued", "reason": "fulfill exact external CA request", "subject_csr_pem": csrPEM,
 		})
 	if status != http.StatusOK {
@@ -576,7 +626,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "requester@example.test",
 		string(authz.CertsRequest), string(authz.CertsRead))
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "reviewer@example.test",
-		string(authz.CertsIssue))
+		string(authz.CertsIssue), string(authz.CertsRead))
 	issuer := seedScopedTokenSubject(t, h.store, h.tenant, "issuer@example.test",
 		string(authz.IdentitiesWrite), string(authz.IdentitiesRead),
 		string(authz.CertsIssue), string(authz.CertsRead), string(authz.CertsWrite))
@@ -621,11 +671,55 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 	if err := json.Unmarshal(body, &opened); err != nil || opened.ID == "" {
 		t.Fatalf("decode opened request: %+v err=%v body=%s", opened, err, body)
 	}
+	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/issuance-requests/"+opened.ID, reviewer, nil)
+	if status != http.StatusOK {
+		t.Fatalf("read request for review: status %d body %s", status, body)
+	}
+	var review servedRequest
+	if err := json.Unmarshal(body, &review); err != nil || review.CSRIdentifiers == nil ||
+		review.CSRIdentifiers.CommonName != csrName || len(review.CSRIdentifiers.DNSNames) != 1 ||
+		review.CSRIdentifiers.IPAddresses == nil ||
+		review.CSRIdentifiers.DNSNames[0] != csrName || review.CSRIdentifiers.SPKISHA256 == "" ||
+		review.CSRIdentifiers.CSRSHA256 == "" {
+		t.Fatalf("review view lacks the requested certificate identifiers: %+v err=%v", review, err)
+	}
 
 	status, body = secretsReqKey(t, h, http.MethodPost,
 		"/api/v1/issuance-requests/"+opened.ID+"/approve", reviewer, "i3-fulfill-approve", nil)
 	if status != http.StatusOK {
 		t.Fatalf("approve request: status %d body %s", status, body)
+	}
+	decisionDigest, openedDigest, openedName := "", "", ""
+	if err := h.log.Replay(t.Context(), 0, func(event events.Event) error {
+		if event.TenantID != h.tenant {
+			return nil
+		}
+		if event.Type == projections.EventIssuanceRequestOpened {
+			var openedEvent projections.IssuanceRequestOpened
+			if err := json.Unmarshal(event.Data, &openedEvent); err != nil {
+				return err
+			}
+			if openedEvent.ID == opened.ID && openedEvent.CSRIdentifiers != nil {
+				openedDigest = openedEvent.CSRIdentifiers.CSRSHA256
+				openedName = openedEvent.CSRIdentifiers.CommonName
+			}
+			return nil
+		}
+		if event.Type != projections.EventIssuanceRequestDecided {
+			return nil
+		}
+		var decision projections.IssuanceRequestDecided
+		if err := json.Unmarshal(event.Data, &decision); err != nil {
+			return err
+		}
+		if decision.ID == opened.ID && decision.Status == issuancerequest.StateApproved {
+			decisionDigest = decision.CSRSHA256
+		}
+		return nil
+	}); err != nil || decisionDigest != review.CSRIdentifiers.CSRSHA256 ||
+		openedDigest != decisionDigest || openedName != csrName {
+		t.Fatalf("request and approval CSR digests = %q, %q; name = %q; want %q, %q (replay error %v)",
+			openedDigest, decisionDigest, openedName, review.CSRIdentifiers.CSRSHA256, csrName, err)
 	}
 
 	status, body = secretsReqKey(t, h, http.MethodPost,
@@ -663,6 +757,26 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 	}
 
 	issueKey := "issuance-request-issue:" + opened.ID
+	// The request-scoped key carries the CSR approved for this request through
+	// the guarded issuance transition. A different key pair needs a new review.
+	alternative, err := trstcrypto.GenerateHostSubjectKey(csrName, []string{csrName})
+	if err != nil {
+		t.Fatalf("generate alternative public request: %v", err)
+	}
+	defer alternative.Destroy()
+	alternativePEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: alternative.CSRDER}))
+	beforeIssue, err := h.log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.srv.orch.TransitionWithSubjectCSR(t.Context(), h.tenant, prepared.Identity.ID,
+		orchestrator.StateIssued, "fulfill approved issuance request "+opened.ID, issueKey, alternativePEM)
+	if !errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {
+		t.Fatalf("different CSR transition error = %v, want request mismatch", err)
+	}
+	if afterIssue, err := h.log.LastSequence(t.Context()); err != nil || afterIssue != beforeIssue {
+		t.Fatalf("source head after CSR refusal=%d err=%v, want %d", afterIssue, err, beforeIssue)
+	}
 	status, body = secretsReqKey(t, h, http.MethodPost,
 		"/api/v1/identities/"+prepared.Identity.ID+"/transitions", issuer, issueKey, map[string]any{
 			"to": "issued", "reason": "fulfill approved issuance request " + opened.ID,
@@ -685,8 +799,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 		preCompletionKeys = append(preCompletionKeys, certificate.IssuanceIdempotencyKey)
 	}
 	// Re-import through the normal served inventory path before completing the
-	// approval. This must update observation provenance without stranding the
-	// exact requester-held issuance at approved or altering its public output.
+	// approval. The observation preserves issuance provenance and public output.
 	if len(preCompletionCerts) != 1 || len(preCompletionCerts[0].CertificateDER) == 0 {
 		t.Fatalf("expected one real pre-completion leaf: %+v", preCompletionCerts)
 	}
@@ -699,7 +812,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 		t.Fatalf("approved leaf import: %d %s", status, body)
 	}
 	imported, err := h.store.GetCertificate(t.Context(), h.tenant, preCompletionCerts[0].ID)
-	if err != nil || imported.Source != "import" || !bytes.Equal(imported.CertificatePEM, preCompletionCerts[0].CertificatePEM) {
+	if err != nil || imported.Source != "issued" || !bytes.Equal(imported.CertificatePEM, preCompletionCerts[0].CertificatePEM) {
 		t.Fatalf("import changed public issuance or hid provenance: source=%q err=%v", imported.Source, err)
 	}
 	// A rollover after the signer result is a new rule for the next mint. It

@@ -170,6 +170,17 @@ describe("ticket-intake relay visibility", () => {
       owner_id: "owner-1",
       profile: "service-mtls-30d:1",
       issuer: { source: "external" as const, id: "request-external-ca", name: "Request test DigiCert" },
+      csr_identifiers: {
+        common_name: "service.prod.example.test",
+        dns_names: ["service.prod.example.test"],
+        ip_addresses: [],
+        email_addresses: [],
+        uris: [],
+        requested_ekus: ["serverAuth"],
+        key_algorithm: "ECDSA",
+        spki_sha256: "public-key-digest",
+        csr_sha256: "request-digest",
+      },
       requester: "demo-admin",
       status: "requested" as const,
       expires_at: "2026-08-21T00:00:00Z",
@@ -186,6 +197,8 @@ describe("ticket-intake relay visibility", () => {
     );
 
     expect(await screen.findByText(/Certificate authority: Request test DigiCert \(external:request-external-ca\)/)).toBeInTheDocument();
+    expect(screen.getAllByText("service.prod.example.test")).toHaveLength(2);
+    expect(screen.getByText("request-digest")).toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: "Approve qa-design-partner-mtls" }));
 

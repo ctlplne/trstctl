@@ -45,6 +45,17 @@ func TestPublicCSRInspectorCannotBypassEnvelopeOrExposePartialFailure(t *testing
 	}
 }
 
+func TestPublicCSRDERComparesStoredEnvelopeIndependentlyOfAlgorithmVerifier(t *testing.T) {
+	valid, wantDER := publicCSRPEMFixture(t)
+	gotDER, err := PublicCSRDER(valid)
+	if err != nil || !bytes.Equal(gotDER, wantDER) {
+		t.Fatal("stored CSR DER differs from the reviewed request")
+	}
+	if _, err := PublicCSRDER(append(bytes.Clone(valid), valid...)); err == nil {
+		t.Fatal("additional CSR material was accepted")
+	}
+}
+
 func FuzzPublicCSRInspectorEnvelope(f *testing.F) {
 	f.Add([]byte("-----BEGIN CERTIFICATE REQUEST-----\nAQID\n-----END CERTIFICATE REQUEST-----\n"))
 	f.Add([]byte("-----BEGIN CERTIFICATE REQUEST-----\n-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----\n"))

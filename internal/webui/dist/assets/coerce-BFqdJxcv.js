@@ -1,0 +1,1 @@
+import{m as s,t}from"./schemas-DQ_v9E8u.js";function r(r){return s(t,r)}export{r as t};

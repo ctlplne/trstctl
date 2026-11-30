@@ -772,8 +772,9 @@ The self-service requester path is served end to end for X.509 requests. `/reque
 lists active profiles and tenant-visible owners, makes the requester choose the
 accountable owner by name, and sends the exact proposed body to the effect-free
 `POST /api/v1/issuance-requests/preview` route. The same server admission rule used
-by submission checks the owner, validates an optional public CSR, and resolves an
-active profile name to its exact immutable version. The answer names blockers,
+by submission checks the owner, validates an optional public CSR against the
+selected profile, and resolves an active profile name to its exact immutable
+version. The answer names blockers,
 key-custody posture, independent approval authority, and the writes that a later
 submission would perform. Preview itself appends no event, writes no projection,
 creates no idempotency record, and contacts no CA. The console fails closed: it
@@ -802,7 +803,14 @@ one another.
 The requester's `/request` history and the `/approvals` inbox read the same
 first-class issuance-request projection. A submission therefore remains
 `requested`; it does not create an identity or mint a certificate. A distinct
-principal can approve or deny the exact request, and approval is still not issuance:
+principal sees the parsed CSR common name, every requested SAN, usages, key
+algorithm, public-key fingerprint, and CSR digest before approving. The opened
+event retains those public identifiers, and the approval event retains the CSR
+digest. The request's display subject is a work-item label;
+the parsed CSR names are the identifiers to review. The request-scoped issue key
+accepts only that CSR, and completion compares the signed certificate's names
+and public key with it. A principal can approve or deny the exact request, and
+approval is still not issuance:
 the request becomes `issued` only after the authorized issuance outcome is linked.
 If issuance is interrupted after approval, the approved row remains visible and the
 console offers **Retry safely**. Preparation reuses the request's deterministic

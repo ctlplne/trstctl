@@ -803,20 +803,35 @@ type MDMPollClientCredentials struct {
 // construction. It must never carry a private key, and nothing in this system
 // puts one here: the requester keeps the key.
 type IssuanceRequestOpened struct {
-	ID            string    `json:"id"`
-	Subject       string    `json:"subject"`
-	OwnerID       string    `json:"owner_id,omitempty"`
-	Profile       string    `json:"profile,omitempty"`
-	IssuerSource  string    `json:"issuer_source,omitempty"`
-	IssuerID      string    `json:"issuer_id,omitempty"`
-	IssuerName    string    `json:"issuer_name,omitempty"`
-	CSRPEM        string    `json:"csr_pem,omitempty"`
-	Requester     string    `json:"requester"`
-	Justification string    `json:"justification,omitempty"`
-	Origin        string    `json:"origin,omitempty"`
-	TicketRef     string    `json:"ticket_ref,omitempty"`
-	TicketSource  string    `json:"ticket_source,omitempty"`
-	ExpiresAt     time.Time `json:"expires_at"`
+	ID             string                         `json:"id"`
+	Subject        string                         `json:"subject"`
+	OwnerID        string                         `json:"owner_id,omitempty"`
+	Profile        string                         `json:"profile,omitempty"`
+	IssuerSource   string                         `json:"issuer_source,omitempty"`
+	IssuerID       string                         `json:"issuer_id,omitempty"`
+	IssuerName     string                         `json:"issuer_name,omitempty"`
+	CSRPEM         string                         `json:"csr_pem,omitempty"`
+	CSRIdentifiers *IssuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+	Requester      string                         `json:"requester"`
+	Justification  string                         `json:"justification,omitempty"`
+	Origin         string                         `json:"origin,omitempty"`
+	TicketRef      string                         `json:"ticket_ref,omitempty"`
+	TicketSource   string                         `json:"ticket_source,omitempty"`
+	ExpiresAt      time.Time                      `json:"expires_at"`
+}
+
+// IssuanceRequestCSRIdentifiers retains the public names and key identity
+// presented for review when the request was opened.
+type IssuanceRequestCSRIdentifiers struct {
+	CommonName     string   `json:"common_name"`
+	DNSNames       []string `json:"dns_names"`
+	IPAddresses    []string `json:"ip_addresses"`
+	EmailAddresses []string `json:"email_addresses"`
+	URIs           []string `json:"uris"`
+	RequestedEKUs  []string `json:"requested_ekus"`
+	KeyAlgorithm   string   `json:"key_algorithm"`
+	SPKISHA256     string   `json:"spki_sha256"`
+	CSRSHA256      string   `json:"csr_sha256"`
 }
 
 // TicketIntakeConfigured is the payload of ticket.intake.configured (I3).
@@ -1097,6 +1112,7 @@ type EdgeIssuanceReconciled struct {
 type IssuanceRequestDecided struct {
 	ID         string    `json:"id"`
 	Status     string    `json:"status"`
+	CSRSHA256  string    `json:"csr_sha256,omitempty"`
 	DecidedBy  string    `json:"decided_by,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	IdentityID string    `json:"identity_id,omitempty"`
@@ -7010,7 +7026,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if err := p.store.ApplyIssuanceRequestDecidedTx(ctx, tx, e.TenantID, pl.ID, pl.Status,
-			pl.DecidedBy, pl.Reason, pl.IdentityID, pl.DecidedAt); err != nil {
+			pl.DecidedBy, pl.Reason, pl.IdentityID, pl.DecidedAt, pl.CSRSHA256); err != nil {
 			return err
 		}
 		// P13-L1: the decision goes back to a ServiceNow ticket as a work note.

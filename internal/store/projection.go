@@ -259,7 +259,20 @@ func (s *Store) ApplyIssuanceRequestOpenedTx(ctx context.Context, tx pgx.Tx, r I
 // second decision cannot overwrite a decision that already landed. A denial
 // silently becoming an approval because two reviewers clicked at once is the
 // failure this guards.
-func (s *Store) ApplyIssuanceRequestDecidedTx(ctx context.Context, tx pgx.Tx, tenantID, id, status, decidedBy, reason, identityID string, at time.Time) error {
+func (s *Store) ApplyIssuanceRequestDecidedTx(ctx context.Context, tx pgx.Tx, tenantID, id, status, decidedBy, reason, identityID string, at time.Time, csrDigests ...string) error {
+	if len(csrDigests) > 1 {
+		return ErrIdempotencyConflict
+	}
+	if len(csrDigests) == 1 && csrDigests[0] != "" {
+		var csrPEM string
+		if err := tx.QueryRow(ctx, `SELECT csr_pem FROM issuance_requests WHERE tenant_id = $1 AND id = $2`, tenantID, id).Scan(&csrPEM); err != nil {
+			return err
+		}
+		der, err := crypto.PublicCSRDER([]byte(csrPEM))
+		if err != nil || crypto.SHA256Hex(der) != csrDigests[0] {
+			return ErrIdempotencyConflict
+		}
+	}
 	var identity any
 	if status == "approved" || status == "issued" {
 		if parsed, err := uuid.Parse(identityID); err == nil {

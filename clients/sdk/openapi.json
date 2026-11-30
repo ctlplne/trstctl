@@ -31150,6 +31150,9 @@
           "created_at": {
             "type": "string"
           },
+          "csr_identifiers": {
+            "$ref": "#/components/schemas/IssuanceRequestCSRIdentifiers"
+          },
           "decided_at": {
             "type": "string"
           },
@@ -31225,6 +31228,64 @@
           "status",
           "expires_at",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "IssuanceRequestCSRIdentifiers": {
+        "properties": {
+          "common_name": {
+            "type": "string"
+          },
+          "csr_sha256": {
+            "type": "string"
+          },
+          "dns_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "email_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ip_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key_algorithm": {
+            "type": "string"
+          },
+          "requested_ekus": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spki_sha256": {
+            "type": "string"
+          },
+          "uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "common_name",
+          "dns_names",
+          "ip_addresses",
+          "email_addresses",
+          "uris",
+          "requested_ekus",
+          "key_algorithm",
+          "spki_sha256",
+          "csr_sha256"
         ],
         "type": "object"
       },
@@ -43540,6 +43601,7 @@
                 "credential_read",
                 "dbstats",
                 "dd",
+                "deactivate",
                 "debug",
                 "delete",
                 "diagnose",
@@ -43547,6 +43609,7 @@
                 "drop",
                 "dropdatabase",
                 "dropindexes",
+                "edit",
                 "endsessions",
                 "env",
                 "erase",
@@ -43558,6 +43621,7 @@
                 "format",
                 "getmore",
                 "getparameter",
+                "guestshell",
                 "insert",
                 "iptables",
                 "kill",
@@ -43580,6 +43644,7 @@
                 "python3",
                 "reboot",
                 "reload",
+                "rename",
                 "renamecollection",
                 "request",
                 "restart",
@@ -43595,11 +43660,13 @@
                 "set",
                 "sftp",
                 "sh",
+                "shutdown",
                 "ssh",
                 "start",
                 "su",
                 "sudo",
                 "systemctl",
+                "tclsh",
                 "umount",
                 "update",
                 "useradd",
@@ -43876,6 +43943,7 @@
                 "credential_read",
                 "dbstats",
                 "dd",
+                "deactivate",
                 "debug",
                 "delete",
                 "diagnose",
@@ -43883,6 +43951,7 @@
                 "drop",
                 "dropdatabase",
                 "dropindexes",
+                "edit",
                 "endsessions",
                 "env",
                 "erase",
@@ -43894,6 +43963,7 @@
                 "format",
                 "getmore",
                 "getparameter",
+                "guestshell",
                 "insert",
                 "iptables",
                 "kill",
@@ -43916,6 +43986,7 @@
                 "python3",
                 "reboot",
                 "reload",
+                "rename",
                 "renamecollection",
                 "request",
                 "restart",
@@ -43931,11 +44002,13 @@
                 "set",
                 "sftp",
                 "sh",
+                "shutdown",
                 "ssh",
                 "start",
                 "su",
                 "sudo",
                 "systemctl",
+                "tclsh",
                 "umount",
                 "update",
                 "useradd",
@@ -45672,6 +45745,7 @@
                 "credential_read",
                 "dbstats",
                 "dd",
+                "deactivate",
                 "debug",
                 "delete",
                 "diagnose",
@@ -45679,6 +45753,7 @@
                 "drop",
                 "dropdatabase",
                 "dropindexes",
+                "edit",
                 "endsessions",
                 "env",
                 "erase",
@@ -45690,6 +45765,7 @@
                 "format",
                 "getmore",
                 "getparameter",
+                "guestshell",
                 "insert",
                 "iptables",
                 "kill",
@@ -45712,6 +45788,7 @@
                 "python3",
                 "reboot",
                 "reload",
+                "rename",
                 "renamecollection",
                 "request",
                 "restart",
@@ -45727,11 +45804,13 @@
                 "set",
                 "sftp",
                 "sh",
+                "shutdown",
                 "ssh",
                 "start",
                 "su",
                 "sudo",
                 "systemctl",
+                "tclsh",
                 "umount",
                 "update",
                 "useradd",

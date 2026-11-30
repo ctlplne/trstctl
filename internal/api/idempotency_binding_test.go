@@ -72,6 +72,28 @@ func TestC0005PreviouslyClaimedColonKeyReplaysOnlyItsExactRequest(t *testing.T) 
 	}
 }
 
+func TestIssuanceRequestHTTPKeysAreLimitedToTheirWorkflowRoutes(t *testing.T) {
+	const requestID = "22222222-2222-4222-8222-222222222222"
+	const identityID = "33333333-3333-4333-8333-333333333333"
+	for _, tc := range []struct {
+		method, path, key string
+		allowed           bool
+	}{
+		{http.MethodPost, "/api/v1/issuance-requests/" + requestID + "/prepare", "issuance-request-prepare:" + requestID, true},
+		{http.MethodPost, "/api/v1/issuance-requests/" + requestID + "/complete", "issuance-request-complete:" + requestID, true},
+		{http.MethodPost, "/api/v1/identities/" + identityID + "/transitions", "issuance-request-issue:" + requestID, true},
+		{http.MethodPost, "/api/v1/issuance-requests/" + requestID + "/prepare", "issuance-request-prepare:44444444-4444-4444-8444-444444444444", false},
+		{http.MethodPost, "/api/v1/issuance-requests/" + requestID + "/approve", "issuance-request-prepare:" + requestID, false},
+		{http.MethodGet, "/api/v1/issuance-requests/" + requestID + "/prepare", "issuance-request-prepare:" + requestID, false},
+		{http.MethodPost, "/api/v1/identities/" + identityID + "/transitions", "issue:transition:issuance-request-issue:" + requestID, false},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if got := issuanceRequestHTTPKey(r, tc.key); got != tc.allowed {
+			t.Errorf("%s %s with %q: allowed=%v, want %v", tc.method, tc.path, tc.key, got, tc.allowed)
+		}
+	}
+}
+
 func mutationBindingRequest(subject, method, path string) *http.Request {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
 	req := httptest.NewRequest(method, path, nil)

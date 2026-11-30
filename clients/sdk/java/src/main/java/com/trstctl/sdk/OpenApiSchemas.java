@@ -617,6 +617,7 @@ public final class OpenApiSchemas {
       "IssuanceDecisionInput",
       "IssuanceRegion",
       "IssuanceRequest",
+      "IssuanceRequestCSRIdentifiers",
       "IssuanceRequestInput",
       "IssuanceRequestIssuer",
       "IssuanceRequestIssuerList",

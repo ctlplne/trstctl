@@ -8662,6 +8662,7 @@ IssuanceRequest = TypedDict(
     'IssuanceRequest',
     {
         'created_at': str,
+        'csr_identifiers': dict[str, Any],
         'decided_at': str,
         'decided_by': str,
         'decision_reason': str,
@@ -8680,6 +8681,22 @@ IssuanceRequest = TypedDict(
         'subject': str,
         'tenant_id': str,
         'ticket_ref': str,
+    },
+    total=False,
+)
+
+IssuanceRequestCSRIdentifiers = TypedDict(
+    'IssuanceRequestCSRIdentifiers',
+    {
+        'common_name': str,
+        'csr_sha256': str,
+        'dns_names': list[str],
+        'email_addresses': list[str],
+        'ip_addresses': list[str],
+        'key_algorithm': str,
+        'requested_ekus': list[str],
+        'spki_sha256': str,
+        'uris': list[str],
     },
     total=False,
 )

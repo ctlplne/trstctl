@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,8 +12,10 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -42,26 +45,39 @@ type issuanceRequestIssuer struct {
 	Name   string `json:"name"`
 }
 
+type issuanceRequestCSRIdentifiers struct {
+	CommonName     string   `json:"common_name"`
+	DNSNames       []string `json:"dns_names"`
+	IPAddresses    []string `json:"ip_addresses"`
+	EmailAddresses []string `json:"email_addresses"`
+	URIs           []string `json:"uris"`
+	RequestedEKUs  []string `json:"requested_ekus"`
+	KeyAlgorithm   string   `json:"key_algorithm"`
+	SPKISHA256     string   `json:"spki_sha256"`
+	CSRSHA256      string   `json:"csr_sha256"`
+}
+
 type issuanceRequestResponse struct {
-	ID             string                 `json:"id"`
-	TenantID       string                 `json:"tenant_id"`
-	Subject        string                 `json:"subject"`
-	OwnerID        string                 `json:"owner_id,omitempty"`
-	Profile        string                 `json:"profile,omitempty"`
-	Issuer         *issuanceRequestIssuer `json:"issuer,omitempty"`
-	Requester      string                 `json:"requester"`
-	Justification  string                 `json:"justification,omitempty"`
-	Origin         string                 `json:"origin,omitempty"`
-	TicketRef      string                 `json:"ticket_ref,omitempty"`
-	Status         string                 `json:"status"`
-	DecidedBy      string                 `json:"decided_by,omitempty"`
-	DecisionReason string                 `json:"decision_reason,omitempty"`
-	DecidedAt      string                 `json:"decided_at,omitempty"`
-	IdentityID     string                 `json:"identity_id,omitempty"`
-	IssuedBy       string                 `json:"issued_by,omitempty"`
-	IssuedAt       string                 `json:"issued_at,omitempty"`
-	ExpiresAt      string                 `json:"expires_at"`
-	CreatedAt      string                 `json:"created_at"`
+	ID             string                         `json:"id"`
+	TenantID       string                         `json:"tenant_id"`
+	Subject        string                         `json:"subject"`
+	OwnerID        string                         `json:"owner_id,omitempty"`
+	Profile        string                         `json:"profile,omitempty"`
+	Issuer         *issuanceRequestIssuer         `json:"issuer,omitempty"`
+	CSRIdentifiers *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+	Requester      string                         `json:"requester"`
+	Justification  string                         `json:"justification,omitempty"`
+	Origin         string                         `json:"origin,omitempty"`
+	TicketRef      string                         `json:"ticket_ref,omitempty"`
+	Status         string                         `json:"status"`
+	DecidedBy      string                         `json:"decided_by,omitempty"`
+	DecisionReason string                         `json:"decision_reason,omitempty"`
+	DecidedAt      string                         `json:"decided_at,omitempty"`
+	IdentityID     string                         `json:"identity_id,omitempty"`
+	IssuedBy       string                         `json:"issued_by,omitempty"`
+	IssuedAt       string                         `json:"issued_at,omitempty"`
+	ExpiresAt      string                         `json:"expires_at"`
+	CreatedAt      string                         `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -173,11 +189,9 @@ const issuanceRequestGuidance = "A request has a real lifecycle: requested, then
 	"is nobody's. A requester can withdraw their own request and can never decide it; self-approval " +
 	"would leave an approval record that looks legitimate while nobody independent ever looked."
 
-// The CSR is public material. This response deliberately does NOT echo it back:
-// it is large, it is already in the request the caller sent, and a list endpoint
-// that returns every CSR makes an inventory of pending key material's public
-// halves available to anyone who can list.
-func toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequestResponse {
+// The response gives reviewers the parsed public identifiers and CSR digest.
+// It omits the full PEM so a list stays bounded and useful for decisions.
+func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequestResponse {
 	out := issuanceRequestResponse{
 		ID: r.ID, TenantID: r.TenantID, Subject: r.Subject, OwnerID: r.OwnerID, Profile: r.Profile,
 		Requester: r.Requester, Justification: r.Justification, Origin: r.Origin,
@@ -189,6 +203,17 @@ func toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequestResponse 
 	}
 	if r.IssuerSource != "" && r.IssuerID != "" {
 		out.Issuer = &issuanceRequestIssuer{Source: r.IssuerSource, ID: r.IssuerID, Name: r.IssuerName}
+	}
+	if strings.TrimSpace(r.CSRPEM) != "" {
+		der, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(r.CSRPEM), a.inspectSubjectCSR())
+		if err == nil {
+			out.CSRIdentifiers = &issuanceRequestCSRIdentifiers{
+				CommonName: info.CommonName, DNSNames: append([]string{}, info.DNSNames...), IPAddresses: append([]string{}, info.IPAddresses...),
+				EmailAddresses: append([]string{}, info.EmailAddresses...), URIs: append([]string{}, info.URIs...),
+				RequestedEKUs: append([]string{}, info.RequestedEKUs...),
+				KeyAlgorithm:  info.KeyAlgorithm, SPKISHA256: info.SPKISHA256, CSRSHA256: crypto.SHA256Hex(der),
+			}
+		}
 	}
 	if r.DecidedAt != nil {
 		out.DecidedAt = r.DecidedAt.UTC().Format(time.RFC3339)
@@ -298,6 +323,33 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		} else {
 			preview.ProfileName, preview.ProfileVersion = profileName, profileVersion
 			preview.Profile = profileName + ":" + strconv.Itoa(profileVersion)
+			if csrPEM != "" {
+				record, err := a.store.GetProfileVersion(ctx, tenantID, profileName, profileVersion)
+				if err != nil {
+					return issuanceRequestPreviewResponse{}, err
+				}
+				var policy profile.CertificateProfile
+				if err := json.Unmarshal(record.Spec, &policy); err != nil {
+					return issuanceRequestPreviewResponse{}, err
+				}
+				policy.Name, policy.Version = profileName, profileVersion
+				_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), a.inspectSubjectCSR())
+				if err != nil {
+					return issuanceRequestPreviewResponse{}, errStatusFrom(http.StatusBadRequest, err)
+				}
+				names := info.DNSNames
+				if len(names) == 0 && info.CommonName != "" {
+					names = []string{info.CommonName}
+				}
+				if err := policy.Validate(profile.Request{
+					Protocol: "api", TTL: orchestrator.DefaultIdentityIssuanceTTL,
+					KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs,
+					DNSNames: names, IPAddresses: info.IPAddresses, EmailAddresses: info.EmailAddresses,
+					URIs: info.URIs, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
+				}); err != nil {
+					preview.Blockers = append(preview.Blockers, err.Error())
+				}
+			}
 		}
 	} else {
 		preview.Warnings = append(preview.Warnings,
@@ -357,7 +409,7 @@ func (a *API) createIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toIssuanceRequestResponse(out), nil
+		return http.StatusCreated, a.toIssuanceRequestResponse(out), nil
 	})
 }
 
@@ -383,7 +435,7 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 		if row.Status == issuancerequest.StateRequested {
 			out.Open++
 		}
-		out.Items = append(out.Items, toIssuanceRequestResponse(row))
+		out.Items = append(out.Items, a.toIssuanceRequestResponse(row))
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }
@@ -400,7 +452,7 @@ func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeJSON(w, http.StatusOK, toIssuanceRequestResponse(row))
+	a.writeJSON(w, http.StatusOK, a.toIssuanceRequestResponse(row))
 }
 
 func validIssuanceState(s string) bool {
@@ -434,6 +486,9 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 			out, err := a.orch.DecideIssuanceRequest(ctx, tenantID, r.PathValue("id"), to,
 				principalSubject(ctx), strings.TrimSpace(body.Reason), strings.TrimSpace(body.IdentityID))
 			if err != nil {
+				if errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {
+					return 0, nil, errStatusFrom(http.StatusConflict, err)
+				}
 				if errors.Is(err, orchestrator.ErrIssuanceDecisionIdentityInvalid) {
 					return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 				}
@@ -446,7 +501,7 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				}
 				return 0, nil, err
 			}
-			return http.StatusOK, toIssuanceRequestResponse(out), nil
+			return http.StatusOK, a.toIssuanceRequestResponse(out), nil
 		})
 	}
 }
@@ -462,7 +517,7 @@ func (a *API) prepareIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		return http.StatusOK, issuanceRequestPreparationResponse{
-			Request: toIssuanceRequestResponse(request), Identity: toIdentityResponse(identity),
+			Request: a.toIssuanceRequestResponse(request), Identity: toIdentityResponse(identity),
 			CSRPEM:              request.CSRPEM,
 			IssueIdempotencyKey: orchestrator.IssuanceRequestIssueIdempotencyKey(request.ID),
 		}, nil
@@ -479,6 +534,6 @@ func (a *API) completeIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			return 0, nil, err
 		}
-		return http.StatusOK, toIssuanceRequestResponse(request), nil
+		return http.StatusOK, a.toIssuanceRequestResponse(request), nil
 	})
 }

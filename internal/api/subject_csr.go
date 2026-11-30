@@ -24,11 +24,7 @@ func WithSubjectCSRInspector(inspect func([]byte) (crypto.CSRInfo, error)) Optio
 // not in a failed outbox delivery minutes later. The issuance worker refuses
 // both keys again before signing.
 func (a *API) validateSubjectCSRPEM(ctx context.Context, tenantID, raw string) error {
-	inspect := a.subjectCSRInspector
-	if inspect == nil {
-		inspect = crypto.InspectCSR
-	}
-	der, _, err := crypto.ParsePublicCSRPEMWithInspector([]byte(raw), inspect)
+	der, _, err := crypto.ParsePublicCSRPEMWithInspector([]byte(raw), a.inspectSubjectCSR())
 	if err != nil {
 		return fmt.Errorf("subject_csr_pem: %w", err)
 	}
@@ -43,6 +39,13 @@ func (a *API) validateSubjectCSRPEM(ctx context.Context, tenantID, raw string) e
 		return fmt.Errorf("subject_csr_pem: %w", err)
 	}
 	return nil
+}
+
+func (a *API) inspectSubjectCSR() func([]byte) (crypto.CSRInfo, error) {
+	if a.subjectCSRInspector != nil {
+		return a.subjectCSRInspector
+	}
+	return crypto.InspectCSR
 }
 
 // compromisedKeyGuard refuses a subject key the tenant has recorded as
