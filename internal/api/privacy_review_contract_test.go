@@ -4,6 +4,17 @@ package api
 
 import "testing"
 
+func TestPrivacyReviewRequiresSpecificSubject(t *testing.T) {
+	for _, subject := range []string{"", "{", "e", "..."} {
+		if _, err := normalizePrivacySubjectErasureRequest(privacySubjectErasureRequest{Subject: subject}); err == nil {
+			t.Errorf("review accepted subject %q", subject)
+		}
+	}
+	if req, err := normalizePrivacySubjectErasureRequest(privacySubjectErasureRequest{Subject: " alice@example.com "}); err != nil || req.Subject != "alice@example.com" {
+		t.Fatalf("review did not normalize a specific subject: req=%+v err=%v", req, err)
+	}
+}
+
 func TestPrivacyReviewAndRecoveryContractF79(t *testing.T) {
 	doc := New(nil, nil, nil).Spec()
 	want := map[string]struct {

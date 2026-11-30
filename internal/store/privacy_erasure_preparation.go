@@ -266,8 +266,8 @@ func (s *Store) PreparePrivacySubjectErasureWithSchedulerResolver(
 		return PrivacySubjectErasurePreparation{}, errors.New("store: privacy erasure preparation requires tenant id (AN-1)")
 	}
 	subject = strings.TrimSpace(subject)
-	if subject == "" {
-		return PrivacySubjectErasurePreparation{}, errors.New("store: privacy erasure preparation requires subject")
+	if !privacy.ValidSubjectSelector(subject) {
+		return PrivacySubjectErasurePreparation{}, errors.New("store: privacy erasure preparation requires a specific subject")
 	}
 	expectedRef := privacy.SubjectRef(tenantID, subject)
 	if candidate.TenantID != tenantID || candidate.SubjectRef != expectedRef ||

@@ -7,10 +7,27 @@ package privacy
 
 import (
 	"encoding/json"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacyref"
 )
+
+// ValidSubjectSelector requires enough identifying content for a privacy
+// selection. A lone character or punctuation cannot safely identify records.
+func ValidSubjectSelector(subject string) bool {
+	if subject != strings.TrimSpace(subject) || utf8.RuneCountInString(subject) < 3 {
+		return false
+	}
+	for _, r := range subject {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return true
+		}
+	}
+	return false
+}
 
 // SubjectRef is the stable, tenant-bound identifier used in privacy events and
 // erasure tables. It is deterministic so projections can rebuild, but it is not

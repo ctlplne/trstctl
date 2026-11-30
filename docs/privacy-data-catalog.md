@@ -46,7 +46,7 @@ export (below) returns every matching row for that location.
 | `compliance_report_schedules.recipient` | `compliance_report_schedules.recipient_ref` | Erasure pseudonymizes matching compliance-report recipient references. Retention covers stale recipient references once schedule evidence ages out. |
 | `incident_fleet_reissuance_runs.operator-evidence` | `incident_fleet_reissuance_runs.created_by/reason/evidence_bundle/failed_targets/rollback_refs` | Erasure pseudonymizes matching fleet-reissuance operators and clears free-form incident evidence, keeping non-PII run state. Retention covers stale fleet-reissuance evidence. |
 | `browser_sessions.pseudonymous-authority` | `browser_sessions.session_hash/subject_hash/created_at/last_seen_at/expires_at/revoked_at` | Stores only tenant-bound SHA-256 digests needed for shared revocation and idle-time checks. Raw session IDs, subject names, email addresses, and roles never enter this table. Logout or subject offboarding revokes matching rows; tenant offboarding deletes them. Expired rows are removed when that tenant next creates a browser session. |
-| `oidc_prelogin.client-metadata` | `oidcPreLoginEntry.ClientIP/UserAgent` | Deletes the in-memory pre-login entry on consume or TTL expiry. No durable read model or event stores the client IP/user-agent metadata. |
+| `oidc_prelogin.client-metadata` | `oidcPreLoginEntry.ClientIP/UserAgentDigest` | Deletes the in-memory pre-login entry on consume or TTL expiry. No durable read model or event stores the client IP/user-agent digest. |
 
 Default non-audit retention runs every `24h`, using these class windows:
 owners `17520h`; identities/certificates/approvals/profiles/attestations
@@ -105,7 +105,10 @@ sections and load only when an operator opens them:
   `privacy.subject.erased` projection. Export a
   subject's cataloged record counts through `POST
   /api/v1/privacy/subject-exports`. Secret values and token material are not
-  rendered.
+  rendered. The subject must contain at least three Unicode characters and a
+  letter or number. Text matches a complete identity token; JSON matches string
+  values rather than keys or punctuation. This keeps nearby names and JSON
+  structure from selecting unrelated records.
   The long-running erasure receiver uses its dedicated history/recovery fence;
   it does not hold an idle route-wide tenant-key transaction while rewriting
   history. Its cached HTTP result is still sealed separately under the tenant
@@ -153,8 +156,7 @@ another tenant with the same name is never returned. It requires the
 
 This is the inverse of subject **erasure**
 (`POST /api/v1/privacy/subject-erasures`): export discloses the subject's
-data, erasure removes it. Both are event-sourced
-(`privacy.subject.erased` / `privacy.retention.enforced`); export is a
+data, erasure removes it. Erasure emits `privacy.subject.erased`; export is a
 pure read and emits no event.
 
 ## Recovery and verification

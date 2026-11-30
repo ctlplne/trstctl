@@ -215,8 +215,8 @@ func privacySubjectExportCountTotal(counts map[string]int) int {
 func normalizePrivacySubjectErasureRequest(req privacySubjectErasureRequest) (privacySubjectErasureRequest, error) {
 	req.Subject = strings.TrimSpace(req.Subject)
 	req.Reason = strings.TrimSpace(req.Reason)
-	if req.Subject == "" {
-		return privacySubjectErasureRequest{}, errStatus(http.StatusBadRequest, "subject is required")
+	if !privacy.ValidSubjectSelector(req.Subject) {
+		return privacySubjectErasureRequest{}, errStatus(http.StatusBadRequest, "subject must identify a specific person or principal")
 	}
 	return req, nil
 }
@@ -649,8 +649,8 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Subject = strings.TrimSpace(req.Subject)
-	if req.Subject == "" {
-		a.writeError(w, errStatus(http.StatusBadRequest, "subject is required"))
+	if !privacy.ValidSubjectSelector(req.Subject) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "subject must identify a specific person or principal"))
 		return
 	}
 	export, err := a.store.SelectPrivacySubjectExport(r.Context(), tenantID, req.Subject)

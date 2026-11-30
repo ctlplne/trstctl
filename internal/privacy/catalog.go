@@ -416,7 +416,7 @@ func Catalog() []CatalogEntry {
 		},
 		{
 			ID:             "oidc_prelogin.client-metadata",
-			Location:       "oidcPreLoginEntry.ClientIP/UserAgent",
+			Location:       "oidcPreLoginEntry.ClientIP/UserAgentDigest",
 			Category:       "short-lived authentication client IP and user agent metadata",
 			Purpose:        "OIDC login continuity and replay protection during the pre-login redirect",
 			RetentionClass: "ephemeral:oidc-prelogin-ttl-10m",

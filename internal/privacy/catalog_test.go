@@ -81,8 +81,8 @@ func TestPrivacyCatalogCoversSchemaAndRuntimePII(t *testing.T) {
 			id:     "oidc_prelogin.client-metadata",
 			source: "../api/oidc_prelogin.go",
 			markers: []string{
-				"ClientIP     string",
-				"UserAgent    string",
+				"ClientIP        string",
+				"UserAgentDigest []byte",
 			},
 		},
 		{

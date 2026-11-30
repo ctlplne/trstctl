@@ -365,8 +365,8 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 	if tenantID == "" {
 		return PrivacySubjectExport{}, fmt.Errorf("store: privacy export requires a tenant id (AN-1)")
 	}
-	if subject == "" {
-		return PrivacySubjectExport{}, fmt.Errorf("store: privacy export requires a subject")
+	if !privacy.ValidSubjectSelector(subject) {
+		return PrivacySubjectExport{}, fmt.Errorf("store: privacy export requires a specific subject")
 	}
 	out := PrivacySubjectExport{
 		TenantID:    tenantID,
@@ -385,10 +385,10 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			        ownership_verified_at, created_at
 			   FROM owners
 			  WHERE tenant_id = $1
-			    AND (email = $2 OR position($2 in name) > 0
-			      OR position($2 in coalesce(application_id, '')) > 0
-			      OR position($2 in coalesce(service, '')) > 0
-			      OR position($2 in coalesce(business_unit, '')) > 0
+			    AND (email = $2 OR privacy_subject_text_match(name, $2)
+			      OR privacy_subject_text_match(application_id, $2)
+			      OR privacy_subject_text_match(service, $2)
+			      OR privacy_subject_text_match(business_unit, $2)
 			      OR escalation_chain @> jsonb_build_array($2::text)
 			      OR coalesce(ownership_verified_by, '') = $2)
 			  ORDER BY id`, tenantID, subject)
@@ -415,7 +415,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		rows, err = tx.Query(ctx,
 			`SELECT id::text, kind, name, status, attributes::text, created_at
 			   FROM identities
-			  WHERE tenant_id = $1 AND (name = $2 OR position($2 in attributes::text) > 0)
+			  WHERE tenant_id = $1 AND (name = $2 OR privacy_subject_json_match(attributes, $2))
 			  ORDER BY id`, tenantID, subject)
 		if err != nil {
 			return err
@@ -439,7 +439,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 				  FROM certificates
 				  WHERE tenant_id = $1
 				    AND (subject = $2 OR subject = 'CN=' || $2 OR $2 = ANY(sans) OR deployment_location = $2 OR source = $2
-				      OR position($2 in coalesce(broker_issuance::text, '')) > 0)
+				      OR privacy_subject_json_match(broker_issuance, $2))
 				  ORDER BY fingerprint`, tenantID, subject)
 		if err != nil {
 			return err
@@ -483,7 +483,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		rows, err = tx.Query(ctx,
 			`SELECT id::text, evidence::text, created_at
 			   FROM attestations
-			  WHERE tenant_id = $1 AND position($2 in evidence::text) > 0
+			  WHERE tenant_id = $1 AND privacy_subject_json_match(evidence, $2)
 			  ORDER BY id`, tenantID, subject)
 		if err != nil {
 			return err
@@ -674,8 +674,8 @@ func (s *Store) SelectPrivacySubjectErasure(ctx context.Context, tenantID, subje
 	if tenantID == "" {
 		return PrivacySubjectErasure{}, fmt.Errorf("store: privacy erasure requires a tenant id (AN-1)")
 	}
-	if subject == "" {
-		return PrivacySubjectErasure{}, fmt.Errorf("store: privacy erasure requires a subject")
+	if !privacy.ValidSubjectSelector(subject) {
+		return PrivacySubjectErasure{}, fmt.Errorf("store: privacy erasure requires a specific subject")
 	}
 	var out PrivacySubjectErasure
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -706,10 +706,10 @@ func (s *Store) selectPrivacySubjectErasureTx(
 	if out.Selectors.OwnerIDs, err = selectStrings(ctx, tx,
 		`SELECT id::text FROM owners
 			  WHERE tenant_id = $1
-			    AND (email = $2 OR position($2 in name) > 0
-			      OR position($2 in coalesce(application_id, '')) > 0
-			      OR position($2 in coalesce(service, '')) > 0
-			      OR position($2 in coalesce(business_unit, '')) > 0
+			    AND (email = $2 OR privacy_subject_text_match(name, $2)
+			      OR privacy_subject_text_match(application_id, $2)
+			      OR privacy_subject_text_match(service, $2)
+			      OR privacy_subject_text_match(business_unit, $2)
 			      OR escalation_chain @> jsonb_build_array($2::text)
 			      OR coalesce(ownership_verified_by, '') = $2)
 			  ORDER BY id`, tenantID, subject); err != nil {
@@ -717,7 +717,7 @@ func (s *Store) selectPrivacySubjectErasureTx(
 	}
 	if out.Selectors.IdentityIDs, err = selectStrings(ctx, tx,
 		`SELECT id::text FROM identities
-			  WHERE tenant_id = $1 AND (name = $2 OR position($2 in attributes::text) > 0)
+			  WHERE tenant_id = $1 AND (name = $2 OR privacy_subject_json_match(attributes, $2))
 			  ORDER BY id`, tenantID, subject); err != nil {
 		return err
 	}
@@ -725,7 +725,7 @@ func (s *Store) selectPrivacySubjectErasureTx(
 		`SELECT fingerprint FROM certificates
 			  WHERE tenant_id = $1
 			    AND (subject = $2 OR subject = 'CN=' || $2 OR $2 = ANY(sans) OR deployment_location = $2 OR source = $2
-			      OR position($2 in coalesce(broker_issuance::text, '')) > 0)
+			      OR privacy_subject_json_match(broker_issuance, $2))
 			  ORDER BY fingerprint`, tenantID, subject)
 	if err != nil {
 		return err
@@ -742,7 +742,7 @@ func (s *Store) selectPrivacySubjectErasureTx(
 	}
 	if out.Selectors.AttestationIDs, err = selectStrings(ctx, tx,
 		`SELECT id::text FROM attestations
-			  WHERE tenant_id = $1 AND position($2 in evidence::text) > 0
+			  WHERE tenant_id = $1 AND privacy_subject_json_match(evidence, $2)
 			  ORDER BY id`, tenantID, subject); err != nil {
 		return err
 	}
@@ -780,7 +780,7 @@ func (s *Store) selectPrivacySubjectErasureTx(
 	}
 	if out.Selectors.AgentOffboardReasonIDs, err = selectStrings(ctx, tx,
 		`SELECT id::text FROM agents
-			  WHERE tenant_id = $1 AND position($2 in COALESCE(offboard_reason, '')) > 0
+			  WHERE tenant_id = $1 AND privacy_subject_text_match(offboard_reason, $2)
 			  ORDER BY id`, tenantID, subject); err != nil {
 		return err
 	}
@@ -865,7 +865,7 @@ func selectLegacyCodeSigningOperationsForSubject(
 ) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT operation_id, idempotency_key
 		FROM code_signing_operations
-		WHERE tenant_id = $1 AND position($2 in idempotency_key) > 0
+		WHERE tenant_id = $1 AND privacy_subject_text_match(idempotency_key, $2)
 		ORDER BY operation_id`, tenantID, subject)
 	if err != nil {
 		return nil, err
@@ -2226,7 +2226,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM operation_approval_requests
 			       WHERE tenant_id = $1
-			         AND (requester = $2 OR position($2 in reason) > 0 OR position($2 in evidence_refs::text) > 0)
+			         AND (requester = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2237,7 +2237,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             decided_at
 			        FROM operation_approval_decisions
 			       WHERE tenant_id = $1
-			         AND (approver = $2 OR position($2 in reason) > 0)
+			         AND (approver = $2 OR privacy_subject_text_match(reason, $2))
 			       ORDER BY request_id, event_id`,
 			args: []any{tenantID, subject},
 		},
@@ -2248,7 +2248,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             started_at
 			        FROM pam_sessions
 			       WHERE tenant_id = $1
-			         AND (subject = $2 OR requested_by = $2 OR ssh_principal = $2 OR position($2 in reason) > 0 OR position($2 in audit::text) > 0 OR position($2 in coalesce(attestation::text, '')) > 0)
+			         AND (subject = $2 OR requested_by = $2 OR ssh_principal = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(audit, $2) OR privacy_subject_json_match(attestation, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2278,7 +2278,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             jsonb_build_object('provider_id', provider_id, 'name', name, 'status', status, 'dismissed_by', dismissed_by, 'dismissed_reason', dismissed_reason)::text,
 			             last_seen_at
 			        FROM pam_discovered_accounts
-			       WHERE tenant_id = $1 AND (dismissed_by = $2 OR position($2 in dismissed_reason) > 0)
+			       WHERE tenant_id = $1 AND (dismissed_by = $2 OR privacy_subject_text_match(dismissed_reason, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2288,7 +2288,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             jsonb_build_object('provider_id', provider_id, 'name', name, 'folder', folder, 'imported_by', imported_by, 'reason', reason, 'imported_at', imported_at)::text,
 			             imported_at
 			        FROM pam_imported_accounts
-			       WHERE tenant_id = $1 AND (imported_by = $2 OR position($2 in reason) > 0)
+			       WHERE tenant_id = $1 AND (imported_by = $2 OR privacy_subject_text_match(reason, $2))
 			       ORDER BY discovered_account_id`,
 			args: []any{tenantID, subject},
 		},
@@ -2361,7 +2361,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             first_sent_at
 			        FROM notification_threshold_deliveries
 			       WHERE tenant_id = $1
-			         AND (subject = $2 OR position($2 in channel) > 0)
+			         AND subject = $2
 			       ORDER BY threshold_days, channel`,
 			args: []any{tenantID, subject},
 		},
@@ -2372,7 +2372,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM incident_executions
 			       WHERE tenant_id = $1
-			         AND (created_by = $2 OR position($2 in reason) > 0 OR position($2 in evidence_bundle) > 0 OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs))
+			         AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2394,7 +2394,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM nhi_access_review_items
 			       WHERE tenant_id = $1
-			         AND (decision_by = $2 OR position($2 in decision_reason) > 0 OR $2 = ANY(decision_evidence_refs))
+			         AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs))
 			       ORDER BY campaign_id, item_id`,
 			args: []any{tenantID, subject},
 		},
@@ -2405,7 +2405,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM access_change_requests
 			       WHERE tenant_id = $1
-			         AND (requester_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(evidence_refs))
+			         AND (requester_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2416,7 +2416,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             decided_at
 			        FROM access_change_request_decisions
 			       WHERE tenant_id = $1
-			         AND (approver_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(decision_evidence_refs))
+			         AND (approver_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(decision_evidence_refs))
 			       ORDER BY request_id, approver_subject`,
 			args: []any{tenantID, subject},
 		},
@@ -2438,7 +2438,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM remediation_playbook_runs
 			       WHERE tenant_id = $1
-			         AND (created_by = $2 OR position($2 in reason) > 0 OR $2 = ANY(evidence_refs) OR $2 = ANY(rollback_refs))
+			         AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs) OR $2 = ANY(rollback_refs))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2459,7 +2459,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM incident_fleet_reissuance_runs
 			       WHERE tenant_id = $1
-			         AND (created_by = $2 OR position($2 in reason) > 0 OR position($2 in evidence_bundle) > 0 OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs))
+			         AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2474,8 +2474,8 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			        FROM ownership_readiness_exceptions
 			       WHERE tenant_id = $1
 			         AND (granted_by = $2 OR coalesce(revoked_by, '') = $2
-			           OR position($2 in reason) > 0
-			           OR position($2 in coalesce(revocation_reason, '')) > 0)
+			           OR privacy_subject_text_match(reason, $2)
+			           OR privacy_subject_text_match(revocation_reason, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2484,7 +2484,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 
 func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyReadModelQuery {
 	return []privacyReadModelQuery{
-		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR position($2 in resource_kind) > 0 OR position($2 in resource_id) > 0 OR position($2 in resource_name) > 0 OR position($2 in action) > 0 OR position($2 in from_state) > 0 OR position($2 in to_state) > 0 OR position($2 in reason) > 0 OR position($2 in evidence_refs::text) > 0) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR privacy_subject_text_match(resource_id, $2) OR privacy_subject_text_match(resource_name, $2) OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2)) ORDER BY id`, args: []any{tenantID, subject}},
 		{
 			table: "operation_approval_decisions",
 			sql: `SELECT d.event_id::text, d.request_id::text, 0
@@ -2493,21 +2493,17 @@ func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyRead
 			          ON r.tenant_id = d.tenant_id AND r.id = d.request_id
 			       WHERE d.tenant_id = $1
 			         AND (
-			               d.approver = $2 OR position($2 in d.reason) > 0
+			               d.approver = $2 OR privacy_subject_text_match(d.reason, $2)
 			            OR r.requester = $2
-			            OR position($2 in r.resource_kind) > 0
-			            OR position($2 in r.resource_id) > 0
-			            OR position($2 in r.resource_name) > 0
-			            OR position($2 in r.action) > 0
-			            OR position($2 in r.from_state) > 0
-			            OR position($2 in r.to_state) > 0
-			            OR position($2 in r.reason) > 0
-			            OR position($2 in r.evidence_refs::text) > 0
+			            OR privacy_subject_text_match(r.resource_id, $2)
+			            OR privacy_subject_text_match(r.resource_name, $2)
+			            OR privacy_subject_text_match(r.reason, $2)
+			            OR privacy_subject_json_match(r.evidence_refs, $2)
 			         )
 			       ORDER BY d.request_id, d.event_id`,
 			args: []any{tenantID, subject},
 		},
-		{table: "pam_sessions", sql: `SELECT id::text, ''::text, 0 FROM pam_sessions WHERE tenant_id = $1 AND (subject = $2 OR requested_by = $2 OR ssh_principal = $2 OR revocation_requested_by = $2 OR position($2 in reason) > 0 OR position($2 in revocation_reason) > 0 OR position($2 in audit::text) > 0 OR position($2 in coalesce(attestation::text, '')) > 0) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "pam_sessions", sql: `SELECT id::text, ''::text, 0 FROM pam_sessions WHERE tenant_id = $1 AND (subject = $2 OR requested_by = $2 OR ssh_principal = $2 OR revocation_requested_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(revocation_reason, $2) OR privacy_subject_json_match(audit, $2) OR privacy_subject_json_match(attestation, $2)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "dynamic_secret_leases", sql: `SELECT id::text, ''::text, 0 FROM dynamic_secret_leases WHERE tenant_id = $1 AND requested_by = $2 ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "notification_channels", sql: `SELECT id, ''::text, 0 FROM notification_channels WHERE tenant_id = $1 AND configured_by = $2 ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "external_observers", sql: `SELECT id::text, ''::text, 0 FROM external_observers WHERE tenant_id = $1 AND configured_by = $2 ORDER BY id`, args: []any{tenantID, subject}},
@@ -2515,20 +2511,20 @@ func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyRead
 		{table: "deployment_target_revisions", sql: `SELECT revision_id, target_id::text, 0 FROM deployment_target_revisions WHERE tenant_id = $1 AND configured_by = $2 ORDER BY target_id, revision_id`, args: []any{tenantID, subject}},
 		{table: "pam_discovery_sources", sql: `SELECT provider_id, ''::text, 0 FROM pam_discovery_sources WHERE tenant_id = $1 AND saved_by = $2 ORDER BY provider_id`, args: []any{tenantID, subject}},
 		{table: "pam_discovery_runs", sql: `SELECT id::text, ''::text, 0 FROM pam_discovery_runs WHERE tenant_id = $1 AND requested_by = $2 ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "pam_discovered_accounts", sql: `SELECT id::text, ''::text, 0 FROM pam_discovered_accounts WHERE tenant_id = $1 AND (dismissed_by = $2 OR position($2 in dismissed_reason) > 0) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "pam_imported_accounts", sql: `SELECT discovered_account_id::text, ''::text, 0 FROM pam_imported_accounts WHERE tenant_id = $1 AND (imported_by = $2 OR position($2 in reason) > 0) ORDER BY discovered_account_id`, args: []any{tenantID, subject}},
+		{table: "pam_discovered_accounts", sql: `SELECT id::text, ''::text, 0 FROM pam_discovered_accounts WHERE tenant_id = $1 AND (dismissed_by = $2 OR privacy_subject_text_match(dismissed_reason, $2)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "pam_imported_accounts", sql: `SELECT discovered_account_id::text, ''::text, 0 FROM pam_imported_accounts WHERE tenant_id = $1 AND (imported_by = $2 OR privacy_subject_text_match(reason, $2)) ORDER BY discovered_account_id`, args: []any{tenantID, subject}},
 		{table: "discovery_sources", sql: `SELECT id::text, ''::text, 0 FROM discovery_sources WHERE tenant_id = $1 AND ` + discoveryPrivacyJSONStringMatch("config", "$2") + ` ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "notification_threshold_deliveries", sql: `SELECT ''::text, ''::text, threshold_days FROM notification_threshold_deliveries WHERE tenant_id = $1 AND (subject = $2 OR channel = $2) GROUP BY threshold_days ORDER BY threshold_days`, args: []any{tenantID, subject}},
-		{table: "incident_executions", sql: `SELECT id::text, ''::text, 0 FROM incident_executions WHERE tenant_id = $1 AND (created_by = $2 OR position($2 in reason) > 0 OR position($2 in evidence_bundle) > 0 OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "incident_executions", sql: `SELECT id::text, ''::text, 0 FROM incident_executions WHERE tenant_id = $1 AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "nhi_access_review_campaigns", sql: `SELECT id::text, ''::text, 0 FROM nhi_access_review_campaigns WHERE tenant_id = $1 AND (reviewer_subject = $2 OR requested_by = $2) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR position($2 in decision_reason) > 0 OR $2 = ANY(decision_evidence_refs)) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
-		{table: "access_change_requests", sql: `SELECT id::text, ''::text, 0 FROM access_change_requests WHERE tenant_id = $1 AND (requester_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(evidence_refs)) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "access_change_request_decisions", sql: `SELECT request_id::text, ''::text, 0 FROM access_change_request_decisions WHERE tenant_id = $1 AND (approver_subject = $2 OR position($2 in reason) > 0 OR $2 = ANY(decision_evidence_refs)) GROUP BY request_id ORDER BY request_id`, args: []any{tenantID, subject}},
+		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs)) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
+		{table: "access_change_requests", sql: `SELECT id::text, ''::text, 0 FROM access_change_requests WHERE tenant_id = $1 AND (requester_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "access_change_request_decisions", sql: `SELECT request_id::text, ''::text, 0 FROM access_change_request_decisions WHERE tenant_id = $1 AND (approver_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(decision_evidence_refs)) GROUP BY request_id ORDER BY request_id`, args: []any{tenantID, subject}},
 		{table: "notification_routing_policies", sql: `SELECT id::text, ''::text, 0 FROM notification_routing_policies WHERE tenant_id = $1 AND (scope_ref = $2 OR scope_ref = 'owner/' || $2 OR owner_ref = $2 OR owner_email = $2) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "remediation_playbook_runs", sql: `SELECT id::text, ''::text, 0 FROM remediation_playbook_runs WHERE tenant_id = $1 AND (created_by = $2 OR position($2 in reason) > 0 OR $2 = ANY(evidence_refs) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "remediation_playbook_runs", sql: `SELECT id::text, ''::text, 0 FROM remediation_playbook_runs WHERE tenant_id = $1 AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "compliance_report_schedules", sql: `SELECT id::text, ''::text, 0 FROM compliance_report_schedules WHERE tenant_id = $1 AND recipient_ref = $2 ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "incident_fleet_reissuance_runs", sql: `SELECT id::text, ''::text, 0 FROM incident_fleet_reissuance_runs WHERE tenant_id = $1 AND (created_by = $2 OR position($2 in reason) > 0 OR position($2 in evidence_bundle) > 0 OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "ownership_readiness_exceptions", sql: `SELECT id::text, ''::text, 0 FROM ownership_readiness_exceptions WHERE tenant_id = $1 AND (granted_by = $2 OR coalesce(revoked_by, '') = $2 OR position($2 in reason) > 0 OR position($2 in coalesce(revocation_reason, '')) > 0) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "incident_fleet_reissuance_runs", sql: `SELECT id::text, ''::text, 0 FROM incident_fleet_reissuance_runs WHERE tenant_id = $1 AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "ownership_readiness_exceptions", sql: `SELECT id::text, ''::text, 0 FROM ownership_readiness_exceptions WHERE tenant_id = $1 AND (granted_by = $2 OR coalesce(revoked_by, '') = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(revocation_reason, $2)) ORDER BY id`, args: []any{tenantID, subject}},
 	}
 }
 

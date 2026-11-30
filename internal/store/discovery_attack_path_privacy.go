@@ -26,7 +26,7 @@ func selectDiscoveryFindingPrivacy(ctx context.Context, tx pgx.Tx, tenantID, sub
 		WITH candidates AS (
 			SELECT id, run_id, kind, ref, metadata, triage_status, triage_actor, triage_reason, triaged_at, discovered_at,
 			       attack_path_refused_origin,
-			       (triage_actor = $2 OR position($2 in triage_reason) > 0 OR `+discoveryPrivacyJSONStringMatch("metadata", "$2")+`) AS finding_matches
+			       (triage_actor = $2 OR privacy_subject_text_match(triage_reason, $2) OR `+discoveryPrivacyJSONStringMatch("metadata", "$2")+`) AS finding_matches
 			  FROM discovery_findings
 			 WHERE tenant_id = $1
 		)
@@ -41,7 +41,7 @@ func selectDiscoveryFindingPrivacy(ctx context.Context, tx pgx.Tx, tenantID, sub
 		            'triage_reason', triage_reason, 'triaged_at', triaged_at, 'attack_path_refused_origin', attack_path_refused_origin)::text
 		            ELSE '' END
 		  FROM candidates
-		 WHERE finding_matches OR position($2 in attack_path_refused_origin) > 0
+		 WHERE finding_matches OR privacy_subject_text_match(attack_path_refused_origin, $2)
 		 ORDER BY id`, tenantID, subject, includeData)
 	if err != nil {
 		return nil, err
