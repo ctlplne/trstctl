@@ -229,6 +229,10 @@ func (g MutationGate) check(ctx context.Context, p authz.Principal, tenantID, id
 }
 
 func (g MutationGate) checkWithApproval(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent) (*ApprovalAuthority, error) {
+	return g.checkWithApprovalScope(ctx, p, tenantID, identityID, to, resource, intent, authz.Scope{TenantID: tenantID})
+}
+
+func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope) (*ApprovalAuthority, error) {
 	action, privileged, ok := privilegedActionFor(to)
 	if !ok {
 		// Not an issue/deploy/revoke transition — out of this gate's scope; the
@@ -236,7 +240,6 @@ func (g MutationGate) checkWithApproval(ctx context.Context, p authz.Principal, 
 		return nil, nil
 	}
 
-	target := authz.Scope{TenantID: tenantID}
 	permission := permissionForPolicyAction(action)
 
 	// (1) RA separation: certs:issue is required to issue or revoke. The requester

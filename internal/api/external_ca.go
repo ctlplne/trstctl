@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 var (
@@ -172,6 +174,9 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 		TTLSeconds: wire.TTLSeconds, ProfileName: strings.TrimSpace(wire.ProfileName), RequestedEKUs: requestedEKUs,
 		KeyOrigin: string(custody.OriginRequester),
 	}
+	if request.ProfileName == "" {
+		request.ProfileName = strings.TrimSpace(a.gate.Profile)
+	}
 	defer secret.Wipe(request.CSRDER)
 	principal, err := requestPrincipalSubject(r.Context())
 	if err != nil {
@@ -190,12 +195,45 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 		if a.externalCAs == nil {
 			return 0, nil, ErrExternalCAUnavailable
 		}
+		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+		if !ok || principal.Subject == "" {
+			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
+		}
+		if err := a.admitExternalCAIssue(ctx, tenantID, principal, id, request); err != nil {
+			return 0, nil, err
+		}
 		issued, err := a.externalCAs.IssueExternalCA(ctx, tenantID, id, idempotencyKey, binding, request)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, issued, nil
 	})
+}
+
+func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, principal authz.Principal, id string, request ExternalCAIssueRequest) error {
+	gate := a.gate
+	if request.ProfileName != "" && a.orch != nil {
+		requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, request.ProfileName)
+		if err != nil {
+			return err
+		}
+		gate = gateWithProfileApproval(gate, requirement)
+	}
+	gate.Profile = request.ProfileName
+	if gate.Policy != nil && gate.Profile == "" {
+		return errStatus(http.StatusBadRequest, "external CA issuance requires an active certificate profile")
+	}
+	_, err := gate.checkWithApprovalScope(ctx, principal, tenantID, id, orchestrator.StateIssued,
+		map[string]string{"issuer": id, "profile": request.ProfileName}, nil,
+		authz.Scope{TenantID: tenantID, Issuer: id, Profile: request.ProfileName})
+	if err == nil {
+		return nil
+	}
+	var denial *gateError
+	if errors.As(err, &denial) {
+		return errStatus(denial.status, denial.detail)
+	}
+	return err
 }
 
 func canonicalExternalCAStrings(values []string, lower bool) ([]string, error) {

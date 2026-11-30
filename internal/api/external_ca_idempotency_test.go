@@ -14,11 +14,159 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 )
+
+type externalCARecordingPolicy struct {
+	inputs []policy.Input
+	allow  bool
+}
+
+func (p *externalCARecordingPolicy) Evaluate(_ context.Context, in policy.Input) (policy.Decision, error) {
+	p.inputs = append(p.inputs, in)
+	return policy.Decision{Allow: p.allow, Reason: "issuance is not permitted"}, nil
+}
+
+func TestExternalCAIssueUsesConfiguredIssuancePolicy(t *testing.T) {
+	decision := &externalCARecordingPolicy{}
+	service := &boundExternalCAService{}
+	handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
+		WithInsecureHeaderResolver(), WithExternalCAs(service),
+		WithMutationGate(MutationGate{Policy: decision, Profile: "default-tls"}))
+	csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: []byte{1, 2, 3, 4}}))
+	body, err := json.Marshal(externalCAIssueJSON{CSRPem: csr, DNSNames: []string{"service.example.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/external-cas/ca-one/issue", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "external-policy-1")
+	req.Header.Set("X-Tenant-ID", "11111111-1111-1111-1111-111111111111")
+	req.Header.Set("X-Subject", "issuer-a")
+	req.Header.Set("X-Roles", "admin")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusForbidden || service.calls != 0 {
+		t.Fatalf("policy refusal status=%d calls=%d body=%s", response.Code, service.calls, response.Body.String())
+	}
+	if len(decision.inputs) != 1 || decision.inputs[0].Action != policy.ActionIssue ||
+		decision.inputs[0].Profile != "default-tls" || decision.inputs[0].Subject != "ca-one" {
+		t.Fatalf("issuance policy input=%+v", decision.inputs)
+	}
+}
+
+func TestExternalCAIssueAppliesDefaultProfile(t *testing.T) {
+	decision := &externalCARecordingPolicy{allow: true}
+	service := &boundExternalCAService{}
+	handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
+		WithInsecureHeaderResolver(), WithExternalCAs(service),
+		WithMutationGate(MutationGate{Policy: decision, Profile: "default-tls"}))
+	csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: []byte{1, 2, 3, 4}}))
+	body, err := json.Marshal(externalCAIssueJSON{CSRPem: csr, DNSNames: []string{"service.example.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/external-cas/ca-one/issue", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "external-default-profile-1")
+	req.Header.Set("X-Tenant-ID", "11111111-1111-1111-1111-111111111111")
+	req.Header.Set("X-Subject", "issuer-a")
+	req.Header.Set("X-Roles", "admin")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusCreated || service.calls != 1 || service.last.ProfileName != "default-tls" {
+		t.Fatalf("default profile status=%d calls=%d profile=%q body=%s", response.Code, service.calls, service.last.ProfileName, response.Body.String())
+	}
+}
+
+func TestExternalCAIssueRequiresAnExecutableApprovalAndProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gate MutationGate
+		want int
+	}{
+		{name: "profile required for policy", gate: MutationGate{Policy: fakePolicy{allow: true}}, want: http.StatusBadRequest},
+		{name: "single use approval required", gate: MutationGate{Policy: fakePolicy{allow: true}, Profile: "default-tls", RequireApproval: true, Checker: &fakeChecker{approved: true}}, want: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := &boundExternalCAService{}
+			handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
+				WithInsecureHeaderResolver(), WithExternalCAs(service), WithMutationGate(tc.gate))
+			csr := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: []byte{1, 2, 3, 4}}))
+			body, err := json.Marshal(externalCAIssueJSON{CSRPem: csr, DNSNames: []string{"service.example.test"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/external-cas/ca-one/issue", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "external-approval-1")
+			req.Header.Set("X-Tenant-ID", "11111111-1111-1111-1111-111111111111")
+			req.Header.Set("X-Subject", "issuer-a")
+			req.Header.Set("X-Roles", "admin")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != tc.want || service.calls != 0 {
+				t.Fatalf("admission status=%d calls=%d body=%s", response.Code, service.calls, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestExternalCAIssueKeepsIssuerAndProfileScopedAuthority(t *testing.T) {
+	a := New(nil, nil, nil, WithMutationGate(MutationGate{Policy: fakePolicy{allow: true}}))
+	principal := authz.Principal{
+		TenantID: gateTenant, Subject: "issuer-a",
+		Grants: []authz.Grant{{Role: authz.Role{Name: "scoped issuer", Permissions: []authz.Permission{authz.CertsIssue}},
+			Scope: authz.Scope{TenantID: gateTenant, Issuer: "ca-one", Profile: "tls-server"}}},
+	}
+	request := ExternalCAIssueRequest{ProfileName: "tls-server"}
+	if err := a.admitExternalCAIssue(context.Background(), gateTenant, principal, "ca-one", request); err != nil {
+		t.Fatalf("matching scoped authority was refused: %v", err)
+	}
+	if err := a.admitExternalCAIssue(context.Background(), gateTenant, principal, "ca-two", request); err == nil {
+		t.Fatal("different issuer was admitted")
+	}
+}
 
 type boundExternalCAService struct {
 	calls int
 	last  ExternalCAIssueRequest
+}
+
+type boundHeldCAService struct {
+	boundExternalCAService
+	resumes int
+}
+
+func (s *boundHeldCAService) ListExternalCAHeldIssues(context.Context, string, string) ([]ExternalCAHeldIssue, error) {
+	return nil, nil
+}
+
+func (s *boundHeldCAService) ResumeExternalCAHeldIssue(context.Context, string, string, int) (ExternalCAHeldIssueResume, error) {
+	s.resumes++
+	return ExternalCAHeldIssueResume{}, nil
+}
+
+func TestExternalCAHeldResumeUsesConfiguredIssuancePolicy(t *testing.T) {
+	decision := &externalCARecordingPolicy{}
+	service := &boundHeldCAService{}
+	handler := New(nil, orchestrator.NewMemoryIdempotency(), nil,
+		WithInsecureHeaderResolver(), WithExternalCAs(service),
+		WithMutationGate(MutationGate{Policy: decision, Profile: "default-tls"}))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/external-cas/ca-one/held-issues/1/resume", nil)
+	req.Header.Set("Idempotency-Key", "external-held-1")
+	req.Header.Set("X-Tenant-ID", "11111111-1111-1111-1111-111111111111")
+	req.Header.Set("X-Subject", "issuer-a")
+	req.Header.Set("X-Roles", "admin")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusForbidden || service.resumes != 0 {
+		t.Fatalf("held admission status=%d resumes=%d body=%s", response.Code, service.resumes, response.Body.String())
+	}
+	if len(decision.inputs) != 1 || decision.inputs[0].Profile != "default-tls" ||
+		decision.inputs[0].Action != policy.ActionIssue {
+		t.Fatalf("held issuance policy input=%+v", decision.inputs)
+	}
 }
 
 func (s *boundExternalCAService) ListExternalCAs(context.Context, string) ([]ExternalCA, error) {

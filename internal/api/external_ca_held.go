@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // N1-L1: an issuance an external CA holds for a manager's approval (AD CS's
@@ -103,6 +104,15 @@ func (a *API) resumeExternalCAHeldIssue(w http.ResponseWriter, r *http.Request) 
 	a.mutateDurable(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.heldIssueService()
 		if err != nil {
+			return 0, nil, err
+		}
+		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+		if !ok || principal.Subject == "" {
+			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
+		}
+		if err := a.admitExternalCAIssue(ctx, tenantID, principal, id, ExternalCAIssueRequest{
+			ProfileName: strings.TrimSpace(a.gate.Profile),
+		}); err != nil {
 			return 0, nil, err
 		}
 		resumed, err := svc.ResumeExternalCAHeldIssue(ctx, tenantID, id, requestID)
