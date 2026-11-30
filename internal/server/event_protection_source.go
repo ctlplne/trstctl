@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -26,6 +27,32 @@ import (
 
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
 var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
+
+type verifiedRootRecoveryAdmissionContextKey struct{}
+
+func verifiedRootRecoveryAdmission(ctx context.Context, event events.Event) bool {
+	if ctx.Value(verifiedRootRecoveryAdmissionContextKey{}) != true || event.SchemaVersion != 1 ||
+		(event.Type != delegation.TypeRootAnchorRegistered && event.Type != delegation.TypeRootAnchorUnprovisioned) {
+		return false
+	}
+	payload, err := delegation.Decode(event)
+	if err != nil {
+		return false
+	}
+	switch root := payload.(type) {
+	case delegation.RootAnchorRegisteredV1:
+		return event.Type == delegation.TypeRootAnchorRegistered && root.TenantID == event.TenantID &&
+			root.KeyID != "" && len(root.PublicDER) != 0 && root.AuthRef != "" &&
+			event.ID == delegation.RootAnchorEventID(event.TenantID, root.KeyID)
+	case delegation.RootAnchorUnprovisionedV1:
+		return event.Type == delegation.TypeRootAnchorUnprovisioned && root.TenantID == event.TenantID &&
+			root.KeyID != "" && len(root.PublicDER) != 0 && root.AuthRef != "" &&
+			root.Reason == delegation.RootAnchorUnprovisionedReasonSignerAbsent &&
+			event.ID == delegation.RootAnchorUnprovisionedEventID(event.TenantID, root.KeyID)
+	default:
+		return false
+	}
+}
 
 func validateKnownCoreIngress(event events.Event) error {
 	if err := projections.ValidateSchemaVersion(event); err != nil {
@@ -224,6 +251,11 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 			if err := activeProjector.ValidatePreappendExtensions(); err != nil {
 				return events.Event{}, err
 			}
+		}
+		if activeProjector == nil && currentProjector != nil &&
+			projections.OrdinaryExtensionCandidate(event) &&
+			!verifiedRootRecoveryAdmission(admitCtx, event) {
+			return events.Event{}, errProjectionAdmissionNotReady
 		}
 		stageCore := stagedCoreIngressEligible(event)
 		previewProtectedCore := projections.ProtectedCoreEvent(event)

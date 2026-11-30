@@ -18,6 +18,10 @@ rollback-safe transactional projection interface; the source refuses new
 appends if it cannot preview every attached extension. Tenant lifecycle,
 certificate recording, key-state changes, and startup recovery before
 attachment retain their own admission rules.
+Before the served projector attaches, ordinary extension events wait for the
+read model to catch up. The startup signer-verified legacy root-anchor recovery
+can append only its exact typed source events during that interval; other
+extension writes remain closed until the projector is ready.
 
 On catch-up, live tail, full replay, or atomic rebuild, the projector records the first
 affected sequence in `projection_tenant_quarantines`. It advances the global

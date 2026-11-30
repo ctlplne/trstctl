@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/agentid/delegation"
+	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -502,34 +504,142 @@ func TestExtensionOnlyAdmissionValidatesTransactionalProjectionBeforePublish(t *
 		}
 		return log.Append(ctx, events.Event{Type: "test.extension.created", TenantID: h.tenant, Data: data})
 	}
-	if _, err := appendCreated("Pending"); err != nil {
-		t.Fatalf("bootstrap extension event: %v", err)
+	if _, err := appendCreated("Pending"); !errors.Is(err, errProjectionAdmissionNotReady) {
+		t.Fatalf("extension admission before read-model catch-up: %v", err)
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("source head before extension admission = %d, err=%v, want 0", head, err)
 	}
 	extension := &admissionExtensionPreview{}
 	projector := projections.New(h.store,
 		projections.WithCanonicalEventSource(log),
 		projections.WithEventProjection(extension))
 	if err := projector.ProjectCatchUp(ctx, log); err != nil {
-		t.Fatalf("catch up bootstrap extension event: %v", err)
+		t.Fatalf("catch up extension projection: %v", err)
 	}
-	if extension.applied != 1 {
-		t.Fatalf("bootstrap extension replay applied %d events, want 1", extension.applied)
+	if extension.applied != 0 {
+		t.Fatalf("extension replay applied %d events before attachment, want 0", extension.applied)
 	}
 	runtime.attachAdmissionProjector(projector)
 	if _, err := appendCreated("Refused"); err == nil {
 		t.Fatal("transactional extension validation accepted a refused extension event")
 	}
-	if head, err := log.LastSequence(ctx); err != nil || head != 1 {
-		t.Fatalf("source head after extension refusal = %d, err=%v, want 1", head, err)
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("source head after extension refusal = %d, err=%v, want 0", head, err)
 	}
 	accepted, err := appendCreated("Expected")
 	if err != nil {
 		t.Fatalf("admit extension event: %v", err)
 	}
-	if accepted.Sequence != 2 {
-		t.Fatalf("accepted extension event sequence = %d, want 2", accepted.Sequence)
+	if accepted.Sequence != 1 {
+		t.Fatalf("accepted extension event sequence = %d, want 1", accepted.Sequence)
 	}
 	if applied, err := h.store.ProjectionAppliedEventReceipt(ctx, h.tenant, accepted.ID, accepted.Sequence); err != nil || applied {
 		t.Fatalf("extension-only event has a core receipt: applied=%t err=%v", applied, err)
+	}
+}
+
+func TestVerifiedRootRecoveryAdmissionIsLimitedToItsSourceEvents(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	root, err := delegation.Encode(delegation.RootAnchorRegisteredV1{
+		TenantID: h.tenant, KeyID: "recovered-root", PublicDER: []byte{1, 2, 3}, AuthRef: "signer:verified",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.ID = delegation.RootAnchorEventID(h.tenant, "recovered-root")
+	if _, err := log.Append(ctx, root); !errors.Is(err, errProjectionAdmissionNotReady) {
+		t.Fatalf("root source without recovery authority: %v", err)
+	}
+	recoveryCtx := context.WithValue(ctx, verifiedRootRecoveryAdmissionContextKey{}, true)
+	unsupported := root
+	unsupported.SchemaVersion++
+	if _, err := log.Append(recoveryCtx, unsupported); !errors.Is(err, errProjectionAdmissionNotReady) {
+		t.Fatalf("unsupported root recovery source: %v", err)
+	}
+	if _, err := log.Append(recoveryCtx, events.Event{
+		Type: "test.extension.created", TenantID: h.tenant, Data: []byte(`{"name":"other"}`),
+	}); !errors.Is(err, errProjectionAdmissionNotReady) {
+		t.Fatalf("unrelated extension under root recovery authority: %v", err)
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("source head before verified recovery = %d, err=%v", head, err)
+	}
+	if _, err := log.Append(recoveryCtx, root); err != nil {
+		t.Fatalf("verified root recovery source: %v", err)
+	}
+	unprovisioned, err := delegation.Encode(delegation.RootAnchorUnprovisionedV1{
+		TenantID: h.tenant, KeyID: "absent-root", PublicDER: []byte{4, 5, 6},
+		AuthRef: "signer:absent", Reason: delegation.RootAnchorUnprovisionedReasonSignerAbsent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unprovisioned.ID = delegation.RootAnchorUnprovisionedEventID(h.tenant, "absent-root")
+	if _, err := log.Append(recoveryCtx, unprovisioned); err != nil {
+		t.Fatalf("verified signer-absent root source: %v", err)
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 2 {
+		t.Fatalf("source head after verified recovery = %d, err=%v", head, err)
+	}
+}
+
+type admissionRootReader struct {
+	publicDER []byte
+	authRef   string
+}
+
+func (r admissionRootReader) ReadAgentRootAnchor(_ context.Context, _, _ string) ([]byte, string, error) {
+	return r.publicDER, r.authRef, nil
+}
+
+func TestLegacyRootRecoveryUsesVerifiedStartupAdmission(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.Store.WithExtraMigrations(agidstore.MigrationsFS())
+		if err := d.Store.Migrate(t.Context()); err != nil {
+			t.Fatalf("agent root migrations: %v", err)
+		}
+	})
+	ctx := t.Context()
+	anchor := agidstore.RootAnchor{KeyID: "legacy-root", PublicDER: []byte{1, 2, 3}, AuthRef: "signer:verified"}
+	if err := agidstore.New(h.store).RegisterRootAnchor(ctx, h.tenant, anchor); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := h.store.SystemPool().Exec(context.Background(),
+			`DELETE FROM agent_root_anchors WHERE tenant_id = $1 AND key_id = $2`, h.tenant, anchor.KeyID); err != nil {
+			t.Errorf("remove agent root fixture: %v", err)
+		}
+	})
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	reader := admissionRootReader{publicDER: anchor.PublicDER, authRef: anchor.AuthRef}
+	if err := agidstore.RecoverLegacyRootAnchorEvents(ctx, h.store, log, reader); !errors.Is(err, errProjectionAdmissionNotReady) {
+		t.Fatalf("legacy root recovery without startup authority: %v", err)
+	}
+	recoveryCtx := context.WithValue(ctx, verifiedRootRecoveryAdmissionContextKey{}, true)
+	if err := agidstore.RecoverLegacyRootAnchorEvents(recoveryCtx, h.store, log, reader); err != nil {
+		t.Fatalf("legacy root recovery with signer readback: %v", err)
+	}
+	event, found, err := log.EventByID(ctx, delegation.RootAnchorEventID(h.tenant, anchor.KeyID))
+	if err != nil || !found || event.Type != delegation.TypeRootAnchorRegistered {
+		t.Fatalf("legacy root source: found=%t type=%q err=%v", found, event.Type, err)
 	}
 }
