@@ -72,6 +72,48 @@ func TestDirectEventAdmissionChecksReadModelBeforePublication(t *testing.T) {
 	}
 }
 
+func TestDirectEventAdmissionHonorsTenantProjectionQuarantine(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	secondTenant := uuid.NewString()
+	if err := h.srv.orch.RegisterTenant(ctx, secondTenant, "Second operating tenant", "projection-quarantine-second"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	if err := h.store.RecordProjectionTenantQuarantine(ctx, h.tenant, 1, "projection_rejected"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+		ID: uuid.NewString(), Name: "Operating route", ScopeKind: "manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, events.Event{
+		Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: h.tenant, Data: data,
+	}); !errors.Is(err, errProjectionTenantQuarantined) {
+		t.Fatalf("quarantined tenant append = %v, want tenant admission refusal", err)
+	}
+	if after, err := log.LastSequence(ctx); err != nil || after != before {
+		t.Fatalf("source head after refused tenant append = %d, err=%v, want %d", after, err, before)
+	}
+	if _, err := log.Append(ctx, events.Event{
+		Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: secondTenant, Data: data,
+	}); err != nil {
+		t.Fatalf("operating tenant append: %v", err)
+	}
+}
+
 func TestStagedIngressPreservesProtectedControlBoundary(t *testing.T) {
 	tenantID := uuid.NewString()
 	for _, eventType := range []string{

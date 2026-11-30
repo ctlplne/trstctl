@@ -27,6 +27,7 @@ import (
 
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
 var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
+var errProjectionTenantQuarantined = errors.New("server: tenant projection requires recovery")
 
 type verifiedRootRecoveryAdmissionContextKey struct{}
 
@@ -316,6 +317,13 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 				if err != nil {
 					return err
 				}
+			}
+			quarantined, err := st.ProjectionTenantQuarantinedTx(owned, tx, event.TenantID)
+			if err != nil {
+				return err
+			}
+			if quarantined {
+				return errProjectionTenantQuarantined
 			}
 			return st.WithRestoreEventIngress(owned, event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
