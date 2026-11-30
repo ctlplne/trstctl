@@ -234,6 +234,22 @@ func TestNoSecrets_CanonicalRecords(t *testing.T) {
 	}
 }
 
+func TestCanon_IdentifierNamesRemainValueFree(t *testing.T) {
+	obs := ObservedRecord{
+		TenantID: "tenant-a", RecordType: RecordTypeSecretRef,
+		SecretRef:  &SecretRefIdentity{Namespace: "prod", Path: "/team/passwords/rotation"},
+		Provenance: Provenance{AuthorityID: "primary-api-key-store", NativeID: "kv/data/team/passwords/rotation"},
+		Attributes: map[string]Value{"provider_version_id": String("v42")},
+	}
+	set, err := ReduceTenant(SpecVersionV1, "tenant-a", []ObservedRecord{obs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Records) != 1 || set.Records[0].Provenance != obs.Provenance {
+		t.Fatalf("identifier provenance changed: %+v", set.Records)
+	}
+}
+
 func TestNoSecrets_DigestsAndWitnesses(t *testing.T) {
 	obs := ObservedRecord{
 		TenantID:   "tenant-a",

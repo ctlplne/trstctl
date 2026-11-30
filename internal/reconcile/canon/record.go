@@ -161,9 +161,6 @@ func reduceOne(specVersion, tenantID string, obs ObservedRecord) (CanonicalRecor
 	if err != nil {
 		return CanonicalRecord{}, err
 	}
-	if hasSecretFieldName(obs.Provenance.NativeID) || hasSecretFieldName(obs.Provenance.AuthorityID) {
-		return CanonicalRecord{}, ErrSecretMaterial
-	}
 	if _, err := canonicalizeAttributes(obs.Attributes); err != nil {
 		return CanonicalRecord{}, err
 	}
