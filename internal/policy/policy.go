@@ -224,13 +224,13 @@ reason := "issuance and deployment require a bound certificate profile" if {
 // New compiles the policy module and returns an Engine. A module that does not compile is
 // a hard error — the caller must not run without an enforceable policy.
 func New(cfg Config) (*Engine, error) {
-	eng, _, err := compileLifecycleEngine(cfg.Module, cfg.Pool, cfg.Log)
+	eng, _, err := compileLifecycleEngine(context.Background(), cfg.Module, cfg.Pool, cfg.Log)
 	return eng, err
 }
 
-func compileLifecycleEngine(module string, pool *bulkhead.Pool, log *events.Log) (*Engine, ModuleInfo, error) {
+func compileLifecycleEngine(ctx context.Context, module string, pool *bulkhead.Pool, log *events.Log) (*Engine, ModuleInfo, error) {
 	module = moduleOrBase(module, BaseModule)
-	q, err := restrictedRego("data.trstctl.policy", "trstctl.policy.rego", module).PrepareForEval(context.Background())
+	q, err := restrictedRego("data.trstctl.policy", "trstctl.policy.rego", module).PrepareForEval(ctx)
 	if err != nil {
 		return nil, ModuleInfo{}, fmt.Errorf("policy: compile module: %w", err)
 	}
@@ -268,7 +268,7 @@ type LiveEngine struct {
 // NewLive compiles the boot policy. The served API binds the event-derived tenant
 // resolver before exposing any routes; plain library callers retain the boot rule.
 func NewLive(cfg Config) (*LiveEngine, error) {
-	eng, info, err := compileLifecycleEngine(cfg.Module, cfg.Pool, cfg.Log)
+	eng, info, err := compileLifecycleEngine(context.Background(), cfg.Module, cfg.Pool, cfg.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +309,7 @@ func (l *LiveEngine) active(ctx context.Context, tenantID string) (compiledModul
 	if ok && cached.module == module && cached.info == info {
 		return cached, nil
 	}
-	eng, compiledInfo, normalized, err := l.PrepareModule(module)
+	eng, compiledInfo, normalized, err := l.PrepareModuleContext(ctx, module)
 	if err != nil {
 		return compiledModule{}, err
 	}
@@ -362,7 +362,30 @@ func (l *LiveEngine) EvaluateNHIPosture(ctx context.Context, in Input) ([]Postur
 }
 
 func (l *LiveEngine) PrepareModule(module string) (*Engine, ModuleInfo, string, error) {
-	eng, info, err := compileLifecycleEngine(module, l.pool, l.log)
+	eng, info, err := compileLifecycleEngine(context.Background(), module, l.pool, l.log)
+	if err != nil {
+		return nil, ModuleInfo{}, "", err
+	}
+	return eng, info, moduleOrBase(module, BaseModule), nil
+}
+
+var policyCompileSlots = make(chan struct{}, 4)
+
+// PrepareModuleContext bounds concurrent request-time compilation and observes
+// the caller's deadline. Compilation is kept out of policy version lock sessions.
+func (l *LiveEngine) PrepareModuleContext(ctx context.Context, module string) (*Engine, ModuleInfo, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	select {
+	case policyCompileSlots <- struct{}{}:
+		defer func() { <-policyCompileSlots }()
+	case <-ctx.Done():
+		return nil, ModuleInfo{}, "", ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, ModuleInfo{}, "", err
+	}
+	eng, info, err := compileLifecycleEngine(ctx, module, l.pool, l.log)
 	if err != nil {
 		return nil, ModuleInfo{}, "", err
 	}

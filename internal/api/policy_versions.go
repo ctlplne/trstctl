@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -26,6 +27,8 @@ const (
 	policyVersionMaxPerTenant        = 32
 	policyVersionMemoMaxTenants      = 16
 )
+
+var errPolicyVersionStateChanged = errors.New("policy version state changed during preparation")
 
 type policyVersionCreateRequest struct {
 	ID           string   `json:"id,omitempty"`
@@ -138,6 +141,7 @@ type policyVersionState struct {
 
 type liveLifecyclePolicy interface {
 	PrepareModule(module string) (*policy.Engine, policy.ModuleInfo, string, error)
+	PrepareModuleContext(context.Context, string) (*policy.Engine, policy.ModuleInfo, string, error)
 	SetModuleResolver(policy.ModuleResolver)
 	BootModule() (string, policy.ModuleInfo)
 	ActiveModule(context.Context, string) (string, policy.ModuleInfo, error)
@@ -146,31 +150,47 @@ type liveLifecyclePolicy interface {
 //trstctl:mutation
 func (a *API) createPolicyVersion(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
-	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+	var (
+		req    policyVersionCreateRequest
+		kind   policy.DryRunKind
+		id     string
+		refs   []string
+		info   policy.ModuleInfo
+		module string
+	)
+	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, _ string) error {
 		live, ok := a.liveLifecyclePolicy()
 		if !ok {
-			return 0, nil, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
+			return errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
 		}
-		var req policyVersionCreateRequest
 		if err := decodeJSON(r, &req); err != nil {
-			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+			return errWithStatus(http.StatusBadRequest, err)
 		}
-		kind, err := normalizePolicyVersionKind(req.Kind)
+		var err error
+		kind, err = normalizePolicyVersionKind(req.Kind)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
-		id, err := normalizePolicyVersionID(req.ID)
+		id, err = normalizePolicyVersionID(req.ID)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
 		req.Module = strings.TrimSpace(req.Module)
 		if req.Module == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "module is required")
+			return errStatus(http.StatusBadRequest, "module is required")
 		}
-		refs, err := normalizePolicyEvidenceRefs(req.EvidenceRefs)
+		if len(req.Module) > policyVersionMaxModuleBytes {
+			return errStatus(http.StatusRequestEntityTooLarge, "policy module exceeds the size limit")
+		}
+		refs, err = normalizePolicyEvidenceRefs(req.EvidenceRefs)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
+		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, info, module, err = live.PrepareModuleContext(compileCtx, req.Module)
+		return policyVersionCompileError(err)
+	}, func(ctx context.Context, tenantID string) (int, any, error) {
 		state, err := a.policyVersions(ctx, tenantID)
 		if err != nil {
 			return 0, nil, err
@@ -180,10 +200,6 @@ func (a *API) createPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := checkPolicyVersionBudget(state, req.Module); err != nil {
 			return 0, nil, err
-		}
-		_, info, module, err := live.PrepareModule(req.Module)
-		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		for _, rec := range state.items {
 			if rec.Kind == string(kind) && rec.ModuleSHA256 == info.ModuleSHA256 {
@@ -280,37 +296,73 @@ func (a *API) listPolicyVersions(w http.ResponseWriter, r *http.Request) {
 func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	id := strings.TrimSpace(r.PathValue("id"))
-	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+	var (
+		req            policyVersionActionRequest
+		decoded        bool
+		info           policy.ModuleInfo
+		module         string
+		previousModule string
+		previousInfo   policy.ModuleInfo
+		previousID     string
+	)
+	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, tenantID string) error {
 		live, ok := a.liveLifecyclePolicy()
 		if !ok {
-			return 0, nil, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
+			return errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
 		}
-		req, err := decodePolicyVersionActionRequest(r, "activation reason is required")
+		if !decoded {
+			var err error
+			req, err = decodePolicyVersionActionRequest(r, "activation reason is required")
+			if err != nil {
+				return err
+			}
+			decoded = true
+		}
+		state, err := a.policyVersions(ctx, tenantID)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
+		rec := state.items[id]
+		if rec == nil {
+			return errStatus(http.StatusNotFound, "policy version not found")
+		}
+		if rec.Kind != string(policy.DryRunKindLifecycle) {
+			return errStatus(http.StatusBadRequest, "only lifecycle policy versions can be activated")
+		}
+		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, info, module, err = live.PrepareModuleContext(compileCtx, rec.Module)
+		if err != nil {
+			return policyVersionCompileError(err)
+		}
+		previousModule, previousInfo, err = live.ActiveModule(compileCtx, tenantID)
+		if err != nil {
+			return err
+		}
+		previousID = state.activeByKind[rec.Kind]
+		expected := ""
+		if previousID == "" {
+			_, bootInfo := live.BootModule()
+			expected = bootInfo.ModuleSHA256
+		} else if active := state.items[previousID]; active != nil {
+			expected = active.ModuleSHA256
+		}
+		if previousInfo.ModuleSHA256 != expected {
+			return errPolicyVersionStateChanged
+		}
+		return nil
+	}, func(ctx context.Context, tenantID string) (int, any, error) {
 		state, err := a.policyVersions(ctx, tenantID)
 		if err != nil {
 			return 0, nil, err
 		}
 		rec := state.items[id]
-		if rec == nil {
-			return 0, nil, errStatus(http.StatusNotFound, "policy version not found")
+		if rec == nil || rec.Kind != string(policy.DryRunKindLifecycle) || rec.Module != module || state.activeByKind[string(policy.DryRunKindLifecycle)] != previousID {
+			return 0, nil, errPolicyVersionStateChanged
 		}
-		if rec.Kind != string(policy.DryRunKindLifecycle) {
-			return 0, nil, errStatus(http.StatusBadRequest, "only lifecycle policy versions can be activated")
-		}
-		_, info, module, err := live.PrepareModule(rec.Module)
-		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
-		}
-		previousModule, previousInfo, err := live.ActiveModule(ctx, tenantID)
-		if err != nil {
-			return 0, nil, err
-		}
-		previousID := state.activeByKind[rec.Kind]
-		if previousID == "" {
-			previousID = policyVersionBootID
+		payloadPreviousID := previousID
+		if payloadPreviousID == "" {
+			payloadPreviousID = policyVersionBootID
 		}
 		actor := ""
 		if evActor, ok := events.ActorFromContext(ctx); ok {
@@ -318,7 +370,7 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		payload, err := json.Marshal(policyVersionActivatedEvent{
 			ID: id, Kind: rec.Kind, Reason: req.Reason, EvidenceRefs: req.EvidenceRefs, ActivatedBy: actor,
-			PreviousID: previousID, PreviousModule: previousModule, PreviousModuleSHA256: previousInfo.ModuleSHA256,
+			PreviousID: payloadPreviousID, PreviousModule: previousModule, PreviousModuleSHA256: previousInfo.ModuleSHA256,
 			PreviousPackage: previousInfo.Package, PreviousQuery: previousInfo.Query,
 		})
 		if err != nil {
@@ -349,32 +401,56 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	id := strings.TrimSpace(r.PathValue("id"))
-	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+	var (
+		req            policyVersionActionRequest
+		decoded        bool
+		info           policy.ModuleInfo
+		module         string
+		previousModule string
+	)
+	a.mutatePolicyVersion(w, r, idempotencyKey, func(ctx context.Context, tenantID string) error {
 		live, ok := a.liveLifecyclePolicy()
 		if !ok {
-			return 0, nil, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
+			return errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
 		}
-		req, err := decodePolicyVersionActionRequest(r, "rollback reason is required")
+		if !decoded {
+			var err error
+			req, err = decodePolicyVersionActionRequest(r, "rollback reason is required")
+			if err != nil {
+				return err
+			}
+			decoded = true
+		}
+		state, err := a.policyVersions(ctx, tenantID)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
+		rec := state.items[id]
+		if rec == nil {
+			return errStatus(http.StatusNotFound, "policy version not found")
+		}
+		if !rec.Active || rec.Status != "active" {
+			return errStatus(http.StatusConflict, "only the active policy version can be rolled back")
+		}
+		if strings.TrimSpace(rec.previousModule) == "" {
+			return errStatus(http.StatusConflict, "active policy version has no rollback target")
+		}
+		previousModule = rec.previousModule
+		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, info, module, err = live.PrepareModuleContext(compileCtx, previousModule)
+		if err != nil {
+			return policyVersionCompileError(err)
+		}
+		return nil
+	}, func(ctx context.Context, tenantID string) (int, any, error) {
 		state, err := a.policyVersions(ctx, tenantID)
 		if err != nil {
 			return 0, nil, err
 		}
 		rec := state.items[id]
-		if rec == nil {
-			return 0, nil, errStatus(http.StatusNotFound, "policy version not found")
-		}
-		if !rec.Active || rec.Status != "active" {
-			return 0, nil, errStatus(http.StatusConflict, "only the active policy version can be rolled back")
-		}
-		if strings.TrimSpace(rec.previousModule) == "" {
-			return 0, nil, errStatus(http.StatusConflict, "active policy version has no rollback target")
-		}
-		_, info, module, err := live.PrepareModule(rec.previousModule)
-		if err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "rollback target no longer compiles: "+err.Error())
+		if rec == nil || !rec.Active || rec.Status != "active" || rec.previousModule != previousModule {
+			return 0, nil, errPolicyVersionStateChanged
 		}
 		rollbackToID := policyRollbackTargetID(state, id, rec.Kind, info.ModuleSHA256)
 		if rollbackToID == "" {
@@ -784,22 +860,43 @@ func (a *API) bindLifecyclePolicy() {
 	})
 }
 
-// Policy changes are rare administrative commands. The existing cross-replica
-// projection fence serializes their read/validate/append sequence so two authors
-// cannot both record the same stale rollback predecessor. No derived table is
-// written, and ordinary policy evaluations do not take this fence.
-func (a *API) mutatePolicyVersion(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(context.Context, string) (int, any, error)) {
+// Compile before taking the tenant's cross-replica command lock. The callback
+// re-reads event-derived state and refuses changes since preparation, preserving
+// the read/validate/append ordering for each tenant.
+func (a *API) mutatePolicyVersion(w http.ResponseWriter, r *http.Request, idempotencyKey string, prepare func(context.Context, string) error, fn func(context.Context, string) (int, any, error)) {
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		if a.store == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "policy version storage is not configured")
 		}
-		var status int
-		var body any
-		err := a.store.WithProjectionLock(ctx, func(ctx context.Context) error {
-			var err error
-			status, body, err = fn(ctx, tenantID)
-			return err
-		})
-		return status, body, err
+		for attempt := 0; attempt < 3; attempt++ {
+			if err := prepare(ctx, tenantID); err != nil {
+				if err == errPolicyVersionStateChanged {
+					continue
+				}
+				return 0, nil, err
+			}
+			var status int
+			var body any
+			err := a.store.WithPolicyVersionLock(ctx, tenantID, func(ctx context.Context) error {
+				var err error
+				status, body, err = fn(ctx, tenantID)
+				return err
+			})
+			if err == errPolicyVersionStateChanged {
+				continue
+			}
+			return status, body, err
+		}
+		return 0, nil, errStatus(http.StatusConflict, "policy version changed; retry the command")
 	})
+}
+
+func policyVersionCompileError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return errStatus(http.StatusServiceUnavailable, "policy compilation did not complete within its deadline")
+	}
+	return errStatusFrom(http.StatusBadRequest, err)
 }
