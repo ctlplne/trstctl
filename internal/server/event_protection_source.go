@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -25,6 +26,16 @@ import (
 
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
 var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
+
+func validateKnownCoreIngress(event events.Event) error {
+	if err := projections.ValidateSchemaVersion(event); err != nil {
+		return err
+	}
+	if projections.CoreEventTypeKnown(event.Type) && !json.Valid(event.Data) {
+		return fmt.Errorf("server: core event %q requires a JSON payload", event.Type)
+	}
+	return nil
+}
 
 // openConfiguredEventSource creates exactly one custodian before any Open
 // recovery can read protected history. The caller closes log, then custody,
@@ -202,7 +213,7 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 	return func(admitCtx context.Context, event events.Event,
 		publish func(context.Context) (events.Event, error),
 	) (events.Event, error) {
-		if err := projections.ValidateSchemaVersion(event); err != nil {
+		if err := validateKnownCoreIngress(event); err != nil {
 			return events.Event{}, err
 		}
 		var activeProjector *projections.Projector
@@ -364,7 +375,7 @@ func restoreEventIngressOptionsWithJournal(st *store.Store, access func() tenant
 		events.WithAppendAdmission(func(admitCtx context.Context, event events.Event,
 			publish func(context.Context) (events.Event, error),
 		) (events.Event, error) {
-			if err := projections.ValidateSchemaVersion(event); err != nil {
+			if err := validateKnownCoreIngress(event); err != nil {
 				return events.Event{}, err
 			}
 			if st.HasKeyStateOwnerContext(admitCtx) && !events.IngressHistoryReadPreheld(admitCtx) {

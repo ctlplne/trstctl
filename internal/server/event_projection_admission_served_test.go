@@ -101,6 +101,45 @@ func TestStagedIngressPreservesProtectedControlBoundary(t *testing.T) {
 	}
 }
 
+func TestSpecializedCoreIngressValidatesJSONBeforePublication(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	for _, eventType := range []string{
+		projections.EventTenantRegistered,
+		projections.EventTenantOffboarded,
+		projections.EventTenantKeyDomainSealed,
+		audit.EventTypeArchived,
+	} {
+		if !projections.CoreEventTypeKnown(eventType) {
+			t.Fatalf("specialized event has no core schema: %s", eventType)
+		}
+		before, err := log.LastSequence(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := log.Append(ctx, events.Event{
+			Type: eventType, TenantID: h.tenant, Data: []byte(`{"name":`),
+		}); err == nil {
+			t.Errorf("specialized core event accepted an invalid JSON payload: %s", eventType)
+		}
+		if after, err := log.LastSequence(ctx); err != nil || after != before {
+			t.Errorf("source head after invalid JSON = %d, err=%v, want %d", after, err, before)
+		}
+	}
+	if _, err := log.Append(ctx, events.Event{
+		Type: "future.opaque_record", TenantID: h.tenant, Data: []byte("opaque"),
+	}); err != nil {
+		t.Fatalf("forward-compatible opaque event: %v", err)
+	}
+}
+
 func TestProtectedCoreIngressCommitsKeyedReceipt(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
