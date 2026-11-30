@@ -428,6 +428,9 @@ func (p *sshProtocol) applyRevocationEvent(event events.Event) error {
 		if req.Serial == 0 && req.KeyID == "" {
 			return fmt.Errorf("decode ssh.cert.revoked event %d: serial or key_id is required", event.Sequence)
 		}
+		if events.ContainsPrivacyErasurePlaceholder(req.KeyID) {
+			return fmt.Errorf("decode ssh.cert.revoked event %d: key_id is not a durable revocation selector", event.Sequence)
+		}
 		p.Revoke(req.Serial, req.KeyID)
 		if p.listedIn != nil {
 			p.listedIn[event.ID] = p.krlVersion.Load()

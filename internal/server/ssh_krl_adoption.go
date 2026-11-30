@@ -240,6 +240,11 @@ func (p *sshProtocol) applySSHKRLAdoption(event events.Event) error {
 	if err != nil {
 		return err
 	}
+	for _, id := range part.KeyIDs {
+		if events.ContainsPrivacyErasurePlaceholder(id) {
+			return fmt.Errorf("decode %s event %d: key_id is not a durable revocation selector", eventSSHKRLAdopted, event.Sequence)
+		}
+	}
 	p.krl.RevokeSerialRanges(ranges)
 	for _, id := range part.KeyIDs {
 		p.krl.RevokeKeyID(id)

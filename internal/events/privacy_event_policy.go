@@ -1789,6 +1789,23 @@ func existingPrivacyPlaceholderEnd(value string, start int) int {
 	return end
 }
 
+// ContainsPrivacyErasurePlaceholder identifies rewritten values that cannot
+// safely serve as durable identity selectors.
+func ContainsPrivacyErasurePlaceholder(value string) bool {
+	for offset := 0; offset < len(value); {
+		index := strings.Index(value[offset:], "erased:")
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		if existingPrivacyPlaceholderEnd(value, start) != 0 {
+			return true
+		}
+		offset = start + len("erased:")
+	}
+	return false
+}
+
 func existingPrivacyPlaceholderContaining(value string, start, end int) int {
 	const maxPlaceholderLen = len("erased:") + 12
 	first := start - maxPlaceholderLen + 1

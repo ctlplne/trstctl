@@ -486,6 +486,42 @@ func TestLiveWorkloadAndSSHProducerPayloadsFitTheClosedPrivacyCatalog(t *testing
 	}
 }
 
+func TestPrivacyRewritePreservesSSHRevocationSelectors(t *testing.T) {
+	const subject = "operator@example.test"
+	for _, tc := range []struct {
+		eventType string
+		payload   string
+		keyID     string
+	}{
+		{"ssh.cert.revoked", `{"key_id":"operator@example.test","reason":"requested by operator@example.test"}`, subject},
+		{"ssh.krl.adopted", `{"adoption_id":"adoption-a","predecessor_version":1,"part":1,"parts":1,"key_ids":["operator@example.test"]}`, subject},
+	} {
+		t.Run(tc.eventType, func(t *testing.T) {
+			rewritten, _, err := PseudonymizeEventDataForSubject(
+				[]byte(tc.payload), "11111111-1111-4111-8111-111111111111", subject, tc.eventType, 1,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				KeyID  string   `json:"key_id"`
+				KeyIDs []string `json:"key_ids"`
+				Reason string   `json:"reason"`
+			}
+			if err := json.Unmarshal(rewritten, &result); err != nil {
+				t.Fatal(err)
+			}
+			if tc.eventType == "ssh.cert.revoked" {
+				if result.KeyID != tc.keyID || result.Reason != "" {
+					t.Fatalf("revocation selector or reason after rewrite: %+v", result)
+				}
+			} else if len(result.KeyIDs) != 1 || result.KeyIDs[0] != tc.keyID {
+				t.Fatalf("adopted revocation selectors after rewrite: %+v", result.KeyIDs)
+			}
+		})
+	}
+}
+
 func TestCoreProductionPrivacyCatalogCoversCertificateExpiring(t *testing.T) {
 	const eventType = "certificate.expiring"
 	if !HasPrivacyEventPolicy(eventType, DefaultSchemaVersion) {

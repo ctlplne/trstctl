@@ -246,6 +246,14 @@ func TestN0035ServedPrivacyErasureInEitherTenantKeepsSSHReady(t *testing.T) {
 		"n0035-create-ssh-owner", map[string]string{"kind": "user", "name": ownSubject, "email": ownSubject}); code != http.StatusCreated {
 		t.Fatalf("SSH-tenant owner: %d %s", code, body)
 	}
+	if _, err := h.log.Append(t.Context(), events.Event{Type: eventSSHCertRevoked,
+		TenantID: servedTestTenant, Data: []byte(`{"key_id":"` + ownSubject + `"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.protocols.ssh.syncRevocations(t.Context(), true); err != nil ||
+		!h.srv.protocols.ssh.krl.IsRevoked(0, ownSubject) {
+		t.Fatalf("key ID revocation before privacy erasure: %v", err)
+	}
 	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/privacy/subject-erasures", ownToken,
 		"n0035-erase-ssh-owner", map[string]string{"subject": ownSubject, "reason": "erase own personal data"}); code != http.StatusCreated {
 		t.Fatalf("SSH-tenant privacy erasure: %d %s", code, body)
@@ -265,6 +273,30 @@ func TestN0035ServedPrivacyErasureInEitherTenantKeepsSSHReady(t *testing.T) {
 	}
 	if !h.srv.protocols.ssh.krl.IsRevoked(42, "") {
 		t.Fatal("served KRL dropped the revocation after same-tenant erasure")
+	}
+	if !h.srv.protocols.ssh.krl.IsRevoked(0, ownSubject) {
+		t.Fatal("served KRL omitted the retained key ID revocation")
+	}
+}
+
+func TestSSHRevocationReplayRejectsErasurePlaceholders(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		eventType string
+		payload   string
+	}{
+		{"direct revocation", eventSSHCertRevoked, `{"key_id":"host:erased:123456789abc"}`},
+		{"adopted revocation", eventSSHKRLAdopted, `{"adoption_id":"adoption-a","predecessor_version":1,"part":1,"parts":1,"key_ids":["host:erased:123456789abc"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := newSSHProtocol(newTestSSHCA(t), "tenant-a", (&recordingSSHGuard{}).guard, &stubSSHWorkflow{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.applyRevocationEvent(events.Event{Type: tc.eventType, TenantID: "tenant-a", Data: []byte(tc.payload)}); err == nil {
+				t.Fatal("revocation replay accepted an erasure placeholder")
+			}
+		})
 	}
 }
 
