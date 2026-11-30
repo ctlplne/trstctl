@@ -81,11 +81,19 @@ of silently reverting to the boot rule.
 
 `POST /api/v1/policy/versions` creates a draft. `POST
 /api/v1/policy/versions/{id}/activate` makes it active; `POST
-/api/v1/policy/versions/{id}/rollback` restores its immediately preceding rule as
-a new recorded version. These writes require `policy:write`, an
+/api/v1/policy/versions/{id}/rollback` records the restoration of its immediately
+preceding rule. These writes require `policy:write`, an
 `Idempotency-Key`, and a reason for activation or rollback. `GET
 /api/v1/policy/versions` requires `policy:read` and lists only the current tenant's
 history. Concurrent changes are serialized before recording their predecessor.
+An authored module may be at most 64 KiB. Each tenant may retain at most 32
+versions: authoring stops at 31 so a rollback can still add a boot-rule target.
+Later rollbacks reuse a retained version with the same module hash. Creating a
+version with the same module hash as an existing version is refused. The list
+returns version metadata and hashes without module text; create and activation
+responses still return the selected version's module.
+Tenants with older retained history above either limit need an operator-reviewed
+history migration before their version list or policy changes can be served.
 Disabling `ca.policy.enabled` disables this gate; a readable policy history alone
 does not prove enforcement is enabled. The list response includes
 `enforcement.enabled` from this running server and, when enabled,

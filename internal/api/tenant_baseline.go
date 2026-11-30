@@ -596,6 +596,9 @@ func (a *API) authorAndActivateBaselinePolicy(ctx context.Context, tenantID, sco
 	}
 	kind := string(policy.DryRunKindLifecycle)
 	if _, exists := state.items[id]; !exists {
+		if err := checkPolicyVersionBudget(state, prepared); err != nil {
+			return err
+		}
 		payload, err := json.Marshal(policyVersionAuthoredEvent{
 			ID: id, Kind: kind, Module: prepared, ModuleSHA256: info.ModuleSHA256, Package: info.Package, Query: info.Query,
 			Description: trimPolicyText(firstNonEmpty(description, origin.label), 500), Author: actor,

@@ -22,6 +22,9 @@ const (
 	policyVersionActivatedEventType  = "policy.version.activated"
 	policyVersionRolledBackEventType = "policy.version.rolled_back"
 	policyVersionBootID              = "boot-lifecycle"
+	policyVersionMaxModuleBytes      = 64 << 10
+	policyVersionMaxPerTenant        = 32
+	policyVersionMemoMaxTenants      = 16
 )
 
 type policyVersionCreateRequest struct {
@@ -175,9 +178,17 @@ func (a *API) createPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if _, exists := state.items[id]; exists {
 			return 0, nil, errStatus(http.StatusConflict, "policy version already exists")
 		}
+		if err := checkPolicyVersionBudget(state, req.Module); err != nil {
+			return 0, nil, err
+		}
 		_, info, module, err := live.PrepareModule(req.Module)
 		if err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+		}
+		for _, rec := range state.items {
+			if rec.Kind == string(kind) && rec.ModuleSHA256 == info.ModuleSHA256 {
+				return 0, nil, errStatus(http.StatusConflict, "policy module already has a version")
+			}
 		}
 		author := ""
 		if actor, ok := events.ActorFromContext(ctx); ok {
@@ -220,7 +231,7 @@ func (a *API) listPolicyVersions(w http.ResponseWriter, r *http.Request) {
 	items := make([]policyVersionResponse, 0, len(state.order))
 	for _, id := range state.order {
 		if rec := state.items[id]; rec != nil {
-			items = append(items, policyVersionPublic(*rec))
+			items = append(items, policyVersionListItem(*rec))
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -365,7 +376,13 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "rollback target no longer compiles: "+err.Error())
 		}
-		rollbackToID := guuid.NewString()
+		rollbackToID := policyRollbackTargetID(state, id, rec.Kind, info.ModuleSHA256)
+		if rollbackToID == "" {
+			if len(state.order) >= policyVersionMaxPerTenant {
+				return 0, nil, errStatus(http.StatusConflict, "tenant policy version limit reached")
+			}
+			rollbackToID = guuid.NewString()
+		}
 		actor := ""
 		if evActor, ok := events.ActorFromContext(ctx); ok {
 			actor = evActor.Subject
@@ -450,6 +467,9 @@ func (a *API) policyVersions(ctx context.Context, tenantID string) (*policyVersi
 			})
 		return err
 	})
+	if err == nil {
+		a.policyVersionMemo.prune(policyVersionMemoMaxTenants)
+	}
 	return result, err
 }
 
@@ -485,6 +505,9 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		if pl.ID == "" || pl.Kind == "" || pl.ModuleSHA256 == "" {
 			return fmt.Errorf("policy version authored event is missing id, kind, or module hash")
 		}
+		if err := checkRetainedPolicyVersionBudget(state, pl.ID, pl.Module); err != nil {
+			return err
+		}
 		createdAt := ev.Time
 		rec := &policyVersionResponse{
 			ID: pl.ID, TenantID: ev.TenantID, Kind: pl.Kind, Module: pl.Module,
@@ -500,6 +523,9 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		var pl policyVersionActivatedEvent
 		if err := json.Unmarshal(ev.Data, &pl); err != nil {
 			return fmt.Errorf("policy version activated event: %w", err)
+		}
+		if len(pl.PreviousModule) > policyVersionMaxModuleBytes {
+			return errStatus(http.StatusServiceUnavailable, "retained policy version exceeds the module limit")
 		}
 		rec := state.items[pl.ID]
 		if rec == nil {
@@ -526,6 +552,9 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		if err := json.Unmarshal(ev.Data, &pl); err != nil {
 			return fmt.Errorf("policy version rolled-back event: %w", err)
 		}
+		if err := checkRetainedPolicyVersionBudget(state, pl.RollbackToID, pl.RollbackToModule); err != nil {
+			return err
+		}
 		if rec := state.items[pl.ID]; rec != nil {
 			rec.Status = "rolled_back"
 			rec.Active = false
@@ -548,7 +577,10 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 			CreatedAt: timePtr(ev.Time), ActivatedAt: timePtr(ev.Time), UpdatedAt: timePtr(ev.Time),
 			RollbackFromID: pl.ID,
 		}
-		if _, exists := state.items[target.ID]; !exists {
+		if existing := state.items[target.ID]; existing != nil {
+			target.CreatedAt = existing.CreatedAt
+			target.CreatedBy = existing.CreatedBy
+		} else {
 			state.order = append(state.order, target.ID)
 		}
 		state.items[target.ID] = target
@@ -592,6 +624,49 @@ func policyVersionPublic(in policyVersionResponse) policyVersionResponse {
 	in.previousInfo = policy.ModuleInfo{}
 	in.EvidenceRefs = cloneStrings(in.EvidenceRefs)
 	return in
+}
+
+func policyVersionListItem(in policyVersionResponse) policyVersionResponse {
+	in = policyVersionPublic(in)
+	in.Module = ""
+	return in
+}
+
+func checkPolicyVersionBudget(state *policyVersionState, module string) error {
+	if len(module) > policyVersionMaxModuleBytes {
+		return errStatus(http.StatusRequestEntityTooLarge, "policy module exceeds 64 KiB")
+	}
+	// Leave one slot for a rollback to the boot module if no retained version
+	// with that hash exists yet. Later rollbacks reuse an existing version ID.
+	if state != nil && len(state.order) >= policyVersionMaxPerTenant-1 {
+		return errStatus(http.StatusConflict, "tenant policy version limit reached")
+	}
+	return nil
+}
+
+func checkRetainedPolicyVersionBudget(state *policyVersionState, id, module string) error {
+	if len(module) > policyVersionMaxModuleBytes {
+		return errStatus(http.StatusServiceUnavailable, "retained policy version exceeds the module limit")
+	}
+	if state != nil && state.items[id] == nil && len(state.order) >= policyVersionMaxPerTenant {
+		return errStatus(http.StatusServiceUnavailable, "retained policy history exceeds the version limit")
+	}
+	return nil
+}
+
+func policyRollbackTargetID(state *policyVersionState, currentID, kind, moduleHash string) string {
+	if state == nil {
+		return ""
+	}
+	for _, id := range state.order {
+		if id == currentID {
+			continue
+		}
+		if rec := state.items[id]; rec != nil && rec.Kind == kind && rec.ModuleSHA256 == moduleHash {
+			return id
+		}
+	}
+	return ""
 }
 
 func decodePolicyVersionActionRequest(r *http.Request, missingReason string) (policyVersionActionRequest, error) {
