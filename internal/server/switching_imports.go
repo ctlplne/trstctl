@@ -148,7 +148,7 @@ func (s *Server) watchSwitchingImport(ctx context.Context, tenantID string, imp 
 	}
 	control := netsec.SafeDialControl
 	if imp.WatchAllowPrivate {
-		opts, err := privateEgressSafeClientOptions(imp.WatchPrivateCIDRs)
+		opts, err := tenantPrivateEgressSafeClientOptions(imp.WatchPrivateCIDRs, s.tenantPrivateEgressCeiling)
 		if err != nil {
 			return 0, err
 		}

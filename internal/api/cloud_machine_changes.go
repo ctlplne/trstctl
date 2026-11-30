@@ -96,7 +96,7 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 			if err != nil {
 				return 0, nil, err
 			}
-			private, err := discoveryPrivateEgressRequested(roleSource.Config)
+			private, err := a.discoveryPrivateEgressRequested(roleSource.Config)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -126,7 +126,7 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 			if err := a.requireOutboundEnvCredentialRefBound(tenantID, outboundcred.IntegrationCloudMachineChange, req.WriterSessionFileRef, "writer_session_file_ref", awsIAMSourceEndpoint(cfg)); err != nil {
 				return 0, nil, err
 			}
-			private, err := discoveryPrivateEgressRequested(source.Config)
+			private, err := a.discoveryPrivateEgressRequested(source.Config)
 			if err != nil {
 				return 0, nil, err
 			}

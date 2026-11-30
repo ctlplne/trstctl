@@ -128,7 +128,7 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		if err := a.requireDiscoveryCredentialRefsBound(tenantID, "ct_log", cfgJSON); err != nil {
 			return 0, nil, err
 		}
-		privateEgress, err := discoveryPrivateEgressRequested(cfgJSON)
+		privateEgress, err := a.discoveryPrivateEgressRequested(cfgJSON)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -225,7 +225,7 @@ func cleanCTLogURLs(in []string) ([]string, error) {
 			return nil, errStatus(http.StatusBadRequest, "logs must not contain credentials")
 		}
 		if err := ctmonitor.ValidateLogBaseURL(raw); err != nil {
-			return nil, errStatus(http.StatusBadRequest, err.Error())
+			return nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		u.Fragment = ""
 		normalized := u.String()

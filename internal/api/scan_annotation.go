@@ -193,7 +193,7 @@ func (a *API) requireConnectionAllowed(ctx context.Context, tenantID, kind strin
 	if err != nil {
 		return err
 	}
-	private, err := discoveryPrivateEgressRequested(raw)
+	private, err := a.discoveryPrivateEgressRequested(raw)
 	if err != nil {
 		return err
 	}

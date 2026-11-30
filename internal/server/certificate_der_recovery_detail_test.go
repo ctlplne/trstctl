@@ -21,7 +21,7 @@ func TestCertificateRecoveryUsesFixedEndpointFailureDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, outcome, detail, err := derFromEndpoint(t.Context(), store.Certificate{DeploymentLocation: address},
-		api.CertificateDERRecoveryRequest{AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"127.0.0.1/32"}})
+		api.CertificateDERRecoveryRequest{AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"127.0.0.1/32"}}, []string{"127.0.0.1/32"})
 	if err != nil || outcome != derUnreachable || detail != "the endpoint could not be reached for certificate recovery" ||
 		strings.Contains(detail, address) {
 		t.Fatalf("endpoint failure outcome=%q detail=%q err=%v", outcome, detail, err)

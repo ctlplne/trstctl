@@ -67,7 +67,7 @@ func (s *Server) RecoverCertificateDER(ctx context.Context, tenantID, certificat
 	case store.DERRecoveredFromCALedger:
 		der, out.Evidence, out.Outcome, out.Detail, err = s.derFromCALedger(ctx, tenantID, row)
 	default:
-		der, out.Evidence, out.Outcome, out.Detail, err = derFromEndpoint(ctx, row, req)
+		der, out.Evidence, out.Outcome, out.Detail, err = derFromEndpoint(ctx, row, req, s.tenantPrivateEgressCeiling)
 	}
 	if err != nil || der == nil {
 		return out, err
@@ -127,14 +127,14 @@ func (s *Server) derFromCALedger(ctx context.Context, tenantID string, row store
 // derFromEndpoint reads the certificate the row's recorded endpoint serves and
 // returns it when it hashes to the row's fingerprint. The control plane dials
 // the address under the same egress rules as its other outbound calls.
-func derFromEndpoint(ctx context.Context, row store.Certificate, req api.CertificateDERRecoveryRequest) (der []byte, evidence, outcome, detail string, err error) {
+func derFromEndpoint(ctx context.Context, row store.Certificate, req api.CertificateDERRecoveryRequest, ceiling []string) (der []byte, evidence, outcome, detail string, err error) {
 	address := strings.TrimSpace(row.DeploymentLocation)
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		return nil, "", derNotFound, "the row records no host:port endpoint", nil
 	}
 	control := netsec.SafeDialControl
 	if req.AllowPrivateEndpoint {
-		opts, err := privateEgressSafeClientOptions(req.PrivateEgressCIDRs)
+		opts, err := tenantPrivateEgressSafeClientOptions(req.PrivateEgressCIDRs, ceiling)
 		if err != nil {
 			return nil, "", "", "", fmt.Errorf("%w: %v", api.ErrCertificateDERRecoveryInvalid, err)
 		}

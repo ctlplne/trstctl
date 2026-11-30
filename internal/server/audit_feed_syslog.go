@@ -31,14 +31,14 @@ import (
 var syslogFeedTimeout = 30 * time.Second
 
 // deliverSyslogBatch writes the framed batch over one verified TLS session.
-func deliverSyslogBatch(ctx context.Context, batch auditsink.FeedBatch, payload []byte) (string, error) {
+func deliverSyslogBatch(ctx context.Context, batch auditsink.FeedBatch, payload []byte, ceiling []string) (string, error) {
 	target, err := auditsink.ParseSyslogEndpoint(batch.EndpointURL)
 	if err != nil {
 		return "", fmt.Errorf("server: audit feed endpoint rejected: %w", err)
 	}
 	opts := netsec.SafeClientOptions{}
 	if batch.AllowPrivateEndpoint {
-		if opts, err = privateEgressSafeClientOptions(batch.PrivateEgressCIDRs); err != nil {
+		if opts, err = tenantPrivateEgressSafeClientOptions(batch.PrivateEgressCIDRs, ceiling); err != nil {
 			return "", fmt.Errorf("server: audit feed endpoint rejected: %w", err)
 		}
 	}

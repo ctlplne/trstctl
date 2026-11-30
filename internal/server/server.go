@@ -150,6 +150,8 @@ type Deps struct {
 	SecretRepoPrivateEgressCIDRs []string
 	// ACMEDNS01PrivateEgressCIDRs is the operator ceiling for DNS-01 providers.
 	ACMEDNS01PrivateEgressCIDRs []string
+	// TenantPrivateEgressCIDRs caps tenant-authored private destinations.
+	TenantPrivateEgressCIDRs []string
 	// CBOMHostRoots are the operator-approved directories for served host-config scans.
 	// An empty set refuses all tenant-selected control-plane file reads.
 	CBOMHostRoots    []string
@@ -821,6 +823,8 @@ type Server struct {
 	idemGC             *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
 	outboxGC           *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
 	obHandler          orchestrator.Handler
+
+	tenantPrivateEgressCeiling []string
 	// awsHoneyAccounts are the AWS decoy account attachments; the leader
 	// reads the trails they name (N4), and awsHoneyTrailClock paces that.
 	awsHoneyAccounts   AWSHoneyAccountRegistry
@@ -1229,6 +1233,11 @@ func Build(ctx context.Context, d Deps) (*Server, error) {
 			return nil, fmt.Errorf("server: DNS-01 private egress ceiling: %w", err)
 		}
 	}
+	for _, raw := range d.TenantPrivateEgressCIDRs {
+		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
+			return nil, fmt.Errorf("server: tenant private egress ceiling: %w", err)
+		}
+	}
 	approvedCBOMRoots, err := safefile.HostRoots(d.CBOMHostRoots)
 	if err != nil {
 		return nil, fmt.Errorf("server: CBOM host roots: %w", err)
@@ -1357,6 +1366,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		restoreDrillSigner:        d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
 	}
+	s.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 	s.agentMetrics = newAgentChannelMetrics(s.registry)
 	s.mAgentEnrollments = s.registry.CounterVec("trstctl_agent_enrollments_total",
 		"Agent bootstrap enrollment attempts by result.", []string{"result"})
@@ -1936,6 +1946,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 			return nil, nil, fmt.Errorf("server: configure CT submission: %w", err)
 		}
 		s.ctSubmit = ctSubmit
+		ctSubmit.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 		defaults = append(defaults, api.WithCTSubmission(ctSubmit))
 	}
 	if hierarchySvc != nil {
@@ -1980,7 +1991,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	defaults = append(defaults, api.WithProviderPlaneAvailable(d.ProviderHandler != nil))
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
-	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs))
+	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
 	a := api.New(d.Store, idem, orch, append(defaults, d.APIOptions...)...)
 	s.api = a
 	s.tenantServices.api.Store(a)
@@ -2636,6 +2647,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	}
 	if dispatcher, ok := s.obHandler.(*issuanceDispatcher); ok {
 		dispatcher.driftRoots = append([]string(nil), d.DriftRoots...)
+		dispatcher.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 	}
 	return nil
 }

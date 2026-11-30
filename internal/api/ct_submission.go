@@ -111,7 +111,7 @@ func (a *API) submitCertificateTransparency(w http.ResponseWriter, r *http.Reque
 				return 0, nil, errStatus(http.StatusBadRequest, "private_egress_cidrs is required when allow_private_endpoint is true")
 			}
 			req.PrivateEgressCIDRs = cleanAPIStringList(req.PrivateEgressCIDRs)
-			if err := validatePrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
+			if err := a.validateTenantPrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
 				return 0, nil, err
 			}
 		}

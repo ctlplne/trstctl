@@ -98,7 +98,7 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 			return fmt.Errorf("server: encode audit feed batch: %w", err)
 		}
 		defer secret.Wipe(framed.Bytes())
-		requestID, err := deliverSyslogBatch(ctx, batch, framed.Bytes())
+		requestID, err := deliverSyslogBatch(ctx, batch, framed.Bytes(), d.tenantPrivateEgressCeiling)
 		if err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 		}
 		return nil
 	}
-	client, err := cloudHTTPClient(batch.EndpointURL, batch.AllowPrivateEndpoint, batch.PrivateEgressCIDRs)
+	client, err := tenantCloudHTTPClient(batch.EndpointURL, batch.AllowPrivateEndpoint, batch.PrivateEgressCIDRs, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return fmt.Errorf("server: audit feed endpoint rejected: %w", err)
 	}

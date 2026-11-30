@@ -438,7 +438,7 @@ func (d *issuanceDispatcher) executeCTLogDiscoveryRun(ctx context.Context, tenan
 	if d.outbox == nil {
 		return netscan.Report{}, "failed", "ct_log discovery requires the served outbox", nil
 	}
-	logs, domains, maxBatch, client, err := ctLogDiscoverySettings(src.Config)
+	logs, domains, maxBatch, client, err := ctLogDiscoverySettings(src.Config, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return netscan.Report{}, "failed", err.Error(), nil
 	}
@@ -853,7 +853,7 @@ func (d *issuanceDispatcher) executeKubernetesTLSAutoIssuanceRun(ctx context.Con
 	return rep, "partial", summary, nil
 }
 
-func ctLogDiscoverySettings(raw json.RawMessage) ([]string, []string, int, *http.Client, error) {
+func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string) ([]string, []string, int, *http.Client, error) {
 	var cfg ctLogDiscoveryConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, nil, 0, nil, fmt.Errorf("decode ct_log discovery config: %w", err)
@@ -881,7 +881,7 @@ func ctLogDiscoverySettings(raw json.RawMessage) ([]string, []string, int, *http
 	}
 	client := netsec.SafeClient(30 * time.Second)
 	if cfg.AllowPrivateEndpoint {
-		opts, err := privateEgressSafeClientOptions(cfg.PrivateEgressCIDRs)
+		opts, err := tenantPrivateEgressSafeClientOptions(cfg.PrivateEgressCIDRs, ceiling)
 		if err != nil {
 			return nil, nil, 0, nil, err
 		}
@@ -1351,6 +1351,23 @@ func privateEgressSafeClientOptions(cidrs []string) (netsec.SafeClientOptions, e
 		return opts, errors.New("private endpoint egress requires private_egress_cidrs")
 	}
 	return opts, nil
+}
+
+func tenantPrivateEgressSafeClientOptions(cidrs, ceiling []string) (netsec.SafeClientOptions, error) {
+	prefixes, err := netsec.PrivateEgressWithinCeiling(cidrs, ceiling)
+	if err != nil {
+		return netsec.SafeClientOptions{}, err
+	}
+	return netsec.SafeClientOptions{AllowPrivateCIDRs: prefixes}, nil
+}
+
+func tenantCloudHTTPClient(endpoint string, allowPrivate bool, cidrs, ceiling []string) (*http.Client, error) {
+	if allowPrivate {
+		if _, err := tenantPrivateEgressSafeClientOptions(cidrs, ceiling); err != nil {
+			return nil, err
+		}
+	}
+	return cloudHTTPClient(endpoint, allowPrivate, cidrs)
 }
 
 func validateHTTPSEgressEndpoint(endpoint string, allowPrivate bool, opts netsec.SafeClientOptions) error {

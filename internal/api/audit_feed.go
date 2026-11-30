@@ -290,7 +290,7 @@ func (a *API) normalizeAuditFeedConfiguration(ctx context.Context, tenantID, raw
 		if len(cidrs) == 0 {
 			return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "private_egress_cidrs is required when allow_private_endpoint is true")
 		}
-		if err := validatePrivateEgressCIDRs(cidrs); err != nil {
+		if err := a.validateTenantPrivateEgressCIDRs(cidrs); err != nil {
 			return normalizedAuditFeedConfiguration{}, err
 		}
 	} else if len(cidrs) != 0 {

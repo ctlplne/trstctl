@@ -15,7 +15,7 @@ func TestCTLogWorkerRejectsStoredQueryStrings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err := ctLogDiscoverySettings(config); err == nil {
+	if _, _, _, _, err := ctLogDiscoverySettings(config, nil); err == nil {
 		t.Fatal("CT log worker accepted a stored URL with a query string")
 	}
 }

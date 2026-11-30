@@ -1546,6 +1546,9 @@ func (p Protocols) ValidateTenantBindings(defaultTenant string) []error {
 type Server struct {
 	Addr string `json:"addr"`
 	TLS  TLS    `json:"tls"`
+	// TenantPrivateEgressCIDRs caps tenant-authored private destinations.
+	// Empty denies those destinations even with egress:private permission.
+	TenantPrivateEgressCIDRs []string `json:"tenant_private_egress_cidrs,omitempty"`
 	// ManagedOfferingProviderTenantID is the sole tenant allowed to register
 	// hosted tenants through the core Provider-licensed route. Empty disables it.
 	ManagedOfferingProviderTenantID string `json:"managed_offering_provider_tenant_id,omitempty"`
@@ -4306,6 +4309,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_SERVER_TLS_MIN_VERSION", &c.Server.TLS.MinVersion)
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
 	setCSV(getenv, "TRSTCTL_SERVER_TRUSTED_PROXIES", &c.Server.TrustedProxies)
+	setCSV(getenv, "TRSTCTL_SERVER_TENANT_PRIVATE_EGRESS_CIDRS", &c.Server.TenantPrivateEgressCIDRs)
 	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
 	setString(getenv, "TRSTCTL_POSTGRES_DSN", &c.Postgres.DSN)
@@ -5110,6 +5114,11 @@ func validateServerConfig(c *Config) []error {
 	}
 	if _, err := netsec.ParseTrustedProxies(c.Server.TrustedProxies); err != nil {
 		errs = append(errs, fmt.Errorf("server.trusted_proxies: %w", err))
+	}
+	for _, raw := range c.Server.TenantPrivateEgressCIDRs {
+		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
+			errs = append(errs, fmt.Errorf("server.tenant_private_egress_cidrs: %w", err))
+		}
 	}
 	switch strings.TrimSpace(c.Server.TLS.MinVersion) {
 	case "", "1.3", "1.2":

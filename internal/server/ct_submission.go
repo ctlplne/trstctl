@@ -45,10 +45,11 @@ const (
 var ctSubmissionNamespace = uuid.MustParse("720f26c9-9cf8-5d18-8d65-6bfb9cc1f9a4")
 
 type servedCTSubmissionService struct {
-	store  *store.Store
-	log    *events.Log
-	outbox *orchestrator.Outbox
-	now    func() time.Time
+	store                      *store.Store
+	log                        *events.Log
+	outbox                     *orchestrator.Outbox
+	now                        func() time.Time
+	tenantPrivateEgressCeiling []string
 }
 
 func newServedCTSubmissionService(st *store.Store, log *events.Log, outbox *orchestrator.Outbox) (*servedCTSubmissionService, error) {
@@ -78,7 +79,7 @@ func (s *servedCTSubmissionService) SubmitCertificateTransparency(ctx context.Co
 				return api.CTLogSubmissionResponse{}, fmt.Errorf("certificate transparency log %q rejected: %w", logURL, err)
 			}
 		}
-	} else if _, err := privateEgressSafeClientOptions(req.PrivateEgressCIDRs); err != nil {
+	} else if _, err := tenantPrivateEgressSafeClientOptions(req.PrivateEgressCIDRs, s.tenantPrivateEgressCeiling); err != nil {
 		return api.CTLogSubmissionResponse{}, err
 	}
 	logKeys, err := ctLogPublicKeys(req.LogPublicKeys, logs)
@@ -346,7 +347,7 @@ func (d *issuanceDispatcher) handleCTSubmission(ctx context.Context, m orchestra
 	if len(p.LeafDER) == 0 {
 		return errors.New("server: CT submission leaf_der is required")
 	}
-	client, err := cloudHTTPClient(p.LogURL, p.AllowPrivateEndpoint, p.PrivateEgressCIDRs)
+	client, err := tenantCloudHTTPClient(p.LogURL, p.AllowPrivateEndpoint, p.PrivateEgressCIDRs, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return fmt.Errorf("server: CT submission log rejected: %w", err)
 	}

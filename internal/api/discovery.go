@@ -285,7 +285,7 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 		if err != nil {
 			return discoveryPlanPreviewResponse{}, err
 		}
-		privateEgress, err := discoveryPrivateEgressRequested(cfg)
+		privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
 		if err != nil {
 			return discoveryPlanPreviewResponse{}, err
 		}
@@ -1023,7 +1023,7 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, err
 			}
 		}
-		privateEgress, err := discoveryPrivateEgressRequested(cfg)
+		privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -1716,12 +1716,12 @@ func validateDiscoverySegmentRequest(req discoverySegmentRequest) (store.Discove
 	}, nil
 }
 
-func discoveryPrivateEgressRequested(cfg json.RawMessage) (bool, error) {
+func (a *API) discoveryPrivateEgressRequested(cfg json.RawMessage) (bool, error) {
 	var decoded any
 	if err := json.Unmarshal(cfg, &decoded); err != nil {
 		return false, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
-	return discoveryPrivateEgressRequestedValue(decoded)
+	return discoveryPrivateEgressRequestedValue(decoded, a.validateTenantPrivateEgressCIDRs)
 }
 
 // requireDiscoveryCredentialRefsBound checks every env:NAME credential reference a
@@ -1810,7 +1810,7 @@ func (a *API) requireDiscoveryCredentialRefsBoundValue(tenantID, kind, path stri
 	return nil
 }
 
-func discoveryPrivateEgressRequestedValue(v any) (bool, error) {
+func discoveryPrivateEgressRequestedValue(v any, validate func([]string) error) (bool, error) {
 	switch x := v.(type) {
 	case map[string]any:
 		requested := false
@@ -1820,14 +1820,14 @@ func discoveryPrivateEgressRequestedValue(v any) (bool, error) {
 				return false, errStatus(http.StatusBadRequest, "allow_private_endpoint must be boolean")
 			}
 			if b {
-				if err := validatePrivateEgressCIDRGrantValue(x["private_egress_cidrs"]); err != nil {
+				if err := validatePrivateEgressCIDRGrantValue(x["private_egress_cidrs"], validate); err != nil {
 					return false, err
 				}
 				requested = true
 			}
 		}
 		for _, child := range x {
-			childRequested, err := discoveryPrivateEgressRequestedValue(child)
+			childRequested, err := discoveryPrivateEgressRequestedValue(child, validate)
 			if err != nil {
 				return false, err
 			}
@@ -1837,7 +1837,7 @@ func discoveryPrivateEgressRequestedValue(v any) (bool, error) {
 	case []any:
 		requested := false
 		for _, child := range x {
-			childRequested, err := discoveryPrivateEgressRequestedValue(child)
+			childRequested, err := discoveryPrivateEgressRequestedValue(child, validate)
 			if err != nil {
 				return false, err
 			}
@@ -1849,7 +1849,7 @@ func discoveryPrivateEgressRequestedValue(v any) (bool, error) {
 	}
 }
 
-func validatePrivateEgressCIDRGrantValue(raw any) error {
+func validatePrivateEgressCIDRGrantValue(raw any, validate func([]string) error) error {
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return errStatus(http.StatusBadRequest, "private_egress_cidrs is required when allow_private_endpoint is true")
@@ -1862,7 +1862,7 @@ func validatePrivateEgressCIDRGrantValue(raw any) error {
 		}
 		cidrs = append(cidrs, cidr)
 	}
-	return validatePrivateEgressCIDRs(cidrs)
+	return validate(cidrs)
 }
 
 func validatePrivateEgressCIDRs(cidrs []string) error {
@@ -1884,6 +1884,22 @@ func validatePrivateEgressCIDRs(cidrs []string) error {
 		if _, err := netsec.ParsePrivateEgressPrefix(cidr); err != nil {
 			return errStatus(http.StatusBadRequest, "private_egress_cidrs must stay within a private network")
 		}
+	}
+	return nil
+}
+
+// WithTenantPrivateEgressCeiling caps tenant-selected destinations at the
+// deployment operator's approved private networks. Empty denies all grants.
+func WithTenantPrivateEgressCeiling(cidrs []string) Option {
+	return func(c *config) { c.tenantPrivateEgressCeiling = append([]string(nil), cidrs...) }
+}
+
+func (a *API) validateTenantPrivateEgressCIDRs(cidrs []string) error {
+	if err := validatePrivateEgressCIDRs(cidrs); err != nil {
+		return err
+	}
+	if _, err := netsec.PrivateEgressWithinCeiling(cidrs, a.tenantPrivateEgressCeiling); err != nil {
+		return errStatus(http.StatusBadRequest, "private_egress_cidrs exceeds the operator ceiling")
 	}
 	return nil
 }

@@ -238,6 +238,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 			api.WithKubernetesTrustRollouts(st),
 		},
 	}
+	deps.TenantPrivateEgressCIDRs = []string{"127.0.0.1/32", "::1/128"}
 	for _, o := range opts {
 		o(&deps)
 	}

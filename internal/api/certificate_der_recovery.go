@@ -71,7 +71,7 @@ func (a *API) recoverCertificateDER(w http.ResponseWriter, r *http.Request) {
 			if len(req.PrivateEgressCIDRs) == 0 {
 				return 0, nil, errStatus(http.StatusBadRequest, "private_egress_cidrs is required when allow_private_endpoint is true")
 			}
-			if err := validatePrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
+			if err := a.validateTenantPrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
 				return 0, nil, err
 			}
 		}

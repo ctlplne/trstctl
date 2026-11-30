@@ -140,7 +140,7 @@ func (d *issuanceDispatcher) ctFindingEntry(ctx context.Context, tenantID string
 	if err != nil {
 		return ctlog.Entry{}, fmt.Errorf("server: load the finding's CT source: %w", err)
 	}
-	logs, _, _, client, err := ctLogDiscoverySettings(source.Config)
+	logs, _, _, client, err := ctLogDiscoverySettings(source.Config, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return ctlog.Entry{}, fmt.Errorf("server: the finding's CT source: %w", err)
 	}

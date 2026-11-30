@@ -328,7 +328,7 @@ func (a *API) watchSwitchingImport(w http.ResponseWriter, r *http.Request) {
 			if len(req.PrivateEgressCIDRs) == 0 {
 				return 0, nil, errStatus(http.StatusBadRequest, "allow_private_endpoint needs private_egress_cidrs: the private ranges the watch may reach")
 			}
-			if err := validatePrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
+			if err := a.validateTenantPrivateEgressCIDRs(req.PrivateEgressCIDRs); err != nil {
 				return 0, nil, errWithStatus(http.StatusBadRequest, err)
 			}
 			if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
