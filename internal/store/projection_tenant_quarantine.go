@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +27,9 @@ func (s *Store) ProjectionTenantQuarantined(ctx context.Context, tenantID string
 // ProjectionTenantQuarantinedTx sees an offboard deletion staged by atomic
 // rebuild before a later registration of the same tenant UUID is replayed.
 func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
+	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
+		return false, err
+	}
 	var quarantined bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID).Scan(&quarantined)
@@ -38,6 +42,9 @@ func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, te
 // DeleteProjectionTenantQuarantineTx ends the old tenant lifecycle during an
 // atomic rebuild. The new registration of this UUID must not inherit its denial.
 func (s *Store) DeleteProjectionTenantQuarantineTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx,
 		`DELETE FROM projection_tenant_quarantines WHERE tenant_id=$1`, tenantID)
 	if err != nil {
@@ -50,13 +57,48 @@ func (s *Store) DeleteProjectionTenantQuarantineTx(ctx context.Context, tx pgx.T
 // only bounded, fixed diagnostic codes; the event remains the audit source.
 // Replaying the same history after a crash is idempotent.
 func (s *Store) RecordProjectionTenantQuarantine(ctx context.Context, tenantID string, seq uint64, reasonCode string) error {
-	return recordProjectionTenantQuarantine(ctx, s.poolFor(ctx), tenantID, seq, reasonCode)
+	if !validProjectionTenantQuarantine(tenantID, seq, reasonCode) {
+		return fmt.Errorf("store: invalid projection tenant quarantine coordinate")
+	}
+	tx, err := s.poolFor(ctx).Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("store: start projection tenant quarantine transaction: %w", err)
+	}
+	defer func() {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rollbackCtx)
+	}()
+	if err := s.RecordProjectionTenantQuarantineTx(ctx, tx, tenantID, seq, reasonCode); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("store: commit projection tenant quarantine: %w", err)
+	}
+	return nil
 }
 
 // RecordProjectionTenantQuarantineTx participates in atomic rebuild so a later
 // offboard event in that same transaction can erase the marker it just derived.
 func (s *Store) RecordProjectionTenantQuarantineTx(ctx context.Context, tx pgx.Tx, tenantID string, seq uint64, reasonCode string) error {
+	if !validProjectionTenantQuarantine(tenantID, seq, reasonCode) {
+		return fmt.Errorf("store: invalid projection tenant quarantine coordinate")
+	}
+	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
 	return recordProjectionTenantQuarantine(ctx, tx, tenantID, seq, reasonCode)
+}
+
+// A marker writer and event admission share this tenant key through commit,
+// so admission reads the committed marker after an in-flight writer settles.
+func lockProjectionTenantQuarantineTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"projection-tenant-quarantine\x1f"+tenantID)
+	if err != nil {
+		return fmt.Errorf("store: lock projection tenant quarantine: %w", err)
+	}
+	return nil
 }
 
 type projectionTenantQuarantineWriter interface {

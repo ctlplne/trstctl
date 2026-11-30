@@ -114,6 +114,86 @@ func TestDirectEventAdmissionHonorsTenantProjectionQuarantine(t *testing.T) {
 	}
 }
 
+func TestDirectEventAdmissionWaitsForTenantProjectionQuarantineCommit(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	secondTenant := uuid.NewString()
+	if err := h.srv.orch.RegisterTenant(ctx, secondTenant, "Second operating tenant", "projection-quarantine-commit-second"); err != nil {
+		t.Fatal(err)
+	}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+		ID: uuid.NewString(), Name: "Operating route", ScopeKind: "manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	committed := make(chan error, 1)
+	go func() {
+		committed <- h.store.WithTenantProjection(ctx, h.tenant, func(tx pgx.Tx) error {
+			if err := h.store.RecordProjectionTenantQuarantineTx(ctx, tx, h.tenant, 1, "projection_rejected"); err != nil {
+				return err
+			}
+			close(staged)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-staged:
+	case err := <-committed:
+		t.Fatalf("stage tenant quarantine: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("tenant quarantine staging did not complete")
+	}
+	appendDone := make(chan error, 1)
+	go func() {
+		_, err := log.Append(ctx, events.Event{
+			Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: h.tenant, Data: data,
+		})
+		appendDone <- err
+	}()
+	select {
+	case err := <-appendDone:
+		t.Fatalf("tenant append returned before quarantine commit: %v", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	if _, err := log.Append(ctx, events.Event{
+		Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: secondTenant, Data: data,
+	}); err != nil {
+		t.Fatalf("operating tenant append: %v", err)
+	}
+	close(release)
+	if err := <-committed; err != nil {
+		t.Fatalf("commit tenant quarantine: %v", err)
+	}
+	if err := <-appendDone; !errors.Is(err, errProjectionTenantQuarantined) {
+		t.Fatalf("tenant append after quarantine commit = %v", err)
+	}
+	if after, err := log.LastSequence(ctx); err != nil || after != before+1 {
+		t.Fatalf("source head after tenant quarantine = %d, err=%v, want %d", after, err, before+1)
+	}
+}
+
 func TestStagedIngressPreservesProtectedControlBoundary(t *testing.T) {
 	tenantID := uuid.NewString()
 	for _, eventType := range []string{

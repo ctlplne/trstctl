@@ -318,15 +318,15 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					return err
 				}
 			}
-			quarantined, err := st.ProjectionTenantQuarantinedTx(owned, tx, event.TenantID)
-			if err != nil {
-				return err
-			}
-			if quarantined {
-				return errProjectionTenantQuarantined
-			}
 			return st.WithRestoreEventIngress(owned, event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
+					quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
+					if err != nil {
+						return store.RestoreActivityNoEffect(err)
+					}
+					if quarantined {
+						return store.RestoreActivityNoEffect(errProjectionTenantQuarantined)
+					}
 					var current tenantseal.Access
 					if access != nil {
 						current = access()
