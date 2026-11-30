@@ -121,7 +121,24 @@ func (s *Store) ClaimAgentRemovalCommand(ctx context.Context, candidate AgentRem
 				if other {
 					return ErrIdempotencyConflict
 				}
-				err := tx.QueryRow(barrierCtx, `INSERT INTO agent_removal_commands
+				// Older commands can retain a padded certificate serial. Reuse the
+				// first command for the same certificate integer and selector pair.
+				existing, err := scanAgentRemovalCommand(tx.QueryRow(barrierCtx,
+					`SELECT `+agentRemovalCommandColumns+` FROM agent_removal_commands
+					 WHERE tenant_id=$1 AND agent_id=$2 AND kind=$3 AND fingerprint=$5
+					   AND (serial=$4 OR ($3='cert' AND $4<>'' AND
+					        COALESCE(NULLIF(LTRIM(serial, '0'), ''), '0')=$4))
+					 ORDER BY created_at, event_id LIMIT 1 FOR UPDATE`,
+					candidate.TenantID, candidate.AgentID, candidate.Kind,
+					candidate.Serial, candidate.Fingerprint))
+				if err == nil {
+					canonical = existing
+					return nil
+				}
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				err = tx.QueryRow(barrierCtx, `INSERT INTO agent_removal_commands
 					(tenant_id, agent_id, kind, serial, fingerprint, event_id,
 					 event_time, event_actor, event_payload, payload_sha256)
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)

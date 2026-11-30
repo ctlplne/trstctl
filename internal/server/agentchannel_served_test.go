@@ -562,7 +562,7 @@ func TestAgentCertRevocationIsEventSourced(t *testing.T) {
 	}
 }
 
-func TestServedAgentChannelRevokedCertRejected(t *testing.T) {
+func TestServedAgentChannelCanonicalSerialRevocation(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{}, withAgentChannel)
 	if !h.srv.AgentChannelServed() {
 		t.Fatal("agent channel is not served - wire-in failed")
@@ -583,13 +583,25 @@ func TestServedAgentChannelRevokedCertRejected(t *testing.T) {
 	a := enrollAgent(t, h, agentName, serverName)
 	agentID := agentRowID(h.tenant, agentName)
 	token := seedScopedToken(t, h.store, h.tenant, "agents:write")
+	invalidCode, invalidBody := secretsReqKey(t, h, http.MethodPost,
+		"/api/v1/agents/"+agentID+"/cert-revocations", token,
+		"agent-serial-format", map[string]any{"serial": "invalid-serial"})
+	if invalidCode != http.StatusBadRequest {
+		t.Fatalf("invalid serial status=%d body=%s, want 400", invalidCode, invalidBody)
+	}
 	code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/"+agentID+"/cert-revocations", token, "agent-revoked-cert-rejected", map[string]any{
 		"agent":  agentName,
-		"serial": a.CertificateSerial(),
+		"serial": "0" + strings.ToUpper(a.CertificateSerial()),
 		"reason": "compromised host",
 	})
 	if code != http.StatusCreated {
 		t.Fatalf("revoke agent cert: status %d body %s", code, body)
+	}
+	var receipt struct {
+		Serial string `json:"serial"`
+	}
+	if err := json.Unmarshal(body, &receipt); err != nil || receipt.Serial != a.CertificateSerial() {
+		t.Fatalf("canonical revocation receipt serial=%q err=%v, want %q", receipt.Serial, err, a.CertificateSerial())
 	}
 
 	creds, err := a.Credentials()

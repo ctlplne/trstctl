@@ -932,7 +932,11 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		req.Agent = strings.TrimSpace(req.Agent)
-		req.Serial = normalizeAgentCertSerial(req.Serial)
+		serial, err := mtls.CanonicalAgentCertificateSerial(req.Serial)
+		if err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		req.Serial = serial
 		req.Fingerprint = normalizeAgentCertFingerprint(req.Fingerprint)
 		req.Reason = strings.TrimSpace(req.Reason)
 		if req.Serial == "" && req.Fingerprint == "" {
@@ -980,10 +984,6 @@ func (a *API) offboardAgent(w http.ResponseWriter, r *http.Request) {
 			RevocationEvidence: "offboarded agent certificates are rejected by the served mTLS channel before heartbeat, renewal, or inventory RPCs",
 		}, nil
 	})
-}
-
-func normalizeAgentCertSerial(v string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(v)), ":", "")
 }
 
 func normalizeAgentCertFingerprint(v string) string {

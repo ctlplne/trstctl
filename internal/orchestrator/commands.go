@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	ephemerallib "trstctl.com/trstctl/internal/ephemeral"
 	"trstctl.com/trstctl/internal/eventprivacy"
@@ -2345,7 +2346,11 @@ func (o *Orchestrator) SupersedeCertificate(ctx context.Context, tenantID, finge
 func (o *Orchestrator) RevokeAgentCertificate(ctx context.Context, tenantID, agentID, agentName, serial, fingerprint, reason string, revokedAt time.Time) (projections.AgentCertRevoked, error) {
 	agentID = strings.TrimSpace(agentID)
 	agentName = strings.TrimSpace(agentName)
-	serial = normalizeAgentCertSerial(serial)
+	var err error
+	serial, err = mtls.CanonicalAgentCertificateSerial(serial)
+	if err != nil {
+		return projections.AgentCertRevoked{}, err
+	}
 	fingerprint = normalizeAgentCertFingerprint(fingerprint)
 	reason = strings.TrimSpace(reason)
 	if agentID == "" {
@@ -2402,7 +2407,9 @@ func (o *Orchestrator) RevokeAgentCertificate(ctx context.Context, tenantID, age
 		if err := json.Unmarshal(retained.Data, &result); err != nil {
 			return projections.AgentCertRevoked{}, err
 		}
-		if result.ID != agentID || normalizeAgentCertSerial(result.Serial) != command.Serial ||
+		retainedSerial, err := mtls.CanonicalAgentCertificateSerial(result.Serial)
+		commandSerial, commandErr := mtls.CanonicalAgentCertificateSerial(command.Serial)
+		if err != nil || commandErr != nil || result.ID != agentID || retainedSerial != commandSerial ||
 			normalizeAgentCertFingerprint(result.Fingerprint) != command.Fingerprint {
 			return projections.AgentCertRevoked{}, errors.New("orchestrator: retained agent certificate removal differs from durable selector")
 		}
@@ -2452,10 +2459,6 @@ func (o *Orchestrator) OffboardAgent(ctx context.Context, tenantID, agentID, rea
 		}
 	}
 	return o.store.GetAgent(ctx, tenantID, agentID)
-}
-
-func normalizeAgentCertSerial(v string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(v)), ":", "")
 }
 
 func normalizeAgentCertFingerprint(v string) string {

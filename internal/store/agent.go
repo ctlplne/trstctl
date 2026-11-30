@@ -514,14 +514,16 @@ func (s *Store) AgentCertRevoked(ctx context.Context, tenantID, agentID, serial,
 			     WHERE tenant_id = $1
 			       AND agent_id = $2
 			       AND (
-			           (selector_type = 'serial' AND selector = $3 AND $3 <> '')
+			           (selector_type = 'serial' AND $3 <> '' AND
+			            (selector = $3 OR COALESCE(NULLIF(LTRIM(selector, '0'), ''), '0') = $3))
 			            OR
 			           (selector_type = 'fingerprint' AND selector = $4 AND $4 <> '')
 			       )
 			) OR EXISTS (
 			    SELECT 1 FROM agent_removal_commands
 			     WHERE tenant_id = $1 AND agent_id = $2 AND kind = 'cert'
-			       AND ((serial = $3 AND $3 <> '') OR
+			       AND ((($3 <> '') AND (serial = $3 OR
+			             COALESCE(NULLIF(LTRIM(serial, '0'), ''), '0') = $3)) OR
 			            (fingerprint = $4 AND $4 <> ''))
 			)`,
 			tenantID, agentID, serial, fingerprint).Scan(&revoked)
@@ -569,6 +571,9 @@ func normalizeAgentCertSelector(selectorType, v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	switch selectorType {
 	case AgentCertSelectorSerial:
+		if canonical, err := mtls.CanonicalAgentCertificateSerial(v); err == nil {
+			return canonical
+		}
 		return strings.ReplaceAll(v, ":", "")
 	case AgentCertSelectorFingerprint:
 		v = strings.TrimPrefix(v, "sha256:")
