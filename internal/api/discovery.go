@@ -1947,7 +1947,7 @@ func containsInlineSecret(v any) bool {
 
 func inlineSecretKey(key string) bool {
 	k := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
-	if strings.HasSuffix(k, "_key") && k != "tag_key" && k != "label_key" && k != "public_key" {
+	if strings.HasSuffix(k, "_key") && k != "tag_key" && k != "label_key" && k != "public_key" && k != "project_key" {
 		return true
 	}
 	if strings.Contains(k, "ref") || strings.Contains(k, "name") || strings.Contains(k, "id") {
