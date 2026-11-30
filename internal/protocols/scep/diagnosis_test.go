@@ -15,10 +15,9 @@ import (
 	"trstctl.com/trstctl/internal/protocols/scep"
 )
 
-// AUD-49: this drives the real PKIOperation refusal boundary. The immutable
-// diagnostic must carry the SCEP transaction, device, and refused endpoint; a
-// generic "SCEP failed" row cannot be proved fixed later.
-func TestSCEPRefusalEmitsTypedDiagnosticWithExactEvidence(t *testing.T) {
+// A challenge refusal has no authenticated device identity. Only authorized
+// requests enter the durable enrollment diagnosis stream.
+func TestSCEPChallengeRefusalDoesNotRecordDeviceDiagnosis(t *testing.T) {
 	ca := newRSACA(t)
 	var got []enrollmentdiag.Diagnosis
 	srv := scep.New(scep.Config{
@@ -43,19 +42,7 @@ func TestSCEPRefusalEmitsTypedDiagnosticWithExactEvidence(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("SCEP refusal status = %d, want 403", rec.Code)
 	}
-	if len(got) != 1 {
-		t.Fatalf("SCEP refusal emitted %d diagnostics, want 1", len(got))
-	}
-	diagnosis := got[0]
-	if diagnosis.Protocol != enrollmentdiag.ProtocolSCEP || diagnosis.Cause != enrollmentdiag.CauseClientCertRejected {
-		t.Fatalf("diagnosis = %+v, want typed SCEP challenge refusal", diagnosis)
-	}
-	if diagnosis.OperationRef != "scep:txn-diagnostic" || diagnosis.IdentityRef != "device:SERIAL-DIAGNOSTIC" {
-		t.Fatalf("operation/identity refs = %q/%q, want exact transaction and device",
-			diagnosis.OperationRef, diagnosis.IdentityRef)
-	}
-	if diagnosis.EndpointRef != "scep.example.test:9443" || diagnosis.VerificationAddress != "" ||
-		diagnosis.VerificationServerName != "" || diagnosis.VerificationKind != "" {
-		t.Fatalf("endpoint evidence = %+v, want exact refused SCEP endpoint without a guessed deployment target", diagnosis)
+	if len(got) != 0 {
+		t.Fatalf("unverified request recorded %d device diagnoses", len(got))
 	}
 }

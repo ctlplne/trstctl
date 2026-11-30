@@ -367,6 +367,18 @@ that exact `aud` is refused. After validation, the verified policy's
 `scep_profile` is used for signer-backed issuance; the deployment's default
 profile is not substituted for a policy-backed enrollment.
 
+The served `PKIOperation` route accepts up to 300 requests per minute from one
+client address and 1,200 per minute for its tenant. PostgreSQL shares those
+budgets across control-plane replicas; a limit returns HTTP 429 with
+`Retry-After`. `GetCACert` and `GetCACaps` remain available. Transaction IDs must
+contain 1–64 printable ASCII characters, and device CSR common names are limited
+to 128 bytes. A request refused before challenge authorization leaves no device
+attempt in retained history; `/metrics` counts those refusals by fixed validation
+stage without exposing transaction or device identifiers. The tenant MDM SCEP
+status endpoint's `denied` and `replay_rejected` telemetry fields count retained
+decisions from older releases; new preauthorization refusals appear only in
+the process metric.
+
 For Jamf Pro and other MDMs that fetch a one-time challenge per device, use the
 `hmac-dynamic` challenge mode. Store `username:password` in the secret store,
 name it in the policy's `challenge_credential_ref` (`secret://...`), and point
@@ -425,10 +437,10 @@ MDM's signing key. Rotate that key in
 the MDM, update the policy's trust-anchor reference, and refresh the device
 profile. An old signed challenge can remain valid until its expiry if its signing
 anchor is still trusted. If the version write fails, keep the dialog open, review
-the refreshed plan, and retry. After rotation, use the device trace to distinguish
-a challenge refusal from an offline device. Repair the named refusal, or bring an
-offline device online and trigger an MDM check-in (trstctl can ask for one behind
-approval, below). Do not weaken challenge, tenant,
+the refreshed plan, and retry. A challenge refusal returns HTTP 403 without
+creating device evidence. Use the MDM's delivery status to distinguish a refusal
+from an offline device; bring an offline device online and trigger an MDM check-in
+(trstctl can ask for one behind approval, below). Do not weaken challenge, tenant,
 CSR, or replay validation
 to make enrollment appear green.
 

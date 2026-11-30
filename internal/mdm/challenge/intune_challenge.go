@@ -117,22 +117,14 @@ func (v *IntuneChallengeValidator) Validate(ctx context.Context, req IntuneChall
 // configured static bootstrap anchor, which uses the SCEP endpoint default.
 func (v *IntuneChallengeValidator) ValidateProfile(ctx context.Context, req IntuneChallengeRequest) (string, error) {
 	if req.TenantID == "" || req.TenantID != v.tenantID {
-		err := ErrIntuneChallengeTenant
-		v.emit(ctx, req, "deny", err.Error(), "")
-		return "", err
+		return "", ErrIntuneChallengeTenant
 	}
 	now := v.now()
 	claim, profile, err := v.validateAgainstTrustConfigs(ctx, req, now)
 	if err != nil {
-		v.emit(ctx, req, "deny", err.Error(), "")
 		return "", err
 	}
 	if err := v.consumeOnce(ctx, req.TenantID, claim.Nonce, claim.ExpiresAt); err != nil {
-		if errors.Is(err, ErrIntuneChallengeReplay) {
-			v.emitEvent(ctx, "mdm.intune_scep_challenge.replay_rejected", req, "deny", err.Error(), claim.Nonce)
-		} else {
-			v.emit(ctx, req, "deny", err.Error(), claim.Nonce)
-		}
 		return "", err
 	}
 	v.emit(ctx, req, "allow", "", claim.Nonce)

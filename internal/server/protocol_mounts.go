@@ -75,6 +75,7 @@ const (
 type servedProtocols struct {
 	tenantServiceCheck tenancy.ServiceCheck
 	tenantServiceWork  tenancy.ServiceWork
+	scepRateStore      *store.Store
 	acme               *acme.Server
 	est                http.Handler
 	estServer          *est.Server
@@ -121,7 +122,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		return nil, nil // no issuing CA → protocols not served (fail closed)
 	}
 	issuer := s.newProtocolIssuer()
-	sp := &servedProtocols{tenantServiceCheck: s.tenantServiceCheck, tenantServiceWork: s.store.BeginTenantService}
+	sp := &servedProtocols{tenantServiceCheck: s.tenantServiceCheck, tenantServiceWork: s.store.BeginTenantService, scepRateStore: s.store}
 
 	// Protocols run on their own bounded pool (AN-7) so an enrollment burst sheds
 	// rather than starving the API/liveness pools; fall back to the API pool when a
@@ -428,6 +429,15 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	if err != nil {
 		return nil, "", err
 	}
+	var countRefusal func(string)
+	if s.registry != nil {
+		counter := s.registry.CounterVec("trstctl_scep_unverified_requests_total",
+			"SCEP requests refused before enrollment authorization by fixed validation stage.", []string{"stage"})
+		for _, stage := range []string{"body", "message", "csr", "challenge"} {
+			counter.WithLabelValues(stage)
+		}
+		countRefusal = func(stage string) { counter.WithLabelValues(stage).Inc() }
+	}
 	// GetCACert returns the RSA RA cert FIRST (the CMS recipient a SCEP client
 	// envelops its request to — the issuing CA key is ECDSA in the signer and
 	// cannot be a CMS recipient, AN-4), followed by the issuing CA cert so the
@@ -444,6 +454,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 		Pool:                      pool,
 		Log:                       s.log,
 		ChallengeProfileValidator: challengeValidator,
+		RefusalCount:              countRefusal,
 		FailureDiagnosis: func(requestCtx context.Context, diagnosis enrollmentdiag.Diagnosis) {
 			if s.api == nil {
 				return
@@ -481,7 +492,7 @@ func (sp *servedProtocols) routes(mux *http.ServeMux, bulk *bulkhead.Set) {
 		}
 	}
 	if sp.scep != nil {
-		h := tenantCtxHandler(sp.scep, func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
+		h := tenantCtxHandler(sp.scepSourceAdmission(sp.scep), func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
 		for _, pattern := range protocolHTTPMountPatterns("scep") {
 			mux.Handle(pattern, wrap(h))
 		}

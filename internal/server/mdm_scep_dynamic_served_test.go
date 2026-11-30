@@ -171,12 +171,11 @@ func TestServedJamfDynamicChallengeEnrollsOnceA154(t *testing.T) {
 	if !h.hasEvent(t, "certificate.recorded") {
 		t.Fatal("the enrolled device certificate was not recorded in inventory")
 	}
-	_ = scepEnrollWithChallenge(t, h, "jamf-mac-02", challenge, "a154-replay")
-	if decision, _ := scepEnrollDecision(t, h, "a154-replay"); decision == "allow" {
-		t.Fatal("a replayed dynamic challenge enrolled a second device")
+	if code := scepEnrollWithChallenge(t, h, "jamf-mac-02", challenge, "a154-replay"); code != http.StatusForbidden {
+		t.Fatalf("consumed challenge status = %d, want 403", code)
 	}
-	if !h.hasEvent(t, "mdm.intune_scep_challenge.replay_rejected") {
-		t.Fatal("the replayed challenge left no replay-rejected decision event")
+	if decision, _ := scepEnrollDecision(t, h, "a154-replay"); decision != "" {
+		t.Fatalf("unverified enrollment wrote decision %q", decision)
 	}
 	tampered := challenge[:len(challenge)-4] + "AAAA"
 	if tampered == challenge {
@@ -260,7 +259,7 @@ func TestServedJamfDynamicChallengeStockSSCEPA155(t *testing.T) {
 	if err == nil {
 		t.Fatalf("stock sscep reused a consumed dynamic challenge:\n%s", out)
 	}
-	if !h.hasEvent(t, "mdm.intune_scep_challenge.replay_rejected") {
-		t.Fatalf("the refused stock enrollment was not the replay fence:\n%s", out)
+	if h.hasEvent(t, "mdm.intune_scep_challenge.replay_rejected") {
+		t.Fatalf("refused stock enrollment wrote a per-request challenge event:\n%s", out)
 	}
 }

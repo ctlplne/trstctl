@@ -183,12 +183,7 @@ func NewDynamicChallengeValidator(tenantID string, resolve DynamicPolicyResolver
 func (v *DynamicChallengeValidator) ValidateProfile(ctx context.Context, req IntuneChallengeRequest) (string, error) {
 	recorder := &IntuneChallengeValidator{tenantID: v.tenantID, log: v.log}
 	profile, nonce, err := v.validate(ctx, req)
-	switch {
-	case errors.Is(err, ErrIntuneChallengeReplay):
-		recorder.emitEvent(ctx, "mdm.intune_scep_challenge.replay_rejected", req, "deny", err.Error(), nonce)
-	case err != nil:
-		recorder.emit(ctx, req, "deny", err.Error(), nonce)
-	default:
+	if err == nil {
 		recorder.emit(ctx, req, "allow", "", nonce)
 	}
 	return profile, err

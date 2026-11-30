@@ -123,6 +123,14 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if err := p7.UnmarshalSignedAttribute(oidSCEPTransactionID, &transactionID); err != nil {
 		return nil, fmt.Errorf("scep: read transactionID: %w", err)
 	}
+	if len(transactionID) == 0 || len(transactionID) > 64 {
+		return nil, errors.New("scep: transactionID must be 1 to 64 printable ASCII characters")
+	}
+	for i := 0; i < len(transactionID); i++ {
+		if transactionID[i] < '!' || transactionID[i] > '~' {
+			return nil, errors.New("scep: transactionID must be 1 to 64 printable ASCII characters")
+		}
+	}
 	var senderNonce []byte
 	_ = p7.UnmarshalSignedAttribute(oidSCEPSenderNonce, &senderNonce)
 

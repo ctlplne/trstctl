@@ -31,6 +31,7 @@ type Attempt struct {
 	TransactionID          string
 	DeviceSerial           string
 	Profile                string
+	EnrollmentAuthorized   bool
 	Request                *Fact
 	Issuance               *Fact
 	CertificateSerial      string
@@ -88,6 +89,7 @@ func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 					attempt = &Attempt{TransactionID: payload.TransactionID, DeviceSerial: payload.DeviceSerial, Profile: payload.Profile}
 					byTransaction[payload.TransactionID] = attempt
 				}
+				attempt.EnrollmentAuthorized = attempt.EnrollmentAuthorized || payload.EnrollmentAuthorized
 				fact := &Fact{Outcome: payload.Outcome, Detail: payload.Detail, At: ev.Time.UTC()}
 				if ev.Type == scep.EventRequestObserved {
 					attempt.Request = newerFact(attempt.Request, fact)
@@ -151,13 +153,19 @@ func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 	return out, nil
 }
 
-// Latest returns the most recent immutable attempt for an exact device serial.
+// Latest returns the most recent attempt with verified enrollment admission or
+// a signer-minted certificate. Older request-only facts remain visible in Load.
 func Latest(ctx context.Context, log *events.Log, tenantID, deviceSerial string) (Attempt, bool, error) {
 	attempts, err := Load(ctx, log, tenantID, deviceSerial, "")
-	if err != nil || len(attempts) == 0 {
+	if err != nil {
 		return Attempt{}, false, err
 	}
-	return attempts[len(attempts)-1], true, nil
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].EnrollmentAuthorized || attempts[i].CertificateSerial != "" {
+			return attempts[i], true, nil
+		}
+	}
+	return Attempt{}, false, nil
 }
 
 func newerFact(current, next *Fact) *Fact {

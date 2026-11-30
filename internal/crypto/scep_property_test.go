@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"math/rand"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/quick"
 	"time"
@@ -76,6 +77,36 @@ func newSCEPPropertyFixture(t *testing.T) *scepPropertyFixture {
 		clientCertDER:  clientCertDER,
 		caKeyPKCS8:     caKeyPKCS8,
 		clientKeyPKCS8: clientKeyPKCS8,
+	}
+}
+
+func TestSCEPTransactionIDHasFinitePrintableEncoding(t *testing.T) {
+	fixture := newSCEPPropertyFixture(t)
+	csrDER, err := trstcrypto.CreateCertificateRequest(trstcrypto.CertificateRequestTemplate{
+		CommonName: "device-transaction-bound",
+	}, fixture.clientSigner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, transactionID string
+		allowed             bool
+	}{
+		{name: "maximum", transactionID: strings.Repeat("A", 64), allowed: true},
+		{name: "over limit", transactionID: strings.Repeat("A", 65)},
+		{name: "control character", transactionID: "line\nbreak"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			wire, err := trstcrypto.BuildSCEPRequest(csrDER, fixture.clientCertDER,
+				fixture.clientKeyPKCS8, fixture.caCertDER, test.transactionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = trstcrypto.ParseSCEPRequest(wire, fixture.caCertDER, fixture.caKeyPKCS8)
+			if (err == nil) != test.allowed {
+				t.Fatalf("transaction encoding accepted=%t, want %t: %v", err == nil, test.allowed, err)
+			}
+		})
 	}
 }
 

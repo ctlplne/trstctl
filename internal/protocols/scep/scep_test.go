@@ -18,6 +18,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/protocols/scep"
 )
@@ -208,6 +209,9 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	if !ok || request.TransactionID != "txn-evidence-7" || request.DeviceSerial != "SERIAL-007" || request.Outcome != "ok" {
 		t.Fatalf("request evidence = %+v, present=%v; want exact transaction/device request fact", request, ok)
 	}
+	if request.EnrollmentAuthorized {
+		t.Fatal("request without a challenge claimed verified enrollment authority")
+	}
 	issued, ok := seen[scep.EventIssuanceObserved]
 	if !ok || issued.TransactionID != request.TransactionID || issued.DeviceSerial != request.DeviceSerial ||
 		issued.Outcome != "ok" || issued.CertificateSerial == "" || issued.CertificateFingerprint == "" || issued.CertificateNotAfter.IsZero() {
@@ -215,7 +219,7 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	}
 }
 
-func TestSCEPChallengeFailureRetainsPreIssuanceAttemptEvidence(t *testing.T) {
+func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
 	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -239,27 +243,48 @@ func TestSCEPChallengeFailureRetainsPreIssuanceAttemptEvidence(t *testing.T) {
 		t.Fatalf("PKIOperation status = %d, want 403", rec.Code)
 	}
 
-	var request, issued scep.AttemptEvidence
+	var attempts int
 	if err := log.Replay(t.Context(), 0, func(ev events.Event) error {
 		if ev.TenantID != "tenant-a" {
 			return nil
 		}
 		switch ev.Type {
-		case scep.EventRequestObserved:
-			return json.Unmarshal(ev.Data, &request)
-		case scep.EventIssuanceObserved:
-			return json.Unmarshal(ev.Data, &issued)
-		default:
-			return nil
+		case scep.EventRequestObserved, scep.EventIssuanceObserved, "protocol.scep.enroll":
+			attempts++
 		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if request.TransactionID == "" || request.DeviceSerial != "SERIAL-FAILED" {
-		t.Fatalf("request evidence lost before challenge failure: %+v", request)
+	if attempts != 0 {
+		t.Fatalf("unverified request wrote %d retained events", attempts)
 	}
-	if issued.TransactionID != request.TransactionID || issued.Outcome != "failed" || !strings.Contains(issued.Detail, "challenge") {
-		t.Fatalf("pre-issuance failure evidence = %+v; want failed issuance stage with remediation detail", issued)
+}
+
+func TestSCEPDeviceSerialHasFiniteLengthBeforeObservation(t *testing.T) {
+	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	ca := newRSACA(t)
+	srv := scep.New(scep.Config{
+		Enroller: realEnroller{ca: ca}, CAChainDER: [][]byte{ca.certDER},
+		RACertDER: ca.certDER, RAKeyPKCS8: ca.keyPKCS8, ProfileName: "device", Log: log,
+	})
+	clientCert, clientKey, csrDER := newClientWithTemplate(t, crypto.CertificateRequestTemplate{CommonName: strings.Repeat("S", 129)})
+	reqDER, err := crypto.BuildSCEPRequest(csrDER, clientCert, clientKey, ca.certDER, "txn-finite-device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader(reqDER))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("long device serial status = %d, want 400", rec.Code)
+	}
+	if head, err := log.LastSequence(t.Context()); err != nil || head != 0 {
+		t.Fatalf("device serial refusal left source head %d, err=%v", head, err)
 	}
 }
 
@@ -395,6 +420,28 @@ func TestMalformedPKIOperationFailsClosed(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("malformed PKIOperation status %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestSCEPMalformedRequestLeavesTenantHistoryUnchanged(t *testing.T) {
+	log, err := eventstest.OpenFixture(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	var diagnoses int
+	var refusalStage string
+	srv := scep.New(scep.Config{Log: log, FailureDiagnosis: func(context.Context, enrollmentdiag.Diagnosis) {
+		diagnoses++
+	}, RefusalCount: func(stage string) { refusalStage = stage }})
+	req := httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader([]byte("invalid request")))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req.WithContext(scep.WithTenant(req.Context(), "tenant-a")))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed request status = %d, want 400", rec.Code)
+	}
+	if head, err := log.LastSequence(t.Context()); err != nil || head != 0 || diagnoses != 0 || refusalStage != "message" {
+		t.Fatalf("unverified request changed tenant evidence: head=%d diagnoses=%d stage=%q err=%v", head, diagnoses, refusalStage, err)
 	}
 }
 

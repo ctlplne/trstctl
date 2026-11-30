@@ -473,9 +473,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"protocol":"","serial":"","reason_code":1,"decision":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/serial"}}), true
 	case "protocol.scep.issuance.observed", "protocol.scep.request.observed":
-		return shape(`{"transaction_id":"","device_serial":"","profile":"","outcome":"","detail":"","certificate_serial":"","certificate_fingerprint":"","certificate_not_after":""}`,
+		return shape(`{"transaction_id":"","device_serial":"","profile":"","enrollment_authorized":true,"outcome":"","detail":"","certificate_serial":"","certificate_fingerprint":"","certificate_not_after":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{
-				"/profile", "/detail", "/certificate_serial", "/certificate_fingerprint", "/certificate_not_after",
+				"/profile", "/enrollment_authorized", "/detail", "/certificate_serial", "/certificate_fingerprint", "/certificate_not_after",
 			}}), true
 	case "rca.evidence.gathered":
 		return shape(`{"subject":"","items":1}`), true

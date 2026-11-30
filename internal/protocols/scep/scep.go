@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// EventRequestObserved records a parsed, tenant-bound SCEP request before
-	// challenge validation or issuance. It is the immutable requested-stage
+	// EventRequestObserved records a tenant-bound SCEP request after any configured
+	// challenge is validated and before issuance. It is the immutable requested-stage
 	// evidence used by the MDM trace; a transaction id in a correlation row is
 	// only a join key and cannot substitute for this event.
 	EventRequestObserved = "protocol.scep.request.observed"
@@ -41,6 +41,7 @@ type AttemptEvidence struct {
 	TransactionID          string    `json:"transaction_id"`
 	DeviceSerial           string    `json:"device_serial"`
 	Profile                string    `json:"profile,omitempty"`
+	EnrollmentAuthorized   bool      `json:"enrollment_authorized,omitempty"`
 	Outcome                string    `json:"outcome"`
 	Detail                 string    `json:"detail,omitempty"`
 	CertificateSerial      string    `json:"certificate_serial,omitempty"`
@@ -87,6 +88,7 @@ type Server struct {
 	deviceWindow     time.Duration
 	deviceLimiter    *deviceWindowCounter
 	onFailure        func(context.Context, enrollmentdiag.Diagnosis)
+	onRefusal        func(string)
 	verifyCSR        func([]byte) error
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
 	mux              *http.ServeMux
@@ -119,6 +121,9 @@ type Config struct {
 	// FailureDiagnosis receives typed refusal evidence for tenant-scoped durable
 	// projection by the served assembly.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCount observes fixed preauthorization stages without retaining
+	// caller-supplied transaction or device identifiers.
+	RefusalCount func(string)
 	// CSRVerifier/CSRInspector are the feature-neutral production seams for
 	// subject algorithms the core parser cannot check (a pure ML-DSA PKCS#10),
 	// mirroring EST and CMP. The CMS transport stays RSA and core-verified;
@@ -136,6 +141,7 @@ func New(cfg Config) *Server {
 		challenge: cfg.ChallengeValidator, challengeProfile: cfg.ChallengeProfileValidator,
 		deviceLimit:  cfg.MaxEnrollmentsPerDevice,
 		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), onFailure: cfg.FailureDiagnosis,
+		onRefusal: cfg.RefusalCount,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector,
 	}
 	if s.inspectCSR == nil {
@@ -195,9 +201,7 @@ func (s *Server) getCACert(w http.ResponseWriter) {
 func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	body, err := readPKIMessage(r)
 	if err != nil {
-		s.audit(r.Context(), "deny", err.Error(), "")
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err),
-			r.Method+" "+r.URL.Path, "")
+		s.countRefusal("body")
 		if errors.Is(err, bodylimit.ErrTooLarge) {
 			http.Error(w, "scep: request body too large", http.StatusRequestEntityTooLarge)
 			return
@@ -207,20 +211,13 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := crypto.ParseSCEPRequestWithVerifier(body, s.raCertDER, s.raKeyPKCS8, s.verifyCSR)
 	if err != nil {
-		s.audit(r.Context(), "deny", "malformed pkiMessage", "")
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badMessageCheck", err),
-			r.Method+" "+r.URL.Path, "")
+		s.countRefusal("message")
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
 	}
 	deviceSerial, err := scepDeviceSerial(s.inspectCSR, req.CSRDER)
 	if err != nil {
-		s.audit(r.Context(), "deny", "invalid csr", req.TransactionID)
-		s.emitAttempt(r.Context(), EventIssuanceObserved, AttemptEvidence{
-			TransactionID: req.TransactionID, Profile: s.profile, Outcome: "failed", Detail: "The certificate request could not be inspected.",
-		})
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err),
-			"scep:"+req.TransactionID, "csr-sha256:"+crypto.SHA256Hex(req.CSRDER))
+		s.countRefusal("csr")
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
 	}
@@ -229,15 +226,6 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	baseEvidence := AttemptEvidence{
 		TransactionID: req.TransactionID, DeviceSerial: deviceSerial, Profile: profile,
 	}
-	if s.challengeProfile != nil {
-		// The request fact predates challenge validation, so it cannot claim
-		// the policy profile until the challenge has authenticated it.
-		baseEvidence.Profile = ""
-	}
-	requestEvidence := baseEvidence
-	requestEvidence.Outcome = "ok"
-	requestEvidence.Detail = "The SCEP request was parsed and bound to this transaction and device serial."
-	s.emitAttempt(r.Context(), EventRequestObserved, requestEvidence)
 	if s.challenge != nil || s.challengeProfile != nil {
 		pw, _ := crypto.ChallengePasswordFromCSR(req.CSRDER)
 		challengeReq := ChallengeRequest{
@@ -257,18 +245,17 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 			cerr = s.challenge(r.Context(), challengeReq)
 		}
 		if cerr != nil {
-			s.auditProfile(r.Context(), "deny", "challenge rejected", req.TransactionID, baseEvidence.Profile)
-			failed := baseEvidence
-			failed.Outcome = "failed"
-			failed.Detail = "Challenge validation rejected the request; verify the MDM challenge trust, audience, expiry, and one-time nonce."
-			s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
-			s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepAuthorize, "badMessageCheck", cerr),
-				"scep:"+req.TransactionID, identityRef)
+			s.countRefusal("challenge")
 			http.Error(w, "scep: challenge rejected", http.StatusForbidden)
 			return
 		}
 		baseEvidence.Profile = profile
 	}
+	baseEvidence.EnrollmentAuthorized = s.challenge != nil || s.challengeProfile != nil
+	requestEvidence := baseEvidence
+	requestEvidence.Outcome = "ok"
+	requestEvidence.Detail = "The SCEP request was authorized and bound to this transaction and device serial."
+	s.emitAttempt(r.Context(), EventRequestObserved, requestEvidence)
 	allowed, err := s.allowDeviceEnrollment(r.Context(), req.CSRDER, profile)
 	if err != nil {
 		s.auditProfile(r.Context(), "deny", "invalid csr", req.TransactionID, profile)
@@ -340,6 +327,12 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) countRefusal(stage string) {
+	if s.onRefusal != nil {
+		s.onRefusal(stage)
+	}
+}
+
 func (s *Server) emitFailure(r *http.Request, diagnosis enrollmentdiag.Diagnosis, operationRef, identityRef string) {
 	if s.onFailure == nil || r == nil {
 		return
@@ -366,6 +359,9 @@ func scepDeviceSerial(inspect func([]byte) (crypto.CSRInfo, error), csrDER []byt
 	serial := strings.ToUpper(strings.TrimSpace(info.CommonName))
 	if serial == "" {
 		return "", errors.New("scep: device CSR common name is empty")
+	}
+	if len(serial) > 128 {
+		return "", errors.New("scep: device CSR common name exceeds 128 bytes")
 	}
 	return serial, nil
 }

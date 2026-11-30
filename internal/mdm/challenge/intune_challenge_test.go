@@ -233,7 +233,7 @@ func TestIntuneChallengeBindsCompleteCSRIdentity(t *testing.T) {
 	}
 }
 
-func TestIntuneChallengeReplayRejectedAndAudited(t *testing.T) {
+func TestIntuneChallengeRecordsAcceptedNonceOnly(t *testing.T) {
 	now := time.Unix(1_900_000_000, 0).UTC()
 	log := openMDMEventLog(t)
 	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
@@ -264,11 +264,15 @@ func TestIntuneChallengeReplayRejectedAndAudited(t *testing.T) {
 	if !mdmEventExists(t, log, "mdm.intune_scep_challenge", "tenant-a") {
 		t.Fatal("accepted challenge did not emit a tenant-scoped decision event")
 	}
+	head, err := log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := validator.Validate(context.Background(), req); !errors.Is(err, mdmchallenge.ErrIntuneChallengeReplay) {
 		t.Fatalf("replayed challenge error = %v, want ErrIntuneChallengeReplay", err)
 	}
-	if !mdmEventExists(t, log, "mdm.intune_scep_challenge.replay_rejected", "tenant-a") {
-		t.Fatal("replay rejection did not emit a tenant-scoped replay event")
+	if after, err := log.LastSequence(t.Context()); err != nil || after != head {
+		t.Fatalf("unverified challenge changed retained head from %d to %d: %v", head, after, err)
 	}
 
 	distinct := signedIntuneChallenge(t, signer, map[string]any{

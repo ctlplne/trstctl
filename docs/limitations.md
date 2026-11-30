@@ -4542,8 +4542,12 @@ than sending an operator looking for a credential that was never there.
   `protocol.scep.request.observed` and `protocol.scep.issuance.observed` facts
   emitted by the actual SCEP handler, keyed by the exact CSR common name and
   transaction. A successful issuance fact carries the inspected signer-minted
-  certificate serial, fingerprint, and expiry; every terminal refusal carries
-  its failed stage and remediation. Correlation IDs and identity lifecycle rows
+  certificate serial, fingerprint, and expiry; terminal refusals after challenge
+  authorization carry their failed stage and remediation. Requests refused before
+  authorization do not create device evidence, so a device trace cannot attribute
+  them to a device. The latest-device correlation prefers an authorized request or
+  a signer-minted certificate when older retained facts lack that authorization
+  marker. Correlation IDs and identity lifecycle rows
   never manufacture success. The sync is RELAY-ONLY: the leader first commits
   a tenant-scoped `mdm.sync` outbox intent, a NETWORK relay claims it over the
   outbound agent channel, and that relay redeems the `secret://` token for one

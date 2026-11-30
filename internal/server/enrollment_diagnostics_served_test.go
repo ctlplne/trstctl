@@ -45,11 +45,9 @@ func (refusingDiagnosticADCS) Issue(context.Context, ca.IssueRequest) (ca.Certif
 	}
 }
 
-// AUD-49: callbacks count only if the assembled protocol mounts persist their
-// exact refusal evidence. This drives EST's auth boundary and SCEP's Intune
-// challenge boundary through the real TLS listener, then reads the RLS-backed
-// API as the same tenant.
-func TestServedESTAndSCEPRefusalsPersistExactEvidence(t *testing.T) {
+// The served listener retains EST's exact diagnostic while leaving an
+// unauthenticated SCEP request out of tenant device evidence.
+func TestServedEnrollmentDiagnosticsRequireVerifiedDeviceIdentity(t *testing.T) {
 	intuneCfg, _ := servedSCEPIntuneChallenge(t, "unused-valid-device")
 	h := newOperatingServedHarness(t, config.Protocols{
 		EST:                 config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
@@ -90,6 +88,13 @@ func TestServedESTAndSCEPRefusalsPersistExactEvidence(t *testing.T) {
 	if scepResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("served SCEP refusal status = %d, want 403", scepResp.StatusCode)
 	}
+	var metrics bytes.Buffer
+	if err := h.srv.registry.WriteProm(&metrics); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(metrics.Bytes(), []byte(`trstctl_scep_unverified_requests_total{stage="challenge"} 1`)) {
+		t.Fatal("served SCEP refusal counter did not advance")
+	}
 
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/enrollment/diagnostics", readToken, nil)
 	if status != http.StatusOK {
@@ -99,8 +104,8 @@ func TestServedESTAndSCEPRefusalsPersistExactEvidence(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Items) != 2 {
-		t.Fatalf("served diagnostics = %+v, want one EST and one SCEP refusal", got.Items)
+	if len(got.Items) != 1 {
+		t.Fatalf("served diagnostics = %+v, want one EST refusal", got.Items)
 	}
 	byProtocol := map[string]api.EnrollmentDiagnostic{}
 	for _, item := range got.Items {
@@ -111,10 +116,9 @@ func TestServedESTAndSCEPRefusalsPersistExactEvidence(t *testing.T) {
 		estDiagnostic.EndpointRef == "" || estDiagnostic.VerificationAddress != "" {
 		t.Fatalf("served EST evidence = %+v, want exact operation/principal/refused listener and no guessed deployment", estDiagnostic)
 	}
-	scepDiagnostic := byProtocol["scep"]
-	if scepDiagnostic.OperationRef != "scep:txn-aud49" || scepDiagnostic.IdentityRef != "device:SERIAL-AUD49" ||
-		scepDiagnostic.EndpointRef == "" || scepDiagnostic.VerificationKind != "" {
-		t.Fatalf("served SCEP evidence = %+v, want exact transaction/device/refused listener and no guessed deployment", scepDiagnostic)
+	if h.hasEvent(t, "protocol.scep.request.observed") || h.hasEvent(t, "protocol.scep.issuance.observed") ||
+		h.hasEvent(t, "protocol.scep.enroll") || h.hasEvent(t, "mdm.intune_scep_challenge") {
+		t.Fatal("unverified SCEP request entered tenant event history")
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/enrollment/diagnostics/support-addendum", readToken, nil)
 	if status != http.StatusOK {
@@ -129,8 +133,8 @@ func TestServedESTAndSCEPRefusalsPersistExactEvidence(t *testing.T) {
 	if err := json.Unmarshal(body, &addendum); err != nil {
 		t.Fatal(err)
 	}
-	if len(addendum.Rows) != 2 || addendum.SchemaVersion != 1 {
-		t.Fatalf("diagnostic support addendum = %+v, want two typed aggregate rows", addendum)
+	if len(addendum.Rows) != 1 || addendum.SchemaVersion != 1 {
+		t.Fatalf("diagnostic support addendum = %+v, want one typed aggregate row", addendum)
 	}
 }
 
