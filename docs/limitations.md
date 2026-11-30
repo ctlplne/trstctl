@@ -6679,8 +6679,11 @@ This is a deliberate, documented trust boundary, not an accident.
   key escrow is not offered. Replies arrive at an SMTP reply intake
   (`protocols.acme_email.smtp_listen`) that verifies each reply's DKIM signature for its
   From domain (rsa-sha256, ed25519-sha256; keys from DNS or `dkim_keys`) before the
-  ACME server matches it; refusals bounce with a 5xx reason and are recorded as
-  `acme.email_reply.refused` audit events (P15-L9). Every replica serves ACME
+  ACME server matches it; refusals bounce with a 5xx reason. Only DKIM-verified
+  unmatched and wrong-response refusals create individual
+  `acme.email_reply.refused` audit events. Earlier refusals increment a fixed-label
+  process metric. Optional `intake_relay_cidrs` limits delivery peers before
+  the SMTP greeting and reserves relay source-table capacity. Every replica serves ACME
   from the shared event log, catching up before each request and reply (P15-L1),
   so a reply may reach any replica's intake. Nonces and finalize claims are shared in
   PostgreSQL (P15-L7), so ACME needs no affinity to a replica and one order issues

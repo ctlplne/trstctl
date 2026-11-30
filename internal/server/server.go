@@ -2443,6 +2443,16 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 			s.acmeEmail = &servedACMEEmailMailer{store: d.Store, outbox: s.outbox, wake: s.wakeOutbox, cfg: d.Protocols.ACMEEmail,
 				tenantID: d.Protocols.ACME.TenantID, resolver: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}}
 			s.acmeEmailIntake = newACMEEmailIntake(d.Protocols.ACMEEmail)
+			if s.acmeEmailIntake != nil && s.registry != nil {
+				counter := s.registry.CounterVec("trstctl_acme_email_refusals_not_retained_total",
+					"ACME email replies refused without a retained per-reply event by fixed outcome.", []string{"outcome"})
+				for _, outcome := range []string{acme.EmailReplyRefusedMalformed, acme.EmailReplyRefusedSPF,
+					acme.EmailReplyRefusedDKIM, acme.EmailReplyRefusedError,
+					acme.EmailReplyRefusedUnmatched, acme.EmailReplyRefusedWrongResponse} {
+					counter.WithLabelValues(outcome)
+				}
+				s.acmeEmailIntake.unretainedRefusals = counter
+			}
 		}
 		// Close the late-binding seam: from here an ACME authority configured
 		// with upstream_dns01 can actually publish challenge records (B7).

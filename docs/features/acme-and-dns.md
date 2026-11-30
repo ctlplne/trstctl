@@ -682,6 +682,7 @@ Replies arrive at the **reply intake**, an SMTP receiver for the `from` address 
 protocols:
   acme_email:
     smtp_listen: ":2525"               # route replies for the from address here
+    intake_relay_cidrs: ["192.0.2.10/32"] # optional: delivering mail relays
     dkim_keys:                         # optional: keys for mail domains not in DNS
       lab._domainkey.example.com: "v=DKIM1; k=rsa; p=MIIBIjAN..."
     require_spf: false                 # optional: also require SPF to pass (P15-L6)
@@ -695,12 +696,17 @@ Point the mail system at it: an MX for the `from` domain, or a transport rule th
 delivers the `from` address to this host and port. The intake offers STARTTLS when the
 control plane has a TLS certificate. It accepts one recipient (the `from` address),
 never relays, and bounds message size (256 KiB), sessions (16 at once) and commands.
+Expose `smtp_listen` only to the operator's mail system. When
+`intake_relay_cidrs` is set, peers outside those IPv4 or IPv6 ranges receive
+`421 4.7.0` before the SMTP greeting. Configured relays have a separate
+64-source budget table, so unrelated source entries cannot consume their slots.
 Each source, an IPv4 address or an IPv6 /64, holds at most `intake_sessions_per_source`
 sessions at once (default 4, at most 16) and sends at most `intake_replies_per_minute`
 replies a minute (default 20, at most 600), refilled continuously (P15-L8). A source over
 its sessions is turned away at connect with `421 4.7.0`; one over its replies is told
 `451 4.7.1` at DATA, before its message is read. Both are temporary, so the sender's
-mail system tries again later. The intake tracks up to 4,096 sources and drops idle ones
+mail system tries again later. Without a relay allowlist, the intake tracks up to
+4,096 sources and drops idle ones
 to make room; while every tracked source is busy, a new source is turned away the same
 way. Each reply is
 parsed (one From mailbox, the token after `ACME:` in the Subject, no `List-*` fields, a
@@ -711,17 +717,23 @@ Then the reply is matched to its challenge. A reply that fails a step is refused
 5xx code that names the step, so the user's mail system bounces it back:
 `550 5.7.20` for no valid DKIM signature, `550 5.6.0` for a message that isn't an RFC 8823
 reply, and `550 5.7.1` for no matching challenge or a wrong response. A signature over
-part of the body (`l=`) or `rsa-sha1` is never accepted. Every refused reply is also an
-`acme.email_reply.refused` audit event: the step that refused it (`malformed`, `dkim`,
-`unmatched`, `wrong_response` or `error`), the From domain and, for a wrong response,
-the challenge it invalidated. The event never carries the mailbox or the message.
+part of the body (`l=`) or `rsa-sha1` is never accepted. Once DKIM passes,
+`unmatched` and `wrong_response` refusals create individual
+`acme.email_reply.refused` audit events with the From domain and, for a wrong
+response, the challenge it invalidated. The event never carries the mailbox or
+message. Earlier `malformed`, `spf`, and `dkim` refusals, and processing errors,
+increment `trstctl_acme_email_refusals_not_retained_total` by fixed outcome on
+`/metrics` without adding permanent tenant events or per-message logs.
+DKIM-verified refusal events have a shared tenant budget of 120 per minute;
+additional refusals increment the same metric and receive their normal SMTP
+response without adding tenant history.
 
 **SPF and DMARC (P15-L6).** RFC 8823 asks only for DKIM. With `require_spf: true` the
 intake also checks SPF (RFC 7208) for the reply's envelope sender (its MAIL FROM, or
 postmaster at its HELO name for the null sender) and the address that delivered it, and
 refuses anything but pass, with the RFC 7372 codes: `550 5.7.23` for fail, softfail,
 neutral or no record, `550 5.7.24` for a permanent error, and `451 4.7.24` for a DNS
-failure the sender may retry, each also an `spf` refusal event. Forwarding breaks SPF,
+failure the sender may retry, each counted by the `spf` metric label. Forwarding breaks SPF,
 so it is off unless set; `spf_records` pins records for domains not in DNS. The checker
 evaluates all, include, a, mx, ip4, ip6, exists, redirect and the domain-spec macros,
 within RFC 7208's limits of ten DNS-querying terms and two lookups that find nothing;

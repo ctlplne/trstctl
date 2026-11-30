@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -24,7 +25,7 @@ import (
 // P15-L6: with require_spf, the reply intake checks SPF for each reply's
 // envelope sender and the address that delivered it. A correctly signed
 // reply sent under an envelope sender whose SPF record refuses this host is
-// refused 550 5.7.23 and recorded as an spf refusal; the same reply under a
+// refused 550 5.7.23 and counted without a permanent event; the same reply under a
 // sender whose record admits it validates the challenge. The reply's DKIM
 // signature, aligned with its From domain, is what DMARC asks of it.
 func TestServedReplyIntakeChecksSPFWhenRequiredP15L6(t *testing.T) {
@@ -144,8 +145,13 @@ func TestServedReplyIntakeChecksSPFWhenRequiredP15L6(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if refused != 1 {
-		t.Fatalf("spf refusals recorded = %d, want 1", refused)
+	if refused != 0 {
+		t.Fatalf("unverified SPF refusals retained = %d, want 0", refused)
+	}
+	var metrics bytes.Buffer
+	if err := h.srv.registry.WriteProm(&metrics); err != nil ||
+		!strings.Contains(metrics.String(), `trstctl_acme_email_refusals_not_retained_total{outcome="spf"} 1`) {
+		t.Fatalf("SPF refusal metric missing: %v", err)
 	}
 	if got := send("alice@p15l6.test"); got != "250" {
 		t.Fatalf("the reply under a sender whose SPF admits this host = %q", got)

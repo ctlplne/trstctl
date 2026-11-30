@@ -57,6 +57,11 @@ func TestIntakeHoldsEachSourceToItsSessionsAndRepliesP15L8(t *testing.T) {
 	if _, ok := full.open(net.ParseIP("198.51.100.1")); ok {
 		t.Fatal("a new source was admitted with the table full of busy sources")
 	}
+	if release, ok := full.openRelay(net.ParseIP("198.51.100.1")); !ok {
+		t.Fatal("a configured relay lost its reserved source capacity")
+	} else {
+		release()
+	}
 	idle := newACMEIntakeSources(1, 3)
 	idle.now = func() time.Time { return now }
 	for i := 0; i < acmeIntakeMaxSources; i++ {

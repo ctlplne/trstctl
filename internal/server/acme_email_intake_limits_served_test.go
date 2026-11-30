@@ -112,6 +112,34 @@ func TestServedReplyIntakeHoldsEachSourceToItsSessionsAndRepliesP15L8(t *testing
 	t.Logf("P15L8_INTAKE_LIMITS_OK fifth=421-4.7.0 third_reply=451-4.7.1")
 }
 
+func TestServedReplyIntakeChecksRelayAllowlistBeforeGreeting(t *testing.T) {
+	intake := newACMEEmailIntake(config.ACMEEmail{
+		From: "acme@ca.example.test", SMTPListen: "127.0.0.1:0",
+		IntakeRelayCIDRs: []string{"192.0.2.0/24"},
+	})
+	if intake == nil {
+		t.Fatal("configured reply intake unavailable")
+	}
+	srv := &Server{acmeEmailIntake: intake}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.serveACMEEmailIntake(ctx, ln, nil)
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "421 4.7.0 ") {
+		t.Fatalf("unlisted relay greeting = %q, err=%v", line, err)
+	}
+}
+
 // smtpErrorText is an SMTP client error as the server sent it (net/smtp
 // quotes the text after the code).
 func smtpErrorText(err error) string {

@@ -535,9 +535,9 @@ func csrEmailIdentifiersMatchOrder(csrDER []byte, authorized []string) error {
 	return nil
 }
 
-// acmeEventEmailReplyRefused records a reply the RFC 8823 intake refused
-// (P15-L9): which check refused it and the sender's domain, never the
-// mailbox or the message. The ACME state replay ignores it.
+// acmeEventEmailReplyRefused records a bounded, DKIM-verified reply refusal:
+// which check refused it and the sender's domain, never the mailbox or the
+// message. The ACME state replay ignores it.
 const acmeEventEmailReplyRefused = "acme.email_reply.refused"
 
 // Email reply refusal outcomes, one per check the intake makes.
@@ -557,8 +557,8 @@ type acmeEmailReplyRefusedEvent struct {
 	ChallengeID string `json:"challenge_id,omitempty"`
 }
 
-// RecordEmailReplyRefused appends a refused reply to the tenant's audit
-// record (P15-L9): its outcome, the From domain when the message named one,
+// RecordEmailReplyRefused appends a verified refusal to the tenant's audit
+// record: its outcome, the From domain when the message named one,
 // and the challenge a wrong response invalidated. A log failure does not
 // change the refusal the sender already got, so it is not returned.
 func (s *Server) RecordEmailReplyRefused(ctx context.Context, outcome, fromDomain, challengeID string) {

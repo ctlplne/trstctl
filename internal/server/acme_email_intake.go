@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/dkim"
+	"trstctl.com/trstctl/internal/observ"
 	"trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/spf"
 )
@@ -32,10 +32,11 @@ import (
 // matches a reply, whichever replica created the order (P15-L1).
 
 const (
-	acmeEmailIntakeMaxSessions    = 16
-	acmeEmailIntakeSessionTimeout = 2 * time.Minute
-	acmeEmailIntakeMaxCommands    = 64
-	acmeEmailIntakeMaxLine        = 1024
+	acmeEmailIntakeMaxSessions      = 16
+	acmeEmailIntakeSessionTimeout   = 2 * time.Minute
+	acmeEmailIntakeMaxCommands      = 64
+	acmeEmailIntakeMaxLine          = 1024
+	acmeEmailRefusedEventsPerMinute = 120
 )
 
 // acmeEmailIntake is the configured reply intake.
@@ -46,8 +47,10 @@ type acmeEmailIntake struct {
 	verifier dkim.Verifier
 	// spf checks a reply's envelope sender against the delivering address,
 	// and requireSPF refuses a reply it does not pass (P15-L6).
-	spf        spf.Checker
-	requireSPF bool
+	spf                spf.Checker
+	requireSPF         bool
+	relayNetworks      []*net.IPNet
+	unretainedRefusals *observ.CounterVec
 	// limits holds each source to its sessions and replies (P15-L8).
 	limits *acmeIntakeSources
 }
@@ -66,13 +69,34 @@ func newACMEEmailIntake(cfg config.ACMEEmail) *acmeEmailIntake {
 	if addr == "" || err != nil {
 		return nil
 	}
+	var relayNetworks []*net.IPNet
+	for _, cidr := range cfg.IntakeRelayCIDRs {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return nil
+		}
+		relayNetworks = append(relayNetworks, network)
+	}
 	return &acmeEmailIntake{
 		addr: addr, host: from[strings.LastIndexByte(from, '@')+1:], from: from,
-		verifier:   dkim.Verifier{Lookup: net.DefaultResolver.LookupTXT, Pinned: cfg.DKIMKeys},
-		spf:        spf.Checker{Resolver: net.DefaultResolver, Pinned: cfg.SPFRecords},
-		requireSPF: cfg.RequireSPF,
-		limits:     newACMEIntakeSources(cfg.IntakeSessionsPerSource, cfg.IntakeRepliesPerMinute),
+		verifier:      dkim.Verifier{Lookup: net.DefaultResolver.LookupTXT, Pinned: cfg.DKIMKeys},
+		spf:           spf.Checker{Resolver: net.DefaultResolver, Pinned: cfg.SPFRecords},
+		requireSPF:    cfg.RequireSPF,
+		relayNetworks: relayNetworks,
+		limits:        newACMEIntakeSources(cfg.IntakeSessionsPerSource, cfg.IntakeRepliesPerMinute),
 	}
+}
+
+func (i *acmeEmailIntake) relayAllowed(ip net.IP) bool {
+	if len(i.relayNetworks) == 0 {
+		return true
+	}
+	for _, network := range i.relayNetworks {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ACMEEmailIntakeAddr is the reply intake's listen address, or "" when it is
@@ -143,7 +167,16 @@ func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsC
 	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		envelope.ip = tcp.IP
 	}
-	release, admitted := intake.limits.open(envelope.ip)
+	if !intake.relayAllowed(envelope.ip) {
+		reply("421 4.7.0 delivering relay is not configured")
+		return
+	}
+	allowlisted := len(intake.relayNetworks) > 0
+	open := intake.limits.open
+	if allowlisted {
+		open = intake.limits.openRelay
+	}
+	release, admitted := open(envelope.ip)
 	if !admitted {
 		reply("421 4.7.0 too many sessions from your address, try again later")
 		return
@@ -194,7 +227,11 @@ func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsC
 				reply("503 5.5.1 RCPT first")
 				continue
 			}
-			if !intake.limits.take(envelope.ip) {
+			take := intake.limits.take
+			if allowlisted {
+				take = intake.limits.takeRelay
+			}
+			if !take(envelope.ip) {
 				reply("451 4.7.1 too many replies from your address, try again later")
 				continue
 			}
@@ -229,7 +266,7 @@ func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsC
 func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope smtpEnvelope) string {
 	parsed, err := acme.ParseEmailReply(msg)
 	if err != nil {
-		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedMalformed, "", "", err)
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedMalformed, "", "")
 		return "550 5.6.0 not an RFC 8823 reply: " + strings.TrimPrefix(err.Error(), "acme: ")
 	}
 	domain := strings.ToLower(parsed.From[strings.LastIndexByte(parsed.From, '@')+1:])
@@ -240,18 +277,18 @@ func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope 
 		switch result {
 		case spf.Pass:
 		case spf.TempError:
-			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "", errors.New(reason))
+			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "")
 			return "451 4.7.24 SPF could not be checked: " + reason
 		case spf.PermError:
-			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "", errors.New(reason))
+			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "")
 			return "550 5.7.24 SPF validation error: " + reason
 		default:
-			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "", fmt.Errorf("spf %s: %s", result, reason))
+			s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedSPF, domain, "")
 			return "550 5.7.23 SPF validation failed (" + string(result) + ")"
 		}
 	}
 	if err := s.acmeEmailIntake.verifier.VerifyDomain(ctx, msg, domain); err != nil {
-		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedDKIM, domain, "", err)
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedDKIM, domain, "")
 		return "550 5.7.20 no valid DKIM signature from " + domain
 	}
 	challengeID, err := s.protocols.acme.AcceptEmailReply(ctx, acme.EmailReply(parsed))
@@ -259,25 +296,33 @@ func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope 
 	case err == nil:
 		return "250 2.0.0 reply accepted"
 	case errors.Is(err, acme.ErrEmailReplyUnmatched):
-		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedUnmatched, domain, "", err)
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedUnmatched, domain, "")
 		return "550 5.7.1 no pending ACME challenge for this mailbox and token"
 	case errors.Is(err, acme.ErrEmailReplyWrongResponse):
-		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedWrongResponse, domain, challengeID, err)
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedWrongResponse, domain, challengeID)
 		return "550 5.7.1 the response does not match; the challenge is now invalid"
 	default:
-		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedError, domain, "", err)
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedError, domain, "")
 		return "451 4.3.0 the reply could not be processed; try again later"
 	}
 }
 
-// refuseACMEEmailReply logs a refused reply and records it as an audit event
-// (P15-L9), so a run of forged or misrouted replies shows in the tenant's
-// audit trail and not only in one process's log.
-func (s *Server) refuseACMEEmailReply(ctx context.Context, outcome, domain, challengeID string, err error) {
-	if s.logger != nil {
-		s.logger.Info("ACME email reply refused", slog.String("outcome", outcome), slog.String("from_domain", domain), slog.String("error", err.Error()))
+// refuseACMEEmailReply retains bounded per-reply evidence after DKIM validation.
+// Other refusals advance a fixed-label metric without growing tenant history.
+func (s *Server) refuseACMEEmailReply(ctx context.Context, outcome, domain, challengeID string) {
+	if outcome == acme.EmailReplyRefusedUnmatched || outcome == acme.EmailReplyRefusedWrongResponse {
+		if s.store != nil && s.protocols != nil && s.protocols.acme != nil {
+			allowed, _, budgetErr := s.store.RateLimitTake(ctx, s.protocols.acmeTenant,
+				"acme:email-refused", acmeEmailRefusedEventsPerMinute, acmeEmailRefusedEventsPerMinute/60)
+			if budgetErr == nil && allowed {
+				s.protocols.acme.RecordEmailReplyRefused(ctx, outcome, domain, challengeID)
+				return
+			}
+		}
 	}
-	s.protocols.acme.RecordEmailReplyRefused(ctx, outcome, domain, challengeID)
+	if s.acmeEmailIntake.unretainedRefusals != nil {
+		s.acmeEmailIntake.unretainedRefusals.WithLabelValues(outcome).Inc()
+	}
 }
 
 // readSMTPLine reads one command line, without its CRLF.

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	xacme "golang.org/x/crypto/acme"
 
 	"trstctl.com/trstctl/internal/config"
@@ -288,6 +289,7 @@ func TestServedACMEEmailReplyIntakeVerifiesDKIMP15(t *testing.T) {
 		ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
 		ACMEEmail: config.ACMEEmail{From: "acme@ca.p15.test", Domains: []string{"p15.test"},
 			Profile: "smime-signing", RelayAddr: relay.addr, SMTPListen: "127.0.0.1:0",
+			IntakeRelayCIDRs: []string{"127.0.0.1/32"},
 			DKIMKeys: map[string]string{
 				"lab._domainkey.p15.test":   "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(dkimKey.Public().DER),
 				"lab._domainkey.other.test": "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(dkimKey.Public().DER),
@@ -430,8 +432,54 @@ func TestServedACMEEmailReplyIntakeVerifiesDKIMP15(t *testing.T) {
 	for _, ev := range refusals.Events {
 		outcomes[ev.Data.Outcome]++
 	}
-	if len(refusals.Events) != 6 || outcomes["dkim"] != 3 || outcomes["malformed"] != 1 || outcomes["unmatched"] != 2 {
-		t.Fatalf("refused replies in the audit record = %d %v, want dkim 3, malformed 1, unmatched 2", len(refusals.Events), outcomes)
+	if len(refusals.Events) != 2 || outcomes["unmatched"] != 2 {
+		t.Fatalf("verified refused replies in the audit record = %d %v, want two unmatched", len(refusals.Events), outcomes)
+	}
+	var metrics bytes.Buffer
+	if err := h.srv.registry.WriteProm(&metrics); err != nil {
+		t.Fatal(err)
+	}
+	for _, series := range []string{
+		`trstctl_acme_email_refusals_not_retained_total{outcome="dkim"} 3`,
+		`trstctl_acme_email_refusals_not_retained_total{outcome="malformed"} 1`,
+	} {
+		if !strings.Contains(metrics.String(), series) {
+			t.Fatalf("unverified refusal metric missing %q", series)
+		}
+	}
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		command, err := tx.Exec(ctx, `UPDATE rate_limits SET tokens=0, updated_at=now() + interval '1 minute'
+			WHERE tenant_id=$1 AND bucket='acme:email-refused'`, h.tenant)
+		if err != nil {
+			return err
+		}
+		if command.RowsAffected() != 1 {
+			return errors.New("ACME email refusal budget was not created")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := h.store.SystemPool().Exec(context.Background(),
+			`DELETE FROM rate_limits WHERE tenant_id=$1 AND bucket='acme:email-refused'`, h.tenant); err != nil {
+			t.Errorf("remove ACME email refusal budget: %v", err)
+		}
+	})
+	before, err := h.log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := send("acme@ca.p15.test", sign(reply("bob@p15.test", tokenPart1, ""), "lab")); !strings.HasPrefix(got, "550 5.7.1") {
+		t.Fatalf("bounded verified refusal = %q", got)
+	}
+	if after, err := h.log.LastSequence(ctx); err != nil || after != before {
+		t.Fatalf("bounded refusal changed event head from %d to %d: %v", before, after, err)
+	}
+	metrics.Reset()
+	if err := h.srv.registry.WriteProm(&metrics); err != nil ||
+		!strings.Contains(metrics.String(), `trstctl_acme_email_refusals_not_retained_total{outcome="unmatched"} 1`) {
+		t.Fatalf("bounded refusal metric missing: %v", err)
 	}
 	if strings.Contains(string(raw), "alice@") || strings.Contains(string(raw), "bob@") {
 		t.Fatalf("the refusal record names a mailbox: %s", raw)

@@ -31,6 +31,9 @@ type ACMEEmail struct {
 	// from address only; the mail system routes replies to it. Empty keeps it
 	// off.
 	SMTPListen string `json:"smtp_listen,omitempty"`
+	// IntakeRelayCIDRs optionally limits SMTP delivery to the operator's mail
+	// relays. The listener refuses other peers before sending its greeting.
+	IntakeRelayCIDRs []string `json:"intake_relay_cidrs,omitempty"`
 	// DKIMKeys pins DKIM key records ("v=DKIM1; k=rsa; p=...") by name
 	// ("<selector>._domainkey.<domain>") for mail domains whose keys are not
 	// in DNS; other keys are read from DNS.
@@ -61,7 +64,7 @@ type ACMEEmail struct {
 var dkimSelectorPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 func validateACMEEmail(p ACMEEmail) []error {
-	if p.From == "" && len(p.Domains) == 0 && p.Profile == "" && p.RelayAddr == "" && p.RelayUsername == "" && p.RelayPasswordRef == "" {
+	if p.From == "" && len(p.Domains) == 0 && p.Profile == "" && p.RelayAddr == "" && p.RelayUsername == "" && p.RelayPasswordRef == "" && len(p.IntakeRelayCIDRs) == 0 {
 		return nil
 	}
 	var errs []error
@@ -97,6 +100,18 @@ func validateACMEEmail(p ACMEEmail) []error {
 		if _, port, err := net.SplitHostPort(listen); err != nil || port == "" {
 			errs = append(errs, fmt.Errorf("protocols.acme_email.smtp_listen %q is not host:port", p.SMTPListen))
 		}
+	}
+	seenRelay := map[string]bool{}
+	for i, cidr := range p.IntakeRelayCIDRs {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("protocols.acme_email.intake_relay_cidrs[%d] is not a CIDR", i))
+			continue
+		}
+		if seenRelay[network.String()] {
+			errs = append(errs, fmt.Errorf("protocols.acme_email.intake_relay_cidrs[%d] is duplicated", i))
+		}
+		seenRelay[network.String()] = true
 	}
 	if (strings.TrimSpace(p.DKIMSelector) == "") != (strings.TrimSpace(p.DKIMKeyRef) == "") {
 		errs = append(errs, fmt.Errorf("protocols.acme_email.dkim_selector and dkim_key_ref are set together"))
