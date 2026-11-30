@@ -123,7 +123,7 @@ func TestRollbackLegacyCursorRebuiltBeforeLaggingTail(t *testing.T) {
 	}
 }
 
-func TestRollbackLegacyRebuildFailurePreservesPriorReadModel(t *testing.T) {
+func TestRollbackLegacyRebuildQuarantinesUnsupportedTenantHistory(t *testing.T) {
 	ctx := t.Context()
 	s, log, _ := recordingSpine(t)
 	o := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
@@ -146,22 +146,25 @@ func TestRollbackLegacyRebuildFailurePreservesPriorReadModel(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A retained event with an unsupported known schema must stop the rebuild.
-	// The fixture controls the log failure, not the projected result being checked.
+	// A retained event with an unsupported known schema confines the tenant
+	// while preserving the last valid rollback receipt.
 	if _, err := log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantA, SchemaVersion: 999, Data: json.RawMessage(`{"id":"unsupported","status":"rolled_back"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := projections.New(s).ProjectCatchUp(ctx, log); err == nil {
-		t.Fatal("legacy rebuild accepted unsupported retained schema")
+	if err := projections.New(s).ProjectCatchUp(ctx, log); err != nil {
+		t.Fatalf("legacy rebuild did not confine the unsupported tenant event: %v", err)
+	}
+	if quarantined, err := s.ProjectionTenantQuarantined(ctx, tenantA); err != nil || !quarantined {
+		t.Fatalf("unsupported tenant history quarantine=%t err=%v", quarantined, err)
 	}
 	got, err := s.GetConnectorDeliveryReceipt(ctx, tenantA, prior.ID)
 	if err != nil || got.Status != "rollback_queued" || got.IdempotencyKey != "retained-restore" {
-		t.Fatalf("failed rebuild changed prior receipt: %+v %v", got, err)
+		t.Fatalf("confined rebuild changed prior receipt: %+v %v", got, err)
 	}
-	if legacy, err := s.ConnectorRollbackProjectionNeedsRebuild(ctx); err != nil || !legacy {
-		t.Fatalf("failed rebuild hid next boot recovery: %t %v", legacy, err)
+	if legacy, err := s.ConnectorRollbackProjectionNeedsRebuild(ctx); err != nil || legacy {
+		t.Fatalf("confined rebuild retained a stale legacy cursor: %t %v", legacy, err)
 	}
-	if after, err := s.ProjectionCheckpoint(ctx); err != nil || after != head {
-		t.Fatalf("failed rebuild advanced checkpoint: %d %v", after, err)
+	if after, err := s.ProjectionCheckpoint(ctx); err != nil || after != head+1 {
+		t.Fatalf("confined rebuild checkpoint = %d, err=%v, want %d", after, err, head+1)
 	}
 }

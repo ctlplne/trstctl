@@ -604,6 +604,59 @@ func TestReconcileOutboxHealsLicensedCryptoMigrationCrashGapExactlyOnce(t *testi
 	}
 }
 
+func TestReconcileOutboxKeepsHeldPQCReissueUnqueued(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	const runID = "pqc-reconcile-held-run"
+	reissue := func(assetID string, cutover bool) projections.LicensedCryptoMigrationReissue {
+		return projections.LicensedCryptoMigrationReissue{
+			RunID: runID, AssetID: assetID, IdentityID: "identity-a",
+			TargetID: "target-a", TargetRevision: "revision-a",
+			RequiredAgentID: "11111111-1111-4111-8111-111111111111", PredecessorFingerprint: "fingerprint-a",
+			HostJobPayload: &projections.LicensedCryptoHostJob{
+				TargetID: "target-a", TargetRevision: "revision-a", IdentityID: "identity-a",
+				RequiredAgentID: "11111111-1111-4111-8111-111111111111", PQCRunID: runID, PQCAssetID: assetID,
+			},
+			Cutover: cutover,
+		}
+	}
+	data, err := json.Marshal(projections.LicensedCryptoMigrationStarted{
+		RunID: runID, Reissues: []projections.LicensedCryptoMigrationReissue{
+			reissue("ready-asset", false), reissue("held-asset", true),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := openLogWithOptions(t, events.WithAppendAdmission(func(ctx context.Context, event events.Event,
+		publish func(context.Context) (events.Event, error),
+	) (events.Event, error) {
+		if event.Type != projections.EventLicensedCryptoMigrationStarted ||
+			event.TenantID != tenantA || !bytes.Equal(event.Data, data) {
+			return events.Event{}, errors.New("unexpected PQC migration fixture event")
+		}
+		return publish(ctx)
+	}))
+	if _, err := log.Append(ctx, events.Event{
+		Type: projections.EventLicensedCryptoMigrationStarted, TenantID: tenantA, Data: data,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
+	healed, err := orch.ReconcileOutbox(ctx, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyKey := "licensed-crypto-migration:" + runID + ":ready-asset"
+	heldKey := "licensed-crypto-migration:" + runID + ":held-asset"
+	if healed != 1 || countOutbox(t, ctx, s.SystemPool(), tenantA, readyKey) != 1 ||
+		countOutbox(t, ctx, s.SystemPool(), tenantA, heldKey) != 0 {
+		t.Fatalf("reconciled jobs: healed=%d ready=%d held=%d, want 1, 1, 0",
+			healed, countOutbox(t, ctx, s.SystemPool(), tenantA, readyKey),
+			countOutbox(t, ctx, s.SystemPool(), tenantA, heldKey))
+	}
+}
+
 func TestReconcileOutboxPreservesLifecycleRequestIdempotencyKey(t *testing.T) {
 	s := newStore(t)
 	log := openLog(t)

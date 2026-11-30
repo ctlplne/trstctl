@@ -178,6 +178,12 @@ func servedHybridToPureCutover(t *testing.T, retiredFirst bool) {
 	if jobs := renewJobs(); len(jobs) != 0 {
 		t.Fatalf("a held cutover queued %d host jobs", len(jobs))
 	}
+	if _, err := h.srv.orch.ReconcileOutbox(ctx, h.log); err != nil {
+		t.Fatalf("reconcile held cutover: %v", err)
+	}
+	if jobs := renewJobs(); len(jobs) != 0 {
+		t.Fatalf("reconciliation queued %d held host jobs", len(jobs))
+	}
 	findingStatus := func() string {
 		t.Helper()
 		status, body := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/pqc/migrations/"+started.RunID, tok, nil)

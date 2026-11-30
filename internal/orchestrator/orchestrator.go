@@ -2124,6 +2124,11 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 							reissue.RequiredAgentID == "" || reissue.PredecessorFingerprint == "" {
 							return fmt.Errorf("orchestrator: PQC host reissue has incomplete immutable execution authority")
 						}
+						// The start event retains this job for the release worker. Only
+						// a recorded quorum release may make it available to the host.
+						if reissue.Cutover {
+							continue
+						}
 						var err error
 						body, err = json.Marshal(reissue.HostJobPayload)
 						if err != nil {
@@ -2134,6 +2139,9 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 						entry.RequiredAgentRole = "host"
 						entry.RequiredAgentID = reissue.RequiredAgentID
 					} else {
+						if reissue.Cutover {
+							return errors.New("orchestrator: held PQC reissue has no host job")
+						}
 						var err error
 						body, err = json.Marshal(reissue)
 						if err != nil {

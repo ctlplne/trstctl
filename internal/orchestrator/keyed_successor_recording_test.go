@@ -126,13 +126,14 @@ func TestCertificateRecordingKeyedMetadataConflict(t *testing.T) {
 	}
 }
 
-func TestCertificateRecordingUnkeyedObservationMetadata(t *testing.T) {
+func TestCertificateRecordingObservationKeepsProvenanceAndUpdatesLocation(t *testing.T) {
 	s, log, _ := recordingSpine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	o := orchestrator.NewOrchestrator(log, s, nil)
 	observed, _ := recordingCertificates(t)
 	observed.IssuanceIdempotencyKey = ""
+	observed.ObservationOnly = true
 	observed.Source = "import"
 	observed.CertificateDER = nil
 	observed.CertificatePEM = nil
@@ -148,8 +149,8 @@ func TestCertificateRecordingUnkeyedObservationMetadata(t *testing.T) {
 	observed.Source = "discovery:cloud:fixture"
 	observed.DeploymentLocation = "observed-location"
 	second, err := o.RecordCertificate(ctx, tenantA, observed)
-	if err != nil || second.ID != first.ID || second.Source != observed.Source || second.DeploymentLocation != observed.DeploymentLocation {
-		t.Fatalf("unkeyed observation no longer updates canonical inventory: %v", err)
+	if err != nil || second.ID != first.ID || second.Source != first.Source || second.DeploymentLocation != observed.DeploymentLocation {
+		t.Fatalf("observation did not preserve provenance and update location: %+v %v", second, err)
 	}
 	if after, err := log.LastSequence(ctx); err != nil || after != head+1 {
 		t.Fatalf("unkeyed observation did not append its own event: %d %v", after, err)
