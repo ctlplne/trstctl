@@ -8,12 +8,43 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+func TestMigrationRestoreAdmissionRequiresRestorablePredecessor(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	predecessorID := "40400000-0000-4000-8000-000000000042"
+	predecessorFingerprint := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`INSERT INTO certificates (id, tenant_id, subject, fingerprint, status, revoked_at)
+			 VALUES ($1, $2, 'fixture', $3, 'revoked', now())`,
+			predecessorID, tenantA, predecessorFingerprint)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := migration.Run{Waves: []migration.RunWave{{Members: []migration.RunMember{{
+		RollbackSuccessorVerdict: migration.VerdictVerified,
+		Binding: migration.MemberBinding{
+			PredecessorCertificateID: predecessorID,
+			PredecessorFingerprint:   predecessorFingerprint,
+		},
+	}}}}}
+	err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return st.ValidateMigrationRestoreTx(ctx, tx, tenantA, run)
+	})
+	if !errors.Is(err, store.ErrMigrationRestoreInconsistent) {
+		t.Fatalf("restoration admission = %v, want inventory conflict", err)
+	}
+}
 
 func TestN0008RollbackRestoreFailureNeverAppendsAndOldEventIsIsolated(t *testing.T) {
 	ctx := context.Background()
