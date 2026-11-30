@@ -108,6 +108,24 @@ func TestReducer_VaultKMSSelfShapes(t *testing.T) {
 	}
 }
 
+func TestReducer_VaultNamesRemainValueFree(t *testing.T) {
+	const nativeID = "kv/data/team/passwords/rotation"
+	source := &fakeVaultSource{snapshot: VaultSnapshot{
+		Watermark: Watermark{Mode: ModePoll, Position: "vault-index-43", ObservedAt: mustTestTime("2026-07-08T12:00:00Z")},
+		Secrets: []VaultSecretRef{{
+			Namespace: "prod", Path: "/team/passwords/rotation", Status: "enabled",
+			ProviderNativeResourceID: nativeID,
+		}},
+	}}
+	observed, err := NewVaultReducer(ReducerConfig{AuthorityID: "vault-prod", Scope: "vault-prod"}, source).Observe(context.Background(), "tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observed.Set.Records) != 1 || observed.Set.Records[0].Provenance.NativeID != nativeID {
+		t.Fatalf("value-free provenance changed: %+v", observed.Set.Records)
+	}
+}
+
 // Foreign authorities are observed read-only (XREC-claim-8).
 func TestConnector_ReadOnlyNoMutation(t *testing.T) {
 	ctx := context.Background()
