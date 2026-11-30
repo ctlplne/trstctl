@@ -93,7 +93,7 @@ func TestTailWorkerConfinesTenantIdentityConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA}))
+	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA, classified: true}))
 	worker := projections.NewTailWorker(log, p, nil, time.Second)
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(ctx) }()

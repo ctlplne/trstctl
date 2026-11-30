@@ -4,6 +4,7 @@ package projections
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	"github.com/google/uuid"
@@ -118,7 +119,10 @@ func classifyRetainedTenantLifecycle(
 		if observeErr == nil {
 			return nil
 		}
-		if !tenantConfinedApplyFailure(event, observeErr) {
+		// The retained lifecycle observers read only this event and their
+		// tenant-local in-memory history; they do not access key custody or
+		// external services. Classify their rejection at this shared boundary.
+		if !tenantConfinedApplyFailure(event, errors.Join(ErrTenantProjectionData, observeErr)) {
 			return observeErr
 		}
 		plan.periods = append(plan.periods, retainedLifecycleQuarantinePeriod{

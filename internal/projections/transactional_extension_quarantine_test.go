@@ -5,6 +5,7 @@ package projections_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -48,13 +49,19 @@ func (p *outOfBandValidation) Apply(_ context.Context, e events.Event) error {
 	return nil
 }
 
-type tenantConflictValidation struct{ rejectTenant string }
+type tenantConflictValidation struct {
+	rejectTenant string
+	classified   bool
+}
 
 func (*tenantConflictValidation) Name() string                          { return "tenant-conflict-validation" }
 func (*tenantConflictValidation) Reset(context.Context) error           { return nil }
 func (*tenantConflictValidation) ResetTx(context.Context, pgx.Tx) error { return nil }
 func (p *tenantConflictValidation) Apply(_ context.Context, e events.Event) error {
 	if e.Type == projections.EventOwnerCreated && e.TenantID == p.rejectTenant {
+		if p.classified {
+			return fmt.Errorf("%w: %w", projections.ErrTenantProjectionData, store.ErrIdempotencyConflict)
+		}
 		return store.ErrIdempotencyConflict
 	}
 	return nil
@@ -76,7 +83,7 @@ func TestAtomicRebuildConfinesTenantIdentityConflict(t *testing.T) {
 		mustAppend(t, log, events.Event{Type: projections.EventOwnerCreated, TenantID: tenant.id,
 			Data: ownerCreated(tenant.owner, tenant.name+" owner")})
 	}
-	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA}))
+	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA, classified: true}))
 	if err := p.Rebuild(ctx, log); err != nil {
 		t.Fatalf("rebuild stopped after tenant identity conflict: %v", err)
 	}
@@ -88,6 +95,23 @@ func TestAtomicRebuildConfinesTenantIdentityConflict(t *testing.T) {
 	}
 	if got := ownerCount(t, st, tenantB); got != 1 {
 		t.Errorf("healthy tenant owner count = %d, want 1", got)
+	}
+}
+
+func TestAtomicRebuildKeepsAmbiguousIdentityConflictVisible(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(t)
+	log := openLog(t)
+	mustAppend(t, log, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA,
+		Data: tenantRegistered("A")})
+	mustAppend(t, log, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantA,
+		Data: ownerCreated("00000000-0000-0000-0000-00000000c0a2", "A owner")})
+	p := projections.New(st, projections.WithEventProjection(&tenantConflictValidation{rejectTenant: tenantA}))
+	if err := p.Rebuild(ctx, log); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("unclassified conflict was not returned: %v", err)
+	}
+	if quarantined, err := st.ProjectionTenantQuarantined(ctx, tenantA); err != nil || quarantined {
+		t.Fatalf("unclassified conflict quarantine=%t, err=%v", quarantined, err)
 	}
 }
 

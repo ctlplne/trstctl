@@ -101,7 +101,7 @@ func classifySecretSyncLifecycleThrough(
 		if q == nil {
 			return nil, err
 		}
-		confined, quarantineErr := q.confineApplyFailure(ctx, nil, event, err)
+		confined, quarantineErr := q.confineApplyFailure(ctx, nil, event, errors.Join(ErrTenantProjectionData, err))
 		if quarantineErr != nil {
 			return nil, errors.Join(err, quarantineErr)
 		}

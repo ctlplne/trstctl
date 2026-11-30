@@ -34,6 +34,11 @@ type tenantPoisonQuarantine struct {
 	lastAppliedEventSequence uint64
 }
 
+// ErrTenantProjectionData marks a deterministic tenant read-model rejection.
+// Projection adapters may wrap it only after they establish that a failure is
+// caused by the event or tenant state, rather than key custody or availability.
+var ErrTenantProjectionData = errors.New("projections: tenant event data cannot be projected")
+
 func newTenantPoisonQuarantine(st *store.Store) *tenantPoisonQuarantine {
 	return &tenantPoisonQuarantine{store: st, known: make(map[string]bool)}
 }
@@ -278,7 +283,7 @@ func tenantConfinedApplyFailure(e events.Event, applyErr error) bool {
 	var syntaxErr *json.SyntaxError
 	projectableDataError := errors.As(applyErr, &typeErr) || errors.As(applyErr, &syntaxErr) ||
 		errors.Is(applyErr, store.ErrNotificationRoutingIdentityConflict) ||
-		errors.Is(applyErr, store.ErrIdempotencyConflict)
+		errors.Is(applyErr, ErrTenantProjectionData)
 	if errors.As(applyErr, &pgErr) {
 		// Data exceptions and integrity constraints are stable for the same
 		// event and read-model state. Connection, resource, and transaction
