@@ -13,7 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
-func TestSequentialSourceAdmissionUsesCommittedProjection(t *testing.T) {
+func TestSequentialWorkloadSourceAdmissionUsesCommittedProjection(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
@@ -23,45 +23,43 @@ func TestSequentialSourceAdmissionUsesCommittedProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	trustID := uuid.NewString()
-	trust, err := json.Marshal(projections.WorkloadAttesterTrustSourceUpserted{
-		ID: trustID, Name: "Source trust", Method: "k8s_sat",
-		Issuer: "https://issuer.example.test", Audience: "trstctl",
-		JWKS: json.RawMessage(`{"keys":[]}`), Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := log.Append(ctx, events.Event{Type: projections.EventWorkloadAttesterTrustSourceUpserted,
-		TenantID: h.tenant, Data: trust}); err != nil {
-		t.Fatalf("trust source admission: %v", err)
-	}
-	appendSource := func(id string) (events.Event, error) {
-		data, err := json.Marshal(projections.SecretSyncWorkloadIdentitySourceUpserted{
-			ID: id, Name: "Workload source", Provider: "aws",
-			RoleARN:  "arn:aws:iam::123456789012:role/trstctl-secret-sync",
-			Audience: "trstctl", Subject: "system:serviceaccount:default:web",
-			TargetID: "aws-target", WorkloadProofRef: "secret://proof",
-			TrustSourceID: trustID, Enabled: true,
-		})
+	appendEvent := func(eventType string, payload any) (events.Event, error) {
+		data, err := json.Marshal(payload)
 		if err != nil {
 			return events.Event{}, err
 		}
-		return log.Append(ctx, events.Event{
-			Type: projections.EventSecretSyncWorkloadIdentityUpserted, TenantID: h.tenant, Data: data,
-		})
+		return log.Append(ctx, events.Event{Type: eventType, TenantID: h.tenant, Data: data})
 	}
-	if _, err := appendSource(uuid.NewString()); err != nil {
-		t.Fatalf("first source admission: %v", err)
+	trustID := uuid.NewString()
+	if _, err := appendEvent(projections.EventWorkloadAttesterTrustSourceUpserted,
+		projections.WorkloadAttesterTrustSourceUpserted{
+			ID: trustID, Name: "workload trust", Method: "k8s_sat", Issuer: "https://issuer.example.test",
+			Audience: "trstctl", JWKS: json.RawMessage(`{"keys":[]}`), Enabled: true,
+		}); err != nil {
+		t.Fatalf("trust source append: %v", err)
+	}
+	source := projections.SecretSyncWorkloadIdentitySourceUpserted{
+		ID: uuid.NewString(), Name: "first", Provider: "aws",
+		RoleARN:  "arn:aws:iam::123456789012:role/trstctl-secret-sync",
+		Audience: "trstctl", Subject: "system:serviceaccount:default:web",
+		TargetID: "aws-target", WorkloadProofRef: "secret://proof", TrustSourceID: trustID, Enabled: true,
+	}
+	if _, err := appendEvent(projections.EventSecretSyncWorkloadIdentityUpserted, source); err != nil {
+		t.Fatalf("first source append: %v", err)
 	}
 	before, err := log.LastSequence(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := appendSource(uuid.NewString()); err == nil {
-		t.Fatal("second admission did not observe the first source's committed projection")
+	source.ID = uuid.NewString()
+	source.Name = "second"
+	if _, err := appendEvent(projections.EventSecretSyncWorkloadIdentityUpserted, source); err == nil {
+		t.Fatal("second source admission did not observe the committed target owner")
 	}
 	if after, err := log.LastSequence(ctx); err != nil || after != before {
 		t.Fatalf("source head after refused source=%d err=%v, want %d", after, err, before)
+	}
+	if quarantined, err := h.store.ProjectionTenantQuarantined(ctx, h.tenant); err != nil || quarantined {
+		t.Fatalf("tenant service after refusal: quarantined=%t err=%v", quarantined, err)
 	}
 }
