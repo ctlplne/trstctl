@@ -248,6 +248,7 @@ type issuanceDispatcher struct {
 	repoHookClones             map[string]config.SecretScanWebhook
 	repoPrivateEgressCeiling   []string
 	tenantPrivateEgressCeiling []string
+	allowTestCTLogLoopbackHTTP bool
 	// validity checks a found secret where the scan found it (P14).
 	validity *validity.Checker
 	// dns01 publishes and cleans ACME DNS-01 challenge records through tenant

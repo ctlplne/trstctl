@@ -46,7 +46,7 @@ func (d *issuanceDispatcher) handleOAuthProviderAction(ctx context.Context, m or
 	if err != nil || !found {
 		return fail("the discovery source no longer has an admin connection for " + in.Provider)
 	}
-	client, err := cloudHTTPClient(conn.BaseURL, conn.AllowPrivateEndpoint, conn.PrivateEgressCIDRs)
+	client, err := tenantCloudHTTPClient(conn.BaseURL, conn.AllowPrivateEndpoint, conn.PrivateEgressCIDRs, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return fail("the admin connection's endpoint is refused: " + err.Error())
 	}

@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/ctlog"
+	"trstctl.com/trstctl/internal/discovery/ctmonitor"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -50,6 +51,7 @@ type servedCTSubmissionService struct {
 	outbox                     *orchestrator.Outbox
 	now                        func() time.Time
 	tenantPrivateEgressCeiling []string
+	allowTestCTLogLoopbackHTTP bool
 }
 
 func newServedCTSubmissionService(st *store.Store, log *events.Log, outbox *orchestrator.Outbox) (*servedCTSubmissionService, error) {
@@ -72,6 +74,11 @@ func (s *servedCTSubmissionService) SubmitCertificateTransparency(ctx context.Co
 	logs := cleanedUnique(req.Logs)
 	if len(logs) == 0 {
 		return api.CTLogSubmissionResponse{}, errors.New("at least one Certificate Transparency log URL is required")
+	}
+	for _, logURL := range logs {
+		if err := ctmonitor.ValidateLogBaseURL(logURL, s.allowTestCTLogLoopbackHTTP); err != nil {
+			return api.CTLogSubmissionResponse{}, err
+		}
 	}
 	if !req.AllowPrivateEndpoint {
 		for _, logURL := range logs {
@@ -343,6 +350,9 @@ func (d *issuanceDispatcher) handleCTSubmission(ctx context.Context, m orchestra
 	}
 	if strings.TrimSpace(p.LogURL) == "" {
 		return errors.New("server: CT submission log_url is required")
+	}
+	if err := ctmonitor.ValidateLogBaseURL(p.LogURL, d.allowTestCTLogLoopbackHTTP); err != nil {
+		return fmt.Errorf("server: CT submission log rejected: %w", err)
 	}
 	if len(p.LeafDER) == 0 {
 		return errors.New("server: CT submission leaf_der is required")

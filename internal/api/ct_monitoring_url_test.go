@@ -11,6 +11,8 @@ func TestCTMonitoringLogURLsRequireStableBasePaths(t *testing.T) {
 	for _, raw := range []string{
 		"https://ct.example.test/log?cursor=1",
 		"http://127.0.0.1:8080/log?cursor=1",
+		"http://127.0.0.1:8080/log",
+		"http://10.20.0.4/log",
 	} {
 		if _, err := cleanCTLogURLs([]string{raw}); err == nil {
 			t.Fatalf("CT log URL %q accepted a query string", raw)
@@ -18,6 +20,9 @@ func TestCTMonitoringLogURLsRequireStableBasePaths(t *testing.T) {
 	}
 	if logs, err := cleanCTLogURLs([]string{"https://ct.example.test/log"}); err != nil || len(logs) != 1 {
 		t.Fatalf("valid CT log base URL: %v, %v", logs, err)
+	}
+	if logs, err := cleanCTLogURLs([]string{"http://127.0.0.1:8080/log"}, true); err != nil || len(logs) != 1 {
+		t.Fatalf("local CT fixture URL: %v, %v", logs, err)
 	}
 }
 

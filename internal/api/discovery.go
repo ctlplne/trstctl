@@ -281,7 +281,7 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 			MaxBatch:             raw.MaxBatch,
 			AllowPrivateEndpoint: raw.AllowPrivateEndpoint,
 			PrivateEgressCIDRs:   raw.PrivateEgressCIDRs,
-		})
+		}, a.ctLogLoopbackHTTPForTests)
 		if err != nil {
 			return discoveryPlanPreviewResponse{}, err
 		}
@@ -1019,7 +1019,7 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if kind == "ct_log" {
-			if err := validateCTLogSourceURLs(cfg); err != nil {
+			if err := validateCTLogSourceURLs(cfg, a.ctLogLoopbackHTTPForTests); err != nil {
 				return 0, nil, err
 			}
 		}
@@ -1894,12 +1894,25 @@ func WithTenantPrivateEgressCeiling(cidrs []string) Option {
 	return func(c *config) { c.tenantPrivateEgressCeiling = append([]string(nil), cidrs...) }
 }
 
+// WithTenantPrivateEgressLoopbackForTests enables local served network fixtures.
+func WithTenantPrivateEgressLoopbackForTests() Option {
+	return func(c *config) { c.allowTestLoopbackTenantEgress = true }
+}
+
 func (a *API) validateTenantPrivateEgressCIDRs(cidrs []string) error {
 	if err := validatePrivateEgressCIDRs(cidrs); err != nil {
 		return err
 	}
-	if _, err := netsec.PrivateEgressWithinCeiling(cidrs, a.tenantPrivateEgressCeiling); err != nil {
+	prefixes, err := netsec.PrivateEgressWithinCeiling(cidrs, a.tenantPrivateEgressCeiling)
+	if err != nil {
 		return errStatus(http.StatusBadRequest, "private_egress_cidrs exceeds the operator ceiling")
+	}
+	if !a.allowTestLoopbackTenantEgress {
+		for _, prefix := range prefixes {
+			if prefix.Addr().IsLoopback() {
+				return errStatus(http.StatusBadRequest, "private_egress_cidrs must exclude loopback networks")
+			}
+		}
 	}
 	return nil
 }

@@ -239,6 +239,8 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		},
 	}
 	deps.TenantPrivateEgressCIDRs = []string{"127.0.0.1/32", "::1/128"}
+	deps.allowTestLoopbackTenantEgress = true
+	deps.allowTestCTLogLoopbackHTTP = true
 	for _, o := range opts {
 		o(&deps)
 	}

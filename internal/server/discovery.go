@@ -313,6 +313,7 @@ func (d *issuanceDispatcher) executeDiscoveryRun(ctx context.Context, tenantID s
 	// CR-008: every env credential this source names resolves only for this tenant
 	// and this source kind, toward the origins the operator bound it to.
 	ctx = d.outboundCredentialScope(ctx, tenantID, src.Kind)
+	ctx = context.WithValue(ctx, discoveryTenantPrivateEgressCeilingKey{}, d.tenantPrivateEgressCeiling)
 	if execute, ok := discoveryRunExecutors[src.Kind]; ok {
 		return execute(d, ctx, tenantID, src, run)
 	}
@@ -438,7 +439,7 @@ func (d *issuanceDispatcher) executeCTLogDiscoveryRun(ctx context.Context, tenan
 	if d.outbox == nil {
 		return netscan.Report{}, "failed", "ct_log discovery requires the served outbox", nil
 	}
-	logs, domains, maxBatch, client, err := ctLogDiscoverySettings(src.Config, d.tenantPrivateEgressCeiling)
+	logs, domains, maxBatch, client, err := ctLogDiscoverySettings(src.Config, d.tenantPrivateEgressCeiling, d.allowTestCTLogLoopbackHTTP)
 	if err != nil {
 		return netscan.Report{}, "failed", err.Error(), nil
 	}
@@ -853,7 +854,7 @@ func (d *issuanceDispatcher) executeKubernetesTLSAutoIssuanceRun(ctx context.Con
 	return rep, "partial", summary, nil
 }
 
-func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string) ([]string, []string, int, *http.Client, error) {
+func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string, allowLoopbackHTTP bool) ([]string, []string, int, *http.Client, error) {
 	var cfg ctLogDiscoveryConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, nil, 0, nil, fmt.Errorf("decode ct_log discovery config: %w", err)
@@ -867,7 +868,7 @@ func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string) ([]string, []
 		return nil, nil, 0, nil, errors.New("ct_log discovery requires at least one log URL")
 	}
 	for _, logURL := range logs {
-		if err := ctmonitor.ValidateLogBaseURL(logURL); err != nil {
+		if err := ctmonitor.ValidateLogBaseURL(logURL, allowLoopbackHTTP); err != nil {
 			return nil, nil, 0, nil, err
 		}
 	}
@@ -1300,11 +1301,14 @@ func cloudCertificateProvider(ctx context.Context, p cloudCertificateProviderCon
 	}
 }
 
+type discoveryTenantPrivateEgressCeilingKey struct{}
+
 // Only the source's selected endpoints enter diagnostic authority. A URL
 // learned from a provider response can still be refused by the pin, but
 // that refusal carries no authority to display the remote hostname.
 func discoveryCloudHTTPClient(ctx context.Context, endpoint string, allowPrivate bool, privateCIDRs []string) (*http.Client, error) {
-	client, err := cloudHTTPClient(endpoint, allowPrivate, privateCIDRs)
+	ceiling, _ := ctx.Value(discoveryTenantPrivateEgressCeilingKey{}).([]string)
+	client, err := tenantCloudHTTPClient(endpoint, allowPrivate, privateCIDRs, ceiling)
 	if err == nil {
 		rememberDiscoverySourceEndpoint(ctx, endpoint)
 	}

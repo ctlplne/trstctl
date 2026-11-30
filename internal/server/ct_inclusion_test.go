@@ -28,7 +28,7 @@ func TestCTInclusionIsNotCheckedForALogWithoutRFC6962TreeHeads(t *testing.T) {
 	keyed := ctlogtest.NewSigningServer()
 	t.Cleanup(keyed.Close)
 
-	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, static.URL, keyed.PublicKeyDER()), map[string]ctTreeHead{})
+	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, static.URL, keyed.PublicKeyDER()), map[string]ctTreeHead{}, []string{"127.0.0.1/32", "::1/128"}, true)
 	if err != nil || !decided || result.Status != store.InclusionNotChecked || !strings.Contains(result.Reason, "get-sth") {
 		t.Fatalf("a log without get-sth = (%+v, %v, %v); want not_checked with the reason", result, decided, err)
 	}
@@ -40,7 +40,7 @@ func TestCTInclusionFlagsATreeHeadTheLogKeyDoesNotVerify(t *testing.T) {
 	other := ctlogtest.NewSigningServer()
 	t.Cleanup(other.Close)
 
-	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, logSrv.URL(), other.PublicKeyDER()), map[string]ctTreeHead{})
+	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, logSrv.URL(), other.PublicKeyDER()), map[string]ctTreeHead{}, []string{"127.0.0.1/32", "::1/128"}, true)
 	if err != nil || !decided || result.Status != store.InclusionProofBad || !strings.Contains(result.Reason, "tree head") {
 		t.Fatalf("a tree head signed by another key = (%+v, %v, %v); want proof_invalid", result, decided, err)
 	}
@@ -54,7 +54,7 @@ func TestCTInclusionStaysPendingWhileTheLogCannotBeRead(t *testing.T) {
 	keyed := ctlogtest.NewSigningServer()
 	t.Cleanup(keyed.Close)
 
-	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, failing.URL, keyed.PublicKeyDER()), map[string]ctTreeHead{})
+	result, decided, err := checkCTInclusion(t.Context(), pendingCTInclusion(t, failing.URL, keyed.PublicKeyDER()), map[string]ctTreeHead{}, []string{"127.0.0.1/32", "::1/128"}, true)
 	if err == nil || decided || result.Status != "" {
 		t.Fatalf("an unavailable log = (%+v, %v, %v); want an error and no decision", result, decided, err)
 	}

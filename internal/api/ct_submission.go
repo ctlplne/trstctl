@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/discovery/ctmonitor"
 )
 
 // CTSubmissionService queues Certificate Transparency precert/cert submission.
@@ -103,6 +105,11 @@ func (a *API) submitCertificateTransparency(w http.ResponseWriter, r *http.Reque
 			return 0, nil, err
 		}
 		req.RequestedBy = principal
+		for _, logURL := range cleanAPIStringList(req.Logs) {
+			if err := ctmonitor.ValidateLogBaseURL(logURL, a.ctLogLoopbackHTTPForTests); err != nil {
+				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+			}
+		}
 		if req.AllowPrivateEndpoint {
 			if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
 				return 0, nil, err

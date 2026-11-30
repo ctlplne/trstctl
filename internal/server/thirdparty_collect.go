@@ -19,7 +19,7 @@ import (
 // it. The connection's credentials are resolved here, for this call only.
 func collectThirdParty(ctx context.Context, cfg secretscan.ThirdPartyScanConfig) (secretscan.ThirdPartyTarget, scancollect.Result, error) {
 	c := cfg.Collect
-	client, err := cloudHTTPClient(c.BaseURL, c.AllowPrivateEndpoint, c.PrivateEgressCIDRs)
+	client, err := discoveryCloudHTTPClient(ctx, c.BaseURL, c.AllowPrivateEndpoint, c.PrivateEgressCIDRs)
 	if err != nil {
 		return secretscan.ThirdPartyTarget{}, scancollect.Result{}, fmt.Errorf("%w: the collection endpoint is refused: %w", scancollect.ErrRefused, err)
 	}

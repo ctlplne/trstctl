@@ -151,7 +151,9 @@ type Deps struct {
 	// ACMEDNS01PrivateEgressCIDRs is the operator ceiling for DNS-01 providers.
 	ACMEDNS01PrivateEgressCIDRs []string
 	// TenantPrivateEgressCIDRs caps tenant-authored private destinations.
-	TenantPrivateEgressCIDRs []string
+	TenantPrivateEgressCIDRs      []string
+	allowTestLoopbackTenantEgress bool
+	allowTestCTLogLoopbackHTTP    bool
 	// CBOMHostRoots are the operator-approved directories for served host-config scans.
 	// An empty set refuses all tenant-selected control-plane file reads.
 	CBOMHostRoots    []string
@@ -825,6 +827,7 @@ type Server struct {
 	obHandler          orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
+	allowTestCTLogLoopbackHTTP bool
 	// awsHoneyAccounts are the AWS decoy account attachments; the leader
 	// reads the trails they name (N4), and awsHoneyTrailClock paces that.
 	awsHoneyAccounts   AWSHoneyAccountRegistry
@@ -1234,8 +1237,12 @@ func Build(ctx context.Context, d Deps) (*Server, error) {
 		}
 	}
 	for _, raw := range d.TenantPrivateEgressCIDRs {
-		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
+		prefix, err := netsec.ParsePrivateEgressPrefix(raw)
+		if err != nil {
 			return nil, fmt.Errorf("server: tenant private egress ceiling: %w", err)
+		}
+		if prefix.Addr().IsLoopback() && !d.allowTestLoopbackTenantEgress {
+			return nil, errors.New("server: tenant private egress ceiling must exclude loopback networks")
 		}
 	}
 	approvedCBOMRoots, err := safefile.HostRoots(d.CBOMHostRoots)
@@ -1367,6 +1374,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
 	}
 	s.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
+	s.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
 	s.agentMetrics = newAgentChannelMetrics(s.registry)
 	s.mAgentEnrollments = s.registry.CounterVec("trstctl_agent_enrollments_total",
 		"Agent bootstrap enrollment attempts by result.", []string{"result"})
@@ -1947,6 +1955,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		}
 		s.ctSubmit = ctSubmit
 		ctSubmit.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
+		ctSubmit.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
 		defaults = append(defaults, api.WithCTSubmission(ctSubmit))
 	}
 	if hierarchySvc != nil {
@@ -1992,6 +2001,12 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
+	if d.allowTestLoopbackTenantEgress {
+		defaults = append(defaults, api.WithTenantPrivateEgressLoopbackForTests())
+	}
+	if d.allowTestCTLogLoopbackHTTP {
+		defaults = append(defaults, api.WithCTLogLoopbackHTTPForTests())
+	}
 	a := api.New(d.Store, idem, orch, append(defaults, d.APIOptions...)...)
 	s.api = a
 	s.tenantServices.api.Store(a)
@@ -2648,6 +2663,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	if dispatcher, ok := s.obHandler.(*issuanceDispatcher); ok {
 		dispatcher.driftRoots = append([]string(nil), d.DriftRoots...)
 		dispatcher.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
+		dispatcher.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
 	}
 	return nil
 }

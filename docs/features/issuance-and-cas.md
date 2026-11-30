@@ -1135,7 +1135,9 @@ CT submission is served at `POST /api/v1/revocation/ct-submissions` /
 `trstctl-cli revocation ct-submit`: the outbox queues a precertificate and final
 certificate to configured RFC 6962 CT logs, recording `ct.submission.queued` then
 `ct.submission.delivered` after `add-pre-chain`/`add-chain`. Submit at most 16
-logs and 10 chain certificates per request. The decoded
+logs and 10 chain certificates per request. CT log base URLs must use HTTPS;
+private addresses also require `egress:private` and a requested CIDR inside the
+operator ceiling. The decoded
 certificate, optional precertificate, and chain may total at most 64 KiB;
 the repeated certificate data queued for all logs may total at most 384 KiB.
 Split larger batches into separate requests with distinct idempotency keys.

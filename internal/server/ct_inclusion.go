@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/crypto/ctlog"
+	"trstctl.com/trstctl/internal/discovery/ctmonitor"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -103,7 +104,7 @@ func (s *Server) checkTenantCTInclusions(ctx context.Context, tenantID string) e
 	heads := map[string]ctTreeHead{}
 	var errs []error
 	for _, sct := range pending {
-		result, decided, err := checkCTInclusion(ctx, sct, heads)
+		result, decided, err := checkCTInclusion(ctx, sct, heads, s.tenantPrivateEgressCeiling, s.allowTestCTLogLoopbackHTTP)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("submission %s: %w", sct.SubmissionID, err))
 			continue
@@ -126,13 +127,16 @@ func (s *Server) checkTenantCTInclusions(ctx context.Context, tenantID string) e
 // checkCTInclusion asks an SCT's log for the entry's audit path against a tree
 // head it verified. decided is false while the entry may still be merged or
 // the log could not be read.
-func checkCTInclusion(ctx context.Context, sct store.CertificateSCT, heads map[string]ctTreeHead) (projections.CertificateSCTInclusion, bool, error) {
+func checkCTInclusion(ctx context.Context, sct store.CertificateSCT, heads map[string]ctTreeHead, ceiling []string, allowLoopbackHTTP bool) (projections.CertificateSCTInclusion, bool, error) {
 	result := projections.CertificateSCTInclusion{SubmissionID: sct.SubmissionID}
+	if err := ctmonitor.ValidateLogBaseURL(sct.LogURL, allowLoopbackHTTP); err != nil {
+		return result, false, err
+	}
 	leafHash, err := hex.DecodeString(sct.LeafHash)
 	if err != nil || len(leafHash) != 32 {
 		return result, false, errors.New("the recorded leaf hash is malformed")
 	}
-	client, err := cloudHTTPClient(sct.LogURL, sct.AllowPrivateEndpoint, sct.PrivateEgressCIDRs)
+	client, err := tenantCloudHTTPClient(sct.LogURL, sct.AllowPrivateEndpoint, sct.PrivateEgressCIDRs, ceiling)
 	if err != nil {
 		return result, false, err
 	}

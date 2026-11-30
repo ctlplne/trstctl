@@ -45,7 +45,7 @@ func (d *issuanceDispatcher) handleScanAnnotation(ctx context.Context, m orchest
 		return fail("the scan source no longer has an annotation connection")
 	}
 	conn := cfg.Annotation
-	client, err := cloudHTTPClient(conn.BaseURL, conn.AllowPrivateEndpoint, conn.PrivateEgressCIDRs)
+	client, err := tenantCloudHTTPClient(conn.BaseURL, conn.AllowPrivateEndpoint, conn.PrivateEgressCIDRs, d.tenantPrivateEgressCeiling)
 	if err != nil {
 		return fail("the annotation endpoint is refused: " + err.Error())
 	}

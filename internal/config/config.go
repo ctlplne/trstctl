@@ -5116,8 +5116,11 @@ func validateServerConfig(c *Config) []error {
 		errs = append(errs, fmt.Errorf("server.trusted_proxies: %w", err))
 	}
 	for _, raw := range c.Server.TenantPrivateEgressCIDRs {
-		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
+		prefix, err := netsec.ParsePrivateEgressPrefix(raw)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("server.tenant_private_egress_cidrs: %w", err))
+		} else if prefix.Addr().IsLoopback() {
+			errs = append(errs, errors.New("server.tenant_private_egress_cidrs must exclude loopback networks"))
 		}
 	}
 	switch strings.TrimSpace(c.Server.TLS.MinVersion) {

@@ -151,7 +151,7 @@ func (a *API) responseIntegrationDestinationCommand(ctx context.Context, tenantI
 			return orchestrator.ResponseIntegrationDestination{}, errStatus(http.StatusBadRequest, "splunk private_egress_cidrs is required when allow_private_endpoint is true")
 		}
 		if dst.AllowPrivateEndpoint {
-			if err := validatePrivateEgressCIDRs(dst.PrivateEgressCIDRs); err != nil {
+			if err := a.validateTenantPrivateEgressCIDRs(dst.PrivateEgressCIDRs); err != nil {
 				return orchestrator.ResponseIntegrationDestination{}, err
 			}
 		}
@@ -178,7 +178,7 @@ func (a *API) responseIntegrationDestinationCommand(ctx context.Context, tenantI
 			return orchestrator.ResponseIntegrationDestination{}, errStatus(http.StatusBadRequest, "jira private_egress_cidrs is required when allow_private_endpoint is true")
 		}
 		if dst.AllowPrivateEndpoint {
-			if err := validatePrivateEgressCIDRs(dst.PrivateEgressCIDRs); err != nil {
+			if err := a.validateTenantPrivateEgressCIDRs(dst.PrivateEgressCIDRs); err != nil {
 				return orchestrator.ResponseIntegrationDestination{}, err
 			}
 		}

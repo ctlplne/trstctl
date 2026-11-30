@@ -420,6 +420,8 @@ Generic `POST /api/v1/discovery/sources` declarations cannot create the reserved
 `agent` kind or an `agent:` source name; enrolled reporters create these records
 through the authenticated inventory channel. The CT monitoring setup also refuses
 an `agent:` name, so a watchlist cannot reserve or replace a host's source. CT
+log base URLs must use HTTPS; private addresses additionally require an operator
+ceiling and the tenant's `egress:private` permission. CT
 updates return a conflict if their requested name belongs to another source kind
 or to a different CT source ID; operators must choose an unclaimed name. A generic
 source declaration cannot change the kind bound to an existing name either; its

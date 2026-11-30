@@ -117,7 +117,7 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		cfg, err := ctMonitoringConfigFromRequest(req)
+		cfg, err := ctMonitoringConfigFromRequest(req, a.ctLogLoopbackHTTPForTests)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -178,8 +178,8 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func ctMonitoringConfigFromRequest(req ctMonitoringRequest) (ctMonitoringSourceConfig, error) {
-	logs, err := cleanCTLogURLs(req.Logs)
+func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ...bool) (ctMonitoringSourceConfig, error) {
+	logs, err := cleanCTLogURLs(req.Logs, allowLoopbackHTTP...)
 	if err != nil {
 		return ctMonitoringSourceConfig{}, err
 	}
@@ -206,7 +206,7 @@ func ctMonitoringConfigFromRequest(req ctMonitoringRequest) (ctMonitoringSourceC
 	return cfg, nil
 }
 
-func cleanCTLogURLs(in []string) ([]string, error) {
+func cleanCTLogURLs(in []string, allowLoopbackHTTP ...bool) ([]string, error) {
 	out := make([]string, 0, len(in))
 	seen := map[string]struct{}{}
 	for _, raw := range in {
@@ -224,7 +224,7 @@ func cleanCTLogURLs(in []string) ([]string, error) {
 		if u.User != nil {
 			return nil, errStatus(http.StatusBadRequest, "logs must not contain credentials")
 		}
-		if err := ctmonitor.ValidateLogBaseURL(raw); err != nil {
+		if err := ctmonitor.ValidateLogBaseURL(raw, allowLoopbackHTTP...); err != nil {
 			return nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		u.Fragment = ""
@@ -239,7 +239,7 @@ func cleanCTLogURLs(in []string) ([]string, error) {
 	return out, nil
 }
 
-func validateCTLogSourceURLs(raw json.RawMessage) error {
+func validateCTLogSourceURLs(raw json.RawMessage, allowLoopbackHTTP ...bool) error {
 	var cfg struct {
 		Log  string   `json:"log"`
 		Logs []string `json:"logs"`
@@ -248,8 +248,13 @@ func validateCTLogSourceURLs(raw json.RawMessage) error {
 		return errStatus(http.StatusBadRequest, "CT monitoring config must be valid JSON")
 	}
 	urls := append(append([]string(nil), cfg.Logs...), cfg.Log)
-	_, err := cleanCTLogURLs(urls)
+	_, err := cleanCTLogURLs(urls, allowLoopbackHTTP...)
 	return err
+}
+
+// WithCTLogLoopbackHTTPForTests allows loopback CT fixtures in served tests.
+func WithCTLogLoopbackHTTPForTests() Option {
+	return func(c *config) { c.ctLogLoopbackHTTPForTests = true }
 }
 
 // ctWatchedTarget names a watched entry in a plan preview: "ip:" for an IP

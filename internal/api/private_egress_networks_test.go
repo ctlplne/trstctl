@@ -17,6 +17,7 @@ func TestTenantPrivateEndpointCeiling(t *testing.T) {
 		{name: "unset ceiling", request: []string{"10.20.4.0/24"}},
 		{name: "outside ceiling", ceiling: []string{"10.20.0.0/16"}, request: []string{"10.21.0.0/16"}},
 		{name: "public range", ceiling: []string{"10.20.0.0/16"}, request: []string{"8.8.8.8/32"}},
+		{name: "loopback", ceiling: []string{"127.0.0.1/32"}, request: []string{"127.0.0.1/32"}},
 		{name: "inside ceiling", ceiling: []string{"10.20.0.0/16"}, request: []string{"10.20.4.0/24"}, allowed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

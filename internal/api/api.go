@@ -75,7 +75,9 @@ type API struct {
 	secretRepoPrivateCeiling  []string
 	dns01PrivateEgressCeiling []string
 
-	tenantPrivateEgressCeiling []string
+	tenantPrivateEgressCeiling    []string
+	ctLogLoopbackHTTPForTests     bool
+	allowTestLoopbackTenantEgress bool
 	// policyVersionMemo memoizes the policy-version projection against the
 	// event-log head so GET /api/v1/policy/versions stops replaying the whole
 	// log per request.
@@ -301,7 +303,9 @@ type config struct {
 	secretRepoPrivateCeiling  []string
 	dns01PrivateEgressCeiling []string
 
-	tenantPrivateEgressCeiling []string
+	tenantPrivateEgressCeiling    []string
+	ctLogLoopbackHTTPForTests     bool
+	allowTestLoopbackTenantEgress bool
 	// principalFromReg is a resolver factory the test-only header resolver uses.
 	// It is built against the API's role registry (so custom roles work) and the
 	// real authenticated resolver (so test servers still accept bearer tokens and
@@ -795,6 +799,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		tsaCertificates:             cfg.tsaCertificates,
 	}
 	a.tenantPrivateEgressCeiling = append([]string(nil), cfg.tenantPrivateEgressCeiling...)
+	a.ctLogLoopbackHTTPForTests = cfg.ctLogLoopbackHTTPForTests
+	a.allowTestLoopbackTenantEgress = cfg.allowTestLoopbackTenantEgress
 	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
