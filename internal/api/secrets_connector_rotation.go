@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/rotation"
+	"trstctl.com/trstctl/internal/secretsync"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -392,6 +393,10 @@ func (a *API) executeConnectorApplicationSecretRotation(
 		if sealErr != nil {
 			return rotation.Report{Key: req.Key, OldRef: req.OldRef}, sealErr
 		}
+		valueDigest, digestErr := secretsync.ValueDigest(a.secrets.be.CommandMAC, tenantID, jobID, value)
+		if digestErr != nil {
+			return rotation.Report{Key: req.Key, OldRef: req.OldRef}, digestErr
+		}
 		payload = projections.ApplicationSecretMutation{
 			TenantEpoch: tenantEpoch, Action: "rotate", Name: req.Key,
 			ExpectedVersion: current.Version, ResultVersion: current.Version + 1, Sealed: sealed,
@@ -399,7 +404,7 @@ func (a *API) executeConnectorApplicationSecretRotation(
 			CommandEvidence: commandEvidence, Surface: "rotation",
 			Sync: &projections.SecretSyncQueued{
 				ID: jobID, SecretName: req.Key, SecretVersion: int64(current.Version + 1),
-				Target: targetID, RemoteKey: remoteKey, ValueDigest: crypto.SHA256Hex(value),
+				Target: targetID, RemoteKey: remoteKey, ValueDigest: valueDigest,
 				IdempotencyKey: store.SecretSyncOutboxIdempotencyKey(targetID, jobID),
 				RequestBinding: requestBinding, Sealed: syncSealed,
 			},

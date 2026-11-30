@@ -10,7 +10,6 @@ import (
 	"reflect"
 
 	"trstctl.com/trstctl/internal/api"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -54,7 +53,15 @@ func (d *secretIntegrationOutboxDispatcher) readBackSecretSyncReceiver(ctx conte
 		return secretsync.ReceiverStateUnknown, fmt.Errorf("server: open secret-sync command for readback: %w", err)
 	}
 	defer secret.Wipe(value)
-	if crypto.SHA256Hex(value) != job.ValueDigest {
+	mac, ok := d.kek.(secretCommandMAC)
+	if !ok {
+		return secretsync.ReceiverStateUnknown, errors.New("server: secret-sync value digest key is unavailable")
+	}
+	match, err := secretsync.ValueMatchesDigest(mac.KeyedDigest, tenantID, job.ID, value, job.ValueDigest)
+	if err != nil {
+		return secretsync.ReceiverStateUnknown, err
+	}
+	if !match {
 		return secretsync.ReceiverStateUnknown, errors.New("server: secret-sync sealed payload digest does not match its projected command")
 	}
 	return target.ReconcileOperation(ctx, payload.ID, payload.Key, value)

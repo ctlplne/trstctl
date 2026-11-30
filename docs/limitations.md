@@ -6240,6 +6240,12 @@ returned beyond their design. Proven end-to-end by acceptance tests.
 
 ### Secret sync, Transit, and KMIP
 
+New sync jobs and connector rotations use tenant/job-bound keyed value
+comparison evidence. Audit reads omit this field for new and retained events.
+Older unprotected event-log copies and backups can still contain unkeyed
+digests; operators should retire weak secret values from those copies under
+their retention policy and rotate any such values still in use.
+
 Secret sync external stores (F68) — served when configured. The running
 binary mounts `POST /api/v1/secrets/syncs` and
 `trstctl-cli secrets syncs run`. A request reads one stored secret, writes a

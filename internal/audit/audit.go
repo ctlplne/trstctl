@@ -390,6 +390,11 @@ func redactedRecord(e events.Event, redactor privacy.Redactor, ordinal uint64) (
 		redacted.Actor = redactor.RedactActor(e.Actor)
 		redacted.Data = redactor.RedactJSON(e.Data)
 	}
+	data, err := withoutSecretValueDigest(redacted.Type, redacted.Data)
+	if err != nil {
+		return Record{}, events.Event{}, err
+	}
+	redacted.Data = data
 	if record, protected, err := protectedSourceRecord(e, ordinal); err != nil {
 		return Record{}, events.Event{}, err
 	} else if protected {

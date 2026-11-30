@@ -1777,6 +1777,10 @@ pusher, and returns metadata only (`job_id`, `name`, `target`, `remote_key`,
 enqueued/delivered flags). `GET /api/v1/secrets/syncs/{id}` reads the exact job's
 tenant-scoped pending, delivered, or failed projection; `delivered` records the
 worker's target receipt, so independently read the target to verify its value.
+New sync and connector-rotation events carry a server-keyed comparison digest
+bound to the tenant and job ID. The audit search and export views omit that
+digest, including for older events. The sealed value stays in the event and
+outbox for replay; the digest is not a plaintext checksum.
 `GET /api/v1/secrets/syncs/targets` lists the catalog and marks which targets
 are configured. Shipped concrete pushers: AWS Secrets Manager, AWS Systems Manager
 Parameter Store, GCP Secret Manager, Azure Key Vault, GitHub Actions, GitLab CI,

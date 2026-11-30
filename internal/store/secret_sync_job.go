@@ -49,9 +49,10 @@ type SecretSyncReceiverAuthority struct {
 }
 
 // SecretSyncJob is delivery evidence for one version of one secret sent to one
-// configured target. ValueDigest may be used for drift comparison, but the secret
-// value itself is never persisted here; the encrypted outbox payload remains the
-// delivery authority (AN-6, AN-8).
+// configured target. New ValueDigest values are keyed, tenant/job-bound
+// comparison evidence; retained jobs may have the earlier format. The secret
+// value itself is never persisted here; the encrypted outbox payload remains
+// the delivery authority (AN-6, AN-8).
 type SecretSyncJob struct {
 	ID                     string
 	TenantID               string

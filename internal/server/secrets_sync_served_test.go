@@ -20,6 +20,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/secretsync"
 	"trstctl.com/trstctl/internal/store"
@@ -237,6 +238,15 @@ func TestDurableSecretSyncReplayDoesNotReadRotatedSourceAfterRecorderGC(t *testi
 	job, err := h.store.GetSecretSyncJob(context.Background(), h.tenant, jobID)
 	if err != nil || job.SecretVersion != 1 || job.RequestBinding == "" {
 		t.Fatalf("durable original job=%+v err=%v", job, err)
+	}
+	if !strings.HasPrefix(job.ValueDigest, "hmac-sha256:") || job.ValueDigest == crypto.SHA256Hex([]byte("source-v1")) {
+		t.Fatalf("durable job value digest is not keyed: %q", job.ValueDigest)
+	}
+	auditToken := seedScopedTokenSubject(t, h.store, h.tenant, "durable-sync-auditor", "audit:read")
+	status, auditBody := secretsReq(t, h, http.MethodGet, "/api/v1/audit/events?type=secret.sync.queued", auditToken, nil)
+	if status != http.StatusOK || bytes.Contains(auditBody, []byte(job.ValueDigest)) ||
+		bytes.Contains(auditBody, []byte(crypto.SHA256Hex([]byte("source-v1")))) {
+		t.Fatalf("audit view included secret comparison evidence: status=%d body=%s", status, auditBody)
 	}
 
 	status, body = secretsReq(t, h, http.MethodPut, "/api/v1/secrets/store/sync/rotating-source", token,

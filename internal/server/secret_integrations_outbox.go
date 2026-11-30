@@ -109,13 +109,28 @@ func queueSecretSyncEvent(ctx context.Context, st *store.Store, log *events.Log,
 		return fmt.Errorf("server: resolve secret-sync tenant lifecycle epoch: %w", err)
 	}
 	jobID := store.DurableSecretSyncJobIDForEpoch(tenantID, tenantEpoch, idempotencyKey)
+	mac, ok := kek.(secretCommandMAC)
+	if !ok {
+		return errors.New("server: secret-sync value digest key is unavailable")
+	}
+	valueDigest, err := secretsync.ValueDigest(mac.KeyedDigest, tenantID, jobID, value)
+	if err != nil {
+		return err
+	}
 	command := store.SecretSyncJob{
 		ID: jobID, TenantID: tenantID, TenantEpoch: tenantEpoch,
 		SecretName: secretName, SecretVersion: int64(secretVersion),
-		Target: target, RemoteKey: remoteKey, ValueDigest: crypto.SHA256Hex(value),
+		Target: target, RemoteKey: remoteKey, ValueDigest: valueDigest,
 		IdempotencyKey: store.SecretSyncOutboxIdempotencyKey(target, jobID), RequestBinding: requestBinding,
 	}
 	if existing, err := st.GetSecretSyncJob(ctx, tenantID, jobID); err == nil {
+		if existing.ValueDigest != command.ValueDigest {
+			match, matchErr := secretsync.ValueMatchesDigest(mac.KeyedDigest, tenantID, jobID, value, existing.ValueDigest)
+			if matchErr != nil || !match {
+				return fmt.Errorf("%w: secret-sync idempotency key already binds another authenticated command", store.ErrIdempotencyConflict)
+			}
+			command.ValueDigest = existing.ValueDigest
+		}
 		if !store.SecretSyncCommandMatches(existing, command) {
 			return fmt.Errorf("%w: secret-sync idempotency key already binds another authenticated command", store.ErrIdempotencyConflict)
 		}
@@ -126,6 +141,19 @@ func queueSecretSyncEvent(ctx context.Context, st *store.Store, log *events.Log,
 	event, found, err := log.EventByID(ctx, eventID)
 	if err != nil {
 		return err
+	}
+	if found && command.ValueDigest == valueDigest {
+		var retained projections.SecretSyncQueued
+		if json.Unmarshal(event.Data, &retained) == nil && retained.ValueDigest != command.ValueDigest {
+			match, matchErr := secretsync.ValueMatchesDigest(mac.KeyedDigest, tenantID, jobID, value, retained.ValueDigest)
+			if matchErr != nil || !match {
+				return fmt.Errorf("%w: secret-sync idempotency key already binds another authenticated command", store.ErrIdempotencyConflict)
+			}
+			command.ValueDigest = retained.ValueDigest
+		}
+	}
+	if !found && command.ValueDigest != valueDigest {
+		return fmt.Errorf("%w: retained secret-sync event is required for this job", store.ErrIdempotencyConflict)
 	}
 	if !found {
 		sealed, sealErr := sealTenantValue(ctx, tenantCrypto, kek, tenantID, value, secretSyncAAD(tenantID, target, jobID, remoteKey))
@@ -1136,7 +1164,17 @@ func (d *secretIntegrationOutboxDispatcher) deliverSecretSync(ctx context.Contex
 	if err != nil {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: open secret-sync delivery: %w", err))
 	}
-	if d.store != nil && crypto.SHA256Hex(value) != projected.ValueDigest {
+	mac, ok := d.kek.(secretCommandMAC)
+	if !ok {
+		secret.Wipe(value)
+		return errors.New("server: secret-sync value digest key is unavailable")
+	}
+	match, err := secretsync.ValueMatchesDigest(mac.KeyedDigest, m.TenantID, projected.ID, value, projected.ValueDigest)
+	if err != nil {
+		secret.Wipe(value)
+		return err
+	}
+	if d.store != nil && !match {
 		secret.Wipe(value)
 		return orchestrator.DefiniteNoEffect(errors.New("server: secret-sync sealed payload digest does not match its projected command"))
 	}
