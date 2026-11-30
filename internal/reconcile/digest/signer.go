@@ -100,7 +100,11 @@ func (s *ArtifactSigner) SignArtifact(ctx context.Context, req signing.ArtifactS
 	if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.AuthorityID) == "" || len(req.Payload) == 0 {
 		return signing.ArtifactSignature{}, fmt.Errorf("%w: missing artifact metadata", ErrArtifactRefused)
 	}
-	if containsSecretEvidence(req.Payload) {
+	secretEvidence := containsSecretEvidence(req.Payload)
+	if req.Kind == ArtifactKindDivergenceWitness {
+		secretEvidence = containsSecretEvidenceOutsideWitnessIdentifiers(req.Payload)
+	}
+	if secretEvidence {
 		return signing.ArtifactSignature{}, ErrSecretEvidence
 	}
 	digest, err := crypto.Digest(crypto.SHA256, req.Payload)

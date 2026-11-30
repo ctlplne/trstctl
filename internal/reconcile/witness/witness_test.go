@@ -86,6 +86,43 @@ func TestWitness_MinimalDisclosure(t *testing.T) {
 	}
 }
 
+func TestWitness_SignsValueFreeRecordIdentifiers(t *testing.T) {
+	const stableID = "team/token=rotation"
+	left := mustPlane(t, "tenant-a", "vault", []observedKey{{id: stableID, label: "active"}})
+	right := mustPlane(t, "tenant-a", "kms", nil)
+	build := func(notes map[string]string) witness.Body {
+		t.Helper()
+		body, err := witness.Build(witness.BuildRequest{
+			RoundID: "round-identifier", TenantID: "tenant-a", SpecVersion: canon.SpecVersionV1,
+			Left: left.State, Right: right.State, GeneratedAt: 1800000000, Notes: notes,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	artifactSigner, err := digest.NewArtifactSigner(digest.ArtifactSignerConfig{SignerID: "xrec-test-signer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := serveSigner(t, signing.NewServer(signing.WithArtifactSigner(artifactSigner)))
+	signed, err := witness.Sign(context.Background(), client, build(nil), "")
+	if err != nil {
+		t.Fatalf("sign value-free identifier: %v", err)
+	}
+	if err := signed.Verify(map[string]crypto.PublicKey{artifactSigner.WitnessKeyID(): artifactSigner.WitnessPublic()}); err != nil {
+		t.Fatalf("verify value-free identifier: %v", err)
+	}
+	if _, err := witness.EvidenceFromSignedWitness(signed); err != nil {
+		t.Fatalf("prepare value-free evidence: %v", err)
+	}
+	for _, note := range []string{"token=rotation", "-----BEGIN PRIVATE KEY-----"} {
+		if _, err := witness.Sign(context.Background(), client, build(map[string]string{stableID: note}), ""); err == nil {
+			t.Fatal("signer accepted sensitive note material")
+		}
+	}
+}
+
 // Exercises redaction of the bracketing non-diverging bodies (XREC-claim-9).
 func TestWitness_AbsenceProofBracketing(t *testing.T) {
 	left := mustPlane(t, "tenant-a", "vault", []observedKey{

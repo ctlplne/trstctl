@@ -280,16 +280,25 @@ func writeJSONUint(b *bytes.Buffer, v uint64) {
 }
 
 func containsSecretEvidence(in []byte) bool {
+	return containsSecretEvidenceMarkers(in, false)
+}
+
+func containsSecretEvidenceMarkers(in []byte, identifier bool) bool {
 	low := bytes.ToLower(in)
-	markers := [][]byte{
+	valueMarkers := [][]byte{
 		[]byte("-----begin private key-----"),
 		[]byte("super-secret-password"),
 		[]byte("secret-value-sentinel"),
-		[]byte("password="),
-		[]byte("token="),
-		[]byte("api_key="),
 	}
-	for _, marker := range markers {
+	for _, marker := range valueMarkers {
+		if bytes.Contains(low, marker) {
+			return true
+		}
+	}
+	if identifier {
+		return false
+	}
+	for _, marker := range [][]byte{[]byte("password="), []byte("token="), []byte("api_key=")} {
 		if bytes.Contains(low, marker) {
 			return true
 		}
