@@ -69,9 +69,9 @@ func ScopedDigestOf(t ScopedTarget, value []byte) string {
 	return crypto.SHA256Hex(value)
 }
 
-// ErrScopedListLimit is a destination holding more keys under a prefix than a
-// plan reads; the operator narrows the scope.
-var ErrScopedListLimit = errors.New("secretsync: the destination holds more keys under the prefix than a plan reads")
+// ErrScopedListLimit means a destination scope exceeds the bounded key,
+// folder, depth, or path work a plan may inspect; the operator narrows it.
+var ErrScopedListLimit = errors.New("secretsync: the destination scope exceeds the listing budget")
 
 // ErrScopedReceiptOnly is a read-back or delete asked of a destination that
 // can't list its keys: a scoped sync to it works from its own delivery
@@ -130,14 +130,36 @@ func (t *Target) Scoped() (ScopedTarget, bool) {
 // ListKeys walks the KV v2 metadata tree under prefix (relative to the
 // target's path prefix) and returns every secret path, in order. A path can be
 // both a secret and a folder ("db" and "db/password"); both are returned.
+const (
+	maxVaultScopedKeys      = 1000
+	maxVaultScopedFolders   = 1000
+	maxVaultScopedDepth     = 32
+	maxVaultScopedPathBytes = 2048
+)
+
 func (p *VaultKVV2Pusher) ListKeys(ctx context.Context, prefix string, limit int) ([]string, error) {
 	root, err := normalizedVaultPath(prefix, true)
 	if err != nil {
 		return nil, fmt.Errorf("secretsync: Vault KV v2 list prefix: %w", err)
 	}
+	if limit < 1 || len(root) > maxVaultScopedPathBytes ||
+		(root != "" && strings.Count(root, "/")+1 > maxVaultScopedDepth) {
+		return nil, ErrScopedListLimit
+	}
+	if limit > maxVaultScopedKeys {
+		limit = maxVaultScopedKeys
+	}
 	var out []string
 	queue := []string{root}
+	queuedFolders, requests := 1, 0
 	for len(queue) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if requests >= maxVaultScopedFolders {
+			return nil, ErrScopedListLimit
+		}
+		requests++
 		dir := queue[0]
 		queue = queue[1:]
 		entries, err := p.listOnce(ctx, dir)
@@ -146,14 +168,21 @@ func (p *VaultKVV2Pusher) ListKeys(ctx context.Context, prefix string, limit int
 		}
 		for _, entry := range entries {
 			name := strings.TrimSuffix(entry, "/")
-			if name == "" || strings.Contains(name, "/") {
+			if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00\\") {
 				return nil, errors.New("secretsync: Vault KV v2 list returned an invalid entry")
 			}
 			full := name
 			if dir != "" {
 				full = dir + "/" + name
 			}
+			if len(full) > maxVaultScopedPathBytes || strings.Count(full, "/")+1 > maxVaultScopedDepth {
+				return nil, ErrScopedListLimit
+			}
 			if strings.HasSuffix(entry, "/") {
+				queuedFolders++
+				if queuedFolders > maxVaultScopedFolders {
+					return nil, ErrScopedListLimit
+				}
 				queue = append(queue, full)
 				continue
 			}

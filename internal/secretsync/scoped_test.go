@@ -4,12 +4,109 @@ package secretsync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
+
+func TestVaultKVV2ScopedListingBoundsFolderWork(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		response  func(int) []string
+		maxCalls  int
+		wantLimit bool
+		limit     int
+	}{
+		{name: "key count", response: func(call int) []string {
+			keys := make([]string, 1001)
+			for i := range keys {
+				keys[i] = "key" + strconv.Itoa(i)
+			}
+			return keys
+		}, maxCalls: 1, wantLimit: true, limit: 2000},
+		{name: "folder count", response: func(call int) []string {
+			if call > 1 {
+				return nil
+			}
+			folders := make([]string, 1001)
+			for i := range folders {
+				folders[i] = "folder" + strings.Repeat("x", i%3) + strconv.Itoa(i) + "/"
+			}
+			return folders
+		}, maxCalls: 1, wantLimit: true},
+		{name: "folder depth", response: func(call int) []string {
+			if call > 34 {
+				return nil
+			}
+			return []string{"nested/"}
+		}, maxCalls: 33, wantLimit: true},
+		{name: "dot component", response: func(call int) []string {
+			if call > 1 {
+				return nil
+			}
+			return []string{"../"}
+		}, maxCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			doer := responseDoerFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				body, err := json.Marshal(map[string]any{"data": map[string]any{"keys": tc.response(calls)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+			})
+			p, err := NewVaultKVV2Pusher(VaultKVV2Config{
+				Endpoint: "https://vault.example.invalid", HTTPClient: doer, Token: []byte("fixture-token"),
+				Mount: "team-secrets", PathPrefix: "apps",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			limit := tc.limit
+			if limit == 0 {
+				limit = 1000
+			}
+			keys, err := p.ListKeys(t.Context(), "", limit)
+			if err == nil || keys != nil || calls > tc.maxCalls {
+				t.Fatalf("bounded listing = (%v, %v), calls=%d want at most %d", keys, err, calls, tc.maxCalls)
+			}
+			if tc.wantLimit && !errors.Is(err, ErrScopedListLimit) {
+				t.Fatalf("folder budget = %v, want ErrScopedListLimit", err)
+			}
+		})
+	}
+}
+
+func TestVaultKVV2ScopedListingHonorsDeadline(t *testing.T) {
+	doer := responseDoerFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	p, err := NewVaultKVV2Pusher(VaultKVV2Config{
+		Endpoint: "https://vault.example.invalid", HTTPClient: doer, Token: []byte("fixture-token"),
+		Mount: "team-secrets", PathPrefix: "apps",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if keys, err := p.ListKeys(ctx, "", 1000); !errors.Is(err, context.DeadlineExceeded) || keys != nil {
+		t.Fatalf("listing deadline = (%v, %v), want no result and context deadline", keys, err)
+	}
+}
 
 // A237: a scoped sync walks the destination's keys (a path that is both a
 // secret and a folder appears as both), reads each back as a digest only, and

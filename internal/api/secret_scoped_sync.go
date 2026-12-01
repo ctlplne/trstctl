@@ -38,8 +38,10 @@ import (
 // writes and one outbox command per delete.
 
 const (
-	scopedSyncSourceLimit      = 500
-	scopedSyncDestinationLimit = 1000
+	scopedSyncSourceLimit       = 500
+	scopedSyncDestinationLimit  = 1000
+	scopedSyncPlanTimeout       = 30 * time.Second
+	scopedSyncDefinitionTimeout = 2 * time.Minute
 
 	scopedSyncReconcilerSubject = "system:scoped-sync-reconciler"
 
@@ -656,6 +658,8 @@ func scopedSyncDestinationKey(d store.SecretScopedSync, rel string, flat bool) s
 // planSecretScopedSync builds the value-free plan. Source values are opened
 // only to compare digests with the destination and are wiped at once.
 func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store.SecretScopedSync) (secretScopedSyncPlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, scopedSyncPlanTimeout)
+	defer cancel()
 	plan := secretScopedSyncPlan{SyncID: d.ID, Name: d.Name, Target: d.Target, Items: []secretScopedSyncItem{}}
 	scoped, err := a.scopedSyncTarget(tenantID, d.Target, d.AdoptExisting)
 	if err != nil {
@@ -678,7 +682,7 @@ func (a *API) planSecretScopedSync(ctx context.Context, tenantID string, d store
 	}
 	existing, err := scoped.ListKeys(ctx, d.DestinationPrefix, scopedSyncDestinationLimit)
 	if errors.Is(err, secretsync.ErrScopedListLimit) {
-		return plan, errStatus(http.StatusBadRequest, "the destination holds more than 1000 keys under its prefix; narrow the destination prefix")
+		return plan, errStatus(http.StatusBadRequest, "the destination scope exceeds the key or folder listing budget; narrow its prefix")
 	}
 	if err != nil {
 		return plan, errStatus(http.StatusBadGateway, "the target's keys could not be listed")
@@ -1065,6 +1069,29 @@ type ScopedSyncSeen struct {
 	PlannedAt    time.Time
 }
 
+type scopedSyncTenantDefinitions struct {
+	tenantID    string
+	definitions []store.SecretScopedSync
+}
+
+// Visit one definition from every tenant before the next definition of any
+// tenant. A slow destination can delay its next peer, but cannot monopolize
+// the pass with all of its remaining definitions.
+func visitScopedSyncDefinitions(groups []scopedSyncTenantDefinitions, visit func(string, store.SecretScopedSync)) {
+	for index := 0; ; index++ {
+		found := false
+		for _, group := range groups {
+			if index < len(group.definitions) {
+				found = true
+				visit(group.tenantID, group.definitions[index])
+			}
+		}
+		if !found {
+			return
+		}
+	}
+}
+
 // ReconcileScopedSecretSyncs runs one pass over the given tenants' auto scoped
 // syncs (A237 continuous mode). A definition is re-planned when its source set
 // changed or its drift check is due; a plan with changes and nothing blocked is
@@ -1077,55 +1104,64 @@ func (a *API) ReconcileScopedSecretSyncs(ctx context.Context, tenants []string, 
 	}
 	applied := 0
 	var firstErr error
+	groups := make([]scopedSyncTenantDefinitions, 0, len(tenants))
 	for _, tenantID := range tenants {
 		defs, err := a.store.ListSecretScopedSyncs(ctx, tenantID)
 		if err != nil {
 			firstErr = errors.Join(firstErr, err)
 			continue
 		}
-		for _, d := range defs {
-			if d.Mode != "auto" && d.Mode != scopedSyncModeApproved {
-				continue
-			}
-			digest, err := a.store.SecretScopedSyncSourceDigest(ctx, tenantID, d.SourcePrefix)
-			if err != nil {
+		groups = append(groups, scopedSyncTenantDefinitions{tenantID: tenantID, definitions: defs})
+	}
+	visitScopedSyncDefinitions(groups, func(tenantID string, d store.SecretScopedSync) {
+		if d.Mode != "auto" && d.Mode != scopedSyncModeApproved {
+			return
+		}
+		digest, err := a.store.SecretScopedSyncSourceDigest(ctx, tenantID, d.SourcePrefix)
+		if err != nil {
+			firstErr = errors.Join(firstErr, err)
+			return
+		}
+		// A237-L6: the author's reach into the source is part of what
+		// changed, so a grant change re-plans like a source change.
+		authorScope, err := a.scopedSyncAuthorScopeDigest(ctx, tenantID, d)
+		if err != nil {
+			firstErr = errors.Join(firstErr, err)
+			return
+		}
+		digest = crypto.SHA256Hex([]byte(digest + "\x00" + authorScope))
+		key := tenantID + "/" + d.ID
+		// A plan awaiting approval is looked at every pass, so an approval
+		// is acted on as soon as it is given.
+		awaiting := d.Mode == scopedSyncModeApproved && d.LastReconcileStatus == scopedSyncAwaitingApproval
+		// A237-L7: a definition can set its own drift-check interval.
+		every := driftEvery
+		if d.ReconcileIntervalSeconds > 0 {
+			every = time.Duration(d.ReconcileIntervalSeconds) * time.Second
+		}
+		if seen, ok := state[key]; ok && !awaiting && seen.SourceDigest == digest && now.Sub(seen.PlannedAt) < every {
+			return
+		}
+		state[key] = ScopedSyncSeen{SourceDigest: digest, PlannedAt: now}
+		definitionCtx, cancel := context.WithTimeout(ctx, scopedSyncDefinitionTimeout)
+		status, reason, planDigest := a.reconcileScopedSync(definitionCtx, tenantID, d)
+		cancel()
+		if status == "failed" {
+			// A bounded failure must be retried on the next pass even when
+			// the source set has not changed.
+			delete(state, key)
+		}
+		if status == "applied" {
+			applied++
+		}
+		if status == "applied" || status != d.LastReconcileStatus || reason != d.LastReconcileReason || digest != d.SourceDigest {
+			if err := a.orch.RecordSecretScopedSyncReconciled(ctx, tenantID, projections.SecretScopedSyncReconciled{
+				ID: d.ID, Status: status, Reason: reason, PlanDigest: planDigest, SourceDigest: digest,
+			}); err != nil {
 				firstErr = errors.Join(firstErr, err)
-				continue
-			}
-			// A237-L6: the author's reach into the source is part of what
-			// changed, so a grant change re-plans like a source change.
-			authorScope, err := a.scopedSyncAuthorScopeDigest(ctx, tenantID, d)
-			if err != nil {
-				firstErr = errors.Join(firstErr, err)
-				continue
-			}
-			digest = crypto.SHA256Hex([]byte(digest + "\x00" + authorScope))
-			key := tenantID + "/" + d.ID
-			// A plan awaiting approval is looked at every pass, so an approval
-			// is acted on as soon as it is given.
-			awaiting := d.Mode == scopedSyncModeApproved && d.LastReconcileStatus == scopedSyncAwaitingApproval
-			// A237-L7: a definition can set its own drift-check interval.
-			every := driftEvery
-			if d.ReconcileIntervalSeconds > 0 {
-				every = time.Duration(d.ReconcileIntervalSeconds) * time.Second
-			}
-			if seen, ok := state[key]; ok && !awaiting && seen.SourceDigest == digest && now.Sub(seen.PlannedAt) < every {
-				continue
-			}
-			state[key] = ScopedSyncSeen{SourceDigest: digest, PlannedAt: now}
-			status, reason, planDigest := a.reconcileScopedSync(ctx, tenantID, d)
-			if status == "applied" {
-				applied++
-			}
-			if status == "applied" || status != d.LastReconcileStatus || reason != d.LastReconcileReason || digest != d.SourceDigest {
-				if err := a.orch.RecordSecretScopedSyncReconciled(ctx, tenantID, projections.SecretScopedSyncReconciled{
-					ID: d.ID, Status: status, Reason: reason, PlanDigest: planDigest, SourceDigest: digest,
-				}); err != nil {
-					firstErr = errors.Join(firstErr, err)
-				}
 			}
 		}
-	}
+	})
 	return applied, firstErr
 }
 

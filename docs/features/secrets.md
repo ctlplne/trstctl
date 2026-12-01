@@ -2232,6 +2232,13 @@ trstctl secrets scoped-syncs preview <id>
 trstctl secrets scoped-syncs apply <id> -f apply.json   # {"plan_digest":"…"}
 ```
 
+Preview and apply bound destination discovery to 1,000 keys and a 30-second
+plan deadline. Vault KV v2 discovery also allows at most 1,000 folders or LIST
+requests, 32 path components and 2,048 bytes per path. A larger scope returns
+an explicit listing-budget error; narrow the destination prefix. Each automatic
+definition has a two-minute deadline, and a failed definition is retried on the
+next reconcile pass so later tenants can continue.
+
 The plan is value-free and lists every destination key with its action: `create`,
 `update` (named drift when the destination changed outside the sync), `unchanged`
 (on a receipt-only target, when this source version's delivery job succeeded: the
