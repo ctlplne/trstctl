@@ -3412,9 +3412,19 @@ jobs:
         run: scripts/ci/go-mod-download.sh
 
       - name: Create kind cluster
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
-        with:
-          cluster_name: trstctl-e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOBIN="${RUNNER_TEMP}/kind-bin"
+          mkdir -p "$GOBIN"
+          for attempt in 1 2 3; do
+            if go install sigs.k8s.io/kind@v0.31.0; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
+          "$GOBIN/kind" version | grep -F 'kind v0.31.0 '
+          "$GOBIN/kind" create cluster --name trstctl-e2e --wait 60s
+          kubectl cluster-info
 
       # Install real cert-manager, not only the CRDs: DIST-01 exercises a
       # Certificate -> CertificateRequest -> trstctl ClusterIssuer -> Secret

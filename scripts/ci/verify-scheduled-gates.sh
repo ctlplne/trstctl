@@ -56,7 +56,8 @@ fetch_jobs_json() { # $1 = run id
 		jq -c . "$TRSTCTL_SCHEDULED_GATES_JOBS_JSON"
 		return
 	fi
-	gh api --paginate "repos/${repo}/actions/runs/$1/jobs" -F per_page=100 | jq -s '{jobs: map(.jobs[])}'
+	gh api --paginate "repos/${repo}/actions/runs/$1/jobs" -X GET -f per_page=100 |
+		jq -sc 'if all(.[]; (.jobs | type) == "array") then {jobs: [.[].jobs[]]} else error("scheduled jobs response has no jobs array") end'
 }
 
 runs="$(fetch_runs_json)"
@@ -70,8 +71,17 @@ run_id="$(printf '%s' "$latest" | jq -r '.id')"
 run_conclusion="$(printf '%s' "$latest" | jq -r '.conclusion // "unknown"')"
 run_updated="$(printf '%s' "$latest" | jq -r '.updated_at')"
 
-now_epoch="$(date -u -d "${TRSTCTL_SCHEDULED_GATES_NOW:-now}" +%s)"
-run_epoch="$(date -u -d "$run_updated" +%s)"
+parse_epoch() {
+	if [ "$1" = now ]; then
+		date -u +%s
+	elif date -u -d "$1" +%s 2>/dev/null; then
+		:
+	else
+		date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s
+	fi
+}
+now_epoch="$(parse_epoch "${TRSTCTL_SCHEDULED_GATES_NOW:-now}")"
+run_epoch="$(parse_epoch "$run_updated")"
 age_hours=$(((now_epoch - run_epoch) / 3600))
 if [ "$age_hours" -gt "$max_age_hours" ]; then
 	echo "FAIL: latest scheduled CI run ${run_id} is ${age_hours}h old (max ${max_age_hours}h) — the nightly gates have gone stale" >&2

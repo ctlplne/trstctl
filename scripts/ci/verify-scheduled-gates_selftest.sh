@@ -96,4 +96,32 @@ if run_verifier >/dev/null 2>&1; then
 	echo "FAIL: missing nightly run was accepted" >&2; exit 1
 fi
 
+# 7. Live job lookup must explicitly GET a paginated jobs array.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" -eq 7 && "$1" == api && "$2" == --paginate &&
+   "$3" == repos/example/repo/actions/runs/4242/jobs && "$4" == -X &&
+   "$5" == GET && "$6" == -f && "$7" == per_page=100 ]] || exit 2
+cat "$TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON"
+EOF
+chmod 700 "$tmp/bin/gh"
+runs "$fresh" success; jobs_all_green
+TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON="$tmp/jobs.json" \
+	TRSTCTL_SCHEDULED_GATES_RUNS_JSON="$tmp/runs.json" \
+	TRSTCTL_SCHEDULED_GATES_REPO=example/repo \
+	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
+	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null || {
+	echo "FAIL: live GET jobs lookup rejected valid pages" >&2; exit 1;
+}
+printf '{"message":"Not Found","status":"404"}\n' > "$tmp/jobs.json"
+if TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON="$tmp/jobs.json" \
+	TRSTCTL_SCHEDULED_GATES_RUNS_JSON="$tmp/runs.json" \
+	TRSTCTL_SCHEDULED_GATES_REPO=example/repo \
+	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
+	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null 2>&1; then
+	echo "FAIL: malformed jobs response was accepted" >&2; exit 1
+fi
+
 echo ">> verify-scheduled-gates selftest: fail-closed in all directions"
