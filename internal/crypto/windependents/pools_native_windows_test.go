@@ -122,6 +122,23 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		if err := setIISPublic(pool, "managedRuntimeVersion", "v4.0"); err != nil {
 			return err
 		}
+		if err := addIISFixtureElement(collection, pool); err != nil {
+			return err
+		}
+		value, err := manager.call("CommitChanges", 1)
+		value.destroy()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { deleteOwnedIISObject(t, nativeIISPools, name) })
+	err = withIISPools(ctx, func(manager, collection *automationObject) error {
+		pool, err := findNativePool(collection, name)
+		if err != nil {
+			return err
+		}
+		defer pool.destroy()
 		process, err := iisChild(pool, "processModel")
 		if err != nil {
 			return err
@@ -138,33 +155,12 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// A new pool has no inherited password-provider metadata. Set the
-		// system.applicationHost WAS provider before its first native commit, then
-		// require the persisted encrypted value in the fresh readback.
-		metadata, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		applied, err := property.call("SetMetadata", 1, metadata.variant(), provider.variant())
-		if err != nil {
-			return err
-		}
-		applied.destroy()
 		credential, err := newAutomationPassword(password)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = credential.destroy() }()
 		if err := property.set("Value", credential.variant()); err != nil {
-			return err
-		}
-		if err := addIISFixtureElement(collection, pool); err != nil {
 			return err
 		}
 		value, err := manager.call("CommitChanges", 1)
@@ -174,7 +170,6 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { deleteOwnedIISObject(t, nativeIISPools, name) })
 }
 
 func createOwnedIISSite(t *testing.T, ctx context.Context, name, poolName, physical, address string, siteID uint32) {

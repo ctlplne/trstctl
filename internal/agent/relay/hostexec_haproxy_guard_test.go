@@ -148,7 +148,7 @@ func TestHostExecutorBindsHAProxyMaterialToCertificateAndKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command = filepath.Join(root, "true")
+	command = filepath.Join(root, "true"+filepath.Ext(command))
 	if err := os.WriteFile(command, commandBytes, 0o700); err != nil { // #nosec G306 G703 -- this fixed file in the test's private directory needs execute permission (CWE-22, CWE-276).
 		t.Fatal(err)
 	}

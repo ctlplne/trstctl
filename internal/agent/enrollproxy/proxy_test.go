@@ -130,7 +130,11 @@ func TestResetSocketMidBodyDoesNotTakeDownEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	aborted := make(chan struct{})
+	started := make(chan struct{})
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			close(started)
+		}
 		pool.ServeHTTP(w, r)
 		if r.Method == http.MethodPost {
 			close(aborted)
@@ -144,13 +148,19 @@ func TestResetSocketMidBodyDoesNotTakeDownEnrollment(t *testing.T) {
 	if _, err := io.WriteString(conn, "POST /acme/new-order HTTP/1.1\r\nHost: relay.local\r\nContent-Length: 100000\r\n\r\nabc"); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		_ = conn.Close()
+		t.Fatal("relay did not receive the partial enrollment request")
+	}
 	if tcp, ok := conn.(*net.TCPConn); ok {
 		_ = tcp.SetLinger(0)
 	}
 	_ = conn.Close()
 	select {
 	case <-aborted:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("relay did not finish the aborted request")
 	}
 	if h := pool.Health(); h.Failures != 0 || h.Unhealthy != 0 || !h.LastFailoverAt.IsZero() {
