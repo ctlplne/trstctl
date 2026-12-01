@@ -31,7 +31,7 @@ func (w *Worker) EvaluateCutover(ctx context.Context, target Target, successor S
 	if err != nil {
 		return CutoverResult{}, fmt.Errorf("retirement worker: read acks: %w", err)
 	}
-	return w.ctrl.Execute(ctx, CutoverRequest{
+	return w.ExecuteVerifiedCutover(ctx, CutoverRequest{
 		Target:        target,
 		Acks:          acks,
 		Predecessor:   predecessor,
@@ -40,6 +40,13 @@ func (w *Worker) EvaluateCutover(ctx context.Context, target Target, successor S
 		SuccessionRef: successionRef,
 		PreRetire:     preRetire,
 	}, evalTime)
+}
+
+// ExecuteVerifiedCutover accepts acknowledgments already checked by the
+// tenant's bounded history reader. The Controller still verifies their quorum
+// and signatures before any predecessor state changes.
+func (w *Worker) ExecuteVerifiedCutover(ctx context.Context, request CutoverRequest, evalTime time.Time) (CutoverResult, error) {
+	return w.ctrl.Execute(ctx, request, evalTime)
 }
 
 // FuncPredecessor adapts revoke/zeroize functions to a Predecessor. In production the

@@ -493,7 +493,7 @@ func (w *retirementWorker) evaluatePolicy(ctx context.Context, client *signing.C
 	if err != nil {
 		return err
 	}
-	_, err = ctrl.Execute(ctx, retirement.CutoverRequest{
+	_, err = retirement.NewWorker(ctrl).ExecuteVerifiedCutover(ctx, retirement.CutoverRequest{
 		Target: retirement.Target{TenantID: tenantID, IdentityID: policy.IdentityID, Epoch: policy.PredecessorEpoch},
 		Acks:   acks,
 		Successor: retirement.Successor{
