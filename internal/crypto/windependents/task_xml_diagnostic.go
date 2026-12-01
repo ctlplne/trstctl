@@ -5,6 +5,7 @@ package windependents
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 )
 
 // taskXMLSegment keeps only a safe XML tag name and a digest of one UTF-16
@@ -56,12 +57,28 @@ func firstTaskXMLDifference(before, after []taskXMLSegment) string {
 	count := min(len(before), len(after))
 	for i := range count {
 		if before[i].digest != after[i].digest {
-			return fmt.Sprintf("segment=%d before_tag=%s after_tag=%s bytes=%d/%d segments=%d/%d",
-				i, before[i].tag, after[i].tag, before[i].bytes, after[i].bytes, len(before), len(after))
+			return fmt.Sprintf("segment=%d before_tag=%s after_tag=%s bytes=%d/%d segments=%d/%d before_tags=%s after_tags=%s",
+				i, before[i].tag, after[i].tag, before[i].bytes, after[i].bytes, len(before), len(after),
+				taskXMLTagNames(before), taskXMLTagNames(after))
 		}
 	}
 	if len(before) != len(after) {
-		return fmt.Sprintf("segment=%d segments=%d/%d", count, len(before), len(after))
+		return fmt.Sprintf("segment=%d segments=%d/%d before_tags=%s after_tags=%s", count, len(before), len(after),
+			taskXMLTagNames(before), taskXMLTagNames(after))
 	}
 	return "same segments"
+}
+
+func taskXMLTagNames(segments []taskXMLSegment) string {
+	var names strings.Builder
+	for _, segment := range segments {
+		if names.Len()+len(segment.tag)+1 > 2048 {
+			break
+		}
+		if names.Len() > 0 {
+			names.WriteByte('|')
+		}
+		names.WriteString(segment.tag)
+	}
+	return names.String()
 }
