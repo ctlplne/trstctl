@@ -155,8 +155,6 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// Let IIS select its configured provider when creating the owned
-		// credential. Readback below still requires the persisted ciphertext.
 		credential, err := newAutomationPassword(password)
 		if err != nil {
 			return err
@@ -165,6 +163,23 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		if err := property.set("Value", credential.variant()); err != nil {
 			return err
 		}
+		// Protect the owned credential before the first persisted write. IIS
+		// applies the WAS provider to applicationHost configuration passwords.
+		metadata, err := newAutomationPublicString("encryptionProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = metadata.destroy() }()
+		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = provider.destroy() }()
+		applied, err := property.call("SetMetadata", 1, metadata.variant(), provider.variant())
+		if err != nil {
+			return err
+		}
+		applied.destroy()
 		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
 		if err != nil {
