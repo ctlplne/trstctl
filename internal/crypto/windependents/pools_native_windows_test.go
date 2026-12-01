@@ -155,14 +155,21 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// The committed pool has a stable WAS configuration path, so its
-		// password property can now carry the native encryption provider.
+		// The committed pool has a stable WAS configuration path. Use the
+		// provider already configured for this machine's password attribute.
+		providerName, err := iisPublicMetadata(property, "encryptionProvider")
+		if err != nil {
+			return fmt.Errorf("native IIS password provider unavailable: %w", err)
+		}
+		if providerName == "" {
+			return errors.New("native IIS password provider unavailable")
+		}
 		metadata, err := newAutomationPublicString("encryptionProvider")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
+		provider, err := newAutomationPublicString(providerName)
 		if err != nil {
 			return err
 		}
@@ -182,7 +189,10 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		}
 		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
-		return err
+		if err != nil {
+			return fmt.Errorf("native IIS credential commit with provider %s: %w", providerName, err)
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
