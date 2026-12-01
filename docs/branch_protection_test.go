@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // branchProtection mirrors the fields of .github/branch-protection.json this test
@@ -32,6 +34,25 @@ type branchProtection struct {
 // jobNameRe extracts the `name:` of each workflow job. We read names rather than job
 // keys because GitHub reports the `name:` as the status-check context.
 var jobNameRe = regexp.MustCompile(`(?m)^    name:\s*(.+?)\s*$`)
+
+func TestScheduledFreshnessRunsForChangeEvents(t *testing.T) {
+	var workflow struct {
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := workflow.Jobs["scheduled-freshness"]
+	if !ok {
+		t.Fatal("scheduled freshness job is missing")
+	}
+	const want = "github.event_name == 'push' || github.event_name == 'pull_request'"
+	if job.If != want {
+		t.Fatalf("scheduled freshness event condition = %q, want %q", job.If, want)
+	}
+}
 
 // workflowJobNames returns the set of job `name:` values declared in a workflow file
 // that have a fixed (non-matrix-templated) name. A name containing `${{` is a

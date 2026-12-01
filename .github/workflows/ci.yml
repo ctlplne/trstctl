@@ -1892,6 +1892,9 @@ jobs:
   # perf live). A stale, red, missing, or silently-skipped nightly blocks merge.
   scheduled-freshness:
     name: scheduled gates / nightly freshness
+    # Change events verify the last completed nightly; the nightly itself
+    # produces the result they inspect.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
