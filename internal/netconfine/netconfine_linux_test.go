@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // The test binary is also the helper and the confined probe.
@@ -23,10 +25,33 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == HelperArg {
 		os.Exit(RunHelper(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == BootstrapArg {
+		os.Exit(RunBootstrap(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if targets := os.Getenv("TRSTCTL_NETCONFINE_PROBE"); targets != "" {
 		os.Exit(probe(strings.Split(targets, ",")))
 	}
 	os.Exit(m.Run())
+}
+
+func TestBootstrapConfinesAfterLauncherPrivacy(t *testing.T) {
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0); err != nil {
+			t.Errorf("restore test-process privacy state: %v", err)
+		}
+	}()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := Wrap(self, nil, []string{"/bin/true"})
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("private launcher did not start its confined helper: %v output=%s", err, out)
+	}
 }
 
 // probe dials each target and says what happened, then names its effective
@@ -125,9 +150,6 @@ func TestConfinedCommandReachesOnlyItsForwardsA257L2(t *testing.T) {
 	argv := Wrap(os.Args[0], []Forward{{Listen: "127.0.0.1:30001", Socket: socket}}, []string{os.Args[0]})
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the test re-runs its own binary through Wrap
 	cmd.Env = append(os.Environ(), "TRSTCTL_NETCONFINE_PROBE="+strings.Join(targets, ","))
-	if err := Isolate(cmd); err != nil {
-		t.Fatal(err)
-	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(out), "operation not permitted") || errors.Is(err, syscall.EPERM) {

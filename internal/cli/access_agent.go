@@ -242,7 +242,6 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 			forwards = append(forwards, netconfine.Forward{Listen: s.addr.String(), Socket: s.socket})
 		}
 		argv = netconfine.Wrap(self, forwards, argv)
-		run = run.WithCommand(netconfine.Isolate)
 	}
 	runErr := run.InjectIO(ctx, agentVariables(sessions, instructions), argv, stdin, stdout, stderr)
 	var exitErr *exec.ExitError

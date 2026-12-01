@@ -8,8 +8,9 @@
 // namespace so an unprivileged launcher can make it; elsewhere it is not
 // supported and the caller refuses to run unconfined.
 //
-// The launcher starts its own binary as a helper (Wrap, HelperArg) in the new
-// namespaces (Isolate). The helper brings the namespace's loopback up, listens
+// The launcher starts its own binary as a bootstrap process (Wrap,
+// BootstrapArg). That process creates the namespaces and starts the helper
+// (HelperArg). The helper brings the namespace's loopback up, listens
 // on each given address, carries each connection to its socket, drops the
 // capability that let it configure the network, and runs the command, whose
 // exit status it returns.
@@ -29,6 +30,9 @@ import (
 // HelperArg, as the first argument, runs a binary as the confinement helper.
 const HelperArg = "__trstctl-netconfine"
 
+// BootstrapArg starts the process that creates the confined helper.
+const BootstrapArg = "__trstctl-netconfine-bootstrap"
+
 // ErrUnsupported is returned where a command cannot be confined.
 var ErrUnsupported = errors.New("netconfine: confining a command's network needs Linux user and network namespaces")
 
@@ -43,7 +47,7 @@ type Forward struct {
 // Wrap returns the argv that runs argv confined, through the helper binary
 // self.
 func Wrap(self string, forwards []Forward, argv []string) []string {
-	out := []string{self, HelperArg}
+	out := []string{self, BootstrapArg}
 	for _, f := range forwards {
 		out = append(out, "--forward", f.Listen+"="+f.Socket)
 	}

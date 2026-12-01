@@ -39,6 +39,38 @@ func Isolate(cmd *exec.Cmd) error {
 	return nil
 }
 
+// RunBootstrap starts the namespace helper from a separate process. The
+// launcher keeps its process privacy setting while this process creates the
+// child user and network namespaces.
+func RunBootstrap(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if _, _, err := parseHelperArgs(args); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 125
+	}
+	self, err := os.Executable()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "netconfine: locate helper image: %v\n", err)
+		return 125
+	}
+	cmd := exec.Command(self, append([]string{HelperArg}, args...)...) // #nosec G204 G702 -- re-executes this exact binary with validated helper arguments inside the new namespaces (CWE-78).
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	if err := Isolate(cmd); err != nil {
+		_, _ = fmt.Fprintf(stderr, "netconfine: prepare namespace helper: %v\n", err)
+		return 125
+	}
+	err = cmd.Run()
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exitErr):
+		return exitErr.ExitCode()
+	default:
+		_, _ = fmt.Fprintf(stderr, "netconfine: start namespace helper: %v\n", err)
+		return 125
+	}
+}
+
 // RunHelper is the helper inside the new namespaces: it brings loopback up,
 // listens on each forward's address and carries its connections out, drops
 // its capabilities, then runs the command with the environment it was given

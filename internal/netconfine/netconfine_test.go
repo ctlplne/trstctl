@@ -17,7 +17,7 @@ import (
 func TestWrapRoundTripsAndRefusesBadForwardsA257L2(t *testing.T) {
 	forwards := []Forward{{Listen: "127.0.0.1:30001", Socket: "/run/user/1000/trstctl/account-1.sock"}}
 	argv := Wrap("/usr/bin/trstctl-cli", forwards, []string{"psql", "--", "-c", "select 1"})
-	if argv[0] != "/usr/bin/trstctl-cli" || argv[1] != HelperArg {
+	if argv[0] != "/usr/bin/trstctl-cli" || argv[1] != BootstrapArg {
 		t.Fatalf("argv = %q", argv)
 	}
 	gotForwards, gotArgv, err := parseHelperArgs(argv[2:])
