@@ -10,8 +10,7 @@ import (
 )
 
 func TestEvalProtocolVerifierKeepsPublicTimestampEvidenceDistinct(t *testing.T) {
-	path := filepath.Join("substrates", "eval_protocol_interop_test.py")
-	command := exec.CommandContext(t.Context(), "python3", path)
+	command := exec.CommandContext(t.Context(), "python3", "substrates/eval_protocol_interop_test.py")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("eval protocol verifier event checks: %v\n%s", err, output)
 	}
