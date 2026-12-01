@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ErrResourceAdmissionBusy asks a creator to retry. No quota decision or domain
@@ -42,7 +43,7 @@ func (s *Store) WithTenantResourceCreation(ctx context.Context, tenantID, resour
 		return errors.New("store: resource creation fence has a foreign or expired tenant service session")
 	}
 	name := "resource-create\x1f" + tenantID + "\x1f" + resource
-	conn, done, err := s.borrowTenantServiceSession(ctx)
+	conn, done, err := s.resourceCreationSession(ctx, tenantID)
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func (s *Store) WithTenantResourceCreation(ctx context.Context, tenantID, resour
 		return ErrResourceAdmissionBusy
 	}
 	defer func() {
-		conn, done, err := s.borrowTenantServiceSession(ctx)
+		conn, done, err := s.resourceCreationSession(ctx, tenantID)
 		if err != nil {
 			if result == nil {
 				result = err
@@ -83,4 +84,17 @@ func (s *Store) WithTenantResourceCreation(ctx context.Context, tenantID, resour
 		}
 	}()
 	return fn(ctx)
+}
+
+// Resource publication can run inside an identity's issuance callback. That
+// callback already owns the tenant session until it finishes, so use that same
+// session for the short resource lock and its release.
+func (s *Store) resourceCreationSession(ctx context.Context, tenantID string) (*pgxpool.Conn, func(), error) {
+	if issuance, _ := ctx.Value(identityIssuanceFenceKey{}).(*identityIssuanceFence); issuance != nil {
+		if issuance.store != s || issuance.tenantID != tenantID || !issuance.active.Load() {
+			return nil, nil, errors.New("store: resource creation has a foreign or expired identity issuance fence")
+		}
+		return issuance.conn, func() {}, nil
+	}
+	return s.borrowTenantServiceSession(ctx)
 }
