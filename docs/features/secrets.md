@@ -2770,11 +2770,14 @@ every scan root; served scans fail closed without that path (or an absolute
 the scan root. Scanner child processes receive only `PATH`, `HOME`, and scanner
 color/update settings. `secrets.scan_roots` (or
 `TRSTCTL_SECRETS_SCAN_ROOTS`, a comma-separated list) is the closed set of mounted
-filesystem trees for served paths and custom rules. Empty roots disable local-path
-scans and path-based repository webhooks. Mount dedicated operator-owned directories
-inside the control plane. A root cannot be a filesystem root or contain the process
-temporary directory. A checkout created by a repository scan worker has a separate
-root for that scan. `POST
+filesystem parent directories for served paths and custom rules. Put each tenant's
+repositories, exports, and custom rules beneath `<root>/<tenant-id>/`, with the
+tenant UUID as the child directory name. Served local scans, repository checkouts,
+third-party artifacts, signatures, and artifact cleanup stay within that tenant's
+child. A missing child or empty roots disable local-path scans for that tenant.
+Mount operator-owned parent directories inside the control plane. A parent cannot
+be a filesystem root or contain the process temporary directory. A checkout made
+by a repository scan worker has a separate root for that scan. `POST
 /api/v1/secrets/scans/preview` first validates the exact confined path, scan mode,
 installed scanner, and additive rules without starting Git or Gitleaks, creating a
 file, appending an event, or recording idempotency. Its keyed fingerprint is bound to

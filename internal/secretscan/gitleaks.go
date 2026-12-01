@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	boundarycrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/safefile"
 )
@@ -85,6 +87,7 @@ type GitleaksRunner struct {
 	// admits no local path. The CLI constructor explicitly sets its workspace.
 	AllowedRoots        []string
 	served              bool
+	tenantID            string
 	rulesActiveOverride int
 }
 
@@ -103,15 +106,56 @@ func NewServedGitleaksRunner(binary string, roots []string) *GitleaksRunner {
 	return runner
 }
 
+// ForTenant binds every served local file operation to the tenant's dedicated
+// directory beneath each operator root. A missing directory grants no path.
+func (r *GitleaksRunner) ForTenant(tenantID string) (*GitleaksRunner, error) {
+	if r == nil || !r.served || !canonicalScanTenant(tenantID) {
+		return nil, fmt.Errorf("%w: tenant scan authority is unavailable", ErrInvalidScanTarget)
+	}
+	bound := *r
+	bound.tenantID = tenantID
+	if _, err := bound.scanRoots(); err != nil {
+		return nil, err
+	}
+	return &bound, nil
+}
+
 func (r *GitleaksRunner) scanRoots() ([]string, error) {
 	if !r.served {
 		return r.AllowedRoots, nil
 	}
-	roots, err := safefile.ScanRoots(r.AllowedRoots)
+	if !canonicalScanTenant(r.tenantID) {
+		return nil, fmt.Errorf("%w: tenant scan authority is unavailable", ErrInvalidScanTarget)
+	}
+	parents, err := safefile.ScanRoots(r.AllowedRoots)
 	if err != nil {
 		return nil, fmt.Errorf("%w: operator scan roots must be dedicated directories", ErrInvalidScanTarget)
 	}
+	roots := make([]string, 0, len(parents))
+	for _, parent := range parents {
+		child := filepath.Join(parent, r.tenantID)
+		info, err := os.Lstat(child)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: tenant scan directory is unavailable", ErrInvalidScanTarget)
+		}
+		resolved, err := filepath.EvalSymlinks(child)
+		if err != nil || !safefile.ContainsPath(parent, resolved) {
+			return nil, fmt.Errorf("%w: tenant scan directory is unavailable", ErrInvalidScanTarget)
+		}
+		roots = append(roots, resolved)
+	}
+	if len(roots) == 0 {
+		return nil, fmt.Errorf("%w: tenant scan directory is unavailable", ErrInvalidScanTarget)
+	}
 	return roots, nil
+}
+
+func canonicalScanTenant(tenantID string) bool {
+	parsed, err := uuid.Parse(tenantID)
+	return err == nil && parsed.String() == tenantID
 }
 
 // ValidateLocalTarget performs only filesystem admission. A repository webhook
@@ -196,6 +240,8 @@ func (r *GitleaksRunner) Scan(ctx context.Context, target string) (Report, error
 func (r *GitleaksRunner) ScanClone(ctx context.Context, dir string) (Report, error) {
 	clone := *r
 	clone.AllowedRoots = []string{dir}
+	clone.served = false
+	clone.tenantID = ""
 	return clone.ScanWithOptions(ctx, dir, ScanOptions{})
 }
 

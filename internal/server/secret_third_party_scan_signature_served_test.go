@@ -16,7 +16,6 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/secretscan"
 )
 
 // An exported artifact can carry the provider's detached signature. When the
@@ -26,8 +25,8 @@ import (
 // source requires a signature. Nothing about the artifact's content is scanned
 // or stored until the signature holds.
 func TestServedThirdPartySecretScanVerifiesProviderSignature(t *testing.T) {
-	root := t.TempDir()
-	artifact := writeSecretArtifact(t, root, "cicd-log/build.log", "CI_JOB_TOKEN=xoxb-signed-fixture-value\n") // #nosec G101 -- fabricated fixture (CWE-798)
+	root, tenantRoot, files := tenantSecretScanFixture(t)
+	artifact := writeSecretArtifact(t, tenantRoot, "cicd-log/build.log", "CI_JOB_TOKEN=xoxb-signed-fixture-value\n") // #nosec G101 -- fabricated fixture (CWE-798)
 	signer, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
@@ -41,11 +40,11 @@ func TestServedThirdPartySecretScanVerifiesProviderSignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signaturePath := filepath.Join(root, "cicd-log", "build.log.sig")
+	signaturePath := filepath.Join(tenantRoot, "cicd-log", "build.log.sig")
 	if err := os.WriteFile(signaturePath, []byte(base64.StdEncoding.EncodeToString(sig)), 0o600); err != nil { // #nosec G703 -- test-owned temp path
 		t.Fatal(err)
 	}
-	tamperedPath := filepath.Join(root, "cicd-log", "build.log.bad.sig")
+	tamperedPath := filepath.Join(tenantRoot, "cicd-log", "build.log.bad.sig")
 	bad := append([]byte(nil), sig...)
 	bad[len(bad)-1] ^= 0x01
 	if err := os.WriteFile(tamperedPath, []byte(base64.StdEncoding.EncodeToString(bad)), 0o600); err != nil { // #nosec G703 -- test-owned temp path
@@ -53,7 +52,7 @@ func TestServedThirdPartySecretScanVerifiesProviderSignature(t *testing.T) {
 	}
 	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: signer.Public().DER}))
 
-	fake := &fakeThirdPartySecretScanner{called: make(chan string, 4), files: secretscan.NewServedGitleaksRunner("", []string{root})}
+	fake := &fakeThirdPartySecretScanner{called: make(chan string, 4), files: files}
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.SecretScanner = fake
 		d.SecretScanRoots = []string{root}

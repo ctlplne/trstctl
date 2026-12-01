@@ -1508,8 +1508,15 @@ func (d *issuanceDispatcher) executeSecretRepositoryDiscoveryRun(ctx context.Con
 		return netscan.Report{}, "", "", err
 	}
 	defer target.Cleanup()
-	scan := d.secretRepoScanner.Scan
-	if cloner, ok := d.secretRepoScanner.(cloneSecretScanner); ok && target.Mode == "clone_url" {
+	scanner := d.secretRepoScanner
+	if target.Mode != "clone_url" {
+		scanner, err = secretScannerForTenant(scanner, tenantID)
+		if err != nil {
+			return netscan.Report{}, "failed", "tenant repository scan root is unavailable", nil
+		}
+	}
+	scan := scanner.Scan
+	if cloner, ok := scanner.(cloneSecretScanner); ok && target.Mode == "clone_url" {
 		// The clone sits in a temporary directory trstctl just made, outside
 		// the operator's scan roots; that directory alone is this scan's root.
 		scan = cloner.ScanClone
@@ -1643,10 +1650,17 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 		return netscan.Report{}, "", "", err
 	}
 	defer target.Cleanup()
+	scanner := d.secretRepoScanner
+	if target.Mode == "artifact_path" {
+		scanner, err = secretScannerForTenant(scanner, tenantID)
+		if err != nil {
+			return netscan.Report{}, "failed", "tenant artifact scan root is unavailable", nil
+		}
+	}
 	var files secretscan.ThirdPartyArtifactAccess
 	if target.Mode == "artifact_path" {
 		var ok bool
-		files, ok = d.secretRepoScanner.(secretscan.ThirdPartyArtifactAccess)
+		files, ok = scanner.(secretscan.ThirdPartyArtifactAccess)
 		if !ok {
 			return netscan.Report{}, "failed", "root-confined secret scan file access is unavailable", nil
 		}
@@ -1665,8 +1679,8 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 		// signature stops the run before the scanner opens the artifact.
 		return netscan.Report{}, "failed", "artifact signature verification refused the scan: " + sigErr.Error(), nil
 	}
-	scan := d.secretRepoScanner.Scan
-	if cloner, ok := d.secretRepoScanner.(cloneSecretScanner); ok && target.Mode == "collected" {
+	scan := scanner.Scan
+	if cloner, ok := scanner.(cloneSecretScanner); ok && target.Mode == "collected" {
 		// A collection sits in a temporary directory trstctl just made, outside
 		// the operator's scan roots; that directory alone is this scan's root.
 		scan = cloner.ScanClone

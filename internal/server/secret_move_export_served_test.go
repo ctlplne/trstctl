@@ -33,7 +33,7 @@ func TestServedThirdPartyLeakMovesFromItsExportP6L7(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(logger)
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	root := t.TempDir()
+	root, tenantRoot, _ := tenantSecretScanFixture(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.Logger = logger
 		d.SecretMoveClosureInterval = time.Hour
@@ -51,7 +51,7 @@ func TestServedThirdPartyLeakMovesFromItsExportP6L7(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	export := filepath.Join(root, "slack-export")
+	export := filepath.Join(tenantRoot, "slack-export")
 	write(filepath.Join(export, "channels.json"), `[{"id":"C0DEPLOY","name":"deploys"}]`)
 	day := filepath.Join(export, "deploys", "2026-11-14.json")
 	write(day, "[\n  {\"type\": \"message\", \"text\": \"deploying\", \"ts\": \"1731585600.000100\"},\n  {\"type\": \"message\", \"text\": \"SLACK_TOKEN="+leaked+"\", \"ts\": \"1731585650.000200\"}\n]\n")
@@ -123,7 +123,7 @@ func TestServedThirdPartyLeakMovesFromItsExportP6L7(t *testing.T) {
 	if code, _, stderr := move(leakID, "--repo", export, "--name", "deploys/slack-bot-token", "--gitleaks-bin", bin); code != 1 || !strings.Contains(stderr, "--export") {
 		t.Fatalf("--repo for a Slack finding = %d %q", code, stderr)
 	}
-	stale := filepath.Join(root, "stale-export")
+	stale := filepath.Join(tenantRoot, "stale-export")
 	write(filepath.Join(stale, "deploys", "2026-11-14.json"), "[\n  {\"type\": \"message\", \"text\": \"deploying\"},\n  {\"type\": \"message\", \"text\": \"nothing here\"}\n]\n")
 	if code, _, stderr := move(leakID, "--export", stale, "--name", "deploys/slack-bot-token", "--gitleaks-bin", bin); code != 1 || !strings.Contains(stderr, "holds no slack-bot-token value") {
 		t.Fatalf("a copy without the value = %d %q", code, stderr)

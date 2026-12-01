@@ -3235,10 +3235,11 @@ type Secrets struct {
 	// code/CI secret scan route. Served scans require an absolute path here or
 	// in TRSTCTL_GITLEAKS_BIN.
 	GitleaksBin string `json:"gitleaks_bin,omitempty"`
-	// ScanRoots is the closed set of local filesystem trees the served Gitleaks
-	// bridge may read. Empty disables served local-path scans. Operators mount
-	// repositories and rules in dedicated roots that cannot include the process
-	// temporary directory. A worker-owned clone has its own one-scan root.
+	// ScanRoots lists operator-mounted parent directories. Served local scans
+	// read only the requesting tenant's UUID-named child below each parent;
+	// a missing child or empty list grants no local path. Keep the process
+	// temporary directory outside these parents. Worker-owned clones have
+	// their own one-scan root.
 	ScanRoots []string `json:"scan_roots,omitempty"`
 	// DriftRoots independently authorize tenant-declared served drift watches.
 	// Empty disables local drift discovery; scan_roots never grants this access.

@@ -57,14 +57,17 @@ func TestArtifactSignaturePreservesBinaryWhitespace(t *testing.T) {
 			if bytes.Equal(bytes.TrimSpace(fixture.signature), fixture.signature) {
 				t.Fatal("fixture does not exercise binary boundary whitespace")
 			}
-			dir := t.TempDir()
+			dir := filepath.Join(t.TempDir(), testScanTenant)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			artifactPath := filepath.Join(dir, "artifact.log")
 			signaturePath := filepath.Join(dir, "artifact.sig")
 			if err := os.WriteFile(artifactPath, fixture.artifact, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			cfg := ThirdPartyScanConfig{SignaturePath: signaturePath, SignerPublicKeyPEM: string(fixture.publicPEM), RequireSignature: true}
-			files := NewServedGitleaksRunner("", []string{dir})
+			files := servedArtifactFiles(t, artifactPath)
 			encodings := map[string][]byte{
 				"raw":                         fixture.signature,
 				"base64":                      []byte(base64.StdEncoding.EncodeToString(fixture.signature)),

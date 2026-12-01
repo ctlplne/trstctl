@@ -16,7 +16,10 @@ import (
 
 func signedArtifact(t *testing.T) (string, string, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), testScanTenant)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	artifact := filepath.Join(dir, "job.log")
 	if err := os.WriteFile(artifact, []byte("step 1 ok\nstep 2 ok\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -40,7 +43,7 @@ func signedArtifact(t *testing.T) (string, string, string) {
 
 func TestVerifyThirdPartyArtifactSignatureAcceptsBase64AndRaw(t *testing.T) {
 	artifact, sigPath, keyPEM := signedArtifact(t)
-	files := NewServedGitleaksRunner("", []string{filepath.Dir(artifact)})
+	files := servedArtifactFiles(t, artifact)
 	cfg := ThirdPartyScanConfig{SignaturePath: sigPath, SignerPublicKeyPEM: keyPEM, RequireSignature: true}
 	ev, err := VerifyThirdPartyArtifactSignature(context.Background(), cfg, artifact, files)
 	if err != nil || !ev.Verified || len(ev.SignerKeySHA256) != 64 {
@@ -58,7 +61,7 @@ func TestVerifyThirdPartyArtifactSignatureAcceptsBase64AndRaw(t *testing.T) {
 
 func TestVerifyThirdPartyArtifactSignatureRefusals(t *testing.T) {
 	artifact, sigPath, keyPEM := signedArtifact(t)
-	files := NewServedGitleaksRunner("", []string{filepath.Dir(artifact)})
+	files := servedArtifactFiles(t, artifact)
 	t.Run("tampered artifact", func(t *testing.T) {
 		if err := os.WriteFile(artifact, []byte("step 1 ok\nstep 2 FAILED\n"), 0o600); err != nil {
 			t.Fatal(err)

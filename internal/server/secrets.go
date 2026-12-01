@@ -51,6 +51,13 @@ func secretScannerFromDeps(d Deps) secretScanner {
 	return secretscan.NewServedGitleaksRunner(d.SecretScanGitleaksBin, d.SecretScanRoots)
 }
 
+func secretScannerForTenant(scanner secretScanner, tenantID string) (secretScanner, error) {
+	if served, ok := scanner.(*secretscan.GitleaksRunner); ok {
+		return served.ForTenant(tenantID)
+	}
+	return scanner, nil
+}
+
 // This file wires the SERVED secrets/identity surface (GAP-006): it assembles the
 // api.SecretsBackend from the control plane's already-provisioned dependencies — the
 // credential KEK (envelope encryption at rest), the RLS-isolated store, the AN-2

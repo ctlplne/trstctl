@@ -694,8 +694,8 @@ type Deps struct {
 	// POST /api/v1/secrets/scans (SEC-07/F39). Set an absolute path here or
 	// through TRSTCTL_GITLEAKS_BIN before starting a served scan.
 	SecretScanGitleaksBin string
-	// SecretScanRoots confines served scan targets/custom rules to explicitly
-	// mounted operator-owned trees. Empty disables served local paths.
+	// SecretScanRoots lists operator-owned parents of UUID-named tenant scan
+	// directories. Empty disables served local paths.
 	SecretScanRoots []string
 	// DriftRoots is the separate operator grant for control-plane drift reads.
 	// Empty disables tenant-declared local drift sources.

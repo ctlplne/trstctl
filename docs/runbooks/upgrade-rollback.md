@@ -141,14 +141,17 @@ source recovery before enrollment can proceed.
 
 ## Local scanner roots
 
-Before upgrading, mount the repository and custom-rules directories inside the
-control plane. Set `secrets.scan_roots` or `TRSTCTL_SECRETS_SCAN_ROOTS` to those
-dedicated directories. A relative request path resolves from the server's working
-directory and must land inside an approved root. Prefer paths that name the
-container mounts directly. The server rejects an empty allowlist on local scans
-and on repository webhooks that name `checkout_path`. A queued checkout that no
-longer fits the allowlist fails visibly and can be queued again after correction.
-Use the scan preview to verify an updated local path before restarting its workflow.
+Before upgrading, move each tenant's repository, export, signature, and custom-rule
+files beneath a directory named by its tenant UUID. Mount their operator-owned
+parent directory inside the control plane and set `secrets.scan_roots` or
+`TRSTCTL_SECRETS_SCAN_ROOTS` to that parent. Update saved local paths and queued
+repository `checkout_path` values to point beneath `<root>/<tenant-id>/`. A
+relative request path resolves from the server's working directory and must land
+inside the requesting tenant's child. Prefer paths that name the container mounts
+directly. An empty allowlist or missing tenant child refuses local scans. A queued
+checkout that no longer fits its tenant's child fails visibly and can be queued
+again after correction. Use scan preview to verify updated paths before restarting
+their workflows.
 
 ## Hosted credential references
 

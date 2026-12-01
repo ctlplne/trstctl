@@ -47,6 +47,13 @@ type secretScannerPathValidator interface {
 	ValidateLocalTarget(path string) error
 }
 
+func secretScannerForTenant(scanner SecretScanner, tenantID string) (SecretScanner, error) {
+	if served, ok := scanner.(*secretscan.GitleaksRunner); ok {
+		return served.ForTenant(tenantID)
+	}
+	return scanner, nil
+}
+
 const secretScanReviewDomain = "trstctl.api.f39-secret-scan-review.v1" // #nosec G101 -- public MAC domain label, not a credential
 
 type secretRepoScanProviderResponse struct {
@@ -358,7 +365,12 @@ func (a *API) previewSecretScan(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
-	plan, err := normalizeSecretScanRequest(r.Context(), a.secrets.be.SecretScanner, req)
+	scanner, err := secretScannerForTenant(a.secrets.be.SecretScanner, tenantID)
+	if err != nil {
+		a.writeError(w, secretScanRequestError(err))
+		return
+	}
+	plan, err := normalizeSecretScanRequest(r.Context(), scanner, req)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -377,7 +389,7 @@ func (a *API) previewSecretScan(w http.ResponseWriter, r *http.Request) {
 		RequiredPermission: "secrets:write", RequestFingerprint: fingerprint,
 		Blockers: []string{},
 		Prerequisites: []string{
-			"The target and optional custom-rules file must remain inside an operator-configured scan root.",
+			"The target and optional custom-rules file must remain inside this tenant's directory beneath an operator-configured scan root.",
 			"Git-history mode requires a local Git worktree whose repository root is inside that same boundary.",
 			"Custom rules may add detectors but cannot allowlist or disable the pinned defaults.",
 		},
@@ -424,7 +436,11 @@ func (a *API) scanSecrets(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		plan, err := normalizeSecretScanRequest(ctx, a.secrets.be.SecretScanner, req)
+		scanner, err := secretScannerForTenant(a.secrets.be.SecretScanner, tenantID)
+		if err != nil {
+			return 0, nil, secretScanRequestError(err)
+		}
+		plan, err := normalizeSecretScanRequest(ctx, scanner, req)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -444,7 +460,7 @@ func (a *API) scanSecrets(w http.ResponseWriter, r *http.Request) {
 		opts := secretscan.ScanOptions{Mode: plan.Mode, CustomRulesPath: plan.CustomRulesPath}
 
 		start := time.Now()
-		report, err := runSecretScanner(ctx, a.secrets.be.SecretScanner, plan.TargetPath, opts)
+		report, err := runSecretScanner(ctx, scanner, plan.TargetPath, opts)
 		a.observeFeature("secrets", "scan", start, err)
 		if err != nil {
 			switch {
@@ -581,7 +597,11 @@ func (a *API) ingestThirdPartySecretScan(w http.ResponseWriter, r *http.Request)
 			return 0, nil, err
 		}
 		if cfg.Collect == nil {
-			validator, ok := a.secrets.be.SecretScanner.(secretScannerPathValidator)
+			scanner, err := secretScannerForTenant(a.secrets.be.SecretScanner, tenantID)
+			if err != nil {
+				return 0, nil, secretScanRequestError(err)
+			}
+			validator, ok := scanner.(secretScannerPathValidator)
 			if !ok {
 				return 0, nil, errStatus(http.StatusServiceUnavailable, "root-confined secret scan file access is unavailable")
 			}
@@ -716,7 +736,11 @@ func (a *API) queueSecretRepoScan(ctx context.Context, tenantID, provider string
 		cfg.PrivateEgressAdmissionVersion = 1 // authorized tenant ingress
 	}
 	if cfg.CheckoutPath != "" && a.secrets != nil {
-		if validator, ok := a.secrets.be.SecretScanner.(secretScannerPathValidator); ok {
+		scanner, err := secretScannerForTenant(a.secrets.be.SecretScanner, tenantID)
+		if err != nil {
+			return 0, nil, secretScanRequestError(err)
+		}
+		if validator, ok := scanner.(secretScannerPathValidator); ok {
 			if err := validator.ValidateLocalTarget(cfg.CheckoutPath); err != nil {
 				return 0, nil, secretScanRequestError(err)
 			}

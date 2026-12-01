@@ -153,7 +153,7 @@ func TestServedGitleaksScanDetectsPlantedSecret(t *testing.T) {
 	bin := requireGitleaksBinary(t)
 	t.Setenv("TRSTCTL_GITLEAKS_BIN", bin)
 
-	repo := t.TempDir()
+	root, repo, _ := tenantSecretScanFixture(t)
 	if err := os.WriteFile(filepath.Join(repo, "app.env"), []byte("SLACK_TOKEN="+sec07SlackBotToken+"\n"), 0o644); err != nil { // #nosec G306 -- fixture file in a test tempdir; the mode is part of the fixture (CWE-276)
 		t.Fatalf("write planted secret fixture: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestServedGitleaksScanDetectsPlantedSecret(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		// The real scanner must see only this fixture, not the entire temporary
 		// directory or host filesystem. Production's default root stays closed.
-		d.SecretScanRoots = []string{repo}
+		d.SecretScanRoots = []string{root}
 	})
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:write", "discovery:read", "graph:read")
 

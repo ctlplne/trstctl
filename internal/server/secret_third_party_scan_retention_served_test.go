@@ -37,18 +37,18 @@ func (s emptyRetentionScanner) RemoveLocalRegular(path string) error {
 }
 
 func TestServedThirdPartySecretScanReportsCleanupWithNoFindings(t *testing.T) {
-	root := t.TempDir()
+	root, tenantRoot, files := tenantSecretScanFixture(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
-		d.SecretScanner = emptyRetentionScanner{files: secretscan.NewServedGitleaksRunner("", []string{root})}
+		d.SecretScanner = emptyRetentionScanner{files: files}
 		d.SecretScanRoots = []string{root}
 	})
 	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read")
-	directory := filepath.Join(root, "directory")
+	directory := filepath.Join(tenantRoot, "directory")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	artifact := writeSecretArtifact(t, root, "export.jsonl", `{}`)
-	missing := filepath.Join(root, "missing-export.jsonl")
+	artifact := writeSecretArtifact(t, tenantRoot, "export.jsonl", `{}`)
+	missing := filepath.Join(tenantRoot, "missing-export.jsonl")
 	for _, tc := range []struct{ name, path, result string }{
 		{"removed", artifact, "artifact removed after scan"},
 		{"directory-retained", directory, "artifact not removed after scan"},
@@ -90,9 +90,9 @@ func TestServedThirdPartySecretScanReportsCleanupWithNoFindings(t *testing.T) {
 // worker under their own window, so a leaked-secret location does not live in
 // the database forever.
 func TestServedThirdPartySecretScanRetention(t *testing.T) {
-	root := t.TempDir()
-	artifact := writeSecretArtifact(t, root, "slack/export.jsonl", `{"text":"xoxb-retention-fixture-value"}`+"\n") // #nosec G101 -- fabricated fixture (CWE-798)
-	fake := &fakeThirdPartySecretScanner{called: make(chan string, 4), files: secretscan.NewServedGitleaksRunner("", []string{root})}
+	root, tenantRoot, files := tenantSecretScanFixture(t)
+	artifact := writeSecretArtifact(t, tenantRoot, "slack/export.jsonl", `{"text":"xoxb-retention-fixture-value"}`+"\n") // #nosec G101 -- fabricated fixture (CWE-798)
+	fake := &fakeThirdPartySecretScanner{called: make(chan string, 4), files: files}
 	policy := privacy.DefaultRetentionPolicy()
 	policy.ThirdPartyScanFindingsAfter = 24 * time.Hour
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {

@@ -18,15 +18,15 @@ import (
 )
 
 func TestServedThirdPartySecretScanningCAPSCAN04EndToEnd(t *testing.T) {
-	root := t.TempDir()
+	root, tenantRoot, files := tenantSecretScanFixture(t)
 	rawSecret := "xoxb-cap-scan-04-secret-value" // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 	artifacts := map[string]string{
-		"cicd_log":           writeSecretArtifact(t, root, "cicd-log/build.log", "CI_JOB_TOKEN="+rawSecret+"\n"),
-		"container_registry": writeSecretArtifact(t, root, "registry/layer.env", "REGISTRY_PASSWORD="+rawSecret+"\n"),
-		"slack":              writeSecretArtifact(t, root, "slack/export.jsonl", `{"text":"token `+rawSecret+`"}`+"\n"),
-		"jira":               writeSecretArtifact(t, root, "jira/issues.jsonl", `{"description":"leaked `+rawSecret+`"}`+"\n"),
+		"cicd_log":           writeSecretArtifact(t, tenantRoot, "cicd-log/build.log", "CI_JOB_TOKEN="+rawSecret+"\n"),
+		"container_registry": writeSecretArtifact(t, tenantRoot, "registry/layer.env", "REGISTRY_PASSWORD="+rawSecret+"\n"),
+		"slack":              writeSecretArtifact(t, tenantRoot, "slack/export.jsonl", `{"text":"token `+rawSecret+`"}`+"\n"),
+		"jira":               writeSecretArtifact(t, tenantRoot, "jira/issues.jsonl", `{"description":"leaked `+rawSecret+`"}`+"\n"),
 	}
-	fake := &fakeThirdPartySecretScanner{called: make(chan string, len(artifacts)), files: secretscan.NewServedGitleaksRunner("", []string{root})}
+	fake := &fakeThirdPartySecretScanner{called: make(chan string, len(artifacts)), files: files}
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.SecretScanner = fake
 		d.SecretScanRoots = []string{root}
