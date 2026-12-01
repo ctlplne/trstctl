@@ -1399,6 +1399,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	s.proj = proj
 	if d.eventProtection != nil {
 		d.eventProtection.attachAdmissionProjector(proj)
 	}

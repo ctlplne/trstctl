@@ -545,14 +545,10 @@ func (a *API) appendAndProjectApplicationSecretMutationUnbarriered(
 	if err != nil {
 		return events.Event{}, projections.ApplicationSecretMutation{}, err
 	}
-	options := []projections.Option{projections.WithCanonicalEventSource(a.secrets.be.EventLog)}
-	if a.secrets.be.TenantCrypto != nil {
-		options = append(options, projections.WithRewrapPairVerifier(
-			func(verifyCtx context.Context, tenantID string, before, after, aad []byte) (bool, error) {
-				return tenantseal.VerifyRewrapPair(verifyCtx, a.secrets.be.TenantCrypto, tenantID, before, after, aad)
-			}))
+	projector := a.secrets.be.Projector
+	if projector == nil {
+		return events.Event{}, projections.ApplicationSecretMutation{}, errors.New("api: application-secret projector is unavailable")
 	}
-	projector := projections.New(a.secrets.be.Store, options...)
 	err = a.secrets.be.EventLog.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		return a.secrets.be.Store.WithTenant(readCtx, tenantID, func(tx pgx.Tx) error {
 			owned, err := a.secrets.be.Store.BindKeyStateOwnerTx(readCtx, tx, tenantID, store.KeyStateShared)

@@ -296,6 +296,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 		TenantCrypto:        d.TenantCrypto,
 		Store:               d.Store,
 		EventLog:            d.Log,
+		Projector:           s.proj,
 		Audit:               audit.NewAuditor(s.log),
 		AuthSecret:          d.SecretsAuthSecret,
 		AuthTokenTenantID:   d.SecretsAuthTokenTenantID,

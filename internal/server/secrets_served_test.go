@@ -235,6 +235,20 @@ func catchUpServedProjection(t *testing.T, h *servedHarness) {
 	}
 }
 
+func servedApplicationSecretMetrics(t *testing.T, srv *Server) string {
+	t.Helper()
+	token := strings.Repeat("a", 64)
+	srv.metricsTokenDigest = crypto.SHA256Sum([]byte(token))
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("authorized application-secret metrics status=%d, want 200", response.Code)
+	}
+	return response.Body.String()
+}
+
 // secretsReq issues an authenticated JSON request against the served handler and
 // returns the status and body. token authenticates (bearer); tenant is sent in
 // X-Tenant-ID (ignored by the served path once the bearer principal is resolved, but
@@ -1216,11 +1230,11 @@ func TestServedSecretChangeRequiresDualControlApproval(t *testing.T) {
 	}
 }
 
-// TestApplicationSecretCanonicalEventGuardsProjectionCrashGap proves the
-// JetStream/SQL boundary is a command fence, not merely duplicate suppression.
-// A retry of the exact plaintext command may reuse the canonical randomized
-// ciphertext, while a changed body with the same raw key cannot project it.
-func TestApplicationSecretCanonicalEventGuardsProjectionCrashGap(t *testing.T) {
+// TestApplicationSecretValidationPreservesCommandFence proves a failed
+// projection validation publishes no event and retains the exact command fence.
+// The original command can complete after the read model is repaired, while a
+// different key or body cannot claim its reserved identity.
+func TestApplicationSecretValidationPreservesCommandFence(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.RequireApproval = true
 		d.RequiredApprovals = 1
@@ -1254,7 +1268,7 @@ func TestApplicationSecretCanonicalEventGuardsProjectionCrashGap(t *testing.T) {
 			t.Fatalf("approve %s: status=%d body=%s", name, status, body)
 		}
 	}
-	prepareProjectionGap := func(name, key, currentValue, targetValue string) store.OperationApprovalRequest {
+	prepareProjectionGap := func(name, key, currentValue, targetValue string) (store.OperationApprovalRequest, string, *events.Actor) {
 		t.Helper()
 		status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/store", requester,
 			map[string]any{"name": name, "value": currentValue})
@@ -1269,8 +1283,7 @@ func TestApplicationSecretCanonicalEventGuardsProjectionCrashGap(t *testing.T) {
 		authority := findApproval(name, "")
 		approve(name, key+"-approve", authority)
 
-		// A duplicate history version fails after Append but before the current
-		// row, approval consumption, and receipt transaction can commit.
+		// A duplicate history version fails projection validation before append.
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx,
 				`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at)
@@ -1292,12 +1305,10 @@ func TestApplicationSecretCanonicalEventGuardsProjectionCrashGap(t *testing.T) {
 		}
 		fence, err := h.store.GetApplicationSecretMutationFence(ctx, h.tenant, name)
 		if err != nil || fence.Actor == nil || fence.Actor.Subject != "gap-alice" || fence.EventTime.IsZero() {
-			t.Fatalf("%s post-ACK fence lost exact actor/time: %+v err=%v", name, fence, err)
+			t.Fatalf("%s finalized fence lost exact actor/time: %+v err=%v", name, fence, err)
 		}
-		retained, found, err := h.log.EventByID(ctx, fence.EventID)
-		if err != nil || !found || !reflect.DeepEqual(retained.Actor, fence.Actor) {
-			t.Fatalf("%s retained event actor=%+v, want exact fence actor %+v; found=%t err=%v",
-				name, retained.Actor, fence.Actor, found, err)
+		if retained, found, err := h.log.EventByID(ctx, fence.EventID); err != nil || found || retained.ID != "" {
+			t.Fatalf("%s rejected projection published event: found=%t err=%v", name, found, err)
 		}
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx,
@@ -1311,34 +1322,38 @@ func TestApplicationSecretCanonicalEventGuardsProjectionCrashGap(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("clear %s projection fault: %v", name, err)
 		}
-		return authority
+		return authority, fence.EventID, fence.Actor
 	}
 
 	const exactName = "canonical-exact"
 	const exactKey = "canonical-gap-exact-key"
-	prepareProjectionGap(exactName, exactKey, "exact-v1", "exact-v2")
+	_, exactEventID, exactActor := prepareProjectionGap(exactName, exactKey, "exact-v1", "exact-v2")
 	status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/"+exactName,
 		requester, exactKey, map[string]any{"value": "exact-v2"})
 	if status != http.StatusOK {
-		t.Fatalf("exact post-append retry status=%d body=%s", status, body)
+		t.Fatalf("exact retry after validation recovery status=%d body=%s", status, body)
 	}
 	exact, err := h.store.GetSecret(ctx, h.tenant, exactName)
 	if err != nil || exact.Version != 2 {
-		t.Fatalf("exact retry did not reconcile canonical event: version=%d err=%v", exact.Version, err)
+		t.Fatalf("exact retry did not project the reserved event: version=%d err=%v", exact.Version, err)
+	}
+	retained, found, err := h.log.EventByID(ctx, exactEventID)
+	if err != nil || !found || !reflect.DeepEqual(retained.Actor, exactActor) {
+		t.Fatalf("exact retry lost retained actor: found=%t err=%v", found, err)
 	}
 
 	const changedName = "canonical-changed"
 	const changedKey = "canonical-gap-changed-key"
-	originalAuthority := prepareProjectionGap(changedName, changedKey, "changed-v1", "changed-v2")
+	originalAuthority, _, _ := prepareProjectionGap(changedName, changedKey, "changed-v1", "changed-v2")
 	status, body = secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/"+changedName,
 		requester, "canonical-gap-competing-key", map[string]any{"value": "changed-v2"})
 	if status != http.StatusConflict {
-		t.Fatalf("different key passed finalized post-append fence: status=%d body=%s, want 409", status, body)
+		t.Fatalf("different key passed finalized fence: status=%d body=%s, want 409", status, body)
 	}
 	status, body = secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/"+changedName,
 		requester, changedKey, map[string]any{"value": "changed-v3"})
 	if status != http.StatusConflict {
-		t.Fatalf("changed post-append body passed finalized command fence: status=%d body=%s, want 409", status, body)
+		t.Fatalf("changed body passed finalized command fence: status=%d body=%s, want 409", status, body)
 	}
 	_ = originalAuthority
 	changed, err := h.store.GetSecret(ctx, h.tenant, changedName)
@@ -1951,10 +1966,9 @@ func TestApplicationSecretRestartIsolatesTenantCustodyAndRetries(t *testing.T) {
 		t.Fatalf("custody-blocked startup readiness=%t checks=%v, want degraded evidence", ready, checks)
 	}
 
-	metrics := httptest.NewRecorder()
-	restarted.Handler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics := servedApplicationSecretMetrics(t, restarted)
 	blockedMetricLines, degradedMetricLines := 0, 0
-	for _, line := range strings.Split(metrics.Body.String(), "\n") {
+	for _, line := range strings.Split(metrics, "\n") {
 		if strings.HasPrefix(line, "trstctl_application_secret_reconcile_blocked") {
 			blockedMetricLines++
 			if strings.Contains(line, "{") || strings.Contains(line, h.tenant) || strings.Contains(line, tenantB) || strings.Contains(line, "custody-a") {
@@ -1970,7 +1984,7 @@ func TestApplicationSecretRestartIsolatesTenantCustodyAndRetries(t *testing.T) {
 	}
 	if blockedMetricLines != 1 || degradedMetricLines != 1 {
 		t.Fatalf("application-secret metric sample lines blocked=%d degraded=%d body=%s",
-			blockedMetricLines, degradedMetricLines, metrics.Body.String())
+			blockedMetricLines, degradedMetricLines, metrics)
 	}
 
 	access.setBlocked(h.tenant, false)
@@ -2114,10 +2128,9 @@ func TestApplicationSecretLegacyActorlessFenceStartsDegradedAndLiveRetryFailsClo
 	if ready || checks["application_secret_reconciliation"] != healthErr.Error() {
 		t.Fatalf("legacy actorless startup did not degrade readiness: %v", checks)
 	}
-	metrics := httptest.NewRecorder()
-	restarted.Handler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics := servedApplicationSecretMetrics(t, restarted)
 	blockedSample, degradedSample := "", ""
-	for _, line := range strings.Split(metrics.Body.String(), "\n") {
+	for _, line := range strings.Split(metrics, "\n") {
 		if strings.HasPrefix(line, "trstctl_application_secret_reconcile_blocked") {
 			blockedSample = line
 		}

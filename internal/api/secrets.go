@@ -86,6 +86,9 @@ type SecretsBackend struct {
 	// The projector consumes exact approval authority beside the sealed store
 	// update; nil keeps bare embedders on the legacy non-approval path only.
 	EventLog *events.Log
+	// Projector is the caught-up production projector, including protected
+	// receipt custody and canonical event validation for secret mutations.
+	Projector *projections.Projector
 	// Audit records secret/share/login events to the AN-2 event log. A Nop is
 	// acceptable for a bare embed; the served path wires the log-backed one.
 	Audit auditsink.Auditor

@@ -281,7 +281,10 @@ func (a *API) executeApplicationSecretImport(
 		if err != nil {
 			return err
 		}
-		projector := projections.New(a.secrets.be.Store)
+		projector := a.secrets.be.Projector
+		if projector == nil {
+			return errors.New("api: application-secret projector is unavailable")
+		}
 		return a.secrets.be.Store.WithTenant(barrierCtx, tenantID, func(tx pgx.Tx) error {
 			return projector.ApplyTx(barrierCtx, tx, event)
 		})
@@ -381,7 +384,10 @@ func (a *API) reconcileApplicationSecretImportBatches(ctx context.Context, tenan
 						if err != nil {
 							return err
 						}
-						projector := projections.New(a.secrets.be.Store)
+						projector := a.secrets.be.Projector
+						if projector == nil {
+							return errors.New("api: application-secret projector is unavailable")
+						}
 						return a.secrets.be.Store.WithTenant(barrierCtx, tenant.TenantID,
 							func(tx pgx.Tx) error { return projector.ApplyTx(barrierCtx, tx, event) })
 					})
