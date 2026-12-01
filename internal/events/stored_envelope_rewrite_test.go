@@ -12,6 +12,25 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
+func TestStoredEnvelopeMatchesExceptAuthenticationPreservesSignedBody(t *testing.T) {
+	t.Parallel()
+	expected := []byte(`{"id":"event-1","data":"e30=","auth":"c291cmNl"}`)
+	refreshed := []byte(`{"id":"event-1","data":"e30=","auth":"bmV3"}`)
+	if !StoredEnvelopeMatchesExceptAuthentication(expected, refreshed) {
+		t.Fatal("refreshed authentication tag changed an otherwise exact envelope")
+	}
+	for _, changed := range [][]byte{
+		[]byte(`{"id":"event-2","data":"e30=","auth":"bmV3"}`),
+		[]byte(`{"data":"e30=","id":"event-1","auth":"bmV3"}`),
+		[]byte(`{"id":"event-1","data":"e30=","auth":""}`),
+		[]byte(`{"id":"event-1","data":"e30="}`),
+	} {
+		if StoredEnvelopeMatchesExceptAuthentication(expected, changed) {
+			t.Fatalf("changed signed envelope was accepted: %s", changed)
+		}
+	}
+}
+
 func TestRewriteStoredEnvelopeDataExactPreservesEveryOtherByte(t *testing.T) {
 	t.Parallel()
 	before := []byte(`{"error":"provider-credential"}`)

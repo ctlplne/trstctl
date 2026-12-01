@@ -674,7 +674,7 @@ func VerifyLogMatchesSanitizedSchedulerHistoryWithKey(
 					version = schedulerhistory.LegacySchemaVersion
 				}
 				if rec.Type != schedulerhistory.EventType || version != schedulerhistory.LegacySchemaVersion {
-					if !historyMatchesRecord(history, rec) {
+					if !rewrittenHistoryMatchesRecord(history, rec) {
 						return fmt.Errorf("backup: scheduler sanitation resume changed unrelated entry %d", entries)
 					}
 					return nil
@@ -684,7 +684,7 @@ func VerifyLogMatchesSanitizedSchedulerHistoryWithKey(
 					return schedulerhistory.ErrSanitationRequired
 				}
 				if !changed {
-					if !historyMatchesRecord(history, rec) {
+					if !rewrittenHistoryMatchesRecord(history, rec) {
 						return fmt.Errorf("backup: scheduler sanitation resume changed canonical entry %d", entries)
 					}
 					return nil
@@ -772,11 +772,19 @@ func sanitizedHistoryMatchesRecord(
 	rec record,
 	expectedData []byte,
 ) bool {
-	expected, err := backupHistoryRecordForProof(rec, expectedData)
+	expected, err := backupHistoryRecordForProof(rec, expectedData, true)
 	if err != nil || history.IsGap() || expected.IsGap() {
 		return false
 	}
 	return history.Sequence == expected.Sequence && history.Subject == expected.Subject &&
+		history.MessageID == expected.MessageID &&
+		events.StoredEnvelopeMatchesExceptAuthentication(expected.Stored, history.Stored)
+}
+
+func rewrittenHistoryMatchesRecord(history events.BackupHistoryRecord, rec record) bool {
+	expected, err := backupHistoryRecordForProof(rec, rec.Data, true)
+	return err == nil && !history.IsGap() &&
+		history.Sequence == expected.Sequence && history.Subject == expected.Subject &&
 		history.MessageID == expected.MessageID && bytes.Equal(history.Stored, expected.Stored)
 }
 
@@ -827,11 +835,11 @@ func schedulerHistoryRewriteProofPairs(
 					return schedulerhistory.ErrSanitationRequired
 				}
 			}
-			source, err := backupHistoryRecordForProof(rec, sourceData)
+			source, err := backupHistoryRecordForProof(rec, sourceData, stage > 0)
 			if err != nil {
 				return err
 			}
-			target, err := backupHistoryRecordForProof(rec, targetData)
+			target, err := backupHistoryRecordForProof(rec, targetData, true)
 			if err != nil {
 				return err
 			}
@@ -852,7 +860,7 @@ func schedulerHistoryRewriteProofPairs(
 	}
 }
 
-func backupHistoryRecordForProof(rec record, data []byte) (events.BackupHistoryRecord, error) {
+func backupHistoryRecordForProof(rec record, data []byte, rewritten bool) (events.BackupHistoryRecord, error) {
 	if rec.Kind == "gap" {
 		return events.BackupHistoryRecord{Sequence: rec.Sequence, GapThrough: rec.GapThrough}, nil
 	}
@@ -867,7 +875,11 @@ func backupHistoryRecordForProof(rec record, data []byte) (events.BackupHistoryR
 			return events.BackupHistoryRecord{}, fmt.Errorf("backup: rewrite scheduler sanitation proof envelope: %w", err)
 		}
 	}
-	history := events.BackupHistoryRecord{Sequence: rec.Sequence, Subject: rec.Subject, MessageID: rec.MessageID, Stored: append([]byte(nil), stored...)}
+	messageID := rec.MessageID
+	if rewritten {
+		messageID = events.RewritePositionMessageID(rec.ID, rec.Sequence)
+	}
+	history := events.BackupHistoryRecord{Sequence: rec.Sequence, Subject: rec.Subject, MessageID: messageID, Stored: append([]byte(nil), stored...)}
 	event, err := events.DecodeBackupHistoryEvent(history)
 	if err != nil {
 		return events.BackupHistoryRecord{}, err

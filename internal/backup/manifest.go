@@ -133,12 +133,18 @@ var RecoveredFromPostgresBackup = []string{
 	"issuance_approval_requests",
 	"issuance_approvals",
 	"outbox",
+	// Failed account-rotation attempts retain their retry backoff across a
+	// restore, so the recovered worker does not immediately repeat them.
+	"pam_account_rotation_retries",
 	// A278: a gateway's recording chunk staged with its outbox entry in one
 	// transaction, until the outbox worker stores it in the object store and
 	// deletes the row. Delivery state like the outbox: a chunk not yet stored
 	// is recovered with its entry from the PostgreSQL dump and delivered again.
 	"pam_recording_uploads",
 	"policy_bindings",
+	// Per-tenant policy command serialization uses a durable lock row. Restore
+	// the row so a recovered replica can acquire the same tenant lock.
+	"policy_version_tenant_locks",
 	// This event-populated AN-5 receiver deliberately survives read-model rebuild:
 	// a pending raw Idempotency-Key still needs the exact canonical erasure
 	// response and request binding even before or independently of projection.

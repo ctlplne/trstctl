@@ -1372,6 +1372,12 @@ func rewritePositionMessageID(eventID string, sequence uint64) string {
 	return "__trstctl_rewrite_position_" + crypto.SHA256Hex([]byte(identity))
 }
 
+// RewritePositionMessageID names the exact broker position occupied by an
+// event copied into a verified history generation.
+func RewritePositionMessageID(eventID string, sequence uint64) string {
+	return rewritePositionMessageID(eventID, sequence)
+}
+
 func validEventMessageID(messageID, eventID string, sequence uint64) bool {
 	return messageID == eventID || messageID == rewritePositionMessageID(eventID, sequence)
 }

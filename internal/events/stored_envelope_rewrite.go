@@ -46,6 +46,36 @@ func RewriteStoredEnvelopeDataExact(stored, beforeData, afterData []byte) ([]byt
 	return rewritten, nil
 }
 
+// StoredEnvelopeMatchesExceptAuthentication compares the exact envelope bytes
+// around a refreshed authentication tag. Callers must first authenticate the
+// candidate envelope; this function only proves that the signed body bytes
+// match the expected rewrite without accepting a changed member or layout.
+func StoredEnvelopeMatchesExceptAuthentication(expected, actual []byte) bool {
+	expectedSpans, err := storedEnvelopeMemberSpans(expected)
+	if err != nil {
+		return false
+	}
+	actualSpans, err := storedEnvelopeMemberSpans(actual)
+	if err != nil {
+		return false
+	}
+	before, beforeOK := expectedSpans["auth"]
+	after, afterOK := actualSpans["auth"]
+	if beforeOK != afterOK {
+		return false
+	}
+	if !beforeOK {
+		return bytes.Equal(expected, actual)
+	}
+	var beforeTag, afterTag []byte
+	if json.Unmarshal(expected[before.start:before.end], &beforeTag) != nil || len(beforeTag) == 0 ||
+		json.Unmarshal(actual[after.start:after.end], &afterTag) != nil || len(afterTag) == 0 {
+		return false
+	}
+	return bytes.Equal(expected[:before.start], actual[:after.start]) &&
+		bytes.Equal(expected[before.end:], actual[after.end:])
+}
+
 // RewriteStoredEnvelopeExact replaces only the mutable top-level tokens of a
 // stored event: data, actor, and schema version. Unknown future members,
 // whitespace, member order, and every immutable envelope byte remain exact.

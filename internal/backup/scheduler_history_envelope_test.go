@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/events"
 )
 
 func TestBackupHistoryRecordForProofPreservesOuterEnvelopeBytes(t *testing.T) {
@@ -29,12 +31,15 @@ func TestBackupHistoryRecordForProofPreservesOuterEnvelopeBytes(t *testing.T) {
 		TenantID: "11111111-1111-1111-1111-111111111111", SchemaVersion: 1,
 		Time: time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC), Data: before,
 	}
-	history, err := backupHistoryRecordForProof(rec, after)
+	history, err := backupHistoryRecordForProof(rec, after, true)
 	if err != nil {
 		t.Fatalf("backupHistoryRecordForProof: %v", err)
 	}
 	want := bytes.Replace(stored, beforeToken, afterToken, 1)
 	if !bytes.Equal(history.Stored, want) {
 		t.Fatalf("proof envelope changed unrelated bytes:\n got: %s\nwant: %s", history.Stored, want)
+	}
+	if history.MessageID != events.RewritePositionMessageID(rec.ID, rec.Sequence) {
+		t.Fatalf("proof message ID = %q, want the rewritten position", history.MessageID)
 	}
 }
