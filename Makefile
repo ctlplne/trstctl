@@ -659,7 +659,11 @@ vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 	@echo ">> ee/ unit tests (race + coverage floor $(EE_COVERAGE_MIN)%)"
 	@set -euo pipefail; \
-	$(GO) test -race -count=1 -covermode=atomic -coverpkg=./ee/... -coverprofile=$(COVERPROFILE).ee ./ee/...; \
+	mapfile -t packages < <($(GO) list ./ee/... | rg -v '^trstctl[.]com/trstctl/ee/enterpriseauth$$'); \
+	python3 scripts/ci/go-test-units.py --go '$(GO)' --parallelism 1 --timeout 10m --coverpkg './ee/...' --coverprofile $(COVERPROFILE).ee \
+		"$${packages[@]}" ./ee/enterpriseauth#0/3 ./ee/enterpriseauth#1/3 ./ee/enterpriseauth#2/3; \
+	scripts/ci/coverage-normalize.sh $(COVERPROFILE).ee $(COVERPROFILE).ee.normalized; \
+	mv $(COVERPROFILE).ee.normalized $(COVERPROFILE).ee; \
 	total=$$($(GO) tool cover -func=$(COVERPROFILE).ee | awk '/^total:/ {print $$3}' | tr -d '%'); \
 	echo ">> ee/ coverage: $$total% (minimum $(EE_COVERAGE_MIN)%)"; \
 	awk -v t="$$total" -v m=$(EE_COVERAGE_MIN) 'BEGIN { if (t+0 < m+0) exit 1 }' || \
