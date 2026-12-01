@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,25 @@ func read(t *testing.T, parts ...string) string {
 func parseCompose(t *testing.T) composeFile {
 	t.Helper()
 	return parseComposeAt(t, "docker-compose.yml")
+}
+
+func TestDemoExternalNATSDeclaresItsLocalTransport(t *testing.T) {
+	env := parseCompose(t).Services["trstctl"].Environment
+	allowPlaintext, err := strconv.ParseBool(stringValue(env["TRSTCTL_NATS_ALLOW_PLAINTEXT_DEV"]))
+	if err != nil {
+		t.Fatalf("demo NATS local transport setting: %v", err)
+	}
+	nats := config.NATS{
+		Mode:              stringValue(env["TRSTCTL_NATS_MODE"]),
+		URL:               stringValue(env["TRSTCTL_NATS_URL"]),
+		AllowPlaintextDev: allowPlaintext,
+	}
+	if nats.Mode != config.NATSExternal || nats.URL != "nats://nats:4222" {
+		t.Fatalf("demo NATS endpoint changed: mode=%q url=%q", nats.Mode, nats.URL)
+	}
+	if err := nats.ValidateExternalSecurity(); err != nil {
+		t.Fatalf("demo NATS transport was not explicitly authorized: %v", err)
+	}
 }
 
 func TestPartnerLabComposeRunsRealLocalFrontDoorsWithoutPretendingLinuxIsIIS(t *testing.T) {

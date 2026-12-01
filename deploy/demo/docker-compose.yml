@@ -197,6 +197,8 @@ services:
       TRSTCTL_POSTGRES_DSN: "postgres://trstctl:trstctl_demo@postgres:5432/trstctl?sslmode=disable"
       TRSTCTL_NATS_MODE: external
       TRSTCTL_NATS_URL: "nats://nats:4222"
+      # The demo's isolated NATS listener is local to this Compose network.
+      TRSTCTL_NATS_ALLOW_PLAINTEXT_DEV: "true"
       TRSTCTL_NATS_REPLICAS: "1"
       TRSTCTL_NATS_ALLOW_SINGLE_REPLICA: "true"
       # Each discovery credential reference is bound to the demo tenant, the one
