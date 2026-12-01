@@ -114,7 +114,8 @@ func (a *API) requestTargetScope(principal authz.Principal, r *http.Request, sco
 			}
 		}
 	} else if a.store != nil && r.Method == http.MethodPost &&
-		(r.URL.Path == "/api/v1/secrets/store" || r.URL.Path == "/api/v1/secrets/store/preview") {
+		(r.URL.Path == "/api/v1/secrets/store" || r.URL.Path == "/api/v1/secrets/store/preview" ||
+			r.URL.Path == "/api/v1/secrets/access/preview") {
 		name, err := jsonBodyStringField(r, "name")
 		if err != nil {
 			return authz.Scope{}, err

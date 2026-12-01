@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -204,16 +205,49 @@ func (m secretProjectMemberManager) covers(envs []string) bool {
 	return true
 }
 
-// secretScopeAllows reports whether the request's principal may read (or
-// write) the secret name. A name outside any project environment, or in an
-// unrestricted one, is governed by the route's tenant scope alone. A request
-// with no principal is an internal job, checked when it was requested.
+// secretScopeAllows checks the requested name's project membership, read grant,
+// and read policy for the request principal. A request without a principal is
+// an internal job, checked when it was requested.
 func (a *API) secretScopeAllows(ctx context.Context, tenantID, name string, write bool) (bool, error) {
 	subject, err := requestPrincipalSubject(ctx)
 	if err != nil || a.store == nil {
 		return true, nil // no request principal: an internal job
 	}
-	return a.secretScopeAllowsSubject(ctx, tenantID, name, subject, write)
+	allowed, err := a.secretScopeAllowsSubject(ctx, tenantID, name, subject, write)
+	if err != nil || !allowed || write {
+		return allowed, err
+	}
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || principal.TenantID != tenantID {
+		return false, nil
+	}
+	scope, err := a.store.SecretScopeFor(ctx, tenantID, name, subject)
+	if err != nil {
+		return false, err
+	}
+	target := authz.Scope{TenantID: tenantID}
+	if scope.InProject {
+		target.Project = scope.Project
+	}
+	if !principal.Can(authz.SecretsRead, target) {
+		return false, nil
+	}
+	if err := a.checkNamedSecretReadABAC(ctx, tenantID, name, principal, target); err != nil {
+		var apiErr *apiError
+		if errors.As(err, &apiErr) && apiErr.status >= http.StatusInternalServerError {
+			return false, err
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+func (a *API) checkNamedSecretReadABAC(ctx context.Context, tenantID, name string, principal authz.Principal, target authz.Scope) error {
+	if principal.TenantID != tenantID {
+		return errSecretScopeRead
+	}
+	request := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/api/v1/secrets/store/" + name}}
+	return a.checkABAC(ctx, request, principal, authz.SecretsRead, target)
 }
 
 // secretScopeAllowsSubject is secretScopeAllows for a named subject: an

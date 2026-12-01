@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -239,6 +240,13 @@ func (a *API) requireSecretReferencesRead(ctx context.Context, tenantID, field s
 				}
 			}
 			if !principal.Can(authz.SecretsRead, target) {
+				return errSecretReferenceReadAuthority(field)
+			}
+			if err := a.checkNamedSecretReadABAC(ctx, tenantID, name, principal, target); err != nil {
+				var apiErr *apiError
+				if errors.As(err, &apiErr) && apiErr.status >= http.StatusInternalServerError {
+					return err
+				}
 				return errSecretReferenceReadAuthority(field)
 			}
 		}

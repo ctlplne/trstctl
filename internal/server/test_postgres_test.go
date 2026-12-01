@@ -189,6 +189,23 @@ func TestCR016ServerTestResetClearsCertificateBindings(t *testing.T) {
 	}
 }
 
+func TestServerTestResetClearsSecretProjects(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := context.Background()
+	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO secret_projects
+		(tenant_id, slug, created_at, event_sequence) VALUES ($1, 'project-fixture', now(), 1)`, servedTestTenant); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	var count int
+	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM secret_projects WHERE tenant_id=$1`, servedTestTenant).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("reset retained %d secret projects", count)
+	}
+}
+
 func TestServerTestResetClearsExternalObservers(t *testing.T) {
 	st := newServerTestStore(t)
 	ctx := context.Background()
@@ -248,6 +265,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          privacy_subject_erasure_preparations, privacy_subject_erasure_operations,
 		          privacy_subject_erasures, privacy_retention_runs, privacy_archive_erasure_attestations,
 		          transit_keyrings, transit_key_facts, tenant_key_domains,
+		          secret_projects, secret_project_environments, secret_project_members,
 		          secret_shares, vault_cubbyhole, secret_store, secret_deliveries, secret_rotation_schedule_ticks, secret_rotation_schedule_scan_cursors, secret_rotation_schedule_commands, secret_static_rotation_commands, secret_rotation_schedules, approved_target_event_fences, application_secret_mutation_fences, application_secret_tenant_epochs, application_secret_mutation_receipts,
 		          dynamic_secret_operations, dynamic_secret_leases, secret_sync_jobs, read_model_snapshots,
 		          managed_key_operations, managed_keys, code_signing_operations,

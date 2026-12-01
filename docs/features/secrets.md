@@ -174,6 +174,10 @@ read, list, history, preview, create, rotate, delete, recover, import, sync and 
 routes, every hop of a `${secret.…}` reference, and the Vault-compatible KV routes. A
 read the rule denies answers exactly as a missing secret, so names don't reveal what
 exists, and a denied write is 403.
+When the ABAC deny overlay is enabled, each named read also checks the secret's
+project. Resolving an alias or preparing a promotion checks every referenced
+name; a project denial at any hop reads as a missing reference. An access
+preview checks the named project's policy before it opens a value.
 
 A `secret://` reference is a read too (A235-L2). trstctl redeems one later by name
 with no caller present: a network relay per attempt, a connector run, a notification
@@ -191,6 +195,8 @@ leaked-secret move naming a restricted secret answers as for a missing one. A
 reference outside every restricted environment still requires `secrets:read` in
 addition to the route's own permission. A background job with no authenticated
 principal cannot configure a new stored-secret reference implicitly.
+The configuring principal's ABAC read decision is checked for the referenced
+secret's project before a `secret://` reference is stored.
 
 Dynamic secrets follow the same rule. An operator can place a provider in an environment
 with `secret_environment` in its configuration. In a restricted environment only its
@@ -483,7 +489,8 @@ whether references should resolve; then select **Review access plan**. The serve
 tenant-scoped version, immediately wipes those bytes, and returns only metadata:
 the required `secrets:read` permission, current version, CLI arguments, HTTP path,
 TypeScript example, recovery steps, verification steps, and a server-keyed plan
-fingerprint. It writes no event or audit row and makes no external call.
+fingerprint. It does not change a secret or make an external call. An enabled
+ABAC overlay records its read decisions in the audit stream.
 
 Only a ready, unchanged plan enables **Run reviewed access test**. That test performs
 the real served read, checks that the returned name and version still match the
