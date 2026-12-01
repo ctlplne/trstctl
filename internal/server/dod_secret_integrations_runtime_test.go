@@ -1183,16 +1183,66 @@ func dodUseDynamicCredential(t *testing.T, external *proof.ExternalSubstrate, ta
 	default:
 		t.Fatalf("unknown dynamic proof kind %q", target.kind)
 	}
-	return dodDynamicReadback(t, external.Endpoint(), backendRef, "active", http.StatusOK)
+	principal, err := dodDatabaseReadbackPrincipal(target, backendRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dodDynamicReadback(t, external.Endpoint(), principal, "active", http.StatusOK)
 }
 
 func dodAssertDynamicCredentialRevoked(t *testing.T, external *proof.ExternalSubstrate, target dodSecretIntegrationTarget, backendRef string, credential []byte) []byte {
 	t.Helper()
 	switch target.kind {
 	case "postgresql", "mysql", "mongodb", "redis":
-		return dodDynamicReadback(t, external.Endpoint(), backendRef, "absent", http.StatusOK)
+		principal, err := dodDatabaseReadbackPrincipal(target, backendRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dodDynamicReadback(t, external.Endpoint(), principal, "absent", http.StatusOK)
 	default:
 		return dodCloudDynamicAuth(t, external, target, credential, false)
+	}
+}
+
+// MySQL and Redis retain a target-bound lease reference. The independent
+// database readback needs the issued principal contained in that reference.
+func dodDatabaseReadbackPrincipal(target dodSecretIntegrationTarget, ref string) (string, error) {
+	if target.kind != "mysql" && target.kind != "redis" {
+		return ref, nil
+	}
+	parts := strings.SplitN(ref, ":", 4)
+	prefix := "dod_" + target.kind
+	if len(parts) != 4 || parts[0] != "v1" || len(parts[1]) != 64 || parts[2] != prefix ||
+		!strings.HasPrefix(parts[3], prefix+"_") || len(parts[3]) <= len(prefix)+1 {
+		return "", fmt.Errorf("%s issued lease reference has no bound database principal", target.entryID)
+	}
+	if _, err := hex.DecodeString(parts[1]); err != nil {
+		return "", fmt.Errorf("%s issued lease reference has an invalid target digest: %w", target.entryID, err)
+	}
+	return parts[3], nil
+}
+
+func TestDODDatabaseReadbackPrincipal(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, kind := range []string{"mysql", "redis"} {
+		t.Run(kind, func(t *testing.T) {
+			target := dodSecretIntegrationTarget{entryID: "dynamic_secret." + kind, kind: kind}
+			name := "dod_" + kind + "_leased"
+			ref := "v1:" + digest + ":dod_" + kind + ":" + name
+			if got, err := dodDatabaseReadbackPrincipal(target, ref); err != nil || got != name {
+				t.Fatalf("bound principal = %q, %v; want %q", got, err, name)
+			}
+			for _, bad := range []string{
+				name,
+				"v1:" + digest + ":other:" + name,
+				"v1:" + strings.Repeat("z", 64) + ":dod_" + kind + ":" + name,
+				"v1:" + digest + ":dod_" + kind + ":other_leased",
+			} {
+				if got, err := dodDatabaseReadbackPrincipal(target, bad); err == nil || got != "" {
+					t.Fatalf("invalid bound principal was accepted: %q, %v", got, err)
+				}
+			}
+		})
 	}
 }
 
