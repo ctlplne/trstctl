@@ -261,6 +261,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		if err != nil {
 			t.Fatalf("fixture tenant custody: %v", err)
 		}
+		deps.TenantCrypto = admissionAccess
 	}
 	srv, err := Build(ctx, deps)
 	if err != nil {

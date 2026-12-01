@@ -158,14 +158,7 @@ func hostedSyncProof(t *testing.T, c hostedSyncCase) {
 	drain := func() {
 		t.Helper()
 		for range 3 {
-			head, err := h.log.LastSequence(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := h.store.SystemPool().Exec(t.Context(),
-				`UPDATE projection_checkpoint SET applied_seq = GREATEST(applied_seq, $1), updated_at = now() WHERE id = 1`, head); err != nil {
-				t.Fatal(err)
-			}
+			catchUpServedProjection(t, h)
 			if _, err := h.store.SystemPool().Exec(t.Context(),
 				`UPDATE outbox SET next_attempt_at = now() - interval '1 second' WHERE tenant_id = $1 AND status = 'pending'`, h.tenant); err != nil {
 				t.Fatal(err)
