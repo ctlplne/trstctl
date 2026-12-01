@@ -139,14 +139,14 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		}
 		defer property.destroy()
 		// A new pool has no inherited password-provider metadata. Set the
-		// installed WAS-only provider before its first native commit, then
+		// system.applicationHost WAS provider before its first native commit, then
 		// require the persisted encrypted value in the fresh readback.
 		metadata, err := newAutomationPublicString("encryptionProvider")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyAesProvider")
+		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
 		if err != nil {
 			return err
 		}
