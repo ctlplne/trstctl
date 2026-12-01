@@ -23,6 +23,11 @@ if args[:3] != ["compose", "-f", "fixture.yml"]:
 if args[3] == "cp":
     if args[4] != "trstctl:/data/signer/keys/agid-control-plane/reachability-verdict-v1.pub":
         raise SystemExit("wrong public key source")
+    attempts = Path(os.environ["AGID_FIXTURE_ATTEMPTS"])
+    count = int(attempts.read_text()) if attempts.exists() else 0
+    attempts.write_text(str(count + 1))
+    if count < 2:
+        raise SystemExit("public key not ready yet")
     shutil.copyfile(os.environ["AGID_FIXTURE_PUBLIC"], args[5])
 elif args[3] == "run":
     if args[args.index("--entrypoint") + 1] != "/usr/local/bin/trstctl-signer" or "--no-deps" not in args:
@@ -42,7 +47,8 @@ else:
     raise SystemExit("unexpected docker operation")
 PY
 chmod 0755 "$tmp/docker"
-AGID_FIXTURE_PUBLIC="$tmp/public.pem" AGID_FIXTURE_CALLED="$tmp/called" \
+AGID_FIXTURE_PUBLIC="$tmp/public.pem" AGID_FIXTURE_CALLED="$tmp/called" AGID_FIXTURE_ATTEMPTS="$tmp/attempts" \
   PATH="$tmp:$PATH" bash "$root/scripts/ci/provision-compose-agid-verdict.sh" fixture.yml
 test "$(cat "$tmp/called")" = yes
+test "$(cat "$tmp/attempts")" = 3
 printf 'compose AGID verdict trust ceremony: passed\n'

@@ -23,7 +23,9 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent"
 	agentrelay "trstctl.com/trstctl/internal/agent/relay"
@@ -35,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/store"
@@ -96,12 +99,22 @@ func TestDODNativeConnectorAgentProcessHelper(t *testing.T) {
 	defer func() { _ = connection.Close() }()
 	transportClient := transport.NewAgentClient(connection)
 	if os.Getenv(dodConnectorAgentHeartbeat) == "1" {
-		if _, err := transportClient.Heartbeat(t.Context(), &transport.HeartbeatRequest{
-			AgentID: a.Identity().CommonName(), Version: "dod-connector-agent/1", Status: "active",
-		}); err != nil {
-			t.Fatalf("refresh connector agent heartbeat: %v", err)
+		for attempt := 0; attempt < 3; attempt++ {
+			_, err := transportClient.Heartbeat(t.Context(), &transport.HeartbeatRequest{
+				AgentID: a.Identity().CommonName(), Version: "dod-connector-agent/1", Status: "active",
+			})
+			if err == nil {
+				return
+			}
+			if status.Code(err) != codes.ResourceExhausted || attempt == 2 {
+				t.Fatalf("refresh connector agent heartbeat: %v", err)
+			}
+			select {
+			case <-t.Context().Done():
+				t.Fatalf("refresh connector agent heartbeat: %v", t.Context().Err())
+			case <-time.After(7 * time.Second):
+			}
 		}
-		return
 	}
 	hostProfile := connector.LocalOpsConfig{}
 	if path := strings.TrimSpace(os.Getenv("TRSTCTL_DOD_CONNECTOR_AGENT_HOST_PROFILE")); path != "" {

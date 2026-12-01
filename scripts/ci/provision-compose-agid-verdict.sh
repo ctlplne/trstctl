@@ -25,6 +25,7 @@ for attempt in {1..30}; do
   fi
   if (( attempt == 30 )); then
     cat "$tmp/copy.log" >&2
+    "${compose[@]}" ps --all trstctl >&2 || true
     echo "control plane did not publish its AGID verdict public key" >&2
     exit 1
   fi

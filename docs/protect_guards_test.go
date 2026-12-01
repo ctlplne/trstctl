@@ -3519,10 +3519,13 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		"Generate CycloneDX SBOM",
 		"cosign sign \"${GHCR_IMAGE}@${digest}\"",
 		"cosign attest --yes --predicate sbom.cyclonedx.json --type cyclonedx",
-		"helm package deploy/helm/trstctl",
+		"scripts/release/helm-chart-assets.sh",
 		"helm push",
 		"cosign sign \"${repo}@${digest}\"",
 	)
+	check("Helm chart package helper", read(t, "../scripts/release/helm-chart-assets.sh"),
+		"helm package deploy/helm/trstctl", "--version \"$version\"", "--app-version \"$version\"",
+		"sha256sum -c", "shasum -a 256 -c")
 
 	makefile := read(t, "../Makefile")
 	check("Makefile reproducible release gate", makefile,

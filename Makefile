@@ -659,7 +659,9 @@ vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 	@echo ">> ee/ unit tests (race + coverage floor $(EE_COVERAGE_MIN)%)"
 	@set -euo pipefail; \
-	packages=(); while IFS= read -r package; do packages+=("$$package"); done < <($(GO) list ./ee/... | rg -v '^trstctl[.]com/trstctl/ee/enterpriseauth$$'); \
+	packages=(); while IFS= read -r package; do \
+		if [ "$$package" != 'trstctl.com/trstctl/ee/enterpriseauth' ]; then packages+=("$$package"); fi; \
+	done < <($(GO) list ./ee/...); \
 	test "$${#packages[@]}" -gt 0; \
 	python3 scripts/ci/go-test-units.py --go '$(GO)' --parallelism 2 --timeout 10m --coverpkg './ee/...' --coverprofile $(COVERPROFILE).ee \
 		"$${packages[@]}" ./ee/enterpriseauth#0/3 ./ee/enterpriseauth#1/3 ./ee/enterpriseauth#2/3; \

@@ -155,22 +155,14 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		credential, err := newAutomationPassword(password)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = credential.destroy() }()
-		if err := property.set("Value", credential.variant()); err != nil {
-			return err
-		}
 		// Protect the owned credential before the first persisted write. IIS
-		// applies the WAS AES provider to applicationHost configuration passwords.
+		// applies the WAS provider to applicationHost configuration passwords.
 		metadata, err := newAutomationPublicString("encryptionProvider")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyAesProvider")
+		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
 		if err != nil {
 			return err
 		}
@@ -180,6 +172,14 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		applied.destroy()
+		credential, err := newAutomationPassword(password)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = credential.destroy() }()
+		if err := property.set("Value", credential.variant()); err != nil {
+			return err
+		}
 		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
 		if err != nil {

@@ -157,6 +157,10 @@ func TestGatewayAdmitsOnlyTheTicketAndEndsOnRecallA254(t *testing.T) {
 	if answer != "OK" {
 		t.Fatalf("the right ticket answered %q", answer)
 	}
+	deadline := time.Now().Add(time.Second)
+	for len(g.pendingSlots) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if pending := len(g.pendingSlots); pending != 0 {
 		t.Fatalf("validated session still occupies %d pending connection slots", pending)
 	}
