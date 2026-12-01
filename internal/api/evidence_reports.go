@@ -259,31 +259,43 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 		if head == 0 {
 			return nil
 		}
-		return a.log.ReplayThrough(readCtx, 1, head, func(e events.Event) error {
-			if e.TenantID != tenantID || e.Time.Before(from) || e.Time.After(through) {
-				return nil
-			}
-			for i, section := range tmpl.sections {
-				if !section.matches(e.Type) {
-					continue
+		// The tenant index selects source envelopes before protected bodies are
+		// opened; the report's time window then filters that tenant's view.
+		replay := func() error {
+			return a.log.ReplayTenantThrough(readCtx, tenantID, 1, head, func(e events.Event) error {
+				if e.TenantID != tenantID || e.Time.Before(from) || e.Time.After(through) {
+					return nil
 				}
-				t := &tallies[i]
-				t.byType[e.Type]++
-				outcome, subject := evidenceFields(e.Data)
-				if outcome != "" {
-					t.outcomes[outcome]++
-				}
-				if subject != "" && !t.seen[subject] {
-					if len(t.subjects) < evidenceSubjectLimit {
-						t.seen[subject] = true
-						t.subjects = append(t.subjects, subject)
-					} else {
-						t.more = true
+				for i, section := range tmpl.sections {
+					if !section.matches(e.Type) {
+						continue
+					}
+					t := &tallies[i]
+					t.byType[e.Type]++
+					outcome, subject := evidenceFields(e.Data)
+					if outcome != "" {
+						t.outcomes[outcome]++
+					}
+					if subject != "" && !t.seen[subject] {
+						if len(t.subjects) < evidenceSubjectLimit {
+							t.seen[subject] = true
+							t.subjects = append(t.subjects, subject)
+						} else {
+							t.more = true
+						}
 					}
 				}
+				return nil
+			})
+		}
+		for {
+			if err := replay(); !errors.Is(err, events.ErrTenantIndexBehind) {
+				return err
 			}
-			return nil
-		})
+			if err := readCtx.Err(); err != nil {
+				return err
+			}
+		}
 	})
 	if err != nil {
 		return EvidenceReport{}, err

@@ -199,6 +199,17 @@ func TestServedEvidenceReportTemplatesA252(t *testing.T) {
 		}
 	}
 
+	// The on-demand report remains available after the tenant index advances
+	// through more than one bounded source batch.
+	for range 1050 {
+		if _, err := h.log.Append(ctx, events.Event{
+			TenantID: "22222222-2222-4222-8222-222222222222", Type: projections.EventTenantRegistered,
+			SchemaVersion: 1, Data: []byte(`{"name":"other evidence tenant"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// On demand, unsigned, the same template over a chosen window.
 	var onDemand api.EvidenceReport
 	if err := json.Unmarshal(call(http.MethodGet, "/api/v1/reports/evidence/access_evidence?from="+url.QueryEscape(start.Format(time.RFC3339))+
