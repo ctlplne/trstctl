@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,18 +140,18 @@ func TestHostExecutorRefusesHAProxyConfigThatDiffersFromOperatorPin(t *testing.T
 }
 
 func TestHostExecutorBindsHAProxyMaterialToCertificateAndKey(t *testing.T) {
-	command, err := exec.LookPath("true")
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
-	commandBytes, err := os.ReadFile(command) // #nosec G304 -- copy the resolved local test executable into a regular fixture file.
-	if err != nil {
+	source := filepath.Join(root, "healthy-command.go")
+	if err := os.WriteFile(source, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command = filepath.Join(root, "true"+filepath.Ext(command))
-	if err := os.WriteFile(command, commandBytes, 0o700); err != nil { // #nosec G306 G703 -- this fixed file in the test's private directory needs execute permission (CWE-22, CWE-276).
-		t.Fatal(err)
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	command := filepath.Join(root, "healthy-command"+suffix)
+	if output, err := exec.Command("go", "build", "-o", command, source).CombinedOutput(); err != nil { // #nosec G204 -- fixed Go builder and test-owned paths produce a self-contained fixture executable (CWE-78).
+		t.Fatalf("build self-contained fixture command: %v: %s", err, output)
 	}
 	crtPath, configPath := filepath.Join(root, "server.pem"), filepath.Join(root, "haproxy.cfg")
 	target, err := json.Marshal(map[string]string{"crt_path": crtPath, "config_path": configPath})
