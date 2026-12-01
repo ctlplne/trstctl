@@ -41,3 +41,24 @@ func TestLiveStackOutlivesItsStartupDeadline(t *testing.T) {
 		t.Fatalf("an issuance after the startup deadline: %v", err)
 	}
 }
+
+func TestLiveIssuanceWaitsForItsOwnCompletedCertificate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	stack, err := startLiveEvalStack(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+
+	for range 5 {
+		if err := stack.issueOverServedAPI(); err != nil {
+			t.Fatalf("live issuance did not produce its exact certificate: %v", err)
+		}
+	}
+	missing, stop := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer stop()
+	if err := stack.waitForIssuedCertificate(missing, "missing-identity", "missing-transition"); err == nil {
+		t.Fatal("missing issuance was reported complete")
+	}
+}

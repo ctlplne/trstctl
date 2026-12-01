@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/app"
 	"trstctl.com/trstctl/internal/auth"
@@ -570,20 +573,51 @@ func (s *liveEvalStack) issueOverServedAPI() error {
 	if ident.ID == "" {
 		return fmt.Errorf("perf live: create identity returned empty id")
 	}
-	if err := s.doJSON(ctx, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", fmt.Sprintf("perf-live-issue-%d", n), map[string]any{
+	requestKey := fmt.Sprintf("perf-live-issue-%d", n)
+	if err := s.doJSON(ctx, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", requestKey, map[string]any{
 		"to":     "issued",
 		"reason": "perf live load",
 	}, http.StatusOK, nil); err != nil {
 		return err
 	}
-	attempted, err := s.srv.DispatchIssuanceOnce(ctx)
+	_, err := s.srv.DispatchIssuanceOnce(ctx)
 	if err != nil {
 		return err
 	}
-	if !attempted {
-		return fmt.Errorf("perf live: issued transition produced no pending built-in CA command")
+	return s.waitForIssuedCertificate(ctx, ident.ID, requestKey)
+}
+
+// waitForIssuedCertificate observes the exact transition's durable result.
+// Another dispatcher may already own its command, so an empty local claim is
+// neither success nor failure. A completed certificate and delivery are proof.
+func (s *liveEvalStack) waitForIssuedCertificate(ctx context.Context, identityID, requestKey string) error {
+	ticker := time.NewTicker(2 * time.Millisecond)
+	defer ticker.Stop()
+	lastStatus := "missing"
+	for {
+		result, err := s.store.GetIdentityIssuanceResult(ctx, liveTenantID, identityID, requestKey)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("perf live: read exact issuance result: %w", err)
+		}
+		if err == nil {
+			if result.Delivery == nil {
+				lastStatus = "missing delivery"
+			} else {
+				lastStatus = result.Delivery.Status
+				if lastStatus == "failed" || lastStatus == "cancelled" {
+					return fmt.Errorf("perf live: exact issuance delivery %s", lastStatus)
+				}
+				if lastStatus == "delivered" && result.Certificate != nil {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("perf live: exact issuance certificate incomplete (%s): %w", lastStatus, ctx.Err())
+		case <-ticker.C:
+		}
 	}
-	return nil
 }
 
 func (s *liveEvalStack) rotateSecretOverServedAPI() error {
