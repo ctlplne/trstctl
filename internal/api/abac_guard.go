@@ -55,7 +55,7 @@ func (a *API) checkABAC(ctx context.Context, r *http.Request, principal authz.Pr
 	}
 	d, err := a.abac.EvaluateDeny(ctx, in)
 	switch {
-	case errors.Is(err, bulkhead.ErrRejected):
+	case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 		return errStatus(http.StatusServiceUnavailable, "ABAC engine busy; retry")
 	case errors.Is(err, policy.ErrDecisionAuditUnavailable):
 		return errStatus(http.StatusServiceUnavailable, "ABAC decision audit unavailable; retry")

@@ -73,6 +73,9 @@ func NewABAC(cfg ABACConfig) (*ABACEngine, error) {
 	if module == "" {
 		module = BaseABACModule
 	}
+	if len(module) > policyModuleMaxBytes {
+		return nil, errors.New("policy: module exceeds the size limit")
+	}
 	q, err := restrictedRego("data.trstctl.abac", "trstctl.abac.rego", module).PrepareForEval(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("policy: compile abac module: %w", err)
@@ -91,15 +94,23 @@ func (e *ABACEngine) EvaluateDeny(ctx context.Context, in ABACInput) (ABACDecisi
 }
 
 func (e *ABACEngine) runDeny(ctx context.Context, in ABACInput) (ABACDecision, error) {
+	ctx, cancel := context.WithTimeout(ctx, policyDecisionTimeout)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return ABACDecision{Deny: true, Reason: "abac evaluation canceled"}, err
 	}
+	release, err := decisionBudget.acquireContext(ctx, in.TenantID)
+	if err != nil {
+		return ABACDecision{Deny: true, Reason: "abac engine busy"}, err
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
+		release()
 		return ABACDecision{Deny: true, Reason: "abac: bad input"}, err
 	}
 	var input map[string]any
 	if err := json.Unmarshal(raw, &input); err != nil {
+		release()
 		return ABACDecision{Deny: true, Reason: "abac: bad input"}, err
 	}
 
@@ -111,6 +122,7 @@ func (e *ABACEngine) runDeny(ctx context.Context, in ABACInput) (ABACDecision, e
 		return abacDecisionFrom(rs), nil
 	}
 	if e.pool == nil {
+		defer release()
 		return eval()
 	}
 	type result struct {
@@ -118,7 +130,8 @@ func (e *ABACEngine) runDeny(ctx context.Context, in ABACInput) (ABACDecision, e
 		err error
 	}
 	done := make(chan result, 1)
-	if err := e.pool.Submit(func() { d, err := eval(); done <- result{d, err} }); err != nil {
+	if err := e.pool.Submit(func() { defer release(); d, err := eval(); done <- result{d, err} }); err != nil {
+		release()
 		return ABACDecision{Deny: true, Reason: "abac engine busy"}, bulkhead.ErrRejected
 	}
 	select {

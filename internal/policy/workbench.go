@@ -69,6 +69,24 @@ const defaultDryRunTraceLimit = 80
 // enforcement engine. Compile/evaluation failures are returned as first-class
 // result.Error values so an authoring UI can show policy-error states as data.
 func DryRun(ctx context.Context, cfg DryRunConfig) (DryRunResult, error) {
+	if len(cfg.Module) > policyModuleMaxBytes {
+		return DryRunResult{}, errors.New("policy: module exceeds the size limit")
+	}
+	rawInput, err := json.Marshal(cfg.Input)
+	if err != nil {
+		return DryRunResult{}, fmt.Errorf("policy: encode dry-run input: %w", err)
+	}
+	if len(rawInput) > policyInputMaxBytes {
+		return DryRunResult{}, errors.New("policy: input exceeds the size limit")
+	}
+	tenantID, _ := cfg.Input["tenant_id"].(string)
+	release, err := dryRunBudget.acquire(tenantID)
+	if err != nil {
+		return DryRunResult{}, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, policyDryRunTimeout)
+	defer cancel()
 	kind := cfg.Kind
 	if kind == "" {
 		kind = DryRunKindLifecycle

@@ -35,9 +35,20 @@ hard startup error. Each tenant can author and activate a replacement through th
 Policy console. A draft has no effect on decisions. Each decision sees structured input (`action`, `profile`, `actor`,
 `tenant_id`, attributes) and is fail-closed: an evaluation error, ambiguous result, or
 overloaded pool all return *deny*. Evaluation runs in its own bounded lane, so overload
-is rejected fast instead of starving issuance, and every decision is recorded as an
+is refused within a short deadline instead of starving issuance, and every decision is recorded as an
 immutable `policy.decision` event. The default policy denies everything except
 revocation and permits issuance/deployment only when a profile is bound.
+
+Policy evaluation has a 750 ms deadline and allows at most two concurrent
+decisions per tenant, with four across the process. Short bursts wait within
+that deadline; a decision that cannot finish fails closed. Dry runs have a 2 s
+deadline, one concurrent run per tenant and two across the process. Dry-run
+inputs and policy modules are each limited to 64 KiB. `numbers.range` is not
+available in tenant modules because it can create an arbitrarily large sequence.
+Before upgrading, replace any rule that uses it with a bounded lookup or a
+finite set; a module containing it will fail compilation, and an active tenant
+module that cannot compile denies decisions until replaced.
+
 If the decision event cannot be appended, the served gate denies the operation
 with a retryable `503`; retry after event-log health is restored.
 

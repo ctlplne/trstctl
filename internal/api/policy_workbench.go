@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -60,6 +61,9 @@ func (a *API) dryRunPolicy(w http.ResponseWriter, r *http.Request) {
 			TraceLimit: req.TraceLimit,
 		})
 		if err != nil {
+			if errors.Is(err, policy.ErrPolicyEvaluationBusy) {
+				return 0, nil, errStatus(http.StatusServiceUnavailable, "policy workbench busy; retry")
+			}
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		summary := summarizePolicyDryRunInput(input, tenantID)

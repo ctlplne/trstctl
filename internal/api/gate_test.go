@@ -196,6 +196,14 @@ func TestGatePolicyShedFailsClosed(t *testing.T) {
 	}
 }
 
+func TestGatePolicyCapacityIsRetryable(t *testing.T) {
+	g := MutationGate{Policy: fakePolicy{allow: true, err: policy.ErrPolicyEvaluationBusy}}
+	ge := asGateErr(t, g.check(context.Background(), principalWith("bob", roleIssuer), gateTenant, "id-1", "issued", nil))
+	if ge == nil || ge.status != http.StatusServiceUnavailable {
+		t.Fatalf("bounded policy capacity must deny with 503, got %v", ge)
+	}
+}
+
 func TestGatePolicyErrorFailsClosed(t *testing.T) {
 	g := MutationGate{Policy: fakePolicy{allow: true, err: errors.New("boom")}}
 	ge := asGateErr(t, g.check(context.Background(), principalWith("bob", roleIssuer), gateTenant, "id-1", "issued", nil))

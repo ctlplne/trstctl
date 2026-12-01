@@ -276,7 +276,7 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 		in := g.abacInput(p, tenantID, identityID, action, permission, resource)
 		d, err := g.ABAC.EvaluateDeny(ctx, in)
 		switch {
-		case errors.Is(err, bulkhead.ErrRejected):
+		case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 			return nil, &gateError{status: http.StatusServiceUnavailable, detail: "ABAC engine busy; retry"}
 		case errors.Is(err, policy.ErrDecisionAuditUnavailable):
 			return nil, &gateError{status: http.StatusServiceUnavailable, detail: "ABAC decision audit unavailable; retry"}
@@ -304,7 +304,7 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 		}
 		d, err := g.Policy.Evaluate(ctx, in)
 		switch {
-		case errors.Is(err, bulkhead.ErrRejected):
+		case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 			// AN-7: the policy pool shed — fail closed with a retryable status.
 			return nil, &gateError{status: http.StatusServiceUnavailable, detail: "policy engine busy; retry"}
 		case errors.Is(err, policy.ErrDecisionAuditUnavailable):

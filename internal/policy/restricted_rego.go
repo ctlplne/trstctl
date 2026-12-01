@@ -18,7 +18,7 @@ func restrictedRego(query, filename, module string) *rego.Rego {
 	allowed := caps.Builtins[:0]
 	for _, builtin := range caps.Builtins {
 		switch builtin.Name {
-		case "http.send", "net.lookup_ip_addr", "print", "internal.print", "trace", "opa.runtime":
+		case "http.send", "net.lookup_ip_addr", "print", "internal.print", "trace", "opa.runtime", "numbers.range":
 			continue
 		}
 		allowed = append(allowed, builtin)

@@ -230,6 +230,9 @@ func New(cfg Config) (*Engine, error) {
 
 func compileLifecycleEngine(ctx context.Context, module string, pool *bulkhead.Pool, log *events.Log) (*Engine, ModuleInfo, error) {
 	module = moduleOrBase(module, BaseModule)
+	if len(module) > policyModuleMaxBytes {
+		return nil, ModuleInfo{}, errors.New("policy: module exceeds the size limit")
+	}
 	q, err := restrictedRego("data.trstctl.policy", "trstctl.policy.rego", module).PrepareForEval(ctx)
 	if err != nil {
 		return nil, ModuleInfo{}, fmt.Errorf("policy: compile module: %w", err)
@@ -409,16 +412,24 @@ func (e *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 }
 
 func (e *Engine) run(ctx context.Context, in Input) (Decision, error) {
+	ctx, cancel := context.WithTimeout(ctx, policyDecisionTimeout)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return Decision{Allow: false, Reason: "policy evaluation canceled"}, err
+	}
+	release, err := decisionBudget.acquireContext(ctx, in.TenantID)
+	if err != nil {
+		return Decision{Allow: false, Reason: "policy engine busy"}, err
 	}
 	// Convert through JSON so Rego sees the json-tagged field names (input.action, ...).
 	raw, err := json.Marshal(in)
 	if err != nil {
+		release()
 		return Decision{Reason: "policy: bad input"}, err
 	}
 	var input map[string]any
 	if err := json.Unmarshal(raw, &input); err != nil {
+		release()
 		return Decision{Reason: "policy: bad input"}, err
 	}
 
@@ -431,6 +442,7 @@ func (e *Engine) run(ctx context.Context, in Input) (Decision, error) {
 	}
 
 	if e.pool == nil {
+		defer release()
 		return eval()
 	}
 	// AN-7: evaluate on the bounded pool; a saturated pool sheds fast (fail closed).
@@ -439,7 +451,8 @@ func (e *Engine) run(ctx context.Context, in Input) (Decision, error) {
 		err error
 	}
 	done := make(chan result, 1)
-	if err := e.pool.Submit(func() { d, err := eval(); done <- result{d, err} }); err != nil {
+	if err := e.pool.Submit(func() { defer release(); d, err := eval(); done <- result{d, err} }); err != nil {
+		release()
 		return Decision{Allow: false, Reason: "policy engine busy"}, bulkhead.ErrRejected
 	}
 	select {
@@ -474,15 +487,23 @@ func (e *Engine) EvaluateNHIPosture(ctx context.Context, in Input) ([]PostureVio
 }
 
 func (e *Engine) evaluatePostureSet(ctx context.Context, in Input, set string, remediations map[string]bool) ([]PostureViolation, error) {
+	ctx, cancel := context.WithTimeout(ctx, policyDecisionTimeout)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	release, err := decisionBudget.acquireContext(ctx, in.TenantID)
+	if err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
+		release()
 		return nil, err
 	}
 	var input map[string]any
 	if err := json.Unmarshal(raw, &input); err != nil {
+		release()
 		return nil, err
 	}
 	eval := func() ([]PostureViolation, error) {
@@ -493,6 +514,7 @@ func (e *Engine) evaluatePostureSet(ctx context.Context, in Input, set string, r
 		return postureFrom(rs, set, remediations), nil
 	}
 	if e.pool == nil {
+		defer release()
 		return eval()
 	}
 	type result struct {
@@ -500,7 +522,8 @@ func (e *Engine) evaluatePostureSet(ctx context.Context, in Input, set string, r
 		err error
 	}
 	done := make(chan result, 1)
-	if err := e.pool.Submit(func() { v, err := eval(); done <- result{v, err} }); err != nil {
+	if err := e.pool.Submit(func() { defer release(); v, err := eval(); done <- result{v, err} }); err != nil {
+		release()
 		return nil, bulkhead.ErrRejected
 	}
 	select {
