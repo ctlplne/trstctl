@@ -812,7 +812,9 @@ func (d *issuanceDispatcher) executeKubernetesTLSAutoIssuanceRun(ctx context.Con
 		}
 		rep.Discovered++
 		status, reason := kubernetesTLSNotDelivered, kubernetesTLSNoClusterAgent
-		if delivery.ClusterAgentID != "" {
+		if delivery.ClusterAgentID != "" && !src.PreparationAuthorized {
+			reason = k8stls.PreparationGrantGuidance
+		} else if delivery.ClusterAgentID != "" {
 			if status, reason, err = d.deliverKubernetesTLSResource(ctx, tenantID, src, delivery, f); err != nil {
 				return rep, "", "", err
 			}

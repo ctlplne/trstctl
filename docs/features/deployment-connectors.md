@@ -1319,7 +1319,9 @@ previous certificate and key into the Secret from the agent's encrypted predeces
 ledger, so keep the agent's `--key` and `--host-rollback-dir` on persistent storage.
 
 A `k8s_ingress_gateway` discovery source bound to the agent creates these
-destinations for you, one per TLS block; see
+destinations for you, one per TLS block, after the source author passes
+`discovery:write`, `identities:write`, and `connectors:write` checks. Re-save
+older bound sources with those permissions before running them; see
 [Discovery and inventory](discovery-and-inventory.md). An issuer must transition
 each requested identity through the identity API before its first delivery. As for any host-executed
 first issuance, the source's owner must be ready for deployment (a current

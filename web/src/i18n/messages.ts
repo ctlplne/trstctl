@@ -7587,8 +7587,8 @@ export const messages = {
   },
   "discovery.k8sDelivery.body": {
     defaultMessage:
-      "Bind the host-role agent running in this cluster to deliver a certificate for each TLS block. The agent generates the key inside the cluster, sends only a certificate request and writes the Secret the TLS block names. Without an agent this source only inventories what it finds.",
-    description: "B15-L1: explains in-cluster delivery on the Kubernetes TLS source form; the control plane never holds the key.",
+      "Binding a cluster agent requires discovery:write, identities:write and connectors:write. The source prepares requested identities and targets; an issuer must approve first issuance through the identity transition API. The agent then generates the key in the cluster and writes the TLS Secret. Re-save older bound sources with these permissions before running them. Without an agent, this source only inventories TLS needs.",
+    description: "Explains source preparation permissions, guarded first issuance, and in-cluster key custody on the Kubernetes TLS source form.",
   },
   "discovery.k8sDelivery.agent": {
     defaultMessage: "Cluster agent",

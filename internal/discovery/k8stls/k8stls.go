@@ -25,6 +25,9 @@ const (
 	// identity that still needs its policy-governed first issuance.
 	FirstIssuanceGuidance = "issue the discovered identity through POST /api/v1/identities/{id}/transitions; " +
 		"policy and approvals are checked there, then run this source again"
+	// PreparationGrantGuidance describes an older bound source that needs an
+	// authorized replacement declaration before it may prepare identities.
+	PreparationGrantGuidance = "re-save this bound Kubernetes TLS source with identities:write and connectors:write; then run it again"
 	// MaxResources caps a single served source config so one run cannot exhaust the
 	// discovery worker lane.
 	MaxResources = 10000

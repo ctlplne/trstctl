@@ -698,6 +698,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	discoverySource := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/kind", opaque),
 		privacyRule("/name", opaque), privacyRule("/config", jsonID),
+		privacyRule("/preparation_authorized", opaque),
 	)
 	discoverySegment := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/name", token),

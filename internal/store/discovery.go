@@ -26,6 +26,7 @@ type DiscoverySource struct {
 	Kind                    string
 	Name                    string
 	Config                  json.RawMessage
+	PreparationAuthorized   bool
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 	ProjectionEventID       string
@@ -221,40 +222,44 @@ func (s *Store) ApplyDiscoverySourceUpsertedTx(ctx context.Context, tx pgx.Tx, s
 	}
 	err := tx.QueryRow(ctx,
 		`INSERT INTO discovery_sources
-		      (id, tenant_id, kind, name, config, created_at, updated_at,
+		      (id, tenant_id, kind, name, config, preparation_authorized, created_at, updated_at,
 		       projection_event_id, projection_event_sequence)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9)
+		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
 		 ON CONFLICT ON CONSTRAINT discovery_sources_pkey DO UPDATE
-		      SET kind = CASE WHEN $10 OR (
+		      SET kind = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.kind ELSE discovery_sources.kind END,
-		          name = CASE WHEN $10 OR (
+		          name = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.name ELSE discovery_sources.name END,
-		          config = CASE WHEN $10 OR (
+		          config = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.config ELSE discovery_sources.config END,
-		          updated_at = CASE WHEN $10 OR (
+		          preparation_authorized = CASE WHEN $11 OR (
+		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
+		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
+		          ) THEN EXCLUDED.preparation_authorized ELSE discovery_sources.preparation_authorized END,
+		          updated_at = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.updated_at ELSE discovery_sources.updated_at END,
-		          projection_event_id = CASE WHEN $10 THEN discovery_sources.projection_event_id WHEN (
+		          projection_event_id = CASE WHEN $11 THEN discovery_sources.projection_event_id WHEN (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.projection_event_id ELSE discovery_sources.projection_event_id END,
-		          projection_event_sequence = CASE WHEN $10 THEN discovery_sources.projection_event_sequence WHEN (
+		          projection_event_sequence = CASE WHEN $11 THEN discovery_sources.projection_event_sequence WHEN (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.projection_event_sequence ELSE discovery_sources.projection_event_sequence END
 		    WHERE discovery_sources.tenant_id = EXCLUDED.tenant_id
-		 RETURNING id::text, tenant_id::text, kind, name, config, created_at, updated_at,
+		 RETURNING id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at,
 		           COALESCE(projection_event_id, ''), projection_event_sequence`,
-		src.ID, src.TenantID, src.Kind, src.Name, normalizeJSON(src.Config), src.CreatedAt, src.UpdatedAt,
+		src.ID, src.TenantID, src.Kind, src.Name, normalizeJSON(src.Config), src.PreparationAuthorized, src.CreatedAt, src.UpdatedAt,
 		src.ProjectionEventID, eventSequence, manualWrite).
-		Scan(&applied.ID, &applied.TenantID, &applied.Kind, &applied.Name, &applied.Config,
+		Scan(&applied.ID, &applied.TenantID, &applied.Kind, &applied.Name, &applied.Config, &applied.PreparationAuthorized,
 			&applied.CreatedAt, &applied.UpdatedAt, &applied.ProjectionEventID, &appliedSequence)
 	if err != nil {
 		return discoveryDeclarationWriteError("source", err)
@@ -287,6 +292,7 @@ func validateDiscoverySourceProjectionResult(expected, applied DiscoverySource) 
 			applied.ID != expected.ID || applied.TenantID != expected.TenantID ||
 			applied.Kind != expected.Kind || applied.Name != expected.Name ||
 			!jsonValuesEqual(applied.Config, normalizeJSON(expected.Config)) ||
+			applied.PreparationAuthorized != expected.PreparationAuthorized ||
 			!applied.UpdatedAt.Equal(expected.UpdatedAt.UTC().Truncate(time.Microsecond)) {
 			return fmt.Errorf("%w: source %s event %s sequence %d differs from the accepted declaration",
 				ErrDiscoveryDeclarationEventConflict, expected.ID, expected.ProjectionEventID,
@@ -818,7 +824,7 @@ func (s *Store) GetDiscoverySource(ctx context.Context, tenantID, id string) (Di
 	var out DiscoverySource
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, config, created_at, updated_at
+			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources WHERE tenant_id = $1 AND id = $2`, tenantID, id), &out)
 	})
 	return out, err
@@ -831,7 +837,7 @@ func (s *Store) GetDiscoverySourceByName(ctx context.Context, tenantID, name str
 	var out DiscoverySource
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, config, created_at, updated_at
+			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources WHERE tenant_id = $1 AND name = $2`, tenantID, name), &out)
 	})
 	return out, err
@@ -852,7 +858,7 @@ func (s *Store) ListDiscoverySourcesPage(ctx context.Context, tenantID, afterID 
 	var out []DiscoverySource
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, config, created_at, updated_at
+			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources
 			  WHERE tenant_id = $1 AND id > $2
 			  ORDER BY discovery_sources.id LIMIT $3`, tenantID, afterID, limit)
@@ -1276,7 +1282,7 @@ func (s *Store) listDiscoveryMonitoringSourcesPage(ctx context.Context, tenantID
 
 func scanDiscoverySource(row rowScanner, src *DiscoverySource) error {
 	var cfg []byte
-	if err := row.Scan(&src.ID, &src.TenantID, &src.Kind, &src.Name, &cfg, &src.CreatedAt, &src.UpdatedAt); err != nil {
+	if err := row.Scan(&src.ID, &src.TenantID, &src.Kind, &src.Name, &cfg, &src.PreparationAuthorized, &src.CreatedAt, &src.UpdatedAt); err != nil {
 		return err
 	}
 	src.Config = json.RawMessage(cfg)

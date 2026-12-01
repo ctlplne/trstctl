@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom/coverage"
 	"trstctl.com/trstctl/internal/cloudentitlements/assessment"
 	"trstctl.com/trstctl/internal/cloudentitlements/azureiam"
@@ -64,13 +65,14 @@ func reservedProductDiscoveryDeclaration(kind, name string) (string, bool) {
 }
 
 type discoverySourceResponse struct {
-	ID        string          `json:"id"`
-	TenantID  string          `json:"tenant_id"`
-	Kind      string          `json:"kind"`
-	Name      string          `json:"name"`
-	Config    json.RawMessage `json:"config"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID                    string          `json:"id"`
+	TenantID              string          `json:"tenant_id"`
+	Kind                  string          `json:"kind"`
+	Name                  string          `json:"name"`
+	Config                json.RawMessage `json:"config"`
+	PreparationAuthorized bool            `json:"preparation_authorized,omitempty"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
 }
 
 type discoveryPlanPreviewResponse struct {
@@ -955,6 +957,29 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		kind := strings.TrimSpace(req.Kind)
+		preparationAuthorized := false
+		if kind == k8stls.SourceKind {
+			delivery, err := k8stls.DeliverySettings(cfg)
+			if err != nil {
+				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+			}
+			if delivery.ClusterAgentID != "" {
+				principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+				if !ok {
+					return 0, nil, errStatus(http.StatusUnauthorized, "authenticated principal is required")
+				}
+				scope := authz.Scope{TenantID: tenantID}
+				for _, permission := range []authz.Permission{authz.IdentitiesWrite, authz.ConnectorsWrite} {
+					if !principal.Can(permission, scope) {
+						return 0, nil, errStatus(http.StatusForbidden, "bound Kubernetes TLS source preparation requires "+string(permission))
+					}
+					if err := a.checkABAC(ctx, r, principal, permission, scope); err != nil {
+						return 0, nil, err
+					}
+				}
+				preparationAuthorized = true
+			}
+		}
 		if kind == "drift" {
 			if _, resolveErr := driftplan.ResolveForRoots(cfg, a.driftRoots); resolveErr != nil {
 				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
@@ -1034,6 +1059,7 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		}
 		src, err := a.orch.UpsertDiscoverySource(ctx, tenantID, store.DiscoverySource{
 			Kind: kind, Name: strings.TrimSpace(req.Name), Config: cfg,
+			PreparationAuthorized: preparationAuthorized,
 		})
 		if err != nil {
 			if errors.Is(err, orchestrator.ErrDiscoverySourceConfigTooLarge) {
@@ -1577,6 +1603,13 @@ func validateDiscoverySourceRequest(req discoverySourceRequest) (json.RawMessage
 	if err := json.Unmarshal(cfg, &obj); err != nil || obj == nil {
 		return nil, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if req.Kind == k8stls.SourceKind {
+		for key := range obj {
+			if strings.EqualFold(key, "preparation_authorized") {
+				return nil, errStatus(http.StatusBadRequest, "preparation_authorized is recorded by the server after permission checks")
+			}
+		}
+	}
 	if err := validateDiscoveryReferenceFieldsIn(cfg, "config"); err != nil {
 		return nil, err
 	}
@@ -1968,7 +2001,8 @@ func toDiscoverySourceResponse(src store.DiscoverySource) discoverySourceRespons
 	cfg := publicDiscoverySourceConfig(src.Kind, src.Config)
 	return discoverySourceResponse{
 		ID: src.ID, TenantID: src.TenantID, Kind: src.Kind, Name: src.Name,
-		Config: cfg, CreatedAt: src.CreatedAt, UpdatedAt: src.UpdatedAt,
+		Config: cfg, PreparationAuthorized: src.PreparationAuthorized,
+		CreatedAt: src.CreatedAt, UpdatedAt: src.UpdatedAt,
 	}
 }
 

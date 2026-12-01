@@ -2384,7 +2384,8 @@ func componentSchemas() map[string]*Schema {
 	discoverySourceKinds := sourcecatalog.Kinds()
 	discoverySource := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: discoverySourceKinds},
-		"name": str(), "config": {Type: "object"}, "created_at": timestamp(), "updated_at": timestamp(),
+		"name": str(), "config": {Type: "object"}, "preparation_authorized": {Type: "boolean"},
+		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "id", "tenant_id", "kind", "name", "config", "created_at", "updated_at")
 	discoverySourceReq := object(map[string]*Schema{
 		"kind": {Type: "string", Enum: discoverySourceKinds}, "name": str(), "config": {Type: "object"},

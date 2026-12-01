@@ -145,7 +145,7 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"cloud certificate providers returned no certificates", "cloud secret-manager providers returned no certificate secrets":
 		return detail
 	}
-	if detail == k8stls.FirstIssuanceGuidance && authority.KubernetesNamespaces != nil {
+	if (detail == k8stls.FirstIssuanceGuidance || detail == k8stls.PreparationGrantGuidance) && authority.KubernetesNamespaces != nil {
 		return detail
 	}
 	if total := discoveryK8sTotal.FindString(detail); total != "" {

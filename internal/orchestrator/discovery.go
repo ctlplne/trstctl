@@ -224,6 +224,7 @@ func (o *Orchestrator) upsertDiscoverySourceFenced(ctx context.Context, tenantID
 	}
 	payload, err := json.Marshal(projections.DiscoverySourceUpserted{
 		ID: id, Kind: in.Kind, Name: name, Config: cfg,
+		PreparationAuthorized: in.PreparationAuthorized,
 	})
 	if err != nil {
 		return store.DiscoverySource{}, err
@@ -234,7 +235,8 @@ func (o *Orchestrator) upsertDiscoverySourceFenced(ctx context.Context, tenantID
 	}
 	return store.DiscoverySource{
 		ID: id, TenantID: tenantID, Kind: in.Kind, Name: name, Config: cfg,
-		CreatedAt: ev.Time, UpdatedAt: ev.Time,
+		PreparationAuthorized: in.PreparationAuthorized,
+		CreatedAt:             ev.Time, UpdatedAt: ev.Time,
 	}, nil
 }
 

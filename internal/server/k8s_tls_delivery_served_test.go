@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -13,13 +14,24 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
 )
+
+type kubernetesTLSPreparationDeny struct{}
+
+func (kubernetesTLSPreparationDeny) EvaluateDeny(_ context.Context, in policy.ABACInput) (policy.ABACDecision, error) {
+	if in.Permission == "identities:write" && in.Resource["request.path"] == "/api/v1/discovery/sources" {
+		return policy.ABACDecision{Deny: true, Reason: "identity preparation is restricted"}, nil
+	}
+	return policy.ABACDecision{}, nil
+}
 
 type kubernetesTLSRun struct {
 	Status        string `json:"status"`
@@ -122,7 +134,7 @@ func issueDiscoveredKubernetesTLSIdentity(t *testing.T, h *servedHarness, token,
 	}
 }
 
-func TestServedKubernetesTLSFirstIssuanceRequiresIdentityTransition(t *testing.T) {
+func TestServedKubernetesTLSPreparationRequiresAuthorizedSource(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 	discovery := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
@@ -134,8 +146,155 @@ func TestServedKubernetesTLSFirstIssuanceRequiresIdentityTransition(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	config := map[string]any{
+		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
+		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
+			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
+	}
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", discovery,
+		map[string]any{"name": "bound-source", "kind": "k8s_ingress_gateway", "config": config})
+	if status != http.StatusForbidden {
+		t.Fatalf("source preparation without write grants = %d %s, want refusal", status, body)
+	}
+	if _, err := h.store.GetDiscoverySourceByName(ctx, h.tenant, "bound-source"); !store.IsNotFound(err) {
+		t.Fatalf("refused source was recorded: %v", err)
+	}
+	identityOnly := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write")
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", identityOnly,
+		map[string]any{"name": "bound-source", "kind": "k8s_ingress_gateway", "config": config})
+	if status != http.StatusForbidden || !strings.Contains(string(body), "connectors:write") {
+		t.Fatalf("source preparation without connector authority = %d %s, want permission refusal", status, body)
+	}
+	config["preparation_authorized"] = true
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", discovery,
+		map[string]any{"name": "bound-source", "kind": "k8s_ingress_gateway", "config": config})
+	if status != http.StatusBadRequest {
+		t.Fatalf("client-supplied preparation grant = %d %s, want invalid config", status, body)
+	}
+}
+
+func TestServedKubernetesTLSPreparationHonorsABAC(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.APIOptions = append(d.APIOptions, api.WithABACDenyOverlay(kubernetesTLSPreparationDeny{}, nil, nil))
+	})
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", token,
+		map[string]any{"name": "abac-bound-source", "kind": "k8s_ingress_gateway", "config": map[string]any{
+			"cluster_agent_id": uuid.NewString(), "owner_id": uuid.NewString(),
+			"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
+				"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
+		}})
+	if status != http.StatusForbidden || !strings.Contains(string(body), "identity preparation is restricted") {
+		t.Fatalf("ABAC-denied source preparation = %d %s, want refusal", status, body)
+	}
+	if _, err := h.store.GetDiscoverySourceByName(t.Context(), h.tenant, "abac-bound-source"); !store.IsNotFound(err) {
+		t.Fatalf("ABAC-denied source was recorded: %v", err)
+	}
+}
+
+func TestServedKubernetesTLSOlderSourceRequiresAuthorizedReplacement(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	discovery := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	agent := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "cluster-agent", Status: "active", Roles: []string{"host"}}
+	if err := h.store.UpsertAgent(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, string(store.OwnerTeam), "Payments Team", "payments@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := map[string]any{
+		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
+		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
+			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
+	}
+	wire, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := h.srv.orch.UpsertDiscoverySource(ctx, h.tenant, store.DiscoverySource{
+		Kind: "k8s_ingress_gateway", Name: "older-bound-source", Config: wire,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ref := "Ingress:payments/web"
-	source := createKubernetesTLSSource(t, h, discovery, map[string]any{
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/discovery/schedules", discovery,
+		"older-bound-source-schedule", map[string]any{
+			"source_id": source.ID, "name": "older-bound-source-schedule", "interval_seconds": 300, "enabled": true,
+		})
+	if status != http.StatusCreated {
+		t.Fatalf("create older source schedule = %d %s", status, body)
+	}
+	if n, err := h.srv.RunDiscoverySchedulerOnce(ctx); err != nil || n < 1 {
+		t.Fatalf("schedule queued %d runs: %v", n, err)
+	}
+	if err := h.srv.Drain(ctx); err != nil {
+		t.Fatalf("drain scheduled source: %v", err)
+	}
+	scheduled, err := h.store.GetLatestDiscoveryRunForSource(ctx, h.tenant, source.ID)
+	if err != nil || scheduled.RequestedBy != discoverySchedulerActor || scheduled.Status != "partial" {
+		t.Fatalf("scheduled older source = %+v err=%v, want refused preparation", scheduled, err)
+	}
+	if _, err := h.store.GetIdentity(ctx, h.tenant, kubernetesTLSStableID(h.tenant, source.ID, ref, "identity")); !store.IsNotFound(err) {
+		t.Fatalf("scheduled older source prepared an identity: %v", err)
+	}
+	run := runKubernetesTLSSource(t, h, discovery, source.ID)
+	if run.Status != "partial" || len(run.TargetResults) != 1 || run.TargetResults[0].Status != "not_delivered" ||
+		!strings.Contains(run.TargetResults[0].Error, "re-save this bound Kubernetes TLS source") {
+		t.Fatalf("older source run = %+v, want authorized replacement guidance", run)
+	}
+	if _, err := h.store.GetIdentity(ctx, h.tenant, kubernetesTLSStableID(h.tenant, source.ID, ref, "identity")); !store.IsNotFound(err) {
+		t.Fatalf("older source prepared an identity: %v", err)
+	}
+	if _, err := h.store.GetDeploymentTarget(ctx, h.tenant, kubernetesTLSStableID(h.tenant, source.ID, ref, "target")); !store.IsNotFound(err) {
+		t.Fatalf("older source prepared a target: %v", err)
+	}
+	if jobs := queuedClusterRenewals(t, h); len(jobs) != 0 {
+		t.Fatalf("%d cluster jobs from older source, want none", len(jobs))
+	}
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", preparer,
+		map[string]any{"name": "older-bound-source", "kind": "k8s_ingress_gateway", "config": config})
+	if status != http.StatusCreated {
+		t.Fatalf("authorized replacement = %d %s", status, body)
+	}
+	var replacement struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &replacement); err != nil || replacement.ID != source.ID {
+		t.Fatalf("authorized replacement identity = %s, %v, want %s", replacement.ID, err, source.ID)
+	}
+	stored, err := h.store.GetDiscoverySource(ctx, h.tenant, source.ID)
+	if err != nil || !stored.PreparationAuthorized {
+		t.Fatalf("authorized source grant was not projected: source=%+v err=%v", stored, err)
+	}
+	run = runKubernetesTLSSource(t, h, discovery, source.ID)
+	if run.Status != "partial" || len(run.TargetResults) != 1 ||
+		!strings.Contains(run.TargetResults[0].Error, "identity through POST") {
+		t.Fatalf("authorized replacement run = %+v, want requested identity guidance", run)
+	}
+	if _, err := h.store.GetIdentity(ctx, h.tenant, kubernetesTLSStableID(h.tenant, source.ID, ref, "identity")); err != nil {
+		t.Fatalf("authorized source did not prepare an identity: %v", err)
+	}
+}
+
+func TestServedKubernetesTLSFirstIssuanceRequiresIdentityTransition(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	discovery := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
+	agent := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "cluster-agent", Status: "active", Roles: []string{"host"}}
+	if err := h.store.UpsertAgent(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, string(store.OwnerTeam), "Payments Team", "payments@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "Ingress:payments/web"
+	source := createKubernetesTLSSource(t, h, preparer, map[string]any{
 		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
 		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
 			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
@@ -180,6 +339,7 @@ func TestServedKubernetesTLSRunQueuesDeliveryToTheClusterAgent(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "certs:read", "identities:read")
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
 	agent := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "cluster-agent", Status: "active", Roles: []string{"host"}}
 	if err := h.store.UpsertAgent(ctx, agent); err != nil {
 		t.Fatal(err)
@@ -188,7 +348,7 @@ func TestServedKubernetesTLSRunQueuesDeliveryToTheClusterAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceID := createKubernetesTLSSource(t, h, tok, map[string]any{
+	sourceID := createKubernetesTLSSource(t, h, preparer, map[string]any{
 		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
 		"verify_address": "ingress-nginx-controller.ingress-nginx.svc:443",
 		"resources": []map[string]any{
@@ -256,6 +416,7 @@ func TestServedKubernetesTLSRunRefusesAnAgentThatCannotDeliver(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
 	relay := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "network-relay", Status: "active", Roles: []string{"network"}}
 	if err := h.store.UpsertAgent(ctx, relay); err != nil {
 		t.Fatal(err)
@@ -264,7 +425,7 @@ func TestServedKubernetesTLSRunRefusesAnAgentThatCannotDeliver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceID := createKubernetesTLSSource(t, h, tok, map[string]any{
+	sourceID := createKubernetesTLSSource(t, h, preparer, map[string]any{
 		"cluster_agent_id": relay.ID, "owner_id": owner.ID,
 		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
 			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
@@ -316,6 +477,7 @@ func TestServedKubernetesTLSRunWaitsForAnAttestedOwner(t *testing.T) {
 	})
 	ctx := t.Context()
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "owners:write")
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
 	agent := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "cluster-agent", Status: "active", Roles: []string{"host"}}
 	if err := h.store.UpsertAgent(ctx, agent); err != nil {
 		t.Fatal(err)
@@ -330,7 +492,7 @@ func TestServedKubernetesTLSRunWaitsForAnAttestedOwner(t *testing.T) {
 	if status != http.StatusCreated || json.Unmarshal(body, &owner) != nil || owner.ID == "" {
 		t.Fatalf("create owner = %d %s", status, body)
 	}
-	sourceID := createKubernetesTLSSource(t, h, tok, map[string]any{
+	sourceID := createKubernetesTLSSource(t, h, preparer, map[string]any{
 		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
 		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
 			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
@@ -383,6 +545,7 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 	ctx := t.Context()
 	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, agentJobKindEndpointRenew)
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	preparer := seedScopedToken(t, h.store, h.tenant, "discovery:write", "identities:write", "connectors:write")
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "cluster-agent-test", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +554,7 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceID := createKubernetesTLSSource(t, h.servedHarness, tok, map[string]any{
+	sourceID := createKubernetesTLSSource(t, h.servedHarness, preparer, map[string]any{
 		"cluster_agent_id": agentID, "owner_id": owner.ID,
 		"verify_address": "ingress-nginx-controller.ingress-nginx.svc:443",
 		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments-handshake", "name": "web",

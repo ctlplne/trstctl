@@ -3101,10 +3101,11 @@ type ProfileEditApprovalApproved struct {
 
 // DiscoverySourceUpserted is the payload of discovery.source.upserted.
 type DiscoverySourceUpserted struct {
-	ID     string          `json:"id"`
-	Kind   string          `json:"kind"`
-	Name   string          `json:"name"`
-	Config json.RawMessage `json:"config"`
+	ID                    string          `json:"id"`
+	Kind                  string          `json:"kind"`
+	Name                  string          `json:"name"`
+	Config                json.RawMessage `json:"config"`
+	PreparationAuthorized bool            `json:"preparation_authorized,omitempty"`
 }
 
 // DiscoverySegmentUpserted is the operator-declared scan denominator. Sweep
@@ -8127,7 +8128,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if err := p.store.ApplyDiscoverySourceUpsertedTx(ctx, tx, store.DiscoverySource{
 			ID: pl.ID, TenantID: e.TenantID, Kind: pl.Kind, Name: pl.Name,
-			Config: pl.Config, CreatedAt: e.Time, UpdatedAt: e.Time,
+			Config: pl.Config, PreparationAuthorized: pl.PreparationAuthorized,
+			CreatedAt: e.Time, UpdatedAt: e.Time,
 			ProjectionEventID: e.ID, ProjectionEventSequence: e.Sequence,
 		}); err != nil {
 			return err
