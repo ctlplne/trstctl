@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ApiError } from "@/lib/api";
@@ -709,15 +709,14 @@ describe("incident response served execution surface", () => {
 
     expect(await screen.findByRole("heading", { name: "SIEM / SOAR / ITSM dispatch" })).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Response title"), "Contain compromised payments credential");
-    await user.type(screen.getByLabelText("Response summary"), "Rotate, revoke, page responders, and open investigation.");
-    await user.type(screen.getAllByLabelText("Correlation ID")[0], "INC-2026-1001");
-    await user.type(screen.getByLabelText("Evidence references"), "incident/exec-1, audit/event-2");
-    await user.type(screen.getByLabelText("Splunk HEC endpoint"), "https://splunk.example/services/collector");
-    await user.type(screen.getByLabelText("Jira endpoint"), "https://jira.example");
-    await user.clear(screen.getByLabelText("Jira project"));
-    await user.type(screen.getByLabelText("Jira project"), "SEC");
-    await user.type(screen.getAllByLabelText("ServiceNow instance")[0], "https://now.example");
+    fireEvent.change(screen.getByLabelText("Response title"), { target: { value: "Contain compromised payments credential" } });
+    fireEvent.change(screen.getByLabelText("Response summary"), { target: { value: "Rotate, revoke, page responders, and open investigation." } });
+    fireEvent.change(screen.getAllByLabelText("Correlation ID")[0], { target: { value: "INC-2026-1001" } });
+    fireEvent.change(screen.getByLabelText("Evidence references"), { target: { value: "incident/exec-1, audit/event-2" } });
+    fireEvent.change(screen.getByLabelText("Splunk HEC endpoint"), { target: { value: "https://splunk.example/services/collector" } });
+    fireEvent.change(screen.getByLabelText("Jira endpoint"), { target: { value: "https://jira.example" } });
+    fireEvent.change(screen.getByLabelText("Jira project"), { target: { value: "SEC" } });
+    fireEvent.change(screen.getAllByLabelText("ServiceNow instance")[0], { target: { value: "https://now.example" } });
     await user.click(screen.getByRole("button", { name: "Dispatch response" }));
 
     await waitFor(() =>
