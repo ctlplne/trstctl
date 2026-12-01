@@ -147,6 +147,14 @@ func (p *DriftEventProjection) Apply(_ context.Context, ev eventspec.Event) erro
 	return p.projection.Apply(ev)
 }
 
+// Validate checks a candidate without advancing the in-memory drift fold.
+func (p *DriftEventProjection) Validate(_ context.Context, ev eventspec.Event) error {
+	if p == nil || p.projection == nil {
+		return nil
+	}
+	return p.projection.Validate(ev)
+}
+
 func (p *DriftEventProjection) ReplayWatermark() uint64 {
 	if p == nil || p.projection == nil {
 		return 0
@@ -172,41 +180,72 @@ func (p *DriftProjection) Apply(ev eventspec.Event) error {
 	if ev.Sequence != 0 && ev.Sequence <= p.watermark {
 		return ErrReplayRegressed
 	}
-	tenantID := strings.TrimSpace(ev.TenantID)
+	change, err := decodeDriftChange(ev)
+	if err != nil {
+		return err
+	}
 	switch ev.Type {
 	case witness.EventTypeWitnessRecorded:
-		var payload witness.WitnessRecorded
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return err
-		}
-		var err error
-		tenantID, err = driftTenant(ev, payload.TenantID)
-		if err != nil {
-			return err
-		}
-		payload.TenantID = tenantID
-		p.applyWitnessRecorded(ev, payload)
+		p.applyWitnessRecorded(ev, *change.witness)
 	case quarantine.EventTypeCompleted:
-		var payload quarantine.Completed
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return err
-		}
-		var err error
-		tenantID, err = driftTenant(ev, payload.TenantID)
-		if err != nil {
-			return err
-		}
-		payload.TenantID = tenantID
-		p.applyCompletion(ev, payload)
+		p.applyCompletion(ev, *change.completed)
 	default:
 	}
 	if ev.Sequence > p.watermark {
 		p.watermark = ev.Sequence
 	}
-	if tenantID != "" && ev.Sequence > p.tenantWatermarks[tenantID] {
-		p.tenantWatermarks[tenantID] = ev.Sequence
+	if change.tenantID != "" && ev.Sequence > p.tenantWatermarks[change.tenantID] {
+		p.tenantWatermarks[change.tenantID] = ev.Sequence
 	}
 	return nil
+}
+
+func (p *DriftProjection) Validate(ev eventspec.Event) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if ev.Sequence != 0 && ev.Sequence <= p.watermark {
+		return ErrReplayRegressed
+	}
+	_, err := decodeDriftChange(ev)
+	return err
+}
+
+type driftChange struct {
+	tenantID  string
+	witness   *witness.WitnessRecorded
+	completed *quarantine.Completed
+}
+
+func decodeDriftChange(ev eventspec.Event) (driftChange, error) {
+	change := driftChange{tenantID: strings.TrimSpace(ev.TenantID)}
+	switch ev.Type {
+	case witness.EventTypeWitnessRecorded:
+		var payload witness.WitnessRecorded
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			return driftChange{}, err
+		}
+		tenantID, err := driftTenant(ev, payload.TenantID)
+		if err != nil {
+			return driftChange{}, err
+		}
+		payload.TenantID = tenantID
+		change.tenantID, change.witness = tenantID, &payload
+	case quarantine.EventTypeCompleted:
+		var payload quarantine.Completed
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			return driftChange{}, err
+		}
+		tenantID, err := driftTenant(ev, payload.TenantID)
+		if err != nil {
+			return driftChange{}, err
+		}
+		payload.TenantID = tenantID
+		change.tenantID, change.completed = tenantID, &payload
+	}
+	return change, nil
 }
 
 // Snapshot is the deployment-wide diagnostic view. Served tenant routes must

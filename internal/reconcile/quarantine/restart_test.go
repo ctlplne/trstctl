@@ -293,6 +293,13 @@ func TestQuarantineStateProjection_TenantBinding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			state := quarantine.NewMemoryState()
 			proj := quarantine.NewStateProjection(state)
+			validationErr := proj.Validate(ctx, tc.event)
+			if tc.wantErr != (validationErr != nil) {
+				t.Fatalf("Validate err = %v, wantErr = %v", validationErr, tc.wantErr)
+			}
+			if open, _ := state.HasOpenTenantQuarantine(ctx, "tenant-a"); open || proj.ReplayWatermark() != 0 {
+				t.Fatal("validation changed containment or replay watermark")
+			}
 			err := proj.Apply(ctx, tc.event)
 			if tc.wantErr != (err != nil) {
 				t.Fatalf("Apply err = %v, wantErr = %v", err, tc.wantErr)

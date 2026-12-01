@@ -4577,8 +4577,9 @@ func (p *Projector) pairVerifierFor(ctx context.Context) func(context.Context, s
 // that consume the AN-2 event stream but own their own materialization. Edition
 // packages can register one through the tagged attach path; core only calls the
 // interface and does not know the projection's domain. A projection attached
-// to a served event source must also implement TransactionalEventProjection so
-// append admission can preview it before the immutable event is published.
+// to a served event source must also implement TransactionalEventProjection,
+// PreappendTransactionalEventProjection or PreappendValidatingEventProjection
+// so append admission can validate it before the immutable event is published.
 type EventProjection interface {
 	Name() string
 	Reset(context.Context) error
@@ -4602,6 +4603,22 @@ type TransactionalEventProjection interface {
 	EventProjection
 	ResetTx(context.Context, pgx.Tx) error
 	ApplyTx(context.Context, pgx.Tx, eventspec.Event) error
+}
+
+// PreappendTransactionalEventProjection validates a candidate using the
+// producer's tenant transaction without changing its live in-memory fold.
+// It does not claim the atomic rebuild contract of TransactionalEventProjection.
+type PreappendTransactionalEventProjection interface {
+	EventProjection
+	PreviewTx(context.Context, pgx.Tx, eventspec.Event) error
+}
+
+// PreappendValidatingEventProjection is for an in-memory fold with no SQL read
+// model to stage. Validate must perform every fallible input check in Apply
+// without changing state; a rejected candidate then never reaches the log.
+type PreappendValidatingEventProjection interface {
+	EventProjection
+	Validate(context.Context, eventspec.Event) error
 }
 
 // TransactionalTenantLifecycleProjection is the explicit opt-in for an

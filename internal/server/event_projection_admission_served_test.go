@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -71,6 +73,36 @@ func TestDirectEventAdmissionChecksReadModelBeforePublication(t *testing.T) {
 	}
 	if after, err := log.LastSequence(ctx); err != nil || after != before {
 		t.Fatalf("source head after rejected candidate = %d, err=%v, want %d", after, err, before)
+	}
+}
+
+func TestServedApprovalRequestUsesProducerTransaction(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	before, err := h.log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := h.srv.orch.EnsureOperationApprovalRequest(ctx, h.tenant, orchestrator.OperationApprovalIntent{
+		ResourceKind: "managed_key", ResourceID: "key:approval-transaction", Action: "rotate",
+		Requester: "operator", FromState: "current", ToState: "pending", TargetVersion: 1,
+		RequiredApprovals: 2, TTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("record approval request through served event admission: %v", err)
+	}
+	if request.ID == "" || request.IntentDigest == "" {
+		t.Fatalf("approval request missing durable identity: %+v", request)
+	}
+	retained, found, err := h.log.EventByID(ctx, request.ID)
+	if err != nil || !found || retained.Type != projections.EventApprovalRequested {
+		t.Fatalf("approval source event: found=%t event=%+v err=%v", found, retained, err)
+	}
+	if after, err := h.log.LastSequence(ctx); err != nil || after != before+1 {
+		t.Fatalf("approval source head = %d, err=%v, want %d", after, err, before+1)
+	}
+	if _, err := h.store.GetOperationApproval(ctx, h.tenant, request.ID); err != nil {
+		t.Fatalf("approval read model: %v", err)
 	}
 }
 
@@ -570,6 +602,122 @@ func TestAttachedProjectorValidatesDirectEvent(t *testing.T) {
 type admissionExtensionPreview struct{ applied int }
 
 type admissionWithoutTransaction struct{ applied int }
+
+type admissionReadOnlyFold struct{ validated, applied int }
+
+func (*admissionReadOnlyFold) Name() string                { return "admission-read-only-fold" }
+func (*admissionReadOnlyFold) Reset(context.Context) error { return nil }
+func (p *admissionReadOnlyFold) Apply(context.Context, events.Event) error {
+	p.applied++
+	return nil
+}
+func (p *admissionReadOnlyFold) Validate(_ context.Context, event events.Event) error {
+	p.validated++
+	if event.Type == projections.EventOwnerCreated && bytes.Contains(event.Data, []byte(`"name":"Refused"`)) {
+		return errors.New("read-only fold rejected owner data")
+	}
+	return nil
+}
+
+func TestEventAdmissionValidatesReadOnlyFoldBeforePublish(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	fold := &admissionReadOnlyFold{}
+	runtime.attachAdmissionProjector(projections.New(h.store,
+		projections.WithCanonicalEventSource(log), projections.WithEventProjection(fold)))
+	appendOwner := func(name string) error {
+		data, err := json.Marshal(projections.OwnerCreated{ID: uuid.NewString(), Kind: "Service", Name: name})
+		if err != nil {
+			return err
+		}
+		_, err = log.Append(ctx, events.Event{Type: projections.EventOwnerCreated, TenantID: h.tenant, Data: data})
+		return err
+	}
+	if err := appendOwner("Refused"); err == nil {
+		t.Fatal("read-only validation accepted rejected owner data")
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 0 {
+		t.Fatalf("rejected source head = %d, err=%v", head, err)
+	}
+	if err := appendOwner("Expected"); err != nil {
+		t.Fatalf("validated owner append: %v", err)
+	}
+	if head, err := log.LastSequence(ctx); err != nil || head != 1 {
+		t.Fatalf("validated source head = %d, err=%v", head, err)
+	}
+	if fold.validated != 2 || fold.applied != 0 {
+		t.Fatalf("fold validation=%d application=%d, want 2 and 0", fold.validated, fold.applied)
+	}
+}
+
+func TestEventAdmissionPreviewsPQCProgressBeforePublish(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	runtime := &eventProtectionRuntime{}
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(h.store,
+			func() tenantseal.Access { return publicJournalIngressAccess{} }, runtime.admissionProjector))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	progress := pqcmigration.NewProgressProjection(h.store)
+	runtime.attachAdmissionProjector(projections.New(h.store,
+		projections.WithCanonicalEventSource(log), pqcmigration.WithProgressProjection(progress)))
+	prepared, err := json.Marshal(pqcmigration.TLSFindingPrepared{
+		RunID: "run", AssetID: "asset", FindingKind: "protocol", TargetID: "target",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, events.Event{Type: pqcmigration.EventTLSFindingPrepared,
+		TenantID: h.tenant, Data: prepared}); err != nil {
+		t.Fatalf("prepared progress event admission: %v", err)
+	}
+	if got := progress.Snapshot(h.tenant, "run"); len(got) != 0 {
+		t.Fatalf("admission advanced progress before durable replay: %+v", got)
+	}
+	before, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !projections.OrdinaryExtensionCandidate(events.Event{Type: pqcmigration.EventTLSFindingCompleted, TenantID: h.tenant}) {
+		t.Fatal("PQC completion did not enter extension admission")
+	}
+	candidate := events.Event{Type: pqcmigration.EventTLSFindingCompleted,
+		TenantID: h.tenant, Data: []byte(`{"intent":{"run_id":"run","asset_id":"asset","finding_kind":"unsupported"}}`)}
+	if !projections.OrdinaryExtensionCandidate(candidate) {
+		t.Fatal("PQC completion candidate did not enter extension admission")
+	}
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return progress.PreviewTx(ctx, tx, candidate)
+	}); err == nil {
+		t.Fatal("progress SQL preview accepted an unsupported kind")
+	}
+	preview := candidate
+	preview.ID, preview.Sequence, preview.Time = uuid.NewString(), before+1, time.Now().UTC()
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return runtime.admissionProjector().PreviewTransactionalExtensionsTx(ctx, tx, preview)
+	}); err == nil {
+		t.Fatal("attached projection preview accepted an unsupported kind")
+	}
+	if _, err := log.Append(ctx, candidate); err == nil {
+		t.Fatal("progress completion with an unsupported kind passed admission")
+	}
+	if after, err := log.LastSequence(ctx); err != nil || after != before {
+		t.Fatalf("source head after rejected progress = %d, err=%v, want %d", after, err, before)
+	}
+}
 
 func (*admissionWithoutTransaction) Name() string                { return "admission-without-transaction" }
 func (*admissionWithoutTransaction) Reset(context.Context) error { return nil }

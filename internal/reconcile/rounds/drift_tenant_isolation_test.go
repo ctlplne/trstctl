@@ -42,6 +42,12 @@ func TestDriftRejectsEventAndPayloadTenantMismatchWithoutChangingState(t *testin
 				ev = completionEvent(t, 2, at.Add(time.Minute), "tenant-a", "existing")
 			}
 			ev.TenantID = "tenant-b"
+			if err := p.Validate(ev); err == nil {
+				t.Error("validation accepted an event whose tenant does not match its payload")
+			}
+			if after := p.Snapshot(); !reflect.DeepEqual(before, after) {
+				t.Errorf("validation changed drift state: before=%+v after=%+v", before, after)
+			}
 			if err := p.Apply(ev); err == nil {
 				t.Error("event envelope and payload name different tenants but projection accepted the event")
 			}

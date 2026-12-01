@@ -203,14 +203,7 @@ func (p *ProgressProjection) applyCertificateRolledBack(ctx context.Context, ev 
 	}
 	if p.store != nil {
 		if err := p.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
-			return p.store.ApplyCryptoAssetRolledBackTx(ctx, tx, store.CryptoAsset{
-				ID: completed.Restored.ID, TenantID: ev.TenantID, Kind: completed.Restored.Kind,
-				Location: completed.Restored.Location, CertificateFingerprint: completed.Restored.CertificateFingerprint,
-				Algorithm: completed.Restored.Algorithm, KeyBits: completed.Restored.KeyBits,
-				Protocol: completed.Restored.Protocol, Cipher: completed.Restored.Cipher, Library: completed.Restored.Library,
-				Strength: completed.Restored.Strength, QuantumVulnerable: completed.Restored.QuantumVulnerable,
-				OutOfPolicy: completed.Restored.OutOfPolicy, Reasons: completed.Restored.Reasons,
-			}, ev.Sequence, eventTime(ev))
+			return p.projectProgressSQLTx(ctx, tx, ev)
 		}); err != nil {
 			return err
 		}

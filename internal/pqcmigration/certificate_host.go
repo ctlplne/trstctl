@@ -196,14 +196,7 @@ func (p *ProgressProjection) applyCertificateApplied(ctx context.Context, ev eve
 	}
 	if p.store != nil {
 		if err := p.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
-			return p.store.ApplyCryptoAssetMigratedTx(ctx, tx, store.CryptoAsset{
-				ID: completed.After.ID, TenantID: ev.TenantID, Kind: completed.After.Kind,
-				Location: completed.After.Location, CertificateFingerprint: completed.After.CertificateFingerprint,
-				Algorithm: completed.After.Algorithm, KeyBits: completed.After.KeyBits,
-				Protocol: completed.After.Protocol, Cipher: completed.After.Cipher, Library: completed.After.Library,
-				Strength: completed.After.Strength, QuantumVulnerable: completed.After.QuantumVulnerable,
-				OutOfPolicy: completed.After.OutOfPolicy, Reasons: completed.After.Reasons,
-			}, ev.Sequence, eventTime(ev))
+			return p.projectProgressSQLTx(ctx, tx, ev)
 		}); err != nil {
 			return err
 		}

@@ -836,6 +836,11 @@ func dodRunManagedKeyProvider(t *testing.T, artifacts dodManagedKeyArtifacts, en
 	generateResponse := control.Do(dodManagedKeyRequestObject(runtime, http.MethodPost, "/api/v1/managed-keys", "generate", map[string]string{"provider": provider, "algorithm": string(crypto.RSA2048)}))
 	if status := proof.LaunchedResponseStatusCode(t, entryID, generateResponse); status/100 != 2 {
 		t.Logf("initial managed-key route status=%d durable=%s", status, runtime.durableDiagnostics())
+		for _, line := range strings.Split(control.Logs(), "\n") {
+			if strings.Contains(line, "api: internal error answered as 500") {
+				t.Logf("control-plane internal error: %s", line)
+			}
+		}
 		proof.StartResponse(t, entryID, generateResponse)
 		t.Fatal("initial managed-key route did not produce a successful proof response")
 	}

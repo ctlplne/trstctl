@@ -107,7 +107,13 @@ func (p *Projector) ValidatePreappendExtensions() error {
 		return ErrProjectionAdmissionUnavailable
 	}
 	for _, extension := range p.eventProjections {
-		if _, ok := extension.(TransactionalEventProjection); !ok {
+		if _, ok := extension.(TransactionalEventProjection); ok {
+			continue
+		}
+		if _, ok := extension.(PreappendTransactionalEventProjection); ok {
+			continue
+		}
+		if _, ok := extension.(PreappendValidatingEventProjection); !ok {
 			return fmt.Errorf("%w: %s", ErrProjectionAdmissionUnavailable, extension.Name())
 		}
 	}
@@ -120,10 +126,23 @@ func (p *Projector) previewTransactionalExtensionsTx(ctx context.Context, tx pgx
 	if err := p.ValidatePreappendExtensions(); err != nil {
 		return err
 	}
-	var transactional []TransactionalEventProjection
+	type stagedExtension struct {
+		name  string
+		apply func(context.Context, pgx.Tx, events.Event) error
+	}
+	var transactional []stagedExtension
 	for _, extension := range p.eventProjections {
-		projection := extension.(TransactionalEventProjection)
-		transactional = append(transactional, projection)
+		if projection, ok := extension.(TransactionalEventProjection); ok {
+			transactional = append(transactional, stagedExtension{extension.Name(), projection.ApplyTx})
+			continue
+		}
+		if projection, ok := extension.(PreappendTransactionalEventProjection); ok {
+			transactional = append(transactional, stagedExtension{extension.Name(), projection.PreviewTx})
+			continue
+		}
+		if err := extension.(PreappendValidatingEventProjection).Validate(ctx, candidate); err != nil {
+			return fmt.Errorf("projections: validate extension %s: %w", extension.Name(), err)
+		}
 	}
 	if len(transactional) == 0 {
 		return nil
@@ -133,8 +152,8 @@ func (p *Projector) previewTransactionalExtensionsTx(ctx context.Context, tx pgx
 		return fmt.Errorf("projections: start extension validation: %w", err)
 	}
 	for _, extension := range transactional {
-		if err := extension.ApplyTx(ctx, preview, candidate); err != nil {
-			return errors.Join(fmt.Errorf("projections: validate extension %s: %w", extension.Name(), err), preview.Rollback(ctx))
+		if err := extension.apply(ctx, preview, candidate); err != nil {
+			return errors.Join(fmt.Errorf("projections: validate extension %s: %w", extension.name, err), preview.Rollback(ctx))
 		}
 	}
 	if err := preview.Rollback(ctx); err != nil {

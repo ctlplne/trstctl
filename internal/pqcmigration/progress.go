@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -275,6 +273,9 @@ func (p *ProgressProjection) Apply(ctx context.Context, ev eventspec.Event) erro
 	if p == nil {
 		return nil
 	}
+	if !progressEventType(ev.Type) {
+		return nil
+	}
 	switch ev.Type {
 	case projections.EventLicensedCryptoMigrationStarted:
 		var started projections.LicensedCryptoMigrationStarted
@@ -356,6 +357,26 @@ func (p *ProgressProjection) Apply(ctx context.Context, ev eventspec.Event) erro
 		p.applyFailed(ev, failed)
 	}
 	return nil
+}
+
+func progressEventType(eventType string) bool {
+	switch eventType {
+	case projections.EventLicensedCryptoMigrationStarted,
+		EventCertificateFindingFailed,
+		EventCertificateCutoverReleased,
+		projections.EventLicensedCryptoMigrationAssetCompleted,
+		EventCertificateFindingApplied,
+		EventCertificateFindingRenewed,
+		EventCertificateFindingRolledBack,
+		projections.EventLicensedCryptoMigrationRollbackCompleted,
+		EventTLSFindingPrepared,
+		EventTLSFindingCompleted,
+		EventTLSFindingRollbackCompleted,
+		EventTLSFindingFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *ProgressProjection) applyPrepared(ev eventspec.Event, prepared TLSFindingPrepared) {
@@ -441,30 +462,11 @@ func (p *ProgressProjection) projectCompleted(ctx context.Context, ev eventspec.
 	if p.projectCompletedHook != nil {
 		return p.projectCompletedHook(ctx, ev, completed)
 	}
-	intent := completed.Intent
-	if p.store == nil || intent.RunID == "" || intent.AssetID == "" {
+	if p.store == nil {
 		return fmt.Errorf("pqcmigration: TLS completion requires store, run_id, and asset_id")
 	}
-	protocol, cipher := intent.AssetProtocol, intent.Cipher
-	switch intent.FindingKind {
-	case "protocol":
-		protocol = completed.Receipt.Observed.MinimumVersion
-	case "cipher":
-		if completed.Served != nil {
-			cipher = tlsprobe.CipherSuiteName(completed.Served.CipherSuite)
-		} else {
-			cipher = strings.Join(completed.Receipt.Observed.CipherSuites, ",")
-		}
-	default:
-		return fmt.Errorf("pqcmigration: unsupported TLS finding kind %q", intent.FindingKind)
-	}
 	return p.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
-		return p.store.ApplyCryptoAssetMigratedTx(ctx, tx, store.CryptoAsset{
-			ID: intent.AssetID, TenantID: ev.TenantID, Kind: intent.Kind, Location: intent.Location,
-			Algorithm: intent.Algorithm, KeyBits: intent.KeyBits, Protocol: protocol, Cipher: cipher,
-			Library: intent.Library, Strength: "strong", QuantumVulnerable: false, OutOfPolicy: false,
-			Reasons: []string{"PQC TLS posture read back from " + intent.Connector + " target " + intent.TargetID + " in run " + intent.RunID},
-		}, ev.Sequence, eventTime(ev))
+		return p.projectProgressSQLTx(ctx, tx, ev)
 	})
 }
 
@@ -498,22 +500,11 @@ func (p *ProgressProjection) projectRollback(ctx context.Context, ev eventspec.E
 	if p.projectRollbackHook != nil {
 		return p.projectRollbackHook(ctx, ev, completed)
 	}
-	if p.store == nil || completed.RunID == "" || len(completed.Restores) == 0 {
+	if p.store == nil {
 		return fmt.Errorf("pqcmigration: TLS rollback completion requires store, run_id, and restores")
 	}
 	return p.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
-		for _, restore := range completed.Restores {
-			if err := p.store.ApplyCryptoAssetRolledBackTx(ctx, tx, store.CryptoAsset{
-				ID: restore.AssetID, TenantID: ev.TenantID, Kind: restore.Kind, Location: restore.Location,
-				Algorithm: restore.Algorithm, KeyBits: restore.KeyBits, Protocol: restore.Protocol,
-				Cipher: restore.Cipher, Library: restore.Library, Strength: restore.Strength,
-				QuantumVulnerable: restore.QuantumVulnerable, OutOfPolicy: restore.OutOfPolicy,
-				Reasons: append([]string(nil), restore.Reasons...),
-			}, ev.Sequence, eventTime(ev)); err != nil {
-				return err
-			}
-		}
-		return nil
+		return p.projectProgressSQLTx(ctx, tx, ev)
 	})
 }
 

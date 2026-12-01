@@ -103,37 +103,19 @@ func (p *StateProjection) Apply(_ context.Context, ev eventspec.Event) error {
 	if p == nil || p.state == nil {
 		return nil
 	}
-	switch ev.Type {
+	change, err := decodeStateChange(ev)
+	if err != nil {
+		return err
+	}
+	switch change.action {
 	case EventTypeEntered:
-		var payload Entered
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return fmt.Errorf("%w: decode %s: %v", ErrInvalidQuarantine, ev.Type, err)
+		if change.tenantID != "" && change.authorityID != "" && change.witnessID != "" {
+			p.state.enter(change.tenantID, change.authorityID, change.witnessID, change.reason, change.at)
 		}
-		tenantID, err := foldTenantID(ev, payload.TenantID)
-		if err != nil {
-			return err
-		}
-		authorityID := strings.TrimSpace(payload.AuthorityID)
-		witnessID := strings.TrimSpace(payload.WitnessID)
-		if tenantID == "" || authorityID == "" || witnessID == "" {
-			break
-		}
-		p.state.enter(tenantID, authorityID, witnessID, payload.Reason, payload.EnteredAt)
 	case EventTypeReleased:
-		var payload Released
-		if err := json.Unmarshal(ev.Data, &payload); err != nil {
-			return fmt.Errorf("%w: decode %s: %v", ErrInvalidCompletion, ev.Type, err)
+		if change.tenantID != "" && change.authorityID != "" && change.witnessID != "" {
+			p.state.release(change.tenantID, change.authorityID, change.witnessID)
 		}
-		tenantID, err := foldTenantID(ev, payload.TenantID)
-		if err != nil {
-			return err
-		}
-		authorityID := strings.TrimSpace(payload.AuthorityID)
-		witnessID := strings.TrimSpace(payload.WitnessID)
-		if tenantID == "" || authorityID == "" || witnessID == "" {
-			break
-		}
-		p.state.release(tenantID, authorityID, witnessID)
 	}
 	p.mu.Lock()
 	if ev.Sequence > p.watermark {
@@ -141,6 +123,49 @@ func (p *StateProjection) Apply(_ context.Context, ev eventspec.Event) error {
 	}
 	p.mu.Unlock()
 	return nil
+}
+
+// Validate checks the exact fold input without changing containment or its
+// replay watermark. Producer admission calls it before publishing the event.
+func (p *StateProjection) Validate(_ context.Context, ev eventspec.Event) error {
+	if p == nil || p.state == nil {
+		return nil
+	}
+	_, err := decodeStateChange(ev)
+	return err
+}
+
+type stateChange struct {
+	action, tenantID, authorityID, witnessID, reason string
+	at                                               int64
+}
+
+func decodeStateChange(ev eventspec.Event) (stateChange, error) {
+	change := stateChange{action: ev.Type}
+	switch ev.Type {
+	case EventTypeEntered:
+		var payload Entered
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			return stateChange{}, fmt.Errorf("%w: decode %s: %v", ErrInvalidQuarantine, ev.Type, err)
+		}
+		tenantID, err := foldTenantID(ev, payload.TenantID)
+		if err != nil {
+			return stateChange{}, err
+		}
+		change.tenantID, change.authorityID, change.witnessID = tenantID, strings.TrimSpace(payload.AuthorityID), strings.TrimSpace(payload.WitnessID)
+		change.reason, change.at = payload.Reason, payload.EnteredAt
+	case EventTypeReleased:
+		var payload Released
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			return stateChange{}, fmt.Errorf("%w: decode %s: %v", ErrInvalidCompletion, ev.Type, err)
+		}
+		tenantID, err := foldTenantID(ev, payload.TenantID)
+		if err != nil {
+			return stateChange{}, err
+		}
+		change.tenantID, change.authorityID, change.witnessID = tenantID, strings.TrimSpace(payload.AuthorityID), strings.TrimSpace(payload.WitnessID)
+	}
+	return change, nil
 }
 
 // foldTenantID binds a folded record to the event envelope's tenant (AN-1). A

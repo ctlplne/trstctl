@@ -29,8 +29,8 @@ func (o *Orchestrator) withTenantCommand(ctx context.Context, tenantID string, f
 			}
 			defer release()
 			run := func(history context.Context) error {
-				return o.store.WithTenant(history, tenantID, func(tx pgx.Tx) error {
-					owned, err := o.store.BindKeyStateOwnerTx(history, tx, tenantID, store.KeyStateShared)
+				return o.store.WithTenantEvent(history, tenantID, func(eventCtx context.Context, tx pgx.Tx) error {
+					owned, err := o.store.BindKeyStateOwnerTx(eventCtx, tx, tenantID, store.KeyStateShared)
 					if err != nil {
 						return err
 					}
