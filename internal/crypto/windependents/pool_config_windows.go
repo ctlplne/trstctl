@@ -4,8 +4,10 @@
 package windependents
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -59,9 +61,26 @@ func iisPublicMetadata(property *automationObject, name string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if value.VT != 8 {
+	if value.VT == 0 || value.VT == 1 {
 		value.destroy()
-		return "", errors.New("windows pool: unexpected native encryption metadata type")
+		persisted, err := property.stringLease("StringValue", true)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = persisted.destroy() }()
+		if len(persisted.raw) < 2 || !bytes.Equal(persisted.raw[len(persisted.raw)-2:], []byte{0, 0}) {
+			return "", errors.New("windows pool: protected readback has no terminator")
+		}
+		provider, ok := persistedIISPasswordProvider(persisted.raw[:len(persisted.raw)-2])
+		if !ok {
+			return "", errors.New("windows pool: protected readback has no valid provider")
+		}
+		return provider, nil
+	}
+	if value.VT != 8 {
+		kind := value.VT
+		value.destroy()
+		return "", fmt.Errorf("windows pool: unexpected native encryption metadata type %d", kind)
 	}
 	text, err := takeAutomationBSTR(value.Value, false)
 	if err != nil {
