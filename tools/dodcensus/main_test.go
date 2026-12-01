@@ -461,6 +461,25 @@ func TestRuntimeFailureDetailRetainsFirstFailureBeforeLongCrashTail(t *testing.T
 	}
 }
 
+func TestRuntimeFailureDetailRetainsNestedFailureAfterProgress(t *testing.T) {
+	var raw strings.Builder
+	for range 20 {
+		raw.WriteString(`{"Action":"output","Test":"TestDODExample","Output":"fixture ready\n"}` + "\n")
+	}
+	raw.WriteString(`{"Action":"output","Test":"TestDODExample","Output":"    dod_connector_runtime_test.go:417: enrolled agent readback differs\n"}` + "\n")
+	for range 20 {
+		raw.WriteString(`{"Action":"output","Test":"TestDODExample","Output":"fixture cleanup\n"}` + "\n")
+	}
+	raw.WriteString(`{"Action":"fail","Test":"TestDODExample"}` + "\n")
+	detail := runtimeFailureDetail(commandResult{Stdout: raw.String()})
+	if !strings.Contains(detail, "enrolled agent readback differs") || !strings.Contains(detail, "TestDODExample failed") {
+		t.Fatalf("runtime detail omitted the nested failure: %q", detail)
+	}
+	if len(detail) > 2048 {
+		t.Fatalf("runtime detail exceeds the bounded receipt: %d", len(detail))
+	}
+}
+
 func TestRuntimeBindingRejectsHTTptestAndHandBuiltDeps(t *testing.T) {
 	repo := t.TempDir()
 	writeGateFixture(t, repo, true)

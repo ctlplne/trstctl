@@ -1280,15 +1280,21 @@ func condensedGoTestFailure(raw string) string {
 		ImportPath string `json:"ImportPath"`
 	}
 	const (
-		keepFirst = 6
-		keepLast  = 8
+		keepFirst    = 6
+		keepLast     = 8
+		keepFailures = 6
 	)
 	firstMessages := make([]string, 0, keepFirst)
 	lastMessages := make([]string, 0, keepLast)
+	failureMessages := make([]string, 0, keepFailures)
+	failureLocation := regexp.MustCompile(`(?:_test|proof)\.go:[0-9]+:`)
 	appendMessage := func(message string) {
 		message = strings.TrimSpace(message)
 		if message == "" {
 			return
+		}
+		if len(failureMessages) < keepFailures && failureLocation.MatchString(message) {
+			failureMessages = append(failureMessages, message)
 		}
 		if len(firstMessages) < keepFirst {
 			firstMessages = append(firstMessages, message)
@@ -1323,7 +1329,8 @@ func condensedGoTestFailure(raw string) string {
 			appendMessage(label + " failed")
 		}
 	}
-	messages := append(firstMessages, lastMessages...)
+	messages := append(failureMessages, firstMessages...)
+	messages = append(messages, lastMessages...)
 	detail := strings.Join(messages, " | ")
 	if detail == "" {
 		detail = strings.TrimSpace(raw)
