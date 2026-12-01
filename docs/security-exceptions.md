@@ -52,6 +52,8 @@ enabled and may reopen this section when a new finding cannot be patched safely.
   the compatible React 18 line no longer carries this advisory.
 - **Upgraded:** 2026-10-25, `react-router@7.18.4` through `react-router-dom@7.18.4`
   (tracked dependency upgrade); the pair stays at or above the patched `7.18.2`.
+- **Upgraded:** 2026-12-01, `react-router@7.18.7` through `react-router-dom@7.18.7`
+  (paired release candidate upgrade); the pair remains above the patched floor.
 - **Verification:** every route test, the full console suite, TypeScript, lint,
   the production build, the embedded-console identity test, and the supported
   live-browser matrix must remain green. `npm audit` and the SCA gates remain
