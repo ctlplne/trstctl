@@ -299,7 +299,8 @@ def prepare_fixtures(api: KubernetesAPI, root: Path) -> tuple[str, str, str]:
     csr_key = root / "csr-key.pem"
     csr_pem = root / "request.pem"
     csr_der = root / "request.der"
-    run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=dod-kind-workload", "-keyout", str(csr_key), "-out", str(csr_pem)], timeout=30)
+    run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=dod-kind-workload",
+         "-addext", "subjectAltName=DNS:dod-kind-workload", "-keyout", str(csr_key), "-out", str(csr_pem)], timeout=30)
     run(["openssl", "req", "-in", str(csr_pem), "-outform", "DER", "-out", str(csr_der)], timeout=30)
     csr_raw = csr_pem.read_bytes()
     csr_key.unlink(missing_ok=True)
