@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -22,7 +24,19 @@ import (
 // class is refused at startup instead of being granted every table.
 func TestServedDatabaseLeasesGetTheirRolesAccessClass(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	pg := startPAMPostgresPrivateCA(t)
+	dsn := pg.adminDSN
+	caPEM, err := os.ReadFile(pg.caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerURL, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerQuery := providerURL.Query()
+	providerQuery.Del("sslrootcert")
+	providerURL.RawQuery = providerQuery.Encode()
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +53,8 @@ func TestServedDatabaseLeasesGetTheirRolesAccessClass(t *testing.T) {
 
 	providers := []config.DynamicSecretProviderConfig{{
 		TenantID: servedTestTenant, ID: "pg-classes", Type: "postgresql",
-		AdminDSNRef: writeServedCredentialFile(t, "pg-classes-admin-dsn", dsn), Database: parsed.Database,
+		AdminDSNRef: writeServedCredentialFile(t, "pg-classes-admin-dsn", providerURL.String()), Database: parsed.Database,
+		TLSCARef: writeServedCredentialFile(t, "pg-classes-ca", string(caPEM)), TLSServerName: "localhost",
 		AllowedRoles: []string{"viewer", "etl", "readwrite"}, RoleAccess: map[string]string{"viewer": "read", "etl": "readwrite"},
 		MaxTTL: "1h", UsernamePrefix: "trstctl_a239l1",
 	}}
@@ -76,7 +91,14 @@ func TestServedDatabaseLeasesGetTheirRolesAccessClass(t *testing.T) {
 		if err := json.Unmarshal(body, &lease); err != nil || lease.ID == "" || lease.Credential == "" {
 			t.Fatalf("decode the %s lease: %v %s", tc.role, err, body)
 		}
-		conn, err := pgx.Connect(ctx, lease.Credential)
+		credentialURL, err := url.Parse(lease.Credential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		credentialQuery := credentialURL.Query()
+		credentialQuery.Set("sslrootcert", pg.caFile)
+		credentialURL.RawQuery = credentialQuery.Encode()
+		conn, err := pgx.Connect(ctx, credentialURL.String())
 		if err != nil {
 			t.Fatalf("the %s lease does not log in: %v", tc.role, err)
 		}
