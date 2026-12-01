@@ -1122,8 +1122,11 @@ func validateStoredRecordIdentity(rec record) error {
 	if err != nil {
 		return fmt.Errorf("exact history event %d has invalid stored envelope: %w", rec.Sequence, err)
 	}
-	if rec.ID != stored.ID || rec.MessageID != stored.ID {
-		return fmt.Errorf("exact history event %d canonical message_id/id does not match stored event id", rec.Sequence)
+	// DecodeBackupHistoryEvent has already checked that the broker message ID
+	// names either this event or its deterministic rewrite position. A rewritten
+	// stream must keep that position identity so repeated logical IDs survive.
+	if rec.ID != stored.ID {
+		return fmt.Errorf("exact history event %d decoded id does not match stored event id", rec.Sequence)
 	}
 	if rec.Type != stored.Type || rec.TenantID != stored.TenantID || rec.SchemaVersion != stored.SchemaVersion || !rec.Time.Equal(stored.Time) || !reflect.DeepEqual(rec.Protection, stored.Protection) {
 		return fmt.Errorf("exact history event %d decoded fields do not match its stored envelope", rec.Sequence)

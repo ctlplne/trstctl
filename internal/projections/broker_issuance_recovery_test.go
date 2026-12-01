@@ -64,9 +64,10 @@ func TestBrokerFactsSurviveRediscoverySnapshotAndEventOnlyRebuild(t *testing.T) 
 			t.Fatalf("%s: certificates=%d error=%v", stage, len(certs), err)
 		}
 		c := certs[0]
-		if c.ID != fixture.ID || c.Subject != observation.Subject || c.Source != observation.Source || c.OwnerID != nil ||
+		if c.ID != fixture.ID || c.Subject != fixture.Subject || c.Source != fixture.Source || !reflect.DeepEqual(c.OwnerID, fixture.OwnerID) ||
 			c.IssuanceRequestBinding != fixture.IssuanceRequestBinding || !reflect.DeepEqual(c.BrokerIssuance, fixture.BrokerIssuance) {
-			t.Fatalf("%s: rediscovery replaced original broker facts or duplicated the shared certificate", stage)
+			t.Fatalf("%s: canonical broker certificate changed: id=%q subject=%q source=%q owner=%v binding=%q broker=%+v", stage,
+				c.ID, c.Subject, c.Source, c.OwnerID, c.IssuanceRequestBinding, c.BrokerIssuance)
 		}
 		if _, err := s.GetCertificate(ctx, tenantB, fixture.ID); !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatal("neighbor tenant could read certificate")
