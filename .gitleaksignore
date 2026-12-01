@@ -1,5 +1,8 @@
 39980edeab4f2836dcfef23a81783077c2342e9b:internal/connector/conformance.go:private-key:15
 # Historical false positives pinned by immutable commit/path/rule/line
+# Deterministic audit metrics authentication test fixture; the current test
+# constructs its token at runtime, and all other scanner matches still fail.
+fd97a252e3377e4b8219ef87bf61be9be052dfe9:ee/auditcompliance/audit_retention_e2e_test.go:generic-api-key:40
 # fingerprints. These are code identifiers, translation keys, documentation
 # examples, and deterministic fixtures; new matches at any location still fail.
 # G114 full-history review: generated OpenAPI operation IDs, an i18n review

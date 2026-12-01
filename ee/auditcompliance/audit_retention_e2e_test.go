@@ -37,7 +37,7 @@ func TestAssembledServerEnforcesAuditRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	archiveDir := t.TempDir()
-	const metricsToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	metricsToken := strings.Repeat("0123456789abcdef", 4)
 
 	// Assemble the control plane with retention enabled. No signer (issuance is
 	// unavailable, fine) — we are exercising the audit lifecycle, not issuance.
