@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,16 +29,15 @@ func TestCR024ServedAuditAppendFailuresAreVisibleWithoutTenantLabels(t *testing.
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("metrics response: status=%d err=%v", resp.StatusCode, err)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unauthorized metrics response: status=%d", resp.StatusCode)
 	}
-	text := string(body)
+	text := servedApplicationSecretMetrics(t, h.srv)
 	want := fmt.Sprintf("trstctl_audit_append_failures_total %d", before+1)
 	if !strings.Contains(text, want) {
 		t.Errorf("/metrics did not expose failed audit appends: want %q", want)
 	}
 	if strings.Contains(text, tenant) {
-		t.Error("unauthenticated /metrics exposed the affected tenant ID")
+		t.Error("operator /metrics exposed the affected tenant ID")
 	}
 }

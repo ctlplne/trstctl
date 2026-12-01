@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,10 +17,9 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
-// RV23-14: /metrics is served without authentication on the API listener, which
-// relying parties and (in a Provider deployment) every customer tenant can reach.
-// It must not name tenants: a dead-lettered delivery shows up by destination family, and
-// the per-tenant detail stays behind the authenticated, tenant-scoped API.
+// RV23-14: /metrics needs an operator token and must not name tenants. A
+// dead-lettered delivery shows up by destination family; per-tenant detail
+// stays behind the authenticated, tenant-scoped API.
 func TestServedMetricsNameNoTenants(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := context.Background()
@@ -68,12 +66,11 @@ func TestServedMetricsNameNoTenants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /metrics = %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unauthorized GET /metrics = %d", resp.StatusCode)
 	}
-	text := string(body)
+	text := servedApplicationSecretMetrics(t, h.srv)
 	if !strings.Contains(text, `trstctl_outbox_deadletter_depth{destination="webhook"} 1`) {
 		t.Errorf("dead-letter gauge does not report the destination family:\n%s", grepLines(text, "trstctl_outbox_deadletter_depth"))
 	}
@@ -87,7 +84,7 @@ func TestServedMetricsNameNoTenants(t *testing.T) {
 		t.Errorf("metrics retained an effect lane:\n%s", grepLines(text, lane))
 	}
 	if strings.Contains(text, h.tenant) {
-		t.Errorf("unauthenticated /metrics names tenant %s:\n%s", h.tenant, grepLines(text, h.tenant))
+		t.Errorf("operator /metrics names tenant %s:\n%s", h.tenant, grepLines(text, h.tenant))
 	}
 }
 
