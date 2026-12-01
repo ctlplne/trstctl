@@ -48,7 +48,7 @@ func TestBootstrapConfinesAfterLauncherPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := Wrap(self, nil, []string{"/bin/true"})
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the test runs only its own binary through Wrap
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("private launcher did not start its confined helper: %v output=%s", err, out)
 	}
