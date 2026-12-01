@@ -94,6 +94,48 @@ def pem_certificates(raw: bytes) -> list[bytes]:
     return out
 
 
+def der_certificates(raw: bytes) -> list[bytes]:
+    """Split the Workload API's concatenated DER certificates without dropping bytes."""
+    certificates: list[bytes] = []
+    offset = 0
+    while offset < len(raw):
+        start = offset
+        if raw[offset] != 0x30 or offset + 2 > len(raw):
+            raise ValueError("SPIFFE bundle is not concatenated DER certificates")
+        length_byte = raw[offset + 1]
+        offset += 2
+        if length_byte < 0x80:
+            length = length_byte
+        else:
+            count = length_byte & 0x7F
+            if count == 0 or count > 4 or offset + count > len(raw) or raw[offset] == 0:
+                raise ValueError("SPIFFE bundle has an invalid DER length")
+            length = int.from_bytes(raw[offset : offset + count], "big")
+            if length < 0x80:
+                raise ValueError("SPIFFE bundle has a noncanonical DER length")
+            offset += count
+        end = offset + length
+        if length == 0 or end > len(raw):
+            raise ValueError("SPIFFE bundle has a truncated DER certificate")
+        certificates.append(raw[start:end])
+        offset = end
+    if not certificates:
+        raise ValueError("SPIFFE bundle is empty")
+    return certificates
+
+
+def bundle_pem(raw: bytes, trusted: bytes, root: Path, index: int) -> bytes:
+    if raw != trusted:
+        raise ValueError("SPIFFE SVID bundle differs from the trust-domain bundle")
+    certificates = der_certificates(raw)
+    pem = bytearray()
+    for number, certificate in enumerate(certificates):
+        path = root / f"svid-{index}-bundle-{number}.der"
+        write(path, certificate)
+        pem.extend(run(["openssl", "x509", "-inform", "DER", "-in", str(path), "-outform", "PEM"]))
+    return bytes(pem)
+
+
 def verify_pure(payload: dict, root: Path) -> dict:
     ca = payload.get("ca_pem", "")
     if not isinstance(ca, str) or "BEGIN CERTIFICATE" not in ca:
@@ -133,12 +175,10 @@ def verify_pure(payload: dict, root: Path) -> dict:
 
 
 def verify_spiffe(payload: dict, root: Path) -> dict:
-    ca = payload.get("ca_pem", "")
     items = payload.get("svids")
-    if not isinstance(ca, str) or not isinstance(items, list) or len(items) != 2:
-        raise ValueError("hybrid SPIFFE transcript must contain CA plus exactly two SVIDs")
-    ca_file = root / "ca.pem"
-    write(ca_file, ca.encode())
+    if not isinstance(items, list) or len(items) != 2:
+        raise ValueError("hybrid SPIFFE transcript must contain exactly two SVIDs")
+    trusted_bundle = decode(payload.get("trust_bundle_der_b64"), "trust-domain bundle")
     identities: list[str] = []
     hints: list[str] = []
     algorithms: list[str] = []
@@ -158,16 +198,16 @@ def verify_spiffe(payload: dict, root: Path) -> dict:
         cert_der_file = root / f"svid-{index}.der"
         cert_file = root / f"svid-{index}.pem"
         key_file = root / f"svid-{index}.key.der"
-        bundle_file = root / f"svid-{index}-bundle.der"
+        bundle_file = root / f"svid-{index}-bundle.pem"
         write(cert_der_file, cert_der)
         write(key_file, key_der)
-        write(bundle_file, bundle_der)
+        write(bundle_file, bundle_pem(bundle_der, trusted_bundle, root, index))
         cert_pem = run(["openssl", "x509", "-inform", "DER", "-in", str(cert_der_file), "-outform", "PEM"])
         write(cert_file, cert_pem)
         text = run(["openssl", "x509", "-in", str(cert_file), "-noout", "-text"])
         if identity.encode() not in text:
             raise ValueError("SPIFFE certificate omitted its URI SAN")
-        run(["openssl", "verify", "-CAfile", str(ca_file), str(cert_file)])
+        run(["openssl", "verify", "-CAfile", str(bundle_file), str(cert_file)])
         run(["openssl", "pkey", "-inform", "DER", "-in", str(key_file), "-check", "-noout"])
         cert_pub = run(["openssl", "x509", "-in", str(cert_file), "-pubkey", "-noout"])
         key_pub = run(["openssl", "pkey", "-inform", "DER", "-in", str(key_file), "-pubout"])

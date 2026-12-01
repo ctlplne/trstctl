@@ -230,9 +230,23 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 	if err != nil || len(response.GetSvids()) != 2 {
 		t.Fatalf("hybrid X509SVIDResponse entries=%d err=%v", len(response.GetSvids()), err)
 	}
-	caPEM, err := os.ReadFile(runtime.caFile)
+	bundleCtx, bundleCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer bundleCancel()
+	bundleCtx = metadata.NewOutgoingContext(bundleCtx, metadata.Pairs(spiffe.SecurityHeaderKey, spiffe.SecurityHeaderValue))
+	bundleStream, err := workloadpb.NewSpiffeWorkloadAPIClient(connection).FetchX509Bundles(bundleCtx, &workloadpb.X509BundlesRequest{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	bundleResponse, err := bundleStream.Recv()
+	if err != nil {
+		t.Fatalf("receive trust-domain bundle: %v", err)
+	}
+	if len(bundleResponse.GetBundles()) != 1 {
+		t.Fatalf("trust-domain bundle entries=%d", len(bundleResponse.GetBundles()))
+	}
+	trustedBundle := bundleResponse.GetBundles()[runtime.cfg.Protocols.SPIFFE.TrustDomain]
+	if len(trustedBundle) == 0 {
+		t.Fatal("trust-domain bundle is empty")
 	}
 	svids := make([]map[string]any, 0, 2)
 	for _, svid := range response.GetSvids() {
@@ -243,7 +257,7 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 		})
 	}
 	report := dodPQCExternalJSON(t, runtime.client, external.Endpoint(), http.MethodPost, "/dod/verify", map[string]any{
-		"mode": "multikey_spiffe", "ca_pem": string(caPEM), "svids": svids,
+		"mode": "multikey_spiffe", "trust_bundle_der_b64": trustedBundle, "svids": svids,
 	})
 	for _, svid := range response.GetSvids() {
 		secret.Wipe(svid.X509SvidKey)

@@ -378,6 +378,7 @@ dod-cache:
 
 .PHONY: dod-selftests
 dod-selftests: dod-cache ## The census tool's own tests and the production-assembly canary
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/dodcensus/substrates -p 'pqc_interop_test.py' -v
 	@TRSTCTL_DOD_GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" $(GO) test ./tools/dodcensus/... -count=1
 	@TRSTCTL_DOD_GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" $(GO) test ./internal/server -run '^TestDODGateProductionAssemblyCanary$$' -count=1
 	@TRSTCTL_DOD_GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" GOCACHE="$${TRSTCTL_DOD_GOCACHE:-$(DOD_GOCACHE_DEFAULT)}" $(GO) test -tags 'trstctl_dodproof trstctl_dodprojectiontest' ./internal/server -run '^TestDODPendingManagedKeyApprovalWaitsForProjection$$' -count=1
