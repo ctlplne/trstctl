@@ -171,6 +171,48 @@ func TestSearchLatestWindowKeepsTenantScopeAndSignedExport(t *testing.T) {
 	}
 }
 
+func TestSearchBoundsSelectedAuditRecordsWithoutChangingWindowOrChain(t *testing.T) {
+	log := openLog(t)
+	for _, typ := range []string{"identity.issued", "identity.deployed", "identity.renewed", "identity.verified"} {
+		appendEvent(t, log, tenantA, typ)
+	}
+	appendEvent(t, log, tenantB, "identity.revoked")
+	svc := newService(t, log)
+	ctx := context.Background()
+	base := audit.Query{TenantID: tenantA, MaxRecords: 2}
+	if records, err := svc.Search(ctx, base); !errors.Is(err, audit.ErrAuditResultTooLarge) || records != nil {
+		t.Fatalf("unbounded search = (%v, %v), want explicit result limit", records, err)
+	}
+	for _, latest := range []bool{false, true} {
+		query := base
+		query.Limit = 2
+		query.Latest = latest
+		records, seed, err := svc.SearchWithSeed(ctx, query)
+		if err != nil || len(records) != 2 {
+			t.Fatalf("selected window = (%v, %v)", records, err)
+		}
+		wantFirst := uint64(1)
+		if latest {
+			wantFirst = 3
+		}
+		if records[0].Sequence != wantFirst || records[1].Sequence != wantFirst+1 {
+			t.Fatalf("selected sequences = %d,%d; want %d,%d", records[0].Sequence, records[1].Sequence, wantFirst, wantFirst+1)
+		}
+		if _, err := audit.VerifyChainFrom(seed, records); err != nil {
+			t.Fatalf("selected chain: %v", err)
+		}
+	}
+	base.Limit = 3
+	if records, err := svc.Search(ctx, base); !errors.Is(err, audit.ErrAuditResultTooLarge) || records != nil {
+		t.Fatalf("oversized selected window = (%v, %v)", records, err)
+	}
+	base.Limit = 1
+	base.MaxBytes = 1
+	if records, err := svc.Search(ctx, base); !errors.Is(err, audit.ErrAuditResultTooLarge) || records != nil {
+		t.Fatalf("oversized selected bytes = (%v, %v)", records, err)
+	}
+}
+
 // TestSearchContainsMatchesVisibleActor is the Change history search contract:
 // an operator who copies the visible actor or one of its authorization roles
 // into the search box must get that event back. The actor has already passed

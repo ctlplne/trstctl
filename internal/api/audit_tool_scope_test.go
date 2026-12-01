@@ -4,6 +4,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,9 @@ func TestAuditHTTPToolScopeAndRetainedExportChain(t *testing.T) {
 			t.Fatalf("GET %s: status=%d want=%d error=%v body=%s", path, resp.StatusCode, want, err, raw)
 		}
 		return raw
+	}
+	for _, path := range []string{"/api/v1/audit/events", "/api/v1/audit/export"} {
+		get(fmt.Sprintf("%s?limit=%d", path, audit.MaxServedAuditRecords+1), "", http.StatusBadRequest)
 	}
 	const scope = "tool=workloads_machines&q=payments&as_of=2&limit=1"
 	raw := get("/api/v1/audit/events?"+scope, "", 200)

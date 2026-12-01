@@ -46,7 +46,7 @@ func auditQueryParams() []param {
 		{name: "until", typ: "string", desc: "RFC3339 inclusive upper time bound"},
 		{name: "as_of", typ: "integer", desc: "point-in-time: only tenant-local audit events with sequence <= this"},
 		{name: "q", typ: "string", desc: "case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data"},
-		{name: "limit", typ: "integer", desc: "maximum records to return"},
+		{name: "limit", typ: "integer", desc: "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export"},
 		{name: "window", typ: "string", desc: "earliest (default) or latest matching records after tenant and query filters, before the result limit"},
 		{name: "format", typ: "string", desc: "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query."},
 		{name: "anchor_log_from", typ: "integer", desc: "export only: the tree size of an anchor log head kept from an earlier export; the export then proves the tenant's anchor log extends it"},
@@ -57,11 +57,13 @@ func auditQueryParams() []param {
 // (authoritative, from the principal) and its query parameters.
 func (a *API) auditQueryFromRequest(r *http.Request, tenantID string) (audit.Query, error) {
 	q := audit.Query{
-		TenantID:  tenantID,
-		Tool:      strings.TrimSpace(r.URL.Query().Get("tool")),
-		Contains:  r.URL.Query().Get("q"),
-		FeatureID: strings.TrimSpace(r.URL.Query().Get("feature_id")),
-		Action:    strings.TrimSpace(r.URL.Query().Get("action")),
+		TenantID:   tenantID,
+		Tool:       strings.TrimSpace(r.URL.Query().Get("tool")),
+		Contains:   r.URL.Query().Get("q"),
+		FeatureID:  strings.TrimSpace(r.URL.Query().Get("feature_id")),
+		Action:     strings.TrimSpace(r.URL.Query().Get("action")),
+		MaxRecords: audit.MaxServedAuditRecords,
+		MaxBytes:   audit.MaxServedAuditBytes,
 	}
 	if err := audit.ValidateTool(q.Tool); err != nil {
 		if errors.Is(err, audit.ErrUnknownTool) {
@@ -99,8 +101,8 @@ func (a *API) auditQueryFromRequest(r *http.Request, tenantID string) (audit.Que
 	}
 	if s := r.URL.Query().Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 {
-			return audit.Query{}, errStatus(http.StatusBadRequest, "limit must be a positive integer")
+		if err != nil || n < 1 || n > audit.MaxServedAuditRecords {
+			return audit.Query{}, errStatus(http.StatusBadRequest, "limit must be between 1 and 10000")
 		}
 		q.Limit = n
 	}
@@ -131,6 +133,10 @@ func (a *API) searchAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := a.audit.SearchReadableView(r.Context(), q)
 	if err != nil {
+		if errors.Is(err, audit.ErrAuditResultTooLarge) {
+			writeAuditResultTooLarge(a, w)
+			return
+		}
 		a.writeError(w, err)
 		return
 	}
@@ -179,6 +185,10 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {
 
 	if format == auditanchor.FormatJWS {
 		signed, bundle, err := a.audit.ExportDownload(r.Context(), q)
+		if errors.Is(err, audit.ErrAuditResultTooLarge) {
+			writeAuditResultTooLarge(a, w)
+			return
+		}
 		if errors.Is(err, audit.ErrJWSExportTooLarge) {
 			a.writeProblem(w, problem.New(http.StatusRequestEntityTooLarge,
 				"This range is too large for a JWS export. Export as NDJSON (format=ndjson), or narrow the time range or record limit.").
@@ -208,6 +218,10 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {
 	// generation observed by a second query.
 	recs, prevHash, err := a.audit.SearchWithSeed(r.Context(), q)
 	if err != nil {
+		if errors.Is(err, audit.ErrAuditResultTooLarge) {
+			writeAuditResultTooLarge(a, w)
+			return
+		}
 		a.writeError(w, err)
 		return
 	}
@@ -242,6 +256,12 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {
 		Records: recs, PrevHash: prevHash, Head: head, Anchor: anchor, FullChain: audit.FullChain(q, recs),
 		AnchorLog: anchorLog, Validation: validation,
 	})
+}
+
+func writeAuditResultTooLarge(a *API, w http.ResponseWriter) {
+	a.writeProblem(w, problem.New(http.StatusRequestEntityTooLarge,
+		"Audit result exceeds 10000 records or 32 MiB. Narrow the time range or select a smaller record limit; no partial result was returned.").
+		WithExtension("code", "audit_result_too_large"))
 }
 
 func (a *API) anchorAuditExport(r *http.Request, head string) (auditanchor.Anchor, error) {

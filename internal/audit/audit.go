@@ -51,6 +51,16 @@ const MaxJWSExportPayloadBytes = 512 << 10
 // query. It is a format constraint, not a failed signer-health observation.
 var ErrJWSExportTooLarge = errors.New("audit: JWS export exceeds the payload size limit")
 
+// MaxServedAuditRecords and MaxServedAuditBytes bound one HTTP audit result.
+// A query exceeding either bound fails explicitly; it never returns a silent
+// partial export. Internal readers can still request a complete tenant view.
+const (
+	MaxServedAuditRecords = 10000
+	MaxServedAuditBytes   = 32 << 20
+)
+
+var ErrAuditResultTooLarge = errors.New("audit: selected result exceeds the served audit limit")
+
 // Query selects a slice of the audit log. TenantID is required for tenant
 // isolation; the zero value of the other fields means "unbounded".
 type Query struct {
@@ -67,6 +77,8 @@ type Query struct {
 	Contains            string    `json:"contains,omitempty"`              // case-insensitive substring match on type, redacted actor, or data
 	Limit               int       `json:"limit,omitempty"`                 // cap on records returned (0 = all)
 	Latest              bool      `json:"latest,omitempty"`                // choose the newest matching records after all tenant and query filters
+	MaxRecords          int       `json:"-"`                               // optional caller budget; exceeding it fails the query
+	MaxBytes            int       `json:"-"`                               // optional selected JSON budget; exceeding it fails the query
 }
 
 // featureActionTypes resolves the query's feature_id/action selector to the event
@@ -223,6 +235,9 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 	if q.TenantID == "" {
 		return nil, "", ArchivedPrefix{}, ErrMissingTenant
 	}
+	if q.MaxRecords > 0 && q.Limit > q.MaxRecords {
+		return nil, "", ArchivedPrefix{}, ErrAuditResultTooLarge
+	}
 	toolScope, err := newAuditToolScope(q.Tool)
 	if err != nil {
 		return nil, "", ArchivedPrefix{}, err
@@ -279,6 +294,8 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 		follow := !q.ContentFiltered()
 		tenantHead := chainSeed
 		var before []string
+		var sizes []int
+		var selectedBytes, ringStart int
 		out = []Record{}
 		if err := s.log.ReplayTenantThrough(readCtx, q.TenantID, from, head, func(e events.Event) error {
 			if e.TenantID != q.TenantID { // AN-1: tenant floor before any public cursor advances.
@@ -300,28 +317,66 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 			if !toolScope.matches(redacted) || !q.matches(redacted, tenantOrdinal) {
 				return nil
 			}
-			out = append(out, record)
-			if views != nil && e.Protection != nil {
-				views[record.Sequence] = ReadableEvent{Sequence: record.Sequence, ID: record.ID, Data: append(json.RawMessage(nil), redacted.Data...), Actor: redacted.Actor, SensitiveErased: e.SensitiveErased}
+			if q.Limit > 0 && len(out) == q.Limit && !q.Latest {
+				return nil
 			}
-			if follow {
-				before = append(before, prior)
+			recordJSON, err := json.Marshal(record)
+			if err != nil {
+				return err
+			}
+			size := len(recordJSON)
+			var view ReadableEvent
+			selectedView := views != nil && e.Protection != nil
+			if selectedView {
+				view = ReadableEvent{Sequence: record.Sequence, ID: record.ID, Data: append(json.RawMessage(nil), redacted.Data...), Actor: redacted.Actor, SensitiveErased: e.SensitiveErased}
+				viewJSON, err := json.Marshal(view)
+				if err != nil {
+					return err
+				}
+				size += len(viewJSON)
+			}
+			if q.Limit > 0 && len(out) == q.Limit {
+				selectedBytes -= sizes[ringStart]
+				if views != nil {
+					delete(views, out[ringStart].Sequence)
+				}
+				out[ringStart] = record
+				sizes[ringStart] = size
+				if follow {
+					before[ringStart] = prior
+				}
+				ringStart = (ringStart + 1) % q.Limit
+			} else {
+				if q.MaxRecords > 0 && len(out) >= q.MaxRecords {
+					return ErrAuditResultTooLarge
+				}
+				out = append(out, record)
+				sizes = append(sizes, size)
+				if follow {
+					before = append(before, prior)
+				}
+			}
+			selectedBytes += size
+			if q.MaxBytes > 0 && selectedBytes > q.MaxBytes {
+				return ErrAuditResultTooLarge
+			}
+			if selectedView {
+				views[record.Sequence] = view
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
-		if q.Limit > 0 && len(out) > q.Limit {
-			if q.Latest {
-				out = out[len(out)-q.Limit:]
-				if follow {
-					before = before[len(before)-q.Limit:]
-				}
-			} else {
-				out = out[:q.Limit]
-				if follow {
-					before = before[:q.Limit]
-				}
+		if ringStart > 0 {
+			ordered := make([]Record, len(out))
+			copy(ordered, out[ringStart:])
+			copy(ordered[len(out)-ringStart:], out[:ringStart])
+			out = ordered
+			if follow {
+				orderedBefore := make([]string, len(before))
+				copy(orderedBefore, before[ringStart:])
+				copy(orderedBefore[len(before)-ringStart:], before[:ringStart])
+				before = orderedBefore
 			}
 		}
 		// An unbroken run selected without a content filter keeps the hashes

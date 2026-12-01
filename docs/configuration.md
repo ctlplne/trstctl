@@ -1374,6 +1374,14 @@ error — out of the box. The evidence private key lives only in the signer's
 sealed key store; back up that store and the KEK, and distribute the public JWKS
 to auditors out of band.
 
+Served audit searches and exports accept `limit=1` through `limit=10000`. They
+keep at most the selected window in memory. A result over 10000 records or 32 MiB
+returns `413 audit_result_too_large` with no partial response; narrow the time
+range or use a smaller limit. Omitting `limit` returns the complete matching
+result only when it fits these bounds. `window=latest` selects the newest matching
+records, while the default selects the earliest. The JWS export format has its
+separate 512 KiB payload cap; use `format=ndjson` for larger bounded exports.
+
 ## Privacy Retention
 
 Non-audit personal data is retained by class, then pseudonymized after the
