@@ -144,9 +144,11 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 
 	if cfg.EST.Enabled {
 		sp.estTenant = firstNonEmpty(cfg.EST.TenantID, tenantFallback)
+		estAuth := servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck, perm: authz.CertsIssue}
 		estSrv := est.New(est.Config{
-			Enroller: enrollerAdapter{tenantID: sp.estTenant, issuer: issuer},
-			Auth:     servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck},
+			Enroller:            enrollerAdapter{tenantID: sp.estTenant, issuer: issuer},
+			Auth:                estAuth,
+			AuthorizeEnrollment: s.estEnrollmentAdmission(sp.estTenant, issuer, estAuth),
 			// CR-059, CR-058: the mutual-TLS listener renews only active EST
 			// leaves the platform CA issued into this mount's tenant.
 			MTLSClientCertificate: s.estMTLSClientCertificate(sp.estTenant),

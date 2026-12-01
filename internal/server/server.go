@@ -858,6 +858,7 @@ type Server struct {
 	// codeSignGate is the production adapter over the live OPA evaluator and
 	// distinct-approver store assembled by configurePolicyGate.
 	codeSignGate     codesign.Gate
+	protocolGate     api.MutationGate
 	codeSign         *servedCodeSigningService
 	ctSubmit         *servedCTSubmissionService
 	kmip             KMIPRuntime
@@ -2426,6 +2427,7 @@ func (s *Server) configurePolicyGate(d Deps, orch *orchestrator.Orchestrator, de
 		return err
 	}
 	*defaults = append(*defaults, api.WithMutationGate(gate))
+	s.protocolGate = gate
 	s.codeSignGate = codeSigningGateFromMutationGate(gate)
 	if posture, ok := gate.Policy.(api.PosturePolicyEvaluator); ok && gate.Policy != nil {
 		// A47: the scheduler remediates posture findings with the same tenant

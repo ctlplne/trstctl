@@ -16,9 +16,9 @@ func TestServedESTUsesCurrentAccessBundleRunAuthority(t *testing.T) {
 		EST: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
 	})
 	x := a251Harness{t: t, h: h}
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "est-bundle-admin", "access:write", "access:read", "certs:request", "certs:read")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "est-bundle-admin", "access:write", "access:read", "certs:issue", "certs:read")
 	machine := seedScopedTokenSubject(t, h.store, h.tenant, "ci:est-client", "access:bundle.run")
-	bundle := x.bundle(admin, "est-bundle-create", "est-enrollment", "certs:request")
+	bundle := x.bundle(admin, "est-bundle-create", "est-enrollment", "certs:issue")
 	grant, _ := x.grant(admin, "est-bundle-grant", bundle, "machine", "ci:est-client")
 	run := x.run(machine, "est-bundle-run", map[string]any{"bundle_ids": []string{bundle}, "ttl_seconds": 600})
 	template := crypto.CertificateRequestTemplate{CommonName: "est-run.test", DNSNames: []string{"est-run.test"}}
@@ -30,7 +30,7 @@ func TestServedESTUsesCurrentAccessBundleRunAuthority(t *testing.T) {
 		t.Fatalf("EST enrollment after the run lost its grant = %d, want 401", code)
 	}
 
-	deleted := x.bundle(admin, "est-bundle-delete-create", "est-delete", "certs:request")
+	deleted := x.bundle(admin, "est-bundle-delete-create", "est-delete", "certs:issue")
 	x.grant(admin, "est-bundle-delete-grant", deleted, "machine", "ci:est-client")
 	deletedRun := x.run(machine, "est-bundle-delete-run", map[string]any{"bundle_ids": []string{deleted}})
 	if code := estEnrollStatus(t, h, deletedRun.Token, template); code != http.StatusOK {
@@ -41,7 +41,7 @@ func TestServedESTUsesCurrentAccessBundleRunAuthority(t *testing.T) {
 		t.Fatalf("EST enrollment after the run's bundle was deleted = %d, want 401", code)
 	}
 
-	narrowed := x.bundle(admin, "est-bundle-narrow-create", "est-narrow", "certs:request", "certs:read")
+	narrowed := x.bundle(admin, "est-bundle-narrow-create", "est-narrow", "certs:issue", "certs:read")
 	x.grant(admin, "est-bundle-narrow-grant", narrowed, "machine", "ci:est-client")
 	narrowedRun := x.run(machine, "est-bundle-narrow-run", map[string]any{"bundle_ids": []string{narrowed}})
 	if code := estEnrollStatus(t, h, narrowedRun.Token, template); code != http.StatusOK {

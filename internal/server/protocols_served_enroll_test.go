@@ -98,7 +98,7 @@ func TestServedESTEndToEnd(t *testing.T) {
 	}
 	_ = rresp.Body.Close()
 	if rresp.StatusCode != http.StatusForbidden {
-		t.Errorf("EST enroll with a token lacking certs:request returned %d, want 403", rresp.StatusCode)
+		t.Errorf("EST enroll with a token lacking certs:issue returned %d, want 403", rresp.StatusCode)
 	}
 }
 
@@ -661,7 +661,7 @@ func TestServedCMPEndToEnd(t *testing.T) {
 // seedAPIToken creates a tenant-scoped API token in the store and returns its raw
 // secret (for the Authorization: Bearer header the served EST auth gate validates).
 func seedAPIToken(t *testing.T, st *store.Store, tenant string) string {
-	return seedAPITokenWithScopes(t, st, tenant, []string{"certs:request"})
+	return seedAPITokenWithScopes(t, st, tenant, []string{"certs:issue"})
 }
 
 func seedAPITokenWithScopes(t *testing.T, st *store.Store, tenant string, scopes []string) string {

@@ -424,8 +424,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"decision":"","reason":"","transaction_id":"","nonce":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/reason", "/transaction_id", "/nonce"}}), true
 	case "policy.abac.decision":
-		return shape(`{"permission":"","action":"","actor":"","subject":"","deny":true,"reason":"","error":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/action", "/actor", "/subject", "/reason", "/error"}}), true
+		return shape(`{"permission":"","action":"","actor":"","subject":"","profile":"","issuer":"","project":"","deny":true,"reason":"","error":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/action", "/actor", "/subject", "/profile", "/issuer", "/project", "/reason", "/error"}}), true
 	case "policy.decision":
 		return shape(`{"action":"","profile":"","actor":"","allow":true,"reason":"","error":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/profile", "/actor", "/reason", "/error"}}), true

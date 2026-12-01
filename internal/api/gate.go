@@ -172,6 +172,22 @@ type MutationGate struct {
 	Checker ApprovalChecker
 }
 
+// CheckProtocolIssue applies the same issuance permission, ABAC, policy and
+// approval decision used by served API mutations to an authenticated protocol
+// principal and the certificate request's selected profile and issuer.
+func (g MutationGate) CheckProtocolIssue(ctx context.Context, principal authz.Principal,
+	tenantID, subject, issuerID, profileName string, profileRequiresApproval bool,
+) error {
+	g.Profile = profileName
+	if profileRequiresApproval {
+		g.RequireApproval = true
+	}
+	_, err := g.checkWithApprovalScope(ctx, principal, tenantID, subject, orchestrator.StateIssued,
+		map[string]string{"issuer": issuerID, "profile": profileName, "protocol": "est"}, nil,
+		authz.Scope{TenantID: tenantID, Issuer: issuerID, Profile: profileName})
+	return err
+}
+
 // privilegedActionFor reports the policy action a lifecycle transition maps to and
 // whether it is privileged (an issuance or a revocation — the credential-minting /
 // trust-affecting operations the RA split and dual control protect). A transition

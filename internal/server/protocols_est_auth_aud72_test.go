@@ -44,15 +44,15 @@ func TestServedESTBearerChallengeAUD72(t *testing.T) {
 		}
 	}
 
-	assertDenied("", http.StatusUnauthorized, `Bearer realm="est", scope="certs:request"`)
+	assertDenied("", http.StatusUnauthorized, `Bearer realm="est", scope="certs:issue"`)
 	assertDenied("Basic ZGV2aWNlOnBhc3N3b3Jk", http.StatusBadRequest,
-		`Bearer realm="est", error="invalid_request", scope="certs:request"`)
+		`Bearer realm="est", error="invalid_request", scope="certs:issue"`)
 	assertDenied("Bearer trst_invalid", http.StatusUnauthorized,
-		`Bearer realm="est", error="invalid_token", scope="certs:request"`)
+		`Bearer realm="est", error="invalid_token", scope="certs:issue"`)
 
 	readOnlyToken := seedAPITokenWithScopes(t, h.store, servedTestTenant, []string{"certs:read"})
 	assertDenied("Bearer "+readOnlyToken, http.StatusForbidden,
-		`Bearer realm="est", error="insufficient_scope", scope="certs:request"`)
+		`Bearer realm="est", error="insufficient_scope", scope="certs:issue"`)
 
 	requestToken := seedAPIToken(t, h.store, servedTestTenant)
 	for _, credential := range []string{

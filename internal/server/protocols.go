@@ -541,6 +541,13 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
 		return crypto.LeafProfile{}, 0, fmt.Errorf("server: decode profile %q: %w", selectedProfile, err)
 	}
+	// EST has no exact approval intent to consume. Recheck the profile version
+	// used for signing so an approval requirement activated after admission
+	// still stops issuance.
+	if protocolName == "est" && prof.RequiresApproval {
+		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
+		return crypto.LeafProfile{}, 0, errors.New("server: EST profile requires an exact approval intent")
+	}
 	prof.Name, prof.Version = rec.Name, rec.Version
 	if maximum := time.Duration(prof.MaxValidity); maximum > 0 && ttl > maximum {
 		ttl = maximum
@@ -778,7 +785,7 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 		}
 		return est.AuthenticationResult{StatusCode: code}
 	}
-	return est.AuthenticationResult{Allowed: true}
+	return est.AuthenticationResult{Allowed: true, Principal: principal}
 }
 
 func servedESTBearerCredential(candidate []byte) ([]byte, bool) {
@@ -813,7 +820,7 @@ func servedESTBearerDenial(status int, code string) est.AuthenticationResult {
 	if code != "" {
 		challenge += `, error="` + code + `"`
 	}
-	challenge += `, scope="certs:request"`
+	challenge += `, scope="certs:issue"`
 	return est.AuthenticationResult{StatusCode: status, Challenge: challenge}
 }
 

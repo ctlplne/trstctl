@@ -44,10 +44,10 @@ func ProtocolAuthzManifest() []ProtocolAuthzEntry {
 			Protocol:            "est",
 			FeatureIDs:          []string{"F22"},
 			RoutePatterns:       protocolAuthzRoutePatterns("est"),
-			Permission:          authz.CertsRequest,
+			Permission:          authz.CertsIssue,
 			TenantMapping:       "tenant is fixed by protocols.est.tenant_id and the bearer API token must belong to that same tenant.",
-			PrincipalMapping:    "principal is the trstctl API token subject; the token must grant certs:request.",
-			EnablementAuthority: "operator/admin configuration enables the mount; API tokens used for enrollment must carry " + string(authz.CertsRequest) + ".",
+			PrincipalMapping:    "principal is the trstctl API token subject; the token must grant certs:issue and passes the served ABAC, policy and profile approval gate before signing.",
+			EnablementAuthority: "operator/admin configuration enables the mount; API tokens used for enrollment must carry " + string(authz.CertsIssue) + ".",
 			DefaultDenyTest:     "internal/server/protocols_served_enroll_test.go",
 		},
 		{

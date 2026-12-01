@@ -423,6 +423,8 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 		entry("policy.abac.decision",
 			catalogPrivacyRule("/permission", opaque), catalogPrivacyRule("/action", opaque),
 			catalogPrivacyRule("/actor", exact), catalogPrivacyRule("/subject", token),
+			catalogPrivacyRule("/profile", opaque), catalogPrivacyRule("/issuer", opaque),
+			catalogPrivacyRule("/project", opaque),
 			catalogPrivacyRule("/deny", opaque), catalogPrivacyRule("/reason", clear),
 			catalogPrivacyRule("/error", clear)),
 		entry("policy.decision",

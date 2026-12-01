@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/auditsink"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
@@ -69,6 +70,7 @@ type AuthenticationResult struct {
 	Allowed    bool
 	StatusCode int
 	Challenge  string
+	Principal  authz.Principal
 }
 
 // Authenticator authorizes an enrolling client (RFC 7030 §3.2.3 HTTP auth, on top
@@ -99,6 +101,7 @@ type Server struct {
 	verifyCSR                    func([]byte) error
 	inspectCSR                   func([]byte) (crypto.CSRInfo, error)
 	onFailure                    func(context.Context, enrollmentdiag.Diagnosis)
+	authorizeEnrollment          func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) error
 	mux                          *http.ServeMux
 }
 
@@ -131,6 +134,9 @@ type Config struct {
 	// FailureDiagnosis receives every refusal as a typed, secret-free operator
 	// diagnosis. The served assembly persists it as a tenant event.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// AuthorizeEnrollment applies the served issuance decision to a parsed CSR
+	// and the authenticated principal before the signer is reached.
+	AuthorizeEnrollment func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) error
 }
 
 // New builds the EST server.
@@ -142,6 +148,7 @@ func New(cfg Config) *Server {
 		principalLimit:        cfg.MaxEnrollmentsPerPrincipal, principalWindow: cfg.PrincipalRateLimitWindow,
 		auth: cfg.Auth, caChain: cfg.CAChainDER, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, onFailure: cfg.FailureDiagnosis,
+		authorizeEnrollment: cfg.AuthorizeEnrollment,
 	}
 	if s.verifyCSR == nil {
 		s.verifyCSR = crypto.VerifyCertificateRequest
@@ -303,7 +310,7 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			s.refuseMTLSEnrollment(w, r, opType)
 			return
 		}
-		clientLeafDER, authorized := s.authorize(w, r, opType)
+		clientLeafDER, authentication, authorized := s.authorize(w, r, opType)
 		if !authorized {
 			return
 		}
@@ -382,6 +389,11 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			if clientLeafDER != nil {
 				if err := s.mtlsClientCertificate(ctx, clientLeafDER); err != nil {
 					return nil, fmt.Errorf("%w: %w", errMTLSClientCertificateNotActive, err)
+				}
+			}
+			if s.authorizeEnrollment != nil {
+				if err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, clientLeafDER); err != nil {
+					return nil, err
 				}
 			}
 			return s.enroller.Enroll(ctx, csrDER, s.profile, "est", idem)
@@ -497,7 +509,8 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, authorized := s.authorize(w, r, opType); !authorized {
+	_, authentication, authorized := s.authorize(w, r, opType)
+	if !authorized {
 		return
 	}
 	csrDER, err := parseEnrollBodyWithVerifier(r.Body, s.verifyCSR)
@@ -516,6 +529,11 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, rerr := s.runServerKeygenBounded(r.Context(), func(ctx context.Context) (ServerKeygenResult, error) {
+		if s.authorizeEnrollment != nil {
+			if err := s.authorizeEnrollment(ctx, r.WithContext(ctx), authentication, csrDER, s.profile, opType, nil); err != nil {
+				return ServerKeygenResult{}, err
+			}
+		}
 		idem := r.Header.Get("Idempotency-Key")
 		if idem == "" {
 			idem = estFallbackIdempotencyKey(opType, csrDER)
@@ -583,17 +601,17 @@ func (s *Server) refuseMTLSEnrollment(w http.ResponseWriter, r *http.Request, op
 
 // authorize returns the verified client leaf for mutual-TLS renewals. A token
 // request that is authorized returns a nil leaf.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string) ([]byte, bool) {
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string) ([]byte, AuthenticationResult, bool) {
 	if isMTLSRoute(r.Context()) {
 		leafDER, err := crypto.VerifyTLSClientCertificate(r.TLS, s.mtlsClientCAsDER)
 		if err != nil {
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, http.StatusUnauthorized, err),
 				r.Method+" "+r.URL.Path, "client-certificate:rejected")
 			if !s.recordDecision(w, r, opType, "deny", "mTLS client certificate rejected") {
-				return nil, false
+				return nil, AuthenticationResult{}, false
 			}
 			http.Error(w, "mTLS client certificate required", http.StatusUnauthorized)
-			return nil, false
+			return nil, AuthenticationResult{}, false
 		}
 		// CR-059, CR-058: only an active EST certificate the platform CA issued
 		// into this mount's tenant renews; a missing check refuses.
@@ -604,18 +622,18 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 		}
 		if err != nil {
 			s.denyMTLSClientCertificate(w, r, opType, err)
-			return nil, false
+			return nil, AuthenticationResult{}, false
 		}
-		return leafDER, true
+		return leafDER, AuthenticationResult{Allowed: true}, true
 	}
 	if limiter, ok := s.auth.(limitedAuthenticator); ok && limiter.TooManyFailures(r) {
 		s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, http.StatusTooManyRequests, nil),
 			r.Method+" "+r.URL.Path, "principal:rate-limited")
 		if !s.recordDecision(w, r, opType, "shed", "basic auth failures over limit") {
-			return nil, false
+			return nil, AuthenticationResult{}, false
 		}
 		http.Error(w, "too many failed enrollment attempts", http.StatusTooManyRequests)
-		return nil, false
+		return nil, AuthenticationResult{}, false
 	}
 	result := AuthenticationResult{StatusCode: http.StatusUnauthorized}
 	if s.auth != nil {
@@ -636,9 +654,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 		s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, status, nil),
 			r.Method+" "+r.URL.Path, "principal:unauthorized")
 		http.Error(w, "unauthorized", status)
-		return nil, false
+		return nil, AuthenticationResult{}, false
 	}
-	return nil, true
+	return nil, result, true
 }
 
 func (s *Server) denyMTLSClientCertificate(w http.ResponseWriter, r *http.Request, opType string, err error) {
