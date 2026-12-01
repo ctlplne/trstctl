@@ -92,7 +92,7 @@ func TestKubernetesPostureRuntimeSourceBindsBothFocusedAndFullGroupModes(t *test
 		"kubernetes_kind_posture_v1": {
 			Kind: "vendor-emulator", Verifier: "interop", Execution: "command",
 			Command: []string{"tools/dodcensus/substrates/kubernetes_kind.py"}, IdentityFiles: []string{"tools/dodcensus/substrates/kubernetes_kind.py"},
-			Identity:     "trstctl-kubernetes-kind-posture-v1@sha256:b7b8ad1ceebda7ef2ecab40b51c365c1d19534d28ed1d93822dda7781688cff4",
+			Identity:     "trstctl-kubernetes-kind-posture-v1@sha256:1d570cb8b598da5407cadaf8785562ffd6c74999a250ac2350e41fe065dbd5f1",
 			ContractFile: "tools/dodcensus/contracts/kubernetes-kind-posture-v1.json", ContractSHA256: "sha256:c5d80931e5fecd381d082a6672511d65e18c0352c514702f1586e08c58dd0e5f",
 		},
 	}

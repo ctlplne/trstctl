@@ -366,6 +366,7 @@ func TestDODExternalCAUniversalProductionAssembly(t *testing.T) {
 		if external == nil {
 			return
 		}
+		caConfig.TenantID = dodExternalCATenant
 		cfg.ExternalCAs = append(cfg.ExternalCAs, caConfig)
 		cases = append(cases, dodExternalCARuntimeCase{entryID: entryID, caID: caID, external: external, rootPEM: rootPEM})
 	}
