@@ -262,10 +262,12 @@ legacy choice to its filtered Audit evidence. Vault/OpenBao clients use
 `pki/sign/{role}` for CSR custody; `pki/issue/{role}` is the same deprecated
 server-keygen choice.
 
-**Kubernetes TLS auto-issuance.** A Kubernetes TLS certificate is delivered by the
+**Kubernetes TLS delivery.** A Kubernetes TLS certificate is delivered by the
 host-role agent running in the cluster: a `k8s_ingress_gateway` source names it in
 `cluster_agent_id`, and each TLS block becomes a `k8s_secret` destination with
-`executor=agent`. The agent generates the key inside the cluster, sends only a CSR,
+`executor=agent`. The source prepares a requested identity; an issuer transitions
+that identity through the identity API, where policy and approvals apply. The agent
+then generates the key inside the cluster, sends only a CSR,
 writes the TLS Secret, reads it back and returns a signed receipt, so the key never
 leaves the cluster and the control plane never generates it. The certificate records
 `key_origin=host_agent` and `key_storage=kubernetes_secret`. A `k8s_secret`

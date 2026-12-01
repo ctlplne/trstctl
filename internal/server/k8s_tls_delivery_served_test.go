@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -109,6 +110,67 @@ func queuedClusterRenewals(t *testing.T, h *servedHarness) map[string]queuedClus
 	return out
 }
 
+func issueDiscoveredKubernetesTLSIdentity(t *testing.T, h *servedHarness, token, sourceID, ref string) {
+	t.Helper()
+	identityID := kubernetesTLSStableID(h.tenant, sourceID, ref, "identity")
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions",
+		token, "k8s-first-issue-"+identityID, map[string]any{
+			"to": "issued", "reason": "start cluster certificate delivery",
+		})
+	if status != http.StatusOK {
+		t.Fatalf("issue discovered identity = %d %s", status, body)
+	}
+}
+
+func TestServedKubernetesTLSFirstIssuanceRequiresIdentityTransition(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx := t.Context()
+	discovery := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
+	agent := store.Agent{ID: uuid.NewString(), TenantID: h.tenant, Name: "cluster-agent", Status: "active", Roles: []string{"host"}}
+	if err := h.store.UpsertAgent(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, string(store.OwnerTeam), "Payments Team", "payments@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "Ingress:payments/web"
+	source := createKubernetesTLSSource(t, h, discovery, map[string]any{
+		"cluster_agent_id": agent.ID, "owner_id": owner.ID,
+		"resources": []map[string]any{{"kind": "Ingress", "namespace": "payments", "name": "web",
+			"tls_secret_name": "web-tls", "hosts": []string{"web.example.test"}}},
+	})
+	run := runKubernetesTLSSource(t, h, discovery, source)
+	if run.Status != "partial" || len(run.TargetResults) != 1 || run.TargetResults[0].Status != "not_delivered" ||
+		!strings.Contains(run.TargetResults[0].Error, "/api/v1/identities/{id}/transitions") {
+		t.Fatalf("first run = %+v, want an explicit issuance step", run)
+	}
+	identityID := kubernetesTLSStableID(h.tenant, source, ref, "identity")
+	state, err := h.srv.orch.State(ctx, h.tenant, identityID)
+	if err != nil || state != orchestrator.StateRequested {
+		t.Fatalf("discovered identity state = %s, %v, want requested", state, err)
+	}
+	if jobs := queuedClusterRenewals(t, h); len(jobs) != 0 {
+		t.Fatalf("%d cluster jobs before authorized issuance, want none", len(jobs))
+	}
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions",
+		discovery, "k8s-discovery-transition-"+identityID, map[string]any{
+			"to": "issued", "reason": "start cluster certificate delivery",
+		})
+	if status != http.StatusForbidden {
+		t.Fatalf("discovery-only transition = %d %s, want permission refusal", status, body)
+	}
+	if jobs := queuedClusterRenewals(t, h); len(jobs) != 0 {
+		t.Fatalf("%d cluster jobs after refused transition, want none", len(jobs))
+	}
+	issuer := seedScopedToken(t, h.store, h.tenant, "certs:issue", "identities:write", "connectors:write")
+	issueDiscoveredKubernetesTLSIdentity(t, h, issuer, source, ref)
+	run = runKubernetesTLSSource(t, h, discovery, source)
+	if run.Status != "succeeded" || len(run.TargetResults) != 1 || run.TargetResults[0].Status != "delivery_queued" {
+		t.Fatalf("run after authorized issuance = %+v, want queued cluster delivery", run)
+	}
+}
+
 // A source bound to the agent running in the cluster turns each Ingress or
 // Gateway TLS block into delivery the cert-manager way: a k8s_secret target
 // for the Secret it names, an identity for its hosts, and a renewal job for
@@ -136,6 +198,13 @@ func TestServedKubernetesTLSRunQueuesDeliveryToTheClusterAgent(t *testing.T) {
 				"hosts": []string{"gw.example.test"}},
 		},
 	})
+	initial := runKubernetesTLSSource(t, h, tok, sourceID)
+	if initial.Status != "partial" || len(initial.TargetResults) != 2 {
+		t.Fatalf("initial run = %+v, want two identities awaiting issuance", initial)
+	}
+	issuer := seedScopedToken(t, h.store, h.tenant, "certs:issue", "identities:write", "connectors:write")
+	issueDiscoveredKubernetesTLSIdentity(t, h, issuer, sourceID, "Ingress:payments/web")
+	issueDiscoveredKubernetesTLSIdentity(t, h, issuer, sourceID, "Gateway:edge/gw")
 
 	for round := 1; round <= 2; round++ {
 		run := runKubernetesTLSSource(t, h, tok, sourceID)
@@ -271,23 +340,32 @@ func TestServedKubernetesTLSRunWaitsForAnAttestedOwner(t *testing.T) {
 	if run.Status != "partial" || len(run.TargetResults) != 1 || run.TargetResults[0].Status != "not_delivered" {
 		t.Fatalf("run = %+v, want the resource not delivered for the owner's ownership readiness", run)
 	}
-	// The reason says what to do, about which owner, in the operator's terms.
+	// Discovery prepares the identity without starting issuance. The issuer's
+	// transition checks the owner's readiness before the agent receives work.
 	reason := run.TargetResults[0].Error + " " + run.Error
-	for _, want := range []string{"owner " + owner.ID, "has not attested", "trstctl-cli owners attest " + owner.ID, "run the source again"} {
+	for _, want := range []string{"identities/{id}/transitions", "run this source again"} {
 		if !strings.Contains(reason, want) {
 			t.Fatalf("not-delivered reason %q does not say %q", reason, want)
 		}
 	}
-	if strings.Contains(reason, "store:") || strings.Contains(reason, "ownership_attestation_is_missing_or_stale") {
+	if strings.Contains(reason, "store:") {
 		t.Fatalf("not-delivered reason %q leaks an internal error", reason)
 	}
 	if jobs := queuedClusterRenewals(t, h); len(jobs) != 0 {
 		t.Fatalf("%d renewal jobs queued for an unattested owner", len(jobs))
 	}
+	issuer := seedScopedToken(t, h.store, h.tenant, "certs:issue", "identities:write", "connectors:write")
+	identityID := kubernetesTLSStableID(h.tenant, sourceID, "Ingress:payments/web", "identity")
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions",
+		issuer, "k8s-owner-pending-"+sourceID, map[string]any{"to": "issued", "reason": "start cluster certificate delivery"})
+	if status == http.StatusOK || !strings.Contains(string(body), "ownership") {
+		t.Fatalf("issuance before owner attestation = %d %s, want ownership refusal", status, body)
+	}
 
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/owners/"+owner.ID+"/attest", tok, nil); status != http.StatusOK {
 		t.Fatalf("attest owner = %d %s", status, body)
 	}
+	issueDiscoveredKubernetesTLSIdentity(t, h, issuer, sourceID, "Ingress:payments/web")
 	run = runKubernetesTLSSource(t, h, tok, sourceID)
 	if run.Status != "succeeded" || len(run.TargetResults) != 1 || run.TargetResults[0].Status != "delivery_queued" {
 		t.Fatalf("run after attestation = %+v, want the resource queued for delivery", run)
@@ -327,6 +405,9 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 		}
 		return run
 	}
+	statusOf("not_delivered")
+	issuer := seedScopedToken(t, h.store, h.tenant, "certs:issue", "identities:write", "connectors:write")
+	issueDiscoveredKubernetesTLSIdentity(t, h.servedHarness, issuer, sourceID, "Ingress:payments-handshake/web")
 	statusOf("delivery_queued")
 
 	// The agent refuses before generating any key.

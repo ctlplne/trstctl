@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package k8stls normalizes Kubernetes Ingress and Gateway API TLS resources
-// into metadata-only auto-issuance requests. It never accepts TLS private keys,
+// into metadata-only certificate requests. It never accepts TLS private keys,
 // certificates, kubeconfigs, service-account tokens, or Kubernetes Secret bodies.
 package k8stls
 
@@ -21,6 +21,10 @@ const (
 	SourceKind = "k8s_ingress_gateway"
 	// FindingKind is the read-model kind emitted for Kubernetes TLS auto-issuance.
 	FindingKind = "k8s_tls_auto_issuance"
+	// FirstIssuanceGuidance is a fixed operator instruction for a discovered
+	// identity that still needs its policy-governed first issuance.
+	FirstIssuanceGuidance = "issue the discovered identity through POST /api/v1/identities/{id}/transitions; " +
+		"policy and approvals are checked there, then run this source again"
 	// MaxResources caps a single served source config so one run cannot exhaust the
 	// discovery worker lane.
 	MaxResources = 10000
@@ -33,8 +37,8 @@ type Config struct {
 	Resources []Resource `json:"resources"`
 	// ClusterAgentID binds the source to the host-role agent running inside the
 	// cluster. Without it a run records the resources and delivers nothing; with
-	// it each resource is delivered the cert-manager way: the agent generates
-	// the key in the cluster, sends only a CSR and writes the Secret itself.
+	// it the run prepares requested identities. After authorized first issuance,
+	// the agent generates the key in the cluster and writes the Secret.
 	ClusterAgentID string `json:"cluster_agent_id,omitempty"`
 	// OwnerID owns the identities a bound source requests. Required with
 	// ClusterAgentID.

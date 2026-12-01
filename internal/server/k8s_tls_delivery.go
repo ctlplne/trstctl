@@ -51,11 +51,11 @@ func kubernetesTLSStableID(tenantID, sourceID, ref, part string) string {
 
 // deliverKubernetesTLSResource turns one resource of a bound source into
 // delivery the cert-manager way: a k8s_secret target for the Secret it names,
-// bound to the cluster agent; an identity for its hosts; and, while that
-// identity has not been issued, the issuance that hands the agent its renewal
-// job. The control plane generates no key here. It returns the per-resource
-// status and the reason when the resource is not delivered. Errors are only
-// for the datastore; a resource the binding cannot serve is a reason, not a
+// bound to the cluster agent; and an identity for its hosts. First issuance
+// follows the identity transition API so policy and approvals apply before
+// the agent receives a job. The control plane generates no key here. It returns
+// the per-resource status and the reason when the resource is not delivered.
+// Errors are only for the datastore; a resource the binding cannot serve is a reason, not a
 // failed run.
 func (d *issuanceDispatcher) deliverKubernetesTLSResource(ctx context.Context, tenantID string, src store.DiscoverySource,
 	delivery k8stls.Delivery, f k8stls.Finding) (status, reason string, err error) {
@@ -128,15 +128,7 @@ func (d *issuanceDispatcher) deliverKubernetesTLSResource(ctx context.Context, t
 	}
 	switch state {
 	case orchestrator.StateRequested:
-		if err := d.orch.TransitionWithIdempotency(ctx, tenantID, ident.ID, orchestrator.StateIssued,
-			"Kubernetes TLS delivery for "+f.Ref, "k8s-tls-issue:"+src.ID+":"+f.Ref); err != nil {
-			var notReady *store.OwnershipNotReadyError
-			if errors.As(err, &notReady) {
-				return kubernetesTLSNotDelivered, k8stls.OwnershipDeliveryReason(notReady.Reason, delivery.OwnerID), nil
-			}
-			return kubernetesTLSNotDelivered, "issuance was refused: " + err.Error(), nil
-		}
-		return kubernetesTLSDeliveryQueued, "", nil
+		return kubernetesTLSNotDelivered, k8stls.FirstIssuanceGuidance, nil
 	case orchestrator.StateIssued, orchestrator.StateRenewing, orchestrator.StateRenewalFailed:
 		return d.kubernetesTLSDeliveryProgress(ctx, tenantID, ident.ID)
 	case orchestrator.StateDeployed:

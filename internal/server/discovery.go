@@ -778,11 +778,10 @@ func (d *issuanceDispatcher) executeAPIKeyTokenDiscoveryRun(ctx context.Context,
 const kubernetesTLSOutcomeLimit = 200
 
 // executeKubernetesTLSAutoIssuanceRun records each Ingress or Gateway TLS
-// resource a source names and delivers it the cert-manager way (owner decision
-// 2026-10-25, B15-L1): with an in-cluster agent bound, each resource gets a
-// k8s_secret target and an identity whose issuance hands that agent the work of
-// generating the key in the cluster and writing the Secret. Without one, every
-// resource is reported not delivered, with the reason. The control plane never
+// resource a source names. With an in-cluster agent bound, each resource gets a
+// k8s_secret target and a requested identity. An authorized identity transition
+// starts first issuance; subsequent runs report the agent's delivery. Without
+// an agent, every resource is reported not delivered. The control plane never
 // generates the key, so a run never reports a certificate as served for a
 // resource nobody delivered to.
 func (d *issuanceDispatcher) executeKubernetesTLSAutoIssuanceRun(ctx context.Context, tenantID string, src store.DiscoverySource, run projections.DiscoveryRunQueued) (netscan.Report, string, string, error) {
