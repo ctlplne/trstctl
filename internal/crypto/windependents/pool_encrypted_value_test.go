@@ -4,6 +4,16 @@ package windependents
 
 import "testing"
 
+func TestPersistedIISPasswordShapeExposesOnlyProtectionMarkers(t *testing.T) {
+	raw := append(iisUTF16Bytes("[enc:IISWASOnlyAesProvider:ciphertext:enc]"), 0, 0)
+	if got := persistedIISPasswordShape(raw, "IISWASOnlyAesProvider"); got != "encrypted_prefix=true encrypted_suffix=true provider_prefix=true terminator=true" {
+		t.Fatalf("unexpected protected readback shape: %s", got)
+	}
+	if got := persistedIISPasswordShape(raw, "DifferentProvider"); got != "encrypted_prefix=true encrypted_suffix=true provider_prefix=false terminator=true" {
+		t.Fatalf("unexpected provider readback shape: %s", got)
+	}
+}
+
 func TestPersistedIISPasswordProtectionMatchesProviderAndCiphertext(t *testing.T) {
 	provider := "IISWASOnlyAesProvider"
 	protected := iisUTF16Bytes("[enc:" + provider + ":encrypted-data:enc]")

@@ -5,9 +5,24 @@ package windependents
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"unicode/utf16"
 	"unicode/utf8"
 )
+
+// persistedIISPasswordShape reports only structural markers from a private
+// native readback. It never formats or retains any part of the credential.
+func persistedIISPasswordShape(raw []byte, provider string) string {
+	if len(raw) < 2 || len(raw)%2 != 0 {
+		return "invalid UTF-16 readback"
+	}
+	value := raw[:len(raw)-2]
+	return fmt.Sprintf("encrypted_prefix=%t encrypted_suffix=%t provider_prefix=%t terminator=%t",
+		bytes.HasPrefix(value, iisUTF16Bytes("[enc:")),
+		bytes.HasSuffix(value, iisUTF16Bytes(":enc]")),
+		bytes.HasPrefix(value, iisUTF16Bytes("[enc:"+provider+":")),
+		bytes.Equal(raw[len(raw)-2:], []byte{0, 0}))
+}
 
 // persistedIISPasswordProtected checks the encrypted form written to IIS
 // configuration. The caller retains and wipes the native buffer containing it.
