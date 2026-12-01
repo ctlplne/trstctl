@@ -126,6 +126,7 @@ type API struct {
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
+	samlLogoutSlots          chan struct{}
 	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
 	migrationAssessActive    map[string]int
@@ -677,6 +678,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,
 		specialAbuse:                newSpecialRouteAbuseLimiter(specialAbuseLimits),
+		samlLogoutSlots:             make(chan struct{}, 8),
 		historyReadSlots:            newHistoryReadSlots(2),
 		denialAudit:                 newAuthzDenialAudit(specialAbuseLimits, orch),
 		gate:                        cfg.gate,

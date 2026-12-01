@@ -988,8 +988,14 @@ func (a *API) authLogout(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, errStatus(http.StatusBadGateway, "SAML logout request could not be built; the local session is signed out"))
 			return
 		}
+		binding, err := a.auth.Sessions.SealLoginReturn(samlLogoutBindingPurpose, relayState, requestID, "/")
+		if err != nil {
+			a.writeError(w, errStatus(http.StatusBadGateway, "SAML logout context could not be issued; the local session is signed out"))
+			return
+		}
 		a.setTransientCookie(w, samlLogoutStateCookieName, relayState)
 		a.setTransientCookie(w, samlLogoutRequestIDCookieName, requestID)
+		a.setTransientCookie(w, samlLogoutBindingCookieName, binding)
 		a.writeJSON(w, http.StatusOK, map[string]string{"logout_url": logoutURL})
 		return
 	}
@@ -999,6 +1005,8 @@ func (a *API) authLogout(w http.ResponseWriter, r *http.Request) {
 const (
 	samlLogoutStateCookieName     = "trstctl_saml_logout_state"
 	samlLogoutRequestIDCookieName = "trstctl_saml_logout_request_id"
+	samlLogoutBindingCookieName   = "trstctl_saml_logout_binding"
+	samlLogoutBindingPurpose      = "tenant-saml-logout"
 )
 
 // authSAMLSLO is the SP's single logout service (A78). A SAMLResponse answers
@@ -1012,7 +1020,18 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusNotFound, "SAML single logout is not configured"))
 		return
 	}
+	if len(r.URL.RawQuery) > 384<<10 {
+		a.writeError(w, errStatus(http.StatusRequestEntityTooLarge, "SAML logout query is too large"))
+		return
+	}
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
+		return
+	}
+	select {
+	case a.samlLogoutSlots <- struct{}{}:
+		defer func() { <-a.samlLogoutSlots }()
+	default:
+		a.writeRateLimitExceeded(w, time.Second)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLResponseBytes)
@@ -1024,7 +1043,14 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 	case r.Form.Get("SAMLResponse") != "":
 		stateCookie, err := r.Cookie(samlLogoutStateCookieName)
 		requestCookie, reqErr := r.Cookie(samlLogoutRequestIDCookieName)
-		if err != nil || reqErr != nil || stateCookie.Value == "" || requestCookie.Value == "" || stateCookie.Value != r.Form.Get("RelayState") {
+		bindingCookie, bindingErr := r.Cookie(samlLogoutBindingCookieName)
+		if err != nil || reqErr != nil || bindingErr != nil || a.auth.Sessions == nil ||
+			stateCookie.Value == "" || requestCookie.Value == "" || stateCookie.Value != r.Form.Get("RelayState") {
+			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout response does not belong to a sign-out this browser started"))
+			return
+		}
+		if destination, err := a.auth.Sessions.OpenLoginReturn(samlLogoutBindingPurpose,
+			stateCookie.Value, requestCookie.Value, bindingCookie.Value); err != nil || destination != "/" {
 			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout response does not belong to a sign-out this browser started"))
 			return
 		}
@@ -1034,6 +1060,7 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 		}
 		a.clearCookie(w, samlLogoutStateCookieName)
 		a.clearCookie(w, samlLogoutRequestIDCookieName)
+		a.clearCookie(w, samlLogoutBindingCookieName)
 		a.clearCookie(w, a.browserSessionCookieName())
 		a.clearCookie(w, csrfCookieName)
 		redirect := a.auth.LoginRedirect
@@ -1236,7 +1263,8 @@ func (a *API) setTransientCookie(w http.ResponseWriter, name, value string) {
 	// drops them on the cross-site ACS POST. None requires Secure in browsers.
 	// Plaintext development keeps Lax and cannot support cross-site SAML POST.
 	sameSite := http.SameSiteLaxMode
-	if a.auth.Secure && (name == samlStateCookieName || name == samlRequestIDCookieName || name == samlReturnCookie0 || name == samlReturnCookie1) {
+	if a.auth.Secure && (name == samlStateCookieName || name == samlRequestIDCookieName || name == samlReturnCookie0 || name == samlReturnCookie1 ||
+		name == samlLogoutStateCookieName || name == samlLogoutRequestIDCookieName || name == samlLogoutBindingCookieName) {
 		sameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004)

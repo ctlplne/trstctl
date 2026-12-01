@@ -58,6 +58,8 @@ func specialRouteFamily(path string) string {
 	switch {
 	case path == "/api/v1/editions":
 		return "catalog"
+	case path == "/auth/saml/slo":
+		return "saml_logout"
 	case strings.HasPrefix(path, "/auth/"):
 		return "signin"
 	case strings.HasPrefix(path, "/enroll/"):

@@ -31,3 +31,12 @@ func TestLogoutResponseEnforcesDecodedBudgetBeforeValidation(t *testing.T) {
 		t.Fatalf("decoded logout budget error = %v, want size refusal before validation", err)
 	}
 }
+
+func TestLogoutResponseEnforcesEncodedBudgetBeforeInflation(t *testing.T) {
+	data := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), maxLogoutMessageBytes+3))
+	request := httptest.NewRequest("GET", "/auth/saml/slo?SAMLResponse="+url.QueryEscape(data), nil)
+	provider := &ServiceProvider{slo: true}
+	if err := provider.VerifyLogoutResponse(request, "request-id"); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("encoded logout budget error = %v, want size refusal before inflation", err)
+	}
+}

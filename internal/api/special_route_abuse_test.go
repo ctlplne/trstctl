@@ -66,6 +66,35 @@ func TestPublicCatalogTrafficKeepsSignInBudgetAvailable(t *testing.T) {
 	}
 }
 
+func TestSAMLLogoutBudgetKeepsSignInAvailable(t *testing.T) {
+	cfg, _ := authConfig()
+	cfg.SAMLEnabled = true
+	cfg.SAMLSingleLogout = true
+	cfg.VerifySAMLLogoutResponse = func(*http.Request, string) error { return nil }
+	cfg.VerifySAMLLogoutRequest = func(*http.Request) (auth.SAMLLogoutRequest, error) {
+		return auth.SAMLLogoutRequest{}, nil
+	}
+	h := api.New(nil, nil, nil, api.WithAuth(cfg), api.WithSpecialRouteAbuseLimits(api.SpecialRouteAbuseLimits{
+		Global: 1, PerSource: 1, PerToken: 10, PerTenant: 10,
+	}))
+	request := func(method, path string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = "203.0.113.43:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := request(http.MethodPost, "/auth/saml/slo"); got != http.StatusBadRequest {
+		t.Fatalf("first logout request = %d, want 400", got)
+	}
+	if got := request(http.MethodPost, "/auth/saml/slo"); got != http.StatusTooManyRequests {
+		t.Fatalf("second logout request = %d, want 429", got)
+	}
+	if got := request(http.MethodGet, "/auth/login"); got != http.StatusFound {
+		t.Fatalf("sign-in after logout budget = %d, want 302", got)
+	}
+}
+
 func TestPublicRouteSourceBudgetGroupsIPv6Subnet(t *testing.T) {
 	h := api.New(nil, nil, nil, api.WithSpecialRouteAbuseLimits(api.SpecialRouteAbuseLimits{
 		Global: 10, PerSource: 1, PerToken: 10, PerTenant: 10,

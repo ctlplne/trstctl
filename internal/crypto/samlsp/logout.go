@@ -66,7 +66,7 @@ func (p *ServiceProvider) VerifyLogoutResponse(r *http.Request, requestID string
 	if err != nil {
 		return err
 	}
-	if err := p.validateLogoutResponseSafely(r); err != nil {
+	if err := p.validateLogoutResponseSafely(raw); err != nil {
 		var invalid *saml.InvalidResponseError
 		if errors.As(err, &invalid) && invalid.PrivateErr != nil {
 			return fmt.Errorf("samlsp: verify logout response: %w: %v", err, invalid.PrivateErr)
@@ -83,13 +83,13 @@ func (p *ServiceProvider) VerifyLogoutResponse(r *http.Request, requestID string
 	return nil
 }
 
-func (p *ServiceProvider) validateLogoutResponseSafely(r *http.Request) (err error) {
+func (p *ServiceProvider) validateLogoutResponseSafely(raw []byte) (err error) {
 	defer func() {
 		if recover() != nil {
 			err = errors.New("samlsp: malformed logout response caused a parser failure")
 		}
 	}()
-	return p.sp.ValidateLogoutResponseRequest(r)
+	return p.sp.ValidateLogoutResponseForm(base64.StdEncoding.EncodeToString(raw))
 }
 
 // VerifyLogoutRequest validates an IdP-initiated LogoutRequest delivered by
@@ -170,9 +170,15 @@ func (p *ServiceProvider) LogoutResponseRedirect(logoutRequestID, relayState str
 // binding (base64 + DEFLATE in the query) or the POST binding (base64 form).
 func decodeLogoutMessage(r *http.Request, param string) ([]byte, error) {
 	if data := r.URL.Query().Get(param); data != "" {
+		if len(data) > base64.StdEncoding.EncodedLen(maxLogoutMessageBytes) {
+			return nil, fmt.Errorf("samlsp: %s is too large", param)
+		}
 		raw, err := base64.StdEncoding.DecodeString(data)
 		if err != nil {
 			return nil, fmt.Errorf("samlsp: %s is not base64", param)
+		}
+		if len(raw) > maxLogoutMessageBytes {
+			return nil, fmt.Errorf("samlsp: %s is too large", param)
 		}
 		reader := flate.NewReader(bytes.NewReader(raw))
 		defer func() { _ = reader.Close() }()
@@ -191,6 +197,9 @@ func decodeLogoutMessage(r *http.Request, param string) ([]byte, error) {
 	data := r.PostForm.Get(param)
 	if data == "" {
 		return nil, fmt.Errorf("samlsp: the request carries no %s", param)
+	}
+	if len(data) > base64.StdEncoding.EncodedLen(maxLogoutMessageBytes) {
+		return nil, fmt.Errorf("samlsp: %s is too large", param)
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {

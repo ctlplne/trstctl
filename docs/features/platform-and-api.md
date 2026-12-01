@@ -130,6 +130,12 @@ with Enterprise SSO required for SAML and LDAP.** API
 tokens remain the zero-dependency auth path when SSO is disabled; an
 enabled-but-incomplete OIDC, SAML, or LDAP block fails closed at startup.
 
+When SAML single logout is enabled, a LogoutResponse must return with the
+server-issued browser context for that sign-out within ten minutes. Logout
+messages are size bounded before XML signature validation, and each API replica
+limits concurrent logout validation. Logout has a separate public-route budget
+from sign-in. Excess requests receive HTTP 413 or 429.
+
 Operators can start from the per-IdP OIDC runbooks for
 [Keycloak, Authentik, Okta, Auth0, Microsoft Entra ID, and Google Workspace](../operator/oidc-runbooks/index.md).
 Those pages use the real `TRSTCTL_AUTH_OIDC_*` settings, including PKCE S256,
