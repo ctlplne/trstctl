@@ -114,6 +114,18 @@ jobs:
           TRSTCTL_OPENSSL_ACCEPT_CACHED: "1"
         run: scripts/ci/install-openssl-pqc.sh
 
+      # The confined CLI test must raise loopback inside its own user/network
+      # namespace. Ubuntu's default AppArmor namespace policy withholds that
+      # namespace-scoped capability on hosted runners; this ephemeral test VM
+      # must permit the operation so the real confinement assertions can run.
+      - name: Enable namespace loopback for confinement tests
+        run: |
+          gate=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -f "$gate" ] && [ "$(cat "$gate")" = 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            test "$(cat "$gate")" = 0
+          fi
+
       - name: Test (package shard)
         # TRSTCTL_REQUIRE_OPENSSH=1 forces the stock-OpenSSH SSH-certificate
         # cross-checks (ssh-keygen -L / -Q) to RUN and assert on the runner, which
