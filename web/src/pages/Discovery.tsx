@@ -2096,9 +2096,9 @@ function MonitoringPanel({
         />
       )}
       {monitoring.next_cursor && (
-        <button type="button" className="ui-button-secondary" onClick={onLoadMore} disabled={loadingMore}>
+        <Button type="button" variant="secondary" onClick={onLoadMore} disabled={loadingMore}>
           {t("discovery.monitoring.loadMore")}
-        </button>
+        </Button>
       )}
     </section>
   );
