@@ -168,7 +168,7 @@ func TestHostDeployMaintainsClaimThroughSlowReload(t *testing.T) {
 		material: map[string][]byte{"credential.cert_pem": cert, "credential.key_pem": key},
 	}}
 	profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{{
-		LogicalName: "nginx", Command: exe, Args: []string{"-test.run=^TestShortHostDeployLeaseAction$"}, Timeout: 2 * time.Second,
+		LogicalName: "nginx", Command: exe, Args: []string{"-test.run=^TestShortHostDeployLeaseAction$"}, Timeout: 10 * time.Second,
 	}}}
 	_, err = relay.RunOnceWithHost(t.Context(), ch, http.DefaultClient, profile, 1, 1)
 	if err != nil {

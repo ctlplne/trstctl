@@ -265,7 +265,11 @@ func TestCR873HistoricalPoisonConfinesTenantDuringLiveTail(t *testing.T) {
 	}
 	projected := false
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if ownerCount(t, st, tenantB) == 1 {
+		health, err := st.ProjectionTailHealth(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ownerCount(t, st, tenantB) == 1 && health.FailedSequence == 0 && health.AppliedSequence >= later.Sequence {
 			projected = true
 			break
 		}

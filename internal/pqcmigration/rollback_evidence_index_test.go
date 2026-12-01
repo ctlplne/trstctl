@@ -16,7 +16,8 @@ func TestRollbackEvidenceIndexColdRestartAndUnprojectedStart(t *testing.T) {
 	const tenant = "a1000000-0000-4000-8000-000000000001"
 	const otherTenant = "b2000000-0000-4000-8000-000000000002"
 	cfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}
-	log, err := openPQCIndexedFixture(t.Context(), cfg, nil)
+	key := testIntegrityKey(t)
+	log, err := openPQCIndexedFixture(t.Context(), cfg, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,15 +47,35 @@ func TestRollbackEvidenceIndexColdRestartAndUnprojectedStart(t *testing.T) {
 		EventTLSFindingFailed,
 	}
 	wantedSequences := []uint64{start.Sequence}
+	completedData := func(tenantID string) []byte {
+		t.Helper()
+		intent := testTLSIntent()
+		sealed, err := sealTLSPostureOutbox(key, tenantID, licensedCryptoMigrationTLSPostureDestination,
+			sealedTestKey, intent.RunID, intent.AssetID, intent.TargetRevision, intent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		intent.TargetConfig = nil
+		intent.SealedOutboxPayload = sealed
+		data, err := json.Marshal(TLSFindingCompleted{Intent: intent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
 	for _, eventType := range wantedTypes[1:] {
 		appendType("test.unrelated", tenant, []byte(`{}`))
-		appendType(eventType, otherTenant, []byte(`{}`))
-		wantedSequences = append(wantedSequences, appendType(eventType, tenant, []byte(`{}`)).Sequence)
+		otherData, tenantData := []byte(`{}`), []byte(`{}`)
+		if eventType == EventTLSFindingCompleted {
+			otherData, tenantData = completedData(otherTenant), completedData(tenant)
+		}
+		appendType(eventType, otherTenant, otherData)
+		wantedSequences = append(wantedSequences, appendType(eventType, tenant, tenantData).Sequence)
 	}
 	if err := log.Close(); err != nil {
 		t.Fatal(err)
 	}
-	log, err = openPQCIndexedFixture(t.Context(), cfg, nil)
+	log, err = openPQCIndexedFixture(t.Context(), cfg, key)
 	if err != nil {
 		t.Fatal(err)
 	}
