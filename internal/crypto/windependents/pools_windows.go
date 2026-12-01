@@ -125,21 +125,25 @@ func snapshotNativePool(object *automationObject, selectedSID string) (nativePoo
 	if err != nil {
 		return nativePoolSnapshot{}, err
 	}
-	protected, err := iisMetadata(snapshot.password, "isPropertyEncrypted")
-	if err != nil {
-		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encrypted-state readback unavailable: %w", err)
-	}
-	snapshot.PasswordProtected, err = protected.boolean()
-	protected.destroy()
-	if err != nil {
-		return nativePoolSnapshot{}, err
-	}
 	snapshot.EncryptionProvider, err = iisPublicMetadata(snapshot.password, "encryptionProvider")
 	if err != nil {
-		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encryption provider unavailable (protected=%t): %w", snapshot.PasswordProtected, err)
+		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encryption provider unavailable: %w", err)
 	}
 	if snapshot.EncryptionProvider == "" {
-		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encryption provider is empty (protected=%t)", snapshot.PasswordProtected)
+		return nativePoolSnapshot{}, errors.New("windows pool: native credential encryption provider is empty")
+	}
+	persisted, err := snapshot.password.stringLease("StringValue", true)
+	if err != nil {
+		return nativePoolSnapshot{}, fmt.Errorf("windows pool: persisted credential readback unavailable: %w", err)
+	}
+	if len(persisted.raw) >= 2 {
+		snapshot.PasswordProtected = persistedIISPasswordProtected(persisted.raw[:len(persisted.raw)-2], snapshot.EncryptionProvider)
+	}
+	if err := persisted.destroy(); err != nil {
+		return nativePoolSnapshot{}, err
+	}
+	if !snapshot.PasswordProtected {
+		return nativePoolSnapshot{}, errors.New("windows pool: persisted credential is not protected by its configured provider")
 	}
 	state, err := iisIntegerProperty(object, "state")
 	if err != nil || (state != 1 && state != 3) {
