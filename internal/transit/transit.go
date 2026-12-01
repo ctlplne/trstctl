@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -32,6 +33,44 @@ const (
 	KindHMAC Kind = "hmac"
 	KindSign Kind = "sign"
 )
+
+// ErrKeyringLimit means a tenant's transit keyring reached a bounded resource
+// limit. Existing versions remain readable and usable.
+var ErrKeyringLimit = errors.New("transit: keyring resource limit reached")
+
+const (
+	maxTransitKeyNameBytes    = 128
+	maxTransitKeysPerTenant   = 64
+	maxTransitVersionsPerKey  = 32
+	maxTransitSigningVersions = 64
+)
+
+func validTransitKeyName(name string) bool {
+	if len(name) == 0 || len(name) > maxTransitKeyNameBytes {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		if i > 0 && (c == '-' || c == '_' || c == '.' || c == '/') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (k *Keyring) signingVersionCount() int {
+	count := 0
+	for _, key := range k.keys {
+		if key.kind == KindSign {
+			count += key.latest
+		}
+	}
+	return count
+}
 
 // Keyring holds a tenant's named transit keys.
 type Keyring struct {
@@ -391,6 +430,10 @@ func (s *Service) Destroy() {
 func (k *Keyring) CreateKey(ctx context.Context, name string, kind Kind) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if !validTransitKeyName(name) || len(k.keys) >= maxTransitKeysPerTenant ||
+		(kind == KindSign && k.signingVersionCount() >= maxTransitSigningVersions) {
+		return ErrKeyringLimit
+	}
 	if _, ok := k.keys[name]; ok {
 		return fmt.Errorf("transit: key %q exists", name)
 	}
@@ -537,6 +580,10 @@ func (k *Keyring) Rotate(ctx context.Context, name string) (int, error) {
 	nk, ok := k.keys[name]
 	if !ok {
 		return 0, missf("transit: unknown key %q", name)
+	}
+	if nk.latest >= maxTransitVersionsPerKey ||
+		(nk.kind == KindSign && k.signingVersionCount() >= maxTransitSigningVersions) {
+		return 0, ErrKeyringLimit
 	}
 	factID, err := newFactID()
 	if err != nil {

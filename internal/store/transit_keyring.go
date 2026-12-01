@@ -13,6 +13,8 @@ import (
 // reads and writes. The store never sees key bytes: sealed is the container the
 // transit service sealed under the tenant's key domain.
 
+const maxTransitSealedRowBytes = 5 << 20
+
 // LoadTransitKeyring returns the tenant's sealed transit keyring and its
 // revision; found is false when the tenant has none.
 func (s *Store) LoadTransitKeyring(ctx context.Context, tenantID string) ([]byte, int64, bool, error) {
@@ -22,13 +24,17 @@ func (s *Store) LoadTransitKeyring(ctx context.Context, tenantID string) ([]byte
 		found    bool
 	)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT sealed, revision FROM transit_keyrings WHERE tenant_id = $1`, tenantID).
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN octet_length(sealed) <= $2 THEN sealed ELSE NULL END, revision
+		  FROM transit_keyrings WHERE tenant_id = $1`, tenantID, maxTransitSealedRowBytes).
 			Scan(&sealed, &revision)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if sealed == nil {
+			return errors.New("store: sealed transit keyring exceeds size limit")
 		}
 		found = true
 		return nil
@@ -46,6 +52,9 @@ func (s *Store) LoadTransitKeyring(ctx context.Context, tenantID string) ([]byte
 func (s *Store) SaveTransitKeyring(ctx context.Context, tenantID string, sealed []byte, expected int64) (int64, bool, error) {
 	if tenantID == "" || len(sealed) == 0 || expected < 0 {
 		return 0, false, errors.New("store: a transit keyring save needs a tenant, a sealed keyring and a revision")
+	}
+	if len(sealed) > maxTransitSealedRowBytes {
+		return 0, false, errors.New("store: sealed transit keyring exceeds size limit")
 	}
 	var revision int64
 	saved := false

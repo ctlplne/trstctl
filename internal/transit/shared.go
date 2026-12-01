@@ -244,11 +244,17 @@ func (s *Service) refreshLocked(ctx context.Context, p *sharedPersistence, tenan
 	if !found || revision == ts.revision {
 		return nil
 	}
+	if len(sealed) > maxTransitTenantSealedBytes {
+		return ErrKeyringLimit
+	}
 	plaintext, err := p.sealer.OpenTenantKeyring(ctx, tenantID, sealed, sharedRingAAD(tenantID))
 	if err != nil {
 		return fmt.Errorf("transit: open the shared keyring: %w", err)
 	}
 	defer secret.Wipe(plaintext)
+	if len(plaintext) > maxTransitTenantPlaintextBytes {
+		return ErrKeyringLimit
+	}
 	var ring persistedTenantRing
 	if err := json.Unmarshal(plaintext, &ring); err != nil {
 		wipePersistedRing(ring.Keys)
@@ -257,6 +263,10 @@ func (s *Service) refreshLocked(ctx context.Context, p *sharedPersistence, tenan
 	if ring.Format != sharedRingFormat || ring.TenantID != tenantID {
 		wipePersistedRing(ring.Keys)
 		return errors.New("transit: the shared keyring is not this tenant's")
+	}
+	if err := validatePersistedRingLimits(ring.Keys); err != nil {
+		wipePersistedRing(ring.Keys)
+		return err
 	}
 	if err := k.catchUp(ring.Keys); err != nil {
 		return err
@@ -278,9 +288,15 @@ func (s *Service) saveLocked(ctx context.Context, p *sharedPersistence, tenantID
 		return false, fmt.Errorf("transit: encode the keyring: %w", err)
 	}
 	defer secret.Wipe(plaintext)
+	if len(plaintext) > maxTransitTenantPlaintextBytes {
+		return false, ErrKeyringLimit
+	}
 	sealed, err := p.sealer.SealTenantKeyring(ctx, tenantID, plaintext, sharedRingAAD(tenantID))
 	if err != nil {
 		return false, fmt.Errorf("transit: seal the shared keyring: %w", err)
+	}
+	if len(sealed) > maxTransitTenantSealedBytes {
+		return false, ErrKeyringLimit
 	}
 	revision, saved, err := p.store.SaveTransitKeyring(ctx, tenantID, sealed, ts.revision)
 	if err != nil {

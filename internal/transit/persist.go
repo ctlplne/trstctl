@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,8 +33,11 @@ import (
 // each version's fact ID, saved here beside the version's material (facts.go).
 
 const (
-	transitStateFile   = "transit-keyring.sealed"
-	transitStateFormat = "trstctl.transit.keyring.v1"
+	transitStateFile               = "transit-keyring.sealed"
+	transitStateFormat             = "trstctl.transit.keyring.v1"
+	maxTransitTenantPlaintextBytes = 4 << 20
+	maxTransitTenantSealedBytes    = 5 << 20
+	maxTransitCheckpointBytes      = 64 << 20
 	// transitSealDomain separates these bytes from every other sealed artifact, so
 	// a keyring blob cannot be opened as, say, a signer key even under the same KEK.
 	transitSealDomain = "trstctl/transit-keyring"
@@ -159,6 +163,9 @@ func (s *Store) sealAndCommit(state persistedState) error {
 		return fmt.Errorf("transit: encode keyring: %w", err)
 	}
 	defer secret.Wipe(plaintext)
+	if len(plaintext) > maxTransitCheckpointBytes {
+		return ErrKeyringLimit
+	}
 
 	sealed, err := seal.SealDomain(s.wrapper, plaintext, []byte(transitStateFormat), []byte(transitSealDomain))
 	if err != nil {
@@ -268,18 +275,29 @@ func (s *Store) Load(svc *Service) error {
 	if s == nil || svc == nil {
 		return nil
 	}
-	sealed, err := os.ReadFile(s.path()) // #nosec G304 -- the store's own sealed state file (CWE-22)
+	f, err := os.Open(s.path()) // #nosec G304 -- the store's own sealed state file (CWE-22)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return fmt.Errorf("transit: read sealed keyring: %w", err)
 	}
+	defer func() { _ = f.Close() }()
+	sealed, err := io.ReadAll(io.LimitReader(f, maxTransitCheckpointBytes+1))
+	if err != nil {
+		return fmt.Errorf("transit: read sealed keyring: %w", err)
+	}
+	if len(sealed) > maxTransitCheckpointBytes {
+		return ErrKeyringLimit
+	}
 	plaintext, err := seal.OpenDomain(s.wrapper, sealed, []byte(transitStateFormat), []byte(transitSealDomain))
 	if err != nil {
 		return fmt.Errorf("transit: unseal keyring: %w", err)
 	}
 	defer secret.Wipe(plaintext)
+	if len(plaintext) > maxTransitCheckpointBytes {
+		return ErrKeyringLimit
+	}
 
 	var state persistedState
 	if err := json.Unmarshal(plaintext, &state); err != nil {
@@ -288,11 +306,36 @@ func (s *Store) Load(svc *Service) error {
 	if state.Format != transitStateFormat {
 		return fmt.Errorf("transit: sealed keyring has format %q, want %q", state.Format, transitStateFormat)
 	}
+	for _, keys := range state.Rings {
+		if err := validatePersistedRingLimits(keys); err != nil {
+			wipePersistedKeys(state)
+			return err
+		}
+	}
 	for tenantID, keys := range state.Rings {
 		ring := svc.ring(tenantID)
 		if err := ring.restore(keys); err != nil {
 			return fmt.Errorf("transit: restore keyring for tenant %s: %w", tenantID, err)
 		}
+	}
+	return nil
+}
+
+func validatePersistedRingLimits(keys map[string]persistedKey) error {
+	if len(keys) > maxTransitKeysPerTenant {
+		return ErrKeyringLimit
+	}
+	signingVersions := 0
+	for name, key := range keys {
+		if len(name) == 0 || len(name) > maxTransitKeyNameBytes || key.Latest > maxTransitVersionsPerKey {
+			return ErrKeyringLimit
+		}
+		if key.Kind == KindSign {
+			signingVersions += key.Latest
+		}
+	}
+	if signingVersions > maxTransitSigningVersions {
+		return ErrKeyringLimit
 	}
 	return nil
 }

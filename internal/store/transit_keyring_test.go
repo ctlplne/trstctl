@@ -50,3 +50,26 @@ func TestTransitKeyringRowsSaveByRevisionAndStayWithTheirTenant(t *testing.T) {
 		t.Fatal("an empty sealed keyring was accepted")
 	}
 }
+
+func TestTransitKeyringRejectsOversizedSealedRowBeforeRead(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	seedTwoTenants(t, s)
+	large := make([]byte, 5<<20+1)
+	if _, _, err := s.SaveTransitKeyring(ctx, tenantA, large, 0); err == nil {
+		t.Fatal("oversized sealed row was saved")
+	}
+	if _, err := s.SystemPool().Exec(ctx,
+		`INSERT INTO transit_keyrings (tenant_id, sealed, revision) VALUES ($1, $2, 1)`, tenantA, large); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.LoadTransitKeyring(ctx, tenantA); err == nil {
+		t.Fatal("oversized stored row was loaded")
+	}
+	if _, _, found, err := s.LoadTransitKeyring(ctx, tenantB); err != nil || found {
+		t.Fatalf("independent tenant read = %v, %v", found, err)
+	}
+	if _, _, err := s.SaveTransitKeyring(ctx, tenantB, []byte("sealed"), 0); err != nil {
+		t.Fatal(err)
+	}
+}

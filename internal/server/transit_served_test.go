@@ -130,3 +130,22 @@ func TestServedTransitAPIEncryptDecryptRewrap(t *testing.T) {
 		}
 	}
 }
+
+func TestServedTransitKeyNameLimitKeepsTheTenantAvailable(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	token := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "kms-operator", []string{
+		string(authz.KeysRead), string(authz.KeysWrite),
+	})
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/transit/keys", token, "transit-long-name", map[string]string{
+		"name": strings.Repeat("a", 129), "kind": "aead",
+	})
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("key name limit = %d %s", code, body)
+	}
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/transit/keys", token, "transit-valid-name", map[string]string{
+		"name": "available", "kind": "aead",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("valid key after limit = %d %s", code, body)
+	}
+}

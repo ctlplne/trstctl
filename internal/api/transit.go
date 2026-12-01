@@ -208,6 +208,9 @@ func mapTransitError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, transit.ErrKeyringLimit) {
+		return errStatus(http.StatusTooManyRequests, "transit keyring limit reached")
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "unknown key"):

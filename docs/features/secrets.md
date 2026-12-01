@@ -1634,6 +1634,10 @@ KMIP runtime posture;
 `.../keys/rotate` / `transit keys rotate` rotates it, and the same
 `POST /api/v1/transit/<op>` / `trstctl-cli transit <op>` pairing covers `encrypt`,
 `decrypt`, `rewrap`, `hmac`, `sign`, and `verify`.
+New key names use 1–128 ASCII letters, digits, `.`, `_`, `-`, or `/`, starting
+with a letter or digit. A tenant may hold 64 named keys, each with at most 32
+retained versions; signing keys are additionally limited to 64 retained versions
+across that tenant. The API returns HTTP 429 when a new mutation reaches a limit.
 
 Ciphertexts are versioned (`trv:<version>:...`) so rotation can rewrap old data to the
 newest version. Requests are tenant-bound and idempotent, auth-gated by `keys:write`
