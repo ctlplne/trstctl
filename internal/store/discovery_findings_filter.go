@@ -182,7 +182,7 @@ func (s *Store) ListDiscoverySourcesOfKind(ctx context.Context, tenantID, kind s
 	var out []DiscoverySource
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, kind, name, config, created_at, updated_at
+			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources
 			  WHERE tenant_id = $1 AND kind = $2
 			  ORDER BY id LIMIT $3`, tenantID, kind, MaxDiscoverySourcesOfKind)

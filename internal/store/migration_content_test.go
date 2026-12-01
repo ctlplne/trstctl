@@ -1138,6 +1138,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	539: true, // TestMigrationDataContentBackfills/0539_discovery_sources_start_without_preparation_authority
 	527: true, // TestMigrationDataContentBackfills/0527_member_recovery_state_starts_clear
 	518: true, // TestMigrationDataContentBackfills/0518_external_observer_configurer_starts_unknown
 	517: true, // TestMigrationDataContentBackfills/0517_ticket_intake_configurer_starts_unknown
@@ -2390,6 +2391,32 @@ func TestMigration0163BuildsTenantEffectiveLaneProcessingIndexWithoutChangingRow
 	}
 }
 
+func testMigration0539DiscoverySourcesStartWithoutPreparationAuthority(t *testing.T) {
+	const stable = `SELECT id::text, tenant_id::text, kind, name, config::text, created_at::text, updated_at::text
+		FROM discovery_sources ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 539, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for index, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO discovery_sources
+					(id, tenant_id, kind, name, config, created_at, updated_at)
+					VALUES ($1, $2, 'ct_log', $3, '{"url":"https://ct.example.test"}'::jsonb,
+					        '2026-11-01T00:00:00Z'::timestamptz, '2026-11-01T00:00:00Z'::timestamptz)`,
+					fmt.Sprintf("53900000-0000-4000-8000-%012d", index+1), tenantID,
+					fmt.Sprintf("source-%d", index+1)); err != nil {
+					t.Fatalf("seed pre-0539 discovery source: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows, authorized int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE preparation_authorized)
+				FROM discovery_sources`).Scan(&rows, &authorized); err != nil || rows != want || authorized != 0 {
+				t.Fatalf("0539 historical discovery source authority: rows=%d authorized=%d want=%d err=%v", rows, authorized, want, err)
+			}
+		},
+	)
+}
+
 func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 	ctx := context.Background()
 	prefix, target := splitMigrationsAtVersion(t, 527)
@@ -2456,6 +2483,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0539_discovery_sources_start_without_preparation_authority", testMigration0539DiscoverySourcesStartWithoutPreparationAuthority)
 	t.Run("0527_member_recovery_state_starts_clear", testMigration0527MemberRecoveryStateStartsClear)
 	t.Run("0518_external_observer_configurer_starts_unknown", testMigration0518ExternalObserverConfigurerStartsUnknown)
 	t.Run("0517_ticket_intake_configurer_starts_unknown", testMigration0517TicketIntakeConfigurerStartsUnknown)
