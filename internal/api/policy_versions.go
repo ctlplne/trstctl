@@ -522,40 +522,45 @@ func (a *API) policyVersions(ctx context.Context, tenantID string) (*policyVersi
 		return nil, errStatus(http.StatusServiceUnavailable, "policy version event log is not configured")
 	}
 	var result *policyVersionState
-	err := a.log.WithHistoryRead(ctx, func(ctx context.Context) error {
-		stream, generation, err := a.log.ActiveHistoryIdentity(ctx)
-		if err != nil {
+	err := withTenantLifecycleReplay(ctx, a.log, a.store, tenantID,
+		func(ctx context.Context, scope tenantLifecycleReplayScope) error {
+			stream, generation, err := a.log.ActiveHistoryIdentity(ctx)
+			if err != nil {
+				return err
+			}
+			result, err = a.policyVersionMemo.get(ctx, a.log,
+				tenantID+"\x00"+scope.registrationID+"\x00"+stream+"\x00"+generation,
+				func(ctx context.Context) (*policyVersionState, uint64, error) {
+					return a.replayPolicyVersions(ctx, tenantID, scope.first)
+				},
+				&headMemoHooks[*policyVersionState]{
+					Copy: copyPolicyVersionState,
+					Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
+						if from < scope.first {
+							from = scope.first
+						}
+						return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+							[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, visit)
+					},
+					Fold: func(state **policyVersionState, ev events.Event) error {
+						return foldPolicyVersionEvent(*state, tenantID, ev)
+					},
+				})
 			return err
-		}
-		result, err = a.policyVersionMemo.get(ctx, a.log, tenantID+"\x00"+stream+"\x00"+generation,
-			func(ctx context.Context) (*policyVersionState, uint64, error) {
-				return a.replayPolicyVersions(ctx, tenantID)
-			},
-			&headMemoHooks[*policyVersionState]{
-				Copy: copyPolicyVersionState,
-				Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
-					return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
-						[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, visit)
-				},
-				Fold: func(state **policyVersionState, ev events.Event) error {
-					return foldPolicyVersionEvent(*state, tenantID, ev)
-				},
-			})
-		return err
-	})
+		})
 	if err == nil {
 		a.policyVersionMemo.prune(policyVersionMemoMaxTenants)
 	}
 	return result, err
 }
 
-func (a *API) replayPolicyVersions(ctx context.Context, tenantID string) (*policyVersionState, uint64, error) {
+func (a *API) replayPolicyVersions(ctx context.Context, tenantID string, first uint64) (*policyVersionState, uint64, error) {
 	state := &policyVersionState{items: map[string]*policyVersionResponse{}, activeByKind: map[string]string{}}
 	through, err := a.log.LastSequence(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	err = a.log.ReplayTenantTypesThrough(ctx, tenantID, 1, through,
+	err = a.log.ReplayTenantTypesThrough(ctx, tenantID, first, through,
 		[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, func(ev events.Event) error {
 			return foldPolicyVersionEvent(state, tenantID, ev)
 		})

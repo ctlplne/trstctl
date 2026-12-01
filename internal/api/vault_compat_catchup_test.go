@@ -28,7 +28,7 @@ func TestSnapshotCatchesUpIncrementallyAfterUnrelatedAppends(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = log.Close() })
 
-	s := newVaultCompatState(log)
+	s := newVaultCompatState(log, nil)
 	const tenantEvents = 40
 	for i := 0; i < tenantEvents; i++ {
 		if _, err := s.append(ctx, "tenant-a", vaultPolicyPutEventType,
@@ -64,7 +64,7 @@ func TestSnapshotCatchesUpIncrementallyAfterUnrelatedAppends(t *testing.T) {
 	}
 
 	// And the caught-up projection must EQUAL what a from-zero replay builds.
-	fresh, err := newVaultCompatState(log).snapshot(ctx, "tenant-a")
+	fresh, err := newVaultCompatState(log, nil).snapshot(ctx, "tenant-a")
 	if err != nil {
 		t.Fatal(err)
 	}

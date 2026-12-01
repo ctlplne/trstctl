@@ -35,7 +35,7 @@ func TestTypedRequestProjectionsRecoverAfterColdEventLogRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	vault, err := newVaultCompatState(log).snapshot(t.Context(), "tenant-a")
+	vault, err := newVaultCompatState(log, nil).snapshot(t.Context(), "tenant-a")
 	if err != nil || len(vault.mounts) != 1 || vault.mounts["secret/"].Type != "kv" {
 		t.Fatalf("cold Vault projection = %+v, err=%v", vault, err)
 	}

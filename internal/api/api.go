@@ -724,7 +724,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		transit:                     cfg.transit,
 		transitPosture:              cfg.transitPosture,
 		kmipClientRegistrations:     cfg.kmipClientRegistrations,
-		vaultCompat:                 newVaultCompatState(cfg.eventLog),
+		vaultCompat:                 newVaultCompatState(cfg.eventLog, st),
 		protocolProfile:             cfg.protocolProfile,
 		cmpQualificationPosture:     cfg.cmpQualificationPosture,
 		tsaQualificationPosture:     cfg.tsaQualificationPosture,

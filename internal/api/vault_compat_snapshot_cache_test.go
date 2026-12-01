@@ -20,7 +20,7 @@ import (
 func TestVaultCompatSnapshotIsMemoizedAgainstTheLogHead(t *testing.T) {
 	// A state with no log short-circuits before any replay; what is asserted
 	// here is the cache plumbing itself, which is what stops the repeat scans.
-	s := newVaultCompatState(nil)
+	s := newVaultCompatState(nil, nil)
 
 	ctx := context.Background()
 	first, err := s.snapshot(ctx, "tenant-a")
@@ -44,7 +44,7 @@ func TestVaultCompatSnapshotIsMemoizedAgainstTheLogHead(t *testing.T) {
 // TestVaultCompatCacheIsPerTenant pins the isolation property: one tenant's
 // memoized projection must never be served to another (AN-1).
 func TestVaultCompatCacheIsPerTenant(t *testing.T) {
-	s := newVaultCompatState(nil)
+	s := newVaultCompatState(nil, nil)
 	s.memo.prime("tenant-a", vaultCompatSnapshot{
 		mounts:   map[string]vaultCompatMount{"secret/": {Path: "secret/", Type: "kv"}},
 		policies: map[string]vaultCompatPolicy{},

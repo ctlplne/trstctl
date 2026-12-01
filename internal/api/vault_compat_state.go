@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -46,7 +47,8 @@ type vaultCompatSnapshot struct {
 // metadata. It owns no database or process-local source of truth: a cold read
 // folds tenant events through JetStream's event-type subject index (AN-1/AN-2).
 type vaultCompatState struct {
-	log *events.Log
+	log   *events.Log
+	store *store.Store
 
 	// memo is the shared head-keyed projection cache (F4/V27b) carrying F3's
 	// incremental catch-up. The projection itself is still a deterministic
@@ -54,8 +56,8 @@ type vaultCompatState struct {
 	memo headMemo[vaultCompatSnapshot]
 }
 
-func newVaultCompatState(log *events.Log) *vaultCompatState {
-	return &vaultCompatState{log: log}
+func newVaultCompatState(log *events.Log, st *store.Store) *vaultCompatState {
+	return &vaultCompatState{log: log, store: st}
 }
 
 // snapshot returns the tenant's compatibility projection.
@@ -72,7 +74,11 @@ func newVaultCompatState(log *events.Log) *vaultCompatState {
 // event types; the retained event log remains authoritative.
 func (s *vaultCompatState) snapshot(ctx context.Context, tenantID string) (vaultCompatSnapshot, error) {
 	if s == nil {
-		snap, _, err := (&vaultCompatState{}).replaySnapshot(ctx, tenantID)
+		snap, _, err := (&vaultCompatState{}).replaySnapshot(ctx, tenantID, 1)
+		return snap, err
+	}
+	if s.log == nil {
+		snap, _, err := s.replaySnapshot(ctx, tenantID, 1)
 		return snap, err
 	}
 	// The head is GLOBAL (one stream), so any tenant's append moves it. The
@@ -80,18 +86,30 @@ func (s *vaultCompatState) snapshot(ctx context.Context, tenantID string) (vault
 	// COPY (F3/V27a) — the cached maps are aliased by snapshots already
 	// returned to callers — and falls back to a from-zero rebuild on any
 	// catch-up failure or head regression.
-	return s.memo.get(ctx, s.log, tenantID,
-		func(ctx context.Context) (vaultCompatSnapshot, uint64, error) { return s.replaySnapshot(ctx, tenantID) },
-		&headMemoHooks[vaultCompatSnapshot]{
-			Copy: copyVaultSnapshot,
-			Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
-				return s.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
-					[]string{vaultMountEnabledEventType, vaultMountDisabledEventType, vaultPolicyPutEventType, vaultPolicyDeletedEventType}, visit)
-			},
-			Fold: func(state *vaultCompatSnapshot, ev events.Event) error {
-				return foldVaultCompatEvent(state, tenantID, ev)
-			},
+	var result vaultCompatSnapshot
+	err := withTenantLifecycleReplay(ctx, s.log, s.store, tenantID,
+		func(readCtx context.Context, scope tenantLifecycleReplayScope) error {
+			var readErr error
+			result, readErr = s.memo.get(readCtx, s.log, tenantID+"\x00"+scope.registrationID,
+				func(ctx context.Context) (vaultCompatSnapshot, uint64, error) {
+					return s.replaySnapshot(ctx, tenantID, scope.first)
+				},
+				&headMemoHooks[vaultCompatSnapshot]{
+					Copy: copyVaultSnapshot,
+					Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
+						if from < scope.first {
+							from = scope.first
+						}
+						return s.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+							[]string{vaultMountEnabledEventType, vaultMountDisabledEventType, vaultPolicyPutEventType, vaultPolicyDeletedEventType}, visit)
+					},
+					Fold: func(state *vaultCompatSnapshot, ev events.Event) error {
+						return foldVaultCompatEvent(state, tenantID, ev)
+					},
+				})
+			return readErr
 		})
+	return result, err
 }
 
 // copyVaultSnapshot deep-copies the map structure. The values are plain structs,
@@ -118,7 +136,7 @@ func copyVaultSnapshot(in vaultCompatSnapshot) vaultCompatSnapshot {
 	return out
 }
 
-func (s *vaultCompatState) replaySnapshot(ctx context.Context, tenantID string) (vaultCompatSnapshot, uint64, error) {
+func (s *vaultCompatState) replaySnapshot(ctx context.Context, tenantID string, first uint64) (vaultCompatSnapshot, uint64, error) {
 	state := vaultCompatSnapshot{
 		mounts:       map[string]vaultCompatMount{},
 		policies:     map[string]vaultCompatPolicy{},
@@ -132,7 +150,7 @@ func (s *vaultCompatState) replaySnapshot(ctx context.Context, tenantID string) 
 	if err != nil {
 		return state, 0, err
 	}
-	err = s.log.ReplayTenantTypesThrough(ctx, tenantID, 1, through,
+	err = s.log.ReplayTenantTypesThrough(ctx, tenantID, first, through,
 		[]string{vaultMountEnabledEventType, vaultMountDisabledEventType, vaultPolicyPutEventType, vaultPolicyDeletedEventType}, func(ev events.Event) error {
 			s.memo.scannedEvents.Add(1)
 			return foldVaultCompatEvent(&state, tenantID, ev)
