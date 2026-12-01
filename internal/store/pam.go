@@ -159,7 +159,7 @@ func (s *Store) ListPAMSessionsAwaitingAccountRotation(ctx context.Context, now 
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx,
-		//trstctl:system-query — the cross-tenant expiry worker selects a bounded fair queue; per-session retry writes and rotation events are tenant scoped.
+		//trstctl:system-query — the cross-tenant system expiry worker selects a bounded fair queue by tenant_id; per-session retry writes and rotation events stay under each tenant's RLS context.
 		`SELECT t.tenant_id::text, p.id::text, p.target_type, p.target_id, p.role,
 		       p.account_rotation_provider, p.started_at, p.ended_at
 		  FROM tenants t

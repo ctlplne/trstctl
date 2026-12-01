@@ -98,16 +98,16 @@ func (s *Store) GetTenant(ctx context.Context, tenantID string) (Tenant, error) 
 func (s *Store) CountManagedTenants(ctx context.Context) (int, error) {
 	var n int
 	var providerRegistry bool
-	//trstctl:system-query — the licensed band is deployment-wide; this metadata read only checks whether the Provider registry exists in this build.
+	//trstctl:system-query — this cross-tenant system metadata read checks only whether the deployment-wide Provider registry exists; it returns no tenant_id or tenant row.
 	if err := s.pool.QueryRow(ctx, "SELECT to_regclass('provider_tenants') IS NOT NULL").Scan(&providerRegistry); err != nil {
 		return 0, err
 	}
 	if !providerRegistry {
-		//trstctl:system-query — deployment-wide licensed count across managed tenant registrations.
+		//trstctl:system-query — this cross-tenant system read counts managed registrations across tenant_id values for the deployment-wide license; it returns only the count.
 		err := s.pool.QueryRow(ctx, "SELECT count(*) FROM tenants WHERE managed_offering").Scan(&n)
 		return n, err
 	}
-	//trstctl:system-query — deployment-wide licensed count across both registries; UNION removes a customer that appears in each.
+	//trstctl:system-query — this cross-tenant system read counts licensed tenant_id values across both registries; UNION removes duplicates and only the count is returned.
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (
 		SELECT tenant_id FROM tenants WHERE managed_offering
 		UNION

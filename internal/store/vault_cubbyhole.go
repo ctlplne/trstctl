@@ -95,7 +95,7 @@ func (s *Store) SweepExpiredVaultScratch(ctx context.Context, now time.Time, lim
 	if limit <= 0 || limit > 4096 {
 		limit = 4096
 	}
-	//trstctl:system-query — bounded expiry maintenance must traverse tenants and delete only rows whose own tenant_id and token key were selected; no bearer or plaintext is returned (AN-1 exemption).
+	//trstctl:system-query — cross-tenant system expiry maintenance deletes only selected tenant_id and token-key rows; no bearer or plaintext is returned (AN-1 exemption).
 	shares, err := s.pool.Exec(ctx,
 		`WITH due AS (SELECT tenant_id, token_sha256 FROM secret_shares
 		  WHERE expires_at <= $1 ORDER BY expires_at, tenant_id, token_sha256
@@ -105,7 +105,7 @@ func (s *Store) SweepExpiredVaultScratch(ctx context.Context, now time.Time, lim
 	if err != nil {
 		return 0, err
 	}
-	//trstctl:system-query — bounded expiry maintenance traverses tenant-identified scratch rows in expiry order (AN-1 exemption).
+	//trstctl:system-query — cross-tenant system expiry maintenance traverses bounded tenant_id-identified scratch rows in expiry order and returns no sealed content (AN-1 exemption).
 	expiredCubbyholes, err := s.pool.Exec(ctx,
 		`WITH due AS (SELECT c.tenant_id, c.token_sha256, c.path
 		  FROM vault_cubbyhole AS c
@@ -117,7 +117,7 @@ func (s *Store) SweepExpiredVaultScratch(ctx context.Context, now time.Time, lim
 	if err != nil {
 		return int64(shares.RowsAffected()), err
 	}
-	//trstctl:system-query — bounded age maintenance removes legacy and current tenant-identified scratch rows after their maximum lifetime (AN-1 exemption).
+	//trstctl:system-query — cross-tenant system age maintenance deletes only expired tenant_id-identified scratch rows after their maximum lifetime (AN-1 exemption).
 	agedCubbyholes, err := s.pool.Exec(ctx,
 		`WITH due AS (SELECT c.tenant_id, c.token_sha256, c.path
 		  FROM vault_cubbyhole AS c
