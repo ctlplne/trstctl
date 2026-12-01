@@ -293,6 +293,24 @@ func TestOffboardTenantErasesOnlyThatTenant(t *testing.T) {
 	}
 	seedTenant(t, s, tenantA)
 	seedTenant(t, s, tenantB)
+	for _, tenantID := range []string{tenantA, tenantB} {
+		if err := s.WithPolicyVersionLock(ctx, tenantID, func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("seed tenant policy-version lock: %v", err)
+		}
+	}
+	policyLockRows := func(tenantID string) int {
+		t.Helper()
+		var count int
+		if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM policy_version_tenant_locks WHERE tenant_id=$1`, tenantID).Scan(&count)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if policyLockRows(tenantA) != 1 || policyLockRows(tenantB) != 1 {
+		t.Fatal("precondition: both tenants need policy-version lock rows")
+	}
 
 	if got := countTenantRows(t, s, tenantA); got == 0 {
 		t.Fatal("precondition: tenant A should have seeded rows")
@@ -311,6 +329,10 @@ func TestOffboardTenantErasesOnlyThatTenant(t *testing.T) {
 	}
 	if len(att.Residue) != 0 {
 		t.Errorf("attestation reports residue after erase: %v", att.Residue)
+	}
+	if att.Deleted["policy_version_tenant_locks"] != 1 || policyLockRows(tenantA) != 0 || policyLockRows(tenantB) != 1 {
+		t.Errorf("policy-version lock cleanup did not isolate the offboarded tenant: deleted=%d A=%d B=%d",
+			att.Deleted["policy_version_tenant_locks"], policyLockRows(tenantA), policyLockRows(tenantB))
 	}
 	// Every seeded table must have a recorded delete count (the deletion proof).
 	for _, tbl := range []string{"owners", "identities", "certificates", "credentials", "secret_store", "secret_shares", "secret_rotation_schedule_ticks", "secret_rotation_schedule_scan_cursors", "read_model_snapshots", "ssh_keys", "tenant_members", "api_tokens", "ca_cross_sign_receipts", "breakglass_issue_receipts", "breakglass_authority_receipts", "ca_issued_certs", "kubernetes_controller_posture", "tenants"} {
