@@ -23609,6 +23609,9 @@
           "name": {
             "type": "string"
           },
+          "preparation_authorized": {
+            "type": "boolean"
+          },
           "tenant_id": {
             "format": "uuid",
             "type": "string"

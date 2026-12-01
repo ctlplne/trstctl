@@ -18784,6 +18784,7 @@ export interface components {
             /** @enum {string} */
             kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
             name: string;
+            preparation_authorized?: boolean;
             /** Format: uuid */
             tenant_id: string;
             /** Format: date-time */

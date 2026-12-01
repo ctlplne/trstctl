@@ -6512,6 +6512,7 @@ DiscoverySource = TypedDict(
         'id': str,
         'kind': str,
         'name': str,
+        'preparation_authorized': bool,
         'tenant_id': str,
         'updated_at': str,
     },
