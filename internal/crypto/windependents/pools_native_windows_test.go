@@ -155,23 +155,15 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// Protect the owned credential before the first persisted write. IIS
-		// applies the WAS provider to applicationHost configuration passwords.
-		metadata, err := newAutomationPublicString("encryptionProvider")
+		// The IIS schema supplies the encryption provider for this property.
+		// Require it before the first write and verify the persisted value below.
+		provider, err := iisPublicMetadata(property, "encryptionProvider")
 		if err != nil {
-			return err
+			return fmt.Errorf("read owned IIS password encryption provider: %w", err)
 		}
-		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
-		if err != nil {
-			return err
+		if !strings.HasPrefix(provider, "IISWASOnly") {
+			return errors.New("owned IIS password has no WAS encryption provider")
 		}
-		defer func() { _ = provider.destroy() }()
-		applied, err := property.call("SetMetadata", 1, metadata.variant(), provider.variant())
-		if err != nil {
-			return err
-		}
-		applied.destroy()
 		credential, err := newAutomationPassword(password)
 		if err != nil {
 			return err

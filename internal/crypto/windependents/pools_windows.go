@@ -213,21 +213,8 @@ func (driver nativePoolDriver) update(ctx context.Context, expected Pool, passwo
 		if !expected.WasStarted && snapshot.WasStarted {
 			return errors.New("windows pool: stopped mutation authority changed")
 		}
-		provider, err := newAutomationPublicString(expected.EncryptionProvider)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		metadata, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadata.destroy() }()
-		value, err := snapshot.password.call("SetMetadata", 1, metadata.variant(), provider.variant())
-		if err != nil {
-			return err
-		}
-		value.destroy()
+		// Keep the provider already bound to the encrypted property. The fresh
+		// readback below verifies both that binding and the stored ciphertext.
 		credential, err := newAutomationPassword(password)
 		if err != nil {
 			return err
@@ -236,7 +223,7 @@ func (driver nativePoolDriver) update(ctx context.Context, expected Pool, passwo
 		if err := snapshot.password.set("Value", credential.variant()); err != nil {
 			return err
 		}
-		value, err = manager.call("CommitChanges", 1)
+		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
 		if err != nil {
 			return err
