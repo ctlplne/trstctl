@@ -61,6 +61,13 @@ func (o *Orchestrator) RequestRogueCertificateRevocation(ctx context.Context, te
 	if err != nil {
 		return empty, "", err
 	}
+	ctSource, err := o.store.CTFindingHasSource(ctx, tenantID, finding.ID)
+	if err != nil {
+		return empty, "", err
+	}
+	if !ctSource {
+		return empty, "", ErrRogueFindingNotRevocable
+	}
 	var meta struct {
 		Serial string `json:"serial"`
 	}

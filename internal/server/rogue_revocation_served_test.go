@@ -19,13 +19,19 @@ import (
 	"trstctl.com/trstctl/internal/ca/venafi/venafifake"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // seedRogueCTFinding records what the CT monitor records for an unexpected
 // certificate: its serial, names and log position, never its bytes.
 func seedRogueCTFinding(t *testing.T, h *servedHarness, info certinfo.Info) string {
+	return seedRogueFindingWithSourceKind(t, h, info, "ct_log")
+}
+
+func seedRogueFindingWithSourceKind(t *testing.T, h *servedHarness, info certinfo.Info, sourceKind string) string {
 	t.Helper()
 	ctx, now := t.Context(), time.Now().UTC()
 	sourceID, runID, findingID := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -38,7 +44,7 @@ func seedRogueCTFinding(t *testing.T, h *servedHarness, info certinfo.Info) stri
 	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		if err := h.store.ApplyDiscoverySourceUpsertedTx(ctx, tx, store.DiscoverySource{ID: sourceID, TenantID: h.tenant,
-			Kind: "ct_log", Name: "ct-" + sourceID[:8], Config: []byte(`{}`), CreatedAt: now, UpdatedAt: now}); err != nil {
+			Kind: sourceKind, Name: "source-" + sourceID[:8], Config: []byte(`{}`), CreatedAt: now, UpdatedAt: now}); err != nil {
 			return err
 		}
 		if err := h.store.ApplyDiscoveryRunQueuedTx(ctx, tx, store.DiscoveryRun{ID: runID, TenantID: h.tenant, SourceID: sourceID, Status: "queued", CreatedAt: now}); err != nil {
@@ -51,6 +57,62 @@ func seedRogueCTFinding(t *testing.T, h *servedHarness, info certinfo.Info) stri
 		t.Fatalf("seed the CT finding: %v", err)
 	}
 	return findingID
+}
+
+func TestServedRogueRevocationRequiresCTSourceForQueueAndDelivery(t *testing.T) {
+	dc, err := digicertfake.NewServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dc.Close)
+	digi := digicert.New("digicert", dc.URL(), []byte(dc.APIKey()),
+		digicert.WithHTTPClient(&http.Client{Timeout: 5 * time.Second}))
+	h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.ExternalCAs = []ExternalCA{{ID: "corp-digicert", Type: "digicert", Name: "Corp DigiCert", CA: digi}}
+	})
+	registerServedTenant(t, h, "Finding source tenant")
+	issued, err := digi.Issue(t.Context(), ca.IssueRequest{TenantID: h.tenant,
+		CSR: serverTestCSR(t, "source.corp.example", nil), DNSNames: []string{"source.corp.example"}, TTL: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(issued.CertificatePEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findingID := seedRogueFindingWithSourceKind(t, h, info, "manual")
+	token := seedScopedToken(t, h.store, h.tenant, "certs:issue", "certs:read", "identities:write")
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/revocation/rogue-certificates/revoke", token,
+		"source-bound-revocation", map[string]any{"discovery_id": findingID, "authority_id": "corp-digicert", "reason": "keyCompromise"}); status != http.StatusConflict {
+		t.Fatalf("a finding from a non-CT source queued revocation: %d %s", status, body)
+	}
+	if pending, err := h.srv.outbox.Pending(t.Context(), h.tenant); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, row := range pending {
+			if row.Destination == store.RogueRevocationDestination {
+				t.Fatalf("revocation delivery queued for a non-CT source: %+v", row)
+			}
+		}
+	}
+	requestID := uuid.NewString()
+	requested := projections.RogueCertificateRevocationRequested{DiscoveryID: findingID, AuthorityID: "corp-digicert",
+		Serial: strings.ToLower(info.SerialNumber), Fingerprint: info.SHA256Fingerprint, Reason: "keyCompromise", ReasonCode: 1}
+	raw, err := json.Marshal(requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.log.Append(t.Context(), events.Event{ID: requestID, TenantID: h.tenant,
+		Type: projections.EventRogueCertificateRevocationRequested, Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := h.srv.obHandler.(*issuanceDispatcher)
+	err = dispatcher.handleRogueCertificateRevocation(t.Context(), orchestrator.Message{TenantID: h.tenant},
+		store.RogueCertificateRevocationCommand{RogueEventID: requestID, DiscoveryID: findingID,
+			AuthorityID: "corp-digicert", Serial: requested.Serial, Reason: requested.Reason})
+	if err == nil || len(dc.Revocations()) != 0 {
+		t.Fatalf("retained delivery from a non-CT source: error=%v revocations=%v", err, dc.Revocations())
+	}
 }
 
 type rogueIssuerState struct {

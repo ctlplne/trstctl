@@ -51,6 +51,13 @@ func (d *issuanceDispatcher) handleRogueCertificateRevocation(ctx context.Contex
 	} else if recorded {
 		return d.orch.RecordRogueCertificateRevokedAtIssuer(ctx, m.TenantID, resultID, result)
 	}
+	ctSource, err := d.store.CTFindingHasSource(ctx, m.TenantID, requested.DiscoveryID)
+	if err != nil {
+		return err
+	}
+	if !ctSource {
+		return errors.New("server: the revocation finding is not bound to a CT source and run")
+	}
 	if d.externalCAs == nil {
 		return errors.New("server: the rogue certificate's authority is unavailable")
 	}
@@ -139,6 +146,9 @@ func (d *issuanceDispatcher) ctFindingEntry(ctx context.Context, tenantID string
 	source, err := d.store.GetDiscoverySource(ctx, tenantID, finding.SourceID)
 	if err != nil {
 		return ctlog.Entry{}, fmt.Errorf("server: load the finding's CT source: %w", err)
+	}
+	if source.Kind != "ct_log" {
+		return ctlog.Entry{}, errors.New("server: the finding's source is not a CT monitor")
 	}
 	logs, _, _, client, err := ctLogDiscoverySettings(source.Config, d.tenantPrivateEgressCeiling, d.allowTestCTLogLoopbackHTTP)
 	if err != nil {

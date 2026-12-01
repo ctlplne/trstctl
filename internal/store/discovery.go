@@ -1133,6 +1133,21 @@ func (s *Store) GetDiscoveryFinding(ctx context.Context, tenantID, id string) (D
 	return out, err
 }
 
+// CTFindingHasSource verifies that the finding's latest observation belongs to
+// a CT source and a run of that same source in this tenant.
+func (s *Store) CTFindingHasSource(ctx context.Context, tenantID, findingID string) (bool, error) {
+	var valid bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM discovery_findings AS f
+			JOIN discovery_sources AS src ON src.tenant_id = $1 AND src.id = f.source_id
+			JOIN discovery_runs AS run ON run.tenant_id = $1 AND run.id = f.run_id AND run.source_id = src.id
+			WHERE f.tenant_id = $1 AND f.id = $2::uuid AND src.kind = 'ct_log'
+		)`, tenantID, findingID).Scan(&valid)
+	})
+	return valid, err
+}
+
 // ListCTFindingsBySerial lists the tenant's other Certificate Transparency
 // findings that name a certificate serial, newest first (N10-L1): a
 // precertificate's finding resolves to the issued certificate a watched log

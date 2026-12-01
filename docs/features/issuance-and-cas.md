@@ -1202,6 +1202,8 @@ the CA confirms; a CA that has no certificate with that serial, or that refuses
 the account, leaves it unconfirmed with the reason. Automation uses `POST /api/v1/revocation/rogue-certificates/revoke`
 with `discovery_id`, `authority_id` and `reason` (`identities:write` plus
 `certs:issue`), or `trstctl-cli revocation rogue-certificates revoke -f req.json`.
+The finding must belong to a CT monitor run of its CT source. Manually supplied
+findings cannot authorize this revocation, including when they use the same finding kind.
 
 ### Where the private key lives: HSM/KMS (F26)
 
