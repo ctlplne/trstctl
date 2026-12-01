@@ -177,9 +177,12 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 		if err != nil {
 			return err
 		}
-		for attempt := 0; attempt < 8; attempt++ {
-			if covered >= raw.Sequence {
-				return nil
+		// A replica may keep winning adjacent source entries. Follow the
+		// durable index through this finite cut instead of using an attempt
+		// count; only a genuine sequence conflict is retryable.
+		for covered < raw.Sequence {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if _, err := l.js.Publish(ctx, tenantIndexTypedEventSubject(epoch, event.TenantID, event.Type), payload,
 				jetstream.WithExpectStream(index.CachedInfo().Config.Name),
@@ -187,13 +190,15 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 				indexSequence++
 				covered = raw.Sequence
 				return nil
+			} else if !tenantIndexCASConflict(err) {
+				return fmt.Errorf("events: publish tenant projection entry: %w", err)
 			}
 			covered, indexSequence, _, err = tenantIndexHead(ctx, index)
 			if err != nil {
 				return err
 			}
 		}
-		return errors.New("events: tenant projection concurrent catch-up did not converge")
+		return nil
 	})
 	if err != nil {
 		return covered, err
@@ -201,7 +206,10 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 	// A retained source can end in a hole after checkpoint pruning. A durable
 	// cursor advances coverage even when no tenant pointer exists at the cut.
 	// Otherwise startup retries that empty range forever.
-	for attempt := 0; covered < through && attempt < 8; attempt++ {
+	for covered < through {
+		if err := ctx.Err(); err != nil {
+			return covered, err
+		}
 		payload, err := json.Marshal(tenantIndexEntry{SourceSequence: through})
 		if err != nil {
 			return covered, err
@@ -211,14 +219,13 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 			jetstream.WithExpectLastSequence(indexSequence)); err == nil {
 			covered = through
 			break
+		} else if !tenantIndexCASConflict(err) {
+			return covered, fmt.Errorf("events: publish tenant projection cursor: %w", err)
 		}
 		covered, indexSequence, _, err = tenantIndexHead(ctx, index)
 		if err != nil {
 			return covered, err
 		}
-	}
-	if covered < through {
-		return covered, errors.New("events: tenant projection concurrent cursor catch-up did not converge")
 	}
 	after, err := l.schedulerSafetySnapshot(ctx)
 	if err != nil {
@@ -228,6 +235,15 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 		return covered, ErrGenerationChanged
 	}
 	return covered, nil
+}
+
+func tenantIndexCASConflict(err error) bool {
+	var apiErr *jetstream.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence ||
+		apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequenceConstant
 }
 
 // ReplayTenantThrough reads a finite, source-ordered tenant view through the

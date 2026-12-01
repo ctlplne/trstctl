@@ -8,8 +8,11 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nats-io/nats.go/jetstream"
 
 	"trstctl.com/trstctl/internal/config"
 )
@@ -61,6 +64,77 @@ func TestReplayTenantThroughConcurrentReplicaCatchup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestReplayTenantThroughConvergesAfterRepeatedIndexContention(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded,
+		StoreDir: filepath.Join(t.TempDir(), "nats")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	const total = 12
+	for i := 0; i < total; i++ {
+		if _, err := log.Append(ctx, Event{TenantID: "tenant-a", Type: "test.event", Data: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted := &tenantIndexPublishFixture{JetStream: log.js, remaining: 10,
+		publishErr: &jetstream.APIError{Code: 400, ErrorCode: jetstream.JSErrCodeStreamWrongLastSequence}}
+	log.js = interrupted
+	count := 0
+	if err := log.ReplayTenantThrough(ctx, "tenant-a", 1, head, func(Event) error {
+		count++
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant replay after repeated index contention: %v", err)
+	}
+	if count != total || interrupted.calls < 11 {
+		t.Fatalf("tenant replay returned %d of %d events after %d index attempts", count, total, interrupted.calls)
+	}
+}
+
+func TestReplayTenantThroughReturnsIndexPublicationFailure(t *testing.T) {
+	ctx := t.Context()
+	log, err := openFixture(ctx, config.NATS{Mode: config.NATSEmbedded,
+		StoreDir: filepath.Join(t.TempDir(), "nats")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	if _, err := log.Append(ctx, Event{TenantID: "tenant-a", Type: "test.event", Data: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	publicationErr := errors.New("index publication unavailable")
+	interrupted := &tenantIndexPublishFixture{JetStream: log.js, remaining: 1, publishErr: publicationErr}
+	log.js = interrupted
+	err = log.ReplayTenantThrough(ctx, "tenant-a", 1, 1, func(Event) error { return nil })
+	if !errors.Is(err, publicationErr) || interrupted.calls != 1 {
+		t.Fatalf("index publication error = %v after %d attempts, want original error after one attempt", err, interrupted.calls)
+	}
+}
+
+type tenantIndexPublishFixture struct {
+	jetstream.JetStream
+	remaining  int
+	calls      int
+	publishErr error
+}
+
+func (j *tenantIndexPublishFixture) Publish(ctx context.Context, subject string, payload []byte, opts ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	if strings.HasPrefix(subject, tenantIndexSubject+".") {
+		j.calls++
+		if j.remaining > 0 {
+			j.remaining--
+			return nil, j.publishErr
+		}
+	}
+	return j.JetStream.Publish(ctx, subject, payload, opts...)
 }
 
 func TestReplayTenantThroughCheckpointPruneColdCursor(t *testing.T) {
