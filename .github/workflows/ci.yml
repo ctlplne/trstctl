@@ -2502,6 +2502,9 @@ jobs:
             --set nats.url='tls://nats:4222' --set nats.existingSecret=trstctl-nats-identity --set kek.generate=true \
             --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider
 
+      - name: Verify release chart package version and checksum
+        run: bash scripts/release/helm-chart-assets_selftest.sh
+
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         env:

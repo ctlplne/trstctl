@@ -151,7 +151,7 @@ scripts/verify-chart.sh "$TRSTCTL_CHART_REF" 'v<release-version>'
 
 Download `trstctl-helm-chart.oci-ref` from the selected release run's
 `trstctl-helm-chart` workflow artifact. It records the signed OCI digest, which
-may have a different chart version from the release tag. The helper checks the
+has the same chart and app version as the release tag. The helper checks the
 exact release tag identity on those bytes. For a registry install, replace
 `deploy/helm/trstctl` in the Helm command above with
 `"oci://${TRSTCTL_CHART_REF}"`, keeping the verified digest in the install

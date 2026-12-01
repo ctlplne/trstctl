@@ -1310,12 +1310,9 @@ jobs:
         id: pkg
         run: |
           set -euo pipefail
-          helm package deploy/helm/trstctl --destination dist
-          tgz="$(ls dist/trstctl-*.tgz)"
+          scripts/release/helm-chart-assets.sh "$GITHUB_REF_NAME" dist
+          tgz="dist/trstctl-${GITHUB_REF_NAME#v}.tgz"
           echo "tgz=${tgz}" >> "$GITHUB_OUTPUT"
-          # Publish the chart's SHA-256 alongside it (a fork without GHCR push can
-          # still verify the artifact bytes against this digest).
-          ( cd dist && sha256sum "$(basename "$tgz")" > "$(basename "$tgz").sha256" )
 
       - name: Compute SLSA subjects (Helm chart assets)
         id: slsa_subjects
