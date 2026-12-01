@@ -37,6 +37,31 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		return check(sync.Sealed, secretSyncAAD(event.TenantID, sync.Target, sync.ID, sync.RemoteKey))
 	}
+	checkTLSPosture := func(payload []byte, runID, assetID, targetRevision, destination, idempotencyKey string) error {
+		if runID == "" || assetID == "" || targetRevision == "" || idempotencyKey == "" {
+			return fmt.Errorf("server: sealed TLS posture ingress identity is incomplete")
+		}
+		var wrapper struct {
+			Format         string `json:"format"`
+			Version        int    `json:"version"`
+			RunID          string `json:"run_id"`
+			AssetID        string `json:"asset_id"`
+			TargetRevision string `json:"target_revision"`
+			Sealed         []byte `json:"sealed"`
+		}
+		if err := decodeSealedIngressPayload(payload, &wrapper); err != nil {
+			return err
+		}
+		if wrapper.Format != "trstctl.pqc-tls-posture.sealed" || wrapper.Version != 1 ||
+			wrapper.RunID != runID || wrapper.AssetID != assetID || wrapper.TargetRevision != targetRevision {
+			return fmt.Errorf("server: sealed TLS posture ingress wrapper differs from intent")
+		}
+		aad := []byte(strings.Join([]string{
+			"pqc-tls-posture-outbox-v1", event.TenantID, destination, idempotencyKey,
+			runID, assetID, targetRevision,
+		}, "\x00"))
+		return check(wrapper.Sealed, aad)
+	}
 	switch event.Type {
 	case projections.EventLicensedCryptoMigrationStarted:
 		if event.SchemaVersion != events.DefaultSchemaVersion {
@@ -52,6 +77,73 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 				len(posture.SealedOutboxPayload) == 0 {
 				return fmt.Errorf("server: sealed TLS posture ingress identity is incomplete")
 			}
+			destination := "connector.licensed_crypto.migration.tls_posture"
+			if posture.RequiredAgentID != "" {
+				destination = relay.KindPQCPosture
+			}
+			idempotencyKey := "licensed-crypto-migration-tls:" + posture.RunID + ":" + posture.AssetID
+			if err := checkTLSPosture(posture.SealedOutboxPayload, posture.RunID, posture.AssetID,
+				posture.TargetRevision, destination, idempotencyKey); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "licensed_crypto.migration.tls_finding_completed":
+		if event.SchemaVersion != events.DefaultSchemaVersion {
+			return fmt.Errorf("server: sealed TLS completion ingress schema is unsupported")
+		}
+		var completed struct {
+			Intent                   projections.LicensedCryptoMigrationTLSPosture `json:"intent"`
+			Receipt                  json.RawMessage                               `json:"receipt"`
+			Served                   json.RawMessage                               `json:"served,omitempty"`
+			AgentID                  string                                        `json:"agent_id,omitempty"`
+			JobID                    int64                                         `json:"job_id,omitempty"`
+			Attempt                  int                                           `json:"attempt,omitempty"`
+			EvidenceDigest           string                                        `json:"evidence_digest,omitempty"`
+			ReceiptStatement         string                                        `json:"receipt_statement,omitempty"`
+			ReceiptSignature         string                                        `json:"receipt_signature,omitempty"`
+			ReceiptSignerFingerprint string                                        `json:"receipt_signer_fingerprint,omitempty"`
+		}
+		if err := decodeSealedIngressPayload(event.Data, &completed); err != nil {
+			return err
+		}
+		if len(completed.Receipt) == 0 || len(completed.Intent.SealedOutboxPayload) == 0 ||
+			completed.Intent.TargetConfig != nil {
+			return fmt.Errorf("server: sealed TLS completion ingress is incomplete")
+		}
+		destination := "connector.licensed_crypto.migration.tls_posture"
+		if completed.Intent.RequiredAgentID != "" {
+			destination = relay.KindPQCPosture
+		}
+		return checkTLSPosture(completed.Intent.SealedOutboxPayload,
+			completed.Intent.RunID, completed.Intent.AssetID, completed.Intent.TargetRevision,
+			destination, "licensed-crypto-migration-tls:"+completed.Intent.RunID+":"+completed.Intent.AssetID)
+	case "licensed_crypto.migration.tls_posture.rollback_requested":
+		if event.SchemaVersion != 3 {
+			return fmt.Errorf("server: sealed TLS rollback ingress schema is unsupported")
+		}
+		var requested struct {
+			RunID   string `json:"run_id"`
+			Intents []struct {
+				TargetID          string          `json:"target_id"`
+				AssetIDs          []string        `json:"asset_ids"`
+				IdempotencyKey    string          `json:"idempotency_key"`
+				Payload           json.RawMessage `json:"payload"`
+				RequiredAgentID   string          `json:"required_agent_id,omitempty"`
+				RequiredAgentRole string          `json:"required_agent_role,omitempty"`
+			} `json:"intents"`
+		}
+		if err := decodeSealedIngressPayload(event.Data, &requested); err != nil {
+			return err
+		}
+		if requested.RunID == "" || len(requested.Intents) == 0 {
+			return fmt.Errorf("server: sealed TLS rollback ingress is incomplete")
+		}
+		for _, intent := range requested.Intents {
+			if intent.TargetID == "" || len(intent.AssetIDs) == 0 || len(intent.Payload) == 0 ||
+				intent.IdempotencyKey != "licensed-crypto-migration-tls-rollback:"+requested.RunID+":"+intent.TargetID {
+				return fmt.Errorf("server: sealed TLS rollback ingress intent is incomplete")
+			}
 			var wrapper struct {
 				Format         string `json:"format"`
 				Version        int    `json:"version"`
@@ -60,24 +152,22 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 				TargetRevision string `json:"target_revision"`
 				Sealed         []byte `json:"sealed"`
 			}
-			if err := decodeSealedIngressPayload(posture.SealedOutboxPayload, &wrapper); err != nil {
+			if err := decodeSealedIngressPayload(intent.Payload, &wrapper); err != nil {
 				return err
 			}
-			if wrapper.Format != "trstctl.pqc-tls-posture.sealed" || wrapper.Version != 1 ||
-				wrapper.RunID != posture.RunID || wrapper.AssetID != posture.AssetID ||
-				wrapper.TargetRevision != posture.TargetRevision {
-				return fmt.Errorf("server: sealed TLS posture ingress wrapper differs from intent")
+			matched := false
+			for _, assetID := range intent.AssetIDs {
+				matched = matched || assetID == wrapper.AssetID
 			}
-			destination := "connector.licensed_crypto.migration.tls_posture"
-			if posture.RequiredAgentID != "" {
-				destination = relay.KindPQCPosture
+			if !matched {
+				return fmt.Errorf("server: sealed TLS rollback ingress asset differs from intent")
 			}
-			idempotencyKey := "licensed-crypto-migration-tls:" + posture.RunID + ":" + posture.AssetID
-			aad := []byte(strings.Join([]string{
-				"pqc-tls-posture-outbox-v1", event.TenantID, destination, idempotencyKey,
-				posture.RunID, posture.AssetID, posture.TargetRevision,
-			}, "\x00"))
-			if err := check(wrapper.Sealed, aad); err != nil {
+			destination := "connector.licensed_crypto.migration.tls_posture.rollback"
+			if intent.RequiredAgentID != "" {
+				destination = relay.KindPQCPostureRollback
+			}
+			if err := checkTLSPosture(intent.Payload, requested.RunID, wrapper.AssetID,
+				wrapper.TargetRevision, destination, intent.IdempotencyKey); err != nil {
 				return err
 			}
 		}

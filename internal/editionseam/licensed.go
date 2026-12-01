@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
@@ -48,6 +49,7 @@ type LicensedAPIOptionsDeps struct {
 	Store               *store.Store
 	Log                 *events.Log
 	Outbox              *orchestrator.Outbox
+	Projector           *projections.Projector
 	DefaultProfile      string
 	TLSPostureDeployer  connector.TLSPostureDeployer
 	OutboxIntegrityKey  seal.KeyWrapper

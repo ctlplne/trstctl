@@ -1885,7 +1885,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	defaults = append(defaults, api.WithRemediation())
 	if d.LicensedAPIOptionsFactory != nil {
 		licensedOpts, err := d.LicensedAPIOptionsFactory(LicensedAPIOptionsDeps{
-			Store: d.Store, Log: d.Log, Outbox: s.outbox, SignerKeyStoreDir: d.SignerKeyStoreDir,
+			Store: d.Store, Log: d.Log, Outbox: s.outbox, Projector: s.proj, SignerKeyStoreDir: d.SignerKeyStoreDir,
 			AGIDEvidenceCustody: s.agidEvidenceCustody(),
 			AGIDRootAnchors:     s.agidRootAnchors(),
 			AGIDAttestors:       s.agidAttestors(),

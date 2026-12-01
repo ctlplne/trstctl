@@ -52,8 +52,16 @@ type pqcMigrationService struct {
 	defaultProfile string
 	deployer       connector.TLSPostureDeployer
 	progress       *ProgressProjection
+	projector      *projections.Projector
 	integrityKey   seal.KeyWrapper
 	tenantCrypto   tenantseal.Access
+}
+
+func (s *pqcMigrationService) eventProjector() *projections.Projector {
+	if s.projector != nil {
+		return s.projector
+	}
+	return projections.New(s.store)
 }
 
 func NewOutboxFactory(projection *ProgressProjection) editionseam.LicensedOutboxFactory {
@@ -492,7 +500,7 @@ func (s *pqcMigrationService) start(ctx context.Context, tenantID string, req AP
 		return Response{}, err
 	}
 	if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := projections.New(s.store).ApplyTx(ctx, tx, ev); err != nil {
+		if err := s.eventProjector().ApplyTx(ctx, tx, ev); err != nil {
 			return err
 		}
 		for _, payload := range reissuePayloads {
@@ -1216,12 +1224,12 @@ func (s *pqcMigrationService) rollback(ctx context.Context, tenantID, runID stri
 	}
 	if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if certRollbackEvent != nil {
-			if err := projections.New(s.store).ApplyTx(ctx, tx, *certRollbackEvent); err != nil {
+			if err := s.eventProjector().ApplyTx(ctx, tx, *certRollbackEvent); err != nil {
 				return err
 			}
 		}
 		if rollbackEvent != nil {
-			if err := projections.New(s.store).ApplyTx(ctx, tx, *rollbackEvent); err != nil {
+			if err := s.eventProjector().ApplyTx(ctx, tx, *rollbackEvent); err != nil {
 				return err
 			}
 		}

@@ -27,6 +27,8 @@ func SealedBearingEvent(event Event) bool {
 func sealedBearingEventType(eventType string) bool {
 	switch eventType {
 	case "licensed_crypto.migration.started",
+		"licensed_crypto.migration.tls_finding_completed",
+		"licensed_crypto.migration.tls_posture.rollback_requested",
 		"kmip.state.object.created", "kmip.state.object.registered", "kmip.state.object.rekeyed",
 		"secret.batch_versioned", "secret.static_rotation.advanced",
 		"slack.app.installed", "codesign.commanded",

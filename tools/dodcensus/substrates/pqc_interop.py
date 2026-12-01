@@ -8,10 +8,12 @@ import hashlib
 import json
 import os
 import signal
+import socket
 import socketserver
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -219,6 +221,16 @@ class State:
         self.csr = self.directory / "pure.csr.der"
         run(["openssl", "genpkey", "-algorithm", "ML-DSA-65", "-out", str(self.key)])
         run(["openssl", "req", "-new", "-key", str(self.key), "-subj", "/CN=pure-mldsa.dod.test", "-addext", "subjectAltName=DNS:pure-mldsa.dod.test", "-outform", "DER", "-out", str(self.csr)])
+        self.tls_key = self.directory / "edge.key.pem"
+        self.tls_certificate = self.directory / "edge.crt.pem"
+        if entry_id == PQC_103:
+            run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=edge.example.test", "-addext", "subjectAltName=DNS:edge.example.test",
+                 "-keyout", str(self.tls_key), "-out", str(self.tls_certificate)])
+            with socket.socket() as listener:
+                listener.bind(("0.0.0.0", 0))
+                self.tls_port = listener.getsockname()[1]
+            self.tls_process = None
         self.current = {
             "minimum_version": "TLSv1.0",
             "cipher_suites": ["TLS_RSA_WITH_3DES_EDE_CBC_SHA"],
@@ -233,7 +245,42 @@ class State:
         self.lock = threading.Lock()
 
     def close(self) -> None:
+        if self.entry_id == PQC_103:
+            self.stop_tls()
         self.root.cleanup()
+
+    def stop_tls(self) -> None:
+        if self.tls_process is None:
+            return
+        self.tls_process.terminate()
+        try:
+            self.tls_process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.tls_process.kill()
+            self.tls_process.wait(timeout=3)
+        self.tls_process = None
+
+    def start_tls(self, posture: dict) -> None:
+        self.stop_tls()
+        args = ["openssl", "s_server", "-accept", str(self.tls_port),
+                "-cert", str(self.tls_certificate), "-key", str(self.tls_key), "-quiet"]
+        if posture["minimum_version"] == "TLSv1.3":
+            args += ["-tls1_3", "-groups", "X25519MLKEM768"]
+        else:
+            args += ["-tls1_2"]
+        self.tls_process = subprocess.Popen(args, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                                                 "OPENSSL_CONF": "/dev/null"})
+        for _ in range(50):
+            if self.tls_process.poll() is not None:
+                raise ValueError("independent TLS listener exited before readiness")
+            try:
+                with socket.create_connection(("127.0.0.1", self.tls_port), timeout=0.1):
+                    return
+            except OSError:
+                time.sleep(0.05)
+        raise ValueError("independent TLS listener did not become ready")
 
     def passed(self) -> bool:
         with self.lock:
@@ -263,6 +310,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if path == "/dod/listener" and self.state.entry_id == PQC_103:
+            self.send_json(200, {"port": self.state.tls_port})
+            return
         if path == "/dod/csr":
             self.send_json(200, {"csr_der_b64": base64.b64encode(self.state.csr.read_bytes()).decode()})
             return
@@ -302,6 +352,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "invalid posture"})
             return
         with self.state.lock:
+            previous = self.state.current
+            try:
+                self.state.start_tls(posture)
+            except ValueError as exc:
+                self.state.start_tls(previous)
+                self.send_json(502, {"error": str(exc)})
+                return
             self.state.current = posture
             self.state.history.append(posture)
             self.state.put_count += 1
@@ -348,6 +405,8 @@ def serve() -> int:
     if b"ML-DSA-65" not in signatures:
         raise SystemExit("stock OpenSSL lacks ML-DSA-65")
     state = State(entry_id)
+    if entry_id == PQC_103:
+        state.start_tls(state.current)
     server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
     server.state = state  # type: ignore[attr-defined]
     stopped = threading.Event()

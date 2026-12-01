@@ -10,9 +10,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +85,8 @@ type dodPQCRuntime struct {
 	caFile  string
 	client  *http.Client
 	cfg     *config.Config
+	root    string
+	env     []string
 }
 
 func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, string, *proof.ExternalSubstrate)) (*dodPQCRuntime, *proof.ShippedProcess, *proof.ExternalSubstrate) {
@@ -137,7 +143,7 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	dodRightSizeWaitHealthy(t, client, baseURL, control)
 	return &dodPQCRuntime{
 		baseURL: baseURL, token: token, caFile: cfg.CA.CertFile,
-		client: client, cfg: cfg,
+		client: client, cfg: cfg, root: root, env: env,
 	}, control, external
 }
 
@@ -199,6 +205,14 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 			SocketPath: dodPQCLocalSocketPath(t),
 		}
 	})
+	keygenAdmin := control.CreateToken(runtime.root, runtime.env, "token", "create",
+		"--tenant", dodPQCTenant, "--subject", "dod-pqc-keygen-admin", "--scopes", "access:write")
+	if keygenAdmin == "" {
+		t.Fatal("key generation authority token was not created")
+	}
+	dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, keygenAdmin,
+		http.MethodPut, "/api/v1/tenant/key-generation", "dod-pqc-keygen-consent",
+		map[string]any{"enabled": true, "reason": "Issue the two local Workload API SVIDs in this proof"}, http.StatusOK)
 	dodPQCWaitForSocket(t, runtime.cfg.Protocols.SPIFFE.SocketPath)
 	connection, err := grpc.NewClient("unix://"+runtime.cfg.Protocols.SPIFFE.SocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -257,13 +271,34 @@ func dodRunAutomatedTLSRolloutProof(t *testing.T) {
 		cfg.Connectors.Enabled = []string{"envoy"}
 		cfg.Connectors.AllowPrivateCIDRs = []string{"127.0.0.0/8"}
 		cfg.Connectors.AllowInsecureHTTP = true
+		cfg.AgentChannel.Enabled = true
+		cfg.AgentChannel.Addr = "127.0.0.1:" + strconv.Itoa(dodFreePort(t))
+		cfg.AgentChannel.PublicAddress = cfg.AgentChannel.Addr
+		cfg.AgentChannel.HTTPRenewalAddr = "127.0.0.1:" + strconv.Itoa(dodFreePort(t))
+		cfg.AgentChannel.ServerName = "agent.trstctl.local"
+		cfg.AgentChannel.CACertFile = filepath.Join(root, "agent-ca.crt")
+		cfg.AgentChannel.ClaimableJobKinds = []string{"pqc.posture", "pqc.posture.rollback"}
 		_ = external
 	})
 	bridge := dodRightSizeLoopbackBridge(t, external.Endpoint())
+	listenerBody := dodPQCExternalJSON(t, runtime.client, external.Endpoint(), http.MethodGet, "/dod/listener", nil)
+	var listener struct {
+		Port int `json:"port"`
+	}
+	if err := json.Unmarshal(listenerBody, &listener); err != nil || listener.Port < 1 || listener.Port > 65535 {
+		t.Fatalf("decode external TLS listener: %v body=%s", err, listenerBody)
+	}
+	externalURL, err := url.Parse(external.Endpoint())
+	if err != nil || externalURL.Hostname() == "" {
+		t.Fatalf("invalid external PQC endpoint: %v", err)
+	}
+	verifyAddress := net.JoinHostPort(externalURL.Hostname(), strconv.Itoa(listener.Port))
+	relayID := dodStartPQCNetworkRelay(t, runtime, control, bridge, verifyAddress)
 	targetBody := dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, runtime.token,
 		http.MethodPost, "/api/v1/connectors/targets", "dod-pqc-target", map[string]any{
 			"name": "edge-listener", "connector": "envoy",
-			"config": map[string]any{"endpoint": bridge, "secret_name": "edge-cert"},
+			"config": map[string]any{"endpoint": bridge, "secret_name": "edge-cert", "vantage": "network", "required_agent_id": relayID,
+				"verify_address": verifyAddress, "verify_server_name": "edge.example.test"},
 		}, http.StatusCreated)
 	var target struct {
 		ID string `json:"id"`
@@ -317,7 +352,7 @@ func dodRunAutomatedTLSRolloutProof(t *testing.T) {
 	}
 	desired := map[string]any{
 		"minimum_version":     "TLSv1.3",
-		"cipher_suites":       []string{"TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"},
+		"cipher_suites":       []string{},
 		"key_exchange_groups": []string{"X25519MLKEM768", "X25519"},
 	}
 	assetIDs := []string{}
@@ -419,6 +454,138 @@ func dodRunAutomatedTLSRolloutProof(t *testing.T) {
 		"desired": desired, "legacy": legacy,
 	})
 	dodPQCCompleteSession(t, session, external, report, []byte("CBOM|sealed-outbox|Envoy-readback|exact-rollback"))
+}
+
+func dodStartPQCNetworkRelay(t *testing.T, runtime *dodPQCRuntime, control *proof.ShippedProcess, bridge, verifyAddress string) string {
+	t.Helper()
+	const agentName = "dod-pqc-network-relay"
+	adminToken := control.CreateToken(runtime.root, runtime.env, "token", "create",
+		"--tenant", dodPQCTenant, "--subject", "dod-pqc-agent-admin",
+		"--scopes", "agents:read,agents:write,agents:relay.grant")
+	if adminToken == "" {
+		t.Fatal("agent administration token was not created")
+	}
+	issued := dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, adminToken,
+		http.MethodPost, "/api/v1/agents/enrollment-tokens", "dod-pqc-network-enrollment",
+		map[string]any{"allowed_identity": agentName, "roles": []string{"network"}}, http.StatusCreated)
+	var response struct {
+		Token json.RawMessage `json:"token"`
+	}
+	if err := json.Unmarshal(issued, &response); err != nil || len(response.Token) < 3 || response.Token[0] != '"' {
+		t.Fatalf("decode network enrollment response: %v", err)
+	}
+	bootstrapFile := filepath.Join(runtime.root, "network-bootstrap-token")
+	if err := os.WriteFile(bootstrapFile, response.Token[1:len(response.Token)-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range issued {
+		issued[i] = 0
+	}
+	bridgeURL, err := url.Parse(bridge)
+	if err != nil || bridgeURL.Scheme != "http" || bridgeURL.Host == "" {
+		t.Fatalf("invalid network relay bridge: %v", err)
+	}
+	verifyHost, verifyPort, err := net.SplitHostPort(verifyAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := net.LookupIP(verifyHost)
+	if err != nil || len(addresses) == 0 {
+		t.Fatalf("resolve external TLS listener: %v", err)
+	}
+	allowed := []string{bridgeURL.Host}
+	for _, address := range addresses {
+		allowed = append(allowed, net.JoinHostPort(address.String(), verifyPort))
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", filepath.Join(runtime.root, "trstctl-agent"), "./cmd/trstctl-agent")
+	build.Dir = repoRoot
+	output, err := build.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build shipped network relay: %v: %s", err, output)
+	}
+	logFile, err := os.Create(filepath.Join(runtime.root, "network-relay.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logFile.Close() })
+	agent := exec.Command(filepath.Join(runtime.root, "trstctl-agent"),
+		"--enroll-url", runtime.baseURL,
+		"--bootstrap-token-file", bootstrapFile,
+		"--allow-insecure-loopback-enrollment",
+		"--ca-bundle", runtime.cfg.AgentChannel.CACertFile,
+		"--server", runtime.cfg.AgentChannel.Addr,
+		"--server-name", runtime.cfg.AgentChannel.ServerName,
+		"--name", agentName,
+		"--key", filepath.Join(runtime.root, "network-agent.key"),
+		"--cert", filepath.Join(runtime.root, "network-agent.crt"),
+		"--relay-claim", "--relay-poll-every", "100ms",
+		"--relay-egress-allow", strings.Join(allowed, ","))
+	agent.Dir = runtime.root
+	agent.Stdout, agent.Stderr = logFile, logFile
+	if err := agent.Start(); err != nil {
+		t.Fatalf("start shipped network relay: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = agent.Process.Kill()
+		_ = agent.Wait()
+	})
+	var observed []byte
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		observed = dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, adminToken,
+			http.MethodGet, "/api/v1/agents", "", nil, http.StatusOK)
+		var fleet struct {
+			Agents []struct {
+				ID       string   `json:"id"`
+				Name     string   `json:"name"`
+				Roles    []string `json:"roles"`
+				Presence struct {
+					Online bool `json:"online"`
+				} `json:"presence"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal(observed, &fleet); err != nil {
+			t.Fatalf("decode network relay list: %v body=%s", err, observed)
+		}
+		for _, candidate := range fleet.Agents {
+			if candidate.Name == agentName && candidate.Presence.Online && len(candidate.Roles) == 1 && candidate.Roles[0] == "network" {
+				return candidate.ID
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	logBytes, _ := os.ReadFile(filepath.Join(runtime.root, "network-relay.log"))
+	t.Fatalf("shipped network relay did not become online: bootstrap_timeout=%t role_refused=%t claims_paused=%t fleet_bytes=%d agent_signals=%v control_signals=%v",
+		strings.Contains(string(logBytes), "timeout awaiting response headers"),
+		strings.Contains(string(logBytes), "relay work will not be claimed"),
+		strings.Contains(string(logBytes), "job claims paused"), len(observed),
+		dodPQCDiagnosticSignals(string(logBytes)), dodPQCDiagnosticSignals(control.Logs()))
+	return ""
+}
+
+func dodPQCDiagnosticSignals(logs string) []string {
+	redact := regexp.MustCompile(`[A-Za-z0-9_+/=-]{20,}`)
+	var signals []string
+	for _, line := range strings.Split(logs, "\n") {
+		lower := strings.ToLower(line)
+		if !strings.Contains(lower, "error") && !strings.Contains(lower, "timeout") &&
+			!strings.Contains(lower, "enroll") && !strings.Contains(lower, "warn") {
+			continue
+		}
+		line = redact.ReplaceAllString(line, "[redacted]")
+		if len(line) > 180 {
+			line = line[:180]
+		}
+		signals = append(signals, line)
+	}
+	if len(signals) > 8 {
+		return signals[len(signals)-8:]
+	}
+	return signals
 }
 
 func dodPQCWaitProgress(t *testing.T, runtime *dodPQCRuntime, runID string, accept func(map[string]any) bool) map[string]any {
