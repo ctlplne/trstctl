@@ -29,3 +29,22 @@ func TestTaskXMLDiagnosticNamesChangedElementWithoutExposingValues(t *testing.T)
 		t.Fatalf("diagnostic did not safely identify inserted element: %q", where)
 	}
 }
+
+func TestTaskConfigurationDigestBindsDefinitionAndObjectSecurity(t *testing.T) {
+	before := taskXMLTestUTF16("<Task><RegistrationInfo><URI>\\owned</URI>\n</RegistrationInfo><Actions><Exec><Command>worker.exe</Command></Exec></Actions></Task>")
+	after := taskXMLTestUTF16("<Task><RegistrationInfo><URI>\\owned</URI>\n    <SecurityDescriptor>D:(A;;FA;;;SY)</SecurityDescriptor>\n</RegistrationInfo><Actions><Exec><Command>worker.exe</Command></Exec></Actions></Task>")
+	left := taskXMLConfigurationDigest(before)
+	right := taskXMLConfigurationDigest(after)
+	if left != right {
+		t.Fatal("Task Scheduler registration metadata changed the effective definition digest")
+	}
+	changedCommand := taskXMLTestUTF16("<Task><RegistrationInfo><URI>\\owned</URI>\n    <SecurityDescriptor>D:(A;;FA;;;SY)</SecurityDescriptor>\n</RegistrationInfo><Actions><Exec><Command>other.exe</Command></Exec></Actions></Task>")
+	if taskXMLConfigurationDigest(changedCommand) == left {
+		t.Fatal("changed task command retained its configuration digest")
+	}
+	withDescriptor := nativeConfigurationHash("trstctl/windows-task/config/v2", `\owned`, "S-1-5-18", nil, [][]byte{right[:], []byte("D:(A;;FA;;;SY)")})
+	changedDescriptor := nativeConfigurationHash("trstctl/windows-task/config/v2", `\owned`, "S-1-5-18", nil, [][]byte{right[:], []byte("D:(A;;FA;;;BA)")})
+	if withDescriptor == changedDescriptor {
+		t.Fatal("changed task object security retained its configuration digest")
+	}
+}

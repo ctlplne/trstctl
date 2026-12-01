@@ -158,11 +158,11 @@ func snapshotNativeTask(object *automationObject, selectedSID string) (nativeTas
 	}
 	// Close private XML before allocating any password BSTR. The existing native
 	// definition object is reused for updates; no XML/arguments become strings.
-	snapshot.xmlDigest = sha256.Sum256(xml.raw)
+	snapshot.xmlDigest = taskXMLConfigurationDigest(xml.raw)
 	snapshot.xmlBytes = len(xml.raw)
 	snapshot.xmlSegments = taskXMLSegments(xml.raw)
 	snapshot.sddlDigest = sha256.Sum256(snapshot.sddl.raw)
-	snapshot.ConfigSHA256 = nativeConfigurationHash("trstctl/windows-task/config/v1", path, sid, []uint32{snapshot.LogonType, snapshot.ActionCount, enabledFlag}, [][]byte{xml.raw, snapshot.sddl.raw})
+	snapshot.ConfigSHA256 = nativeConfigurationHash("trstctl/windows-task/config/v2", path, sid, []uint32{snapshot.LogonType, snapshot.ActionCount, enabledFlag}, [][]byte{snapshot.xmlDigest[:], snapshot.sddl.raw})
 	if err := xml.destroy(); err != nil {
 		return nativeTaskSnapshot{}, err
 	}

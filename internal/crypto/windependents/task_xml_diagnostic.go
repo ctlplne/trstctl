@@ -46,11 +46,60 @@ func taskXMLSegments(raw []byte) []taskXMLSegment {
 			break
 		}
 		if len(name) > 0 {
-			segments = append(segments, taskXMLSegment{tag: string(name), digest: sha256.Sum256(raw[start:end]), bytes: end - start})
+			digestEnd := end
+			if name[0] == '/' {
+				for close := start + 2; close+1 < end; close += 2 {
+					if raw[close] != '>' || raw[close+1] != 0 {
+						continue
+					}
+					whitespace := true
+					for pos := close + 2; pos+1 < end; pos += 2 {
+						if raw[pos+1] != 0 || (raw[pos] != ' ' && raw[pos] != '\t' && raw[pos] != '\r' && raw[pos] != '\n') {
+							whitespace = false
+							break
+						}
+					}
+					if whitespace {
+						digestEnd = close + 2
+					}
+					break
+				}
+			}
+			segments = append(segments, taskXMLSegment{tag: string(name), digest: sha256.Sum256(raw[start:digestEnd]), bytes: end - start})
 		}
 		start = end - 2
 	}
 	return segments
+}
+
+// taskXMLConfigurationDigest binds every task definition segment except the
+// registration descriptor that Task Scheduler writes from the separately bound
+// object security descriptor. Closing-tag indentation is XML formatting only.
+func taskXMLConfigurationDigest(raw []byte) [32]byte {
+	segments := taskXMLSegments(raw)
+	if len(segments) == 0 || len(segments) == 512 {
+		return sha256.Sum256(raw)
+	}
+	hash := sha256.New()
+	inRegistration := false
+	for i := 0; i < len(segments); i++ {
+		segment := segments[i]
+		if segment.tag == "RegistrationInfo" {
+			inRegistration = true
+		}
+		if inRegistration && segment.tag == "SecurityDescriptor" && i+1 < len(segments) &&
+			segments[i+1].tag == "/SecurityDescriptor" {
+			i++
+			continue
+		}
+		_, _ = hash.Write(segment.digest[:])
+		if segment.tag == "/RegistrationInfo" {
+			inRegistration = false
+		}
+	}
+	var digest [32]byte
+	copy(digest[:], hash.Sum(nil))
+	return digest
 }
 
 func firstTaskXMLDifference(before, after []taskXMLSegment) string {
