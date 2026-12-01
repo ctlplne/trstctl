@@ -306,8 +306,10 @@ The shipped issuer Deployment can write ConfigMaps only in its own `trstctl-agen
 For each `apps` or `payments` target in this example, copy
 `deploy/kubernetes/rbac-trust-configmaps.yaml`, set both Role and RoleBinding
 `metadata.namespace` values to that exact namespace, and apply that copy.
-The opt-in grant has `get`, `create`, `update` and `patch` on ConfigMaps only
-within its namespace. Without it, distribution reports an authorization
+The opt-in grant has `get`, `list`, `watch`, `create`, `update` and `patch` on
+ConfigMaps only within its namespace. The controller watches admitted namespaces
+so it can restore a deleted bundle without waiting for its periodic resync.
+Without the grant, distribution reports an authorization
 failure for that target; the default agent cannot write `kube-system`.
 
 Use exact Kubernetes names for namespaces and targets. A TrustBundle name

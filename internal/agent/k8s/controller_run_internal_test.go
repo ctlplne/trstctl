@@ -65,6 +65,7 @@ func startRunFixture(t *testing.T) *runFixture {
 		api: newFakeAPI(resClusterIssuers, resIssuers, resCertificates, resTrustBundles, resCSRs, resConfigMaps, resSecrets),
 		ca:  ca,
 	}
+	f.api.configMapReadNamespaces = map[string]bool{"apps": true, "payments": true, "billing": true}
 	srv := httptest.NewServer(f.api.handler())
 	controller, err := NewIssuerController(New(srv.URL, "tok", "apps", srv.Client()), SignerFunc(func(_ context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
 		return ca.SignClientCSR(csrDER, ttl)
@@ -170,6 +171,12 @@ func TestRunDistributesTrustBundlesFromWatchEvents(t *testing.T) {
 		obj["data"] = map[string]any{"ca-bundle.pem": "tampered", "other.pem": "kept"}
 	})
 	eventually(t, "an edited ConfigMap is restored", func() bool { return configMapBundle(f, "apps", "roots-ca") == bundle })
+	f.api.mu.Lock()
+	rejectedReads := f.api.rejectedConfigMapReads
+	f.api.mu.Unlock()
+	if rejectedReads != 0 {
+		t.Fatalf("controller read ConfigMaps outside admitted namespaces %d times", rejectedReads)
+	}
 	if obj, _ := f.api.get(resConfigMaps, "apps", "roots-ca"); obj["data"].(map[string]any)["other.pem"] != "kept" {
 		t.Fatal("restoring the bundle dropped another key in the ConfigMap")
 	}

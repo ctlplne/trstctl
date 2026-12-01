@@ -46,6 +46,24 @@ func TestTrustBundleSecretAndClusterTrustBundleTargets(t *testing.T) {
 	namespace := "trust-targets-" + suffix
 	k.must(http.MethodPost, "/api/v1/namespaces", "", map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": namespace}})
 	t.Cleanup(func() { k.do(http.MethodDelete, "/api/v1/namespaces/"+namespace, "", nil) })
+	// The ConfigMap target is a prerequisite. Grant only this namespace so
+	// the first failure still isolates the missing Secret target authority.
+	for _, doc := range manifestDocuments(t, filepath.Join("..", "..", "..", "deploy", "kubernetes", "rbac-trust-configmaps.yaml")) {
+		kind, _ := doc["kind"].(string)
+		name, _ := at(doc, "metadata", "name").(string)
+		doc["metadata"].(map[string]any)["namespace"] = namespace
+		var collection string
+		switch kind {
+		case "Role":
+			collection = "/apis/rbac.authorization.k8s.io/v1/namespaces/" + namespace + "/roles"
+		case "RoleBinding":
+			collection = "/apis/rbac.authorization.k8s.io/v1/namespaces/" + namespace + "/rolebindings"
+		default:
+			t.Fatalf("unexpected ConfigMap grant kind %q", kind)
+		}
+		k.must(http.MethodPost, collection, "", doc)
+		t.Cleanup(func() { k.do(http.MethodDelete, collection+"/"+name, "", nil) })
+	}
 
 	policy, err := k8s.ParseTrustDistributionPolicy(false, namespace)
 	if err != nil {

@@ -4,6 +4,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -17,6 +18,19 @@ import (
 )
 
 const fixtureTrustRolloutID = "11111111-1111-4111-8111-111111111111"
+
+func TestTrustDistributionPolicyBoundsNamespaceWatches(t *testing.T) {
+	names := make([]string, 101)
+	for i := range names {
+		names[i] = fmt.Sprintf("trust-%03d", i)
+	}
+	if _, err := ParseTrustDistributionPolicy(false, strings.Join(names[:100], ",")); err != nil {
+		t.Fatalf("100 admitted namespaces: %v", err)
+	}
+	if _, err := ParseTrustDistributionPolicy(false, strings.Join(names, ",")); err == nil {
+		t.Fatal("the namespace watch budget was not enforced")
+	}
+}
 
 func publicTrustFixture(t *testing.T) string {
 	t.Helper()

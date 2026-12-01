@@ -67,7 +67,8 @@ type controllerRuntime struct {
 	opts  RunOptions
 	queue *workQueue
 
-	clusterIssuers, issuers, requests, certificates, csrs, bundles, configMaps *informer
+	clusterIssuers, issuers, requests, certificates, csrs, bundles *informer
+	configMaps                                                     []*informer
 
 	mu                            sync.Mutex
 	clusterConfigs, issuerConfigs map[string]issuerConfig
@@ -106,20 +107,29 @@ func (c *IssuerController) Run(ctx context.Context, opts RunOptions) error {
 	rt.certificates = newInformer(c.client, nativeCertificateCollectionPath(""), "", prefixed(keyCertificate))
 	rt.csrs = newInformer(c.client, certificateSigningRequestsPath(), "", prefixed(keyCSR))
 	rt.bundles = newInformer(c.client, trustBundleCollectionPath(), "", prefixed(keyBundle))
-	// A distributed ConfigMap that is edited or deleted re-queues its bundle.
-	rt.configMaps = newInformer(c.client, "/api/v1/configmaps", "app.kubernetes.io/managed-by=trstctl-agent",
-		func(_ string, obj map[string]any) {
-			meta, _ := obj["metadata"].(map[string]any)
-			labels, _ := meta["labels"].(map[string]any)
-			if bundle, _ := labels["trstctl.com/trust-bundle"].(string); bundle != "" {
-				rt.queue.add(keyBundle + bundle)
-			}
-		})
+	// Observe only namespaces the local trust policy admits. Each namespace
+	// needs its own opt-in list/watch grant; a cluster-wide ConfigMap read is
+	// outside the controller's storage boundary.
+	namespaces := make([]string, 0, len(c.trustPolicy.namespaces))
+	for namespace := range c.trustPolicy.namespaces {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	for _, namespace := range namespaces {
+		rt.configMaps = append(rt.configMaps, newInformer(c.client, configMapCollectionPath(namespace), "app.kubernetes.io/managed-by=trstctl-agent",
+			func(_ string, obj map[string]any) {
+				meta, _ := obj["metadata"].(map[string]any)
+				labels, _ := meta["labels"].(map[string]any)
+				if bundle, _ := labels["trstctl.com/trust-bundle"].(string); bundle != "" {
+					rt.queue.add(keyBundle + bundle)
+				}
+			}))
+	}
 	return rt.run(ctx)
 }
 
 func (rt *controllerRuntime) informers() []*informer {
-	return []*informer{rt.clusterIssuers, rt.issuers, rt.requests, rt.certificates, rt.csrs, rt.bundles, rt.configMaps}
+	return append([]*informer{rt.clusterIssuers, rt.issuers, rt.requests, rt.certificates, rt.csrs, rt.bundles}, rt.configMaps...)
 }
 
 func (rt *controllerRuntime) run(ctx context.Context) error {

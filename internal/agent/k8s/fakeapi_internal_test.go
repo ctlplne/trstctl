@@ -20,14 +20,16 @@ import (
 // next watch of a collection answer 410 Gone. A resource that was never
 // registered answers 404, as an uninstalled CRD does.
 type fakeAPI struct {
-	mu        sync.Mutex
-	rv        int
-	resources map[string]bool                      // "group/version/resource"
-	objects   map[string]map[string]map[string]any // resource -> namespace/name -> object
-	history   []fakeEvent
-	notify    chan struct{}
-	gone      map[string]bool
-	writes    map[string]int // "METHOD resource" -> count
+	mu                      sync.Mutex
+	rv                      int
+	resources               map[string]bool                      // "group/version/resource"
+	objects                 map[string]map[string]map[string]any // resource -> namespace/name -> object
+	history                 []fakeEvent
+	notify                  chan struct{}
+	gone                    map[string]bool
+	writes                  map[string]int // "METHOD resource" -> count
+	configMapReadNamespaces map[string]bool
+	rejectedConfigMapReads  int
 }
 
 type fakeEvent struct {
@@ -208,6 +210,16 @@ func fakeLabelsMatch(obj map[string]any, selector string) bool {
 
 func (f *fakeAPI) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.configMapReadNamespaces != nil && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configmaps") {
+			_, namespace, name, _, ok := fakePath(r.URL.Path)
+			if !ok || name != "" || !f.configMapReadNamespaces[namespace] {
+				f.mu.Lock()
+				f.rejectedConfigMapReads++
+				f.mu.Unlock()
+				http.Error(w, `{"kind":"Status","code":403}`, http.StatusForbidden)
+				return
+			}
+		}
 		if r.Method == http.MethodGet && f.serveDiscovery(w, r.URL.Path) {
 			return
 		}

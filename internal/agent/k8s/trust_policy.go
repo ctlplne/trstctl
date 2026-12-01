@@ -24,6 +24,9 @@ func ParseTrustDistributionPolicy(allowRemote bool, names string) (TrustDistribu
 	}
 	p.namespaces = make(map[string]struct{})
 	for namespace := range strings.SplitSeq(names, ",") {
+		if len(p.namespaces) >= kubetrust.MaxNamespaces {
+			return TrustDistributionPolicy{}, errors.New("--k8s-trust-namespaces accepts at most 100 namespaces")
+		}
 		if !kubetrust.ValidTrustNamespace(namespace) {
 			return TrustDistributionPolicy{}, fmt.Errorf("invalid --k8s-trust-namespaces entry %q", namespace)
 		}
