@@ -415,9 +415,17 @@ func TestTailWorkerRetriesOffboardUnderExclusiveKeyStateAdmission(t *testing.T) 
 		TenantID: tenantA, Data: []byte(`{"rows_deleted":0}`)}); err != nil {
 		t.Fatal(err)
 	}
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool {
 		_, err := s.GetTenant(ctx, tenantA)
-		return store.IsNotFound(err)
+		if !store.IsNotFound(err) {
+			return false
+		}
+		checkpoint, err := s.ProjectionCheckpoint(ctx)
+		return err == nil && checkpoint >= head
 	}, 8*time.Second, "exclusive tail offboard")
 	cancel()
 	select {
@@ -429,7 +437,20 @@ func TestTailWorkerRetriesOffboardUnderExclusiveKeyStateAdmission(t *testing.T) 
 	if err := s.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens
 		WHERE tenant_id IN ($1,$2) AND lane IN ('projection-tail-batch','projection-tail') AND phase='started'`,
 		store.RestoreControlTenantID, tenantA).Scan(&pending); err != nil || pending != 0 {
-		t.Fatalf("offboard tail unresolved tokens=%d err=%v", pending, err)
+		rows, queryErr := s.SystemPool().Query(t.Context(), `SELECT tenant_id, lane FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id IN ($1,$2) AND lane IN ('projection-tail-batch','projection-tail') AND phase='started'`,
+			store.RestoreControlTenantID, tenantA)
+		var unsettled []string
+		if queryErr == nil {
+			for rows.Next() {
+				var tenant, lane string
+				if scanErr := rows.Scan(&tenant, &lane); scanErr == nil {
+					unsettled = append(unsettled, tenant+"/"+lane)
+				}
+			}
+			rows.Close()
+		}
+		t.Fatalf("offboard tail unresolved tokens=%d err=%v lanes=%v", pending, err, unsettled)
 	}
 }
 

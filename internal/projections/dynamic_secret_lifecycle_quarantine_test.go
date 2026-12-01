@@ -82,15 +82,18 @@ func TestLiveDynamicSecretLifecycleConflictQuarantinesOneTenant(t *testing.T) {
 	appendFailure()
 	mustAppend(t, log, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantB,
 		Data: ownerCreated(uuid.NewString(), "later owner")})
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool {
 		quarantined, err := st.ProjectionTenantQuarantined(ctx, tenantA)
-		return err == nil && quarantined && ownerCount(t, st, tenantB) == 1
+		if err != nil || !quarantined || ownerCount(t, st, tenantB) != 1 {
+			return false
+		}
+		checkpoint, err := st.ProjectionCheckpoint(ctx)
+		return err == nil && checkpoint >= head
 	}, 15*time.Second, "tenant-scoped lifecycle tail")
-	if head, err := log.LastSequence(ctx); err != nil {
-		t.Fatal(err)
-	} else if checkpoint, err := st.ProjectionCheckpoint(ctx); err != nil || checkpoint < head {
-		t.Fatalf("tail checkpoint = %d, head = %d, err = %v", checkpoint, head, err)
-	}
 	cancel()
 	select {
 	case err := <-done:

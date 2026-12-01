@@ -124,10 +124,12 @@ func (w *TailWorker) Run(ctx context.Context) error {
 		return retryWhileBusy(ctx, func() error { return w.proj.AdvanceCheckpoint(ctx, e.Sequence) })
 	}
 	var batchEventStarted bool
+	var batchEventPending bool
 	var retryExclusive bool
 	tailErr := w.log.TailFromAdmitted(runCtx, w.proj.store.ProjectionCheckpoint,
 		func(batchCtx context.Context, read func(context.Context) error) error {
 			batchEventStarted = false
+			batchEventPending = false
 			mode := store.KeyStateShared
 			if retryExclusive {
 				mode = store.KeyStateExclusive
@@ -135,14 +137,21 @@ func (w *TailWorker) Run(ctx context.Context) error {
 			err := w.proj.store.WithRestoreActivity(batchCtx, store.RestoreControlTenantID, uuid.NewString(),
 				"worker", "projection-tail-batch", func(restored context.Context) error {
 					err := w.proj.store.WithGlobalKeyStateAdmission(restored, mode, read)
-					if !batchEventStarted && (err != nil || restored.Err() != nil) {
-						// Fetch/consumer bookkeeping cannot project an event. A
-						// cancellation before the event callback is definite
-						// no-effect evidence for this projection batch.
+					if err != nil || restored.Err() != nil {
 						if err == nil {
 							err = context.Cause(restored)
 						}
-						return store.RestoreActivityNoEffect(err)
+						if !batchEventStarted {
+							// Consumer bookkeeping before the first event has no
+							// projection effect to recover.
+							return store.RestoreActivityNoEffect(err)
+						}
+						if !batchEventPending {
+							// Every event callback finished its durable checkpoint.
+							// A late ACK or cancellation can replay, but the read
+							// model has a complete terminal outcome.
+							return store.RestoreActivityTerminal(err)
+						}
 					}
 					return err
 				})
@@ -162,11 +171,12 @@ func (w *TailWorker) Run(ctx context.Context) error {
 				return errTailNeedsExclusiveKeyState
 			}
 			batchEventStarted = true
+			batchEventPending = true
 			activityTenant := e.TenantID
 			if _, err := uuid.Parse(activityTenant); err != nil {
 				activityTenant = store.RestoreControlTenantID
 			}
-			return w.proj.store.WithRestoreActivity(readCtx, activityTenant, uuid.NewString(),
+			err := w.proj.store.WithRestoreActivity(readCtx, activityTenant, uuid.NewString(),
 				"worker", "projection-tail", func(ownerCtx context.Context) error {
 					var erased bool
 					if err := retryWhileBusy(ownerCtx, func() (err error) {
@@ -180,6 +190,7 @@ func (w *TailWorker) Run(ctx context.Context) error {
 							return w.persistFailure(ownerCtx, e.Sequence, err)
 						}
 						w.applied.Store(e.Sequence)
+						batchEventPending = false
 						return nil
 					}
 					if err := secretAuthority.quarantinePlan.recordForEvent(ownerCtx, nil, e, quarantine); err != nil {
@@ -204,6 +215,7 @@ func (w *TailWorker) Run(ctx context.Context) error {
 							return w.persistFailure(ownerCtx, e.Sequence, err)
 						}
 						w.applied.Store(e.Sequence)
+						batchEventPending = false
 						return nil
 					}
 					// The lifecycle authorities observe each event once; only the store
@@ -226,6 +238,7 @@ func (w *TailWorker) Run(ctx context.Context) error {
 							return w.persistFailure(ownerCtx, e.Sequence, err)
 						}
 						w.applied.Store(e.Sequence)
+						batchEventPending = false
 						return nil
 					}
 					if err := retryWhileBusy(ownerCtx, func() error {
@@ -260,8 +273,13 @@ func (w *TailWorker) Run(ctx context.Context) error {
 						return w.persistFailure(ownerCtx, e.Sequence, err)
 					}
 					w.applied.Store(e.Sequence)
+					batchEventPending = false
 					return nil
 				})
+			if err == nil {
+				batchEventPending = false
+			}
+			return err
 		})
 	// A malformed stored envelope fails before TailFrom can invoke the callback,
 	// so the callback path above has no Event.Sequence to persist. Only that typed
