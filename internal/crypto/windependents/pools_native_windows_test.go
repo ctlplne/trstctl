@@ -164,13 +164,13 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		// Protect the owned credential before the first persisted write. IIS
-		// applies the WAS provider to applicationHost configuration passwords.
+		// applies the WAS AES provider to applicationHost configuration passwords.
 		metadata, err := newAutomationPublicString("encryptionProvider")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
+		provider, err := newAutomationPublicString("IISWASOnlyAesProvider")
 		if err != nil {
 			return err
 		}
