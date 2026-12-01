@@ -130,7 +130,7 @@ func runSecretScanMove(ctx context.Context, args []string, env Env, stdout, stde
 		return fail("%v", err)
 	}
 	status, body, err := do(ctx, client, server, http.MethodPost, "/api/v1/discovery/findings/"+url.PathEscape(findingID)+"/secret-move",
-		nil, link, token, tenant, "secret-move-link:"+findingID+":"+crypto.SHA256Hex([]byte(*name)), "")
+		nil, link, token, tenant, "secret-move-link-"+findingID+"-"+crypto.SHA256Hex([]byte(*name)), "")
 	if err != nil {
 		return fail("link the finding: %v", err)
 	}
@@ -196,7 +196,7 @@ func storeMovedSecret(ctx context.Context, client *http.Client, server, token, t
 	body := slices.Concat([]byte(`{"name":`), quotedName, []byte(`,"value":`), quotedValue, []byte{'}'})
 	defer secret.Wipe(body)
 	status, resp, err := do(ctx, client, server, http.MethodPost, "/api/v1/secrets/store", nil, body, token, tenant,
-		"secret-move:"+findingID+":"+crypto.SHA256Hex([]byte(name)), "")
+		"secret-move-"+findingID+"-"+crypto.SHA256Hex([]byte(name)), "")
 	if err != nil {
 		return 0, fmt.Errorf("store the secret: %w", err)
 	}
