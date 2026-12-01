@@ -4357,6 +4357,14 @@
   Provider terms are agreed per customer and not yet published. The console's
   editions panel no longer renders a price table.
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+- Tenant registration admission is committed with its producer event transaction.
+
+The published GitHub Release currently contains source only. Release assets remain
+pending the required checks and signing configuration.
+
 ## [0.6.3] - 2026-09-19
 
 Tagged after 0.7.0 on the same line of development; it carries one change.
