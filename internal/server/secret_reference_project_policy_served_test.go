@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -57,4 +58,16 @@ func TestServedSecretReferenceReadsEnforceReferencedProjectPolicy(t *testing.T) 
 		"id": "webhook", "channel_type": "webhook", "label": "project pager",
 		"endpoint_url": "https://notifications.example.test/hook", "credential_ref": "secret://payments/dev/db", "enabled": true,
 	}, http.StatusForbidden)
+	call(admin, "workspace-create", http.MethodPost, "/api/v1/secrets/projects", map[string]any{
+		"slug": "workspace", "environments": []any{map[string]any{"slug": "dev"}, map[string]any{"slug": "stage"}},
+	}, http.StatusCreated)
+	call(reader, "workspace-link", http.MethodPost, "/api/v1/secrets/store", map[string]any{
+		"name": "workspace/dev/link", "value": "${secret.payments/dev/db}",
+	}, http.StatusCreated)
+	status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/projects/workspace/promotions/preview", reader,
+		"workspace-preview", map[string]any{"from": "dev", "to": "stage"})
+	var plan promotionPlanView
+	if status != http.StatusOK || json.Unmarshal(raw, &plan) != nil || plan.Blocked == 0 {
+		t.Fatalf("promotion preview = HTTP %d %s, want blocked plan", status, raw)
+	}
 }
