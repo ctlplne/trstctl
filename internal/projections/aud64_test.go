@@ -249,15 +249,30 @@ func TestAUD64ProductionGraphBuildsOwnersAndDiscoveredRelyingParties(t *testing.
 	rebuilt.Close()
 
 	// Mutation negatives keep the acceptance honest. Removing the exact owner
-	// makes Build fail closed; it must not attach the observation to another
-	// workload. Removing the immutable observation removes only the checkout
-	// relying party; Build must not infer that edge from the shared target.
+	// leaves the observation visible with a diagnostic, but cannot attach it to
+	// another workload. Removing the immutable observation removes only the
+	// checkout relying party; Build must not infer that edge from the target.
 	authorityWithoutCheckoutOwner := append([]events.Event{}, authorityA[:1]...)
 	authorityWithoutCheckoutOwner = append(authorityWithoutCheckoutOwner, authorityA[2:]...)
 	missingOwner := newStore(t)
 	aud64Project(t, missingOwner, tenantA, "Acme", authorityWithoutCheckoutOwner)
-	if _, err := graph.Build(ctx, missingOwner, tenantA); err == nil {
-		t.Fatal("graph accepted a service dependency after its exact workload owner was removed")
+	withoutOwner, err := graph.Build(ctx, missingOwner, tenantA)
+	if err != nil {
+		t.Fatalf("build graph with unmapped observation: %v", err)
+	}
+	diagnostic := false
+	for _, node := range withoutOwner.Nodes() {
+		if node.ID == "disc:"+aud64FindingID && node.Attrs["diagnostic"] != "" {
+			diagnostic = true
+		}
+	}
+	if !diagnostic {
+		t.Fatal("unmapped observation has no diagnostic")
+	}
+	for _, edge := range withoutOwner.Edges() {
+		if edge.Type == graph.EdgeConnectsTo {
+			t.Fatalf("unmapped observation created a dependency edge: %+v", edge)
+		}
 	}
 	missingOwner.Close()
 

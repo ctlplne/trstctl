@@ -644,7 +644,11 @@ func (st *int20Stack) kemRewrapAndRetirement(t *testing.T) string {
 	if len(workers) != 1 {
 		t.Fatalf("one retirement worker expected, got %d", len(workers))
 	}
-	if err := workers[0].Run(st.ctx); !errors.Is(err, pcaskem.ErrRewrapIncomplete) {
+	pass, ok := workers[0].(interface{ RunPass(context.Context) error })
+	if !ok {
+		t.Fatal("assembled retirement worker has no one-pass evaluation")
+	}
+	if err := pass.RunPass(st.ctx); !errors.Is(err, pcaskem.ErrRewrapIncomplete) {
 		t.Fatalf("retirement worker accepted missing data receipts: %v", err)
 	}
 	retired, found, err := st.svc.RetirementStatus(st.ctx, st.tenantID, id, 0)
@@ -663,7 +667,7 @@ func (st *int20Stack) kemRewrapAndRetirement(t *testing.T) string {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := workers[0].Run(st.ctx); !errors.Is(err, pcaskem.ErrRewrapIncomplete) {
+	if err := pass.RunPass(st.ctx); !errors.Is(err, pcaskem.ErrRewrapIncomplete) {
 		t.Fatalf("retirement treated a lost KEM job as empty inventory: %v", err)
 	}
 	if _, err := st.signer.SignerForHandle(st.ctx, predHandle); err != nil {

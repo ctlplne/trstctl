@@ -321,11 +321,15 @@ type retirementWorker struct {
 
 func (w *retirementWorker) Name() string { return "pcas.retirement" }
 
+// RunPass executes one complete retirement evaluation. The background loop
+// retries failures; callers checking an exact refusal can inspect one pass.
+func (w *retirementWorker) RunPass(ctx context.Context) error { return w.runOnce(ctx) }
+
 func (w *retirementWorker) Run(ctx context.Context) error {
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
 	for {
-		if err := w.runOnce(ctx); err != nil {
+		if err := w.RunPass(ctx); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

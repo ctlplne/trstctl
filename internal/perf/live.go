@@ -279,7 +279,7 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (*li
 	if err != nil {
 		return nil, err
 	}
-	stack.projector = projections.New(stack.store)
+	stack.projector = projections.New(stack.store, projections.WithCanonicalEventSource(stack.log))
 
 	authSecret := filepath.Join(dir, "signer-auth.bin")
 	authzProvider, err := signing.LoadOrCreateAuthorizer(authSecret)
