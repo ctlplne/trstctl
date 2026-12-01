@@ -4,14 +4,17 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -125,6 +128,24 @@ func vaultWrapAAD(tenantID, shareID, tokenHash string) []byte {
 	return []byte("trstctl.vault-wrap.v1\x00" + tenantID + "\x00" + shareID + "\x00" + tokenHash)
 }
 
+func (a *API) auditVaultScratchAccess(r *http.Request, tenantID, action string) {
+	if a.secrets == nil || a.secrets.be.Audit == nil {
+		return
+	}
+	principal, ok := a.principalFor(r)
+	if !ok {
+		return
+	}
+	payload, err := json.Marshal(map[string]any{
+		"principal": principal.Subject, "path": r.URL.Path,
+		"action": action, "decision": "allow",
+	})
+	if err != nil {
+		return
+	}
+	_ = auditsink.Emit(r.Context(), a.secrets.be.Audit, nil, "secret.access", tenantID, payload)
+}
+
 func vaultWrapTTL(raw string) (time.Duration, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -144,7 +165,58 @@ func vaultWrapTTL(raw string) (time.Duration, error) {
 	return ttl, nil
 }
 
+// vaultScratchCommandKey preserves stock Vault clients that omit a replay key:
+// each unkeyed request is a new command, while an explicit key returns its
+// original result. A fresh random key never coalesces two intended wraps.
+func vaultScratchCommandKey(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
+		return key, true
+	}
+	nonce, err := crypto.RandomBytes(16)
+	if err != nil {
+		writeVaultError(w, http.StatusInternalServerError, "cannot key the wrapping command")
+		return "", false
+	}
+	defer secret.Wipe(nonce)
+	return "vault-scratch-v1-" + string(crypto.AppendHex(nil, nonce)), true
+}
+
+type vaultScratchCachedJSON struct{ raw []byte }
+
+func (v *vaultScratchCachedJSON) MarshalJSON() ([]byte, error) {
+	if !json.Valid(v.raw) {
+		return nil, errors.New("vault: response is not valid JSON")
+	}
+	return v.raw, nil
+}
+
+func (v *vaultScratchCachedJSON) wipeSecrets() { secret.Wipe(v.raw) }
+
 func (a *API) vaultWrappingWrap(w http.ResponseWriter, r *http.Request) {
+	key, ok := vaultScratchCommandKey(w, r)
+	if !ok {
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		writeVaultError(w, http.StatusForbidden, "permission denied")
+		return
+	}
+	binding, body, err := mutationRequestBinding(r, principal)
+	defer secret.Wipe(body)
+	if err != nil {
+		writeVaultError(w, http.StatusBadRequest, "invalid wrap request")
+		return
+	}
+	binding = crypto.SHA256Hex([]byte("trstctl.vault-wrap-binding.v1\x00" + binding + "\x00" + r.Header.Get("X-Vault-Wrap-TTL")))
+	a.mutateBound(w, r, key, binding, func(ctx context.Context, _ string) (int, any, error) {
+		response := httptest.NewRecorder()
+		a.vaultWrappingWrapDirect(response, r.WithContext(ctx))
+		return response.Code, &vaultScratchCachedJSON{raw: response.Body.Bytes()}, nil
+	})
+}
+
+func (a *API) vaultWrappingWrapDirect(w http.ResponseWriter, r *http.Request) {
 	if a.secrets == nil {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
 		return
@@ -203,6 +275,7 @@ func (a *API) vaultWrappingWrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditShare(r.Context(), "secret.shared", tenantID, shareID, tokenHash)
+	a.auditVaultScratchAccess(r, tenantID, "wrap")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"request_id":"` + vaultCompatRequestID + `","lease_id":"","renewable":false,"lease_duration":0,"data":null,"wrap_info":{"token":`))
@@ -231,6 +304,18 @@ func (a *API) vaultWrappingToken(w http.ResponseWriter, r *http.Request) (string
 }
 
 func (a *API) vaultWrappingUnwrap(w http.ResponseWriter, r *http.Request) {
+	key, ok := vaultScratchCommandKey(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, key, func(ctx context.Context, _ string) (int, any, error) {
+		response := httptest.NewRecorder()
+		a.vaultWrappingUnwrapDirect(response, r.WithContext(ctx))
+		return response.Code, &vaultScratchCachedJSON{raw: response.Body.Bytes()}, nil
+	})
+}
+
+func (a *API) vaultWrappingUnwrapDirect(w http.ResponseWriter, r *http.Request) {
 	if a.secrets == nil {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
 		return
@@ -264,6 +349,7 @@ func (a *API) vaultWrappingUnwrap(w http.ResponseWriter, r *http.Request) {
 	}
 	defer secret.Wipe(value)
 	a.auditShare(r.Context(), "secret.share.viewed", tenantID, share.ShareID, share.TokenHash)
+	a.auditVaultScratchAccess(r, tenantID, "unwrap")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"request_id":"` + vaultCompatRequestID + `","lease_id":"","renewable":false,"lease_duration":0,"data":`))
@@ -359,6 +445,21 @@ func vaultCubbyholePath(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func (a *API) vaultCubbyholeWrite(w http.ResponseWriter, r *http.Request) {
+	key, ok := vaultScratchCommandKey(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, key, func(ctx context.Context, _ string) (int, any, error) {
+		response := httptest.NewRecorder()
+		a.vaultCubbyholeWriteDirect(response, r.WithContext(ctx))
+		if response.Code == http.StatusNoContent {
+			return http.StatusNoContent, nil, nil
+		}
+		return response.Code, &vaultScratchCachedJSON{raw: response.Body.Bytes()}, nil
+	})
+}
+
+func (a *API) vaultCubbyholeWriteDirect(w http.ResponseWriter, r *http.Request) {
 	tenantID, tokenHash, expires, ok := a.vaultCubbyholeToken(w, r)
 	if !ok {
 		return
@@ -389,6 +490,7 @@ func (a *API) vaultCubbyholeWrite(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	a.auditVaultScratchAccess(r, tenantID, "write")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -471,6 +573,21 @@ func (a *API) vaultCubbyholeList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) vaultCubbyholeDelete(w http.ResponseWriter, r *http.Request) {
+	key, ok := vaultScratchCommandKey(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, key, func(ctx context.Context, _ string) (int, any, error) {
+		response := httptest.NewRecorder()
+		a.vaultCubbyholeDeleteDirect(response, r.WithContext(ctx))
+		if response.Code == http.StatusNoContent {
+			return http.StatusNoContent, nil, nil
+		}
+		return response.Code, &vaultScratchCachedJSON{raw: response.Body.Bytes()}, nil
+	})
+}
+
+func (a *API) vaultCubbyholeDeleteDirect(w http.ResponseWriter, r *http.Request) {
 	tenantID, tokenHash, _, ok := a.vaultCubbyholeToken(w, r)
 	if !ok {
 		return
@@ -483,7 +600,6 @@ func (a *API) vaultCubbyholeDelete(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// Permission-neutral by design: a token may only ever touch its own hole.
-	_ = authz.SecretsWrite
+	a.auditVaultScratchAccess(r, tenantID, "delete")
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -5,7 +5,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -58,13 +60,25 @@ func TestServedVaultShimResponseWrappingAndCubbyhole(t *testing.T) {
 	}
 	auditCounts := map[string]int{}
 	if err := h.log.ReplayTenantTypesThrough(t.Context(), h.tenant, 1, head,
-		[]string{"secret.shared", "secret.share.viewed"}, func(event events.Event) error {
+		[]string{"secret.shared", "secret.share.viewed", "secret.access"}, func(event events.Event) error {
 			auditCounts[event.Type]++
+			if event.Type == "secret.access" {
+				var payload struct {
+					Principal string `json:"principal"`
+					Action    string `json:"action"`
+				}
+				if err := json.Unmarshal(event.Data, &payload); err != nil {
+					return err
+				}
+				if payload.Principal != "secrets-test" || (payload.Action != "wrap" && payload.Action != "unwrap") {
+					t.Fatalf("wrap audit principal/action = %+v", payload)
+				}
+			}
 			return nil
 		}); err != nil {
 		t.Fatal(err)
 	}
-	if auditCounts["secret.shared"] != 1 || auditCounts["secret.share.viewed"] != 1 {
+	if auditCounts["secret.shared"] != 1 || auditCounts["secret.share.viewed"] != 1 || auditCounts["secret.access"] != 2 {
 		t.Fatalf("wrap audit counts = %v", auditCounts)
 	}
 
@@ -125,5 +139,118 @@ func TestServedVaultScratchPermissionQuotaAndRetirement(t *testing.T) {
 	}
 	if _, err := h.store.GetVaultCubbyhole(context.Background(), h.tenant, hash, "scratch/0", rec.CreatedAt); err != store.ErrVaultCubbyholeNotFound {
 		t.Fatalf("retired token scratch remains: %v", err)
+	}
+}
+
+func TestServedVaultWrappingReplaysExplicitKey(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
+	registerServedTenant(t, h, "Vault wrapping replay tenant")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	request := func(method, path, key, ttl string, body any) (int, map[string]any) {
+		t.Helper()
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(method, h.ts.URL+path, bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Vault-Token", token)
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		if ttl != "" {
+			req.Header.Set("X-Vault-Wrap-TTL", ttl)
+		}
+		res, err := h.ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("%s %s returned invalid JSON: %v", method, path, err)
+			}
+		}
+		return res.StatusCode, decoded
+	}
+	wrapBody := map[string]any{"value": "sealed"}
+	code, first := request(http.MethodPost, "/v1/sys/wrapping/wrap", "wrap-key", "5m", wrapBody)
+	if code != http.StatusOK {
+		t.Fatalf("first wrap status = %d", code)
+	}
+	code, replay := request(http.MethodPost, "/v1/sys/wrapping/wrap", "wrap-key", "5m", wrapBody)
+	if code != http.StatusOK || first["wrap_info"].(map[string]any)["token"] != replay["wrap_info"].(map[string]any)["token"] {
+		t.Fatalf("wrap replay = %d %v", code, replay)
+	}
+	if code, _ := request(http.MethodPost, "/v1/sys/wrapping/wrap", "wrap-key", "10m", wrapBody); code != http.StatusConflict {
+		t.Fatalf("changed TTL replay status = %d", code)
+	}
+	wrapper := first["wrap_info"].(map[string]any)["token"]
+	code, unwrapped := request(http.MethodPost, "/v1/sys/wrapping/unwrap", "unwrap-key", "", map[string]any{"token": wrapper})
+	if code != http.StatusOK || unwrapped["data"].(map[string]any)["value"] != "sealed" {
+		t.Fatalf("first unwrap = %d %v", code, unwrapped)
+	}
+	code, replay = request(http.MethodPost, "/v1/sys/wrapping/unwrap", "unwrap-key", "", map[string]any{"token": wrapper})
+	if code != http.StatusOK || replay["data"].(map[string]any)["value"] != "sealed" {
+		t.Fatalf("unwrap replay = %d %v", code, replay)
+	}
+	if code, _ := request(http.MethodPost, "/v1/sys/wrapping/unwrap", "new-unwrap-key", "", map[string]any{"token": wrapper}); code != http.StatusBadRequest {
+		t.Fatalf("new unwrap command status = %d", code)
+	}
+	code, unkeyedFirst := request(http.MethodPost, "/v1/sys/wrapping/wrap", "", "", wrapBody)
+	if code != http.StatusOK {
+		t.Fatalf("first unkeyed wrap status = %d", code)
+	}
+	code, unkeyedSecond := request(http.MethodPost, "/v1/sys/wrapping/wrap", "", "", wrapBody)
+	if code != http.StatusOK || unkeyedFirst["wrap_info"].(map[string]any)["token"] == unkeyedSecond["wrap_info"].(map[string]any)["token"] {
+		t.Fatalf("distinct unkeyed wraps = %d %v", code, unkeyedSecond)
+	}
+	if code, _ := request(http.MethodPut, "/v1/cubbyhole/replay-note", "write-key", "", map[string]any{"value": "first"}); code != http.StatusNoContent {
+		t.Fatalf("first cubbyhole write status = %d", code)
+	}
+	if code, _ := request(http.MethodPut, "/v1/cubbyhole/replay-note", "write-key", "", map[string]any{"value": "first"}); code != http.StatusNoContent {
+		t.Fatalf("cubbyhole write replay status = %d", code)
+	}
+	if code, _ := request(http.MethodPut, "/v1/cubbyhole/replay-note", "write-key", "", map[string]any{"value": "changed"}); code != http.StatusConflict {
+		t.Fatalf("changed cubbyhole write replay status = %d", code)
+	}
+	if code, _ := request(http.MethodDelete, "/v1/cubbyhole/replay-note", "delete-key", "", nil); code != http.StatusNoContent {
+		t.Fatalf("first cubbyhole delete status = %d", code)
+	}
+	if code, _ := request(http.MethodDelete, "/v1/cubbyhole/replay-note", "delete-key", "", nil); code != http.StatusNoContent {
+		t.Fatalf("cubbyhole delete replay status = %d", code)
+	}
+	head, err := h.log.LastSequence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]int{}
+	if err := h.log.ReplayTenantTypesThrough(t.Context(), h.tenant, 1, head,
+		[]string{"secret.access"}, func(event events.Event) error {
+			var payload struct {
+				Principal string `json:"principal"`
+				Action    string `json:"action"`
+			}
+			if err := json.Unmarshal(event.Data, &payload); err != nil {
+				return err
+			}
+			if payload.Principal != "secrets-test" {
+				t.Fatalf("scratch audit principal = %q", payload.Principal)
+			}
+			actions[payload.Action]++
+			return nil
+		}); err != nil {
+		t.Fatal(err)
+	}
+	if actions["wrap"] != 3 || actions["unwrap"] != 1 || actions["write"] != 1 || actions["delete"] != 1 {
+		t.Fatalf("scratch audit actions = %v", actions)
 	}
 }
