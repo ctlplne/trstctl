@@ -66,7 +66,7 @@ func seedMDMTestRelay(t *testing.T, h *servedHarness) string {
 func TestMDMSchedulePinsOneEnrolledNetworkRelay(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:write", "certs:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:write", "certs:read", "secrets:read")
 	body := map[string]any{
 		"mdm": "jamf", "base_url": "https://mdm.example.test", "token_ref": servedMDMSecretRef,
 		"interval_seconds": 600, "enabled": true, "execution": "relay",
@@ -159,7 +159,7 @@ func TestServedMDMPollerProvesExactIntuneCertificateInstallation(t *testing.T) {
 
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "issuers:read", "issuers:write", string(authz.PrivateEgress))
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "issuers:read", "issuers:write", "secrets:read", string(authz.PrivateEgress))
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/mdm/scep/policies", tok, map[string]any{
 		"name": "Intune exact readback", "provider": "intune", "scep_profile": "profile-9",
 		"scep_endpoint": "/scep", "challenge_mode": "intune-jws", "enabled": true,
@@ -272,7 +272,7 @@ func TestServedMDMPollerProvesJamfCertificateInstallationAndFailure(t *testing.T
 
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", string(authz.PrivateEgress))
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read", string(authz.PrivateEgress))
 	for _, fact := range []struct {
 		serial, transaction, certificate string
 	}{
@@ -392,7 +392,7 @@ func TestServedMDMPollerCorrelatesAndFlagsOfflineRenewals(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "owners:write", "owners:read",
-		"issuers:read", "issuers:write", string(authz.PrivateEgress))
+		"issuers:read", "issuers:write", "secrets:read", string(authz.PrivateEgress))
 	status, out := secretsReq(t, h, http.MethodPost, "/api/v1/mdm/scep/policies", tok, map[string]any{
 		"name": "Renewal risk evidence", "provider": "intune", "scep_profile": "profile-renewal-risk",
 		"scep_endpoint": "/scep", "challenge_mode": "intune-jws", "enabled": true,
@@ -502,7 +502,7 @@ func TestServedMDMPollerCorrelatesAndFlagsOfflineRenewals(t *testing.T) {
 func TestServedMDMRelayModeDispatchesOneJobAndIngestsTheReport(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
 
 	status, out := secretsReqKey(t, h, http.MethodPut, "/api/v1/mdm/poll-schedule", tok,
 		"mdm-relay-1", map[string]any{
@@ -579,7 +579,7 @@ func TestServedMDMRelayModeDispatchesOneJobAndIngestsTheReport(t *testing.T) {
 func TestMDMRelayPendingBulkheadIsProviderScoped(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
 	for _, provider := range []string{mdm.MDMIntune, mdm.MDMJamf} {
 		status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/mdm/poll-schedule", tok,
 			"mdm-provider-bulkhead-"+provider, map[string]any{

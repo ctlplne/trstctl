@@ -55,6 +55,25 @@ func (a Attempt) At() time.Time {
 // payload had no serial; this preserves honest request history for rows written
 // before AUD-50 without inventing issued certificate evidence.
 func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transactionID string) ([]Attempt, error) {
+	return load(ctx, log, tenantID, deviceSerial, transactionID, nil)
+}
+
+// LoadSerials reads one SCEP history cut for a closed set of device serials.
+// Unselected serials are discarded before attempt records are allocated.
+func LoadSerials(ctx context.Context, log *events.Log, tenantID string, serials []string) ([]Attempt, error) {
+	selected := make(map[string]bool, len(serials))
+	for _, serial := range serials {
+		if serial = normalizeSerial(serial); serial != "" {
+			selected[serial] = true
+		}
+	}
+	if len(selected) == 0 {
+		return nil, nil
+	}
+	return load(ctx, log, tenantID, "", "", selected)
+}
+
+func load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transactionID string, selected map[string]bool) ([]Attempt, error) {
 	if log == nil || strings.TrimSpace(tenantID) == "" {
 		return nil, nil
 	}
@@ -81,13 +100,17 @@ func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 				if wantSerial != "" && payload.DeviceSerial != wantSerial {
 					return nil
 				}
+				if selected != nil && !selected[payload.DeviceSerial] {
+					return nil
+				}
 				if wantSerial == "" && wantTransaction != "" && payload.TransactionID != wantTransaction {
 					return nil
 				}
-				attempt := byTransaction[payload.TransactionID]
+				key := payload.DeviceSerial + "\x00" + payload.TransactionID
+				attempt := byTransaction[key]
 				if attempt == nil {
 					attempt = &Attempt{TransactionID: payload.TransactionID, DeviceSerial: payload.DeviceSerial, Profile: payload.Profile}
-					byTransaction[payload.TransactionID] = attempt
+					byTransaction[key] = attempt
 				}
 				attempt.EnrollmentAuthorized = attempt.EnrollmentAuthorized || payload.EnrollmentAuthorized
 				fact := &Fact{Outcome: payload.Outcome, Detail: payload.Detail, At: ev.Time.UTC()}
@@ -119,7 +142,8 @@ func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 				if err := json.Unmarshal(ev.Data, &legacy); err != nil || strings.TrimSpace(legacy.TransactionID) != wantTransaction {
 					return nil
 				}
-				if byTransaction[wantTransaction] != nil {
+				key := wantSerial + "\x00" + wantTransaction
+				if byTransaction[key] != nil {
 					return nil
 				}
 				outcome := "failed"
@@ -130,7 +154,7 @@ func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 				if detail == "" {
 					detail = "Legacy SCEP terminal evidence was recorded before certificate identity fields were available."
 				}
-				byTransaction[wantTransaction] = &Attempt{
+				byTransaction[key] = &Attempt{
 					TransactionID: wantTransaction, DeviceSerial: wantSerial, Profile: legacy.Profile,
 					Request: &Fact{Outcome: outcome, Detail: detail, At: ev.Time.UTC()},
 				}

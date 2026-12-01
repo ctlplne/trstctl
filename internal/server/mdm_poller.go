@@ -110,18 +110,33 @@ func (s *Server) correlateMDMRelayDevices(ctx context.Context, tenantID, resultK
 	if err != nil {
 		return err
 	}
+	if len(devices) == 0 {
+		return nil
+	}
+	// One tenant-scoped SCEP view serves the whole report; preserve the source
+	// order within each serial when selecting its latest attempt.
+	serials := make([]string, 0, len(devices))
+	for _, device := range devices {
+		serials = append(serials, device.SerialNumber)
+	}
+	allAttempts, err := mdmevidence.LoadSerials(ctx, s.log, tenantID, serials)
+	if err != nil {
+		return err
+	}
+	attemptsBySerial := make(map[string][]mdmevidence.Attempt)
+	for _, attempt := range allAttempts {
+		attemptsBySerial[attempt.DeviceSerial] = append(attemptsBySerial[attempt.DeviceSerial], attempt)
+	}
 	for _, d := range devices {
+		serial := strings.ToUpper(strings.TrimSpace(d.SerialNumber))
 		identityID := ""
-		if join, ok := bySerial[strings.ToUpper(strings.TrimSpace(d.SerialNumber))]; ok {
+		if join, ok := bySerial[serial]; ok {
 			identityID = join.IdentityID
 		}
 		transactionID := ""
 		installState := mdm.OutcomeUnknown
 		installDetail := d.InstallDetail
-		attempts, loadErr := mdmevidence.Load(ctx, s.log, tenantID, d.SerialNumber, "")
-		if loadErr != nil {
-			return loadErr
-		}
+		attempts := attemptsBySerial[serial]
 		if len(attempts) > 0 {
 			attempt := attempts[len(attempts)-1]
 			transactionID = attempt.TransactionID
