@@ -91,6 +91,26 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 	if err != nil || srcClaim.Status != "pending" {
 		t.Fatalf("seed pending CA signer preparation: status=%q err=%v", srcClaim.Status, err)
 	}
+	const pamSessionID = "00000000-0000-4000-8000-00000000a535"
+	pamStart, err := json.Marshal(projections.PAMSessionStarted{
+		ID: pamSessionID, TargetType: "postgres", TargetID: "full-dr-db",
+		Role: "read", Status: "active", Subject: "full-dr-operator",
+		RequestedBy: "full-dr-operator", StartedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("marshal full-DR PAM session: %v", err)
+	}
+	pamEvent, err := srcLog.Append(ctx, events.Event{
+		ID: events.NewID(), Type: projections.EventPAMSessionStarted,
+		TenantID: tenantA, Data: pamStart,
+	})
+	if err != nil {
+		t.Fatalf("append full-DR PAM session: %v", err)
+	}
+	if err := projections.New(src).Apply(ctx, pamEvent); err != nil {
+		t.Fatalf("project full-DR PAM session: %v", err)
+	}
 	seedRecoveredFromPostgresTables(t, src, registration.ID, registration.Sequence)
 	// This command is deliberately pending before its event append. Its token
 	// row is still active, so only the independent PostgreSQL fence can deny
@@ -147,6 +167,7 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 	}
 
 	srcCounts := recoveredTableCounts(t, src)
+	var unseeded []string
 	for _, table := range backup.RecoveredFromPostgresBackup {
 		if table == "privacy_subject_erasure_preparations" {
 			if srcCounts[table] != 0 {
@@ -155,8 +176,11 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 			continue
 		}
 		if srcCounts[table] == 0 {
-			t.Fatalf("full DR fixture did not seed %s", table)
+			unseeded = append(unseeded, table)
 		}
+	}
+	if len(unseeded) != 0 {
+		t.Fatalf("full DR fixture did not seed %v", unseeded)
 	}
 	srcProviderState := providerRecoveryState(t, src)
 	srcOwners := ownerNames(t, src, tenantA)
@@ -872,6 +896,10 @@ func seedRecoveredFromPostgresTables(
 			{`INSERT INTO crypto_assets (id, tenant_id, signature, kind, location, algorithm, key_bits, strength, quantum_vulnerable, out_of_policy, reasons) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, []any{"00000000-0000-0000-0000-00000000a006", tenantA, "tls:edge:ecdsa", "tls", "edge", "ECDSA-P256", 256, "strong", false, false, []string{"baseline"}}},
 			{`INSERT INTO ct_log_checkpoints (tenant_id, log_url, next_index, updated_at) VALUES ($1, $2, $3, $4)`, []any{tenantA, "https://ct.example/log", int64(42), now}},
 			{`INSERT INTO ct_watched_domains (id, tenant_id, domain) VALUES ($1, $2, $3)`, []any{"00000000-0000-0000-0000-00000000a007", tenantA, "example.com"}},
+			{`INSERT INTO policy_version_tenant_locks (tenant_id) VALUES ($1)`, []any{tenantA}},
+			// The PAM session is projected from its event; only its retry queue
+			// belongs to the independent PostgreSQL backup.
+			{`INSERT INTO pam_account_rotation_retries (tenant_id, session_id, attempts, next_attempt_at) VALUES ($1, $2, $3, $4)`, []any{tenantA, "00000000-0000-4000-8000-00000000a535", 2, now.Add(time.Minute)}},
 			{`INSERT INTO deployment_target_revisions (tenant_id, target_id, revision_id, name, type, config, enabled, created_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`, []any{tenantA, "00000000-0000-0000-0000-00000000a008", "full-dr-revision-1", "edge", "kubernetes", `{"namespace":"prod"}`, true, now}},
 			{`INSERT INTO deployment_targets (id, tenant_id, name, type, config, revision_id) VALUES ($1, $2, $3, $4, $5::jsonb, $6)`, []any{"00000000-0000-0000-0000-00000000a008", tenantA, "edge", "kubernetes", `{"namespace":"prod"}`, "full-dr-revision-1"}},
 			{`INSERT INTO idempotency_keys
