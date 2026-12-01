@@ -1440,11 +1440,17 @@ func postgresStateRestoreOrder() ([]string, error) {
 		"issuance_approval_requests",
 		"issuance_approvals",
 		"outbox",
+		// Restore the retry schedule after the event-rebuilt PAM session and
+		// with its paired operational outbox state.
+		"pam_account_rotation_retries",
 		// A278: staged recording chunks pair with their outbox entries by
 		// session and order, with no foreign key; they restore beside them so
 		// the recovered worker stores each chunk once.
 		"pam_recording_uploads",
 		"policy_bindings",
+		// The tenant row is a durable serialization receiver, independent of
+		// the policy projection restored from events.
+		"policy_version_tenant_locks",
 		// The non-PII preparation is the durable cross-store crash bridge. It is
 		// normally absent because capture refuses an active row, but classifying
 		// and restoring it prevents an older/external artifact from silently
