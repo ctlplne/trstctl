@@ -912,8 +912,8 @@ not this file.
 | `internal/server/secret_validity_providers_served_test.go:105` | a key file for a key generated at run time for the stand-in, not a credential (CWE-798) |
 | `internal/server/secret_validity_served_test.go:88` | an env: reference to a test-only value (CWE-798) |
 | `internal/server/secrets_scan_served_test.go:260` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/secrets_served_test.go:566` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/secrets_served_test.go:2582` | fabricated STS exchange fixture; no real credential (CWE-798) |
+| `internal/server/secrets_served_test.go:580` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/secrets_served_test.go:2595` | fabricated STS exchange fixture; no real credential (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:589` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:601` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secrets_sync_served_test.go:612` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -1009,10 +1009,10 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/cli/access_agent_confine_linux_test.go:52` | the outside listener answers on every address so the test proves the confined command reaches none of them |
+| `internal/cli/access_agent_confine_linux_test.go:55` | the outside listener answers on every address so the test proves the confined command reaches none of them |
 | `internal/kmip/pykmip_client_test.go:108` | a test listener the PyKMIP container dials through the Docker host gateway; mutual TLS still applies (CWE-200) |
 | `internal/kmip/pykmip_tenants_test.go:114` | a test listener the PyKMIP container dials through the Docker host gateway; mutual TLS still applies (CWE-200) |
-| `internal/netconfine/netconfine_linux_test.go:100` | the outside listener answers on every address so the test proves the confined command reaches none of them |
+| `internal/netconfine/netconfine_linux_test.go:125` | the outside listener answers on every address so the test proves the confined command reaches none of them |
 | `internal/server/spire_jwt_authorities_container_test.go:258` | the test's containers reach the served API through the Docker host gateway (CWE-200) |
 
 ### G103 — CWE-? (unmapped rule) (81 sites)
@@ -1441,7 +1441,7 @@ not this file.
 | `internal/projections/certificate_sct.go:82` | latest is positive above (CWE-190) |
 | `internal/projections/certificate_sct.go:105` | a log timestamp in milliseconds fits int64 (CWE-190) |
 | `internal/projections/discovery_declaration_convergence_test.go:432` | migration 0199 constrains the sequence to non-negative bigint values |
-| `internal/projections/full_dr_test.go:637` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/projections/full_dr_test.go:661` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/projections.go:8171` | checked against MaxInt64 above. |
 | `internal/projections/projections.go:8188` | sequence was checked against MaxInt64 before conversion. |
 | `internal/projections/projections.go:8201` | checked against MaxInt64 above. |
@@ -1923,7 +1923,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (473 sites)
+### G204 — CWE-78 OS command injection (475 sites)
 
 | Location | Reason |
 |---|---|
@@ -2013,6 +2013,7 @@ not this file.
 | `internal/agent/relay/adcs_restrictions_windows.go:46` | CWE-78: the Windows SDK supplies System32, certutil.exe and command switches are fixed, and the bounded validated CA selector is one argv value; no shell or credentials are used. |
 | `internal/agent/relay/adcsdatabase.go:314` | reviewed SEC-005 argv: fixed action flags built here; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
 | `internal/agent/relay/adcsdatabase.go:322` | reviewed SEC-005 argv: fixed flags built by this package; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
+| `internal/agent/relay/hostexec_haproxy_guard_test.go:153` | fixed Go builder and test-owned paths produce a self-contained fixture executable (CWE-78). |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
 | `internal/agent/relay/native_probe_host_test.go:34` | local stock test executable, fixed arguments. |
 | `internal/agent/relay/native_probe_host_test.go:81` | fixed stock command against owned loopback fixtures. |
@@ -2090,8 +2091,9 @@ not this file.
 | `internal/kms/wrapadapter/localstack_signer_test.go:215` | builds the repository's own command (CWE-78) |
 | `internal/kms/wrapadapter/softhsm_signer_container_test.go:30` | fixed docker invocation for the acceptance test (CWE-78) |
 | `internal/kms/wrapadapter/softhsm_signer_real_test.go:114` | fixed SoftHSM tool inside the test container (CWE-78) |
-| `internal/netconfine/netconfine_linux.go:87` | runs the launcher's own command line verbatim, without a shell, inside the confined network (CWE-78) |
-| `internal/netconfine/netconfine_linux_test.go:126` | the test re-runs its own binary through Wrap |
+| `internal/netconfine/netconfine_linux.go:55` | re-executes this exact binary with validated helper arguments inside the new namespaces (CWE-78). |
+| `internal/netconfine/netconfine_linux.go:119` | runs the launcher's own command line verbatim, without a shell, inside the confined network (CWE-78) |
+| `internal/netconfine/netconfine_linux_test.go:151` | the test re-runs its own binary through Wrap |
 | `internal/objectstore/minio_lock_test.go:43` | test runs a fixed local tool with the image the operator named (CWE-78) |
 | `internal/objectstore/minio_lock_test.go:48` | test removes the container it started (CWE-78) |
 | `internal/objectstore/minio_lock_test.go:49` | test inspects the container it started (CWE-78) |
@@ -2383,8 +2385,8 @@ not this file.
 | `tools/dodcensus/external_ca_substrate_test.go:168` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/kmip_substrate_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/main.go:322` | developer tool running fixed toolchain commands over the repo (CWE-78) |
-| `tools/dodcensus/managed_key_manifest_test.go:622` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `tools/dodcensus/managed_key_manifest_test.go:658` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `tools/dodcensus/managed_key_manifest_test.go:623` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `tools/dodcensus/managed_key_manifest_test.go:659` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/proof/launched.go:285` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 | `tools/dodcensus/proof/launched.go:656` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 | `tools/dodcensus/proof/launched.go:1504` | developer tool running fixed toolchain commands over the repo (CWE-78) |
@@ -2453,7 +2455,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/secret_third_party_scan_served_test.go:172` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_rotation_served_test.go:2582` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3381` | served CA certificate directory; the PEM is public material (CWE-276) |
+| `internal/server/server.go:3382` | served CA certificate directory; the PEM is public material (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:24` | the loose mode IS the attack fixture this test defends against (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:56` | the wide mode IS the precondition this test proves gets narrowed (CWE-276) |
 | `internal/tsa/http_test.go:103` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
@@ -2542,7 +2544,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (863 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (862 sites)
 
 | Location | Reason |
 |---|---|
@@ -2772,8 +2774,7 @@ not this file.
 | `internal/agent/relay/host_renew_pending.go:144` | validated agent-local state directory |
 | `internal/agent/relay/host_renew_pending_replay_test.go:52` | test-owned directory |
 | `internal/agent/relay/hostexec.go:181` | operator-supplied profile path, read at their instruction (CWE-22) |
-| `internal/agent/relay/hostexec_haproxy_guard_test.go:147` | copy the resolved local test executable into a regular fixture file. |
-| `internal/agent/relay/hostexec_haproxy_guard_test.go:207` | private test directory and fixed path (CWE-22) |
+| `internal/agent/relay/hostexec_haproxy_guard_test.go:208` | private test directory and fixed path (CWE-22) |
 | `internal/agent/relay/hostposture_store_test.go:34` | test-owned directory |
 | `internal/agent/relay/hostrenew_tpm_test.go:140` | owned fixture log (CWE-22) |
 | `internal/agent/relay/hostrenew_tpm_test.go:270` | the test's own temp directory (CWE-22) |
@@ -3162,7 +3163,7 @@ not this file.
 | `internal/server/distrust_removal_served_test.go:34` | a fixed test fixture, named by the test itself (CWE-22) |
 | `internal/server/distrust_removal_served_test.go:38` | a fixed test fixture, named by the test itself (CWE-22) |
 | `internal/server/distrust_removal_served_test.go:184` | the test's own temporary file (CWE-22) |
-| `internal/server/dod_connector_runtime_test.go:76` | parent-created public CA fixture (CWE-22) |
+| `internal/server/dod_connector_runtime_test.go:79` | parent-created public CA fixture (CWE-22) |
 | `internal/server/dynamic_secret_failure_epoch_guard_test.go:22` | closed sibling-source fixture list. |
 | `internal/server/est_mtls_reenroll_served_test.go:176` | test reads its own tempdir path (CWE-22) |
 | `internal/server/event_protection_backup_missing_custody_test.go:23` | exact artifact in this test's owned fixture (CWE-22) |
@@ -3253,9 +3254,9 @@ not this file.
 | `internal/server/serve_test.go:80` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:81` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:125` | test-owned path under t.TempDir (CWE-22) |
-| `internal/server/server.go:1829` | operator-configured key file path (CWE-22) |
-| `internal/server/server.go:3308` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/server.go:3385` | same operator-configured directory as the target certificate (CWE-22) |
+| `internal/server/server.go:1830` | operator-configured key file path (CWE-22) |
+| `internal/server/server.go:3309` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/server.go:3386` | same operator-configured directory as the target certificate (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:62` | the repository's own SOAR pack (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:72` | a playbook the repository's own pack names (CWE-22) |
 | `internal/server/spiffe_ca.go:40` | path derives from operator CA file and canonical tenant UUID |
@@ -3323,26 +3324,26 @@ not this file.
 | `tools/dodcensus/claims.go:79` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/kubernetes_posture_manifest_test.go:18` | test reads the exact committed runtime-proof source (CWE-22) |
 | `tools/dodcensus/main.go:536` | developer tool reading the repo paths it is pointed at (CWE-22) |
-| `tools/dodcensus/main_test.go:519` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/main_test.go:538` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/main_test.go:557` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:578` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:603` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:634` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:657` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:706` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/main_test.go:1180` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:576` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:597` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:622` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:653` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:676` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:725` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/main_test.go:1199` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/managed_key_closure.go:56` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:149` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:221` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:301` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:327` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:352` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:407` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:418` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:441` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:487` | test reads its own fixture/tempdir path (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:687` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:408` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:419` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:442` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:488` | test reads its own fixture/tempdir path (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:688` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/proof/launched.go:420` | gate-owned private directory created above (CWE-22) |
 | `tools/dodcensus/proof/launched.go:599` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/proof/launched.go:1421` | developer tool reading the repo paths it is pointed at (CWE-22) |
@@ -3361,7 +3362,7 @@ not this file.
 | `tools/dodcensus/runtime.go:225` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime.go:439` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime.go:1143` | developer tool reading the repo paths it is pointed at (CWE-22) |
-| `tools/dodcensus/runtime.go:1497` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `tools/dodcensus/runtime.go:1504` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:99` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:736` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:875` | developer tool reading the repo paths it is pointed at (CWE-22) |
@@ -3410,7 +3411,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (151 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (150 sites)
 
 | Location | Reason |
 |---|---|
@@ -3452,7 +3453,6 @@ not this file.
 | `internal/agent/relay/adcsdatabase_test.go:260` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/adcsdecide_test.go:47` | a test-owned executable stand-in (CWE-276). |
 | `internal/agent/relay/adcsrevoke_test.go:46` | a test-owned executable stand-in (CWE-276). |
-| `internal/agent/relay/hostexec_haproxy_guard_test.go:152` | this fixed file in the test's private directory needs execute permission (CWE-22, CWE-276). |
 | `internal/agent/relay/recovery_check_test.go:31` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/selfupgrade_test.go:35` | the fixture IS an executable; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_journey_test.go:284` | the container's stock nginx config path, as the package installs it (CWE-276) |
@@ -3521,7 +3521,7 @@ not this file.
 | `internal/server/codesign_pkcs11_lab_p9_test.go:40` | public lab inputs the tool containers read (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
-| `internal/server/dod_connector_runtime_test.go:817` | public CA fixture (CWE-276) |
+| `internal/server/dod_connector_runtime_test.go:830` | public CA fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:405` | public CA certificate fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:631` | public CA fixture (CWE-276) |
 | `internal/server/lab_openldap_test.go:106` | the container's directory server reads it; the key is a throwaway lab key (CWE-276) |
@@ -3535,7 +3535,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:586` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_scan_served_test.go:27` | isolated executable test fixture |
 | `internal/server/secrets_scan_served_test.go:157` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3391` | served CA certificate PEM is public material (CWE-276) |
+| `internal/server/server.go:3392` | served CA certificate PEM is public material (CWE-276) |
 | `internal/server/signer_authorization_test.go:132` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:192` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/ssh_certificate_lease_served_test.go:76` | public CA/KRL fixture in a test tempdir (CWE-276) |
@@ -3720,7 +3720,7 @@ not this file.
 | `internal/server/issuance_dispatcher_test.go:1482` | fixed-shape test data; the index is in range by construction (CWE-118) |
 | `tools/dodcensus/managed_key_closure.go:741` | fixed-shape data inside a developer tool (CWE-118) |
 
-### G702 — CWE-78 OS command injection (taint) (63 sites)
+### G702 — CWE-78 OS command injection (taint) (64 sites)
 
 | Location | Reason |
 |---|---|
@@ -3734,7 +3734,8 @@ not this file.
 | `internal/crypto/windependents/rotation_native_windows_test.go:279` | exact compiler-output digest verified by the parent; absolute regular lab binary, fixed argv, no shell or credential argument (CWE-78) |
 | `internal/dynsecret/active_directory_signin_lab_test.go:64` | the lab runner's own container and stock Samba tools; no credential arguments (CWE-78) |
 | `internal/dynsecret/active_directory_signin_lab_test.go:91` | the lab runner's own container, stock OpenLDAP tool, a deliberately wrong lab password (CWE-78) |
-| `internal/netconfine/netconfine_linux.go:87` | runs the launcher's own command line verbatim, without a shell, inside the confined network (CWE-78) |
+| `internal/netconfine/netconfine_linux.go:55` | re-executes this exact binary with validated helper arguments inside the new namespaces (CWE-78). |
+| `internal/netconfine/netconfine_linux.go:119` | runs the launcher's own command line verbatim, without a shell, inside the confined network (CWE-78) |
 | `internal/objectstore/minio_lock_test.go:43` | test runs a fixed local tool with the image the operator named (CWE-78) |
 | `internal/protocols/est/differential_test.go:101` | test executes a fixed local tool or fixture it built itself (CWE-78) (-g: get cacerts) |
 | `internal/server/archive_minio_served_test.go:45` | test runs a fixed local tool with the image the operator named (CWE-78) |
@@ -3788,7 +3789,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1340` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:978` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (184 sites)
+### G703 — CWE-22 Path traversal (taint) (183 sites)
 
 | Location | Reason |
 |---|---|
@@ -3814,7 +3815,6 @@ not this file.
 | `internal/agent/relay/host_renew_pending.go:224` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:255` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:288` | derived agent-owned state path |
-| `internal/agent/relay/hostexec_haproxy_guard_test.go:152` | this fixed file in the test's private directory needs execute permission (CWE-22, CWE-276). |
 | `internal/agent/relay/hostrollback.go:939` | both paths are inside the validated agent-local state directory (CWE-22) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
 | `internal/agent/sessionobserve/observer_linux_test.go:132` | the proof names its report path in the environment, never a request (CWE-22) |
@@ -3950,20 +3950,20 @@ not this file.
 | `internal/testutil/openssltest/openssltest.go:89` | test-support helper probing fixed well-known openssl paths; not linked into served binaries (CWE-22) |
 | `internal/tsa/http_test.go:103` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/tsa/http_test.go:112` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
-| `tools/dodcensus/main_test.go:524` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:544` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:562` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:589` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:619` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:644` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:667` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:721` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/main_test.go:1492` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:543` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:563` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:581` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:608` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:638` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:663` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:686` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:740` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/main_test.go:1511` | test path inside its own tempdir/checkout (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:229` | test path inside its own tempdir/checkout (CWE-22) |
 | `tools/dodcensus/managed_key_manifest_test.go:309` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:446` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:495` | test path inside its own tempdir/checkout (CWE-22) |
-| `tools/dodcensus/managed_key_manifest_test.go:699` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:447` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:496` | test path inside its own tempdir/checkout (CWE-22) |
+| `tools/dodcensus/managed_key_manifest_test.go:700` | test path inside its own tempdir/checkout (CWE-22) |
 | `tools/dodcensus/proof/launched.go:1340` | developer tool probing repo/toolchain paths, not a served binary (CWE-22) |
 | `tools/dodcensus/proof/proof.go:98` | developer tool probing repo/toolchain paths, not a served binary (CWE-22) |
 | `tools/dodcensus/proof/proof_test.go:218` | test path inside its own tempdir/checkout (CWE-22) |
@@ -4014,7 +4014,7 @@ not this file.
 | `internal/dynsecret/tailscale.go:203` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/vcenter_sso.go:222` | the operator's configured appliance through the pinned, egress-guarded client (CWE-918) |
 | `internal/dynsecret/vcenter_sso.go:239` | same configured appliance (CWE-918) |
-| `internal/netconfine/netconfine_linux_test.go:36` | the probe dials the test's own listeners to show which the confinement lets through |
+| `internal/netconfine/netconfine_linux_test.go:61` | the probe dials the test's own listeners to show which the confinement lets through |
 | `internal/scanannotate/registry_stock_test.go:35` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:43` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:66` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
@@ -4030,8 +4030,8 @@ not this file.
 | `internal/server/pam_gateway_kubernetes_kind_test.go:72` | test calls the cluster its runner named (CWE-918) |
 | `internal/server/secret_render_served_test.go:134` | the test application or the lab nginx on loopback (CWE-918) |
 | `internal/server/secret_render_served_test.go:136` | the test application or the lab nginx on loopback (CWE-918) |
-| `internal/server/secrets_served_test.go:265` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
-| `internal/server/secrets_served_test.go:278` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
+| `internal/server/secrets_served_test.go:279` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
+| `internal/server/secrets_served_test.go:292` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
 | `internal/server/spire_jwt_authorities_container_test.go:242` | test calls its own served harness (CWE-918) |
 | `internal/server/v2nd25_aws_iam_audience_replay_served_test.go:99` | test-only re-signing inside a local httptest handler; this request is never sent (CWE-918) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:175` | test calls the cluster its runner named (CWE-918) |

@@ -108,12 +108,14 @@ var reviewedExecUses = map[string]map[string]bool{
 	"internal/crypto/rdp/process_linux.go": {
 		"nativeCommand": true,
 	},
-	// The CLI confinement helper receives the launcher's argv after a --
-	// separator and executes it without a shell in a private user/network
-	// namespace after dropping CAP_NET_ADMIN. The Linux integration test proves
-	// only operator-declared loopback forwards remain reachable.
+	// The bootstrap re-executes only this binary with validated helper arguments.
+	// The helper receives the launcher's argv after a -- separator and executes
+	// it without a shell in a private user/network namespace after dropping
+	// CAP_NET_ADMIN. The Linux integration test proves only operator-declared
+	// loopback forwards remain reachable.
 	"internal/netconfine/netconfine_linux.go": {
-		"RunHelper": true,
+		"RunBootstrap": true,
+		"RunHelper":    true,
 	},
 	// Native certificate inventory needs separate stdout/stderr evidence, which
 	// the activation-only localOps executor deliberately does not return. This
