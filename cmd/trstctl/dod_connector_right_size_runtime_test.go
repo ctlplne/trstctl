@@ -99,6 +99,7 @@ func TestDODConnectorRightSizeProductionAssembly(t *testing.T) {
 	dodProvisionSignerVerdictTrust(t, control, root, env, cfg)
 
 	control.Start(root, env)
+	t.Cleanup(control.Stop)
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(serverPort)
 	client := &http.Client{Timeout: 10 * time.Second}
 	dodRightSizeWaitHealthy(t, client, baseURL, control)
@@ -128,9 +129,12 @@ func TestDODConnectorRightSizeProductionAssembly(t *testing.T) {
 	if json.Unmarshal(identityBody, &identity) != nil || identity.ID == "" {
 		t.Fatalf("decode right-size identity: %s", identityBody)
 	}
+	dodRightSizeAPIRequest(t, client, external.Endpoint(), token, http.MethodPost, "/dod/target", "dod-right-size-target", map[string]any{
+		"identity_id": identity.ID,
+	}, http.StatusCreated)
 	runCommand := map[string]any{
 		"target_identity_id": identity.ID, "reason": "remove unused write scope",
-		"connector": "least-privilege", "target": "service-1",
+		"connector": "least-privilege", "target": identity.ID,
 		"remove_scopes": []string{"write"}, "recommended_scopes": []string{"read"},
 	}
 	runBody := dodRightSizeAPIRequest(t, client, baseURL, token, http.MethodPost, "/api/v1/remediation/playbooks/nhi-right-size/runs", "dod-right-size-api-1", runCommand, http.StatusCreated)
@@ -159,7 +163,7 @@ func TestDODConnectorRightSizeProductionAssembly(t *testing.T) {
 	}
 	executionReceipt := external.StopAndReceipt()
 	session.Complete(proof.ExternalWrite(proof.ExternalWriteProbe{
-		Destination: []byte(external.Endpoint() + "/v1/entitlements/service-1"),
+		Destination: []byte(external.Endpoint() + "/v1/entitlements/" + identity.ID),
 		Written:     []byte(`{"scopes":["read"]}`), ReadBack: readback, ExecutionReceipt: executionReceipt,
 	}))
 }

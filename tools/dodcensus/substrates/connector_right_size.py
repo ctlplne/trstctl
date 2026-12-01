@@ -8,6 +8,7 @@ import os
 import signal
 import socketserver
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -36,6 +37,7 @@ class State:
     def __init__(self, entry_id: str):
         self.entry_id = entry_id
         self.scopes = ["read", "write"]
+        self.target: str | None = None
         self.mutations: dict[str, dict] = {}
         self.patch_count = 0
         self.read_count = 0
@@ -43,7 +45,7 @@ class State:
 
     def passed(self) -> bool:
         with self.lock:
-            return self.patch_count == 1 and self.read_count >= 1 and self.scopes == ["read"] and bool(self.mutations)
+            return self.target is not None and self.patch_count == 1 and self.read_count >= 1 and self.scopes == ["read"] and bool(self.mutations)
 
     def readback(self) -> bytes:
         with self.lock:
@@ -71,8 +73,29 @@ class Handler(BaseHTTPRequestHandler):
     def authenticated(self) -> bool:
         return self.headers.get("Authorization") == "Bearer right-size-token" and bool(self.headers.get("Idempotency-Key"))
 
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/dod/target":
+            self.send_json(404, {"error": "unknown path"})
+            return
+        length = min(int(self.headers.get("Content-Length", "0") or "0"), 1 << 20)
+        try:
+            payload = json.loads(self.rfile.read(length))
+            target = payload["identity_id"]
+            if not isinstance(target, str) or str(uuid.UUID(target)) != target:
+                raise ValueError("identity_id must be a canonical UUID")
+        except (ValueError, KeyError, TypeError):
+            self.send_json(400, {"error": "invalid identity"})
+            return
+        with self.state.lock:
+            if self.state.target is not None:
+                self.send_json(409, {"error": "target already bound"})
+                return
+            self.state.target = target
+        self.send_json(201, {"target": target})
+
     def do_PATCH(self) -> None:
-        if urlparse(self.path).path != "/v1/entitlements/service-1" or not self.authenticated():
+        target = self.state.target
+        if target is None or urlparse(self.path).path != f"/v1/entitlements/{target}" or not self.authenticated():
             self.send_json(401, {"error": "authentication required"})
             return
         length = min(int(self.headers.get("Content-Length", "0") or "0"), 1 << 20)
@@ -86,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             payload.get("schema_version") != 1
             or payload.get("tenant_id") != tenant
             or payload.get("connector") != "least-privilege"
-            or payload.get("target") != "service-1"
+            or payload.get("target") != target
             or payload.get("remove_scopes") != ["write"]
             or payload.get("recommended_scopes") != ["read"]
         ):
@@ -102,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "applied",
                     "mutation_id": "right-size-mutation-1",
                     "removed_scopes": ["write"],
-                    "rollback_ref": "restore-grants:service-1:read,write",
+                    "rollback_ref": f"restore-grants:{target}:read,write",
                 }
                 self.state.mutations[key] = existing
         self.send_json(200, existing)
@@ -117,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if path != "/v1/entitlements/service-1" or not self.authenticated():
+        target = self.state.target
+        if target is None or path != f"/v1/entitlements/{target}" or not self.authenticated():
             self.send_json(401, {"error": "authentication required"})
             return
         with self.state.lock:
