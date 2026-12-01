@@ -39,7 +39,8 @@ func ensureEvalTenantRegistration(ctx context.Context, d Deps) error {
 	if err != nil {
 		return err
 	}
-	_, err = orchestrator.ExecuteTenantRegistration(ctx, d.Log, d.Store, projections.New(d.Store),
+	_, err = orchestrator.ExecuteTenantRegistration(ctx, d.Log, d.Store,
+		projections.New(d.Store, projections.WithCanonicalEventSource(d.Log)),
 		orchestrator.NewIdempotency(d.Store, orchestrator.WithResultProtector(d.IdempotencyResultProtector)),
 		orchestrator.TenantRegistrationCommand{
 			TenantID: tenantID, Name: name, IdempotencyKey: "eval-tenant:" + tenantID,

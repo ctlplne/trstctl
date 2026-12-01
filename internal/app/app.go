@@ -37,7 +37,7 @@ func New(log *events.Log, st *store.Store, resultProtector orchestrator.ResultPr
 	return &Service{
 		log:   log,
 		store: st,
-		proj:  projections.New(st),
+		proj:  projections.New(st, projections.WithCanonicalEventSource(log)),
 		idem:  orchestrator.NewIdempotency(st, orchestrator.WithResultProtector(resultProtector)),
 		bulk:  bulkhead.Default(),
 	}

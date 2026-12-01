@@ -14,10 +14,12 @@ import (
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
+	"trstctl.com/trstctl/internal/app"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -105,6 +107,60 @@ func TestTenantRegistrationAdmissionChecksCurrentLifecycle(t *testing.T) {
 	registered, err := h.store.GetTenant(ctx, secondTenant)
 	if err != nil || registered.Name != "Independent tenant" {
 		t.Fatalf("independent tenant read model: tenant=%+v err=%v", registered, err)
+	}
+}
+
+func TestTenantRegistrationAdmissionUsesProducerTransaction(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	tenantID := uuid.NewString()
+	name := "Registration admission fixture"
+	payload := []byte(`{"name":"Registration admission fixture"}`)
+	event, err := orchestrator.ExecuteTenantRegistration(ctx, log, h.store,
+		projections.New(h.store, projections.WithCanonicalEventSource(log)),
+		orchestrator.NewIdempotency(h.store), orchestrator.TenantRegistrationCommand{
+			TenantID: tenantID, Name: name, IdempotencyKey: "registration-admission",
+			RequestMaterial: payload, PayloadAt: func(time.Time) ([]byte, error) {
+				return append([]byte(nil), payload...), nil
+			},
+		})
+	if err != nil {
+		t.Fatalf("register tenant through admitted source: %v", err)
+	}
+	stored, err := h.store.GetTenant(t.Context(), tenantID)
+	if err != nil || stored.Name != name || stored.EventSeq != event.Sequence {
+		t.Fatalf("registered tenant = %+v, %v; event sequence %d", stored, err, event.Sequence)
+	}
+}
+
+func TestTenantRegistrationServiceUsesItsEventSource(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	log, err := events.Open(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	h.store.BindCanonicalEventSource(nil)
+	svc := app.New(log, h.store, nil)
+	defer svc.Close()
+	tenantID := uuid.NewString()
+	if err := svc.RegisterTenant(ctx, tenantID, "Service registration", "service-registration"); err != nil {
+		t.Fatalf("service registration: %v", err)
+	}
+	if tenant, err := h.store.GetTenant(t.Context(), tenantID); err != nil || tenant.Name != "Service registration" {
+		t.Fatalf("registered tenant = %+v, %v", tenant, err)
 	}
 }
 

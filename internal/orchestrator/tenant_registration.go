@@ -209,9 +209,15 @@ func ExecuteTenantRegistration(
 				// Phase two re-locks lifecycle before deciding whether Append is
 				// allowed. Same-key contenders converge; a different-key preclaim
 				// cannot pass phase one, so exactly one envelope can be published.
-				if err := st.WithTenantRegistrationFence(readCtx, command.TenantID, func(tx pgx.Tx) error {
+				// The append admission preview borrows this transaction, which already
+				// owns the tenant lifecycle fence through its SQL commit.
+				if err := st.WithTenantEvent(readCtx, command.TenantID, func(eventCtx context.Context, tx pgx.Tx) error {
+					snapshot, err := st.LockTenantRegistrationSnapshotTx(eventCtx, tx, command.TenantID)
+					if err != nil {
+						return err
+					}
 					current, err := idempotency.PrepareTenantRegistrationTx(
-						readCtx, tx, command.TenantID, command.IdempotencyKey,
+						eventCtx, tx, command.TenantID, command.IdempotencyKey,
 						binding, claim.EventID)
 					if err != nil {
 						return err
@@ -220,10 +226,6 @@ func ExecuteTenantRegistration(
 					if !current.Completed &&
 						(current.EventID != claim.EventID || !current.EventTime.Equal(claim.EventTime)) {
 						return fmt.Errorf("%w: registration receiver changed between phases", ErrIdempotencyConflict)
-					}
-					snapshot, err := st.LockTenantRegistrationSnapshotTx(readCtx, tx, command.TenantID)
-					if err != nil {
-						return err
 					}
 					if current.Completed {
 						if !snapshot.Exists {
@@ -260,7 +262,7 @@ func ExecuteTenantRegistration(
 						if err != nil {
 							return err
 						}
-						canonical, err = log.Append(readCtx, expected)
+						canonical, err = log.Append(eventCtx, expected)
 						if err != nil {
 							return err
 						}
@@ -273,7 +275,7 @@ func ExecuteTenantRegistration(
 						(snapshot.Name != command.Name || snapshot.EventSeq != canonical.Sequence) {
 						return fmt.Errorf("%w: %s", store.ErrTenantRegistrationConflict, command.TenantID)
 					}
-					return projector.ApplyTenantLifecycleTx(readCtx, tx, canonical)
+					return projector.ApplyTenantLifecycleTx(eventCtx, tx, canonical)
 				}); err != nil {
 					return err
 				}
