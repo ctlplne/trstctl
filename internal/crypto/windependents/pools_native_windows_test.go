@@ -155,30 +155,8 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// The committed pool has a stable WAS configuration path. Use the
-		// provider already configured for this machine's password attribute.
-		providerName, err := iisPublicMetadata(property, "encryptionProvider")
-		if err != nil {
-			return fmt.Errorf("native IIS password provider unavailable: %w", err)
-		}
-		if providerName == "" {
-			return errors.New("native IIS password provider unavailable")
-		}
-		metadata, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadata.destroy() }()
-		provider, err := newAutomationPublicString(providerName)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		applied, err := property.call("SetMetadata", 1, metadata.variant(), provider.variant())
-		if err != nil {
-			return err
-		}
-		applied.destroy()
+		// Let IIS select its configured provider when creating the owned
+		// credential. Readback below still requires the persisted ciphertext.
 		credential, err := newAutomationPassword(password)
 		if err != nil {
 			return err
@@ -190,7 +168,7 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
 		if err != nil {
-			return fmt.Errorf("native IIS credential commit with provider %s: %w", providerName, err)
+			return fmt.Errorf("native IIS credential commit: %w", err)
 		}
 		return nil
 	})
