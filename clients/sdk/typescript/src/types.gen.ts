@@ -38088,7 +38088,7 @@ export interface operations {
                 as_of?: number;
                 /** @description case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data */
                 q?: string;
-                /** @description maximum records to return */
+                /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */
                 window?: string;
@@ -38151,7 +38151,7 @@ export interface operations {
                 as_of?: number;
                 /** @description case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data */
                 q?: string;
-                /** @description maximum records to return */
+                /** @description maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export */
                 limit?: number;
                 /** @description earliest (default) or latest matching records after tenant and query filters, before the result limit */
                 window?: string;
