@@ -99,20 +99,21 @@ func TestDODNativeConnectorAgentProcessHelper(t *testing.T) {
 	defer func() { _ = connection.Close() }()
 	transportClient := transport.NewAgentClient(connection)
 	if os.Getenv(dodConnectorAgentHeartbeat) == "1" {
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := 0; attempt < 4; attempt++ {
 			_, err := transportClient.Heartbeat(t.Context(), &transport.HeartbeatRequest{
 				AgentID: a.Identity().CommonName(), Version: "dod-connector-agent/1", Status: "active",
 			})
 			if err == nil {
 				return
 			}
-			if status.Code(err) != codes.ResourceExhausted || attempt == 2 {
+			wait, retry := dodConnectorHeartbeatWait(err)
+			if !retry || attempt == 3 {
 				t.Fatalf("refresh connector agent heartbeat: %v", err)
 			}
 			select {
 			case <-t.Context().Done():
 				t.Fatalf("refresh connector agent heartbeat: %v", t.Context().Err())
-			case <-time.After(7 * time.Second):
+			case <-time.After(wait):
 			}
 		}
 	}
@@ -135,6 +136,41 @@ func TestDODNativeConnectorAgentProcessHelper(t *testing.T) {
 	}
 	if channel.lastOutcome != transport.JobOutcomeExecuted && channel.lastOutcome != transport.JobOutcomeVerified {
 		t.Fatalf("connector agent outcome=%q detail=%q, want executed or verified", channel.lastOutcome, channel.lastDetail)
+	}
+}
+
+func dodConnectorHeartbeatWait(err error) (time.Duration, bool) {
+	if status.Code(err) != codes.ResourceExhausted {
+		return 0, false
+	}
+	const prefix = "agent heartbeat rate limit reached; retry after "
+	message := status.Convert(err).Message()
+	if !strings.HasPrefix(message, prefix) {
+		return 0, false
+	}
+	wait, parseErr := time.ParseDuration(strings.TrimPrefix(message, prefix))
+	if parseErr != nil || wait < 0 || wait > 30*time.Second {
+		return 0, false
+	}
+	return wait + time.Second, true
+}
+
+func TestDODConnectorHeartbeatWaitFollowsBoundedServerDelay(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want time.Duration
+		ok   bool
+	}{
+		{status.Error(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after 10s"), 11 * time.Second, true},
+		{status.Error(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after 30s"), 31 * time.Second, true},
+		{status.Error(codes.Unavailable, "agent heartbeat rate limit is unavailable; retry later"), 0, false},
+		{status.Error(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after 31s"), 0, false},
+		{status.Error(codes.ResourceExhausted, "agent channel rate limit reached; retry after 10s"), 0, false},
+	} {
+		got, ok := dodConnectorHeartbeatWait(tc.err)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("heartbeat wait for %v = (%s, %t), want (%s, %t)", tc.err, got, ok, tc.want, tc.ok)
+		}
 	}
 }
 
@@ -899,7 +935,11 @@ func (r *dodConnectorAgentRuntime) heartbeat(t *testing.T) error {
 
 func (r *dodConnectorAgentRuntime) runHelper(t *testing.T, connectorName string, heartbeatOnly bool) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	timeout := 90 * time.Second
+	if heartbeatOnly {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDODNativeConnectorAgentProcessHelper$", "-test.v") // #nosec G204,G702 -- fixed current test binary and fixed argv (CWE-78).
 	cmd.Env = append(os.Environ(),
