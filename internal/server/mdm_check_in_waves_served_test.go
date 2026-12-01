@@ -64,7 +64,7 @@ func TestServedMDMCheckInWaveUnderOneApprovalN9L2(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedApplicationSecretFixture(t, h.store, h.tenant, "n9l2-graph-token", sealed)
-	requester := seedScopedTokenSubject(t, h.store, h.tenant, "wave-requester", "certs:write", "certs:read")
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "wave-requester", "certs:write", "certs:read", "secrets:read")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "wave-reviewer", "certs:issue")
 	call := func(token, method, path, key string, body any, want int) []byte {
 		t.Helper()
