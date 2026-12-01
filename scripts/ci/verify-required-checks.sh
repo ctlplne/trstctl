@@ -29,26 +29,31 @@ resolve_commit_sha() {
 
 fetch_status_json() {
 	if [ -n "${TRSTCTL_REQUIRED_CHECKS_STATUS_JSON:-}" ]; then
-		jq -c . "$TRSTCTL_REQUIRED_CHECKS_STATUS_JSON"
+		jq -ce 'if (.statuses | type) == "array" then . else error("invalid commit-status response: statuses must be an array") end' "$TRSTCTL_REQUIRED_CHECKS_STATUS_JSON"
 		return
 	fi
 	if [ -z "$repo" ] || [ -z "$sha" ]; then
 		echo "GITHUB_REPOSITORY and GITHUB_SHA, or TRSTCTL_REQUIRED_CHECKS_REPO and TRSTCTL_REQUIRED_CHECKS_SHA, are required" >&2
 		exit 2
 	fi
-	gh api "repos/${repo}/commits/${sha}/status"
+	gh api -X GET "repos/${repo}/commits/${sha}/status" |
+		jq -ce 'if (.statuses | type) == "array" then . else error("invalid commit-status response: statuses must be an array") end'
 }
 
 fetch_check_runs_json() {
 	if [ -n "${TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON:-}" ]; then
-		jq -c . "$TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON"
+		jq -ce 'if (.check_runs | type) == "array" then . else error("invalid check-runs response: check_runs must be an array") end' "$TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON"
 		return
 	fi
 	if [ -z "$repo" ] || [ -z "$sha" ]; then
 		echo "GITHUB_REPOSITORY and GITHUB_SHA, or TRSTCTL_REQUIRED_CHECKS_REPO and TRSTCTL_REQUIRED_CHECKS_SHA, are required" >&2
 		exit 2
 	fi
-	gh api --paginate "repos/${repo}/commits/${sha}/check-runs" -F per_page=100 | jq -s '{check_runs: map(.check_runs[])}'
+	gh api -X GET --paginate "repos/${repo}/commits/${sha}/check-runs" -F per_page=100 |
+		jq -se 'if length > 0 and all(.[]; (.check_runs | type) == "array")
+			then {check_runs: [.[].check_runs[]]}
+			else error("invalid check-runs response: every page must contain a check_runs array")
+			end'
 }
 
 required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
@@ -74,21 +79,24 @@ evaluate_once() {
 		[ -n "$ctx" ] || continue
 		state="$(jq -r --arg ctx "$ctx" '
 			[.statuses[]? | select(.context == $ctx)]
-			| sort_by(.updated_at // .created_at // "")
+			| sort_by(.created_at // .updated_at // "", .id // 0)
 			| last
 			| .state // ""
 		' <<<"$status_json")"
-		if [ "$state" = "success" ]; then
-			passed=$((passed + 1))
-			continue
-		fi
-
 		check_state="$(jq -r --arg ctx "$ctx" '
 			[.check_runs[]? | select(.name == $ctx)]
-			| sort_by(.completed_at // .started_at // .created_at // "")
+			| sort_by(.created_at // .started_at // .completed_at // "", .id // 0)
 			| last
 			| if . == null then "" else "\(.status // "") \(.conclusion // "")" end
 		' <<<"$check_runs_json")"
+		if [ -n "$state" ] && [ "$state" != "success" ]; then
+			if [ "$state" = "pending" ]; then
+				pending+=("$ctx")
+			else
+				failed+=("$ctx=status:${state}")
+			fi
+			continue
+		fi
 		case "$check_state" in
 			"completed success")
 				passed=$((passed + 1))
@@ -97,12 +105,10 @@ evaluate_once() {
 				pending+=("$ctx")
 				;;
 			"")
-				if [ -z "$state" ]; then
-					missing+=("$ctx")
-				elif [ "$state" = "pending" ]; then
-					pending+=("$ctx")
+				if [ "$state" = "success" ]; then
+					passed=$((passed + 1))
 				else
-					failed+=("$ctx=status:${state}")
+					missing+=("$ctx")
 				fi
 				;;
 			*)

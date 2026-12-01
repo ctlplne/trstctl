@@ -80,7 +80,7 @@ jobs:
   required-checks:
     name: required checks / live CI preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # TEST-003 (waits for full CI/security contexts on the tag SHA)
+    timeout-minutes: 90 # TEST-003 (waits for full CI/security contexts on the tag SHA)
     permissions:
       contents: read
       checks: read
@@ -94,7 +94,7 @@ jobs:
       - name: Verify required CI/security checks are green for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          TRSTCTL_REQUIRED_CHECKS_ATTEMPTS: "60"
+          TRSTCTL_REQUIRED_CHECKS_ATTEMPTS: "240"
           TRSTCTL_REQUIRED_CHECKS_SLEEP_SECONDS: "20"
         run: scripts/ci/verify-required-checks.sh
 

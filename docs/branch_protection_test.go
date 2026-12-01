@@ -453,6 +453,27 @@ func TestReleaseRequiresRequiredCheckPreflight(t *testing.T) {
 	}
 }
 
+func TestRequiredClusterFuzzContextMatchesRunName(t *testing.T) {
+	ci := read(t, "../.github/workflows/ci.yml")
+	start := strings.Index(ci, "\n  clusterfuzzlite:\n")
+	if start < 0 {
+		t.Fatal("CI must define the required ClusterFuzzLite job")
+	}
+	body := ci[start+1:]
+	if next := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:`).FindAllStringIndex(body, 2); len(next) == 2 {
+		body = body[:next[1][0]]
+	}
+	if !strings.Contains(body, "name: ClusterFuzzLite / OSS-Fuzz (address)") {
+		t.Fatal("ClusterFuzzLite must retain its required check name")
+	}
+	if strings.Contains(body, "matrix:") {
+		t.Fatal("a matrix adds a suffix to the required ClusterFuzzLite check name")
+	}
+	if !strings.Contains(body, "sanitizer: address") {
+		t.Fatal("ClusterFuzzLite must still run the address sanitizer")
+	}
+}
+
 func TestReleasePublishesChaosEvidence(t *testing.T) {
 	release := read(t, "../.github/workflows/release.yml")
 	for _, want := range []string{
