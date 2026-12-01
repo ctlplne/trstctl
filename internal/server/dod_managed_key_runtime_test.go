@@ -2589,22 +2589,18 @@ func dodPinnedBaseImage(t *testing.T, taggedImage, repository, platform, pinKey 
 		t.Fatalf("missing or malformed reviewed base-image pin %s for %s: %v", pinKey, taggedImage, err)
 	}
 	ref := repository + "@" + digest
-	inspect := func() ([]byte, error) {
-		return exec.Command("docker", "image", "inspect", "--format={{.Os}}/{{.Architecture}}", ref).CombinedOutput()
+	command := exec.Command("docker", "pull", "--platform", platform, ref)
+	if pullOutput, pullErr := command.CombinedOutput(); pullErr != nil {
+		t.Fatalf("pull reviewed exact-platform base %s: %v output=%s", ref, pullErr, pullOutput)
 	}
-	output, err := inspect()
+	command = exec.Command("docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "/bin/uname", ref, "-m")
+	output, err := command.CombinedOutput()
 	if err != nil {
-		command := exec.Command("docker", "pull", "--platform", platform, ref)
-		if pullOutput, pullErr := command.CombinedOutput(); pullErr != nil {
-			t.Fatalf("pull reviewed exact-platform base %s: %v output=%s", ref, pullErr, pullOutput)
-		}
-		output, err = inspect()
-		if err != nil {
-			t.Fatalf("inspect pulled exact base %s: %v output=%s", ref, err, output)
-		}
+		t.Fatalf("run reviewed exact-platform base %s: %v output=%s", ref, err, output)
 	}
-	if strings.TrimSpace(string(output)) != platform {
-		t.Fatalf("reviewed base %s has platform %q, want %s", ref, strings.TrimSpace(string(output)), platform)
+	wantArch := map[string]string{dodManagedKeyRuntimePlatform: "x86_64", dodManagedKeyArm64RuntimePlatform: "aarch64"}[platform]
+	if strings.TrimSpace(string(output)) != wantArch {
+		t.Fatalf("reviewed base %s has architecture %q, want %s", ref, strings.TrimSpace(string(output)), wantArch)
 	}
 	return ref
 }

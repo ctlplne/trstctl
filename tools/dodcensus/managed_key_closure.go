@@ -154,7 +154,7 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 		`dodParseContentImageID(digest)`,
 		`ref := repository + "@" + digest`,
 		`"docker", "pull", "--platform", platform, ref`,
-		`strings.TrimSpace(string(output)) != platform`,
+		`strings.TrimSpace(string(output)) != wantArch`,
 		`"docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm"`,
 		`"BUILD_IMAGE="+buildBase`,
 		`"BASE_IMAGE="+runtimeBase`,
@@ -225,8 +225,8 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 			return fmt.Errorf("managed-key runtime omits content-addressed image dataflow %q", required)
 		}
 	}
-	if count := strings.Count(runtimeSource, `"--platform", platform`); count != 3 {
-		return fmt.Errorf("managed-key runtime pins the profile platform at %d pull/build sites, want three", count)
+	if count := strings.Count(runtimeSource, `"--platform", platform`); count != 4 {
+		return fmt.Errorf("managed-key runtime pins the profile platform at %d run/pull/build sites, want four", count)
 	}
 	if count := strings.Count(runtimeSource, `"--platform", r.artifacts.platform`); count != 2 {
 		return fmt.Errorf("managed-key runtime pins the profile platform at %d signer/provisioning run sites, want two", count)

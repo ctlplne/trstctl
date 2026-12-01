@@ -361,8 +361,9 @@ func TestManagedKeyRuntimeUsesContentAddressedImageAtBothRunSites(t *testing.T) 
 		`dodParseContentImageID(digest)`,
 		`ref := repository + "@" + digest`,
 		`"docker", "pull", "--platform", platform, ref`,
-		`strings.TrimSpace(string(output)) != platform`,
+		`strings.TrimSpace(string(output)) != wantArch`,
 		`"docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm"`,
+		`"docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "/bin/uname", ref, "-m"`,
 		`signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)`,
 		`"docker", "build", "--platform", platform, "-f", "tools/dodcensus/Dockerfile.managed-key-runtime"`,
 		`"SIGNER_IMAGE="+signerImage`,
@@ -386,8 +387,8 @@ func TestManagedKeyRuntimeUsesContentAddressedImageAtBothRunSites(t *testing.T) 
 			t.Errorf("managed-key runtime source omits content-addressed image dataflow %q", required)
 		}
 	}
-	if count := strings.Count(source, `"--platform", platform`) + strings.Count(source, `"--platform", r.artifacts.platform`); count != 5 {
-		t.Errorf("managed-key runtime pins the profile's pull/build/signer/provisioning platform %d times, want five", count)
+	if count := strings.Count(source, `"--platform", platform`) + strings.Count(source, `"--platform", r.artifacts.platform`); count != 6 {
+		t.Errorf("managed-key runtime pins the profile's run/pull/build/signer/provisioning platform %d times, want six", count)
 	}
 	for _, forbidden := range []string{
 		`t.Setenv("TRSTCTL_HSM_PROOF_IMAGE", "trstctl-managed-key-runtime:dod")`,
