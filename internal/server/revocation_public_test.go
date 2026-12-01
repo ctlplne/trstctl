@@ -72,6 +72,20 @@ func TestPublicCRLServesPublishedCRLReadOnly(t *testing.T) {
 	}
 }
 
+func TestPublicCRLRefusesExpiredPublishedCRL(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	st := &fakeRevocationStore{
+		hasIssued: true, latestFound: true,
+		latest: store.CRL{TenantID: publicCRLTestTenant, CAID: IssuingCAID(), Number: 7,
+			DER: []byte{0x30, 0x03, 0x02, 0x01, 0x07}, NextUpdate: now.Add(-time.Second)},
+	}
+	svc := &revocationService{store: st, caID: IssuingCAID(), now: func() time.Time { return now }}
+	rr := servePublicCRL(t, svc, publicCRLTestTenant)
+	if rr.Code != http.StatusNotFound || st.mutations != 0 {
+		t.Fatalf("expired CRL: status=%d mutations=%d", rr.Code, st.mutations)
+	}
+}
+
 func TestPublicCRLUsesETagAndConditionalCaching(t *testing.T) {
 	firstDER := []byte{0x30, 0x03, 0x02, 0x01, 0x08}
 	st := &fakeRevocationStore{

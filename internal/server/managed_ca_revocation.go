@@ -122,33 +122,45 @@ func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	count := 0
+	var failures []error
 	for _, tenant := range tenants {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(failures, err)...)
+		}
 		ids, err := s.store.ManagedCAAuthoritiesWithIssuedCerts(ctx, tenant.TenantID)
 		if err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("tenant %s managed CRL authorities: %w", tenant.TenantID, err))
+			continue
 		}
 		for _, caID := range ids {
+			if err := ctx.Err(); err != nil {
+				return count, errors.Join(append(failures, err)...)
+			}
 			service, err := s.managedCARevocationService(ctx, tenant.TenantID, caID, true)
 			if err != nil {
-				return count, err
+				failures = append(failures, fmt.Errorf("tenant %s authority %s revocation service: %w", tenant.TenantID, caID, err))
+				continue
 			}
 			if _, err := service.activeOCSPResponder(ctx, tenant.TenantID); err != nil {
-				return count, err
+				failures = append(failures, fmt.Errorf("tenant %s authority %s responder: %w", tenant.TenantID, caID, err))
+				continue
 			}
 			due, err := s.store.CRLDueForRegeneration(ctx, tenant.TenantID, caID, time.Now(), crlRefreshLead)
 			if err != nil {
-				return count, err
+				failures = append(failures, fmt.Errorf("tenant %s authority %s CRL schedule: %w", tenant.TenantID, caID, err))
+				continue
 			}
 			if !due {
 				continue
 			}
 			if err := s.publishManagedAuthorityCRL(ctx, tenant.TenantID, caID); err != nil {
-				return count, err
+				failures = append(failures, fmt.Errorf("tenant %s authority %s CRL publication: %w", tenant.TenantID, caID, err))
+				continue
 			}
 			count++
 		}
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 func (s *Server) managedCARoutes(mux *http.ServeMux) {

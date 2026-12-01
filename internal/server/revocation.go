@@ -653,6 +653,9 @@ func (s *revocationService) servedDeltaCRL(ctx context.Context, tenantID string,
 // Issuer revocation is monotonic, so an equal count plus the non-shrinking CRL
 // publication check proves the full artifact includes the current set.
 func (s *revocationService) requireFreshFullCRL(ctx context.Context, tenantID string, full store.CRL) error {
+	if !full.NextUpdate.IsZero() && !full.NextUpdate.After(s.now()) {
+		return errCRLNotPublished
+	}
 	revoked, err := s.store.CountRevokedCerts(ctx, tenantID, s.caID)
 	if err != nil {
 		return err
@@ -788,29 +791,37 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 	}
 	now := s.now()
 	count := 0
+	var failures []error
 	for _, tenantID := range tenants {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(failures, err)...)
+		}
 		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("tenant %s responder: %w", tenantID, err))
+			continue
 		}
 		due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, now, crlRefreshLead)
 		if err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("tenant %s CRL schedule: %w", tenantID, err))
+			continue
 		}
 		if !due {
 			due, err = s.scopeRefreshDue(ctx, tenantID)
 			if err != nil {
-				return count, err
+				failures = append(failures, fmt.Errorf("tenant %s CRL scope: %w", tenantID, err))
+				continue
 			}
 		}
 		if !due {
 			continue
 		}
 		if _, err := s.generateCRL(ctx, tenantID); err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("tenant %s CRL publication: %w", tenantID, err))
+			continue
 		}
 		count++
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 // catchUp advances the projection at most once per ocspCatchUpInterval.
