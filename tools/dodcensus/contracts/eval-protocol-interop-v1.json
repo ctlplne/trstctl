@@ -25,8 +25,8 @@
     "est": "OpenSSL parses the returned DER PKCS#7 certificate set",
     "scep_cmp": "OpenSSL ASN.1 parses both wire requests and responses",
     "ssh": "ssh-keygen parses the issued user certificate and the served CA key",
-    "tsa": "openssl ts parses and verifies the TimeStampResp against the exact request and served CA",
+    "tsa": "openssl ts parses and verifies the public TimeStampResp against the exact request and served CA; public issuance is counted by HTTP metrics and does not append an internal-anchor event",
     "spiffe": "OpenSSL verifies the URI SAN and trust bundle while the in-process stock client proves the ephemeral private-key field is present without persisting that key in evidence"
   },
-  "completion": "passed requires all seven post-activation round trips, one-tenant fail-closed behavior, exact event/read-model evidence, independent artifact validation, and all seven post-restart readbacks"
+  "completion": "passed requires all seven post-activation round trips, one-tenant fail-closed behavior, exact activation and issuance event/read-model evidence, no internal-anchor event for public TSA, independent artifact validation, and all seven post-restart readbacks"
 }

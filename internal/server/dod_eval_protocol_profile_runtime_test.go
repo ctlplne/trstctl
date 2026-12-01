@@ -162,7 +162,22 @@ func TestDODEvalProtocolProfileProductionAssembly(t *testing.T) {
 
 	caPEM := first.Server().CACertPEM()
 	caDER := dodEvalCACertDER(t, caPEM)
-	estToken := dodSeedAPIToken(t, ctx, st, dodEvalProtocolTenant, "eval-est-device", []string{"certs:request"})
+	estRequestToken := dodSeedAPIToken(t, ctx, st, dodEvalProtocolTenant, "eval-est-requester", []string{"certs:request"})
+	estRequest, err := http.NewRequest(http.MethodPost, first.BaseURL()+"/.well-known/est/simpleenroll", bytes.NewReader([]byte("not-read-before-authorization")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	estRequest.Header.Set("Content-Type", "application/pkcs10")
+	estRequest.Header.Set("Authorization", "Bearer "+estRequestToken)
+	estResponse, err := first.Client().Do(estRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = estResponse.Body.Close()
+	if estResponse.StatusCode != http.StatusForbidden || !strings.Contains(estResponse.Header.Get("WWW-Authenticate"), "insufficient_scope") {
+		t.Fatalf("EST request-only authority was not refused: status=%d challenge=%q", estResponse.StatusCode, estResponse.Header.Get("WWW-Authenticate"))
+	}
+	estToken := dodSeedAPIToken(t, ctx, st, dodEvalProtocolTenant, "eval-est-issuer", []string{"certs:issue"})
 	// SSH issuance names its own principals, so it requires certs:issue.
 	sshToken := dodSeedAPIToken(t, ctx, st, dodEvalProtocolTenant, "eval-ssh-operator", []string{"certs:issue"})
 	artifacts := map[string]any{}
@@ -254,8 +269,13 @@ func TestDODEvalProtocolProfileProductionAssembly(t *testing.T) {
 		t.Fatalf("activation tenant event count=%d, want exactly 1", eventCounts[protocolEvalProfileActivatedEvent])
 	}
 	if eventCounts["certificate.recorded"] < 5 || eventCounts["ssh.cert.issued"] < 1 ||
-		eventCounts["tsa.timestamp.issued"] < 2 || eventCounts["spiffe.svid.issued"] < 2 {
+		eventCounts["spiffe.svid.issued"] < 2 {
 		t.Fatalf("tenant protocol event counts are incomplete: %+v", eventCounts)
+	}
+	// Public TSA replies are counted by HTTP metrics. Only an internal audit
+	// anchor appends a per-token event, and this profile does not request one.
+	if got := eventCounts["tsa.timestamp.issued"]; got != 0 {
+		t.Fatalf("public timestamp calls appended %d internal anchor events", got)
 	}
 
 	transcriptValue := map[string]any{

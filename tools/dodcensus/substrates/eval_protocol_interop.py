@@ -87,6 +87,20 @@ def verify_certificate(root: Path, name: str, der: bytes, ca_file: Path, require
     return hashlib.sha256(der).hexdigest()
 
 
+def verify_tenant_events(events: object) -> None:
+    if not isinstance(events, dict) or events.get("protocol.eval_profile.activated") != 1:
+        raise ValueError("activation was not a single tenant event")
+    for name in ("ssh.cert.issued", "spiffe.svid.issued"):
+        if not isinstance(events.get(name), int) or events[name] < 1:
+            raise ValueError(f"missing tenant event {name}")
+    # The public TSA endpoint records request metrics; its signed wire token is
+    # verified below. Only internal audit anchors append per-token events.
+    if events.get("tsa.timestamp.issued", 0) != 0:
+        raise ValueError("public timestamp transcript included internal anchor events")
+    if not isinstance(events.get("certificate.recorded"), int) or events["certificate.recorded"] < 4:
+        raise ValueError("the four X.509 enrollment protocols did not record certificates")
+
+
 def verify(payload: object) -> dict[str, object]:
     if not isinstance(payload, dict):
         raise ValueError("transcript is not an object")
@@ -109,14 +123,7 @@ def verify(payload: object) -> dict[str, object]:
         raise ValueError("restart omitted a protocol readback")
     if any(not isinstance(value, str) or len(value) != 64 for value in readbacks.values()):
         raise ValueError("restart readback is not digest-bound")
-    events = payload.get("tenant_events")
-    if not isinstance(events, dict) or events.get("protocol.eval_profile.activated") != 1:
-        raise ValueError("activation was not a single tenant event")
-    for name in ("ssh.cert.issued", "tsa.timestamp.issued", "spiffe.svid.issued"):
-        if not isinstance(events.get(name), int) or events[name] < 1:
-            raise ValueError(f"missing tenant event {name}")
-    if not isinstance(events.get("certificate.recorded"), int) or events["certificate.recorded"] < 4:
-        raise ValueError("the four X.509 enrollment protocols did not record certificates")
+    verify_tenant_events(payload.get("tenant_events"))
 
     artifacts = payload.get("artifacts")
     if not isinstance(artifacts, dict) or sorted(artifacts) != sorted(expected):

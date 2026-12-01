@@ -3,10 +3,19 @@
 package main
 
 import (
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestEvalProtocolVerifierKeepsPublicTimestampEvidenceDistinct(t *testing.T) {
+	path := filepath.Join("substrates", "eval_protocol_interop_test.py")
+	command := exec.CommandContext(t.Context(), "python3", path)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("eval protocol verifier event checks: %v\n%s", err, output)
+	}
+}
 
 func TestEvalProtocolProfileManifestClosesProductionAssemblyAndInteropRuntime(t *testing.T) {
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
