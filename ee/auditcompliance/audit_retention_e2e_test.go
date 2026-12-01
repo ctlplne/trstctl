@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/ee/auditcompliance"
 	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/server"
@@ -36,12 +37,14 @@ func TestAssembledServerEnforcesAuditRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	archiveDir := t.TempDir()
+	const metricsToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// Assemble the control plane with retention enabled. No signer (issuance is
 	// unavailable, fine) — we are exercising the audit lifecycle, not issuance.
 	asm, err := server.Build(ctx, server.Deps{
 		Store: st, Log: log, AuditSigningKey: auditKey,
-		AuditRetention: 24 * time.Hour, AuditArchiveDir: archiveDir,
+		MetricsTokenDigest: crypto.SHA256Sum([]byte(metricsToken)),
+		AuditRetention:     24 * time.Hour, AuditArchiveDir: archiveDir,
 		AuditComplianceFactory: auditcompliance.Build,
 	})
 	if err != nil {
@@ -112,7 +115,15 @@ func TestAssembledServerEnforcesAuditRetention(t *testing.T) {
 	}
 
 	// The run is observable on /metrics.
-	body := scrape(t, ts, "/metrics")
+	unauthorized, err := ts.Client().Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unauthorized.Body.Close()
+	if unauthorized.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthorized metrics scrape = %d", unauthorized.StatusCode)
+	}
+	body := scrape(t, ts, "/metrics", metricsToken)
 	for _, want := range []string{
 		"trstctl_audit_records_archived_total 3",
 		"trstctl_audit_source_records_retained_total 3",
@@ -125,9 +136,14 @@ func TestAssembledServerEnforcesAuditRetention(t *testing.T) {
 	}
 }
 
-func scrape(t *testing.T, ts *httptest.Server, path string) string {
+func scrape(t *testing.T, ts *httptest.Server, path, token string) string {
 	t.Helper()
-	resp, err := ts.Client().Get(ts.URL + path)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
