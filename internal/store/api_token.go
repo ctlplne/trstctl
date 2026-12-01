@@ -222,7 +222,10 @@ func (s *Store) ApplyAPITokenRevokedTx(ctx context.Context, tx pgx.Tx, tenantID,
 		        revocation_reason = CASE WHEN revocation_reason = '' THEN $5 ELSE revocation_reason END
 		  WHERE tenant_id = $1 AND id = $2`,
 		tenantID, id, at, revokedBy, reason)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.ApplyVaultCubbyholeTokenRevokedTx(ctx, tx, tenantID, id)
 }
 
 // ApplyAPITokensRevokedForSubjectTx projects member offboarding by revoking
@@ -235,6 +238,15 @@ func (s *Store) ApplyAPITokensRevokedForSubjectTx(ctx context.Context, tx pgx.Tx
 		        revocation_reason = CASE WHEN revocation_reason = '' THEN $5 ELSE revocation_reason END
 		  WHERE tenant_id = $1 AND (subject_ref = $2 OR minted_by_ref = $2) AND revoked_at IS NULL`,
 		tenantID, privacy.SubjectRef(tenantID, subject), at, revokedBy, reason)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx,
+		`DELETE FROM vault_cubbyhole AS c USING api_tokens AS t
+		  WHERE c.tenant_id = $1 AND t.tenant_id = $1
+		    AND (t.subject_ref = $2 OR t.minted_by_ref = $2)
+		    AND c.token_sha256 = t.token_hash`,
+		tenantID, privacy.SubjectRef(tenantID, subject))
 	return err
 }
 

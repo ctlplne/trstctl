@@ -1193,7 +1193,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "Delete an entry of the presented token's cubbyhole"
+        "summary": "Delete an entry of the presented token's cubbyhole",
+        "x-trstctl-permission": "secrets:write"
       },
       "get": {
         "operationId": "vaultCompatCubbyholeRead",
@@ -1255,6 +1256,7 @@
           }
         ],
         "summary": "Read an entry of the presented token's cubbyhole (or LIST a folder with ?list=true)",
+        "x-trstctl-permission": "secrets:read",
         "x-trstctl-sensitive-response": true
       },
       "list": {
@@ -1316,7 +1318,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "List the direct children of a folder in the presented token's cubbyhole"
+        "summary": "List the direct children of a folder in the presented token's cubbyhole",
+        "x-trstctl-permission": "secrets:read"
       },
       "post": {
         "operationId": "vaultCompatCubbyholeWrite",
@@ -1396,7 +1399,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain"
+        "summary": "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain",
+        "x-trstctl-permission": "secrets:write"
       },
       "put": {
         "operationId": "vaultCompatCubbyholeWritePut",
@@ -1476,7 +1480,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain"
+        "summary": "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain",
+        "x-trstctl-permission": "secrets:write"
       }
     },
     "/v1/pki/issue/{role}": {
@@ -4398,7 +4403,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "Report a wrapping token's creation time and TTL without consuming it"
+        "summary": "Report a wrapping token's creation time and TTL without consuming it",
+        "x-trstctl-permission": "secrets:read"
       }
     },
     "/v1/sys/wrapping/unwrap": {
@@ -4473,6 +4479,7 @@
           }
         ],
         "summary": "Return a wrapped payload exactly once and consume the wrapping token",
+        "x-trstctl-permission": "secrets:read",
         "x-trstctl-sensitive-response": true
       }
     },
@@ -4547,7 +4554,8 @@
             "VaultToken": []
           }
         ],
-        "summary": "Wrap a JSON payload under a single-use wrapping token (X-Vault-Wrap-TTL, default 5m) sealed in the tenant key domain"
+        "summary": "Wrap a JSON payload under a single-use wrapping token (X-Vault-Wrap-TTL, default 5m) sealed in the tenant key domain",
+        "x-trstctl-permission": "secrets:write"
       }
     },
     "/v1/{mount}/config": {

@@ -35,6 +35,15 @@ var ErrSecretReferenceLiteralConflict = errors.New("stored credential reference 
 // expired, or already consumed.
 var ErrSecretShareNotFound = errors.New("store: secret share not found")
 
+// ErrVaultScratchQuota reports that sealed transient values have reached a
+// tenant or token storage limit.
+var ErrVaultScratchQuota = errors.New("store: sealed scratch storage quota reached")
+
+const (
+	secretShareTenantMaxRows  = 1024
+	secretShareTenantMaxBytes = 64 << 20
+)
+
 // ErrApplicationSecretTenantEpochMismatch means an immutable command belongs to
 // a prior registration of the same tenant UUID. The projector treats that old
 // lifecycle event as an inert retained-history record; a live command reports a
@@ -1001,6 +1010,18 @@ type SecretShare struct {
 // stores the bearer token or plaintext. Tenant-scoped under RLS (AN-1).
 func (s *Store) PutSecretShare(ctx context.Context, tenantID, tokenHash, shareID string, sealed []byte, expiresAt time.Time) error {
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "secret-share-quota\x1f"+tenantID); err != nil {
+			return err
+		}
+		var rows, bytes int64
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*), COALESCE(sum(octet_length(sealed)), 0)
+			   FROM secret_shares WHERE tenant_id = $1`, tenantID).Scan(&rows, &bytes); err != nil {
+			return err
+		}
+		if rows >= secretShareTenantMaxRows || bytes+int64(len(sealed)) > secretShareTenantMaxBytes {
+			return ErrVaultScratchQuota
+		}
 		_, err := tx.Exec(ctx,
 			`INSERT INTO secret_shares (tenant_id, token_sha256, share_id, sealed, expires_at)
 			 VALUES ($1, $2, $3, $4, $5)`,

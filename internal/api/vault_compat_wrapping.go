@@ -32,6 +32,7 @@ const (
 	vaultWrapTokenPrefix  = "trstw_"
 	vaultWrapDefaultTTL   = 5 * time.Minute
 	vaultWrapMaxTTL       = 24 * time.Hour
+	vaultWrapBodyMax      = 1 << 16
 	vaultCubbyholeBodyMax = 1 << 16
 )
 
@@ -40,57 +41,57 @@ var vaultCompatWrappingRoutes = []vaultCompatRoute{
 		method: http.MethodPost, pattern: "/v1/sys/wrapping/wrap", contractPath: "/v1/sys/wrapping/wrap",
 		samplePath: "/v1/sys/wrapping/wrap", sampleBody: `{"password":"one-time"}`, operationID: "vaultCompatWrappingWrap",
 		summary:     "Wrap a JSON payload under a single-use wrapping token (X-Vault-Wrap-TTL, default 5m) sealed in the tenant key domain",
-		successCode: "200", tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultWrapResponse",
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultWrappingWrap) },
+		successCode: "200", permission: authz.SecretsWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultWrapResponse",
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsWrite, a.vaultWrappingWrap) },
 	},
 	{
 		method: http.MethodPost, pattern: "/v1/sys/wrapping/unwrap", contractPath: "/v1/sys/wrapping/unwrap",
 		samplePath: "/v1/sys/wrapping/unwrap", sampleBody: `{"token":"trstw_..."}`, operationID: "vaultCompatWrappingUnwrap",
 		summary:     "Return a wrapped payload exactly once and consume the wrapping token",
-		successCode: "200", tokenRequired: true, mutation: true, requestSchema: "VaultWrappingTokenRequest", responseSchema: "VaultGenericResponse", sensitiveResponse: true,
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultWrappingUnwrap) },
+		successCode: "200", permission: authz.SecretsRead, tokenRequired: true, mutation: true, requestSchema: "VaultWrappingTokenRequest", responseSchema: "VaultGenericResponse", sensitiveResponse: true,
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsRead, a.vaultWrappingUnwrap) },
 	},
 	{
 		method: http.MethodPost, pattern: "/v1/sys/wrapping/lookup", contractPath: "/v1/sys/wrapping/lookup",
 		samplePath: "/v1/sys/wrapping/lookup", sampleBody: `{"token":"trstw_..."}`, operationID: "vaultCompatWrappingLookup",
 		summary:     "Report a wrapping token's creation time and TTL without consuming it",
-		successCode: "200", tokenRequired: true, requestSchema: "VaultWrappingTokenRequest", responseSchema: "VaultWrapLookupResponse",
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultWrappingLookup) },
+		successCode: "200", permission: authz.SecretsRead, tokenRequired: true, requestSchema: "VaultWrappingTokenRequest", responseSchema: "VaultWrapLookupResponse",
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsRead, a.vaultWrappingLookup) },
 	},
 	{
 		method: http.MethodGet, pattern: "/v1/{mount}/{path...}", contractPath: "/v1/cubbyhole/{path}",
 		samplePath: "/v1/cubbyhole/scratch/note", operationID: "vaultCompatCubbyholeRead",
 		summary:     "Read an entry of the presented token's cubbyhole (or LIST a folder with ?list=true)",
-		successCode: "200", tokenRequired: true, responseSchema: "VaultGenericResponse", sensitiveResponse: true,
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultCubbyholeReadOrList) },
+		successCode: "200", permission: authz.SecretsRead, tokenRequired: true, responseSchema: "VaultGenericResponse", sensitiveResponse: true,
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsRead, a.vaultCubbyholeReadOrList) },
 	},
 	{
 		method: "LIST", pattern: "/v1/{mount}/{path...}", contractPath: "/v1/cubbyhole/{path}",
 		samplePath: "/v1/cubbyhole/scratch", operationID: "vaultCompatCubbyholeList",
 		summary:     "List the direct children of a folder in the presented token's cubbyhole",
-		successCode: "200", tokenRequired: true, responseSchema: "VaultKVListResponse",
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultCubbyholeList) },
+		successCode: "200", permission: authz.SecretsRead, tokenRequired: true, responseSchema: "VaultKVListResponse",
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsRead, a.vaultCubbyholeList) },
 	},
 	{
 		method: http.MethodPost, pattern: "/v1/{mount}/{path...}", contractPath: "/v1/cubbyhole/{path}",
 		samplePath: "/v1/cubbyhole/scratch/note", sampleBody: `{"value":"mine"}`, operationID: "vaultCompatCubbyholeWrite",
 		summary:     "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain",
-		successCode: "204", tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest",
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultCubbyholeWrite) },
+		successCode: "204", permission: authz.SecretsWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest",
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsWrite, a.vaultCubbyholeWrite) },
 	},
 	{
 		method: http.MethodPut, pattern: "/v1/{mount}/{path...}", contractPath: "/v1/cubbyhole/{path}",
 		samplePath: "/v1/cubbyhole/scratch/note", sampleBody: `{"value":"mine"}`, operationID: "vaultCompatCubbyholeWritePut",
 		summary:     "Write an entry of the presented token's cubbyhole, sealed in the tenant key domain",
-		successCode: "204", tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest",
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultCubbyholeWrite) },
+		successCode: "204", permission: authz.SecretsWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest",
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsWrite, a.vaultCubbyholeWrite) },
 	},
 	{
 		method: http.MethodDelete, pattern: "/v1/{mount}/{path...}", contractPath: "/v1/cubbyhole/{path}",
 		samplePath: "/v1/cubbyhole/scratch/note", operationID: "vaultCompatCubbyholeDelete",
 		summary:     "Delete an entry of the presented token's cubbyhole",
-		successCode: "204", tokenRequired: true, mutation: true,
-		handler: func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultCubbyholeDelete) },
+		successCode: "204", permission: authz.SecretsWrite, tokenRequired: true, mutation: true,
+		handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.SecretsWrite, a.vaultCubbyholeDelete) },
 	},
 }
 
@@ -158,6 +159,10 @@ func (a *API) vaultWrappingWrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer secret.Wipe(body)
+	if len(body) > vaultWrapBodyMax {
+		writeVaultError(w, http.StatusRequestEntityTooLarge, "wrap body exceeds 64 KiB")
+		return
+	}
 	if !rawJSONObject(body) {
 		writeVaultError(w, http.StatusBadRequest, "wrap body must be a JSON object")
 		return
@@ -190,9 +195,14 @@ func (a *API) vaultWrappingWrap(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if err := a.secrets.be.Store.PutSecretShare(r.Context(), tenantID, tokenHash, shareID, sealed, now.Add(ttl)); err != nil {
+		if errors.Is(err, store.ErrVaultScratchQuota) {
+			writeVaultError(w, http.StatusTooManyRequests, "sealed scratch storage quota reached")
+			return
+		}
 		writeVaultError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	a.auditShare(r.Context(), "secret.shared", tenantID, shareID, tokenHash)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"request_id":"` + vaultCompatRequestID + `","lease_id":"","renewable":false,"lease_duration":0,"data":null,"wrap_info":{"token":`))
@@ -253,6 +263,7 @@ func (a *API) vaultWrappingUnwrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer secret.Wipe(value)
+	a.auditShare(r.Context(), "secret.share.viewed", tenantID, share.ShareID, share.TokenHash)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"request_id":"` + vaultCompatRequestID + `","lease_id":"","renewable":false,"lease_duration":0,"data":`))
@@ -313,11 +324,19 @@ func (a *API) vaultCubbyholeToken(w http.ResponseWriter, r *http.Request) (tenan
 		writeVaultError(w, http.StatusForbidden, "permission denied")
 		return "", "", nil, false
 	}
-	if a.store != nil {
-		if rec, err := a.store.LookupAPITokenByHash(r.Context(), hash); err == nil && rec.ExpiresAt != nil {
-			at := rec.ExpiresAt.UTC()
-			expires = &at
-		}
+	if a.store == nil {
+		writeVaultError(w, http.StatusServiceUnavailable, "token authority is unavailable")
+		return "", "", nil, false
+	}
+	rec, err := a.store.LookupAPITokenByHash(r.Context(), hash)
+	if err != nil || rec.TenantID != principal.TenantID || rec.RevokedAt != nil ||
+		(rec.ExpiresAt != nil && !rec.ExpiresAt.After(time.Now())) {
+		writeVaultError(w, http.StatusForbidden, "permission denied")
+		return "", "", nil, false
+	}
+	if rec.ExpiresAt != nil {
+		at := rec.ExpiresAt.UTC()
+		expires = &at
 	}
 	return principal.TenantID, hash, expires, true
 }
@@ -363,6 +382,10 @@ func (a *API) vaultCubbyholeWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.secrets.be.Store.PutVaultCubbyhole(r.Context(), tenantID, tokenHash, path, sealed, expires); err != nil {
+		if errors.Is(err, store.ErrVaultScratchQuota) {
+			writeVaultError(w, http.StatusTooManyRequests, "sealed scratch storage quota reached")
+			return
+		}
 		writeVaultError(w, http.StatusInternalServerError, "internal error")
 		return
 	}

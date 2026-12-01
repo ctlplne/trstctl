@@ -5864,7 +5864,10 @@ when off, requiring a KEK when on):
   (`/v1/sys/wrapping/wrap|unwrap|lookup` over the native one-time share rows,
   single-use `trstw_` tokens with a bounded TTL) and the per-token cubbyhole
   (`/v1/cubbyhole/{path}`, sealed in the tenant key domain, keyed by the
-  presented token, expiring with it). The native dynamic leases are served at
+  presented token, expiring with it or after 24 hours, whichever comes first).
+  Wrap and cubbyhole writes require secrets permissions and have tenant and token
+  storage limits; the maintenance worker reclaims expired rows in bounded batches.
+  The native dynamic leases are served at
   Vault's engine paths: `database/creds/<role>` (username and password from a
   PostgreSQL, MySQL, MongoDB or Redis provider), `aws/creds/<role>` and
   `aws/sts/<role>` (an STS session), `kubernetes/creds/<role>` (a ServiceAccount

@@ -4068,6 +4068,39 @@ func (s *Server) outboxGCOnce(ctx context.Context) {
 	}
 }
 
+// RunVaultScratchGC removes expired wrapping shares and per-token scratch
+// values in bounded batches. One pass runs on startup and the worker retries
+// every minute while this node leads maintenance.
+func (s *Server) RunVaultScratchGC(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	s.vaultScratchGCOnce(ctx)
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.vaultScratchGCOnce(ctx)
+		}
+	}
+}
+
+func (s *Server) vaultScratchGCOnce(ctx context.Context) {
+	removed, err := s.store.SweepExpiredVaultScratch(ctx, time.Now().UTC(), 4096)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("sealed scratch retention sweep failed", slog.String("error", err.Error()))
+		}
+		return
+	}
+	if removed > 0 && s.logger != nil {
+		s.logger.Info("sealed scratch retention sweep completed", slog.Int64("removed", removed))
+	}
+}
+
 // RunOutboxReceiptReconciliation retires source-verified, replayed outbox
 // intents through the orchestrator. The projected intermediate state prevents
 // another external call while this single bounded worker awaits its next tick.

@@ -138,6 +138,9 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 		}
 		expiresAt := time.Now().UTC().Add(ttl)
 		if err := a.secrets.be.Store.PutSecretShare(ctx, tenantID, tokenHash, shareID, sealed, expiresAt); err != nil {
+			if errors.Is(err, store.ErrVaultScratchQuota) {
+				return 0, nil, errStatus(http.StatusTooManyRequests, "sealed scratch storage quota reached")
+			}
 			return 0, nil, err
 		}
 		a.auditShare(ctx, "secret.shared", tenantID, shareID, tokenHash)
