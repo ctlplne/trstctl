@@ -41,8 +41,12 @@ func TestCR415ServedDriftRunRechecksSymlinkAfterSourceCreation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	tenantApproved := filepath.Join(approved, servedTestTenant)
+	if err := os.Mkdir(tenantApproved, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.DriftRoots = []string{approved} })
-	path := filepath.Join(approved, "leaf.pem")
+	path := filepath.Join(tenantApproved, "leaf.pem")
 	if err := os.WriteFile(path, []byte("declared"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -153,6 +153,11 @@ checkout that no longer fits its tenant's child fails visibly and can be queued
 again after correction. Use scan preview to verify updated paths before restarting
 their workflows.
 
+For served drift sources, move each tenant's watched files and relocation scope
+under a UUID-named child of each `secrets.drift_roots` parent. Update saved
+source paths before queueing another drift run; preview and the worker both
+refuse paths outside that tenant's child.
+
 ## Hosted credential references
 
 New hosted leases and rotations store public management identifiers in their

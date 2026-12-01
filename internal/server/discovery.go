@@ -565,7 +565,7 @@ func discoveryTargetResults(in []netscan.TargetResult) []store.DiscoveryTargetRe
 }
 
 func (d *issuanceDispatcher) executeDriftDiscoveryRun(ctx context.Context, tenantID string, src store.DiscoverySource, run projections.DiscoveryRunQueued) (netscan.Report, string, string, error) {
-	plan, err := driftplan.ResolveForRoots(src.Config, d.driftRoots)
+	plan, tenantRoots, err := driftplan.ResolveForTenant(src.Config, d.driftRoots, tenantID)
 	if err != nil {
 		return netscan.Report{}, "failed", "drift plan is outside operator-approved roots", nil
 	}
@@ -575,7 +575,7 @@ func (d *issuanceDispatcher) executeDriftDiscoveryRun(ctx context.Context, tenan
 	audit := &discoveryDriftAuditor{}
 	rec := &drift.Reconciler{Policy: plan.Policy, Auditor: audit,
 		Detector: func(ctx context.Context, watched []drift.Watched, scope ...string) ([]drift.Finding, error) {
-			return drift.DetectConfined(ctx, d.driftRoots, watched, scope...)
+			return drift.DetectConfined(ctx, tenantRoots, watched, scope...)
 		},
 	}
 	rep, err := rec.Reconcile(ctx, plan.Watched, plan.Scope...)

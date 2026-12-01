@@ -92,17 +92,21 @@ func Resolve(raw json.RawMessage) (Plan, error) {
 	return plan, nil
 }
 
-// ResolveForRoots is the served admission contract. It validates the same
-// operator-root containment that the queued worker rechecks before each read.
-func ResolveForRoots(raw json.RawMessage, roots []string) (Plan, error) {
+// ResolveForTenant is the served admission contract. It returns the exact
+// tenant roots that the queued worker rechecks before each read.
+func ResolveForTenant(raw json.RawMessage, parentRoots []string, tenantID string) (Plan, []string, error) {
+	roots, err := drift.TenantRoots(parentRoots, tenantID)
+	if err != nil {
+		return Plan{}, nil, drift.ErrPathNotApproved
+	}
 	plan, err := Resolve(raw)
 	if err != nil {
-		return Plan{}, err
+		return Plan{}, nil, err
 	}
 	if err := drift.ValidateConfinedPaths(roots, plan.Watched, plan.Scope); err != nil {
-		return Plan{}, err
+		return Plan{}, nil, err
 	}
-	return plan, nil
+	return plan, roots, nil
 }
 
 func parseOptionalFileMode(raw string) (os.FileMode, error) {

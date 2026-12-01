@@ -361,7 +361,7 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 		preview.EstimatedUpperSeconds = ((len(intent.Targets) + preview.Concurrency - 1) / preview.Concurrency) * 10
 	}
 	if req.Kind == "drift" {
-		plan, resolveErr := driftplan.ResolveForRoots(cfg, a.driftRoots)
+		plan, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID)
 		if resolveErr != nil {
 			return discoveryPlanPreviewResponse{}, errStatusFrom(http.StatusBadRequest, resolveErr)
 		}
@@ -981,7 +981,7 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if kind == "drift" {
-			if _, resolveErr := driftplan.ResolveForRoots(cfg, a.driftRoots); resolveErr != nil {
+			if _, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID); resolveErr != nil {
 				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
 			}
 		}

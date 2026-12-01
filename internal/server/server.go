@@ -697,8 +697,8 @@ type Deps struct {
 	// SecretScanRoots lists operator-owned parents of UUID-named tenant scan
 	// directories. Empty disables served local paths.
 	SecretScanRoots []string
-	// DriftRoots is the separate operator grant for control-plane drift reads.
-	// Empty disables tenant-declared local drift sources.
+	// DriftRoots lists separate operator-owned parents of UUID-named tenant
+	// drift directories. Empty disables tenant-declared local drift sources.
 	DriftRoots []string
 	// SecretScanner overrides the pinned Gitleaks runner for tests and embedded
 	// compositions. Production leaves it nil so both the REST scan route and the

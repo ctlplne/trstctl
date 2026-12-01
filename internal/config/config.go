@@ -3241,8 +3241,9 @@ type Secrets struct {
 	// temporary directory outside these parents. Worker-owned clones have
 	// their own one-scan root.
 	ScanRoots []string `json:"scan_roots,omitempty"`
-	// DriftRoots independently authorize tenant-declared served drift watches.
-	// Empty disables local drift discovery; scan_roots never grants this access.
+	// DriftRoots lists operator-owned parents of UUID-named tenant drift
+	// directories. Empty or a missing tenant child disables local drift reads;
+	// scan_roots never grants this access.
 	DriftRoots []string `json:"drift_roots,omitempty"`
 	// MachineAuth configures the non-token machine-auth login methods exposed by
 	// POST /api/v1/secrets/login. Each entry is either tenant-pinned with tenant_id

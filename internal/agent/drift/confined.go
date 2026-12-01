@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/safefile"
 )
@@ -39,6 +41,39 @@ func ApprovedRoots(configured []string) ([]string, error) {
 			return nil, ErrPathNotApproved
 		}
 		seen[root] = true
+	}
+	return roots, nil
+}
+
+// TenantRoots narrows operator-mounted drift parents to one tenant's
+// UUID-named child. A missing or linked child grants no filesystem access.
+func TenantRoots(configured []string, tenantID string) ([]string, error) {
+	id, err := uuid.Parse(tenantID)
+	if err != nil || id.String() != tenantID {
+		return nil, ErrPathNotApproved
+	}
+	parents, err := ApprovedRoots(configured)
+	if err != nil {
+		return nil, ErrPathNotApproved
+	}
+	roots := make([]string, 0, len(parents))
+	for _, parent := range parents {
+		child := filepath.Join(parent, tenantID)
+		info, err := os.Lstat(child)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, ErrPathNotApproved
+		}
+		resolved, err := filepath.EvalSymlinks(child)
+		if err != nil || resolved != child {
+			return nil, ErrPathNotApproved
+		}
+		roots = append(roots, child)
+	}
+	if len(roots) == 0 {
+		return nil, ErrPathNotApproved
 	}
 	return roots, nil
 }

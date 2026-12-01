@@ -158,7 +158,7 @@ func TestServedDiscoveryRunRetryPreservesFailureAndLineage(t *testing.T) {
 // That is the server oracle behind the shared console Retry action for
 // F42/F49/F35/F36.
 func TestServedDiscoveryRunRetryCoversPrimaryCredentialSources(t *testing.T) {
-	driftRoot := t.TempDir()
+	driftRoot, tenantDriftRoot := tenantDriftFixture(t)
 	t.Setenv("TRSTCTL_DISCOVERY_AWS_ACCESS_KEY_ID", "test-access-key-id")
 	t.Setenv("TRSTCTL_DISCOVERY_AWS_SECRET_ACCESS_KEY", "test-secret-access-key")
 	t.Setenv("TRSTCTL_DISCOVERY_AWS_SM_ACCESS_KEY_ID", "test-sm-access-key-id")
@@ -193,7 +193,7 @@ func TestServedDiscoveryRunRetryCoversPrimaryCredentialSources(t *testing.T) {
 			kind: "drift",
 			config: map[string]any{
 				"watched": []map[string]any{{
-					"path": filepath.Join(driftRoot, "public-leaf.pem"), "class": "certificate",
+					"path": filepath.Join(tenantDriftRoot, "public-leaf.pem"), "class": "certificate",
 					"fingerprint": drift.Fingerprint([]byte("declared public certificate bytes")),
 					"mode":        "0644",
 				}},
