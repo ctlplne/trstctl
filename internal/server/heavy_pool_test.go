@@ -13,13 +13,8 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// TestHeavyReadRoutesUseSeparatePool is the SPINE-005 acceptance: the heavy
-// O(inventory) read families (the credential graph + risk scoring) run on their OWN
-// bounded bulkhead pool, so saturating them sheds on the query pool WITHOUT starving
-// cheap CRUD on the api pool. The pre-fix tree wrapped /api+/auth+/enroll in one
-// pool, so a graph flood could crowd out CRUD; this test proves the split by giving
-// the query pool zero capacity (always rejects) while the api pool stays healthy, and
-// asserting /graph + /risk shed (503) while /owners does NOT.
+// TestHeavyReadRoutesUseSeparatePool checks that history and computed reads
+// use the bounded query pool while ordinary API reads retain their own capacity.
 func TestHeavyReadRoutesUseSeparatePool(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL; skipped in -short")
@@ -32,10 +27,7 @@ func TestHeavyReadRoutesUseSeparatePool(t *testing.T) {
 		t.Fatalf("open event log: %v", err)
 	}
 
-	// A bulkhead set with a single-worker, zero-queue QUERY pool and a healthy API
-	// pool. Occupying the query worker (below) makes it reject every further
-	// submission, so if /graph and /risk are routed to the query pool (the fix) they
-	// shed; if they were still on the api pool (the defect) they would be served.
+	// The query pool has one occupied worker and no queue; the API pool is free.
 	set := bulkhead.NewSet(
 		bulkhead.Config{Name: bulkhead.SubsystemAPI, Workers: 4, Queue: 64},
 		bulkhead.Config{Name: bulkhead.SubsystemQuery, Workers: 1, Queue: 0},
@@ -48,8 +40,7 @@ func TestHeavyReadRoutesUseSeparatePool(t *testing.T) {
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
 
-	// Occupy the query pool's only worker so it rejects every further submission for
-	// the duration of the test (mirrors a sustained heavy-read flood).
+	// Occupy the query worker for the duration of the route checks.
 	release := make(chan struct{})
 	defer close(release)
 	occupied := make(chan struct{})
@@ -76,15 +67,18 @@ func TestHeavyReadRoutesUseSeparatePool(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// The heavy read routes are on the saturated query pool -> shed with 503.
-	for _, p := range []string{"/api/v1/graph", "/api/v1/risk/credentials"} {
+	// History and computed reads shed on the query pool.
+	for _, p := range []string{
+		"/api/v1/graph", "/api/v1/risk/credentials",
+		"/api/v1/audit/events", "/api/v1/audit/export",
+		"/api/v1/reports/evidence/controls", "/api/v1/mdm/intune/devices/device-1/trace",
+	} {
 		if got := status(p); got != http.StatusServiceUnavailable {
 			t.Errorf("GET %s = %d, want 503 (heavy read must shed on the dedicated query pool)", p, got)
 		}
 	}
 
-	// Cheap CRUD is on the healthy api pool -> NOT shed (it reaches auth, which 401s
-	// without a credential; the point is it is not a 503 from a starved pool).
+	// An ordinary API read reaches its route without query-pool admission.
 	if got := status("/api/v1/owners"); got == http.StatusServiceUnavailable {
 		t.Errorf("GET /api/v1/owners = 503; CRUD must NOT be starved by the saturated query pool (SPINE-005)")
 	}

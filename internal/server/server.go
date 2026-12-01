@@ -3205,6 +3205,12 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("/api/v1/graph/", heavyHandler)
 	mux.Handle("/api/v1/risk/", heavyHandler)
 	mux.Handle("/api/v1/cbom/", cbomHandler)
+	// History-backed reads use the bounded query pool, leaving API capacity for
+	// ordinary requests while their finite event views are assembled.
+	mux.Handle("GET /api/v1/audit/events", heavyHandler)
+	mux.Handle("GET /api/v1/audit/export", heavyHandler)
+	mux.Handle("GET /api/v1/reports/evidence/", heavyHandler)
+	mux.Handle("GET /api/v1/mdm/{mdm}/devices/{id}/trace", heavyHandler)
 	// Preview and apply share one admission slot, taken before the API worker
 	// decodes their (up to 41 MiB) JSON body.
 	switchingImports := switchingImportAdmission(apiHandler)

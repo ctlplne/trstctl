@@ -364,6 +364,14 @@ source budget groups IPv6 addresses by /64. A tenant named only in an
 `X-Tenant-ID` header does not consume the authenticated PostgreSQL bucket;
 that bucket is charged only when a verified credential supplies the tenant.
 
+Audit search/export, on-demand evidence reports, and MDM device traces run on
+the bounded query pool. Each replica admits at most two of these in-flight reads
+per authenticated tenant and gives each read 90 seconds. A tenant over that
+in-flight budget receives `429` with `Retry-After: 1`; a full query pool returns
+`503` with `Retry-After`. Retry with backoff and narrow the requested time window
+where the endpoint supports one. The in-flight budget is local to each replica;
+the PostgreSQL rate bucket above remains the deployment-wide request budget.
+
 ## Graceful drain on shutdown
 
 On `SIGTERM` the control plane drains **without losing in-flight work**: it stops

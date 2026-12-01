@@ -126,6 +126,7 @@ type API struct {
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
+	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
 	migrationAssessActive    map[string]int
 	denialAudit              *authzDenialAudit
@@ -676,6 +677,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,
 		specialAbuse:                newSpecialRouteAbuseLimiter(specialAbuseLimits),
+		historyReadSlots:            newHistoryReadSlots(2),
 		denialAudit:                 newAuthzDenialAudit(specialAbuseLimits, orch),
 		gate:                        cfg.gate,
 		abac:                        cfg.abac,
@@ -2188,7 +2190,12 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		}
 		// Attribute every event this request appends to the authenticated caller
 		// and the roles it acted under (R2.1) — the audit trail's who/under-what.
-		ctx := context.WithValue(r.Context(), principalCtxKey, principal)
+		historyCtx, release, admitted := a.admitHistoryRead(w, r, principal.TenantID)
+		if !admitted {
+			return
+		}
+		defer release()
+		ctx := context.WithValue(historyCtx, principalCtxKey, principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
 	}
