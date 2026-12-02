@@ -97,6 +97,36 @@ func TestCR1015OlderAuditFeedBatchReplayPreservesNewerDelivery(t *testing.T) {
 	assertNewest()
 }
 
+func TestAuditFeedReceiptReplayPreservesDatabaseTimestampPrecision(t *testing.T) {
+	s := newStore(t)
+	feedID := uuid(tenantA, 809)
+	feed := cr1015Feed(t, s, feedID)
+	batch := cr1015Batch(1, feedID, feed.NextRunAt)
+	if err := cr1015Apply(t, s, func(ctx context.Context, tx pgx.Tx) error {
+		return s.ApplyAuditFeedBatchQueuedTx(ctx, tx, batch, feed.IntervalSeconds)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delivered := cr1015Delivered(batch)
+	at := delivered.AcceptedAt.Add(900 * time.Nanosecond)
+	delivered.AcceptedAt = &at
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := cr1015Apply(t, s, func(ctx context.Context, tx pgx.Tx) error {
+			return s.ApplyAuditFeedBatchDeliveredTx(ctx, tx, delivered)
+		}); err != nil {
+			t.Fatalf("exact receipt replay %d: %v", attempt, err)
+		}
+	}
+	changed := delivered
+	changedAt := at.Add(time.Microsecond)
+	changed.AcceptedAt = &changedAt
+	if err := cr1015Apply(t, s, func(ctx context.Context, tx pgx.Tx) error {
+		return s.ApplyAuditFeedBatchDeliveredTx(ctx, tx, changed)
+	}); !errors.Is(err, store.ErrAuditFeedBatchConflict) {
+		t.Fatalf("changed receipt time should conflict, got %v", err)
+	}
+}
+
 func TestCR1015DeliveredReceiptSupersedesPriorFailure(t *testing.T) {
 	s := newStore(t)
 	feedID := uuid(tenantA, 810)

@@ -382,7 +382,9 @@ func sameAuditFeedTimestamp(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return a.UTC().Round(time.Microsecond).Equal(b.UTC().Round(time.Microsecond))
+	// PostgreSQL and pgx retain microseconds by truncation. Replaying the
+	// original event must use the same precision rule as the durable receipt.
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
 }
 
 func (s *Store) GetAuditFeed(ctx context.Context, tenantID, id string) (AuditFeed, bool, error) {
