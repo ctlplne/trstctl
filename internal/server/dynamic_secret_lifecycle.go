@@ -788,7 +788,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 			return err
 		}
 	}
-	return secretIntegrationProjector(l.store, l.log, l.crypto).Apply(ctx, canonical)
+	return secretIntegrationProjector(l.store, l.log, l.crypto, l.kek).Apply(ctx, canonical)
 }
 
 func (l *durableDynamicSecretLifecycle) appendAndProjectID(ctx context.Context, eventID, eventType string, payload any, position ...events.AppendSubjectPosition) error {
@@ -838,7 +838,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectID(ctx context.Context, 
 			return err
 		}
 	}
-	return secretIntegrationProjector(l.store, l.log, l.crypto).Apply(ctx, canonical)
+	return secretIntegrationProjector(l.store, l.log, l.crypto, l.kek).Apply(ctx, canonical)
 }
 
 type dynamicSecretOperationResponse struct {

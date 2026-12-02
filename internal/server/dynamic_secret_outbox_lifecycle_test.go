@@ -58,7 +58,7 @@ func TestDynamicSecretIssueDoesNotCreateCredentialAfterRequestedExpiry(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	record, err := st.GetDynamicSecretLease(ctx, tenant, pending.ID)
@@ -116,7 +116,7 @@ func TestDynamicSecretRequestRetryLeavesTerminalOutcomeToDispatcher(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	lifecycle, err := newDurableDynamicSecretLifecycle(tenant, []dynsecret.Provider{provider}, st, log, kek, outbox, func() {})
@@ -157,7 +157,7 @@ func TestDynamicSecretTerminalRetryRecoversCanonicalIssuedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	record, err := st.GetDynamicSecretLease(ctx, tenant, pending.ID)
@@ -222,7 +222,7 @@ func TestDynamicSecretExpiredIssuedResultIsNeverRevealed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	record, err := st.GetDynamicSecretLease(ctx, tenant, pending.ID)
@@ -306,7 +306,7 @@ func TestDynamicSecretIssueBindingSurvivesPostgresTimestampPrecision(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secretIntegrationProjector(st, log, nil).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
 		t.Fatal(err)
 	}
 	record, err := st.GetDynamicSecretLease(ctx, tenant, pending.ID)
@@ -374,7 +374,7 @@ func TestDynamicSecretEpochBoundUpgradeCommandsRejectStaleEpochBeforeProviderAUD
 	const tenant = "11111111-1111-4111-8111-111111111126"
 	ctx := context.Background()
 	st, log, _, outbox, provider, dispatcher := newDynamicSecretOutboxTestStack(t, tenant)
-	projector := secretIntegrationProjector(st, log, nil)
+	projector := secretIntegrationProjector(st, log, nil, nil)
 	epoch, err := st.DynamicSecretTenantEpoch(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +538,7 @@ func TestDynamicSecretPreparedAndIssuedHistoryFenceSurvivesDedupeExpiryAUD108(t 
 	}
 	t.Cleanup(kek.Destroy)
 	log := openDynamicSecretValidatedTestLog(t, ctx, st, kek, events.WithDuplicateWindowForTesting(duplicateWindow))
-	projector := secretIntegrationProjector(st, log, nil)
+	projector := secretIntegrationProjector(st, log, nil, nil)
 	tenantData, err := json.Marshal(map[string]string{"name": "Dynamic Secret Retained Fence"})
 	if err != nil {
 		t.Fatal(err)
@@ -717,7 +717,7 @@ func TestDurableDynamicSecretIssueIsOutboxOnlyAndCrashReplaySafe(t *testing.T) {
 	}
 	t.Cleanup(kek.Destroy)
 	log := openDynamicSecretValidatedTestLog(t, ctx, st, kek)
-	projector := secretIntegrationProjector(st, log, nil)
+	projector := secretIntegrationProjector(st, log, nil, nil)
 	tenantData, err := json.Marshal(map[string]string{"name": "Dynamic Secret Outbox Test"})
 	if err != nil {
 		t.Fatal(err)
@@ -1458,7 +1458,7 @@ func newDynamicSecretOutboxTestStack(t *testing.T, tenant string) (*store.Store,
 	}
 	t.Cleanup(kek.Destroy)
 	log := openDynamicSecretValidatedTestLog(t, ctx, st, kek)
-	projector := secretIntegrationProjector(st, log, nil)
+	projector := secretIntegrationProjector(st, log, nil, nil)
 	tenantData, err := json.Marshal(map[string]string{"name": "Dynamic Secret Request Isolation Test"})
 	if err != nil {
 		t.Fatal(err)

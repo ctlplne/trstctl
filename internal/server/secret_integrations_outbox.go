@@ -84,8 +84,11 @@ type secretIntegrationOutboxDispatcher struct {
 	afterDynamicSecretDelivery func(error)
 }
 
-func secretIntegrationProjector(st *store.Store, log *events.Log, access tenantseal.Access) *projections.Projector {
+func secretIntegrationProjector(st *store.Store, log *events.Log, access tenantseal.Access, receiptKey seal.KeyWrapper) *projections.Projector {
 	options := []projections.Option{projections.WithCanonicalEventSource(log)}
+	if digest := protectedStageDigestFromKey(receiptKey); digest != nil {
+		options = append(options, projections.WithProtectedStagedDigest(digest))
+	}
 	if access != nil {
 		options = append(options, projections.WithRewrapPairVerifier(
 			func(ctx context.Context, tenantID string, before, after, aad []byte) (bool, error) {
@@ -180,7 +183,7 @@ func queueSecretSyncEvent(ctx context.Context, st *store.Store, log *events.Log,
 	if err := validateCanonicalSecretSyncQueued(ctx, event, command, value, kek, tenantCrypto); err != nil {
 		return err
 	}
-	if err := secretIntegrationProjector(st, log, tenantCrypto).Apply(ctx, event); err != nil {
+	if err := secretIntegrationProjector(st, log, tenantCrypto, kek).Apply(ctx, event); err != nil {
 		return err
 	}
 	stored, err := st.GetSecretSyncJob(ctx, tenantID, jobID)
@@ -849,7 +852,7 @@ func (d *secretIntegrationOutboxDispatcher) recoverDynamicSecretIssued(ctx conte
 			return true, err
 		}
 	}
-	return true, secretIntegrationProjector(d.store, d.log, d.tenantCrypto).Apply(ctx, canonical)
+	return true, secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, canonical)
 }
 
 // recoverDynamicSecretPrepared projects retained worker-created preparation
@@ -889,7 +892,7 @@ func (d *secretIntegrationOutboxDispatcher) recoverDynamicSecretPrepared(ctx con
 			return true, err
 		}
 	}
-	return true, secretIntegrationProjector(d.store, d.log, d.tenantCrypto).Apply(ctx, canonical)
+	return true, secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, canonical)
 }
 
 // PostgreSQL timestamptz persists microseconds, while an immutable event/outbox
@@ -990,7 +993,7 @@ func (d *secretIntegrationOutboxDispatcher) recoverDynamicSecretRevocationOutcom
 		}
 		// CR-686: project the exact retained completion, including Method. A
 		// reconstructed completion would conflict with the append-only event.
-		if err := secretIntegrationProjector(d.store, d.log, d.tenantCrypto).Apply(ctx, retained); err != nil {
+		if err := secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, retained); err != nil {
 			return false, false, err
 		}
 		return true, retained.Type == projections.EventDynamicSecretLeaseRevocationFailed, nil
@@ -1940,7 +1943,7 @@ func (d *secretIntegrationOutboxDispatcher) validateAndProjectSecretSyncEvidence
 			return err
 		}
 	}
-	return secretIntegrationProjector(d.store, d.log, d.tenantCrypto).Apply(ctx, canonical)
+	return secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, canonical)
 }
 
 func (d *secretIntegrationOutboxDispatcher) appendAndProjectID(ctx context.Context, eventID, tenantID, eventType string, payload any) error {
@@ -1988,5 +1991,5 @@ func (d *secretIntegrationOutboxDispatcher) appendAndProjectID(ctx context.Conte
 			return err
 		}
 	}
-	return secretIntegrationProjector(d.store, d.log, d.tenantCrypto).Apply(ctx, canonical)
+	return secretIntegrationProjector(d.store, d.log, d.tenantCrypto, d.kek).Apply(ctx, canonical)
 }

@@ -39,6 +39,22 @@ func eventProtectionRuntimeConfigFixture(t *testing.T) *config.Config {
 	return cfg
 }
 
+func TestSecretIntegrationProjectorCarriesProtectedReceiptKey(t *testing.T) {
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	key, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	st := newServerTestStore(t)
+	if !secretIntegrationProjector(st, nil, nil, key).ProtectedStagingReady() {
+		t.Fatal("direct secret projection lacks the deployment receipt key")
+	}
+	if secretIntegrationProjector(st, nil, nil, nil).ProtectedStagingReady() {
+		t.Fatal("direct secret projection accepted an absent deployment receipt key")
+	}
+}
+
 func TestEventProtectionRuntimeExcludesEveryManagedBackupRoot(t *testing.T) {
 	st := newServerTestStore(t)
 	key := testAuditSigningKey(t)

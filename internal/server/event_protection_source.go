@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/journalkey"
 	"trstctl.com/trstctl/internal/crypto/kek"
+	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -28,6 +29,20 @@ import (
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
 var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
 var errProjectionTenantQuarantined = errors.New("server: tenant projection requires recovery")
+
+// protectedStageDigestFromKey binds producer admission and direct projection
+// to the same purpose-bound deployment receipt key.
+func protectedStageDigestFromKey(key seal.KeyWrapper) func([]byte) ([]byte, error) {
+	digest, ok := key.(interface {
+		DerivedDigest([]byte, []byte) ([]byte, error)
+	})
+	if !ok {
+		return nil
+	}
+	return func(material []byte) ([]byte, error) {
+		return digest.DerivedDigest([]byte("trstctl.projection.protected-stage.v1"), material)
+	}
+}
 
 type verifiedRootRecoveryAdmissionContextKey struct{}
 
@@ -142,13 +157,7 @@ func openConfiguredEventSourceWithCustodyBeforeOpen(ctx context.Context, cfg *co
 		return nil, nil, fmt.Errorf("configure event protection: %w", err)
 	}
 	if core != nil {
-		if digest, ok := core.keyring.(interface {
-			DerivedDigest([]byte, []byte) ([]byte, error)
-		}); ok {
-			protection.protectedStagedDigest = func(material []byte) ([]byte, error) {
-				return digest.DerivedDigest([]byte("trstctl.projection.protected-stage.v1"), material)
-			}
-		}
+		protection.protectedStagedDigest = protectedStageDigestFromKey(core.keyring)
 	}
 	if beforeOpen != nil {
 		if err := beforeOpen(protection); err != nil {
