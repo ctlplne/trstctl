@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -20,15 +21,6 @@ import (
 // one-connection pool waits on itself forever. A concurrent cutover must remain
 // outside that complete view.
 func TestHistoryAwareLogNestedReplayUsesOneStoreConnection(t *testing.T) {
-	type historyAssemblyFixture struct {
-		Fixture bool `json:"fixture"`
-	}
-	if err := events.RegisterPrivacyEventPolicy("history.assembly.fixture", events.DefaultSchemaVersion, events.PrivacyEventPolicy{
-		PayloadShape:      events.PrivacyPayloadShapeOf[historyAssemblyFixture](),
-		RejectSubjectData: true,
-	}); err != nil {
-		t.Fatalf("register history assembly fixture privacy policy: %v", err)
-	}
 	dsn, err := url.Parse(serverTestPostgresDSN(t))
 	if err != nil {
 		t.Fatalf("parse test DSN: %v", err)
@@ -51,20 +43,18 @@ func TestHistoryAwareLogNestedReplayUsesOneStoreConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(
-		ctx,
-		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		st,
-		key,
-	)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	cfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}
+	log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, key, false, nil)
 	if err != nil {
 		t.Fatalf("open history-aware log: %v", err)
 	}
+	defer func() { _ = protection.Close() }()
 	defer func() { _ = log.Close() }()
 	if _, err := log.Append(ctx, events.Event{
-		Type:     "history.assembly.fixture",
+		Type:     projections.EventTenantRegistered,
 		TenantID: "22bdcaa0-7286-4c85-a318-81871274ebd6",
-		Data:     []byte(`{"fixture":true}`),
+		Data:     []byte(`{"name":"history assembly fixture"}`),
 	}); err != nil {
 		t.Fatalf("append fixture: %v", err)
 	}
