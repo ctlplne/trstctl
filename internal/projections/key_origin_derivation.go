@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -127,8 +126,9 @@ func (p *Projector) keyOriginDerivationNeedsRebuild(ctx context.Context, log *ev
 		if err != nil {
 			return err
 		}
-		if applied > head {
-			return fmt.Errorf("projections: key origin derivation checkpoint %d beyond history head %d", applied, head)
+		applied, err = recoveryHistoryBound(readCtx, log, "key origin derivation", applied, head)
+		if err != nil {
+			return err
 		}
 		from := checked + 1
 		if checked > applied {

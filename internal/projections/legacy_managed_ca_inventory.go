@@ -5,7 +5,6 @@ package projections
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"trstctl.com/trstctl/internal/events"
 )
@@ -28,8 +27,9 @@ func (p *Projector) legacyManagedCAInventoryNeedsRebuild(ctx context.Context, lo
 		if err != nil {
 			return err
 		}
-		if applied > head {
-			return fmt.Errorf("projections: managed CA recovery checkpoint %d beyond history head %d", applied, head)
+		applied, err = recoveryHistoryBound(readCtx, log, "managed CA", applied, head)
+		if err != nil {
+			return err
 		}
 		from := checked + 1
 		if checked > applied {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -30,8 +29,9 @@ func (p *Projector) externalIssuerProvenanceNeedsRebuild(ctx context.Context, lo
 		if err != nil {
 			return err
 		}
-		if applied > head {
-			return fmt.Errorf("projections: external issuer recovery checkpoint %d beyond history head %d", applied, head)
+		applied, err = recoveryHistoryBound(readCtx, log, "external issuer", applied, head)
+		if err != nil {
+			return err
 		}
 		from := checked + 1
 		if checked > applied {
