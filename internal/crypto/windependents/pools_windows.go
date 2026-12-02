@@ -125,19 +125,24 @@ func snapshotNativePool(object *automationObject, selectedSID string) (nativePoo
 	if err != nil {
 		return nativePoolSnapshot{}, err
 	}
-	snapshot.EncryptionProvider, err = iisPublicMetadata(snapshot.password, "encryptionProvider")
+	schema, err := snapshot.password.object("Schema", 2)
 	if err != nil {
-		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encryption provider unavailable: %w", err)
+		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential schema unavailable: %w", err)
 	}
-	if snapshot.EncryptionProvider == "" {
-		return nativePoolSnapshot{}, errors.New("windows pool: native credential encryption provider is empty")
+	encrypted, schemaErr := schema.boolean("IsEncrypted")
+	schema.destroy()
+	if schemaErr != nil {
+		return nativePoolSnapshot{}, fmt.Errorf("windows pool: native credential encryption requirement unavailable: %w", schemaErr)
+	}
+	if !encrypted {
+		return nativePoolSnapshot{}, errors.New("windows pool: native credential schema does not require encryption")
 	}
 	persisted, err := snapshot.password.stringLease("StringValue", true)
 	if err != nil {
 		return nativePoolSnapshot{}, fmt.Errorf("windows pool: persisted credential readback unavailable: %w", err)
 	}
-	if len(persisted.raw) >= 2 {
-		snapshot.PasswordProtected = persistedIISPasswordProtected(persisted.raw[:len(persisted.raw)-2], snapshot.EncryptionProvider)
+	if len(persisted.raw) >= 2 && persisted.raw[len(persisted.raw)-2] == 0 && persisted.raw[len(persisted.raw)-1] == 0 {
+		snapshot.EncryptionProvider, snapshot.PasswordProtected = persistedIISPasswordProvider(persisted.raw[:len(persisted.raw)-2])
 	}
 	shape := persistedIISPasswordShape(persisted.raw, snapshot.EncryptionProvider)
 	if err := persisted.destroy(); err != nil {

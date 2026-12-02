@@ -37,6 +37,17 @@ func persistedIISPasswordProtected(raw []byte, provider string) bool {
 		bytes.HasPrefix(raw, prefix) && bytes.HasSuffix(raw, suffix)
 }
 
+// persistedIISPasswordProvider reads only the provider name from IIS's
+// protected on-disk form. The encrypted value remains in the caller's buffer.
+func persistedIISPasswordProvider(raw []byte) (string, bool) {
+	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider"} {
+		if persistedIISPasswordProtected(raw, provider) {
+			return provider, true
+		}
+	}
+	return "", false
+}
+
 func iisUTF16Bytes(text string) []byte {
 	units := utf16.Encode([]rune(text))
 	raw := make([]byte, len(units)*2)

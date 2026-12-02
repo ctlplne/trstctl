@@ -6,7 +6,6 @@ package windependents
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -46,38 +45,6 @@ func iisChild(element *automationObject, name string) (*automationObject, error)
 	}
 	defer func() { _ = key.destroy() }()
 	return children.object("Item", 2, key.variant())
-}
-func iisMetadata(property *automationObject, name string) (automationVariant, error) {
-	key, err := newAutomationPublicString(name)
-	if err != nil {
-		return automationVariant{}, err
-	}
-	defer func() { _ = key.destroy() }()
-	return property.call("GetMetadata", 1, key.variant())
-}
-func iisPublicMetadata(property *automationObject, name string) (string, error) {
-	// The attribute schema owns encryption metadata, including before the first
-	// credential write. IIS does not support this lookup on every live instance.
-	schema, err := property.object("Schema", 2)
-	if err != nil {
-		return "", err
-	}
-	defer schema.destroy()
-	value, err := iisMetadata(schema, name)
-	if err != nil {
-		return "", err
-	}
-	if value.VT != 8 {
-		kind := value.VT
-		value.destroy()
-		return "", fmt.Errorf("windows pool: unexpected native encryption metadata type %d", kind)
-	}
-	text, err := takeAutomationBSTR(value.Value, false)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = text.destroy() }()
-	return text.publicText()
 }
 func hashIISValue(buffer *poolHashBuffer, value *automationVariant) error {
 	var kind [2]byte
