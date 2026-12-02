@@ -487,9 +487,9 @@ func TestEveryPostgresArchiveRestoreSeedsTheBundledSource(t *testing.T) {
 	}
 	// The fuzz lanes start an embedded PostgreSQL too (internal/query's
 	// FuzzPlanQuestion); fetching it mid-run failed a lane (CI 41578461348).
-	// So do the orchestrator's fault-injection tests in the chaos job (HTTP 429
-	// from the Maven mirror, CI 41673053105).
-	for _, id := range []string{"fuzz-shards", "chaos"} {
+	// The chaos and PQC proof jobs also start embedded PostgreSQL and need the
+	// committed archive in reach before their tests run.
+	for _, id := range []string{"fuzz-shards", "chaos", "pqc-dodproof"} {
 		restored := false
 		for _, step := range wf.Jobs[id].Steps {
 			restored = restored || step.Name == "Restore the pinned embedded PostgreSQL archive"
