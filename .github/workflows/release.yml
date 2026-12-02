@@ -409,12 +409,14 @@ jobs:
 
   hsm-signer-image:
     name: build / publish cgo HSM signer
+    if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [test, required-checks, release-evidence]
     permissions:
       contents: read
       packages: write
+      id-token: write # keyless signature for the exact pushed manifest
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -451,6 +453,7 @@ jobs:
           echo "tags=${GHCR_IMAGE}-signer-hsm:${version},${GHCR_IMAGE}-signer-hsm:latest" >> "$GITHUB_OUTPUT"
 
       - name: Build and push cgo HSM signer
+        id: hsm_build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -464,14 +467,26 @@ jobs:
             BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.hsm_basedigest.outputs.runtime_ref }}
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - name: Sign the pushed HSM signer image
+        run: |
+          set -euo pipefail
+          digest="${{ steps.hsm_build.outputs.digest }}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign --yes "${GHCR_IMAGE}-signer-hsm@${digest}"
+
   agent-pkcs11-image:
     name: build / publish cgo PKCS#11 inventory agent
+    if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [test, required-checks, release-evidence]
     permissions:
       contents: read
       packages: write
+      id-token: write # keyless signature for the exact pushed manifest
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -505,6 +520,7 @@ jobs:
           echo "tags=${GHCR_IMAGE}-agent-pkcs11:${version},${GHCR_IMAGE}-agent-pkcs11:latest" >> "$GITHUB_OUTPUT"
 
       - name: Build and push cgo PKCS#11 inventory agent
+        id: agent_build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -517,6 +533,16 @@ jobs:
           build-args: |
             BUILD_IMAGE=${{ steps.agent_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - name: Sign the pushed PKCS#11 agent image
+        run: |
+          set -euo pipefail
+          digest="${{ steps.agent_build.outputs.digest }}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign --yes "${GHCR_IMAGE}-agent-pkcs11@${digest}"
 
   image:
     name: build / sign / publish
