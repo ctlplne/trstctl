@@ -28,6 +28,15 @@ printf 'helm chart archive\n' >"$tmp/dist/trstctl-0.1.0.tgz"
 "$root/scripts/release/slsa-subjects.sh" files "$tmp/helm.subjects" \
   "$tmp/dist/trstctl-0.1.0.tgz" "$tmp/dist/trstctl-0.1.0.tgz.sha256"
 
+mkdir -p "$tmp/duplicate/a" "$tmp/duplicate/b"
+printf 'first\n' >"$tmp/duplicate/a/asset.bin"
+printf 'second\n' >"$tmp/duplicate/b/asset.bin"
+if "$root/scripts/release/slsa-subjects.sh" files "$tmp/duplicate.subjects" \
+  "$tmp/duplicate/a/asset.bin" "$tmp/duplicate/b/asset.bin" >"$tmp/duplicate.log" 2>&1; then
+  echo 'duplicate release asset names were accepted as provenance subjects' >&2
+  exit 1
+fi
+
 "$root/scripts/release/slsa-dry-run.sh" "$tmp/container.subjects" "$tmp/provenance/trstctl-container-and-manifest.intoto.jsonl"
 "$root/scripts/release/slsa-dry-run.sh" "$tmp/windows.subjects" "$tmp/provenance/trstctl-agent-windows.intoto.jsonl"
 "$root/scripts/release/slsa-dry-run.sh" "$tmp/helm.subjects" "$tmp/provenance/trstctl-helm-chart.intoto.jsonl"
@@ -62,11 +71,16 @@ def verify(subject_file, provenance_file):
     if got != want:
         raise SystemExit(f"subject mismatch for {provenance_file}: got {got}, want {want}")
     for name, digest in got.items():
-        p = pathlib.Path(name)
-        if p.exists():
-            actual = hashlib.sha256(p.read_bytes()).hexdigest()
-            if actual != digest:
-                raise SystemExit(f"{p} digest {actual} != provenance {digest}")
+        if name.startswith("ghcr.io/"):
+            continue
+        if "/" in name:
+            raise SystemExit(f"release asset subject contains a directory: {name}")
+        matches = [p for p in tmp.rglob(name) if p.is_file()]
+        if len(matches) != 1:
+            raise SystemExit(f"release asset subject {name} has {len(matches)} local matches")
+        actual = hashlib.sha256(matches[0].read_bytes()).hexdigest()
+        if actual != digest:
+            raise SystemExit(f"{name} digest {actual} != provenance {digest}")
 
 verify(tmp / "container.subjects", tmp / "provenance/trstctl-container-and-manifest.intoto.jsonl")
 verify(tmp / "windows.subjects", tmp / "provenance/trstctl-agent-windows.intoto.jsonl")

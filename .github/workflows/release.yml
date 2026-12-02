@@ -262,6 +262,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.cli-client.outputs.slsa_subjects }}
       provenance-name: trstctl-cli.intoto.jsonl
       upload-assets: true
@@ -341,6 +342,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.agent-unix.outputs.slsa_subjects }}
       provenance-name: trstctl-agent-unix.intoto.jsonl
       upload-assets: true
@@ -394,6 +396,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.github-action.outputs.slsa_subjects }}
       provenance-name: trstctl-github-action.intoto.jsonl
       upload-assets: true
@@ -780,6 +783,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.image.outputs.slsa_subjects }}
       provenance-name: trstctl-container-and-manifest.intoto.jsonl
       upload-assets: true
@@ -915,6 +919,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.agent-windows.outputs.slsa_subjects }}
       provenance-name: trstctl-agent-windows.intoto.jsonl
       upload-assets: true
@@ -1020,6 +1025,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.spire-upstream-authority.outputs.slsa_subjects }}
       provenance-name: trstctl-spire-upstream-authority.intoto.jsonl
       upload-assets: true
@@ -1120,6 +1126,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.terraform-provider.outputs.slsa_subjects }}
       provenance-name: terraform-provider-trstctl.intoto.jsonl
       upload-assets: true
@@ -1199,6 +1206,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.python-sdk.outputs.slsa_subjects }}
       provenance-name: trstctl-python-sdk.intoto.jsonl
       upload-assets: true
@@ -1280,6 +1288,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.sdk-packages.outputs.slsa_subjects }}
       provenance-name: trstctl-sdk-packages.intoto.jsonl
       upload-assets: true
@@ -1379,6 +1388,7 @@ jobs:
       actions: read
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
+      compile-generator: true
       base64-subjects: ${{ needs.helm-chart.outputs.slsa_subjects }}
       provenance-name: trstctl-helm-chart.intoto.jsonl
       upload-assets: true

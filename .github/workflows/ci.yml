@@ -2530,6 +2530,12 @@ jobs:
       - name: Verify GitHub Action package and checksum identity
         run: bash scripts/release/github-action-assets_selftest.sh
 
+      - name: Verify release provenance subject names and digests
+        run: bash scripts/release/slsa-dry-run_selftest.sh
+
+      - name: Verify pinned SLSA builder configuration
+        run: python3 scripts/release/slsa-workflow_selftest.py
+
       - name: Verify tag-only image publication and attestations
         run: python3 scripts/release/image-publication_selftest.py
 
