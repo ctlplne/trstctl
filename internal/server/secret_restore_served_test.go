@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,14 +70,16 @@ func TestServedSecretFolderRestoreIsAtomicAndRefusesRetiredCredentialsA236(t *te
 	})); code != 0 {
 		t.Fatalf("create project: %s", out)
 	}
+	writeCount := 0
 	write := func(method, name, value string) {
 		t.Helper()
+		writeCount++
 		path, body := "/api/v1/secrets/store", map[string]any{"name": name, "value": value}
 		want := http.StatusCreated
 		if method == http.MethodPut {
 			path, body, want = "/api/v1/secrets/store/"+name, map[string]any{"value": value}, http.StatusOK
 		}
-		if status, raw := secretsReqKey(t, h, method, path, operator, "a236r-"+method+"-"+name+"-"+value, body); status != want {
+		if status, raw := secretsReqKey(t, h, method, path, operator, fmt.Sprintf("a236r-%s-%d", method, writeCount), body); status != want {
 			t.Fatalf("%s %s: HTTP %d %s", method, name, status, raw)
 		}
 	}

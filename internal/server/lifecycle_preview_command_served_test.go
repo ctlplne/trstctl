@@ -69,7 +69,7 @@ func TestServedLifecyclePreviewBindsRequesterAndRecoversApprovedCommand(t *testi
 	if preview(requester, "changed business purpose").Fingerprint == first.Fingerprint {
 		t.Fatal("changed intent reused the prior command fingerprint")
 	}
-	key := "identity-transition:" + first.Fingerprint
+	key := "identity-transition-" + first.Fingerprint
 	request := map[string]any{"to": "issued", "reason": "review this issuance", "expected_version": first.Version}
 	status, body := secretsReqKey(t, h, http.MethodPost, path, requester, key, request)
 	var refusal struct {
@@ -91,7 +91,7 @@ func TestServedLifecyclePreviewBindsRequesterAndRecoversApprovedCommand(t *testi
 		t.Fatal("approval changed an otherwise identical command preview")
 	}
 	for range 2 {
-		status, body = secretsReqKey(t, h, http.MethodPost, path, newSession, "identity-transition:"+reopened.Fingerprint, request)
+		status, body = secretsReqKey(t, h, http.MethodPost, path, newSession, "identity-transition-"+reopened.Fingerprint, request)
 		if status != http.StatusOK {
 			t.Fatalf("approved retry: %d %s", status, body)
 		}
