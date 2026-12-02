@@ -10,12 +10,23 @@ import {
   checkpointSource,
   checkpointDisposition,
   discoverySourceConfig,
+  visibleDiscoverySourceConfig,
+  demoServiceTokens,
   findUniqueLogicalRecord,
   seedInventoryDigest,
   seedCompletionSummary,
   stableDemoValue,
+  stableKey,
   stableSeedSemantics,
 } from "./seed.mjs";
+
+test("demo mutation keys retain a public, stable format", () => {
+  const first = stableKey("member-demo-admin");
+  assert.equal(first, stableKey("member-demo-admin"));
+  assert.notEqual(first, stableKey("member-demo-operator"));
+  assert.match(first, /^demo-seed-v4-[0-9a-f]{64}$/);
+  assert.doesNotMatch(stableKey("member:demo-admin"), /:/);
+});
 
 test("CR-020 demo API key creation authenticates as the exact service subject", async () => {
   const seen = [];
@@ -37,15 +48,38 @@ test("CR-020 demo API key creation authenticates as the exact service subject", 
   assert.equal(seen.length, 2, "mismatched subject must not reach the API");
 });
 
-test("CI demo cloud-secret config has only fields admitted by the typed API", () => {
-  const definition = buildDemoHistory().discoverySources.find((source) => source.kind === "cloud_secret");
-  assert.ok(definition, "the seeded cloud-secret source must exist");
-  assert.deepEqual(discoverySourceConfig(definition), definition.config);
-  assert.deepEqual(Object.keys(discoverySourceConfig(definition)), ["providers"]);
-  assert.deepEqual(discoverySourceConfig({ ...definition, kind: "secret_store" }), definition.config);
+test("demo service token replay distinguishes its served credential from the temporary actor", () => {
+  const served = { id: "served", subject: "ci-release-bot", minted_by: "ci-release-bot" };
+  const bootstrap = { id: "bootstrap", subject: "ci-release-bot", minted_by: "trstctl:local-token-create" };
+  assert.deepEqual(demoServiceTokens([bootstrap, served]), { served, bootstrap });
+  assert.deepEqual(demoServiceTokens([served, { ...bootstrap, revoked_at: "2026-12-02T00:00:00Z" }]),
+    { served, bootstrap: undefined });
+  assert.throws(() => demoServiceTokens([served, { ...served, id: "second" }]), /duplicated/);
+  assert.throws(() => demoServiceTokens([served, { ...bootstrap, minted_by: "other" }]), /unexpected issuer/);
+});
+
+test("demo provider discovery configs retain their typed API fields", () => {
+  const sources = buildDemoHistory().discoverySources;
+  for (const kind of ["cloud_certificate", "cloud_secret"]) {
+    const definition = sources.find((source) => source.kind === kind);
+    assert.ok(definition, `the seeded ${kind} source must exist`);
+    assert.deepEqual(discoverySourceConfig(definition), definition.config);
+    assert.deepEqual(Object.keys(discoverySourceConfig(definition)), ["providers"]);
+    assert.deepEqual(discoverySourceConfig({ ...definition, kind: "secret_store" }), definition.config);
+    const visible = visibleDiscoverySourceConfig(definition);
+    assert.ok(visible.providers.every((provider) => Object.keys(provider).every((key) => !key.endsWith("_ref"))));
+    assert.ok(visible.providers.some((provider) => provider.endpoint === "https://localhost.localstack.cloud:4566"));
+  }
   const network = discoverySourceConfig({ kind: "network", daysAgo: 49, config: { targets: ["trstctl:8443"] } });
   assert.deepEqual(network.targets, ["trstctl:8443"]);
   assert.match(network.demo_observed_at, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("demo drift watch stays in its tenant directory", () => {
+  const source = buildDemoHistory().discoverySources.find((item) => item.kind === "drift");
+  assert.ok(source);
+  assert.equal(source.config.watched[0].path,
+    "/etc/trstctl/demo/11111111-1111-4111-8111-111111111111/edge-gateway.crt");
 });
 
 test("demo completion summary never renders one-time credential material", () => {

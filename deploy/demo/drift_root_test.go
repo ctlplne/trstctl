@@ -23,7 +23,10 @@ func TestDemoDriftWatchHasADedicatedOperatorRoot(t *testing.T) {
 	if info, err := os.Stat("drift-demo"); err != nil || !info.IsDir() {
 		t.Fatalf("demo drift directory is missing or not a directory: %v", err)
 	}
-	if !strings.Contains(read(t, "seed.mjs"), `path: "/etc/trstctl/demo/edge-gateway.crt"`) {
+	if !strings.Contains(read(t, "seed.mjs"), "path: `/etc/trstctl/demo/${tenant}/edge-gateway.crt`") {
 		t.Fatal("seeded drift watch does not stay inside the dedicated operator root")
+	}
+	if info, err := os.Stat("drift-demo/11111111-1111-4111-8111-111111111111"); err != nil || !info.IsDir() {
+		t.Fatalf("demo tenant drift directory is missing or not a directory: %v", err)
 	}
 }

@@ -72,6 +72,12 @@ cloud discovery sources whose AWS providers point at LocalStack (seeded with a
 tagged certificate secret and an ACM certificate), discovery jobs/runs, API tokens, ephemeral API keys, agent enrollment tokens,
 audit-producing lifecycle transitions, and notification-facing preview rows.
 
+The cloud discovery endpoint uses LocalStack's verified HTTPS hostname, pinned
+inside the demo network to `10.254.234.10`. The operator ceiling permits only
+that address; the seeded source grants the same `/32` and binds its credential
+references to the exact HTTPS origin. The drift watch stays inside its mounted
+UUID-named tenant directory.
+
 The pinned LocalStack Community image keeps KMS keys in memory. Its named volume
 does not make those keys survive a container restart, and `PERSISTENCE=1` does
 not enable persistence in that edition. The demo can prove AWS KMS API contract

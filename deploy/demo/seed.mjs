@@ -44,7 +44,8 @@ function b64(text) {
 }
 
 function stableKey(name) {
-  return `${seedVersion}:${name}`;
+  const digest = createHash("sha256").update(`${tenant}\0${name}`).digest("hex");
+  return `${seedVersion}-${digest}`;
 }
 
 function daysAgo(days) {
@@ -176,9 +177,9 @@ function buildDemoHistory() {
     { key: "control-plane", name: "demo-control-plane-tls", kind: "network", config: { targets: ["trstctl:8443"], segment: "demo-control-plane" }, run: false, daysAgo: 159 },
     { key: "manual-shadow", name: "manual-shadow-inventory", kind: "manual", config: { findings: manualDiscoveryFindings() }, dryRun: false, daysAgo: 147 },
     { key: "ct-watch", name: "public-ct-watch", kind: "ct_log", config: { logs: ["https://ct.googleapis.com/logs/argon2026/"], watched_domains: ["demo.trstctl.local"], max_batch: 25 }, dryRun: true, daysAgo: 99 },
-    { key: "cloud-certs", name: "aws-acm-and-gcp-certs", kind: "cloud_certificate", config: { providers: [{ provider: "aws-acm", region: "us-east-1", endpoint: "http://127.0.0.1:4566", allow_private_endpoint: true, private_egress_cidrs: ["127.0.0.1/32"], access_key_id_ref: "env:TRSTCTL_DISCOVERY_AWS_ACCESS_KEY_ID", secret_access_key_ref: "env:TRSTCTL_DISCOVERY_AWS_SECRET_ACCESS_KEY" }, { provider: "gcp-certmanager", project: "acme-demo", location: "us-central1", token_ref: "env:TRSTCTL_DISCOVERY_GCP_TOKEN" }] }, run: false, daysAgo: 73 },
-    { key: "cloud-secrets", name: "aws-and-gcp-secret-manager-certs", kind: "cloud_secret", config: { providers: [{ provider: "aws-secrets-manager", region: "us-east-1", endpoint: "http://127.0.0.1:4566", allow_private_endpoint: true, private_egress_cidrs: ["127.0.0.1/32"], access_key_id_ref: "env:TRSTCTL_DISCOVERY_AWS_SM_ACCESS_KEY_ID", secret_access_key_ref: "env:TRSTCTL_DISCOVERY_AWS_SM_SECRET_ACCESS_KEY", tag_key: "type", tag_value: "certificate" }, { provider: "gcp-secret-manager", project: "acme-demo", token_ref: "env:TRSTCTL_DISCOVERY_GCP_SM_TOKEN", label_key: "type", label_value: "certificate" }] }, run: false, daysAgo: 49 },
-    { key: "drift", name: "edge-drift-watch", kind: "drift", config: { watched: [{ path: "/etc/trstctl/demo/edge-gateway.crt", class: "certificate", fingerprint: "demo-declared-fingerprint", mode: "0644" }], policy: { certificate: "alert_only" } }, dryRun: true, daysAgo: 27 },
+    { key: "cloud-certs", name: "aws-acm-and-gcp-certs", kind: "cloud_certificate", config: { providers: [{ provider: "aws-acm", region: "us-east-1", endpoint: "https://localhost.localstack.cloud:4566", allow_private_endpoint: true, private_egress_cidrs: ["10.254.234.10/32"], access_key_id_ref: "env:TRSTCTL_DISCOVERY_AWS_ACCESS_KEY_ID", secret_access_key_ref: "env:TRSTCTL_DISCOVERY_AWS_SECRET_ACCESS_KEY" }, { provider: "gcp-certmanager", project: "acme-demo", location: "us-central1", token_ref: "env:TRSTCTL_DISCOVERY_GCP_TOKEN" }] }, run: false, daysAgo: 73 },
+    { key: "cloud-secrets", name: "aws-and-gcp-secret-manager-certs", kind: "cloud_secret", config: { providers: [{ provider: "aws-secrets-manager", region: "us-east-1", endpoint: "https://localhost.localstack.cloud:4566", allow_private_endpoint: true, private_egress_cidrs: ["10.254.234.10/32"], access_key_id_ref: "env:TRSTCTL_DISCOVERY_AWS_SM_ACCESS_KEY_ID", secret_access_key_ref: "env:TRSTCTL_DISCOVERY_AWS_SM_SECRET_ACCESS_KEY", tag_key: "type", tag_value: "certificate" }, { provider: "gcp-secret-manager", project: "acme-demo", token_ref: "env:TRSTCTL_DISCOVERY_GCP_SM_TOKEN", label_key: "type", label_value: "certificate" }] }, run: false, daysAgo: 49 },
+    { key: "drift", name: "edge-drift-watch", kind: "drift", config: { watched: [{ path: `/etc/trstctl/demo/${tenant}/edge-gateway.crt`, class: "certificate", fingerprint: "demo-declared-fingerprint", mode: "0644" }], policy: { certificate: "alert_only" } }, dryRun: true, daysAgo: 27 },
   ];
   const agentTokens = [
     { key: "edge-fleet", daysAgo: 150 },
@@ -560,6 +561,18 @@ function findUniqueLogicalRecord(items, predicate, label) {
   return matches[0];
 }
 
+function demoServiceTokens(items) {
+  const active = items.filter((token) => token.subject === "ci-release-bot" && !token.revoked_at);
+  const unexpected = active.filter((token) => !["ci-release-bot", "trstctl:local-token-create"].includes(token.minted_by));
+  if (unexpected.length) {
+    throw new Error("API token ci-release-bot has an unexpected issuer in preserved demo data");
+  }
+  return {
+    served: findUniqueLogicalRecord(active, (token) => token.minted_by === "ci-release-bot", "served API token ci-release-bot"),
+    bootstrap: findUniqueLogicalRecord(active, (token) => token.minted_by === "trstctl:local-token-create", "bootstrap API token ci-release-bot"),
+  };
+}
+
 function assertFields(record, expected, label) {
   for (const [field, want] of Object.entries(expected)) {
     const got = record?.[field];
@@ -923,13 +936,23 @@ async function ensureSecret(name, valueLabel, wantedVersion, ownerID, secretItem
 }
 
 function discoverySourceConfig(sourceDef) {
-  // The cloud-secret and secret-store API decoders admit only their exact
-  // typed provider schema. The demo's observation clock is synthetic history,
-  // not a provider setting; its separate history events retain that timestamp.
-  if (sourceDef.kind === "cloud_secret" || sourceDef.kind === "secret_store") {
+  // Provider-backed API decoders admit only their exact typed schema. The
+  // demo's observation clock belongs in separate history events.
+  if (["cloud_certificate", "cloud_secret", "secret_store"].includes(sourceDef.kind)) {
     return { ...sourceDef.config };
   }
   return { ...sourceDef.config, demo_observed_at: daysAgo(sourceDef.daysAgo) };
+}
+
+function visibleDiscoverySourceConfig(sourceDef) {
+  const config = stableSeedSemantics(sourceDef.config);
+  if (!["cloud_certificate", "cloud_secret", "secret_store"].includes(sourceDef.kind)) return config;
+  // The served list intentionally hides credential references. Compare every
+  // public setting here; the completed inventory also binds updated_at so a
+  // later private configuration change invalidates the checkpoint.
+  return { ...config, providers: config.providers.map((provider) => Object.fromEntries(
+    Object.entries(provider).filter(([key]) => !key.endsWith("_ref")),
+  )) };
 }
 
 async function ensureDiscoverySource(sourceDef, sourceItems) {
@@ -941,7 +964,7 @@ async function ensureDiscoverySource(sourceDef, sourceItems) {
   if (existing) {
     return assertFields(
       { ...existing, config: stableSeedSemantics(existing.config) },
-      { kind: sourceDef.kind, config: stableSeedSemantics(sourceDef.config) },
+      { kind: sourceDef.kind, config: visibleDiscoverySourceConfig(sourceDef) },
       `discovery source ${sourceDef.name}`,
     );
   }
@@ -1125,10 +1148,11 @@ async function collectSeedInventory(history, resolved) {
       if (!row) throw new Error(`completed seed is missing discovery source ${definition.name}`);
       assertFields(
         { ...row, config: stableSeedSemantics(row.config) },
-        { kind: definition.kind, config: stableSeedSemantics(definition.config) },
+        { kind: definition.kind, config: visibleDiscoverySourceConfig(definition) },
         `discovery source ${definition.name}`,
       );
-      return { key: definition.key, id: row.id, kind: row.kind, name: row.name, config: stableSeedSemantics(row.config) };
+      return { key: definition.key, id: row.id, kind: row.kind, name: row.name,
+        config: stableSeedSemantics(row.config), updated_at: row.updated_at };
     }),
   };
   return inventory;
@@ -1414,11 +1438,7 @@ async function main() {
   }
 
   const apiTokenItems = await listAll("/api/v1/access/api-tokens?subject=ci-release-bot");
-  let demoAPIToken = findUniqueLogicalRecord(
-    apiTokenItems,
-    (token) => token.subject === "ci-release-bot" && !token.revoked_at,
-    "API token ci-release-bot",
-  );
+  let { served: demoAPIToken } = demoServiceTokens(apiTokenItems);
   if (demoAPIToken) {
     assertFields(
       { ...demoAPIToken, scopes: [...(demoAPIToken.scopes || [])].sort() },
@@ -1433,6 +1453,13 @@ async function main() {
     // The API returns the raw credential once. The demo proves creation but does
     // not need to use it, so drop it immediately and never render it to logs.
     delete demoAPIToken.token;
+  }
+  // The local actor credential exists only to call the served API. Retire it
+  // after creation, including when resuming a seed interrupted before cleanup.
+  const { bootstrap } = demoServiceTokens(await listAll("/api/v1/access/api-tokens?subject=ci-release-bot"));
+  if (bootstrap) {
+    await api("DELETE", `/api/v1/access/api-tokens/${bootstrap.id}`, undefined,
+      stableKey("retire-bootstrap-release-bot"));
   }
   await apiAsSubject("incident-rotator", "POST", "/api/v1/ephemeral/api-keys", {
     subject: "incident-rotator",
@@ -1514,10 +1541,13 @@ export {
   checkpointDisposition,
   discoverySourceConfig,
   findUniqueLogicalRecord,
+  demoServiceTokens,
+  visibleDiscoverySourceConfig,
   seedInventoryDigest,
   seedCompletionSummary,
   redactSeedDiagnostic,
   stableDemoValue,
+  stableKey,
   stableSeedSemantics,
 };
 

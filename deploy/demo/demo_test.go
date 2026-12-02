@@ -37,7 +37,11 @@ type composeService struct {
 	Ports       []string                     `yaml:"ports"`
 	DependsOn   map[string]composeDependency `yaml:"depends_on"`
 	NetworkMode string                       `yaml:"network_mode"`
-	Volumes     []string                     `yaml:"volumes"`
+	Networks    map[string]struct {
+		IPv4Address string `yaml:"ipv4_address"`
+	} `yaml:"networks"`
+	ExtraHosts []string `yaml:"extra_hosts"`
+	Volumes    []string `yaml:"volumes"`
 }
 
 func parseComposeAt(t *testing.T, parts ...string) composeFile {
@@ -53,6 +57,13 @@ type composeFile struct {
 	Name     string                    `yaml:"name"`
 	Services map[string]composeService `yaml:"services"`
 	Volumes  map[string]any            `yaml:"volumes"`
+	Networks map[string]struct {
+		IPAM struct {
+			Config []struct {
+				Subnet string `yaml:"subnet"`
+			} `yaml:"config"`
+		} `yaml:"ipam"`
+	} `yaml:"networks"`
 }
 
 func read(t *testing.T, parts ...string) string {
@@ -1672,6 +1683,15 @@ func TestDemoLocalStackBacksTheSeededCloudDiscoverySources(t *testing.T) {
 		t.Fatalf("localstack seed script mode = %v, want executable so LocalStack runs it on ready", info.Mode())
 	}
 	env := cf.Services["trstctl"].Environment
+	if got := stringValue(env["TRSTCTL_SERVER_TENANT_PRIVATE_EGRESS_CIDRS"]); got != "10.254.234.10/32" {
+		t.Fatalf("demo cloud egress ceiling = %q", got)
+	}
+	if !contains(cf.Services["trstctl"].ExtraHosts, "localhost.localstack.cloud:10.254.234.10") ||
+		cf.Services["localstack"].Networks["default"].IPv4Address != "10.254.234.10" ||
+		len(cf.Networks["default"].IPAM.Config) != 1 || cf.Networks["default"].IPAM.Config[0].Subnet != "10.254.234.0/24" ||
+		stringValue(cf.Services["localstack"].Environment["USE_SSL"]) != "1" {
+		t.Fatal("demo LocalStack TLS hostname, address, and network must remain pinned to the operator egress ceiling")
+	}
 	for _, key := range []string{
 		"TRSTCTL_DISCOVERY_AWS_ACCESS_KEY_ID", "TRSTCTL_DISCOVERY_AWS_SECRET_ACCESS_KEY",
 		"TRSTCTL_DISCOVERY_AWS_SM_ACCESS_KEY_ID", "TRSTCTL_DISCOVERY_AWS_SM_SECRET_ACCESS_KEY",
@@ -1690,7 +1710,7 @@ func TestDemoLocalStackBacksTheSeededCloudDiscoverySources(t *testing.T) {
 			t.Fatalf("seed.mjs no longer declares %s", provider)
 		}
 		entry := seed[i : strings.Index(seed[i:], "}")+i]
-		for _, want := range []string{`endpoint: "http://127.0.0.1:4566"`, `allow_private_endpoint: true`, `private_egress_cidrs: ["127.0.0.1/32"]`} {
+		for _, want := range []string{`endpoint: "https://localhost.localstack.cloud:4566"`, `allow_private_endpoint: true`, `private_egress_cidrs: ["10.254.234.10/32"]`} {
 			if !strings.Contains(entry, want) {
 				t.Fatalf("seed.mjs %s does not point at the emulator (%s missing): %s", provider, want, entry)
 			}
