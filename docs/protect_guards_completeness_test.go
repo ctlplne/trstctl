@@ -74,12 +74,18 @@ func TestSupply101VulnScansStayRequired(t *testing.T) {
 	requireAllContained(t, "AUD-80", "verify-embedded-postgres.sh", verifyPG,
 		"--list-all-pkgs",
 		"https://www.postgresql.org/support/security/${postgres_major}/",
-		// Both downloads retry a transient network failure (curl 56 on CI run
-		// 41471582079) instead of failing the scan.
-		`curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300 "$url"`,
+		`"$here/fetch-maven-central-jar.sh" "$url" "$jar"`,
 		`curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 "$security_url"`,
 		"postgresql-security-catalog.py",
 		"$security_catalog",
+	)
+	verifyMaven := read(t, "../scripts/supply-chain/fetch-maven-central-jar.sh")
+	requireAllContained(t, "AUD-80", "fetch-maven-central-jar.sh", verifyMaven,
+		`https://repo1.maven.org/maven2/*`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors`,
+		`--retry-delay 10 --connect-timeout 30 --max-time 300 "$1" -o "$output"`,
+		`mirror="https://repo.maven.apache.org/maven2/${url#https://repo1.maven.org/maven2/}"`,
+		`download "$mirror"`,
 	)
 	reducer := read(t, "../scripts/supply-chain/embedded-postgres-scan-receipt.sh")
 	requireAllContained(t, "AUD-80", "embedded-postgres-scan-receipt.sh", reducer,

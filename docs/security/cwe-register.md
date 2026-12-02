@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3691 annotated sites across 35 rules. Each row is
+3692 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1015,7 +1015,7 @@ not this file.
 | `internal/netconfine/netconfine_linux_test.go:125` | the outside listener answers on every address so the test proves the confined command reaches none of them |
 | `internal/server/spire_jwt_authorities_container_test.go:258` | the test's containers reach the served API through the Docker host gateway (CWE-200) |
 
-### G103 — CWE-? (unmapped rule) (81 sites)
+### G103 — CWE-? (unmapped rule) (82 sites)
 
 | Location | Reason |
 |---|---|
@@ -1073,6 +1073,7 @@ not this file.
 | `internal/crypto/windependents/automation_windows.go:286` | live fixed IDispatch vtable, public method name, sized GUID/DISPID outputs and one bounded name (CWE-242) |
 | `internal/crypto/windependents/automation_windows.go:310` | exact IDispatch ABI, at most 16 reversed typed arguments and live sized result/exception outputs; password BSTR lease remains locked (CWE-242) |
 | `internal/crypto/windependents/automation_windows.go:332` | QueryInterface on the live returned IUnknown, exact IDispatch IID and sized output; VariantClear below releases the original reference (CWE-242) |
+| `internal/crypto/windependents/automation_windows.go:415` | QueryInterface on the live returned IUnknown, exact IDispatch IID and sized output; VariantClear releases the original reference (CWE-242) |
 | `internal/crypto/windependents/services_native_windows_test.go:135` | SDK USER_INFO_1 points only to the owned public name and live locked password buffer (CWE-242) |
 | `internal/crypto/windependents/services_native_windows_test.go:138` | exact SDK USER_INFO_1 and output scalar for a synchronous local test-account creation; password stays locked (CWE-242) |
 | `internal/crypto/windependents/services_native_windows_test.go:144` | exact name of the successfully created test-owned account; no enumeration or global cleanup (CWE-242) |
@@ -1824,7 +1825,7 @@ not this file.
 | `docs/docs_test.go:2628` | test walks the repo's own checkout; no hostile symlink exposure (CWE-367) |
 | `docs/embedded_postgres_teardown_test.go:46` | walks this repository's own test sources (CWE-22) |
 | `docs/est_differential_test.go:190` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_completeness_test.go:280` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_completeness_test.go:286` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2706,7 +2707,7 @@ not this file.
 | `docs/fuzz_shim_guard_test.go:369` | this repository's own test sources (CWE-22) |
 | `docs/nolint_gosec_guard_test.go:90` | test reads a path listed by this repository's own git index (CWE-22) |
 | `docs/operational_transfer_test.go:64` | test reads its own fixture/tempdir path (CWE-22) |
-| `docs/protect_guards_completeness_test.go:280` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_completeness_test.go:286` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
