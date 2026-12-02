@@ -34,10 +34,14 @@ const (
 	subjectPrefix = "events"
 	subjectFilter = "events.>"
 
-	readyTimeout       = 10 * time.Second
-	eventDedupWindow   = 24 * time.Hour
-	importMissingField = "events: import requires source event id and time"
+	readyTimeout            = 10 * time.Second
+	eventDedupWindow        = 24 * time.Hour
+	importMissingField      = "events: import requires source event id and time"
+	tailResponderRetryLimit = 3
+	tailResponderRetryDelay = 50 * time.Millisecond
 )
+
+var errTailResponderUnavailable = errors.New("events: tail responder temporarily unavailable")
 
 // MaxEventDataBytes bounds one original producer payload before it reaches
 // JetStream. A larger event must be split into bounded records by its producer.
@@ -1607,6 +1611,7 @@ func (l *Log) tailFrom(
 		consumerGeneration string
 		lastApplied        uint64
 		haveLastApplied    bool
+		responderRetries   int
 	)
 
 	for {
@@ -1678,6 +1683,9 @@ func (l *Log) tailFrom(
 					if readCtx.Err() != nil {
 						return readCtx.Err()
 					}
+					if isRecoverableTailConsumerError(err) {
+						return errors.Join(errTailResponderUnavailable, err)
+					}
 					return fmt.Errorf("events: tail fetch: %w", err)
 				}
 				for msg := range batch.Messages() {
@@ -1728,6 +1736,9 @@ func (l *Log) tailFrom(
 					if readCtx.Err() != nil {
 						return readCtx.Err()
 					}
+					if isRecoverableTailConsumerError(batchErr) {
+						return errors.Join(errTailResponderUnavailable, batchErr)
+					}
 					return fmt.Errorf("events: tail batch: %w", batchErr)
 				}
 				return nil
@@ -1743,9 +1754,40 @@ func (l *Log) tailFrom(
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if errors.Is(err, errTailResponderUnavailable) {
+				if responderRetries >= tailResponderRetryLimit {
+					return fmt.Errorf("events: tail responder unavailable after %d retries: %w", responderRetries, err)
+				}
+				responderRetries++
+				// Reopen and validate the shared cursor against the durable checkpoint.
+				// A temporary missing responder cannot advance or skip that checkpoint.
+				consumer = nil
+				if err := waitTailResponderRetry(ctx, tailResponderRetryDelay); err != nil {
+					return err
+				}
+				continue
+			}
 			return err
 		}
+		responderRetries = 0
 	}
+}
+
+func waitTailResponderRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func isRecoverableTailConsumerError(err error) bool {
+	return errors.Is(err, nats.ErrNoResponders) ||
+		errors.Is(err, jetstream.ErrConsumerDeleted) ||
+		errors.Is(err, jetstream.ErrConsumerNotFound)
 }
 
 func (l *Log) sharedTailConsumer(
