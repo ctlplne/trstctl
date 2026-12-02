@@ -62,7 +62,10 @@ def emit(**fields):
 if '-list' in args:
     if scenario == 'census_cancel':
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
-        pathlib.Path(os.environ['TMPDIR'], 'census-child.json').write_text(json.dumps({'parent': os.getpid(), 'child': child.pid}))
+        marker = pathlib.Path(os.environ['TMPDIR'], 'census-child.json')
+        staged = marker.with_suffix('.pending')
+        staged.write_text(json.dumps({'parent': os.getpid(), 'child': child.pid}))
+        staged.replace(marker)
         import signal
         def finish_census(*_):
             child.wait(timeout=2)
