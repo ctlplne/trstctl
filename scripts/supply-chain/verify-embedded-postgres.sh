@@ -53,8 +53,9 @@ mkdir -p "$archWorkdir"
 jar="$archWorkdir/embedded-postgres-${arch}-${ver}.jar"
 
 echo ">> downloading PostgreSQL ${ver} (${arch}) binary: ${url}"
-# Both downloads retry a transient network failure instead of failing the scan.
-curl -fsSL --retry 3 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300 "$url" -o "$jar"
+# Both Maven Central hosts serve the same coordinate. Keep the committed hash
+# check below as the authority whichever host responds.
+"$here/fetch-maven-central-jar.sh" "$url" "$jar"
 
 gotJar="$(sha256sum "$jar" | awk '{print $1}')"
 echo ">> sha256(jar ${arch} ${ver}) = ${gotJar}"
