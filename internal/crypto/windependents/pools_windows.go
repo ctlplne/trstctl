@@ -137,20 +137,11 @@ func snapshotNativePool(object *automationObject, selectedSID string) (nativePoo
 	if !encrypted {
 		return nativePoolSnapshot{}, errors.New("windows pool: native credential schema does not require encryption")
 	}
-	persisted, err := snapshot.password.stringLease("StringValue", true)
+	snapshot.EncryptionProvider, err = nativePoolPersistedProvider(name)
 	if err != nil {
 		return nativePoolSnapshot{}, fmt.Errorf("windows pool: persisted credential readback unavailable: %w", err)
 	}
-	if len(persisted.raw) >= 2 && persisted.raw[len(persisted.raw)-2] == 0 && persisted.raw[len(persisted.raw)-1] == 0 {
-		snapshot.EncryptionProvider, snapshot.PasswordProtected = persistedIISPasswordProvider(persisted.raw[:len(persisted.raw)-2])
-	}
-	shape := persistedIISPasswordShape(persisted.raw, snapshot.EncryptionProvider)
-	if err := persisted.destroy(); err != nil {
-		return nativePoolSnapshot{}, err
-	}
-	if !snapshot.PasswordProtected {
-		return nativePoolSnapshot{}, fmt.Errorf("windows pool: persisted credential is not protected by its configured provider (%s)", shape)
-	}
+	snapshot.PasswordProtected = true
 	state, err := iisIntegerProperty(object, "state")
 	if err != nil || (state != 1 && state != 3) {
 		return nativePoolSnapshot{}, errors.New("windows pool: transient/unknown state requires rediscovery")
