@@ -166,6 +166,16 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		if err != nil {
 			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
 		}
+		protectionName, err := newAutomationPublicString("isPropertyEncrypted")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = protectionName.destroy() }()
+		protection, err := property.call("SetMetadata", 1, protectionName.variant(), automationNativeBool(true))
+		protection.destroy()
+		if err != nil {
+			return fmt.Errorf("enable owned IIS password protection: %w", err)
+		}
 		value, err := manager.call("CommitChanges", 1)
 		value.destroy()
 		if err != nil {
