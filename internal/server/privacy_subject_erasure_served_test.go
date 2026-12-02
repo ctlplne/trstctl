@@ -691,7 +691,7 @@ func TestServedPrivacySubjectErasureRedactsDiscoveryJSONReadSurfaces(t *testing.
 	}
 }
 
-func TestServedPrivacyErasureDurableReceiverSurvivesRacesRetentionAndIdempotencyGC(t *testing.T) {
+func TestServedPrivacyErasureDurableReceiverSurvivesRacesAndIdempotencyGCWithRetainedSource(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL; skipped in -short")
 	}
@@ -705,27 +705,21 @@ func TestServedPrivacyErasureDurableReceiverSurvivesRacesRetentionAndIdempotency
 	reason := "erase " + subject + " and escaped " + escapedSubject
 
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "acme"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
-	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
-		string(authz.OwnersWrite), string(authz.PrivacyWrite),
-	})
 	auditKey, err := jose.GenerateRSASigningKey("privacy-durable-receiver-audit")
 	if err != nil {
 		t.Fatalf("generate audit key: %v", err)
 	}
-	log, err := openHistoryAwareEventLog(
-		ctx,
-		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		st,
-		auditKey,
-	)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, auditKey, false, nil)
 	if err != nil {
 		t.Fatalf("open event log: %v", err)
 	}
+	defer func() { _ = protection.Close() }()
 	registerServerTestTenant(t, st, log, tenantID, "acme")
-	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey})
+	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
+		string(authz.OwnersWrite), string(authz.PrivacyWrite),
+	})
+	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey, eventProtection: protection})
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("build server: %v", err)
@@ -851,11 +845,14 @@ func TestServedPrivacyErasureDurableReceiverSurvivesRacesRetentionAndIdempotency
 	}); err != nil {
 		t.Fatalf("simulate idempotency GC: %v", err)
 	}
-	if err := log.Delete(ctx, erasureEvent.Sequence); err != nil {
-		t.Fatalf("simulate live-event retention: %v", err)
+	if err := log.Delete(ctx, erasureEvent.Sequence); !errors.Is(err, events.ErrLegacyHistoryMutationUnavailable) {
+		t.Fatalf("production source physical deletion = %v, want a closed refusal", err)
+	}
+	if retained, found, err := log.EventByID(ctx, erasureEvent.ID); err != nil || !found || retained.Sequence != erasureEvent.Sequence {
+		t.Fatalf("erasure event after refused deletion = %+v found=%t err=%v", retained, found, err)
 	}
 	if err := projections.New(st).Rebuild(ctx, log); err != nil {
-		t.Fatalf("full read-model rebuild after live-event retention: %v", err)
+		t.Fatalf("full read-model rebuild after idempotency GC: %v", err)
 	}
 	if _, err := st.GetPrivacySubjectErasureOperationByEventID(ctx, tenantID, erasureEvent.ID); err != nil {
 		t.Fatalf("independent erasure operation did not survive full rebuild: %v", err)
@@ -879,11 +876,11 @@ func TestServedPrivacyErasureDurableReceiverSurvivesRacesRetentionAndIdempotency
 	}
 	replayed := invoke(command)
 	if replayed.err != nil || replayed.status != http.StatusCreated {
-		t.Fatalf("post-retention retry = status %d err %v body=%s",
+		t.Fatalf("post-GC retry = status %d err %v body=%s",
 			replayed.status, replayed.err, replayed.body)
 	}
 	if !bytes.Equal(replayed.body, first.body) {
-		t.Fatalf("post-retention canonical response changed:\nfirst=%s\nreplay=%s",
+		t.Fatalf("post-GC canonical response changed:\nfirst=%s\nreplay=%s",
 			first.body, replayed.body)
 	}
 }
