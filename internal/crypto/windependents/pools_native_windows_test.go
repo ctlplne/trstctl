@@ -155,14 +155,19 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// The IIS schema supplies the encryption provider for this property.
-		// Require it before the first write and verify the persisted value below.
-		provider, err := iisPublicMetadata(property, "encryptionProvider")
+		// The schema must guarantee encryption before the first credential write.
+		// The persisted readback below must still name its WAS provider.
+		schema, err := property.object("Schema", 2)
 		if err != nil {
-			return fmt.Errorf("read owned IIS password encryption provider: %w", err)
+			return fmt.Errorf("read owned IIS password schema: %w", err)
 		}
-		if !strings.HasPrefix(provider, "IISWASOnly") {
-			return errors.New("owned IIS password has no WAS encryption provider")
+		defer schema.destroy()
+		encrypted, err := schema.boolean("IsEncrypted")
+		if err != nil {
+			return fmt.Errorf("read owned IIS password encryption requirement: %w", err)
+		}
+		if !encrypted {
+			return errors.New("owned IIS password schema does not require encryption")
 		}
 		credential, err := newAutomationPassword(password)
 		if err != nil {
@@ -399,7 +404,8 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 1 || found[0].Name != poolName || !found[0].PasswordProtected || !found[0].WasStarted {
+	if len(found) != 1 || found[0].Name != poolName || !found[0].PasswordProtected || !found[0].WasStarted ||
+		!strings.HasPrefix(found[0].EncryptionProvider, "IISWASOnly") {
 		t.Fatal("native pool discovery/encryption/runtime state differs")
 	}
 	target := found[0]
