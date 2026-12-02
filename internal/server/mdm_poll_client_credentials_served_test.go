@@ -22,7 +22,7 @@ import (
 func TestServedIntuneScheduleCarriesTheAppRegistrationToTheRelay(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	seedMDMTestRelay(t, h)
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
 	const directory, clientID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
 	base := map[string]any{
 		"mdm": "intune", "base_url": "https://graph.microsoft.com", "token_ref": servedMDMSecretRef,

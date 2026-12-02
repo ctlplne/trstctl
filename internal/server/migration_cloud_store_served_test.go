@@ -63,7 +63,7 @@ func TestServedMigrationCarriesACloudStoreFromTheControlPlane(t *testing.T) {
 	}
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write", "identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read")
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
 
 	// The predecessor reaches the store the ordinary way: issued, then
 	// delivered by the control plane as a fingerprint-named certificate the

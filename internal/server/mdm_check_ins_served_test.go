@@ -78,7 +78,7 @@ func TestServedMDMDeviceCheckInBehindApprovalN9(t *testing.T) {
 		}
 		seedApplicationSecretFixture(t, h.store, h.tenant, name, sealed)
 	}
-	requester := seedScopedTokenSubject(t, h.store, h.tenant, "mdm-requester", "certs:write", "certs:read")
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "mdm-requester", "certs:write", "certs:read", "secrets:read")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "mdm-reviewer", "certs:issue")
 	call := func(token, method, path, key string, body any, want int) []byte {
 		t.Helper()

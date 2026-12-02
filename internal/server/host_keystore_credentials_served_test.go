@@ -42,7 +42,7 @@ func TestServedHostKeystoreIssuanceAndRenewalRedeemOnlyManagementCredential(t *t
 		t.Fatal(err)
 	}
 	seedApplicationSecretFixture(t, h.store, h.tenant, referenceName, sealed)
-	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "connectors:write", "certs:issue", "profiles:write", "identities:write")
+	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "connectors:write", "certs:issue", "profiles:write", "identities:write", "secrets:read")
 	post := func(path string, body any, want int) map[string]json.RawMessage {
 		t.Helper()
 		code, raw := secretsReq(t, h.servedHarness, http.MethodPost, path, token, body)
