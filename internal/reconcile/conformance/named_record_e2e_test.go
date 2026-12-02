@@ -175,12 +175,22 @@ func TestE2E_NamedRecordRuntimeRecordsScopedWitness(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rt.BackgroundWorkers[0].Run(workerCtx) }()
 	deadline := time.Now().Add(60 * time.Second)
-	for countEventsOfType(t, h.log, witness.EventTypeWitnessRecorded) == 0 ||
-		countEventsOfType(t, h.log, quarantine.EventTypeEntered) == 0 {
+	for {
+		witnesses := countEventsOfType(t, h.log, witness.EventTypeWitnessRecorded)
+		entries := countEventsOfType(t, h.log, quarantine.EventTypeEntered)
+		open, stateErr := rt.QuarantineState.HasOpenTenantQuarantine(h.ctx, h.tenant)
+		if stateErr != nil {
+			cancel()
+			<-done
+			t.Fatalf("runtime quarantine admission state unavailable: %v", stateErr)
+		}
+		if witnesses > 0 && entries > 0 && open {
+			break
+		}
 		if time.Now().After(deadline) {
 			cancel()
 			<-done
-			t.Fatal("runtime witness recording and quarantine did not complete")
+			t.Fatalf("runtime witness recording and quarantine admission did not complete: witnesses=%d entries=%d admission_open=%t", witnesses, entries, open)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

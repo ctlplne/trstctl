@@ -132,16 +132,24 @@ func TestE2E_StoreBackedAuthoritiesRoundToWitness(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rt.BackgroundWorkers[0].Run(workerCtx) }()
 	deadline := time.Now().Add(60 * time.Second)
-	// A witness is durable before its quarantine admission finishes. Wait for
-	// both effects before stopping the worker; otherwise this test can cancel
-	// admission itself and then mistake its own cancellation for a product loss.
-	for countEventsOfType(t, h.log, witness.EventTypeWitnessRecorded) == 0 ||
-		countEventsOfType(t, h.log, quarantine.EventTypeEntered) == 0 {
+	// The appended quarantine event precedes its admission-state update. Wait
+	// for both before stopping the worker and checking tenant-scoped admission.
+	for {
+		witnesses := countEventsOfType(t, h.log, witness.EventTypeWitnessRecorded)
+		entries := countEventsOfType(t, h.log, quarantine.EventTypeEntered)
+		open, stateErr := rt.QuarantineState.HasOpenTenantQuarantine(h.ctx, h.tenant)
+		if stateErr != nil {
+			cancel()
+			<-done
+			t.Fatalf("runtime quarantine admission state unavailable: %v", stateErr)
+		}
+		if witnesses > 0 && entries > 0 && open {
+			break
+		}
 		if time.Now().After(deadline) {
 			cancel()
 			<-done
-			t.Fatal("witness recording and quarantine admission did not both complete within 60s " +
-				"after the scheduled round observed seeded divergence")
+			t.Fatalf("witness recording and quarantine admission did not complete within 60s: witnesses=%d entries=%d admission_open=%t", witnesses, entries, open)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
