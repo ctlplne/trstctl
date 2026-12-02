@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -20,7 +22,13 @@ func TestSecretSyncWorkerExactSourceSurvivesColdRestartAndRefusesProjectionDrift
 	const tenant = "11111111-1111-4111-8111-111111111178"
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "nats")
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: dir})
+	kek, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x78}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(kek.Destroy)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: dir},
+		secretSyncFixtureAdmission(kek, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +44,15 @@ func TestSecretSyncWorkerExactSourceSurvivesColdRestartAndRefusesProjectionDrift
 		SecretName: "test/source", SecretVersion: 1, Target: "ci", RemoteKey: "TOKEN",
 		ValueDigest: "digest", IdempotencyKey: "sync-job-1", RequestBinding: "request-1",
 	}
+	sealed, err := seal.Seal(kek, []byte("source fixture value"), secretSyncAAD(tenant, job.Target, job.ID, job.RemoteKey))
+	if err != nil {
+		t.Fatal(err)
+	}
 	queued := projections.SecretSyncQueued{
 		TenantEpoch: job.TenantEpoch, ID: job.ID, SecretName: job.SecretName,
 		SecretVersion: job.SecretVersion, Target: job.Target, RemoteKey: job.RemoteKey,
 		ValueDigest: job.ValueDigest, IdempotencyKey: job.IdempotencyKey,
-		RequestBinding: job.RequestBinding, Sealed: []byte("sealed test payload"),
+		RequestBinding: job.RequestBinding, Sealed: sealed,
 	}
 	data, err := json.Marshal(queued)
 	if err != nil {

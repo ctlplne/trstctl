@@ -240,7 +240,9 @@ func TestDurableSecretSyncBindsCallerAndSkipsDeliveredRedelivery(t *testing.T) {
 	const tenant = "11111111-1111-4111-8111-111111111124"
 	ctx := context.Background()
 	st := newServerTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")})
+	kek := newSecretSyncFixtureKey(t, st, 0x73)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")},
+		secretSyncFixtureAdmission(kek, kek.access))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,18 +255,13 @@ func TestDurableSecretSyncBindsCallerAndSkipsDeliveredRedelivery(t *testing.T) {
 	if err := projections.New(st).Apply(ctx, tenantEvent); err != nil {
 		t.Fatal(err)
 	}
-	kek, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x73}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(kek.Destroy)
 	value := []byte("one durable sync value")
 	const (
 		target  = "github-production"
 		binding = "sha256:principal-a-secret-name-target-key"
 		idemKey = "durable-secret-sync"
 	)
-	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, binding, value, nil); err != nil {
+	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, binding, value, kek.access); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := st.ListSecretSyncJobsPage(ctx, tenant, target, store.SecretSyncJobPending, "", 10)
@@ -291,7 +288,7 @@ func TestDurableSecretSyncBindsCallerAndSkipsDeliveredRedelivery(t *testing.T) {
 	}
 	pusher := &outboxSyncPusher{}
 	dispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenant: {
 			target: secretsync.NewTarget(target, pusher),
 		}},
@@ -324,10 +321,10 @@ func TestDurableSecretSyncBindsCallerAndSkipsDeliveredRedelivery(t *testing.T) {
 	}
 	// Exact replay after response/outbox GC is answered from the durable command
 	// binding and never recreates the external intent.
-	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, binding, value, nil); err != nil {
+	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, binding, value, kek.access); err != nil {
 		t.Fatalf("exact replay after outbox GC: %v", err)
 	}
-	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, "sha256:principal-b-secret-name-target-key", value, nil); !errors.Is(err, store.ErrIdempotencyConflict) {
+	if err := queueSecretSyncEvent(ctx, st, log, kek, tenant, "production/deploy", 7, target, "DEPLOY_TOKEN", idemKey, "sha256:principal-b-secret-name-target-key", value, kek.access); !errors.Is(err, store.ErrIdempotencyConflict) {
 		t.Fatalf("changed principal after GC error=%v, want conflict", err)
 	}
 	queuedEvents := 0
@@ -344,11 +341,13 @@ func TestDurableSecretSyncBindsCallerAndSkipsDeliveredRedelivery(t *testing.T) {
 	}
 }
 
-func newAUD109SecretSyncFixture(t *testing.T, tenantID string) (*store.Store, *events.Log, *seal.LocalKEK) {
+func newAUD109SecretSyncFixture(t *testing.T, tenantID string) (*store.Store, *events.Log, *secretSyncFixtureKey) {
 	t.Helper()
 	ctx := context.Background()
 	st := newServerTestStore(t)
-	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")})
+	kek := newSecretSyncFixtureKey(t, st, 0x79)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")},
+		secretSyncFixtureAdmission(kek, kek.access))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,11 +360,6 @@ func newAUD109SecretSyncFixture(t *testing.T, tenantID string) (*store.Store, *e
 	if err := projections.New(st).Apply(ctx, registered); err != nil {
 		t.Fatal(err)
 	}
-	kek, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x79}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(kek.Destroy)
 	return st, log, kek
 }
 
@@ -373,13 +367,13 @@ func queueAUD109SecretSync(
 	t *testing.T,
 	st *store.Store,
 	log *events.Log,
-	kek seal.KeyWrapper,
+	kek *secretSyncFixtureKey,
 	tenantID, idempotencyKey, remoteKey string,
 ) (store.SecretSyncJob, orchestrator.Message) {
 	t.Helper()
 	ctx := context.Background()
 	if err := queueSecretSyncEvent(ctx, st, log, kek, tenantID, "production/database", 1,
-		"ci", remoteKey, idempotencyKey, "binding:"+idempotencyKey, []byte("value:"+idempotencyKey), nil); err != nil {
+		"ci", remoteKey, idempotencyKey, "binding:"+idempotencyKey, []byte("value:"+idempotencyKey), kek.access); err != nil {
 		t.Fatal(err)
 	}
 	jobID := currentSecretSyncJobIDForTest(t, st, tenantID, idempotencyKey)
@@ -417,7 +411,7 @@ func TestSecretSyncConnectionRefusalDoesNotFenceRecoveredSuccess(t *testing.T) {
 		config.SecretSyncTargetConfig{TenantID: tenantID, ID: "ci", Type: "generic-ci-json",
 			Endpoint: "http://" + address, Provider: "ci", AllowInsecureLoopback: true},
 		integrationCredentialResolver{}, nil, st, log, nil))
-	dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek,
+	dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {"ci": target}}}
 	if handled, err := dispatcher.Deliver(ctx, firstMessage); !handled || err == nil {
 		t.Fatalf("closed receiver delivered=(%t,%v), want a retryable connection error", handled, err)
@@ -534,9 +528,10 @@ func TestSecretSyncSameNamedTargetsAreTenantCapacityIsolatedAUD110(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	st := newServerTestStore(t)
+	kek := newSecretSyncFixtureKey(t, st, 0x7a)
 	log, err := eventstest.OpenFixture(ctx, config.NATS{
 		Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats"),
-	})
+	}, secretSyncFixtureAdmission(kek, kek.access))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,17 +552,11 @@ func TestSecretSyncSameNamedTargetsAreTenantCapacityIsolatedAUD110(t *testing.T)
 			t.Fatal(applyErr)
 		}
 	}
-	kek, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x7a}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(kek.Destroy)
-
 	queue := func(tenantID, key, idempotencyKey string) string {
 		t.Helper()
 		if err := queueSecretSyncEvent(ctx, st, log, kek, tenantID,
 			"production/aud110", 1, "ci", key, idempotencyKey,
-			"binding:"+idempotencyKey, []byte("value:"+idempotencyKey), nil); err != nil {
+			"binding:"+idempotencyKey, []byte("value:"+idempotencyKey), kek.access); err != nil {
 			t.Fatal(err)
 		}
 		return currentSecretSyncJobIDForTest(t, st, tenantID, idempotencyKey)
@@ -591,7 +580,7 @@ func TestSecretSyncSameNamedTargetsAreTenantCapacityIsolatedAUD110(t *testing.T)
 	pusherA := newAUD110SyncPusher(releaseA)
 	pusherB := newAUD110SyncPusher(nil)
 	secretDispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{
 			tenantA: {"ci": secretsync.NewTarget("ci", pusherA)},
 			tenantB: {"ci": secretsync.NewTarget("ci", pusherB)},
@@ -706,7 +695,7 @@ func TestSecretSyncRetainedTenantOffboardBlocksReceiverIOBeforeSQLProjectionAUD1
 
 	pusher := &outboxSyncPusher{}
 	dispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -845,7 +834,7 @@ func TestSecretSyncTerminalFailureRequiresExactRetainedQueuedAuthorityAUD109(t *
 	const tenantID = "11111111-1111-4111-8111-111111111109"
 	ctx := context.Background()
 	st, log, kek := newAUD109SecretSyncFixture(t, tenantID)
-	dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek}
+	dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access}
 	definite := orchestrator.DefiniteNoEffect(errors.New("local receiver prerequisite is absent"))
 
 	valid, validMessage := queueAUD109SecretSync(t, st, log, kek, tenantID, "terminal-valid", "TOKEN_VALID")
@@ -899,7 +888,7 @@ func TestSecretSyncAmbiguousMaxAttemptKeepsFIFOBarrierAUD109(t *testing.T) {
 	}
 	pusher := &outboxSyncPusher{err: errors.New("receiver response was lost; outcome is unknown")}
 	secretDispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1001,8 +990,8 @@ func TestSecretSyncTerminalChoiceSerializesAcrossReplicasAUD109(t *testing.T) {
 	if token != 1 || !proceed {
 		t.Fatalf("receiver start = (%d, %t), want (1, true)", token, proceed)
 	}
-	delivered := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek}
-	failed := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek}
+	delivered := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access}
+	failed := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access}
 
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -1094,7 +1083,7 @@ func TestSecretSyncDualTerminalHistoryFailsBeforeReceiverIOAUD109(t *testing.T) 
 	}
 	pusher := &outboxSyncPusher{}
 	dispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1137,7 +1126,7 @@ func TestSecretSyncExpiredLeaseOverlapRetainsOneTerminalChoiceAUD109(t *testing.
 	var receiverDoneOnce sync.Once
 	pusher := &outboxSyncPusher{}
 	deliveredDispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1176,7 +1165,7 @@ func TestSecretSyncExpiredLeaseOverlapRetainsOneTerminalChoiceAUD109(t *testing.
 	}
 
 	terminalReady := make(chan struct{})
-	failedDispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek}
+	failedDispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access}
 	failedHandler := &aud109TerminalBarrierHandler{
 		base:    &issuanceDispatcher{secretIntegrations: failedDispatcher},
 		ready:   terminalReady,
@@ -1303,7 +1292,7 @@ func TestSecretSyncPriorAmbiguousAttemptBlocksSuccessorAfterPredecessorSucceedsA
 
 	pusher := &outboxSyncPusher{err: errors.New("receiver response was lost; prior outcome is unknown")}
 	dispatcher := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1393,7 +1382,7 @@ func TestSecretSyncOnlyFirstTypedNoNetworkStartCanAuthorizeFailureAUD109(t *test
 		job, message := queueAUD109SecretSync(t, st, log, kek, tenantID, "first-no-network", "TOKEN")
 		pusher := &outboxSyncPusher{err: cloudauth.OfflineDisabled("AWS")}
 		dispatcher := &secretIntegrationOutboxDispatcher{
-			store: st, log: log, kek: kek,
+			store: st, log: log, kek: kek, tenantCrypto: kek.access,
 			syncTargets: SecretSyncTargetRegistry{tenantID: {
 				"ci": secretsync.NewTarget("ci", pusher),
 			}},
@@ -1423,7 +1412,7 @@ func TestSecretSyncOnlyFirstTypedNoNetworkStartCanAuthorizeFailureAUD109(t *test
 		job, message := queueAUD109SecretSync(t, st, log, kek, tenantID, "prior-before-no-network", "TOKEN")
 		pusher := &outboxSyncPusher{err: errors.New("receiver response lost")}
 		dispatcher := &secretIntegrationOutboxDispatcher{
-			store: st, log: log, kek: kek,
+			store: st, log: log, kek: kek, tenantCrypto: kek.access,
 			syncTargets: SecretSyncTargetRegistry{tenantID: {
 				"ci": secretsync.NewTarget("ci", pusher),
 			}},
@@ -1825,7 +1814,7 @@ func TestSecretSyncFailureAuthorityCrashReconstructsExactEventWithoutIOAUD109(t 
 	job, message := queueAUD109SecretSync(t, st, log, kek, tenantID, "authority-before-append", "TOKEN")
 	crash := errors.New("crash after durable failure authority")
 	terminal := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		afterSecretSyncFailureAuthority: func(_ context.Context, authority store.SecretSyncReceiverAuthority) error {
 			if authority.EffectState != store.SecretSyncReceiverFailureAuthorized ||
 				authority.ReceiverIOStarts != 0 || authority.FailureDetail != closedFailure ||
@@ -1852,7 +1841,7 @@ func TestSecretSyncFailureAuthorityCrashReconstructsExactEventWithoutIOAUD109(t 
 	message.Attempts++
 	pusher := &outboxSyncPusher{}
 	restarted := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1887,7 +1876,7 @@ func TestSecretSyncFailedAppendBeforeProjectionStopsPausedOldGenerationAUD109(t 
 	release := make(chan struct{})
 	pusher := &outboxSyncPusher{}
 	oldGeneration := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		syncTargets: SecretSyncTargetRegistry{tenantID: {
 			"ci": secretsync.NewTarget("ci", pusher),
 		}},
@@ -1911,7 +1900,7 @@ func TestSecretSyncFailedAppendBeforeProjectionStopsPausedOldGenerationAUD109(t 
 
 	crash := errors.New("crash after failed append before projection")
 	terminal := &secretIntegrationOutboxDispatcher{
-		store: st, log: log, kek: kek,
+		store: st, log: log, kek: kek, tenantCrypto: kek.access,
 		afterCanonicalAppend: func(event events.Event) error {
 			if event.ID != store.SecretSyncFailedEventID(tenantID, job.ID) {
 				return fmt.Errorf("unexpected canonical event %s", event.ID)
@@ -1954,7 +1943,7 @@ func TestSecretSyncPurgedTerminalRebuildUsesProductionDispatcherWithoutOldIOAUD1
 			st, log, kek := newAUD109SecretSyncFixture(t, tenantID)
 			old, _ := queueAUD109SecretSync(t, st, log, kek, tenantID, "purged-old-"+string(terminalStatus), "TOKEN_OLD")
 			newer, _ := queueAUD109SecretSync(t, st, log, kek, tenantID, "purged-new-"+string(terminalStatus), "TOKEN_NEW")
-			dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek}
+			dispatcher := &secretIntegrationOutboxDispatcher{store: st, log: log, kek: kek, tenantCrypto: kek.access}
 			if terminalStatus == store.SecretSyncJobDelivered {
 				_, proceed, err := st.BeginSecretSyncReceiverIO(
 					ctx, tenantID, old.TenantEpoch, old.ID, old.OutboxID, nil)
