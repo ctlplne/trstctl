@@ -95,7 +95,8 @@ else:
 """
             )
             docker.chmod(0o755)
-            (root / "seq").write_text("#!/bin/sh\n/usr/bin/seq 1 100\n")
+            # Twenty fixture rounds retain the 15-read stable window and bound failure cases.
+            (root / "seq").write_text("#!/bin/sh\n/usr/bin/seq 1 20\n")
             (root / "sleep").write_text("#!/bin/sh\nexit 0\n")
             (root / "seq").chmod(0o755)
             (root / "sleep").chmod(0o755)
