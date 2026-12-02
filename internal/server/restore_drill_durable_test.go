@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantseal"
 )
 
 func TestRestoreDrillRunPersistsSignedTenantHistoryAndSurvivesColdRebuild(t *testing.T) {
@@ -28,14 +29,21 @@ func TestRestoreDrillRunPersistsSignedTenantHistoryAndSurvivesColdRebuild(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.BootstrapRestoreAdmission(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admissionProjector := projections.New(st, projections.WithRestoreDrillVerificationKeys(key.JWKS()))
 	log, err := openHistoryAwareEventLog(ctx, config.NATS{
 		Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats"),
-	}, st, key)
+	}, st, key, events.WithRequiredAppendAdmission(),
+		restoreEventIngressOptionWithCustody(st, func() tenantseal.Access { return publicJournalIngressAccess{} },
+			func() *projections.Projector { return admissionProjector }))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	projector := projections.New(st, projections.WithRestoreDrillVerificationKeys(key.JWKS()))
+	projector := projections.New(st, projections.WithRestoreDrillVerificationKeys(key.JWKS()),
+		projections.WithCanonicalEventSource(log))
 	registered, err := log.Append(ctx, events.Event{
 		ID: "restore-drill-served-tenant", Type: projections.EventTenantRegistered,
 		TenantID: servedTestTenant, Time: time.Unix(100, 0).UTC(),
