@@ -46,38 +46,6 @@ func iisChild(element *automationObject, name string) (*automationObject, error)
 	defer func() { _ = key.destroy() }()
 	return children.object("Item", 2, key.variant())
 }
-func iisMetadata(property *automationObject, name string) (automationVariant, error) {
-	key, err := newAutomationPublicString(name)
-	if err != nil {
-		return automationVariant{}, err
-	}
-	defer func() { _ = key.destroy() }()
-	return property.call("GetMetadata", 1, key.variant())
-}
-func iisBooleanMetadata(property *automationObject, name string) (bool, error) {
-	value, err := iisMetadata(property, name)
-	if err != nil {
-		return false, err
-	}
-	defer value.destroy()
-	return value.boolean()
-}
-func iisPublicMetadata(property *automationObject, name string) (string, error) {
-	value, err := iisMetadata(property, name)
-	if err != nil {
-		return "", err
-	}
-	if value.VT != 8 {
-		value.destroy()
-		return "", errors.New("windows pool: native metadata is not text")
-	}
-	text, err := takeAutomationBSTR(value.Value, false)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = text.destroy() }()
-	return text.publicText()
-}
 func hashIISValue(buffer *poolHashBuffer, value *automationVariant) error {
 	var kind [2]byte
 	binary.LittleEndian.PutUint16(kind[:], value.VT)
