@@ -1168,7 +1168,11 @@ func launchedBinarySpecForManifest(repo string, manifest Manifest) (launchedBina
 }
 
 func runtimeCacheKey(profileName string, entry Entry) string {
-	return strings.Join([]string{profileName, entry.Runtime.Package, entry.Runtime.Test}, "\x00")
+	parts := []string{profileName, entry.Runtime.Package, entry.Runtime.Test}
+	if entry.Runtime.SplitByEntry {
+		parts = append(parts, entry.ID)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func groupRuntimeEntries(manifest Manifest, selectedID string, selectionActive bool) map[string][]Entry {

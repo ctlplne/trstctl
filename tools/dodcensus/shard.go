@@ -61,7 +61,7 @@ func loadShardWeights(repo string) (shardWeights, error) {
 func shardGroupKey(manifest Manifest, entry Entry) string {
 	profileName, _ := resolvedProfile(manifest, entry)
 	if runtimeConfigured(entry.Runtime) {
-		return strings.Join([]string{profileName, entry.Runtime.Package, entry.Runtime.Test}, " ")
+		return strings.ReplaceAll(runtimeCacheKey(profileName, entry), "\x00", " ")
 	}
 	return "entry " + entry.ID
 }

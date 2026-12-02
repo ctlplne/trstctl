@@ -133,6 +133,74 @@ func TestShardOwnersKeepGroupsWholeAndBalanceByMeasuredSeconds(t *testing.T) {
 	}
 }
 
+func TestSplitRuntimeGroupKeepsIndependentProofsAcrossShards(t *testing.T) {
+	entry := func(id string) Entry {
+		return Entry{ID: id, Runtime: RuntimeProof{
+			Package: "./internal/server", Test: "TestDODNativeConnectorsProductionAssembly",
+			SplitByEntry: true,
+		}}
+	}
+	manifest := Manifest{
+		DefaultBuildProfile: "static",
+		BuildProfiles:       map[string]BuildProfile{"static": testStaticProfile()},
+		Entries:             []Entry{entry("connector.nginx"), entry("connector.apache")},
+	}
+	weights := shardWeights{Seconds: map[string]float64{
+		"static ./internal/server TestDODNativeConnectorsProductionAssembly connector.nginx":  30,
+		"static ./internal/server TestDODNativeConnectorsProductionAssembly connector.apache": 30,
+	}}
+	owners, loads, err := shardOwners(manifest, weights, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owners["connector.nginx"] == owners["connector.apache"] || !reflect.DeepEqual(loads, []float64{30, 30}) {
+		t.Fatalf("independent proof groups were not balanced: owners %v loads %v", owners, loads)
+	}
+	groups := groupRuntimeEntries(manifest, "", false)
+	if len(groups) != 2 {
+		t.Fatalf("expected two independent runtime proof groups, got %d", len(groups))
+	}
+	for key, members := range groups {
+		if len(members) != 1 || runtimeCacheKey("static", members[0]) != key {
+			t.Fatalf("runtime proof group %q did not retain one independent expectation: %+v", key, members)
+		}
+	}
+}
+
+func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	manifest, err := loadManifest(filepath.Join(repo, shippedManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weights, err := loadShardWeights(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, _, err := shardOwners(manifest, weights, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := groupRuntimeEntries(manifest, "", false)
+	count := 0
+	shards := map[int]bool{}
+	for _, entry := range manifest.Entries {
+		if entry.Runtime.Test != "TestDODNativeConnectorsProductionAssembly" {
+			continue
+		}
+		count++
+		profile, _ := resolvedProfile(manifest, entry)
+		members := groups[runtimeCacheKey(profile, entry)]
+		if len(members) != 1 || members[0].ID != entry.ID {
+			t.Errorf("connector %s shares a runtime proof group with %d entries", entry.ID, len(members))
+		}
+		shards[owners[entry.ID]] = true
+	}
+	if count != 25 || len(shards) != 4 {
+		t.Errorf("connector proofs: %d rows across %d shards, want 25 across 4", count, len(shards))
+	}
+}
+
 // Two shards each run only their own runtime group and mark the other row not
 // evaluated; merging their receipts gives the receipt a whole run writes.
 func TestShardedCensusMergesToTheWholeRunReceipt(t *testing.T) {

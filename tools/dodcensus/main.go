@@ -170,13 +170,14 @@ type AssemblyProof struct {
 // use the resulting Handler, call the typed proof helper, execute, not skip, and
 // emit the exact served receipt.
 type RuntimeProof struct {
-	Package     string `json:"package,omitempty"`
-	Test        string `json:"test,omitempty"`
-	File        string `json:"file,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	Method      string `json:"method,omitempty"`
-	Path        string `json:"path,omitempty"`
-	SubstrateID string `json:"substrate_id,omitempty"`
+	Package      string `json:"package,omitempty"`
+	Test         string `json:"test,omitempty"`
+	File         string `json:"file,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	Method       string `json:"method,omitempty"`
+	Path         string `json:"path,omitempty"`
+	SubstrateID  string `json:"substrate_id,omitempty"`
+	SplitByEntry bool   `json:"split_by_entry,omitempty"`
 }
 
 type checkEvidence struct {
@@ -733,7 +734,7 @@ func normalizedProfiles(profiles map[string]BuildProfile) map[string]BuildProfil
 }
 
 func runtimeConfigured(proof RuntimeProof) bool {
-	return proof.Package != "" || proof.Test != "" || proof.File != "" || proof.Mode != "" || proof.Method != "" || proof.Path != "" || proof.SubstrateID != ""
+	return proof.Package != "" || proof.Test != "" || proof.File != "" || proof.Mode != "" || proof.Method != "" || proof.Path != "" || proof.SubstrateID != "" || proof.SplitByEntry
 }
 
 func artifactConfigured(proof ArtifactProof) bool {
