@@ -41,30 +41,22 @@ const (
 	dodPQCTenant = "d0d00000-0000-4000-8000-000000000501"
 )
 
-// TestDODPQCProductionAssembly launches the exact full cmd/trstctl artifact for
-// each PQC census row. No test constructs Deps, a connector registry, protocol
-// server, licensed signer, SPIFFE issuer, or migration service.
-func TestDODPQCProductionAssembly(t *testing.T) {
-	only := dodPQCSelection(t,
-		"pqc_end_to_end.pure_mldsa_leaf_stock_clients",
-		"pqc_end_to_end.multikey_spiffe_hybrid_svid",
-		"pqc_end_to_end.automated_rollout_tls_findings",
-	)
-	if only == "" || only == "pqc_end_to_end.pure_mldsa_leaf_stock_clients" {
-		t.Run("pure_mldsa_leaf_stock_clients", func(t *testing.T) {
-			dodRunPureMLDSAProof(t)
-		})
-	}
-	if only == "" || only == "pqc_end_to_end.multikey_spiffe_hybrid_svid" {
-		t.Run("multikey_spiffe_hybrid_svid", func(t *testing.T) {
-			dodRunMultiKeySPIFFEProof(t)
-		})
-	}
-	if only == "" || only == "pqc_end_to_end.automated_rollout_tls_findings" {
-		t.Run("automated_rollout_tls_findings", func(t *testing.T) {
-			dodRunAutomatedTLSRolloutProof(t)
-		})
-	}
+// Each proof launches the exact full cmd/trstctl artifact and owns its process
+// cleanup. No proof constructs Deps, a connector registry, protocol server,
+// licensed signer, SPIFFE issuer, or migration service.
+func TestDODPureMLDSALeafProductionAssembly(t *testing.T) {
+	dodPQCSelection(t, "pqc_end_to_end.pure_mldsa_leaf_stock_clients")
+	dodRunPureMLDSAProof(t)
+}
+
+func TestDODHybridSVIDProductionAssembly(t *testing.T) {
+	dodPQCSelection(t, "pqc_end_to_end.multikey_spiffe_hybrid_svid")
+	dodRunMultiKeySPIFFEProof(t)
+}
+
+func TestDODAutomatedTLSRolloutProductionAssembly(t *testing.T) {
+	dodPQCSelection(t, "pqc_end_to_end.automated_rollout_tls_findings")
+	dodRunAutomatedTLSRolloutProof(t)
 }
 
 func dodPQCSelection(t *testing.T, allowed ...string) string {

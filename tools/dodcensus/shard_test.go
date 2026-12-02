@@ -177,7 +177,7 @@ func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, _, err := shardOwners(manifest, weights, 5)
+	owners, _, err := shardOwners(manifest, weights, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,8 +196,42 @@ func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
 		}
 		shards[owners[entry.ID]] = true
 	}
-	if count != 25 || len(shards) != 5 {
-		t.Errorf("connector proofs: %d rows across %d shards, want 25 across 5", count, len(shards))
+	if count != 25 || len(shards) < 5 {
+		t.Errorf("connector proofs: %d rows across %d shards, want 25 across at least 5", count, len(shards))
+	}
+}
+
+func TestShippedPQCProofsOwnIndependentRuntimeGroups(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	manifest, err := loadManifest(filepath.Join(repo, shippedManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := groupRuntimeEntries(manifest, "", false)
+	want := map[string]string{
+		"pqc_end_to_end.pure_mldsa_leaf_stock_clients":  "TestDODPureMLDSALeafProductionAssembly",
+		"pqc_end_to_end.multikey_spiffe_hybrid_svid":    "TestDODHybridSVIDProductionAssembly",
+		"pqc_end_to_end.automated_rollout_tls_findings": "TestDODAutomatedTLSRolloutProductionAssembly",
+	}
+	for id, test := range want {
+		found := false
+		for _, entry := range manifest.Entries {
+			if entry.ID != id {
+				continue
+			}
+			found = true
+			if entry.Runtime.Test != test {
+				t.Errorf("%s runtime test = %q, want %q", id, entry.Runtime.Test, test)
+			}
+			profile, _ := resolvedProfile(manifest, entry)
+			members := groups[runtimeCacheKey(profile, entry)]
+			if len(members) != 1 || members[0].ID != id {
+				t.Errorf("%s runtime group contains %+v, want only its own proof", id, members)
+			}
+		}
+		if !found {
+			t.Errorf("missing shipped PQC proof %s", id)
+		}
 	}
 }
 
@@ -211,7 +245,7 @@ func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, loads, err := shardOwners(manifest, weights, 5)
+	owners, loads, err := shardOwners(manifest, weights, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +254,7 @@ func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
 			t.Errorf("shard %d plans %.0fs of proof work, leaving too little of the 20-minute job for setup", shard, seconds)
 		}
 	}
-	longProofs := []string{"hsm_kms.runtime", "connector.registry", "connector.apache", "connector.nginx", "connector.caddy"}
+	longProofs := []string{"pqc_end_to_end.pure_mldsa_leaf_stock_clients", "hsm_kms.runtime", "connector.registry", "connector.apache", "connector.nginx", "connector.caddy"}
 	seen := map[int]string{}
 	for _, id := range longProofs {
 		owner, ok := owners[id]

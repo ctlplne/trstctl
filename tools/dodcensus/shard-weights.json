@@ -1,10 +1,12 @@
 {
-  "source": "measured: completed runtime groups from CI run 46935282630 (2026-12-02), with remaining groups from CI runs 46931163590 (2026-12-02), 41943195126 (2026-11-05), and 41439816582 (2026-11-02); a group that failed counts the time it ran; unmeasured focused connector groups retain a conservative 30s planning weight",
+  "source": "measured: completed runtime groups from CI run 46935282630 (2026-12-02), individual PQC proofs from CI run 46957917716 (2026-12-02), with remaining groups from CI runs 46931163590 (2026-12-02), 41943195126 (2026-11-05), and 41439816582 (2026-11-02); a group that failed counts the time it ran; unmeasured focused connector groups retain a conservative 30s planning weight",
   "seconds": {
     "pkcs11_cgo ./internal/server TestDODManagedKeyProductionAssembly": 573,
     "static ./cmd/trstctl TestDODConnectorRightSizeProductionAssembly": 154,
     "static ./cmd/trstctl TestDODKMIPProductionAssembly": 30,
-    "static ./cmd/trstctl TestDODPQCProductionAssembly": 223,
+    "static ./cmd/trstctl TestDODAutomatedTLSRolloutProductionAssembly": 41,
+    "static ./cmd/trstctl TestDODHybridSVIDProductionAssembly": 33,
+    "static ./cmd/trstctl TestDODPureMLDSALeafProductionAssembly": 598,
     "static ./internal/server TestDODBreakglassRotationProductionAssembly": 13,
     "static ./internal/server TestDODCodeSigningProductionAssembly": 12,
     "static ./internal/server TestDODEvalProtocolProfileProductionAssembly": 13,
