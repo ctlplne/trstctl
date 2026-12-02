@@ -36,25 +36,21 @@ func TestServedPrivacyRetentionWorkerPseudonymizesStalePII(t *testing.T) {
 	const rawSubject = "alice.retention@example.com"
 
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "acme"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
+	auditKey, err := jose.GenerateRSASigningKey("privacy-003-audit")
+	if err != nil {
+		t.Fatalf("generate audit key: %v", err)
 	}
+	log, err := openHistoryAwarePublicEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, auditKey)
+	if err != nil {
+		t.Fatalf("open history-aware event log: %v", err)
+	}
+	registerServerTestTenant(t, st, log, tenantID, "acme")
 	if err := seedStalePIIRows(t, ctx, st, tenantID, rawSubject); err != nil {
 		t.Fatalf("seed stale rows: %v", err)
 	}
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-retention-admin", []string{
 		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AuditRead),
 	})
-
-	auditKey, err := jose.GenerateRSASigningKey("privacy-003-audit")
-	if err != nil {
-		t.Fatalf("generate audit key: %v", err)
-	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, auditKey)
-	if err != nil {
-		t.Fatalf("open history-aware event log: %v", err)
-	}
-	registerServerTestTenant(t, st, log, tenantID, "acme")
 	// Historical certificate metadata needs retained events and ordered receipts.
 	seedRetainedPrivacyCertificate(t, ctx, st, log, tenantID, rawSubject)
 	srv, err := Build(ctx, Deps{
@@ -502,7 +498,7 @@ func seedRetainedPrivacyCertificate(t *testing.T, ctx context.Context, st *store
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := projections.New(st).Apply(ctx, event); err != nil {
+		if err := projections.New(st, projections.WithCanonicalEventSource(log)).Apply(ctx, event); err != nil {
 			t.Fatal(err)
 		}
 	}

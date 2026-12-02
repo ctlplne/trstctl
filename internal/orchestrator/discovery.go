@@ -1360,6 +1360,19 @@ func (o *Orchestrator) emitDiscoveryDiagnosticEvent(ctx context.Context, next ev
 				(next.ID != "" && (canonical.ID != next.ID || !matches(canonical, next))) {
 				return fmt.Errorf("%w: canonical discovery diagnostic receipt differs", store.ErrIdempotencyConflict)
 			}
+			if found {
+				applied, err := o.store.ProjectionAppliedEventReceiptTx(readCtx, tx,
+					canonical.TenantID, canonical.ID, canonical.Sequence)
+				if err != nil {
+					return err
+				}
+				if applied {
+					// The committed read model may already contain an authorized
+					// history rewrite. Its receipt proves the original projection;
+					// the canonical match above proves this exact retry.
+					return o.store.SettleCommandProjectionTx(readCtx, tx, canonical.TenantID, canonical.ID)
+				}
+			}
 			return o.proj.ApplyTx(readCtx, tx, canonical)
 		})
 	})

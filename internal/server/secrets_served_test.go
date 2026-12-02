@@ -221,7 +221,7 @@ func registerServerTestTenant(t *testing.T, st *store.Store, log *events.Log, te
 	if err != nil {
 		t.Fatalf("append tenant registration: %v", err)
 	}
-	if err := projections.New(st).Apply(context.Background(), event); err != nil {
+	if err := projections.New(st, projections.WithCanonicalEventSource(log)).Apply(context.Background(), event); err != nil {
 		t.Fatalf("project tenant registration: %v", err)
 	}
 }
