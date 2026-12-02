@@ -133,59 +133,8 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteOwnedIISObject(t, nativeIISPools, name) })
-	// Commit the protection provider before the credential is written so IIS
-	// applies it to the value in the following configuration transaction.
-	err = withIISPools(ctx, func(manager, collection *automationObject) error {
-		pool, err := findNativePool(collection, name)
-		if err != nil {
-			return err
-		}
-		defer pool.destroy()
-		process, err := iisChild(pool, "processModel")
-		if err != nil {
-			return err
-		}
-		defer process.destroy()
-		property, err := iisProperty(process, "password")
-		if err != nil {
-			return err
-		}
-		defer property.destroy()
-		metadataName, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadataName.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
-		binding.destroy()
-		if err != nil {
-			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
-		}
-		protectionName, err := newAutomationPublicString("isPropertyEncrypted")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = protectionName.destroy() }()
-		protection, err := property.call("SetMetadata", 1, protectionName.variant(), automationNativeBool(true))
-		protection.destroy()
-		if err != nil {
-			return fmt.Errorf("enable owned IIS password protection: %w", err)
-		}
-		value, err := manager.call("CommitChanges", 1)
-		value.destroy()
-		if err != nil {
-			return fmt.Errorf("commit owned IIS password protection provider: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Bind the WAS provider before writing the credential in one IIS
+	// configuration transaction.
 	err = withIISPools(ctx, func(manager, collection *automationObject) error {
 		pool, err := findNativePool(collection, name)
 		if err != nil {
@@ -208,6 +157,21 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
+		metadataName, err := newAutomationPublicString("encryptionProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = metadataName.destroy() }()
+		provider, err := newAutomationPublicString("IISWASOnlyAesProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = provider.destroy() }()
+		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
+		binding.destroy()
+		if err != nil {
+			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
+		}
 		// The schema requires encryption; discovery verifies protection after commit.
 		schema, err := property.object("Schema", 2)
 		if err != nil {
