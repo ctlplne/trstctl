@@ -410,8 +410,16 @@ func (o *automationObject) optionalObject(name string, flags uint16, args ...aut
 		return nil, nil
 	}
 	if value.VT != 9 {
+		kind := value.VT
+		status := uint32(0)
+		if kind == 10 {
+			status = uint32(value.Value)
+		}
 		value.destroy()
-		return nil, errors.New("windows Automation: unexpected optional object type")
+		if kind == 10 {
+			return nil, fmt.Errorf("windows Automation: optional %s returned status %08x", name, status)
+		}
+		return nil, fmt.Errorf("windows Automation: optional %s returned object type %d", name, kind)
 	}
 	return &automationObject{pointer: value.Value, ctx: o.ctx}, nil
 }
