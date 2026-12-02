@@ -93,6 +93,7 @@ func (d *issuanceDispatcher) handleAttackPathValidate(ctx context.Context, m orc
 	// CR-008: the source's credentials resolve only for this tenant's
 	// cloud_network_path source, toward the origins the operator bound them to.
 	ctx = withDiscoveryCredentialFailures(ctx, m.TenantID, source.ID, source.Kind)
+	ctx = context.WithValue(ctx, discoveryTenantPrivateEgressCeilingKey{}, d.tenantPrivateEgressCeiling)
 	readers, err := attackPathReaders(d.outboundCredentialScope(ctx, m.TenantID, source.Kind), source.Config)
 	if err != nil {
 		reason, failures := attackPathSetupDiagnostic(err)
