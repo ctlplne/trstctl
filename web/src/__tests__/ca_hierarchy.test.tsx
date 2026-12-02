@@ -187,18 +187,32 @@ describe("CA hierarchy and custody surface", () => {
     });
     const user = userEvent.setup();
     renderCAHierarchy("/ca-hierarchy?tab=imports");
-    await user.selectOptions(await screen.findByLabelText("Active offline root to replace"), predecessor.id);
-    fireEvent.change(screen.getByLabelText("Successor common name"), { target: { value: "New disconnected root" } });
-    fireEvent.change(screen.getByLabelText("Permitted DNS domains (comma separated)"), { target: { value: "qa.internal" } });
-    fireEvent.change(screen.getByLabelText("Extended key usages (comma separated, optional)"), { target: { value: "serverAuth, clientAuth" } });
-    fireEvent.change(screen.getByLabelText("Succession reason"), { target: { value: "planned replacement" } });
-    for (const [label, body] of [
-      ["Self-signed successor certificate PEM", "QUJD"],
-      ["Successor signed by predecessor PEM", "REVG"],
-      ["Predecessor signed by successor PEM", "R0hJ"],
+    const region = screen.getByRole("region", { name: "Re-key an offline root" });
+    const offlineRekey = within(region);
+    await user.selectOptions(await offlineRekey.findByLabelText("Active offline root to replace"), predecessor.id);
+    const field = (id: string, label: string) => {
+      const element = document.getElementById(id);
+      expect(region).toContainElement(element);
+      expect(element).toHaveAccessibleName(label);
+      return element as HTMLElement;
+    };
+    const button = (label: string) => {
+      const element = offlineRekey.getByText(label).closest("button");
+      expect(element).toHaveAccessibleName(label);
+      return element as HTMLButtonElement;
+    };
+    fireEvent.change(field("offline-rekey-name", "Successor common name"), { target: { value: "New disconnected root" } });
+    fireEvent.change(field("offline-rekey-dns", "Permitted DNS domains (comma separated)"), { target: { value: "qa.internal" } });
+    fireEvent.change(field("offline-rekey-eku", "Extended key usages (comma separated, optional)"), { target: { value: "serverAuth, clientAuth" } });
+    const reason = field("offline-rekey-reason", "Succession reason");
+    fireEvent.change(reason, { target: { value: "planned replacement" } });
+    for (const [id, label, body] of [
+      ["offline-rekey-successorPEM", "Self-signed successor certificate PEM", "QUJD"],
+      ["offline-rekey-newByPreviousPEM", "Successor signed by predecessor PEM", "REVG"],
+      ["offline-rekey-previousByNewPEM", "Predecessor signed by successor PEM", "R0hJ"],
     ])
-      fireEvent.change(screen.getByLabelText(label), { target: { value: `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----` } });
-    await user.click(screen.getByRole("button", { name: "Review offline root re-key" }));
+      fireEvent.change(field(id, label), { target: { value: `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----` } });
+    await user.click(button("Review offline root re-key"));
     await waitFor(() =>
       expect(apiMock.previewCACeremony).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -218,14 +232,14 @@ describe("CA hierarchy and custody surface", () => {
         }),
       ),
     );
-    fireEvent.change(screen.getByLabelText("Succession reason"), { target: { value: "changed after review" } });
-    expect(screen.getByRole("button", { name: "Start reviewed succession ceremony" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Succession reason"), { target: { value: "planned replacement" } });
-    await user.click(screen.getByRole("button", { name: "Start reviewed succession ceremony" }));
+    fireEvent.change(reason, { target: { value: "changed after review" } });
+    expect(button("Start reviewed succession ceremony")).toBeDisabled();
+    fireEvent.change(reason, { target: { value: "planned replacement" } });
+    await user.click(button("Start reviewed succession ceremony"));
     await waitFor(() => expect(apiMock.createCACeremony).toHaveBeenCalledWith(apiMock.previewCACeremony.mock.calls.at(-1)?.[0]));
-    await user.click(screen.getByRole("button", { name: "Refresh offline-root ceremony" }));
-    expect(await screen.findByText(/2\/2 distinct approvals/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Activate approved offline successor" }));
+    await user.click(button("Refresh offline-root ceremony"));
+    expect(await offlineRekey.findByText(/2\/2 distinct approvals/)).toBeInTheDocument();
+    await user.click(button("Activate approved offline successor"));
     await waitFor(() =>
       expect(apiMock.rekeyOfflineRoot).toHaveBeenCalledWith(
         predecessor.id,
@@ -238,7 +252,7 @@ describe("CA hierarchy and custody surface", () => {
         }),
       ),
     );
-    expect(await screen.findByText(/Successor active; predecessor superseded/)).toBeInTheDocument();
+    expect(await offlineRekey.findByText(/Successor active; predecessor superseded/)).toBeInTheDocument();
   }, 15000);
 
   it("recovers the exact public offline-root trust paths by ceremony ID after a browser reload", async () => {
