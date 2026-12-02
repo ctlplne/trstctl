@@ -4,7 +4,6 @@
 package windependents
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -63,19 +62,17 @@ func iisPublicMetadata(property *automationObject, name string) (string, error) 
 	}
 	if value.VT == 0 || value.VT == 1 {
 		value.destroy()
-		persisted, err := property.stringLease("StringValue", true)
+		// IIS may leave the instance metadata empty before the first password
+		// write. The schema still declares the provider for this attribute.
+		schema, err := property.object("Schema", 2)
 		if err != nil {
 			return "", err
 		}
-		defer func() { _ = persisted.destroy() }()
-		if len(persisted.raw) < 2 || !bytes.Equal(persisted.raw[len(persisted.raw)-2:], []byte{0, 0}) {
-			return "", errors.New("windows pool: protected readback has no terminator")
+		defer schema.destroy()
+		value, err = iisMetadata(schema, name)
+		if err != nil {
+			return "", err
 		}
-		provider, ok := persistedIISPasswordProvider(persisted.raw[:len(persisted.raw)-2])
-		if !ok {
-			return "", errors.New("windows pool: protected readback has no valid provider")
-		}
-		return provider, nil
 	}
 	if value.VT != 8 {
 		kind := value.VT

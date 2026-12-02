@@ -37,34 +37,6 @@ func persistedIISPasswordProtected(raw []byte, provider string) bool {
 		bytes.HasPrefix(raw, prefix) && bytes.HasSuffix(raw, suffix)
 }
 
-// IIS can return no explicit provider metadata while StringValue still names
-// the provider that protected the persisted password. Read only that public
-// prefix; never decode the ciphertext into a Go string.
-func persistedIISPasswordProvider(raw []byte) (string, bool) {
-	prefix := iisUTF16Bytes("[enc:")
-	suffix := iisUTF16Bytes(":enc]")
-	if len(raw)%2 != 0 || !bytes.HasPrefix(raw, prefix) || !bytes.HasSuffix(raw, suffix) {
-		return "", false
-	}
-	name := make([]byte, 0, 128)
-	for offset := len(prefix); offset+1 < len(raw)-len(suffix); offset += 2 {
-		if raw[offset+1] != 0 {
-			return "", false
-		}
-		if raw[offset] == ':' {
-			provider := string(name)
-			return provider, persistedIISPasswordProtected(raw, provider)
-		}
-		ch := raw[offset]
-		valid := ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '.'
-		if len(name) == 128 || !valid {
-			return "", false
-		}
-		name = append(name, ch)
-	}
-	return "", false
-}
-
 func iisUTF16Bytes(text string) []byte {
 	units := utf16.Encode([]rune(text))
 	raw := make([]byte, len(units)*2)

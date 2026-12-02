@@ -37,23 +37,3 @@ func TestPersistedIISPasswordProtectionMatchesProviderAndCiphertext(t *testing.T
 		t.Fatal("persisted IIS password was accepted with a different provider")
 	}
 }
-
-func TestPersistedIISPasswordProviderFromProtectedReadback(t *testing.T) {
-	protected := iisUTF16Bytes("[enc:IISWASOnlyAesProvider:encrypted-data:enc]")
-	if provider, ok := persistedIISPasswordProvider(protected); !ok || provider != "IISWASOnlyAesProvider" {
-		t.Fatalf("protected readback provider = %q, valid %t", provider, ok)
-	}
-	for name, raw := range map[string][]byte{
-		"plain":              iisUTF16Bytes("ordinary-value"),
-		"empty ciphertext":   iisUTF16Bytes("[enc:IISWASOnlyAesProvider::enc]"),
-		"missing provider":   iisUTF16Bytes("[enc::encrypted-data:enc]"),
-		"invalid provider":   iisUTF16Bytes("[enc:provider/name:encrypted-data:enc]"),
-		"truncated encoding": protected[:len(protected)-1],
-	} {
-		t.Run(name, func(t *testing.T) {
-			if provider, ok := persistedIISPasswordProvider(raw); ok {
-				t.Fatalf("readback provider = %q from invalid form", provider)
-			}
-		})
-	}
-}
