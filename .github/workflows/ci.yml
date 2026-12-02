@@ -434,6 +434,7 @@ jobs:
           bash scripts/ci/install-web-deps_selftest.sh
           bash scripts/ci/install-openbao_selftest.sh
           bash scripts/ci/install-openssl-pqc_selftest.sh
+          bash scripts/ci/retry-registry-errors_selftest.sh
           bash scripts/ci/check-base-pinned.sh .
           bash scripts/ci/check-compose-images-pinned.sh .
 
@@ -3664,6 +3665,9 @@ jobs:
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
+
+      - name: Pull SPIRE image with bounded registry retries
+        run: scripts/ci/retry-registry-errors.sh docker pull ghcr.io/spiffe/spire-server:1.15.1
 
       - name: Run SPIRE upstream-authority container e2e
         env:

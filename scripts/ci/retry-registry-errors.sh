@@ -3,7 +3,8 @@
 #
 # retry-registry-errors.sh CMD [ARGS...] — run CMD (an image build, pull or
 # manifest read) and, when it fails because a container registry answered HTTP
-# 429 or 5xx or the connection to it timed out, run it again. A registry error
+# 429 or 5xx or the connection to it timed out or ended during a blob copy,
+# run it again. A registry error
 # is retried until CMD has run TRSTCTL_REGISTRY_ATTEMPTS times in all (default
 # 4), waiting TRSTCTL_REGISTRY_RETRY_DELAY seconds (default 20) times the
 # attempt number between runs. Any other failure ends at once with CMD's exit
@@ -35,8 +36,9 @@ if [ "$attempts" -lt 1 ]; then
 fi
 
 # A registry error as BuildKit, the Docker CLI and registry clients print it:
-# an HTTP 429 or 5xx answer, a rate limit, or a network timeout or reset.
-registry_error='unexpected status.*[: ](429|5[0-9][0-9])( [A-Za-z]|$)|toomanyrequests|TLS handshake timeout|i/o timeout|connection reset by peer'
+# an HTTP 429 or 5xx answer, a rate limit, or a network timeout, reset or
+# incomplete blob transfer. Do not retry a Docker build or test failure.
+registry_error='unexpected status.*[: ](429|5[0-9][0-9])( [A-Za-z]|$)|toomanyrequests|TLS handshake timeout|i/o timeout|connection reset by peer|failed to copy:.*(unexpected )?EOF'
 
 errlog="$(mktemp)"
 trap 'rm -f "$errlog"' EXIT
