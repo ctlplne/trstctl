@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -411,6 +412,114 @@ func verifyOwnedPoolWorkIdentity(t *testing.T, workers []PoolWorker, receipt nat
 	}
 	t.Fatal("HTTP work did not come from the independently verified native pool worker")
 }
+
+func nativePoolFieldDigests(ctx context.Context, name string) (map[string]string, error) {
+	fields := make(map[string]string)
+	err := withIISPools(ctx, func(_ *automationObject, collection *automationObject) error {
+		pool, err := findNativePool(collection, name)
+		if err != nil {
+			return err
+		}
+		defer pool.destroy()
+		var walk func(*automationObject, string, int) error
+		walk = func(element *automationObject, path string, depth int) error {
+			if depth > 12 || len(fields) > 4096 {
+				return errors.New("native pool diagnostic exceeds configuration bound")
+			}
+			properties, err := element.object("Properties", 2)
+			if err != nil {
+				return err
+			}
+			defer properties.destroy()
+			count, err := properties.integer("Count")
+			if err != nil || count < 0 || count > 256 {
+				return errors.New("native pool diagnostic property count exceeds bound")
+			}
+			for i := uint32(0); i < uint32(count); i++ {
+				property, err := properties.object("Item", 2, automationInteger(i))
+				if err != nil {
+					return err
+				}
+				key, err := property.publicText("Name")
+				if err != nil {
+					property.destroy()
+					return err
+				}
+				if strings.EqualFold(key, "password") || (depth == 0 && strings.EqualFold(key, "state")) {
+					property.destroy()
+					continue
+				}
+				buffer, err := newPoolHashBuffer()
+				if err != nil {
+					property.destroy()
+					return err
+				}
+				value, err := property.call("Value", 2)
+				if err == nil {
+					err = hashIISValue(buffer, &value)
+				}
+				value.destroy()
+				if err == nil {
+					fields[path+"@"+key] = buffer.digest()
+				}
+				buffer.destroy()
+				property.destroy()
+				if err != nil {
+					return err
+				}
+			}
+			for _, kind := range []string{"ChildElements", "Collection"} {
+				children, err := element.optionalObject(kind, 2)
+				if err != nil {
+					return err
+				}
+				if children == nil {
+					continue
+				}
+				count, err := children.integer("Count")
+				if err != nil || count < 0 || count > 1024 {
+					children.destroy()
+					return errors.New("native pool diagnostic child count exceeds bound")
+				}
+				for i := uint32(0); i < uint32(count); i++ {
+					child, err := children.object("Item", 2, automationInteger(i))
+					if err != nil {
+						children.destroy()
+						return err
+					}
+					childPath := fmt.Sprintf("%s/%s[%d]", path, kind, i)
+					err = walk(child, childPath, depth+1)
+					child.destroy()
+					if err != nil {
+						children.destroy()
+						return err
+					}
+				}
+				children.destroy()
+			}
+			return nil
+		}
+		return walk(pool, "pool", 0)
+	})
+	return fields, err
+}
+
+func changedNativePoolFields(before, after map[string]string) []string {
+	var changed []string
+	for path, old := range before {
+		if after[path] != old {
+			changed = append(changed, path)
+		}
+	}
+	for path := range after {
+		if _, exists := before[path]; !exists {
+			changed = append(changed, path)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
 func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 	if os.Getenv("TRSTCTL_A267_WINDOWS_IIS") != "1" {
 		t.Skip("owned native IIS pool lab not requested")
@@ -456,6 +565,10 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 		t.Fatal("native pool discovery/encryption/runtime state differs")
 	}
 	target := found[0]
+	beforeFields, err := nativePoolFieldDigests(ctx, poolName)
+	if err != nil {
+		t.Fatal(err)
+	}
 	altered := target
 	altered.ConfigSHA256 = strings.Repeat("0", 64)
 	if err := adapter.UpdatePassword(ctx, altered, next.Bytes()); err == nil {
@@ -467,6 +580,14 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 	}
 	proof, err := adapter.Restart(ctx, target)
 	if err != nil {
+		actual, inspectErr := adapter.driver.inspect(ctx, poolName)
+		afterFields, fieldsErr := nativePoolFieldDigests(ctx, poolName)
+		if inspectErr == nil && fieldsErr == nil {
+			t.Logf("native IIS binding readback: name=%t sid=%t config=%t provider=%t; changed fields=%v",
+				target.Name == actual.Name, target.AccountSID == actual.AccountSID,
+				target.ConfigSHA256 == actual.ConfigSHA256, target.EncryptionProvider == actual.EncryptionProvider,
+				changedNativePoolFields(beforeFields, afterFields))
+		}
 		t.Fatal(err)
 	}
 	second := nativeIISWork(t, ctx, address, sid.String())
