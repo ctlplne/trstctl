@@ -4261,9 +4261,22 @@ func TestTestTrackStrengthGuardsStayRequired(t *testing.T) {
 	}
 	check("release.yml test job", job("test"),
 		"name: re-run test suite (gate the release)",
+		"uses: ./.github/workflows/ci.yml",
+	)
+	ciWorkflow := read(t, "../.github/workflows/ci.yml")
+	check("release.yml reusable CI", ciWorkflow,
+		"workflow_call:",
+		"name: build / test / lint",
 		"run: make build",
+		"run: ./bin/trstctl --version",
+		"make test-packages TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=6",
+		"make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=6",
+		"make test-selftests TEST_SHARDS=6",
+		"make coverage-gate TEST_SHARDS=6 SERVER_SLICES=6",
+		"make test-live-slo",
+		"run: go mod verify",
 		"TRSTCTL_REQUIRE_BUILT_UI",
-		"run: make test",
+		"bash scripts/pcas_no_skip_gate.sh",
 	)
 	check("release.yml release-evidence job", job("release-evidence"),
 		"name: release evidence / chaos",

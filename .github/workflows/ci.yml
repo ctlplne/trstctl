@@ -8,6 +8,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      TRSTCTL_BRANCH_PROTECTION_READ_TOKEN:
+        required: false
   schedule:
     # 03:17 UTC daily — the longer nightly fuzz pass.
     - cron: "17 3 * * *"
@@ -340,6 +344,9 @@ jobs:
           cache: true
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
+
+      - name: Verify downloaded Go modules
+        run: go mod verify
 
       - name: Set up Node for SDK generators
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

@@ -25,57 +25,19 @@ env:
   MAX_IMAGE_BYTES: "300000000"
 
 jobs:
-  # Re-run the full test suite against the EXACT tagged ref before anything is
-  # built, signed, or published (TEST-005). The release triggers on a tag push (or
-  # manual dispatch), which can point at a commit whose CI was red, never finished,
-  # or was bypassed (TEST-006) — so "CI ran on main earlier" is not a guarantee for
-  # this ref. For a root-of-trust product, nothing ships off an untested SHA. The
-  # publishing jobs below also need `required-checks`, which verifies that the
-  # branch-protection required CI/security contexts are green for this commit before
-  # any artifact is emitted (TEST-003).
+  # Re-run the complete CI workflow on the exact tagged ref before any release
+  # artifact is built or published (TEST-005). Its Go package and server lanes
+  # run in parallel and merge coverage, so the release does not time out halfway
+  # through a single serial `make test`. The publishing jobs also need
+  # `required-checks`, which verifies the required main checks for this SHA.
   test:
     name: re-run test suite (gate the release)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40 # TEST-004
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          fetch-depth: 0 # full history so `git describe` can stamp the version
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: false
-
-      - name: Download and verify Go modules
-        run: scripts/ci/go-mod-download.sh && go mod verify
-
-      - name: Build (all three binaries)
-        run: make build
-
-      - name: Smoke test (--version boots and exits cleanly)
-        run: ./bin/trstctl --version
-
-      # SURFACE-001/006: the release artifact MUST embed a real Vite build of the
-      # console, never the dead "not built" placeholder. The committed
-      # internal/webui/dist is embedded by `go build` above; this gate fails the
-      # release before any image is built/signed/pushed if that embed is the placeholder.
-      - name: Embedded UI is a real build (release gate)
-        env:
-          TRSTCTL_REQUIRE_BUILT_UI: "1"
-        run: go test ./internal/webui/...
-
-      - name: Test (race + coverage floors against the tagged ref)
-        run: make test
-
-      # Core succession tests retain the real PG/NATS/signer and WASM proofs.
-      - name: Core succession integration and conformance
-        run: |
-          bash scripts/pcas_no_skip_gate.sh
-          go test ./internal/succession/conformance -run 'TestINT20_FullStackPCASUserJourneys|TestINT20_PCASWASMParity_NoSkip|TestINT21_PCASOpsSLOBackpressureAndCrash' -count=1 -timeout=10m
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+    secrets:
+      TRSTCTL_BRANCH_PROTECTION_READ_TOKEN: ${{ secrets.TRSTCTL_BRANCH_PROTECTION_READ_TOKEN }}
 
   required-checks:
     name: required checks / live CI preflight
