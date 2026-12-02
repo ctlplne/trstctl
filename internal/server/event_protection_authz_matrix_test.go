@@ -34,7 +34,7 @@ func TestEventKeyAuthorizationAuditPreservesLegacyAndProtectedLifetimes(t *testi
 				cfg.Privacy.EventProtection.KeyDirectory = ""
 			}
 			key := testAuditSigningKey(t)
-			log, protection, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+			log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, key, true, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

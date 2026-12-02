@@ -28,7 +28,7 @@ func TestEventProtectionRuntimeExecutesPreparationAndDestructionOnBoundedWorkers
 	st := newServerTestStore(t)
 	cfg := eventProtectionRuntimeConfigFixture(t)
 	key := testAuditSigningKey(t)
-	log, custody, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	log, custody, err := openConfiguredEventSourceFixture(t, cfg, st, key, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestEventProtectionRuntimePreparesAndDestroysThroughDrain(t *testing.T) {
 	st := newServerTestStore(t)
 	cfg := eventProtectionRuntimeConfigFixture(t)
 	key := testAuditSigningKey(t)
-	log, custody, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	log, custody, err := openConfiguredEventSourceFixture(t, cfg, st, key, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ func TestServedEventProtectionPreviewEnableAndCurrentStatus(t *testing.T) {
 	st := newServerTestStore(t)
 	cfg := eventProtectionRuntimeConfigFixture(t)
 	key := testAuditSigningKey(t)
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	log, runtime, err := openConfiguredEventSourceFixture(t, cfg, st, key, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
