@@ -57,7 +57,7 @@ func TestServedJamfScheduleReadsMobileDevicesN9L1(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedApplicationSecretFixture(t, h.store, h.tenant, "n9l1-jamf-bearer", sealed)
-	requester := seedScopedTokenSubject(t, h.store, h.tenant, "n9l1-requester", "certs:write", "certs:read")
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "n9l1-requester", "certs:write", "certs:read", "secrets:read")
 	call := func(method, path, key string, body any, want int) []byte {
 		t.Helper()
 		status, raw := secretsReqKey(t, h.servedHarness, method, path, requester, key, body)

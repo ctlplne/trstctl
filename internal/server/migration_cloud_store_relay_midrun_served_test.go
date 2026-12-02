@@ -58,7 +58,7 @@ func TestServedRelayEnrolledMidRunLeavesTheControlPlanesMemberA166L5(t *testing.
 	}
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write", "identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read")
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read")
 
 	// The predecessor reaches the store the ordinary way.
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{

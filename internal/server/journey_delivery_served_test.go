@@ -750,10 +750,10 @@ func TestServedConnectorTargetJourneyJOURNEY001EndToEnd(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write",
 		"identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read",
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read", "secrets:read",
 	)
 
-	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
+	targetRequest := map[string]any{
 		"name":      acmARN,
 		"connector": "aws-acm",
 		"config": map[string]any{
@@ -761,7 +761,12 @@ func TestServedConnectorTargetJourneyJOURNEY001EndToEnd(t *testing.T) {
 			"access_key_id":         awsAccessKey,
 			"secret_access_key_ref": "secret://connectors/aws-acm/access-key",
 		},
-	})
+	}
+	connectorOnly := seedScopedToken(t, h.store, h.tenant, "connectors:write")
+	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", connectorOnly, targetRequest); status != http.StatusForbidden {
+		t.Fatalf("secret reference without read authority = %d %s", status, body)
+	}
+	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/connectors/targets", tok, targetRequest)
 	if status != http.StatusCreated {
 		t.Fatalf("create connector target: status %d body %s", status, body)
 	}

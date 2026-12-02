@@ -74,7 +74,7 @@ func TestServedJamfScheduleReadsAndChecksInThroughAnAPIClientA156L1(t *testing.T
 		t.Fatal(err)
 	}
 	seedApplicationSecretFixture(t, h.store, h.tenant, "a156l1-jamf-client-secret", sealed)
-	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a156l1-requester", "certs:write", "certs:read")
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a156l1-requester", "certs:write", "certs:read", "secrets:read")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "a156l1-reviewer", "certs:issue")
 	call := func(token, method, path, key string, body any, want int) []byte {
 		t.Helper()
