@@ -596,6 +596,13 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
+	predecessorRecorded := false
+	for _, pid := range proof.PreviousPIDs {
+		predecessorRecorded = predecessorRecorded || pid == first.PID
+	}
+	if !proof.StoppedObserved || !predecessorRecorded {
+		t.Fatal("native restart did not prove the served predecessor worker exited")
+	}
 	second := nativeIISWork(t, ctx, address, sid.String())
 	workers, err := adapter.VerifyWorkers(ctx, target, proof)
 	if err != nil {

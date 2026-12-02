@@ -120,6 +120,32 @@ func nativePoolState(ctx context.Context, name string) (int64, error) {
 	})
 	return state, err
 }
+func nativePoolWorkerCount(ctx context.Context, name string) (int64, error) {
+	var count int64
+	err := withIISPools(ctx, func(_ *automationObject, collection *automationObject) error {
+		pool, err := findNativePool(collection, name)
+		if err != nil {
+			return err
+		}
+		defer pool.destroy()
+		workers, err := iisChild(pool, "workerProcesses")
+		if err != nil {
+			return err
+		}
+		defer workers.destroy()
+		entries, err := workers.object("Collection", 2)
+		if err != nil {
+			return err
+		}
+		defer entries.destroy()
+		count, err = entries.integer("Count")
+		if err != nil || count < 0 || count > 128 {
+			return errors.New("windows pool: native worker collection count unavailable")
+		}
+		return nil
+	})
+	return count, err
+}
 func waitNativePoolState(ctx context.Context, name string, want int64) error {
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -144,6 +170,21 @@ func (driver nativePoolDriver) stop(ctx context.Context, expected Pool) (PoolRes
 	previous, err := nativePoolWorkerPIDs(ctx, expected.Name)
 	if err != nil {
 		return PoolRestartProof{}, fmt.Errorf("windows pool: worker readback before stop: %w", err)
+	}
+	// Keep process handles from the pre-stop readback so the exact workers can
+	// be observed exiting even when IIS has no workers left to list.
+	handles := make([]windows.Handle, 0, len(previous))
+	defer func() {
+		for _, handle := range handles {
+			_ = windows.CloseHandle(handle)
+		}
+	}()
+	for _, pid := range previous {
+		handle, openErr := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		if openErr != nil {
+			return PoolRestartProof{}, errors.New("windows pool: predecessor worker unavailable for exit proof")
+		}
+		handles = append(handles, handle)
 	}
 	proof := PoolRestartProof{Name: expected.Name, AccountSID: expected.AccountSID, ConfigSHA256: expected.ConfigSHA256, WasStarted: expected.WasStarted, PreviousPIDs: previous}
 	err = withNativePool(ctx, expected.Name, func(_ *automationObject, snapshot *nativePoolSnapshot) error {
@@ -174,18 +215,33 @@ func (driver nativePoolDriver) stop(ctx context.Context, expected Pool) (PoolRes
 	// The stopped state must also have released every predecessor worker.
 	deadline, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
 	for {
-		current, err := nativePoolWorkerPIDs(deadline, expected.Name)
-		if err != nil {
-			return PoolRestartProof{}, fmt.Errorf("windows pool: worker readback after stop: %w", err)
+		allExited := true
+		for _, handle := range handles {
+			state, waitErr := windows.WaitForSingleObject(handle, 0)
+			if waitErr != nil || (state != windows.WAIT_OBJECT_0 && state != uint32(windows.WAIT_TIMEOUT)) {
+				return PoolRestartProof{}, errors.New("windows pool: predecessor worker exit readback failed")
+			}
+			if state != windows.WAIT_OBJECT_0 {
+				allExited = false
+			}
 		}
-		if len(current) == 0 {
+		workerCount, countErr := nativePoolWorkerCount(deadline, expected.Name)
+		if countErr != nil {
+			return PoolRestartProof{}, fmt.Errorf("windows pool: stopped worker collection readback: %w", countErr)
+		}
+		if allExited && workerCount == 0 {
 			break
 		}
 		select {
 		case <-deadline.Done():
+			if allExited {
+				return PoolRestartProof{}, errors.New("windows pool: stopped worker collection remained nonempty")
+			}
 			return PoolRestartProof{}, errors.New("windows pool: predecessor workers did not exit")
-		case <-time.After(100 * time.Millisecond):
+		case <-ticker.C:
 		}
 	}
 	proof.StoppedObserved = true
