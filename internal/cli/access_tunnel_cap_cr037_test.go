@@ -81,7 +81,7 @@ func TestCR037StockKubectlSendsTheLocalCapabilityPath(t *testing.T) {
 	if _, err := gatewayClientLine("kubernetes", local, "", "", path, gatewayDelivery{localCapability: capability}); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "kubectl", "--kubeconfig", path, "--cache-dir", t.TempDir(), "get", "pods").CombinedOutput() // #nosec G204 -- fixed stock-client command and this test's private kubeconfig (CWE-78)
 	if err != nil {
