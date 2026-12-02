@@ -31,7 +31,7 @@ func TestProductionEventLogIndexesIdentitiesInTheBackground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, auditKey)
+	log, err := openHistoryAwarePublicEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, auditKey)
 	if err != nil {
 		t.Fatal(err)
 	}
