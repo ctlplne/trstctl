@@ -1385,8 +1385,19 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if s.signTO <= 0 {
 		s.signTO = 10 * time.Second
 	}
-	if err := recoverPreparedPrivacySubjectErasures(ctx, d); err != nil {
-		return nil, err
+	if d.eventProtection != nil {
+		// A durable privacy preparation must finish before restore. Its
+		// completion still uses the ordinary preappend projection checks.
+		// Build has not exposed any mutation workers at this point.
+		d.eventProtection.attachAdmissionProjector(projections.New(d.Store,
+			projections.WithCanonicalEventSource(d.Log)))
+	}
+	privacyRecoveryErr := recoverPreparedPrivacySubjectErasures(ctx, d)
+	if d.eventProtection != nil {
+		d.eventProtection.attachAdmissionProjector(nil)
+	}
+	if privacyRecoveryErr != nil {
+		return nil, privacyRecoveryErr
 	}
 	// Historical root rows predate event sourcing. Promote one only after the
 	// isolated signer returns the exact tenant/key/public/auth tuple; otherwise

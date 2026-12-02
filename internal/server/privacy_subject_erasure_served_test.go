@@ -226,17 +226,12 @@ func TestBuildAutonomouslyCompletesPreparedPrivacyErasureBeforeRestore(t *testin
 		subject  = "restart-only-subject@example.test"
 	)
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "privacy-restart"}); err != nil {
-		t.Fatal(err)
-	}
 	auditKey, err := jose.GenerateRSASigningKey("privacy-prepared-restart")
 	if err != nil {
 		t.Fatal(err)
 	}
-	storeDir := t.TempDir()
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{
-		Mode: config.NATSEmbedded, StoreDir: storeDir,
-	}, st, auditKey)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, auditKey, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,19 +290,24 @@ func TestBuildAutonomouslyCompletesPreparedPrivacyErasureBeforeRestore(t *testin
 	if err := log.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if err := protection.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	reopened, err := openHistoryAwareEventLog(ctx, config.NATS{
-		Mode: config.NATSEmbedded, StoreDir: storeDir,
-	}, st, auditKey)
+	reopened, reopenedProtection, err := openConfiguredEventSourceFixture(t, cfg, st, auditKey, false, nil)
 	if err != nil {
 		t.Fatalf("reopen event log: %v", err)
 	}
-	srv, err := Build(ctx, Deps{Store: st, Log: reopened, AuditSigningKey: auditKey})
+	defer func() { _ = reopenedProtection.Close() }()
+	srv, err := Build(ctx, Deps{Store: st, Log: reopened, AuditSigningKey: auditKey, eventProtection: reopenedProtection})
 	if err != nil {
 		_ = reopened.Close()
 		t.Fatalf("Build after prepared privacy restart: %v", err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
+	if reopenedProtection.admissionProjector() != srv.proj {
+		t.Fatal("startup did not restore the caught-up admission projector")
+	}
 	if _, err := st.GetPrivacySubjectErasurePreparation(ctx, tenantID, prepared.OperationID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("startup did not retire prepared privacy row: %v", err)
 	}
@@ -390,41 +390,45 @@ func TestBuildAutonomouslyCompletesPreparedPrivacyErasureBeforeRestore(t *testin
 
 func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts embedded PostgreSQL and NATS; skipped in -short")
+		t.Skip("starts local PostgreSQL and NATS; skipped in -short")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	const (
 		tenantID = "11111111-1111-1111-1111-111111111111"
 		subject  = "privacy-race-alice@example.test"
 		name     = "privacy/race-secret"
 	)
-	type privacyRaceSource struct {
-		Requester string `json:"requester"`
-	}
-	if err := events.RegisterPrivacyEventPolicy("privacy.race.source", 1, events.PrivacyEventPolicy{
-		Rules: []events.PrivacyFieldRule{{
-			Path: "/requester", Mode: events.PrivacyFieldIdentityExact,
-		}},
-		PayloadShape: events.PrivacyPayloadShapeOf[privacyRaceSource](),
-	}); err != nil {
-		t.Fatal(err)
-	}
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "privacy-race"}); err != nil {
-		t.Fatal(err)
-	}
 	auditKey, err := jose.GenerateRSASigningKey("privacy-application-secret-race")
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{
-		Mode: config.NATSEmbedded, StoreDir: t.TempDir(),
-	}, st, auditKey)
-	if err != nil {
-		t.Fatal(err)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	cfg.NATS.Mode = config.NATSExternal
+	cfg.NATS.URL = startBackupTestNATS(t).ClientURL()
+	cfg.NATS.Replicas = 1
+	cfg.NATS.AllowSingleReplica = true
+	openReplica := func(replica *store.Store) (*events.Log, *eventProtectionRuntime, *runTenantCustodyCore) {
+		t.Helper()
+		deployment, err := kek.LoadOrCreate(cfg.Secrets.KEKFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(deployment.Destroy)
+		core, err := newRunTenantCustodyCore(cfg, replica, deployment, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, runtime, err := openConfiguredEventSourceWithCustody(ctx, cfg, replica, auditKey, false, nil, core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source, runtime, core
 	}
+	log, protection, core := openReplica(st)
+	t.Cleanup(func() { _ = protection.Close() })
 	t.Cleanup(func() { _ = log.Close() })
+	registerServerTestTenant(t, st, log, tenantID, "privacy-race")
 	secretKEK, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "privacy-race-kek.bin"))
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +436,8 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 	t.Cleanup(secretKEK.Destroy)
 	srv, err := Build(ctx, Deps{
 		Store: st, Log: log, AuditSigningKey: auditKey,
-		KEK: secretKEK, EnableSecretsAPI: true,
+		KEK: secretKEK, TenantCrypto: core.access,
+		EnableSecretsAPI: true, eventProtection: protection,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +447,7 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 	// Finalize with no broker to model a process crash. The raw fence is loaded
 	// by a second API instance while privacy owns the exclusive history-operation
 	// lock; only its post-cutover reload may decide what actor is publishable.
-	noLogBackend := srv.buildSecretsBackend(Deps{Store: st, KEK: secretKEK})
+	noLogBackend := srv.buildSecretsBackend(Deps{Store: st, KEK: secretKEK, TenantCrypto: core.access})
 	noLogAPI := api.New(st, srv.idem, srv.orch,
 		api.WithInsecureHeaderResolver(), api.WithSecrets(noLogBackend))
 	raw, _ := json.Marshal(map[string]any{"name": name, "value": "race-v1"})
@@ -462,10 +467,11 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 		t.Fatalf("raw finalized fence fixture=%+v err=%v", before, err)
 	}
 	wantRawRoles := append([]string(nil), before.Actor.Roles...)
-	rawSource, _ := json.Marshal(privacyRaceSource{Requester: subject})
-	if _, err := log.Append(ctx, events.Event{
-		Type: "privacy.race.source", TenantID: tenantID, Data: rawSource,
-		Actor: &events.Actor{Subject: subject, Roles: append([]string(nil), wantRawRoles...)},
+	if err := srv.orch.RecordAuthzDecision(events.ContextWithActor(ctx, events.Actor{
+		Subject: subject, Roles: append([]string(nil), wantRawRoles...),
+	}), tenantID, orchestrator.AuthzDecision{
+		Actor: subject, Permission: "secrets:write", Resource: name,
+		Target: subject, Decision: "allow", Roles: append([]string(nil), wantRawRoles...),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -475,8 +481,24 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(second.Close)
-	secondBackend := srv.buildSecretsBackend(Deps{Store: second, Log: log, KEK: secretKEK})
-	secondAPI := api.New(second, srv.idem, srv.orch, api.WithSecrets(secondBackend))
+	if err := second.BootstrapRestoreAdmission(ctx); err != nil {
+		t.Fatal(err)
+	}
+	secondLog, secondProtection, secondCore := openReplica(second)
+	t.Cleanup(func() { _ = secondLog.Close() })
+	t.Cleanup(func() { _ = secondProtection.Close() })
+	secondProj, err := catchUpReadModel(ctx, Deps{Store: second, Log: secondLog, TenantCrypto: secondCore.access,
+		AuditSigningKey: auditKey, eventProtection: secondProtection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondProtection.attachAdmissionProjector(secondProj)
+	secondBackend := srv.buildSecretsBackend(Deps{Store: second, Log: secondLog, KEK: secretKEK, TenantCrypto: secondCore.access})
+	secondBackend.Projector = secondProj
+	secondOrch := orchestrator.NewOrchestrator(secondLog, second, orchestrator.NewOutbox(second))
+	secondAPI := api.New(second, orchestrator.NewIdempotency(second), secondOrch, api.WithSecrets(secondBackend))
+	raceCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 
 	cutoverPaused := make(chan struct{})
 	releaseCutover := make(chan struct{})
@@ -500,12 +522,12 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 		))
 	privacyDone := make(chan error, 1)
 	go func() {
-		_, eraseErr := privacyOrch.ErasePrivacySubject(ctx, tenantID, subject, "erase racing actor")
+		_, eraseErr := privacyOrch.ErasePrivacySubject(raceCtx, tenantID, subject, "erase racing actor")
 		privacyDone <- eraseErr
 	}()
 	select {
 	case <-cutoverPaused:
-	case <-ctx.Done():
+	case <-raceCtx.Done():
 		t.Fatal("privacy rewrite did not reach the held cutover")
 	}
 	reconcileDone := make(chan struct {
@@ -513,7 +535,7 @@ func TestApplicationSecretAppendReloadsFenceAcrossPrivacyHistoryCutover(t *testi
 		err   error
 	}, 1)
 	go func() {
-		count, reconcileErr := secondAPI.ReconcileApplicationSecretMutationFences(ctx)
+		count, reconcileErr := secondAPI.ReconcileApplicationSecretMutationFences(raceCtx)
 		reconcileDone <- struct {
 			count int
 			err   error

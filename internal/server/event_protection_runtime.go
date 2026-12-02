@@ -33,8 +33,9 @@ type eventProtectionRuntime struct {
 	// retentionFloor is the operator's audit retention floor (OD-11).
 	retentionFloor        time.Duration
 	protectedStagedDigest func([]byte) ([]byte, error)
-	// The served projector is attached after catch-up and before mutation
-	// workers start. Admission uses its exact core validation options.
+	// Build temporarily attaches a core projector to finish durable privacy
+	// preparations before restore, then attaches the served projector after
+	// catch-up and before mutation workers start.
 	ingressProjector atomic.Pointer[projections.Projector]
 }
 
