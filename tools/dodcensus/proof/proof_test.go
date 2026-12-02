@@ -13,6 +13,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -865,6 +866,43 @@ func TestLaunchedResponseStatusCodeExposesOnlyGateOwnedStatus(t *testing.T) {
 	response := &launchedResponse{id: "hsm_kms.tpm2", response: &http.Response{StatusCode: http.StatusServiceUnavailable}}
 	if got := LaunchedResponseStatusCode(t, "hsm_kms.tpm2", response); got != http.StatusServiceUnavailable {
 		t.Fatalf("launched response status = %d, want %d", got, http.StatusServiceUnavailable)
+	}
+}
+
+func TestLaunchedResponseRetriesOnlyDocumentedDatastoreBackpressure(t *testing.T) {
+	answer := func(status int, retryAfter, body string) *launchedResponse {
+		header := http.Header{}
+		if retryAfter != "" {
+			header.Set("Retry-After", retryAfter)
+		}
+		return &launchedResponse{id: "hsm_kms.tpm2", response: &http.Response{
+			StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)),
+		}}
+	}
+	for _, tc := range []struct {
+		name    string
+		result  *launchedResponse
+		attempt int
+		want    time.Duration
+		retry   bool
+	}{
+		{"deadline backpressure", answer(http.StatusServiceUnavailable, "1", `{"detail":"the request was bounded by its deadline while the datastore was busy — retry"}`), 1, time.Second, true},
+		{"pool backpressure", answer(http.StatusServiceUnavailable, "3", `{"detail":"datastore is busy; retry"}`), 1, 3 * time.Second, true},
+		{"bounded backpressure", answer(http.StatusServiceUnavailable, "90", `{"detail":"datastore is busy; retry"}`), 1, 10 * time.Second, true},
+		{"retry limit", answer(http.StatusServiceUnavailable, "1", `{"detail":"datastore is busy; retry"}`), 6, 0, false},
+		{"other service refusal", answer(http.StatusServiceUnavailable, "1", `{"detail":"signer unavailable"}`), 1, 0, false},
+		{"successful response", answer(http.StatusOK, "", `{}`), 1, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wait, retry := LaunchedResponseBusyStoreRetry(t, "hsm_kms.tpm2", tc.result, tc.attempt)
+			if retry != tc.retry || wait != tc.want {
+				t.Fatalf("retry=%v wait=%s, want %v %s", retry, wait, tc.retry, tc.want)
+			}
+			body, err := io.ReadAll(tc.result.response.Body)
+			if err != nil || len(body) == 0 {
+				t.Fatalf("gate response body lost: %v", err)
+			}
+		})
 	}
 }
 

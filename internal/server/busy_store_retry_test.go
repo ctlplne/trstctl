@@ -25,7 +25,7 @@ func dodBusyStoreRetry(response *http.Response, attempt int) (time.Duration, boo
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	_ = response.Body.Close()
 	response.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil || !bytes.Contains(body, []byte("datastore is busy")) {
+	if err != nil || !bytes.Contains(body, []byte("datastore is busy")) && !bytes.Contains(body, []byte("datastore was busy")) {
 		return 0, false
 	}
 	wait := 2 * time.Second
@@ -56,6 +56,7 @@ func TestDODBusyStoreRetryResendsOnlyTheBusyStore503(t *testing.T) {
 		wait    time.Duration
 	}{
 		{"busy store, Retry-After 3", answer(http.StatusServiceUnavailable, "3", busy), 1, true, 3 * time.Second},
+		{"deadline backpressure", answer(http.StatusServiceUnavailable, "1", `{"detail":"the request was bounded by its deadline while the datastore was busy — retry"}`), 1, true, time.Second},
 		{"busy store, no Retry-After", answer(http.StatusServiceUnavailable, "", busy), 2, true, 2 * time.Second},
 		{"busy store, Retry-After capped", answer(http.StatusServiceUnavailable, "90", busy), 1, true, 10 * time.Second},
 		{"busy store, sixth answer", answer(http.StatusServiceUnavailable, "1", busy), 6, false, 0},

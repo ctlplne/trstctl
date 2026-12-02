@@ -834,6 +834,15 @@ func dodRunManagedKeyProvider(t *testing.T, artifacts dodManagedKeyArtifacts, en
 	runtime.waitControlPlane()
 
 	generateResponse := control.Do(dodManagedKeyRequestObject(runtime, http.MethodPost, "/api/v1/managed-keys", "generate", map[string]string{"provider": provider, "algorithm": string(crypto.RSA2048)}))
+	for attempt := 1; ; attempt++ {
+		wait, busy := proof.LaunchedResponseBusyStoreRetry(t, entryID, generateResponse, attempt)
+		if !busy {
+			break
+		}
+		t.Logf("initial managed-key route: datastore backpressure on attempt %d; retrying the same request in %s", attempt, wait)
+		time.Sleep(wait)
+		generateResponse = control.Do(dodManagedKeyRequestObject(runtime, http.MethodPost, "/api/v1/managed-keys", "generate", map[string]string{"provider": provider, "algorithm": string(crypto.RSA2048)}))
+	}
 	if status := proof.LaunchedResponseStatusCode(t, entryID, generateResponse); status/100 != 2 {
 		t.Logf("initial managed-key route status=%d durable=%s", status, runtime.durableDiagnostics())
 		for _, line := range strings.Split(control.Logs(), "\n") {

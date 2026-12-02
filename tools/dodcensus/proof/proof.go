@@ -762,6 +762,33 @@ func LaunchedResponseStatusCode(t *testing.T, id string, launched *launchedRespo
 	return launched.response.StatusCode
 }
 
+// LaunchedResponseBusyStoreRetry permits a bounded replay of the same
+// idempotent request after the served API explicitly reports transient
+// datastore backpressure. Every attempt still goes through ShippedProcess.Do,
+// which rechecks the executable and socket owner before accepting a response.
+func LaunchedResponseBusyStoreRetry(t *testing.T, id string, launched *launchedResponse, attempt int) (time.Duration, bool) {
+	t.Helper()
+	if launched == nil || launched.response == nil || launched.id != id {
+		t.Fatalf("DOD-CENSUS: %s has no matching gate-owned launched response", id)
+	}
+	response := launched.response
+	if response.StatusCode != http.StatusServiceUnavailable || attempt >= 6 || response.Body == nil {
+		return 0, false
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxEvidenceBody+1))
+	_ = response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil || len(body) > maxEvidenceBody ||
+		!bytes.Contains(body, []byte("datastore is busy")) && !bytes.Contains(body, []byte("datastore was busy")) {
+		return 0, false
+	}
+	wait := 2 * time.Second
+	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds >= 1 {
+		wait = time.Duration(min(seconds, 10)) * time.Second
+	}
+	return wait, true
+}
+
 // StartResponse accepts only the opaque result of ShippedProcess.Do. The result
 // binds the HTTP bytes to the gate-built cmd/trstctl executable and to a LISTEN
 // socket owned by that exact live PID.

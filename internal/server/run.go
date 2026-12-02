@@ -124,12 +124,10 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			_ = stopPG()
 		}
 	}()
-	serverOwnsStore := false
-	defer func() {
-		if !serverOwnsStore {
-			st.Close()
-		}
-	}()
+	// The lifetime restore admission holds a connection from this store until
+	// WithRestoreActivityAfterDrain returns. Closing the pool inside its callback
+	// would wait for that connection while preventing the callback from returning.
+	defer st.Close()
 	return st.WithRestoreActivityAfterDrain(ctx, store.RestoreControlTenantID, uuid.NewString(),
 		"build", "server-lifetime", func(admitted context.Context) error {
 			ctx := admitted
@@ -187,18 +185,17 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			if err != nil {
 				return err
 			}
-			serverOwnsStore = true
 			serverOwnsLog = true
 			logger.Info("control plane assembled",
 				slog.String("addr", cfg.Server.Addr), slog.String("tls_mode", cfg.Server.TLS.Mode))
 
 			if err := configureSnapshotCadence(srv, cfg); err != nil {
-				_ = srv.Shutdown(ctx)
+				_ = srv.shutdownForRun(ctx)
 				return err
 			}
 			stopBackground, runtimeFailure, err := startBackgroundRuntime(ctx, cfg, srv, st, logger)
 			if err != nil {
-				_ = srv.Shutdown(ctx)
+				_ = srv.shutdownForRun(ctx)
 				return err
 			}
 			return serveRuntime(ctx, cfg, srv, logger, stopBackground, runtimeFailure)
@@ -1836,7 +1833,7 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	ln, err := net.Listen("tcp", cfg.Server.Addr)
 	if err != nil {
 		stopBackground()
-		_ = srv.Shutdown(ctx)
+		_ = srv.shutdownForRun(ctx)
 		return fmt.Errorf("listen %s: %w", cfg.Server.Addr, err)
 	}
 	serveErr := make(chan error, 1)
@@ -1846,12 +1843,12 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	case err := <-runtimeFailure:
 		_ = httpSrv.Close() // stop accepting requests before draining workers
 		stopBackground()
-		_ = srv.Shutdown(context.Background())
+		_ = srv.shutdownForRun(context.Background())
 		return err
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			stopBackground()
-			_ = srv.Shutdown(context.Background())
+			_ = srv.shutdownForRun(context.Background())
 			return fmt.Errorf("serve: %w", err)
 		}
 	}
@@ -1860,7 +1857,7 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
-	return srv.Shutdown(shutCtx)
+	return srv.shutdownForRun(shutCtx)
 }
 
 // mainHTTPServer caps the time a peer may take to send a body or receive a

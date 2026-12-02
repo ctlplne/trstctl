@@ -5328,6 +5328,17 @@ func (s *Server) backgroundOutboxActive() bool {
 // and datastore in order — the graceful drain that completes in-flight work
 // without loss (R2.3 / AN-7).
 func (s *Server) Shutdown(ctx context.Context) error {
+	return s.shutdown(ctx, true)
+}
+
+// shutdownForRun leaves the datastore open until Run has settled and released
+// its lifetime restore-admission session. Run closes the store immediately
+// after that outer callback returns.
+func (s *Server) shutdownForRun(ctx context.Context) error {
+	return s.shutdown(ctx, false)
+}
+
+func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	var errs []error
 	// Drain the outbox BEFORE closing the pools, not after.
 	//
@@ -5384,7 +5395,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("close event log: %w", err))
 		}
 	}
-	if s.store != nil {
+	if closeStore && s.store != nil {
 		s.store.Close()
 	}
 	return errors.Join(errs...)
