@@ -46,30 +46,24 @@ func TestServedPrivacySubjectErasureRedactsAuditAndExports(t *testing.T) {
 	const subject = "alice@example.com"
 
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "acme"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
+	auditKey, err := jose.GenerateRSASigningKey("privacy-001-audit")
+	if err != nil {
+		t.Fatalf("generate audit key: %v", err)
 	}
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, auditKey, false, nil)
+	if err != nil {
+		t.Fatalf("open event log: %v", err)
+	}
+	defer func() { _ = protection.Close() }()
+	registerServerTestTenant(t, st, log, tenantID, "acme")
 	subjectToken := seedServedAPIToken(t, ctx, st, tenantID, subject, []string{
 		string(authz.OwnersWrite), string(authz.PrivacyRead), string(authz.PrivacyWrite),
 	})
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
 		string(authz.OwnersRead), string(authz.PrivacyRead), string(authz.AuditRead),
 	})
-
-	auditKey, err := jose.GenerateRSASigningKey("privacy-001-audit")
-	if err != nil {
-		t.Fatalf("generate audit key: %v", err)
-	}
-	log, err := openHistoryAwareEventLog(
-		ctx,
-		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		st,
-		auditKey,
-	)
-	if err != nil {
-		t.Fatalf("open event log: %v", err)
-	}
-	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey})
+	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey, eventProtection: protection})
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("build server: %v", err)
@@ -625,28 +619,22 @@ func TestServedPrivacySubjectErasureRedactsDiscoveryJSONReadSurfaces(t *testing.
 	)
 
 	st := newServerTestStore(t)
-	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: tenantID, Name: "acme"}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
-	seedSubjectErasureDiscoveryJSON(t, ctx, st, tenantID, principal, ip, userAgent)
-	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
-		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AuditRead),
-	})
-
 	auditKey, err := jose.GenerateRSASigningKey("privacy-004-discovery-audit")
 	if err != nil {
 		t.Fatalf("generate audit key: %v", err)
 	}
-	log, err := openHistoryAwareEventLog(
-		ctx,
-		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
-		st,
-		auditKey,
-	)
+	cfg := eventProtectionRuntimeConfigFixture(t)
+	log, protection, err := openConfiguredEventSourceFixture(t, cfg, st, auditKey, false, nil)
 	if err != nil {
 		t.Fatalf("open event log: %v", err)
 	}
-	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey})
+	defer func() { _ = protection.Close() }()
+	registerServerTestTenant(t, st, log, tenantID, "acme")
+	seedSubjectErasureDiscoveryJSON(t, ctx, st, tenantID, principal, ip, userAgent)
+	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
+		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AuditRead),
+	})
+	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey, eventProtection: protection})
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("build server: %v", err)
