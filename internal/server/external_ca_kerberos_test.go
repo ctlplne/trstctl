@@ -48,7 +48,7 @@ func TestExternalADCSWithKerberosNegotiatesAndNeverFallsBackToBasic(t *testing.T
 	}))
 	t.Cleanup(certsrv.Close)
 	items, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
-		ID: "corp-adcs", Type: "adcs", Name: "Corp AD CS", Endpoint: certsrv.URL + "/certsrv", CAConfig: `HOST\CA`, Template: "WebServer",
+		ID: "corp-adcs", TenantID: servedTestTenant, Type: "adcs", Name: "Corp AD CS", Endpoint: certsrv.URL + "/certsrv", CAConfig: `HOST\CA`, Template: "WebServer",
 		KerberosRealm: "CORP.EXAMPLE", KerberosPrincipal: "svc-trstctl", KerberosKDCs: []string{"127.0.0.1:1"},
 		KerberosKeytabRef: "file:" + keytabPath, Network: config.ExternalCANetworkConfig{AllowInsecureHTTP: true},
 	}}, nil, nil, nil, nil)

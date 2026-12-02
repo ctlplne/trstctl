@@ -54,7 +54,7 @@ func TestServedDigiCertDomainValidationCompletesUnattended(t *testing.T) {
 	// does for the configured authorities.
 	holder := &upstreamDVHolder{}
 	upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
-		ID: "corp-digicert", Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
+		ID: "corp-digicert", TenantID: servedTestTenant, Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
 		UpstreamDNS01: true, CAAIssuerDomain: "digicert.com", PollInterval: "10ms",
 		Network: config.ExternalCANetworkConfig{AllowInsecureHTTP: true, AllowPrivateEndpoint: true,
 			PrivateEgressCIDRs: []string{netip.PrefixFrom(address, 32).String()}, Timeout: "10s"},
@@ -189,7 +189,7 @@ func TestServedDigiCertWildcardValidatesTheBaseNameUnderWildcardRulesA165L3(t *t
 	address := netip.MustParseAddr(endpoint.Hostname())
 	holder := &upstreamDVHolder{}
 	upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
-		ID: "corp-digicert", Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
+		ID: "corp-digicert", TenantID: servedTestTenant, Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
 		UpstreamDNS01: true, CAAIssuerDomain: "digicert.com", PollInterval: "10ms",
 		Network: config.ExternalCANetworkConfig{AllowInsecureHTTP: true, AllowPrivateEndpoint: true,
 			PrivateEgressCIDRs: []string{netip.PrefixFrom(address, 32).String()}, Timeout: "10s"},
@@ -310,7 +310,7 @@ func TestServedVendorValidationWaitsForPropagationA165L4(t *testing.T) {
 	address := netip.MustParseAddr(endpoint.Hostname())
 	holder := &upstreamDVHolder{}
 	upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
-		ID: "corp-digicert", Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
+		ID: "corp-digicert", TenantID: servedTestTenant, Type: "digicert", Name: "Corp DigiCert", Endpoint: dc.URL(), APIKeyRef: "file:" + keyFile,
 		UpstreamDNS01: true, CAAIssuerDomain: "digicert.com", PollInterval: "10ms", DCVTimeout: "30s",
 		Network: config.ExternalCANetworkConfig{AllowInsecureHTTP: true, AllowPrivateEndpoint: true,
 			PrivateEgressCIDRs: []string{netip.PrefixFrom(address, 32).String()}, Timeout: "10s"},
