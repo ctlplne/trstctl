@@ -1500,7 +1500,7 @@ not this file.
 | `internal/server/recovery_projection_factory_test.go:174` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
-| `internal/server/revocation.go:519` | value reduced modulo the shard count before conversion (CWE-190) |
+| `internal/server/revocation.go:520` | value reduced modulo the shard count before conversion (CWE-190) |
 | `internal/server/run.go:268` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1362` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1366` | positive int64 is exactly representable as uint64. |
@@ -1827,7 +1827,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:280` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4773` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `internal/agent/discovery/filesystem.go:61` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
@@ -2126,7 +2126,7 @@ not this file.
 | `internal/protocols/ssh/krl_binary_test.go:197` | fixed reference tool and task-owned test files (CWE-78) |
 | `internal/protocols/ssh/krl_binary_test.go:289` | fixed reference tool and task-owned test files (CWE-78) |
 | `internal/protocols/ssh/krl_binary_test.go:293` | fixed reference tool and task-owned test files (CWE-78) |
-| `internal/protocols/ssh/ssh_test.go:145` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/protocols/ssh/ssh_test.go:146` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/reconcile/conformance/ca_ledgers_e2e_test.go:264` | fixed docker subcommands with test-owned arguments (CWE-78) |
 | `internal/reconcile/conformance/ca_ledgers_e2e_test.go:278` | fixed docker cleanup of test-owned resources (CWE-78) |
 | `internal/reconcile/conformance/ca_ledgers_e2e_test.go:321` | fixed docker probe of the test's own container (CWE-78) |
@@ -2709,7 +2709,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:280` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:4773` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/sdk_registry_claims_test.go:44` | a page in this checkout (CWE-22) |
@@ -3164,7 +3164,7 @@ not this file.
 | `internal/server/distrust_removal_served_test.go:34` | a fixed test fixture, named by the test itself (CWE-22) |
 | `internal/server/distrust_removal_served_test.go:38` | a fixed test fixture, named by the test itself (CWE-22) |
 | `internal/server/distrust_removal_served_test.go:184` | the test's own temporary file (CWE-22) |
-| `internal/server/dod_connector_runtime_test.go:79` | parent-created public CA fixture (CWE-22) |
+| `internal/server/dod_connector_runtime_test.go:80` | parent-created public CA fixture (CWE-22) |
 | `internal/server/dynamic_secret_failure_epoch_guard_test.go:22` | closed sibling-source fixture list. |
 | `internal/server/est_mtls_reenroll_served_test.go:176` | test reads its own tempdir path (CWE-22) |
 | `internal/server/event_protection_backup_missing_custody_test.go:23` | exact artifact in this test's owned fixture (CWE-22) |
@@ -3496,7 +3496,7 @@ not this file.
 | `internal/projections/discovery_store_test.go:93` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/projections/discovery_store_test.go:96` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/protocols/acme/certbot_client_test.go:225` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/protocols/ssh/ssh_test.go:142` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/protocols/ssh/ssh_test.go:143` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/reconcile/conformance/ca_ledgers_e2e_test.go:423` | step-ca's lab config, read by the container's user (CWE-276) |
 | `internal/reconcile/kmipsource_pykmip_test.go:67` | test-named files in the test's temp dir, readable by the container's server user (CWE-22, CWE-276) |
 | `internal/reconcile/kmipsource_pykmip_test.go:80` | a public certificate (CWE-276) |
@@ -3522,7 +3522,7 @@ not this file.
 | `internal/server/codesign_pkcs11_lab_p9_test.go:40` | public lab inputs the tool containers read (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
-| `internal/server/dod_connector_runtime_test.go:866` | public CA fixture (CWE-276) |
+| `internal/server/dod_connector_runtime_test.go:895` | public CA fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:405` | public CA certificate fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:631` | public CA fixture (CWE-276) |
 | `internal/server/lab_openldap_test.go:106` | the container's directory server reads it; the key is a throwaway lab key (CWE-276) |

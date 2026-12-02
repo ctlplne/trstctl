@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,16 +185,29 @@ func TestSSHCAKeepsIssuanceAvailableAfterInvalidSubject(t *testing.T) {
 	pool := bulkhead.New(bulkhead.Config{Name: "ssh-issuance", Workers: 1, Queue: 0})
 	t.Cleanup(pool.Close)
 	ca.cfg.Pool = pool
+	waitForWorker := func(completed int64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for pool.Stats().Completed < completed {
+			if time.Now().After(deadline) {
+				t.Fatalf("SSH worker did not release capacity after %d completed requests", completed)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	profile := Profile{Name: "user", MaxTTL: time.Hour, AllowUserCerts: true}
 	req := IssueRequest{SubjectPublicKey: subjectKey(t), KeyID: "subject", Principals: []string{"subject"}, TTL: time.Minute}
 	issued, err := ca.IssueUserCert(t.Context(), profile, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitForWorker(1)
 	req.SubjectPublicKey = issued.Certificate
-	if _, err := ca.IssueUserCert(t.Context(), profile, req); err == nil {
-		t.Fatal("certificate accepted as subject public key")
+	if _, err := ca.IssueUserCert(t.Context(), profile, req); err == nil ||
+		!strings.Contains(err.Error(), "subject SSH key must be a public key") {
+		t.Fatalf("invalid subject result = %v, want public-key validation error", err)
 	}
+	waitForWorker(2)
 	req.SubjectPublicKey = subjectKey(t)
 	if _, err := ca.IssueUserCert(t.Context(), profile, req); err != nil {
 		t.Fatalf("later issuance failed: %v", err)
