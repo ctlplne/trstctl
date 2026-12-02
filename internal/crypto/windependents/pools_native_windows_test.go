@@ -4,6 +4,7 @@
 package windependents
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -19,8 +20,55 @@ import (
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"unsafe"
 )
+
+func nativeOwnedPoolPasswordProtectedOnDisk(name string) (bool, error) {
+	config := filepath.Join(os.Getenv("SystemRoot"), "System32", "inetsrv", "config", "applicationHost.config")
+	raw, err := os.ReadFile(config)
+	if err != nil {
+		return false, err
+	}
+	held, err := secret.NewFrom(raw)
+	secret.Wipe(raw)
+	if err != nil {
+		return false, err
+	}
+	defer held.Destroy()
+	raw = held.Bytes()
+	start := bytes.Index(raw, []byte(`<add name="`+name+`"`))
+	if start < 0 {
+		return false, errors.New("owned IIS pool configuration missing from native file")
+	}
+	pool := raw[start:]
+	end := bytes.Index(pool, []byte("</add>"))
+	if end < 0 {
+		return false, errors.New("owned IIS pool configuration has no closing element")
+	}
+	pool = pool[:end]
+	model := bytes.Index(pool, []byte("<processModel"))
+	if model < 0 {
+		return false, errors.New("owned IIS process model missing from native file")
+	}
+	pool = pool[model:]
+	modelEnd := bytes.IndexByte(pool, '>')
+	if modelEnd < 0 {
+		return false, errors.New("owned IIS process model has no closing delimiter")
+	}
+	pool = pool[:modelEnd]
+	password := bytes.Index(pool, []byte(`password="`))
+	if password < 0 {
+		return false, errors.New("owned IIS password attribute missing from native file")
+	}
+	value := pool[password+len(`password="`):]
+	end = bytes.IndexByte(value, '"')
+	if end < 0 {
+		return false, errors.New("owned IIS password attribute has no closing delimiter")
+	}
+	value = value[:end]
+	return bytes.HasPrefix(value, []byte("[enc:IISWASOnly")) && bytes.HasSuffix(value, []byte(":enc]")), nil
+}
 
 func setIISPublic(element *automationObject, name, value string) error {
 	property, err := iisProperty(element, name)
@@ -436,6 +484,14 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 	address := listener.Addr().String()
 	_ = listener.Close()
 	createOwnedIISPool(t, ctx, poolName, ".\\"+name, old.Bytes())
+	protectedOnDisk, err := nativeOwnedPoolPasswordProtectedOnDisk(poolName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("native IIS persisted password protection: %t", protectedOnDisk)
+	if !protectedOnDisk {
+		t.Fatal("owned IIS password was not protected in native configuration")
+	}
 	createOwnedIISSite(t, ctx, siteName, poolName, path, address, 100000+uint32(random[0])*256+uint32(random[1]))
 	first := nativeIISWork(t, ctx, address, sid.String())
 	adapter := NewPools()
