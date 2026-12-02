@@ -36,6 +36,28 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+func sealedCodeSigningCommandFixture(t *testing.T, h *servedHarness, operationID, requestHash string,
+	command codeSigningCommand,
+) []byte {
+	t.Helper()
+	actualHash, err := codeSigningCommandHash(command)
+	if err != nil || actualHash != requestHash {
+		t.Fatalf("fixture command hash = %q, %v; want %q", actualHash, err, requestHash)
+	}
+	plain, err := json.Marshal(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(plain)
+	sealed, err := sealTenantValue(t.Context(), h.srv.codeSign.crypto, h.srv.codeSign.kek,
+		h.tenant, plain, codeSigningCommandAAD(h.tenant, operationID, command.Mode, requestHash))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { secret.Wipe(sealed) })
+	return sealed
+}
+
 func TestDurableCodeSigningCrashReplayReturnsSignerJournalResult(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		remote, err := d.Signer.Client().GenerateConstrainedKeyHandle(context.Background(),
@@ -449,18 +471,20 @@ func TestCodeSigningRetryRejectsRetainedV3AndLegacyCommandDisagreement(t *testin
 	}
 	v3Operation := codeSigningOperationID(h.tenant, idempotencyKey)
 	legacyOperation := projections.LegacyCodeSigningOperationID(h.tenant, idempotencyKey)
+	v3Ciphertext := sealedCodeSigningCommandFixture(t, h, v3Operation, requestHash, command)
+	legacyCiphertext := sealedCodeSigningCommandFixture(t, h, legacyOperation, requestHash, command)
 	v3Payload, err := json.Marshal(projections.CodeSigningCommanded{
 		OperationID:       v3Operation,
 		IdempotencyKeyRef: store.CodeSigningIdempotencyKeyRef(idempotencyKey),
 		RequestBinding:    projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
-		Mode:              command.Mode, RequestHash: requestHash, SealedCommand: []byte("v3-ciphertext"),
+		Mode:              command.Mode, RequestHash: requestHash, SealedCommand: v3Ciphertext,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacyPayload, err := json.Marshal(projections.CodeSigningCommanded{
 		OperationID: legacyOperation, IdempotencyKey: idempotencyKey,
-		Mode: command.Mode, RequestHash: requestHash, SealedCommand: []byte("legacy-ciphertext"),
+		Mode: command.Mode, RequestHash: requestHash, SealedCommand: legacyCiphertext,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -734,9 +758,15 @@ func TestLegacyApprovedCodeSigningRetainedNanosecondsRecoverAcrossPostgresFenceP
 		idempotencyKey = "legacy-approved-nanosecond-command"
 		requestID      = "77961000-0000-4000-8000-000000000001"
 		decisionID     = "77961000-0000-4000-8000-000000000002"
-		requestHash    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
+	command := codeSigningCommand{Mode: "key", Principal: "release-bot", KeyID: "release-key",
+		ArtifactType: "blob", Digest: crypto.SHA256Sum([]byte("legacy approved command"))}
+	requestHash, err := codeSigningCommandHash(command)
+	if err != nil {
+		t.Fatal(err)
+	}
 	operationID := projections.LegacyCodeSigningOperationID(h.tenant, idempotencyKey)
+	sealed := sealedCodeSigningCommandFixture(t, h, operationID, requestHash, command)
 	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	request := store.OperationApprovalRequest{
@@ -767,7 +797,7 @@ func TestLegacyApprovedCodeSigningRetainedNanosecondsRecoverAcrossPostgresFenceP
 	}
 	payload := projections.CodeSigningCommanded{
 		OperationID: operationID, IdempotencyKey: idempotencyKey, Mode: "key",
-		RequestHash: requestHash, SealedCommand: []byte("legacy-tenant-sealed-command"), Approval: &use,
+		RequestHash: requestHash, SealedCommand: sealed, Approval: &use,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -834,9 +864,15 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 		idempotencyKey = "release/legacy-fence-owner@example.com/fence-before-append"
 		requestID      = "77961000-0000-4000-8000-000000000011"
 		decisionID     = "77961000-0000-4000-8000-000000000012"
-		requestHash    = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	)
+	command := codeSigningCommand{Mode: "key", Principal: subject, KeyID: "release-key",
+		ArtifactType: "blob", Digest: crypto.SHA256Sum([]byte("privacy rewritten command"))}
+	requestHash, err := codeSigningCommandHash(command)
+	if err != nil {
+		t.Fatal(err)
+	}
 	operationID := projections.LegacyCodeSigningOperationID(h.tenant, idempotencyKey)
+	sealed := sealedCodeSigningCommandFixture(t, h, operationID, requestHash, command)
 	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	request := store.OperationApprovalRequest{
@@ -868,7 +904,7 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 	}
 	payload := projections.CodeSigningCommanded{
 		OperationID: operationID, IdempotencyKey: idempotencyKey, Mode: "key",
-		RequestHash: requestHash, SealedCommand: []byte("legacy-fence-before-append"), Approval: &use,
+		RequestHash: requestHash, SealedCommand: sealed, Approval: &use,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
