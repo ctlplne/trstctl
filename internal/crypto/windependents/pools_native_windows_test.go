@@ -133,8 +133,46 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteOwnedIISObject(t, nativeIISPools, name) })
-	// Bind the WAS-only CNG provider for the owned pool before its credential
-	// is committed. Readback below verifies the persisted encrypted result.
+	// Commit the pool's password provider before writing its credential.
+	// Readback below verifies the persisted protected result.
+	err = withIISPools(ctx, func(manager, collection *automationObject) error {
+		pool, err := findNativePool(collection, name)
+		if err != nil {
+			return err
+		}
+		defer pool.destroy()
+		process, err := iisChild(pool, "processModel")
+		if err != nil {
+			return err
+		}
+		defer process.destroy()
+		property, err := iisProperty(process, "password")
+		if err != nil {
+			return err
+		}
+		defer property.destroy()
+		metadataName, err := newAutomationPublicString("encryptionProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = metadataName.destroy() }()
+		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = provider.destroy() }()
+		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
+		binding.destroy()
+		if err != nil {
+			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
+		}
+		value, err := manager.call("CommitChanges", 1)
+		value.destroy()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = withIISPools(ctx, func(manager, collection *automationObject) error {
 		pool, err := findNativePool(collection, name)
 		if err != nil {
@@ -157,21 +195,6 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		metadataName, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadataName.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyCngProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
-		binding.destroy()
-		if err != nil {
-			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
-		}
 		// The schema requires encryption; discovery verifies protection after commit.
 		schema, err := property.object("Schema", 2)
 		if err != nil {
