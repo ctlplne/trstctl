@@ -67,7 +67,7 @@ func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID 
 	if err != nil {
 		return nil, fmt.Errorf("server: managed CA OCSP signer: %w", err)
 	}
-	service := newRevocationService(s.store, s.log, caID, caSigner, issuerDER, ocspSigner)
+	service := newRevocationService(s.store, s.log, s.proj, caID, caSigner, issuerDER, ocspSigner)
 	if service == nil {
 		return nil, api.ErrCAHierarchyUnavailable
 	}

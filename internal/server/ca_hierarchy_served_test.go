@@ -757,7 +757,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		t.Fatalf("hierarchy OCSP signer: %v", err)
 	}
 	interDER := caCertDER(t, []byte(inter.CertificatePEM))
-	revoc := newRevocationService(h.store, h.log, inter.ID, caSigner, interDER, ocspSigner)
+	revoc := newRevocationService(h.store, h.log, h.srv.proj, inter.ID, caSigner, interDER, ocspSigner)
 	reqDER, err := crypto.BuildOCSPRequestForSerial(interDER, issued.Serial)
 	if err != nil {
 		t.Fatalf("build hierarchy OCSP request: %v", err)

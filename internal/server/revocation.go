@@ -76,6 +76,7 @@ const (
 type revocationService struct {
 	store       revocationStore
 	log         *events.Log
+	proj        *projections.Projector
 	caID        string
 	caSigner    crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
 	caCertDER   []byte
@@ -127,11 +128,11 @@ var (
 // log, and the issuing CA (its cert DER plus the signer-backed DigestSigner). It
 // returns nil when no CA is provisioned (issuance — and therefore revocation
 // serving — is unavailable), so callers can treat a nil service as "not served".
-func newRevocationService(st *store.Store, log *events.Log, caID string, caSigner crypto.DigestSigner, caCertDER []byte, ocspSigner crypto.DigestSigner) *revocationService {
+func newRevocationService(st *store.Store, log *events.Log, proj *projections.Projector, caID string, caSigner crypto.DigestSigner, caCertDER []byte, ocspSigner crypto.DigestSigner) *revocationService {
 	if caSigner == nil || len(caCertDER) == 0 || ocspSigner == nil {
 		return nil
 	}
-	return &revocationService{store: st, log: log, caID: caID, caSigner: caSigner, caCertDER: caCertDER, ocspSigner: ocspSigner, ocspCache: newOCSPResponseCache(), now: time.Now}
+	return &revocationService{store: st, log: log, proj: proj, caID: caID, caSigner: caSigner, caCertDER: caCertDER, ocspSigner: ocspSigner, ocspCache: newOCSPResponseCache(), now: time.Now}
 }
 
 // respondOCSP resolves the queried serial's revocation status from an existing
@@ -838,23 +839,29 @@ func (s *revocationService) catchUp(ctx context.Context) error {
 }
 
 func (s *revocationService) catchUpNow(ctx context.Context) error {
-	st, ok := s.store.(*store.Store)
+	_, ok := s.store.(*store.Store)
 	if !ok || s.log == nil {
 		return nil
 	}
-	if err := projections.New(st).ProjectCatchUp(ctx, s.log); err != nil {
+	if s.proj == nil {
+		return errors.New("server: revocation projection is unavailable")
+	}
+	if err := s.proj.ProjectCatchUp(ctx, s.log); err != nil {
 		return fmt.Errorf("server: catch up revocation projections: %w", err)
 	}
 	return nil
 }
 
 func (s *revocationService) publishCRL(ctx context.Context, crl store.CRL) error {
-	st, ok := s.store.(*store.Store)
+	_, ok := s.store.(*store.Store)
 	if !ok {
 		return s.store.InsertCRL(ctx, crl)
 	}
 	if s.log == nil {
 		return errors.New("server: revocation service requires an event log")
+	}
+	if s.proj == nil {
+		return errors.New("server: revocation projection is unavailable")
 	}
 	payload, err := json.Marshal(projections.CRLPublished{
 		CAID: crl.CAID, Number: crl.Number, DER: crl.DER,
@@ -872,16 +879,19 @@ func (s *revocationService) publishCRL(ctx context.Context, crl store.CRL) error
 	if err != nil {
 		return err
 	}
-	return projections.New(st).Apply(ctx, ev)
+	return s.proj.Apply(ctx, ev)
 }
 
 func (s *revocationService) publishOCSPResponder(ctx context.Context, responder store.OCSPResponder) error {
-	st, ok := s.store.(*store.Store)
+	_, ok := s.store.(*store.Store)
 	if !ok {
 		return s.store.UpsertOCSPResponder(ctx, responder)
 	}
 	if s.log == nil {
 		return errors.New("server: OCSP responder rotation requires an event log")
+	}
+	if s.proj == nil {
+		return errors.New("server: revocation projection is unavailable")
 	}
 	payload, err := json.Marshal(projections.OCSPResponderRotated{
 		CAID: responder.CAID, Serial: responder.Serial, CertDER: responder.CertDER,
@@ -897,7 +907,7 @@ func (s *revocationService) publishOCSPResponder(ctx context.Context, responder 
 	if err != nil {
 		return err
 	}
-	return projections.New(st).Apply(ctx, ev)
+	return s.proj.Apply(ctx, ev)
 }
 
 // ---- served HTTP handlers ----

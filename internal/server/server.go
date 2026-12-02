@@ -2531,7 +2531,7 @@ func (s *Server) configureRevocationSurface(ctx context.Context, d Deps) (func(c
 			}
 			s.ocspSigner = ocspSigner
 		}
-		s.revoc = newRevocationService(d.Store, d.Log, IssuingCAID(), s.caSigner, s.caCertDER, ocspSigner)
+		s.revoc = newRevocationService(d.Store, d.Log, s.proj, IssuingCAID(), s.caSigner, s.caCertDER, ocspSigner)
 		if s.revoc != nil {
 			s.revoc.ocspMetrics = observ.NewOCSPMetrics(s.registry)
 			s.revoc.fullCRLURLs = func(tenantID string) []string {
