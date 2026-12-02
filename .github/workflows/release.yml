@@ -365,15 +365,7 @@ jobs:
       - name: Verify and package the composite Action
         run: |
           set -euo pipefail
-          test -f clients/github-action/action.yml
-          test -f clients/github-action/README.md
-          mkdir -p dist/github-action
-          epoch="$(git show -s --format=%ct HEAD)"
-          archive="dist/github-action/trstctl-github-action-${GITHUB_REF_NAME}.tar.gz"
-          tar --sort=name --mtime="@${epoch}" --owner=0 --group=0 --numeric-owner \
-            -czf "${archive}" clients/github-action
-          ( cd dist/github-action && sha256sum "$(basename "${archive}")" > SHA256SUMS )
-          ( cd dist/github-action && sha256sum -c SHA256SUMS )
+          scripts/release/github-action-assets.sh "$GITHUB_REF_NAME" dist/github-action
 
       - name: Compute SLSA subjects (GitHub Action assets)
         id: slsa_subjects
@@ -467,15 +459,30 @@ jobs:
             BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.hsm_basedigest.outputs.runtime_ref }}
 
+      - name: Generate HSM signer CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ env.GHCR_IMAGE }}-signer-hsm@${{ steps.hsm_build.outputs.digest }}
+          format: cyclonedx-json
+          output-file: hsm-signer.sbom.cyclonedx.json
+
+      - name: Retain HSM signer SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hsm-signer-sbom-cyclonedx
+          path: hsm-signer.sbom.cyclonedx.json
+          if-no-files-found: error
+
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
-      - name: Sign the pushed HSM signer image
+      - name: Sign the HSM signer image and attest its SBOM
         run: |
           set -euo pipefail
           digest="${{ steps.hsm_build.outputs.digest }}"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           cosign sign --yes "${GHCR_IMAGE}-signer-hsm@${digest}"
+          cosign attest --yes --predicate hsm-signer.sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}-signer-hsm@${digest}"
 
   agent-pkcs11-image:
     name: build / publish cgo PKCS#11 inventory agent
@@ -534,15 +541,30 @@ jobs:
             BUILD_IMAGE=${{ steps.agent_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
 
+      - name: Generate PKCS#11 agent CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          image: ${{ env.GHCR_IMAGE }}-agent-pkcs11@${{ steps.agent_build.outputs.digest }}
+          format: cyclonedx-json
+          output-file: agent-pkcs11.sbom.cyclonedx.json
+
+      - name: Retain PKCS#11 agent SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agent-pkcs11-sbom-cyclonedx
+          path: agent-pkcs11.sbom.cyclonedx.json
+          if-no-files-found: error
+
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
-      - name: Sign the pushed PKCS#11 agent image
+      - name: Sign the PKCS#11 agent image and attest its SBOM
         run: |
           set -euo pipefail
           digest="${{ steps.agent_build.outputs.digest }}"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           cosign sign --yes "${GHCR_IMAGE}-agent-pkcs11@${digest}"
+          cosign attest --yes --predicate agent-pkcs11.sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}-agent-pkcs11@${digest}"
 
   image:
     name: build / sign / publish
@@ -749,6 +771,7 @@ jobs:
           cosign attest --yes --predicate sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}@${digest}"
 
   image-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / container and manifest provenance
     needs: [image]
     permissions:
@@ -772,6 +795,7 @@ jobs:
   # boundary; no long-lived PKCS#12 secret is materialized on the runner.
   agent-windows:
     name: agent / windows sign + publish
+    if: ${{ github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     outputs:
@@ -882,6 +906,7 @@ jobs:
           done
 
   windows-agent-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / windows agent provenance
     needs: [agent-windows]
     permissions:
@@ -902,6 +927,7 @@ jobs:
   # published only from a tag whose required CI/security contexts are green
   # (TEST-003/005). Flags mirror the container build for reproducibility.
   spire-upstream-authority:
+    if: ${{ github.ref_type == 'tag' }}
     name: spire plugin / build + publish
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
@@ -985,6 +1011,7 @@ jobs:
           done
 
   spire-upstream-authority-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / spire plugin provenance
     needs: [spire-upstream-authority]
     permissions:
@@ -1005,6 +1032,7 @@ jobs:
   # terraform-registry-signing environment; publishing without it fails loud
   # rather than emitting unsigned assets the Registry would reject (CODE-005).
   terraform-provider:
+    if: ${{ github.ref_type == 'tag' }}
     name: terraform provider / package + publish
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
@@ -1083,6 +1111,7 @@ jobs:
           done
 
   terraform-provider-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / terraform provider provenance
     needs: [terraform-provider]
     permissions:
@@ -1101,6 +1130,7 @@ jobs:
   # PyPI token lives in the protected pypi-publishing environment; a missing
   # token fails loud instead of silently skipping the publish (CODE-005).
   python-sdk:
+    if: ${{ github.ref_type == 'tag' }}
     name: python sdk / build + publish
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
@@ -1160,6 +1190,7 @@ jobs:
           python3 -m twine upload --non-interactive dist/python/*
 
   python-sdk-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / python sdk provenance
     needs: [python-sdk]
     permissions:
@@ -1240,6 +1271,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "dist/trstctl-sdk-registry_${GITHUB_REF_NAME#v}.tar.gz" --clobber
 
   sdk-packages-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / sdk packages provenance
     needs: [sdk-packages]
     permissions:
@@ -1338,6 +1370,7 @@ jobs:
             dist/trstctl-helm-chart.oci-ref
 
   helm-chart-provenance:
+    if: ${{ github.ref_type == 'tag' }}
     name: slsa / helm chart provenance
     needs: [helm-chart]
     permissions:

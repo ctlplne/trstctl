@@ -2527,6 +2527,12 @@ jobs:
       - name: Verify release chart package version and checksum
         run: bash scripts/release/helm-chart-assets_selftest.sh
 
+      - name: Verify GitHub Action package and checksum identity
+        run: bash scripts/release/github-action-assets_selftest.sh
+
+      - name: Verify tag-only image publication and attestations
+        run: python3 scripts/release/image-publication_selftest.py
+
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         env:
