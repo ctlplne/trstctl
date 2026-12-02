@@ -38,8 +38,8 @@ for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64;
 	workdir="$(mktemp -d)"
 	echo ">> build ${platform}"
 	CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-		go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
-		-C clients/terraform -o "${workdir}/${bin}" .
+		go -C clients/terraform build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+		-o "${workdir}/${bin}" .
 	# python3 zipfile keeps the packaging dependency surface at what the
 	# runners and the sandbox already carry (no zip(1) requirement).
 	python3 - "$workdir" "$bin" "${OUT}/terraform-provider-trstctl_${VERSION}_${platform}.zip" <<'PYEOF'

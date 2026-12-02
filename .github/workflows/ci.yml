@@ -460,6 +460,9 @@ jobs:
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
 
+      - name: Verify Terraform Registry asset packaging
+        run: bash scripts/release/terraform-registry-assets_selftest.sh
+
       - name: Set up Node for SDK generators
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
