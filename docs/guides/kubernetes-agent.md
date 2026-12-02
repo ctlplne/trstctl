@@ -302,15 +302,16 @@ existing object before it can be updated. Other data keys are preserved. The
 controller rewrites an edited or missing owned copy on a watch event or resync.
 An already matching copy is left alone.
 
-The shipped issuer Deployment can write ConfigMaps only in its own `trstctl-agents` namespace.
+The shipped issuer Deployment has no ConfigMap write grant by default.
 For each `apps` or `payments` target in this example, copy
 `deploy/kubernetes/rbac-trust-configmaps.yaml`, set both Role and RoleBinding
 `metadata.namespace` values to that exact namespace, and apply that copy.
 The opt-in grant has `get`, `list`, `watch`, `create`, `update` and `patch` on
 ConfigMaps only within its namespace. The controller watches admitted namespaces
 so it can restore a deleted bundle without waiting for its periodic resync.
-Without the grant, distribution reports an authorization
-failure for that target; the default agent cannot write `kube-system`.
+Without the grant, distribution reports an authorization failure for that
+target. Keep trust-anchor ConfigMaps in `trstctl` and `trstctl-agents` outside
+the controller's writable target namespaces.
 
 Use exact Kubernetes names for namespaces and targets. A TrustBundle name
 must fit in its 63-character ownership label. The target names
@@ -361,8 +362,9 @@ someone else created, and reports it instead. The TrustBundle's status adds
   `certificates.k8s.io/v1beta1` `clustertrustbundles` (beta, and off by default
   through Kubernetes 1.35: enable the `ClusterTrustBundle` feature gate and that
   API in the API server's `--runtime-config`), and, for pods to mount one, the
-  `ClusterTrustBundleProjection` feature gate on the kubelets. The agent's
-  ClusterRole in `rbac.yaml` already carries the verbs. On a cluster without the
+  `ClusterTrustBundleProjection` feature gate on the kubelets. Apply the
+  separate `deploy/kubernetes/rbac-clustertrustbundles.yaml` grant for publishing;
+  the default ClusterRole is read-only for these objects. On a cluster without the
   API the TrustBundle says how to enable it. A pod mounts it like this:
 
   ```yaml
@@ -436,11 +438,15 @@ volume. Its volume attributes and its trust boundary are in
 
 ## Rolling a TrustBundle out to several clusters
 
-Enable remote rollout execution on each participating controller by setting
-`--k8s-trust-rollouts=true` on its DaemonSet. Configure the same local
+Enable remote rollout execution on each participating issuer Deployment by
+setting `--k8s-trust-rollouts=true` and applying
+`deploy/kubernetes/rbac-trust-rollouts.yaml`. Configure the same local
 `--k8s-trust-namespaces` list for all namespaces the rollout needs. The shipped
 controller and CSI driver both default to `false`. With the opt-in off, the
-controller refuses stored remote-origin CRs and incoming remote rollouts.
+controller refuses stored remote-origin CRs and incoming remote rollouts. The
+ClusterRole grants top-level TrustBundle creation cluster-wide because
+Kubernetes RBAC cannot restrict that create verb by object name; grant it only
+to the dedicated controller when remote rollouts are required.
 
 To schedule a rollout, pick the cluster IDs their controllers reported to the
 control plane. `trstctl-cli kubernetes trust-bundles` lists the reporting

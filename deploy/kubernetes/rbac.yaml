@@ -27,9 +27,6 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "update", "patch"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
   # The controller elects one issuer reconciler with this local Lease.
   # Kubernetes cannot restrict create by resourceNames, so its rule remains
   # separate and scoped by this namespaced Role.
@@ -95,19 +92,11 @@ rules:
   - apiGroups: ["trstctl.com"]
     resources: ["issuers", "clusterissuers", "certificates", "trustbundles"]
     verbs: ["get", "list", "watch"]
-  # A TrustBundle the control plane rolls out to this cluster (public CA
-  # certificates only) is created or updated by the agent. It never changes one
-  # it did not create; run the agent with --k8s-trust-rollouts=false and drop
-  # these verbs to keep rollouts out of a cluster.
-  - apiGroups: ["trstctl.com"]
-    resources: ["trustbundles"]
-    verbs: ["create", "update", "patch"]
-  # A TrustBundle may also be published as a ClusterTrustBundle (public CA
-  # certificates, no signer name) for projected clusterTrustBundle volumes.
-  # The agent changes only the ones it created.
+  # Reading a ClusterTrustBundle lets the controller check an existing target.
+  # Publishing or updating public trust requires an explicit opt-in grant.
   - apiGroups: ["certificates.k8s.io"]
     resources: ["clustertrustbundles"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["trstctl.com"]
     resources: ["issuers/status", "clusterissuers/status", "certificates/status", "trustbundles/status"]
     verbs: ["update", "patch"]

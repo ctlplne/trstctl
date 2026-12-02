@@ -1,0 +1,28 @@
+# OPT-IN: grant the dedicated issuer controller permission to create and
+# update rollout-owned TrustBundle resources. Apply only when remote trust
+# rollouts are enabled. Kubernetes RBAC cannot restrict create by resourceNames.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: trstctl-issuer-trust-rollouts
+  labels:
+    app.kubernetes.io/name: trstctl-issuer-controller
+rules:
+  - apiGroups: ["trstctl.com"]
+    resources: ["trustbundles"]
+    verbs: ["create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: trstctl-issuer-trust-rollouts
+  labels:
+    app.kubernetes.io/name: trstctl-issuer-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trstctl-issuer-trust-rollouts
+subjects:
+  - kind: ServiceAccount
+    name: trstctl-issuer-controller
+    namespace: trstctl-agents

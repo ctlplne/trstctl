@@ -180,12 +180,9 @@ func TestAgentRBACAllowsNativeKubernetesCSRStatusUpdates(t *testing.T) {
 
 func TestAgentRBACAllowsTrustBundleDistribution(t *testing.T) {
 	role := clusterRole(t)
-	local := namedDoc(t, "Role", "trstctl-agent")
 	optIn := namedDoc(t, "Role", "trstctl-agent-trust-configmaps")
-	for name, grant := range map[string]map[string]any{"agent namespace": local, "opt-in target namespace": optIn} {
-		if !hasClusterRoleRule(grant, "", "configmaps", "get", "create", "update", "patch") {
-			t.Fatalf("%s Role lacks namespaced ConfigMap distribution verbs", name)
-		}
+	if !hasClusterRoleRule(optIn, "", "configmaps", "get", "create", "update", "patch") {
+		t.Fatal("opt-in target namespace Role lacks ConfigMap distribution verbs")
 	}
 	for _, verb := range []string{"create", "update", "patch"} {
 		if hasClusterRoleRule(role, "", "configmaps", verb) {
@@ -1203,8 +1200,8 @@ func TestTrustSecretRBACIsOptInAndWriteOnlyWhereNeeded(t *testing.T) {
 	if hasClusterRoleRule(agent, "", "secrets", "create") || hasClusterRoleRule(agent, "", "secrets", "update") {
 		t.Fatal("the agent ClusterRole must not carry cluster-wide Secret writes; the trust Secret grant is opt-in")
 	}
-	if !hasClusterRoleRule(agent, "certificates.k8s.io", "clustertrustbundles", "get", "create", "update") {
-		t.Fatal("the agent ClusterRole must allow ClusterTrustBundle targets")
+	if !hasClusterRoleRule(agent, "certificates.k8s.io", "clustertrustbundles", "get", "list", "watch") {
+		t.Fatal("the default controller ClusterRole must read ClusterTrustBundle targets")
 	}
 }
 

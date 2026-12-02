@@ -1,0 +1,29 @@
+# OPT-IN: grant the dedicated issuer controller permission to publish
+# ClusterTrustBundle targets for pods that project a public CA bundle.
+# Kubernetes RBAC cannot restrict create by resourceNames; apply only when
+# this cluster-wide publishing capability is needed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: trstctl-issuer-clustertrustbundles
+  labels:
+    app.kubernetes.io/name: trstctl-issuer-controller
+rules:
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    verbs: ["create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: trstctl-issuer-clustertrustbundles
+  labels:
+    app.kubernetes.io/name: trstctl-issuer-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trstctl-issuer-clustertrustbundles
+subjects:
+  - kind: ServiceAccount
+    name: trstctl-issuer-controller
+    namespace: trstctl-agents

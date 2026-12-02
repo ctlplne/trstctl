@@ -3485,6 +3485,19 @@ jobs:
           kubectl apply -f deploy/kubernetes/namespace.yaml
           kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
           kubectl apply -f deploy/kubernetes/rbac.yaml
+          controller=system:serviceaccount:trstctl-agents:trstctl-issuer-controller
+          configmaps_result="$(kubectl auth can-i create configmaps -n trstctl-agents --as="$controller" || true)"
+          test "$configmaps_result" = no
+          for resource in trustbundles.trstctl.com clustertrustbundles.certificates.k8s.io; do
+            result="$(kubectl auth can-i create "$resource" --as="$controller" || true)"
+            test "$result" = no
+          done
+          # The e2e exercises the explicit trust-publishing profile in this
+          # disposable cluster after checking the default profile above.
+          kubectl apply -f deploy/kubernetes/rbac-trust-rollouts.yaml
+          kubectl apply -f deploy/kubernetes/rbac-clustertrustbundles.yaml
+          sed 's/namespace: default/namespace: trstctl-agents/g' \
+            deploy/kubernetes/rbac-trust-configmaps.yaml | kubectl apply -f -
           kubectl -n trstctl create serviceaccount trstctl-e2e-admin
           kubectl create clusterrolebinding trstctl-e2e-admin --clusterrole=cluster-admin --serviceaccount=trstctl:trstctl-e2e-admin
 

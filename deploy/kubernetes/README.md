@@ -19,12 +19,17 @@ in-cluster CA — no `client-go` dependency.
 - `certmanager-issuer-crds.yaml` — the trstctl `Issuer`, `ClusterIssuer`,
   `Certificate`, and `TrustBundle` CRDs.
 - `rbac.yaml` — separate node and issuer-controller service accounts, a
-  `trstctl-agents` Role for controller Secret and ConfigMap writes and leader election, and a
-  ClusterRole for controller reads and status updates. The ClusterRole
-  cannot write ConfigMaps or Leases across namespaces.
+  `trstctl-agents` Role for controller Secret writes and leader election, and a
+  ClusterRole for controller reads and status updates. The default roles
+  cannot write ConfigMaps or public trust objects.
 - `rbac-trust-configmaps.yaml` — opt-in namespaced Role and RoleBinding for
-  TrustBundle ConfigMap targets outside `trstctl-agents`. Copy it for each approved
-  target namespace and set both `metadata.namespace` values before applying.
+  TrustBundle ConfigMap targets. Copy it for each approved workload namespace
+  and set both `metadata.namespace` values before applying. Do not target
+  `trstctl` or `trstctl-agents`, which hold control-plane and agent trust state.
+- `rbac-trust-rollouts.yaml` — opt-in ClusterRole for creating or updating
+  rollout-owned TrustBundle objects when remote trust rollouts are enabled.
+- `rbac-clustertrustbundles.yaml` — separate opt-in ClusterRole for publishing
+  ClusterTrustBundle targets. Top-level create cannot be name-restricted in RBAC.
 - `rbac-inventory-namespaces.yaml` — opt-in, read-only cluster grant (list
   namespaces, list Secrets) for `--inventory-k8s-namespaces`. The default node
   DaemonSet has no service-account token; an explicitly configured inventory
@@ -186,15 +191,17 @@ certificates.
 
 These are also embedded in the agent binary (`deploy/kubernetes`.`Manifests`) and
 validated in tests. The `trstctl-agents` namespace Role permits the issuer controller to write its
-local Secrets and public trust-bundle ConfigMaps and update its named issuer
+local Secrets and update its named issuer
 leader Lease. The ClusterRole permits it to
 read cert-manager `CertificateRequest`s, native Kubernetes
 `CertificateSigningRequest`s, and trstctl `Issuer`/`ClusterIssuer`/`Certificate`
 resources; it updates only status subresources for request/controller resources
-and cannot write ConfigMaps in other namespaces. To distribute a bundle into
-another namespace, apply a copy of `rbac-trust-configmaps.yaml` there. A missing
-grant leaves that target failed with a Kubernetes authorization error; it does
-not justify a cluster-wide default grant.
+and cannot write ConfigMaps or public trust objects by default. To distribute a
+bundle into an approved workload namespace, apply a copy of
+`rbac-trust-configmaps.yaml` there. Apply `rbac-trust-rollouts.yaml` only for
+remote trust rollouts, and `rbac-clustertrustbundles.yaml` only for
+ClusterTrustBundle targets. A missing grant leaves that operation failed with
+a Kubernetes authorization error.
 
 The node DaemonSet runs the normal agent service and sends heartbeats and job
 results over its mTLS channel. It keeps its private key on the node volume.
@@ -214,7 +221,7 @@ The issuer controller Deployment runs `trstctl-agent --k8s`, which:
    signs approved native Kubernetes
    `CertificateSigningRequest`s, fulfills trstctl-native `Certificate` resources
    into their requested TLS Secrets and renews them, distributes `TrustBundle`s
-   (to ConfigMaps and, when named, Secrets and a ClusterTrustBundle),
+   (to ConfigMaps and, when separately authorized, Secrets and a ClusterTrustBundle),
    and writes status back to the owning resource. It watches these resources
    and converges each as it changes, re-checking everything every
    `--k8s-resync` (default ten minutes). Choose exact TrustBundle target
