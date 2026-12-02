@@ -79,6 +79,13 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 
 	probeCtx, cancel := context.WithTimeout(ctx, verify.DefaultTimeout+2*time.Second)
 	defer cancel()
+	handshakeTimeout := time.Second
+	if intent.KeyCustody == HostKeyCustodyTPM {
+		// A TPM may serialize key operations while the listener is under load.
+		// Keep the same ten-second overall bound, but let one handshake use the
+		// endpoint verifier's bounded budget before judging the served leaf.
+		handshakeTimeout = verify.DefaultTimeout
+	}
 
 	request := verify.Request{
 		NativeProbeExecutable: executable,
@@ -86,7 +93,7 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 		ServerName:            intent.VerifyServerName,
 		Vantage:               transport.VantageLocal,
 		Expect:                expect,
-		Timeout:               time.Second,
+		Timeout:               handshakeTimeout,
 		PreHandshake:          connectorTLSNegotiation(intent.Connector),
 	}
 	// A graceful service reload can accept a connection on the predecessor

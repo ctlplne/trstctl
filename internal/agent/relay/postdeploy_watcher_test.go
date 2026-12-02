@@ -19,7 +19,7 @@ import (
 // A TCP proxy selects one real TLS listener per new connection. This models
 // a watched-file service's delayed activation without replacing verification
 // with a fake success result. The live journey separately uses stock Elasticsearch.
-func watchedTLSListener(t *testing.T, oldAddress, newAddress string, activateAfter time.Duration) string {
+func watchedTLSListener(t *testing.T, oldAddress, newAddress string, activateAfter, connectDelay time.Duration) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -46,7 +46,10 @@ func watchedTLSListener(t *testing.T, oldAddress, newAddress string, activateAft
 			go func() {
 				defer active.Done()
 				defer func() { _ = conn.Close() }()
-				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+				_ = conn.SetDeadline(time.Now().Add(2*time.Second + connectDelay))
+				if connectDelay > 0 {
+					time.Sleep(connectDelay)
+				}
 				peer, err := net.DialTimeout("tcp", address, time.Second)
 				if err != nil {
 					return
@@ -117,7 +120,7 @@ func TestElasticsearchWatchedCertificateVerification(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			intent := DeployIntent{Connector: "elasticsearch", TargetID: "search-target", VerifyAddress: watchedTLSListener(t, old.Addr, fresh.Addr, tc.delay), VerifyServerName: tc.serverName}
+			intent := DeployIntent{Connector: "elasticsearch", TargetID: "search-target", VerifyAddress: watchedTLSListener(t, old.Addr, fresh.Addr, tc.delay, 0), VerifyServerName: tc.serverName}
 			if tc.strictChain {
 				intent.TargetConfig = json.RawMessage(`{"strict_chain":true}`)
 			}
@@ -166,5 +169,42 @@ func TestElasticsearchWatchedCertificateVerification(t *testing.T) {
 				t.Fatalf("verification weakened: %+v", tr)
 			}
 		})
+	}
+}
+
+func TestTPMPostDeployVerificationWaitsForBoundedHandshake(t *testing.T) {
+	served, err := tlsprobe.NewServingTestServer("tpm.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(served.Close)
+	expectation, err := certinfo.ExpectationFromChain(served.LeafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := DeployIntent{
+		Connector: "nginx", KeyCustody: HostKeyCustodyTPM, TargetID: "tpm-target",
+		VerifyAddress:    watchedTLSListener(t, served.Addr, served.Addr, 0, 1500*time.Millisecond),
+		VerifyServerName: "tpm.example.test",
+	}
+	start := time.Now()
+	outcome, detail, evidence := postDeployVerification(t.Context(), intent, Material{"credential.cert_pem": served.LeafPEM})
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("TPM verification exceeded its bounded budget: %s", elapsed)
+	}
+	if outcome != transport.OutcomeVerified {
+		t.Fatalf("TPM listener result = %s, want verified: %s", outcome, detail)
+	}
+	var report EndpointVerifyReport
+	if err := json.Unmarshal([]byte(detail), &report); err != nil || len(report.Results) != 1 {
+		t.Fatalf("TPM listener report = %s, error = %v", detail, err)
+	}
+	transcript := report.Results[0].Transcript
+	if err := transcript.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !VerificationPasses(transcript, false) || evidence != transcript.Digest() ||
+		transcript.ObservedFingerprint != expectation.SHA256Fingerprint {
+		t.Fatalf("TPM listener did not serve the expected certificate: %+v", transcript)
 	}
 }
