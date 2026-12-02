@@ -87,7 +87,7 @@ func TestValidateObservedSocketOwnersAllowsOnlyParentOrClosedRace(t *testing.T) 
 	}
 }
 
-func TestSocketOwnershipReadinessRetriesOnlyEmptyStableSample(t *testing.T) {
+func TestSocketOwnershipReadinessRetriesOnlyVerifiedTransientSamples(t *testing.T) {
 	done := make(chan struct{})
 	attempts := 0
 	err := waitForSocketOwnershipAudit(done, time.Now().Add(time.Second), func() error {
@@ -99,6 +99,25 @@ func TestSocketOwnershipReadinessRetriesOnlyEmptyStableSample(t *testing.T) {
 	})
 	if err != nil || attempts != 3 {
 		t.Fatalf("delayed stable socket audit = attempts=%d err=%v, want third-attempt success", attempts, err)
+	}
+	attempts = 0
+	err = waitForSocketOwnershipAudit(done, time.Now().Add(time.Second), func() error {
+		attempts++
+		if attempts < 3 {
+			return errSealedForkSocketPending
+		}
+		return nil
+	})
+	if err != nil || attempts != 3 {
+		t.Fatalf("sealed direct child audit = attempts=%d err=%v, want third-attempt success", attempts, err)
+	}
+	attempts = 0
+	err = waitForSocketOwnershipAudit(done, time.Now().Add(-time.Second), func() error {
+		attempts++
+		return errSealedForkSocketPending
+	})
+	if !errors.Is(err, errSealedForkSocketPending) || attempts != 1 {
+		t.Fatalf("persistent child socket audit = attempts=%d err=%v, want bounded failure", attempts, err)
 	}
 
 	permissionErr := os.ErrPermission
@@ -119,6 +138,48 @@ func TestSocketOwnershipReadinessRetriesOnlyEmptyStableSample(t *testing.T) {
 	})
 	if !errors.Is(err, errNoStableProcessSockets) || attempts != 1 {
 		t.Fatalf("stopped process audit = attempts=%d err=%v, want immediate empty-sample failure", attempts, err)
+	}
+}
+
+func TestSealedForkSocketWaitRequiresExactProcessSnapshot(t *testing.T) {
+	parent := reviewedCompanionStatus{name: "trstctl", state: "S", parentPID: 1,
+		noNewPrivs: "1", seccomp: "2", requiredSeen: 5}
+	child := reviewedCompanionStatus{name: "trstctl", state: "R", parentPID: 41,
+		noNewPrivs: "1", seccomp: "2", requiredSeen: 5}
+	if !sealedForkSocketSnapshot(41, 42, parent, child, 100, 100, true, true) {
+		t.Fatal("sealed direct child in the same scheduler tick was not eligible for bounded re-audit")
+	}
+	for name, change := range map[string]func(*reviewedCompanionStatus){
+		"different parent":  func(s *reviewedCompanionStatus) { s.parentPID = 7 },
+		"different name":    func(s *reviewedCompanionStatus) { s.name = "other" },
+		"changed privilege": func(s *reviewedCompanionStatus) { s.noNewPrivs = "0" },
+		"changed sandbox":   func(s *reviewedCompanionStatus) { s.seccomp = "0" },
+		"incomplete status": func(s *reviewedCompanionStatus) { s.requiredSeen = 4 },
+		"exited child":      func(s *reviewedCompanionStatus) { s.state = "Z" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := child
+			change(&changed)
+			if sealedForkSocketSnapshot(41, 42, parent, changed, 100, 101, true, true) {
+				t.Fatal("nonmatching process became eligible for a socket ownership retry")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name           string
+		start          uint64
+		sameExecutable bool
+		sealed         bool
+	}{
+		{"older child", 99, true, true},
+		{"different executable", 101, false, true},
+		{"inheritable descriptor", 101, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if sealedForkSocketSnapshot(41, 42, parent, child, 100, tc.start, tc.sameExecutable, tc.sealed) {
+				t.Fatal("nonmatching socket ownership became eligible for a retry")
+			}
+		})
 	}
 }
 

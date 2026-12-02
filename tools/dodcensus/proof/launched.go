@@ -48,6 +48,7 @@ const (
 )
 
 var errNoStableProcessSockets = errors.New("launched process has no stable socket to audit")
+var errSealedForkSocketPending = errors.New("launched process has a sealed socket in a direct pre-exec child")
 
 type shippedBuild struct {
 	binDir     string
@@ -1701,7 +1702,8 @@ func waitForSocketOwnershipAudit(done <-chan struct{}, deadline time.Time, audit
 		if err == nil {
 			return nil
 		}
-		if err != errNoStableProcessSockets || !processRunning(done) || time.Now().After(deadline) {
+		if (!errors.Is(err, errNoStableProcessSockets) && !errors.Is(err, errSealedForkSocketPending)) ||
+			!processRunning(done) || time.Now().After(deadline) {
 			return err
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -2893,6 +2895,7 @@ func requireExclusiveSocketOwner(pid int, inode string, built shippedBuild, expe
 	}
 	want := "socket:[" + inode + "]"
 	owners := map[int]bool{}
+	ownerDescriptors := map[int][]int{}
 	for _, entry := range rootEntries {
 		candidate, parseErr := strconv.Atoi(entry.Name())
 		if parseErr != nil || candidate <= 0 {
@@ -2941,13 +2944,76 @@ func requireExclusiveSocketOwner(pid int, inode string, built shippedBuild, expe
 			}
 			if target == want {
 				owners[candidate] = true
+				descriptor, parseErr := strconv.Atoi(fd.Name())
+				if parseErr != nil {
+					return fmt.Errorf("socket inode %s has an invalid owner descriptor %q: %w", inode, fd.Name(), parseErr)
+				}
+				ownerDescriptors[candidate] = append(ownerDescriptors[candidate], descriptor)
 			}
 		}
 	}
 	if err := validateObservedSocketOwners(pid, owners); err != nil {
+		if sealedForkSocketOwnersPending(pid, owners, ownerDescriptors) {
+			return fmt.Errorf("socket inode %s: %w: %v", inode, errSealedForkSocketPending, err)
+		}
 		return fmt.Errorf("socket inode %s: %w", inode, err)
 	}
 	return nil
+}
+
+// A direct child can briefly retain its parent's socket between fork and
+// exec. The child must hold only close-on-exec copies of this inode and still
+// be the same executable with the same hardening state. The caller retries
+// the whole ownership audit until the child closes it or the deadline fails.
+func sealedForkSocketOwnersPending(parentPID int, owners map[int]bool, descriptors map[int][]int) bool {
+	parentStatus, err := readReviewedCompanionStatus(parentPID)
+	if err != nil {
+		return false
+	}
+	parentStart, err := processStartTime(parentPID)
+	if err != nil {
+		return false
+	}
+	parentExecutable, err := os.Stat(filepath.Join("/proc", strconv.Itoa(parentPID), "exe"))
+	if err != nil {
+		return false
+	}
+	foreign := 0
+	for candidate := range owners {
+		if candidate == parentPID {
+			continue
+		}
+		foreign++
+		status, statusErr := readReviewedCompanionStatus(candidate)
+		start, startErr := processStartTime(candidate)
+		executable, executableErr := os.Stat(filepath.Join("/proc", strconv.Itoa(candidate), "exe"))
+		if statusErr != nil || startErr != nil || executableErr != nil || len(descriptors[candidate]) == 0 {
+			return false
+		}
+		sealed := true
+		for _, descriptor := range descriptors[candidate] {
+			if descriptor <= 2 || requireLinuxDescriptorCloseOnExec(candidate, descriptor) != nil {
+				sealed = false
+				break
+			}
+		}
+		if !sealedForkSocketSnapshot(parentPID, candidate, parentStatus, status, parentStart, start,
+			os.SameFile(parentExecutable, executable), sealed) {
+			return false
+		}
+	}
+	return foreign > 0
+}
+
+func sealedForkSocketSnapshot(parentPID, candidatePID int, parent, candidate reviewedCompanionStatus,
+	parentStart, candidateStart uint64, sameExecutable, sealedDescriptors bool,
+) bool {
+	return parentPID > 0 && candidatePID > 0 && candidatePID != parentPID &&
+		parent.requiredSeen == 5 && candidate.requiredSeen == 5 &&
+		candidate.parentPID == parentPID && candidate.name == parent.name &&
+		parent.state != "Z" && candidate.state != "Z" && candidate.state != "X" &&
+		candidate.noNewPrivs == parent.noNewPrivs && candidate.seccomp == parent.seccomp &&
+		parentStart > 0 && candidateStart >= parentStart && sameExecutable && sealedDescriptors
 }
 
 func processStatusIsZombie(raw []byte) bool {
@@ -2976,8 +3042,8 @@ func validateObservedSocketOwners(parentPID int, owners map[int]bool) error {
 	// Zero owners is valid for a connection that closed after the parent FD was
 	// sampled with O_CLOEXEC. Unreadable direct companions are accepted above
 	// only after the production source proves it passes no descriptors and the
-	// live child is the exact hardened companion. A readable foreign owner still
-	// fails above.
+	// live child is the exact hardened companion. A persistent readable foreign
+	// owner still fails the bounded re-audit.
 	return nil
 }
 
