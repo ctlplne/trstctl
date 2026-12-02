@@ -1300,7 +1300,13 @@ func dodRunConnector(t *testing.T, entryID, connectorName string, external *proo
 	}
 	if agentOwned {
 		if err := agentRuntime.run(t, connectorName); err != nil {
-			t.Fatalf("%s agent execution: %v; substrate %s", entryID, err, dodConnectorFailureDiagnostic(external))
+			pending, pendingErr := srv.outbox.Pending(context.Background(), dodConnectorTenant)
+			states := make([]string, 0, len(pending))
+			for _, item := range pending {
+				states = append(states, fmt.Sprintf("%s:%s:%d", item.Destination, item.Status, item.Attempts))
+			}
+			t.Fatalf("%s agent execution: %v; substrate %s; pending=%v pending_err=%v ca_issue_error_class=%s",
+				entryID, err, dodConnectorFailureDiagnostic(external), states, pendingErr, diagnostic.errorClass("ca.issue"))
 		}
 	}
 	request, err := http.NewRequest(http.MethodGet, "/api/v1/connectors/deliveries?limit=100", nil)
