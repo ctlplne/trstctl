@@ -174,7 +174,7 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer func() { _ = metadataName.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyAesProvider")
+		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
 		if err != nil {
 			return err
 		}
