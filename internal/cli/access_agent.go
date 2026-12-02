@@ -91,7 +91,33 @@ type agentSession struct {
 // tunnels (A257-L2): its network is empty, so any port is free.
 const confinedPortBase = 30000
 
+// agentSynchronizedWriter keeps launcher messages and tunnel diagnostics from
+// writing to the caller's output concurrently.
+type agentSynchronizedWriter struct {
+	mu     sync.Mutex
+	writer io.Writer
+	closed bool
+}
+
+func (w *agentSynchronizedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return w.writer.Write(p)
+}
+
+func (w *agentSynchronizedWriter) close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = true
+}
+
 func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
+	output := &agentSynchronizedWriter{writer: stderr}
+	stderr = output
+	defer output.close()
 	fs := flag.NewFlagSet("trstctl-cli access agent", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var accountSpecs accessRunFlags
