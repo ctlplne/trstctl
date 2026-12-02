@@ -201,6 +201,36 @@ func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
 	}
 }
 
+func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	manifest, err := loadManifest(filepath.Join(repo, shippedManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weights, err := loadShardWeights(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, loads, err := shardOwners(manifest, weights, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for shard, seconds := range loads {
+		if seconds > 900 {
+			t.Errorf("shard %d plans %.0fs of proof work, leaving too little of the 20-minute job for setup", shard, seconds)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"connector.apache", "connector.nginx"},
+		{"connector.apache", "hsm_kms.runtime"},
+		{"connector.nginx", "hsm_kms.runtime"},
+	} {
+		if owners[pair[0]] == owners[pair[1]] {
+			t.Errorf("long-running proofs %s and %s share shard %d", pair[0], pair[1], owners[pair[0]])
+		}
+	}
+}
+
 // Two shards each run only their own runtime group and mark the other row not
 // evaluated; merging their receipts gives the receipt a whole run writes.
 func TestShardedCensusMergesToTheWholeRunReceipt(t *testing.T) {
