@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/windows"
 	"io"
 	"os/exec"
@@ -43,7 +44,7 @@ func nativePoolWorkerPIDs(ctx context.Context, name string) ([]uint32, error) {
 	command.Stdout = &output
 	command.Stderr = io.Discard
 	if err := command.Run(); err != nil {
-		return nil, errors.New("windows pool: independent native worker readback failed")
+		return nil, fmt.Errorf("windows pool: independent native worker readback failed: %w", err)
 	}
 	return parsePoolWorkerMetadata(output.Bytes(), name)
 }
@@ -142,7 +143,7 @@ func waitNativePoolState(ctx context.Context, name string, want int64) error {
 func (driver nativePoolDriver) stop(ctx context.Context, expected Pool) (PoolRestartProof, error) {
 	previous, err := nativePoolWorkerPIDs(ctx, expected.Name)
 	if err != nil {
-		return PoolRestartProof{}, err
+		return PoolRestartProof{}, fmt.Errorf("windows pool: worker readback before stop: %w", err)
 	}
 	proof := PoolRestartProof{Name: expected.Name, AccountSID: expected.AccountSID, ConfigSHA256: expected.ConfigSHA256, WasStarted: expected.WasStarted, PreviousPIDs: previous}
 	err = withNativePool(ctx, expected.Name, func(_ *automationObject, snapshot *nativePoolSnapshot) error {
@@ -176,7 +177,7 @@ func (driver nativePoolDriver) stop(ctx context.Context, expected Pool) (PoolRes
 	for {
 		current, err := nativePoolWorkerPIDs(deadline, expected.Name)
 		if err != nil {
-			return PoolRestartProof{}, err
+			return PoolRestartProof{}, fmt.Errorf("windows pool: worker readback after stop: %w", err)
 		}
 		if len(current) == 0 {
 			break
