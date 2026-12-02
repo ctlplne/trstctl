@@ -177,7 +177,7 @@ func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, _, err := shardOwners(manifest, weights, 4)
+	owners, _, err := shardOwners(manifest, weights, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,8 +196,8 @@ func TestShippedNativeConnectorProofsFitAcrossCensusShards(t *testing.T) {
 		}
 		shards[owners[entry.ID]] = true
 	}
-	if count != 25 || len(shards) != 4 {
-		t.Errorf("connector proofs: %d rows across %d shards, want 25 across 4", count, len(shards))
+	if count != 25 || len(shards) != 5 {
+		t.Errorf("connector proofs: %d rows across %d shards, want 25 across 5", count, len(shards))
 	}
 }
 
@@ -211,7 +211,7 @@ func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, loads, err := shardOwners(manifest, weights, 4)
+	owners, loads, err := shardOwners(manifest, weights, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,14 +220,18 @@ func TestShippedCensusWeightsLeaveRunnerSetupTime(t *testing.T) {
 			t.Errorf("shard %d plans %.0fs of proof work, leaving too little of the 20-minute job for setup", shard, seconds)
 		}
 	}
-	for _, pair := range [][2]string{
-		{"connector.apache", "connector.nginx"},
-		{"connector.apache", "hsm_kms.runtime"},
-		{"connector.nginx", "hsm_kms.runtime"},
-	} {
-		if owners[pair[0]] == owners[pair[1]] {
-			t.Errorf("long-running proofs %s and %s share shard %d", pair[0], pair[1], owners[pair[0]])
+	longProofs := []string{"hsm_kms.runtime", "connector.registry", "connector.apache", "connector.nginx", "connector.caddy"}
+	seen := map[int]string{}
+	for _, id := range longProofs {
+		owner, ok := owners[id]
+		if !ok {
+			t.Errorf("long-running proof %s has no shard", id)
+			continue
 		}
+		if other, ok := seen[owner]; ok {
+			t.Errorf("long-running proofs %s and %s share shard %d", other, id, owner)
+		}
+		seen[owner] = id
 	}
 }
 
