@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/protocols/spiffe/workloadpb"
 )
 
@@ -27,9 +28,11 @@ type labWorkloadAPI struct {
 	workloadpb.UnimplementedSpiffeWorkloadAPIServer
 	id       string
 	caDER    []byte
-	ca       *crypto.LockedSigner
 	jwt      *crypto.LockedSigner
 	jwks     []byte
+	x509SVID []byte
+	leaf     *crypto.LockedSigner
+	other    *crypto.LockedSigner
 	wrongKey bool // hand over a key that is not the SVID's
 	anyAud   bool // validate a token for any audience
 }
@@ -58,7 +61,22 @@ func newLabWorkloadAPI(t *testing.T) *labWorkloadAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &labWorkloadAPI{id: "spiffe://lab.test/payments", caDER: caDER, ca: ca, jwt: jwtKey, jwks: jwks}
+	id := "spiffe://lab.test/payments"
+	leaf, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(leaf.Destroy)
+	svid, err := crypto.SignSVID(caDER, ca, leaf.Public().DER, id, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Destroy)
+	return &labWorkloadAPI{id: id, caDER: caDER, jwt: jwtKey, jwks: jwks, x509SVID: svid, leaf: leaf, other: other}
 }
 
 func headerSent(ctx context.Context) error {
@@ -72,29 +90,16 @@ func (l *labWorkloadAPI) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream wor
 	if err := headerSent(stream.Context()); err != nil {
 		return err
 	}
-	leaf, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		return err
-	}
-	defer leaf.Destroy()
-	svid, err := crypto.SignSVID(l.caDER, l.ca, leaf.Public().DER, l.id, 10*time.Minute)
-	if err != nil {
-		return err
-	}
-	handed := leaf
+	handed := l.leaf
 	if l.wrongKey {
-		other, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-		if err != nil {
-			return err
-		}
-		defer other.Destroy()
-		handed = other
+		handed = l.other
 	}
 	key, err := handed.PKCS8()
 	if err != nil {
 		return err
 	}
-	return stream.Send(&workloadpb.X509SVIDResponse{Svids: []*workloadpb.X509SVID{{SpiffeId: l.id, X509Svid: svid, X509SvidKey: key, Bundle: l.caDER}}})
+	defer secret.Wipe(key)
+	return stream.Send(&workloadpb.X509SVIDResponse{Svids: []*workloadpb.X509SVID{{SpiffeId: l.id, X509Svid: l.x509SVID, X509SvidKey: key, Bundle: l.caDER}}})
 }
 
 func (l *labWorkloadAPI) FetchJWTSVID(ctx context.Context, req *workloadpb.JWTSVIDRequest) (*workloadpb.JWTSVIDResponse, error) {
