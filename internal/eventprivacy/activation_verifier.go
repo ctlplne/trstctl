@@ -25,6 +25,52 @@ type ActivationVerifier struct {
 	Custody ActivationFenceCustody
 }
 
+// WithVerifiedPreappendActivation checks the next candidate against the
+// retained request and the current independent key before the append commits.
+// The caller holds the candidate's tenant projection transaction, so its
+// settlement rolls back if publication does not succeed.
+func (verifier ActivationVerifier) WithVerifiedPreappendActivation(ctx context.Context, event events.Event, visit func(context.Context, store.EventKeyPreparationCommand) error) error {
+	activation, err := ParseActivated(event)
+	if err != nil || verifier.Policy.Log == nil || verifier.Custody == nil || visit == nil {
+		return ErrSource
+	}
+	return verifier.Policy.Log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		head, err := verifier.Policy.Log.LastSequence(readCtx)
+		if err != nil {
+			return err
+		}
+		if head == ^uint64(0) || event.Sequence != head+1 {
+			return ErrSource
+		}
+		life, err := verifier.Policy.LatestLifetime(readCtx, event.TenantID)
+		if err != nil {
+			return err
+		}
+		if life.Registration.ID != activation.RegistrationIdentity || life.Request == nil || life.Activation != nil || life.Offboard != nil ||
+			activation.Requested() != life.Request.Body || activation.RequestedEventID != life.Request.Meta.ID ||
+			activation.RequestedSequence != life.Request.Meta.Sequence || !activation.RequestedAt.Equal(life.Request.Meta.Time) {
+			return ErrSource
+		}
+		return verifier.Custody.WithCustodyFence(readCtx, activation.Creation.Ref, func(fenced context.Context) error {
+			_, erased, err := verifier.Custody.DestructionReceipt(fenced, activation.Creation.Ref)
+			if err != nil {
+				return err
+			}
+			if erased {
+				return eventprotect.ErrDestroyed
+			}
+			creation, err := verifier.Custody.CreationEvidence(fenced, activation.Creation.Ref)
+			if err != nil {
+				return err
+			}
+			if creation.Digest() != activation.Creation.Digest() {
+				return eventprotect.ErrKey
+			}
+			return visit(fenced, PreparationCommand(*life.Request))
+		})
+	})
+}
+
 func (verifier ActivationVerifier) WithVerifiedActivation(ctx context.Context, event events.Event, visit func(context.Context, store.EventKeyPreparationCommand) error) error {
 	activation, err := ParseActivated(event)
 	if err != nil || verifier.Policy.Log == nil || verifier.Custody == nil || visit == nil {

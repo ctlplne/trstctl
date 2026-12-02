@@ -41,7 +41,7 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(signer.Close)
-	log, runtime, err := openConfiguredEventSource(t.Context(), cfg, st, key, true, nil)
+	log, runtime, err := openConfiguredEventSourceFixtureWithSigner(t, cfg, st, key, signer.signer, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,11 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requested, err := log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(request), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
+	_, err = log.Append(t.Context(), events.Event{ID: eventprivacy.RequestedEventID(request), Type: eventprivacy.EventRequested, TenantID: tenant, Data: wire})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := projections.New(st, runtime.projectionOptions()...).Apply(t.Context(), requested); err != nil {
+	if err := srv.proj.ProjectCatchUp(t.Context(), log); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.Drain(t.Context()); err != nil {
@@ -140,7 +140,14 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, oldRuntime, err := openConfiguredEventSource(t.Context(), cfg, transferStore, key, false, nil)
+	// Seed the independent old-cut source as a test-owned history fixture.
+	// Production restore admission is exercised by the restore workflow tests.
+	older, err := openHistoryAwareEventLog(t.Context(), cfg.NATS, transferStore, key,
+		events.WithBackupHistoryAdmission(func(ctx context.Context, _ uint64, _ string,
+			run func(context.Context) (int, error),
+		) (int, error) {
+			return run(ctx)
+		}))
 	if err != nil {
 		transferStore.Close()
 		t.Fatal(err)
@@ -154,10 +161,9 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 		return nil
 	})
 	closeErr := older.Close()
-	runtimeErr := oldRuntime.Close()
 	transferStore.Close()
-	if restoreErr != nil || closeErr != nil || runtimeErr != nil {
-		t.Fatalf("exact source transfer failed: %v %v %v", restoreErr, closeErr, runtimeErr)
+	if restoreErr != nil || closeErr != nil {
+		t.Fatalf("exact source transfer failed: %v %v", restoreErr, closeErr)
 	}
 
 	afterStore, err := store.Open(t.Context(), cfg.Postgres.DSN)
@@ -165,14 +171,19 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(afterStore.Close)
-	again, after, err := openConfiguredEventSource(t.Context(), cfg, afterStore, key, true, nil)
+	again, after, err := openConfiguredEventSourceFixture(t, cfg, afterStore, key, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = after.Close() })
 	t.Cleanup(func() { _ = again.Close() })
 	// Grow the restored branch beyond the original activation's numeric
-	// position using independent tenant events. Sequence alone is no floor.
+	// position using independently seeded tenant events. Sequence alone is no
+	// floor, so the read model intentionally remains at its original checkpoint.
+	seed, err := openHistoryAwareEventLog(t.Context(), cfg.NATS, afterStore, key, events.WithFixtureAppendAdmission())
+	if err != nil {
+		t.Fatal(err)
+	}
 	lateIDs := []string{"ca5cb5e5-e2ac-42a7-b7dc-0303951ca601", "ca5cb5e5-e2ac-42a7-b7dc-0303951ca602", "ca5cb5e5-e2ac-42a7-b7dc-0303951ca603"}
 	var newHead uint64
 	for _, id := range lateIDs {
@@ -180,15 +191,28 @@ func eventProtectionPreactivationCut(t *testing.T, mode string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		event, err := again.Append(t.Context(), events.Event{Type: projections.EventOwnerCreated, TenantID: neighbor, Data: wire})
+		event, err := seed.Append(t.Context(), events.Event{Type: projections.EventOwnerCreated, TenantID: neighbor, Data: wire})
 		if err != nil {
 			t.Fatal(err)
 		}
 		newHead = event.Sequence
 	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
 	from, err := afterStore.ProjectionCheckpoint(t.Context())
-	if err != nil || from >= oldHead {
-		t.Fatalf("fixture has no natural old-cut backlog: %d %d %v", from, oldHead, err)
+	if err != nil || from <= oldHead {
+		t.Fatalf("fixture did not retain the retired source checkpoint: %d %d %v", from, oldHead, err)
+	}
+	if mode != "rebuild" {
+		// A read-model recovery must replay the restored source from its first
+		// position. Reset the checkpoint using the same owner transaction used
+		// by snapshot restore, while preserving current independent custody.
+		if err := afterStore.RestoreReadModelTx(t.Context(), func(tx pgx.Tx) error {
+			return afterStore.ResetProjectionCheckpointTx(t.Context(), tx)
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	switch mode {
 	case "rebuild":

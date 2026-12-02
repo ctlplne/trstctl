@@ -20,13 +20,20 @@ func openConfiguredEventSourceFixture(t *testing.T, cfg *config.Config, st *stor
 	key *jose.SigningKey, sanitized bool, backupRoots []string,
 	extra ...events.OpenOption,
 ) (*events.Log, *eventProtectionRuntime, error) {
+	return openConfiguredEventSourceFixtureWithSigner(t, cfg, st, key, nil, sanitized, backupRoots, extra...)
+}
+
+func openConfiguredEventSourceFixtureWithSigner(t *testing.T, cfg *config.Config, st *store.Store,
+	key *jose.SigningKey, signer SignerProvider, sanitized bool, backupRoots []string,
+	extra ...events.OpenOption,
+) (*events.Log, *eventProtectionRuntime, error) {
 	t.Helper()
 	deployment, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
 	if err != nil {
 		return nil, nil, err
 	}
 	t.Cleanup(deployment.Destroy)
-	core, err := newRunTenantCustodyCore(cfg, st, deployment, nil)
+	core, err := newRunTenantCustodyCore(cfg, st, deployment, signer)
 	if err != nil {
 		return nil, nil, err
 	}

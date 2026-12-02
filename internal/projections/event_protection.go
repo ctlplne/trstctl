@@ -38,6 +38,13 @@ type EventProtectionActivationVerifier interface {
 	WithVerifiedActivation(context.Context, events.Event, func(context.Context, store.EventKeyPreparationCommand) error) error
 }
 
+// A new activation has no retained event yet when the append transaction
+// previews its projection. Its verifier must check the request and custody
+// before publication; replay keeps checking the exact retained activation.
+type EventProtectionPreappendActivationVerifier interface {
+	WithVerifiedPreappendActivation(context.Context, events.Event, func(context.Context, store.EventKeyPreparationCommand) error) error
+}
+
 func WithEventProtectionActivationVerifier(verifier EventProtectionActivationVerifier) Option {
 	return func(projector *Projector) { projector.eventProtectionActivationVerifier = verifier }
 }
@@ -59,8 +66,20 @@ func (p *Projector) applyEventProtectionTx(ctx context.Context, tx pgx.Tx, event
 		}))
 	case EventTenantEventProtectionActivated:
 		_, err := eventprivacy.ParseActivated(event)
-		if err != nil || p.eventProtectionActivationVerifier == nil {
+		if err != nil {
 			return true, err
+		}
+		if p.eventProtectionActivationVerifier == nil {
+			return true, eventprivacy.ErrSource
+		}
+		if ctx.Value(preappendPreviewContextKey{}) == true {
+			verifier, ok := p.eventProtectionActivationVerifier.(EventProtectionPreappendActivationVerifier)
+			if !ok {
+				return true, eventprivacy.ErrSource
+			}
+			return true, verifier.WithVerifiedPreappendActivation(ctx, event, func(verified context.Context, command store.EventKeyPreparationCommand) error {
+				return p.store.SettleEventKeyPreparationTx(verified, tx, command)
+			})
 		}
 		return true, p.eventProtectionActivationVerifier.WithVerifiedActivation(ctx, event, func(verified context.Context, command store.EventKeyPreparationCommand) error {
 			return p.store.SettleEventKeyPreparationTx(verified, tx, command)

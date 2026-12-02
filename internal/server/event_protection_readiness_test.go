@@ -70,6 +70,10 @@ func TestEventProtectionReadinessDetectsCurrentCustodyLossAtWarmCheckpoint(t *te
 			if _, err := log.Append(t.Context(), events.Event{ID: request.KeyID, Type: eventprivacy.EventActivated, TenantID: tenant, Data: wire}); err != nil {
 				t.Fatal(err)
 			}
+			if err := projections.New(st, custody.projectionOptions()...).Rebuild(t.Context(), log); err != nil {
+				t.Fatal(err)
+			}
+			custody.attachAdmissionProjector(projections.New(st, append(custody.projectionOptions(), projections.WithCanonicalEventSource(log))...))
 			var private events.Event
 			if mode != "warm-key-loss-before-first-private-write" {
 				wire, err = json.Marshal(projections.OwnerCreated{ID: "a11b2222-3333-4444-8555-666677778888", Kind: "team", Name: "readiness fixture", Email: "private-readiness@example.invalid"})
