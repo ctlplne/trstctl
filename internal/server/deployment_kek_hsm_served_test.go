@@ -31,7 +31,7 @@ import (
 func TestServedDeploymentKEKUnderASignerHSMKey(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	st := newServerTestStore(t)
+	st := newServedDeploymentKEKCutoverStore(t)
 	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: deploymentKEKOperatorTenant, Name: "deployment-kek-hsm", EventSeq: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,31 +88,38 @@ func TestServedDeploymentKEKUnderASignerHSMKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(root, "nats")}, st, auditKey)
+	cfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(root, "nats")}
+	signer := runSigner{signer: signing.StaticProvider{C: client}, tokenProvider: authz, topology: config.SignerExternal}
+	secrets, err := loadRunSecrets(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(secrets.Close)
+	custodyCore, err := newRunTenantCustodyCore(cfg, st, secrets.kek, signer.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, protection, err := openConfiguredEventSourceWithCustody(ctx, cfg, st, auditKey, false, nil, custodyCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = protection.Close() })
 	guard, err := egressGuardFromConfig(cfg.AirGap)
 	if err != nil {
 		_ = log.Close()
 		t.Fatal(err)
 	}
-	secrets, err := loadRunSecrets(cfg)
-	if err != nil {
-		_ = log.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(secrets.Close)
 	keyFile, ok := secrets.kek.(*seal.LocalKEK)
 	if !ok {
 		t.Fatalf("run secrets hold %T, want the key file", secrets.kek)
 	}
-	signer := runSigner{signer: signing.StaticProvider{C: client}, tokenProvider: authz, topology: config.SignerExternal}
-	deps, err := buildRunDeps(ctx, cfg, st, log, signer, secrets, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, auditKey)
+	deps, err := buildRunDepsWithCustody(ctx, cfg, st, log, signer, secrets,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), guard, custodyCore, auditKey)
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("production buildRunDeps: %v", err)
 	}
+	deps.eventProtection = protection
 	srv, err := Build(ctx, deps)
 	if err != nil {
 		_ = log.Close()

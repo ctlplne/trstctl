@@ -232,6 +232,29 @@ func TestServerTestResetClearsExternalObservers(t *testing.T) {
 	}
 }
 
+func TestServerTestResetClearsApplicationSecretRewrapGate(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: servedTestTenant, Name: "rewrap-reset-fixture", EventSeq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO application_secret_rewrap_gates
+		(tenant_id, tenant_epoch, operation_id, operation_kind, rewrap_in_progress, v2_required)
+		SELECT tenant_id, epoch_id, $2, 'deployment', true, true
+		FROM application_secret_tenant_epochs WHERE tenant_id=$1`, servedTestTenant, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	var count int
+	if err := st.SystemPool().QueryRow(ctx,
+		`SELECT count(*) FROM application_secret_rewrap_gates WHERE tenant_id=$1`, servedTestTenant).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("reset retained %d application-secret rewrap gates", count)
+	}
+}
+
 func newServerRewrapStore(t *testing.T) *store.Store {
 	t.Helper()
 	return storetest.OpenRewrapCutoverStore(t, newServerTestStore(t), serverTestPostgresDSN(t))
@@ -266,7 +289,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          privacy_subject_erasures, privacy_retention_runs, privacy_archive_erasure_attestations,
 		          transit_keyrings, transit_key_facts, tenant_key_domains,
 		          secret_projects, secret_project_environments, secret_project_members,
-		          secret_shares, vault_cubbyhole, secret_store, secret_deliveries, secret_rotation_schedule_ticks, secret_rotation_schedule_scan_cursors, secret_rotation_schedule_commands, secret_static_rotation_commands, secret_rotation_schedules, approved_target_event_fences, application_secret_mutation_fences, application_secret_tenant_epochs, application_secret_mutation_receipts,
+		          secret_shares, vault_cubbyhole, secret_store, secret_deliveries, secret_rotation_schedule_ticks, secret_rotation_schedule_scan_cursors, secret_rotation_schedule_commands, secret_static_rotation_commands, secret_rotation_schedules, approved_target_event_fences, application_secret_mutation_fences, application_secret_tenant_epochs, application_secret_mutation_receipts, application_secret_rewrap_gates,
 		          dynamic_secret_operations, dynamic_secret_leases, secret_sync_jobs, read_model_snapshots,
 		          managed_key_operations, managed_keys, code_signing_operations,
 		          operation_approval_decisions, operation_approval_requests,
