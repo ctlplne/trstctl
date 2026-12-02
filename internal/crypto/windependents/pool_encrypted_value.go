@@ -48,6 +48,16 @@ func persistedIISPasswordProvider(raw []byte) (string, bool) {
 	return "", false
 }
 
+// IIS reports whether this particular attribute is protected separately from
+// the schema's encryption requirement. Accept only the WAS providers for pool
+// credentials after both the native value and provider have been read back.
+func validatedIISProtection(provider string, protected bool) bool {
+	if !protected {
+		return false
+	}
+	return provider == "IISWASOnlyAesProvider" || provider == "IISWASOnlyRsaProvider"
+}
+
 func iisUTF16Bytes(text string) []byte {
 	units := utf16.Encode([]rune(text))
 	raw := make([]byte, len(units)*2)

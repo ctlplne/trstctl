@@ -155,8 +155,7 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
-		// The schema requires encryption; the fixture binds its WAS-only provider
-		// before writing the credential. Discovery verifies the stored form.
+		// The schema requires encryption; discovery verifies protection after commit.
 		schema, err := property.object("Schema", 2)
 		if err != nil {
 			return fmt.Errorf("read owned IIS password schema: %w", err)
@@ -168,21 +167,6 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		}
 		if !encrypted {
 			return errors.New("owned IIS password schema does not require encryption")
-		}
-		metadataName, err := newAutomationPublicString("encryptionProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = metadataName.destroy() }()
-		provider, err := newAutomationPublicString("IISWASOnlyRsaProvider")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = provider.destroy() }()
-		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
-		binding.destroy()
-		if err != nil {
-			return fmt.Errorf("bind owned IIS password to WAS encryption provider: %w", err)
 		}
 		credential, err := newAutomationPassword(password)
 		if err != nil {

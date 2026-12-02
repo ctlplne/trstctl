@@ -61,3 +61,19 @@ func TestPersistedIISPasswordProviderRequiresRecognizedProtectedReadback(t *test
 		})
 	}
 }
+
+func TestValidatedIISProtectionRequiresEncryptedWASAttribute(t *testing.T) {
+	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider"} {
+		if !validatedIISProtection(provider, true) {
+			t.Fatalf("protected WAS attribute rejected: %s", provider)
+		}
+		if validatedIISProtection(provider, false) {
+			t.Fatalf("unprotected WAS attribute accepted: %s", provider)
+		}
+	}
+	for _, provider := range []string{"", "AesProvider", "DifferentProvider"} {
+		if validatedIISProtection(provider, true) {
+			t.Fatalf("unrecognized credential provider accepted: %s", provider)
+		}
+	}
+}
