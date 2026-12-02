@@ -164,6 +164,18 @@ func hashIISElement(buffer *nativePoolHashBuffer, element *automationObject, dep
 			if err != nil {
 				return err
 			}
+			childName, err := child.publicText("Name")
+			if err != nil {
+				child.destroy()
+				return err
+			}
+			// Running workers and app domains are verified separately from the
+			// persisted pool configuration. Their process identities change as
+			// IIS serves work, so they cannot be part of a frozen config hash.
+			if depth == 0 && childName == "workerProcesses" {
+				child.destroy()
+				continue
+			}
 			err = hashIISElement(buffer, child, depth+1)
 			child.destroy()
 			if err != nil {
@@ -201,7 +213,7 @@ func nativePoolConfigurationHash(pool Pool, element *automationObject) (string, 
 		return "", err
 	}
 	defer buffer.destroy()
-	for _, value := range []string{"trstctl/windows-iis-pool/config/v1", pool.Name, pool.AccountSID, pool.EncryptionProvider} {
+	for _, value := range []string{"trstctl/windows-iis-pool/config/v2", pool.Name, pool.AccountSID, pool.EncryptionProvider} {
 		if err := buffer.field([]byte(value)); err != nil {
 			return "", err
 		}

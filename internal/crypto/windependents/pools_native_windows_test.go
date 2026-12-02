@@ -487,7 +487,13 @@ func nativePoolFieldDigests(ctx context.Context, name string) (map[string]string
 						children.destroy()
 						return err
 					}
-					childPath := fmt.Sprintf("%s/%s[%d]", path, kind, i)
+					childName, err := child.publicText("Name")
+					if err != nil {
+						child.destroy()
+						children.destroy()
+						return err
+					}
+					childPath := fmt.Sprintf("%s/%s[%d:%s]", path, kind, i, childName)
 					err = walk(child, childPath, depth+1)
 					child.destroy()
 					if err != nil {
@@ -598,6 +604,17 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 	verifyOwnedPoolWorkIdentity(t, workers, second)
 	if first.PID == second.PID {
 		t.Fatal("pool reused the predecessor worker")
+	}
+	afterFields, err := nativePoolFieldDigests(ctx, poolName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changedNativePoolFields(beforeFields, afterFields)) == 0 {
+		t.Fatal("native worker observations did not change across the pool restart")
+	}
+	stable, err := adapter.driver.inspect(ctx, poolName)
+	if err != nil || stable.ConfigSHA256 != target.ConfigSHA256 {
+		t.Fatal("native persisted pool configuration changed across the pool restart")
 	}
 	if nativeOwnedSignIn(t, name, old.Bytes()) || !nativeOwnedSignIn(t, name, next.Bytes()) {
 		t.Fatal("native pool rotation did not refuse/accept exact credentials")
