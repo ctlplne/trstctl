@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -779,13 +780,41 @@ func dodConnectorLocalProfile(t *testing.T, root, endpoint, entryID string, logi
 	command := filepath.Join(repo, "tools", "dodcensus", "substrates", "connector_target.py")
 	profile := config.LocalConnectorProfile{AllowedRoots: []string{root}}
 	for _, name := range logical {
+		var logicalArgs []string
+		if name == "haproxy" {
+			logicalArgs = []string{"-c", "-f", filepath.Join(root, "haproxy.cfg")}
+		}
 		profile.Actions = append(profile.Actions, config.LocalConnectorAction{
-			LogicalName: name, Command: command, PassArgs: true,
+			LogicalName: name, LogicalArgs: logicalArgs, Command: command, PassArgs: true,
 			Args:    []string{"signal", "--endpoint", endpoint, "--entry", entryID, "--logical", name, "--"},
 			Timeout: "5s",
 		})
 	}
 	return profile
+}
+
+func TestDODHAProxyHostProfilePinsConfig(t *testing.T) {
+	root := t.TempDir()
+	configured := dodConnectorLocalProfile(t, root, "http://127.0.0.1:1", "connector.haproxy", []string{"haproxy", "systemctl"})
+	profile, err := dodConnectorHostProfile(configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Actions) != 2 || !slices.Equal(profile.Actions[0].LogicalArgs,
+		[]string{"-c", "-f", filepath.Join(root, "haproxy.cfg")}) {
+		t.Fatalf("HAProxy configuration action is not pinned: %+v", profile.Actions)
+	}
+	raw, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "host-profile.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentrelay.LoadHostProfile(path); err != nil {
+		t.Fatalf("load pinned HAProxy host profile: %v", err)
+	}
 }
 
 func dodConfigureConnectorAgent(cfg *config.Config, dir string) {
