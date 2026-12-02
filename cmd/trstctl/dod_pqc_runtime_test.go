@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,9 +213,11 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 	if keygenAdmin == "" {
 		t.Fatal("key generation authority token was not created")
 	}
-	dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, keygenAdmin,
-		http.MethodPut, "/api/v1/tenant/key-generation", "dod-pqc-keygen-consent",
-		map[string]any{"enabled": true, "reason": "Issue the two local Workload API SVIDs in this proof"}, http.StatusOK)
+	consentCtx, cancelConsent := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancelConsent()
+	if err := dodPQCEnableKeyGeneration(consentCtx, runtime.client, runtime.baseURL, keygenAdmin, 500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
 	dodPQCWaitForSocket(t, runtime.cfg.Protocols.SPIFFE.SocketPath)
 	connection, err := grpc.NewClient("unix://"+runtime.cfg.Protocols.SPIFFE.SocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -272,6 +277,98 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 		t.Fatalf("edition anchor status=%d body=%s", session.StatusCode(), session.ResponseBody())
 	}
 	dodPQCCompleteSession(t, session, external, report, []byte("SPIFFE-Workload-API|classical+ML-DSA-65"))
+}
+
+func dodPQCEnableKeyGeneration(ctx context.Context, client *http.Client, baseURL, token string, delay time.Duration) error {
+	const path = "/api/v1/tenant/key-generation"
+	const idempotencyKey = "dod-pqc-keygen-consent"
+	body := []byte(`{"enabled":true,"reason":"Issue the two local Workload API SVIDs in this proof"}`)
+	for attempt := 0; attempt < 8; attempt++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPut, baseURL+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Idempotency-Key", idempotencyKey)
+		response, err := client.Do(request)
+		if err != nil {
+			return fmt.Errorf("key generation consent request: %w", err)
+		}
+		responseBody, readErr := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		_ = response.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("key generation consent response: %w", readErr)
+		}
+		if response.StatusCode == http.StatusOK {
+			return nil
+		}
+		var problem struct {
+			Status int    `json:"status"`
+			Detail string `json:"detail"`
+		}
+		if response.StatusCode != http.StatusServiceUnavailable || json.Unmarshal(responseBody, &problem) != nil ||
+			problem.Status != http.StatusServiceUnavailable || !strings.Contains(problem.Detail, "datastore was busy") {
+			return fmt.Errorf("key generation consent returned %d: %s", response.StatusCode, responseBody)
+		}
+		if attempt == 7 {
+			return errors.New("key generation consent datastore remained busy after bounded retries")
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("key generation consent deadline: %w", ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return errors.New("key generation consent did not complete")
+}
+
+func TestPQCKeyGenerationConsentRetriesBoundedBackpressure(t *testing.T) {
+	const busy = `{"status":503,"detail":"the request was bounded by its deadline while the datastore was busy — retry"}`
+	for _, tc := range []struct {
+		name     string
+		codes    []int
+		wantCall int32
+		wantOK   bool
+	}{
+		{name: "recovers with same idempotency key", codes: []int{503, 503, 200}, wantCall: 3, wantOK: true},
+		{name: "persistent backpressure remains red", codes: []int{503}, wantCall: 8},
+		{name: "authorization failure remains red", codes: []int{403}, wantCall: 1},
+		{name: "different service failure remains red", codes: []int{503, 200}, wantCall: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPut || r.URL.Path != "/api/v1/tenant/key-generation" ||
+					r.Header.Get("Idempotency-Key") != "dod-pqc-keygen-consent" || r.Header.Get("Authorization") != "Bearer scoped-token" {
+					t.Error("consent retry changed its route or authorization")
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil || !bytes.Equal(body, []byte(`{"enabled":true,"reason":"Issue the two local Workload API SVIDs in this proof"}`)) {
+					t.Error("consent retry changed its payload")
+				}
+				index := int(calls.Add(1)) - 1
+				code := tc.codes[min(index, len(tc.codes)-1)]
+				responseBody := ""
+				if code == http.StatusServiceUnavailable {
+					if tc.name == "different service failure remains red" {
+						responseBody = `{"status":503,"detail":"maintenance"}`
+					} else {
+						responseBody = busy
+					}
+				}
+				return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(responseBody)), Request: r}, nil
+			})}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err := dodPQCEnableKeyGeneration(ctx, client, "http://local.test", "scoped-token", 0)
+			if (err == nil) != tc.wantOK || calls.Load() != tc.wantCall {
+				t.Fatalf("bounded consent retry result: calls=%d err=%v", calls.Load(), err)
+			}
+		})
+	}
 }
 
 func dodRunAutomatedTLSRolloutProof(t *testing.T) {
