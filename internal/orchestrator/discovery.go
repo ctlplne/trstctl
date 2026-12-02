@@ -1087,8 +1087,8 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 	}
 	// Preflight the complete batch before source/run events. A late invalid or
-	// repeated natural key would otherwise leave a partial run and, historically,
-	// a poison event that prevents every tenant's projection tail from advancing.
+	// repeated natural key would otherwise leave a partial run and an invalid
+	// event that stalls projection tails across tenants.
 	seen := make(map[string]bool, len(findings))
 	for _, finding := range findings {
 		finding.Kind = strings.TrimSpace(finding.Kind)
