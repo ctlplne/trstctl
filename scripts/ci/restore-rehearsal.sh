@@ -92,6 +92,7 @@ start_infra() { # $1 = PostgreSQL loopback port, $2 = NATS loopback port
 		-p "127.0.0.1:$pgport:5432" "$POSTGRES_IMAGE")" \
 		|| fail "start external PostgreSQL container"
 	INFRA_IDS="$INFRA_IDS $pgid"
+	POSTGRES_ID="$pgid"
 	natsid="$(docker run -d --rm \
 		-p "127.0.0.1:$natsport:4222" "$NATS_IMAGE" -js -sd /data)" \
 		|| fail "start external NATS container"
@@ -229,6 +230,7 @@ issue_body() { # $1 = common name
 # ---------------------------------------------------------------- instance A
 A_PORT="$(free_port)"; A_PG="$(free_port)"; A_NATS="$(free_port)"
 start_infra "$A_PG" "$A_NATS"
+A_PG_ID="$POSTGRES_ID"
 A_CFG="$(write_config "$ROOT/a" "$A_PORT" "$A_PG" "$A_NATS")"
 A_URL="http://127.0.0.1:$A_PORT"
 TENANT="00000000-0000-4000-8000-0000000d0d01"
@@ -262,6 +264,8 @@ for _ in $(seq 1 30); do
 done
 [ "${CERTS:-0}" -ge 1 ] || fail "instance A minted no certificate within SLA"
 say "instance A seeded (owner=$OWNER cert(s)=$CERTS)"
+python3 "$REPO_ROOT/scripts/ci/wait_outbox_terminal.py" "$A_PG_ID" "$TENANT" ca.issue \
+	|| fail "instance A CA delivery did not settle before shutdown"
 stop_server
 
 # ---------------------------------------------------------------- backup

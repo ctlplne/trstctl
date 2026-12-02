@@ -1824,6 +1824,8 @@ jobs:
 
       - name: Verify restore PostgreSQL readiness probe
         run: python3 scripts/ci/restore_postgres_ready_test.py
+      - name: Verify restore delivery settlement probe
+        run: python3 scripts/ci/wait_outbox_terminal_test.py
 
       - name: Full backup -> fresh restore -> boot -> issue (+ corrupted control)
         run: bash scripts/ci/restore-rehearsal.sh
