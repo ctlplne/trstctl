@@ -108,11 +108,20 @@ func TestGitHubActionIsAttemptStableForkClosedAndReleaseReadyAUD47(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"github-action-provenance", "trstctl-github-action-${GITHUB_REF_NAME}.tar.gz",
-		"SHA256SUMS", "trstctl-github-action.intoto.jsonl", "--verify-tag",
+		"github-action-provenance", "scripts/release/github-action-assets.sh",
+		"trstctl-github-action.intoto.jsonl", "--verify-tag",
 	} {
 		if !strings.Contains(string(releaseRaw), want) {
 			t.Errorf("GitHub Action release supply chain missing %q", want)
+		}
+	}
+	packageRaw, err := os.ReadFile("../scripts/release/github-action-assets.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"trstctl-github-action-${tag}.tar.gz", "trstctl-github-action-SHA256SUMS"} {
+		if !strings.Contains(string(packageRaw), want) {
+			t.Errorf("GitHub Action release package missing %q", want)
 		}
 	}
 }
