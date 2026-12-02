@@ -40,7 +40,6 @@ func v2nd4CutoverStore(t *testing.T) *store.Store {
 	t.Helper()
 	admin := newServerTestStore(t)
 	cutover := storetest.ProvisionRewrapCutover(t, admin, serverTestPostgresDSN(t))
-	cr029AllowDisposablePeerLogin(t, admin, serverTestPostgresDSN(t), cutover.Cutover.NewLoginRole)
 	st, err := store.Open(context.Background(), cutover.DSN, store.WithRewrapFleetCutover(cutover.Cutover))
 	if err != nil {
 		t.Fatal(err)

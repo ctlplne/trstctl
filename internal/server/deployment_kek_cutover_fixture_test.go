@@ -16,7 +16,6 @@ func newServedDeploymentKEKCutoverStore(t *testing.T) *store.Store {
 	admin := newServerTestStore(t)
 	dsn := serverTestPostgresDSN(t)
 	cutover := storetest.ProvisionRewrapCutover(t, admin, dsn)
-	cr029AllowDisposablePeerLogin(t, admin, dsn, cutover.Cutover.NewLoginRole)
 	st, err := store.Open(t.Context(), cutover.DSN, store.WithRewrapFleetCutover(cutover.Cutover))
 	if err != nil {
 		t.Fatal(err)

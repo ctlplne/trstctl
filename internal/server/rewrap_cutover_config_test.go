@@ -3,9 +3,16 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/store"
@@ -39,5 +46,33 @@ func TestOpenMigratedStoreCarriesVerifiedRewrapFleetCutover(t *testing.T) {
 	}
 	if _, err := s.BeginTenantApplicationSecretRewrap(t.Context(), tenantID, "migrate"); err != nil {
 		t.Fatalf("runtime config did not carry the verified login cutover: %v", err)
+	}
+}
+
+func TestRewrapCutoverFixtureKeepsUnrelatedLoginOutsidePeerMap(t *testing.T) {
+	admin := newServerTestStore(t)
+	fixture := storetest.ProvisionRewrapCutover(t, admin, serverTestPostgresDSN(t))
+	role := "r2_other_" + uuid.NewString()[:8]
+	quoted := pgx.Identifier{role}.Sanitize()
+	if _, err := admin.SystemPool().Exec(t.Context(), "CREATE ROLE "+quoted+" LOGIN PASSWORD 'fixture-pass'"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.SystemPool().Exec(context.Background(), "DROP ROLE IF EXISTS "+quoted); err != nil {
+			t.Errorf("drop unrelated test login: %v", err)
+		}
+	})
+	dsn, err := url.Parse(fixture.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn.User = url.UserPassword(role, "fixture-pass")
+	conn, err := pgx.Connect(t.Context(), dsn.String())
+	if conn != nil {
+		_ = conn.Close(t.Context())
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "28000" {
+		t.Fatalf("unrelated login must remain outside the private peer map, got %v", err)
 	}
 }

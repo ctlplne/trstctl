@@ -7,13 +7,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -170,7 +167,6 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 	// key-domain lifecycle, over a history-aware event log.
 	admin := newServerTestStore(t)
 	cutover := storetest.ProvisionRewrapCutover(t, admin, serverTestPostgresDSN(t))
-	cr029AllowDisposablePeerLogin(t, admin, serverTestPostgresDSN(t), cutover.Cutover.NewLoginRole)
 	st, err := store.Open(ctx, cutover.DSN, store.WithRewrapFleetCutover(cutover.Cutover))
 	if err != nil {
 		t.Fatal(err)
@@ -417,91 +413,5 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 	if !revokedR || resource(tokenR) != http.StatusUnauthorized {
 		t.Errorf("LI-4-L3 (rotate): tenant A revoked an OAuth lease before rotating its key domain; after the rotation the revocation worker made %d call(s) to the revocation endpoint and the token is still accepted (status %d), lease state=%s revocation=%s",
 			callsR, resource(tokenR), viewR.State, viewR.RevocationStatus)
-	}
-}
-
-// The bundled test database normally admits only its postgres peer. This
-// narrow, temporary peer mapping lets the disposable cutover's new login use
-// the same private Unix socket, without opening TCP or changing other roles.
-func cr029AllowDisposablePeerLogin(t *testing.T, admin *store.Store, dsn, role string) {
-	t.Helper()
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	socketDir := parsed.Query().Get("host")
-	info, err := os.Stat(socketDir)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 ||
-		!strings.HasPrefix(filepath.Base(socketDir), "trstctl-pg-socket-") ||
-		!strings.HasPrefix(role, "r2_new_") || strings.Trim(role, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		t.Fatal("CR-029 cutover must use the test-owned private socket and disposable login")
-	}
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hbaPath := filepath.Join(socketDir, "pg_hba.conf")
-	identPath := filepath.Join(socketDir, "pg_ident.conf")
-	root, err := os.OpenRoot(socketDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	hba, err := root.ReadFile("pg_hba.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ident, err := root.ReadFile("pg_ident.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	write := func(path string, body []byte) error {
-		f, err := os.CreateTemp(socketDir, ".cr029-peer-*")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = os.Remove(f.Name()) }()
-		if err := f.Chmod(0o600); err != nil {
-			_ = f.Close()
-			return err
-		}
-		if _, err := f.Write(body); err != nil {
-			_ = f.Close()
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		return os.Rename(f.Name(), path)
-	}
-	reload := func() error {
-		var ok bool
-		if err := admin.SystemPool().QueryRow(context.Background(), `SELECT pg_reload_conf()`).Scan(&ok); err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("PostgreSQL refused to reload the disposable peer mapping")
-		}
-		return nil
-	}
-	t.Cleanup(func() {
-		if err := write(hbaPath, hba); err != nil {
-			t.Errorf("restore test HBA: %v", err)
-		}
-		if err := write(identPath, ident); err != nil {
-			t.Errorf("restore test peer map: %v", err)
-		}
-		if err := reload(); err != nil {
-			t.Errorf("reload restored test peer map: %v", err)
-		}
-	})
-	if err := write(hbaPath, append(append([]byte(nil), hba...), []byte("local all "+role+" peer map=trstctl_bundled\n")...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := write(identPath, append(append([]byte(nil), ident...), []byte("trstctl_bundled "+account.Username+" "+role+"\n")...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := reload(); err != nil {
-		t.Fatal(err)
 	}
 }

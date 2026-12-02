@@ -6,8 +6,13 @@ package storetest
 
 import (
 	"context"
+	"fmt"
 	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -20,6 +25,8 @@ type RewrapCutoverFixture struct {
 	DSN     string
 	Cutover store.RewrapFleetCutover
 }
+
+var bundledRewrapPeerMu sync.Mutex
 
 // ProvisionRewrapCutover creates two unique login roles in the test's own
 // embedded PostgreSQL and disables the old login. The admin Store must outlive
@@ -57,11 +64,103 @@ func ProvisionRewrapCutover(t *testing.T, admin *store.Store, adminDSN string) R
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowBundledRewrapPeerLogin(t, admin, parsed.Query().Get("host"), newRole)
 	parsed.User = url.UserPassword(newRole, "fixture-pass")
 	return RewrapCutoverFixture{DSN: parsed.String(), Cutover: store.RewrapFleetCutover{
 		OldLoginRole: oldRole, NewLoginRole: newRole,
 		MaintenanceAttestation: "disposable-test-cutover",
 	}}
+}
+
+// allowBundledRewrapPeerLogin gives one disposable role the test cluster's
+// private peer mapping. The production bundled configuration remains
+// postgres-only; the original files are restored before the test ends.
+func allowBundledRewrapPeerLogin(t *testing.T, admin *store.Store, socketDir, role string) {
+	t.Helper()
+	if socketDir == "" {
+		return // the password-authenticated PostgreSQL fixtures need no peer map
+	}
+	info, err := os.Stat(socketDir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 ||
+		!strings.HasPrefix(filepath.Base(socketDir), "trstctl-pg-socket-") ||
+		!strings.HasPrefix(role, "r2_new_") || strings.Trim(role, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		t.Fatal("rewrap fixture needs a private test socket and disposable login")
+	}
+	bundledRewrapPeerMu.Lock()
+	cleanupRegistered := false
+	defer func() {
+		if !cleanupRegistered {
+			bundledRewrapPeerMu.Unlock()
+		}
+	}()
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(socketDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	hba, err := root.ReadFile("pg_hba.conf")
+	if err != nil || string(hba) != "local all postgres peer map=trstctl_bundled\n" {
+		t.Fatal("rewrap fixture could not verify the bundled test HBA")
+	}
+	ident, err := root.ReadFile("pg_ident.conf")
+	if err != nil || string(ident) != "trstctl_bundled "+account.Username+" postgres\n" {
+		t.Fatal("rewrap fixture could not verify the bundled test peer map")
+	}
+	write := func(name string, body []byte) error {
+		f, err := os.CreateTemp(socketDir, ".rewrap-peer-*")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.Remove(f.Name()) }()
+		if err := f.Chmod(0o600); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if _, err := f.Write(body); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		return os.Rename(f.Name(), filepath.Join(socketDir, name))
+	}
+	reload := func() error {
+		var ok bool
+		if err := admin.SystemPool().QueryRow(context.Background(), `SELECT pg_reload_conf()`).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("PostgreSQL did not reload the disposable peer mapping")
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		defer bundledRewrapPeerMu.Unlock()
+		if err := write("pg_hba.conf", hba); err != nil {
+			t.Errorf("restore bundled test HBA: %v", err)
+		}
+		if err := write("pg_ident.conf", ident); err != nil {
+			t.Errorf("restore bundled test peer map: %v", err)
+		}
+		if err := reload(); err != nil {
+			t.Errorf("reload bundled test peer map: %v", err)
+		}
+	})
+	cleanupRegistered = true
+	if err := write("pg_hba.conf", append(append([]byte(nil), hba...), []byte("local all "+role+" peer map=trstctl_bundled\n")...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := write("pg_ident.conf", append(append([]byte(nil), ident...), []byte("trstctl_bundled "+account.Username+" "+role+"\n")...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // OpenRewrapCutoverStore opens the configured Store as the new login.
