@@ -560,6 +560,10 @@ func TestNativeWindowsIISPoolLifecycleA267(t *testing.T) {
 		t.Fatal("owned IIS password was not protected in native configuration")
 	}
 	createOwnedIISSite(t, ctx, siteName, poolName, path, address, 100000+uint32(random[0])*256+uint32(random[1]))
+	workersBeforeWork, err := nativePoolWorkerPIDs(ctx, poolName)
+	if err != nil || len(workersBeforeWork) != 0 {
+		t.Fatal("native pool without served work did not report an empty worker set", err)
+	}
 	first := nativeIISWork(t, ctx, address, sid.String())
 	adapter := NewPools()
 	found, err := adapter.Discover(ctx, sid.String())

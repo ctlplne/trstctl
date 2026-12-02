@@ -44,6 +44,13 @@ func nativePoolWorkerPIDs(ctx context.Context, name string) ([]uint32, error) {
 	command.Stdout = &output
 	command.Stderr = io.Discard
 	if err := command.Run(); err != nil {
+		// appcmd exits nonzero when the selected pool has no worker process.
+		// Confirm that state through the native IIS collection before returning
+		// an empty set; any remaining worker or unreadable collection fails closed.
+		count, countErr := nativePoolWorkerCount(ctx, name)
+		if countErr == nil && count == 0 {
+			return []uint32{}, nil
+		}
 		return nil, fmt.Errorf("windows pool: independent native worker readback failed: %w", err)
 	}
 	return parsePoolWorkerMetadata(output.Bytes(), name)
