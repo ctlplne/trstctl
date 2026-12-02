@@ -293,7 +293,14 @@ func dodPQCEnableKeyGeneration(ctx context.Context, client *http.Client, baseURL
 		request.Header.Set("Idempotency-Key", idempotencyKey)
 		response, err := client.Do(request)
 		if err != nil {
-			return fmt.Errorf("key generation consent request: %w", err)
+			var timeout net.Error
+			if ctx.Err() != nil || !errors.As(err, &timeout) || !timeout.Timeout() || attempt == 7 {
+				return fmt.Errorf("key generation consent request: %w", err)
+			}
+			if err := dodPQCWaitForConsentRetry(ctx, delay); err != nil {
+				return fmt.Errorf("key generation consent deadline: %w", err)
+			}
+			continue
 		}
 		responseBody, readErr := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		_ = response.Body.Close()
@@ -314,15 +321,22 @@ func dodPQCEnableKeyGeneration(ctx context.Context, client *http.Client, baseURL
 		if attempt == 7 {
 			return errors.New("key generation consent datastore remained busy after bounded retries")
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return fmt.Errorf("key generation consent deadline: %w", ctx.Err())
-		case <-timer.C:
+		if err := dodPQCWaitForConsentRetry(ctx, delay); err != nil {
+			return fmt.Errorf("key generation consent deadline: %w", err)
 		}
 	}
 	return errors.New("key generation consent did not complete")
+}
+
+func dodPQCWaitForConsentRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func TestPQCKeyGenerationConsentRetriesBoundedBackpressure(t *testing.T) {
@@ -365,6 +379,48 @@ func TestPQCKeyGenerationConsentRetriesBoundedBackpressure(t *testing.T) {
 			defer cancel()
 			err := dodPQCEnableKeyGeneration(ctx, client, "http://local.test", "scoped-token", 0)
 			if (err == nil) != tc.wantOK || calls.Load() != tc.wantCall {
+				t.Fatalf("bounded consent retry result: calls=%d err=%v", calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestPQCKeyGenerationConsentRetriesBoundedRequestTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		timeoutCount int32
+		otherError   error
+		wantCalls    int32
+		wantOK       bool
+	}{
+		{name: "transient timeout keeps the same request", timeoutCount: 2, wantCalls: 3, wantOK: true},
+		{name: "persistent timeout remains red", timeoutCount: 8, wantCalls: 8},
+		{name: "other transport failure remains red", otherError: errors.New("transport unavailable"), wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPut || r.URL.Path != "/api/v1/tenant/key-generation" ||
+					r.Header.Get("Idempotency-Key") != "dod-pqc-keygen-consent" || r.Header.Get("Authorization") != "Bearer scoped-token" {
+					t.Error("consent retry changed its route or authorization")
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil || !bytes.Equal(body, []byte(`{"enabled":true,"reason":"Issue the two local Workload API SVIDs in this proof"}`)) {
+					t.Error("consent retry changed its payload")
+				}
+				index := calls.Add(1)
+				if tc.otherError != nil {
+					return nil, tc.otherError
+				}
+				if index <= tc.timeoutCount {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+			})}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err := dodPQCEnableKeyGeneration(ctx, client, "http://local.test", "scoped-token", 0)
+			if (err == nil) != tc.wantOK || calls.Load() != tc.wantCalls {
 				t.Fatalf("bounded consent retry result: calls=%d err=%v", calls.Load(), err)
 			}
 		})
