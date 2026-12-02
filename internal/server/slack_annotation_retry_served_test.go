@@ -26,8 +26,9 @@ func TestServedSlackAnnotationRetryNeverPostsTwiceA174L4(t *testing.T) {
 	stand := scanannotatetest.New(token, "")
 	t.Cleanup(stand.Close)
 	t.Setenv("TRSTCTL_A174L4_TOKEN", token)
+	_, tenantRoot, files := tenantSecretScanFixture(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), bindOutboundEnvCredentialRefs("secret_third_party", []string{stand.URL()}, "env:TRSTCTL_A174L4_TOKEN"),
-		func(d *Deps) { d.SecretScanner = &a174MarkerScanner{} })
+		func(d *Deps) { d.SecretScanner = &a174MarkerScanner{files: files} })
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read", "connectors:write", string(authz.PrivateEgress))
 	cidr := serviceNowSinkCIDR(t, stand.URL())
 
@@ -75,7 +76,7 @@ func TestServedSlackAnnotationRetryNeverPostsTwiceA174L4(t *testing.T) {
 		{"reads", "C0L4READ", "1730400000.000100", "", "already_present"},
 	} {
 		stand.SeedSlackMessage(tc.channel, tc.ts)
-		export := filepath.Join(t.TempDir(), "slack")
+		export := filepath.Join(tenantRoot, tc.name, "slack")
 		a174Write(t, filepath.Join(export, "channels.json"), `[{"id":"`+tc.channel+`","name":"deploys"}]`)
 		a174Write(t, filepath.Join(export, "deploys", "2026-11-01.json"), `[{"type":"message","text":"token LEAK-A174-l4","ts":"`+tc.ts+`"}]`+"\n")
 		source := "a174l4-" + tc.name

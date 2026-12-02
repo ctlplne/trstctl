@@ -25,12 +25,13 @@ func TestServedJiraCSVExportFindingIsAnnotatedOnItsIssueA174L3(t *testing.T) {
 	t.Cleanup(stand.Close)
 	stand.SeedJiraIssue("OPS-173")
 	stand.SeedJiraIssue("OPS-174")
-	export := a174Write(t, filepath.Join(t.TempDir(), "jira", "Jira Export.csv"), "Summary,Issue key,Issue id,Description\n"+
+	_, tenantRoot, files := tenantSecretScanFixture(t)
+	export := a174Write(t, filepath.Join(tenantRoot, "jira", "Jira Export.csv"), "Summary,Issue key,Issue id,Description\n"+
 		"rotate keys,OPS-173,10173,plain\n"+
 		"leaked,OPS-174,10174,\"deploy notes\npassword LEAK-A174-csv\nrotate after\"\n")
 	t.Setenv("TRSTCTL_A174L3_TOKEN", token)
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), bindOutboundEnvCredentialRefs("secret_third_party", []string{stand.URL()}, "env:TRSTCTL_A174L3_TOKEN"),
-		func(d *Deps) { d.SecretScanner = &a174MarkerScanner{} })
+		func(d *Deps) { d.SecretScanner = &a174MarkerScanner{files: files} })
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read", "connectors:write", string(authz.PrivateEgress))
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/scans/third-party/jira/ingest", tok, "a174l3-ingest", map[string]any{
 		"source": "acme-jira-csv", "artifact_path": export, "event": "a174l3",

@@ -25,6 +25,7 @@ import (
 type a174MarkerScanner struct {
 	mu    sync.Mutex
 	paths []string
+	files *secretscan.GitleaksRunner
 	// marker is the text a line must hold to be a finding; LEAK-A174 when
 	// empty.
 	marker string
@@ -32,7 +33,35 @@ type a174MarkerScanner struct {
 	rule string
 }
 
-func (s *a174MarkerScanner) Scan(_ context.Context, target string) (secretscan.Report, error) {
+func (s *a174MarkerScanner) ValidateLocalTarget(path string) error {
+	if s.files == nil {
+		return secretscan.ErrInvalidScanTarget
+	}
+	return s.files.ValidateLocalTarget(path)
+}
+
+func (s *a174MarkerScanner) ReadLocalRegular(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
+	if s.files == nil {
+		return nil, secretscan.ErrInvalidScanTarget
+	}
+	return s.files.ReadLocalRegular(ctx, path, maxBytes)
+}
+
+func (s *a174MarkerScanner) HashLocalRegular(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
+	if s.files == nil {
+		return nil, secretscan.ErrInvalidScanTarget
+	}
+	return s.files.HashLocalRegular(ctx, path, maxBytes)
+}
+
+func (s *a174MarkerScanner) RemoveLocalRegular(path string) error {
+	if s.files == nil {
+		return secretscan.ErrInvalidScanTarget
+	}
+	return s.files.RemoveLocalRegular(path)
+}
+
+func (s *a174MarkerScanner) Scan(ctx context.Context, target string) (secretscan.Report, error) {
 	s.mu.Lock()
 	s.paths = append(s.paths, target)
 	s.mu.Unlock()
@@ -45,7 +74,12 @@ func (s *a174MarkerScanner) Scan(_ context.Context, target string) (secretscan.R
 		if err != nil || info.IsDir() {
 			return err
 		}
-		data, err := os.ReadFile(path) // #nosec G122 G304 -- test fixture under t.TempDir (CWE-22)
+		var data []byte
+		if s.files != nil {
+			data, err = s.files.ReadLocalRegular(ctx, path, 1<<20)
+		} else {
+			data, err = os.ReadFile(path) // #nosec G122 G304 -- collected test fixture under t.TempDir (CWE-22)
+		}
 		if err != nil {
 			return err
 		}
@@ -81,6 +115,28 @@ func a174Write(t *testing.T, path, body string) string {
 	return path
 }
 
+func TestAnnotationScannerReadsOnlyTenantBoundFiles(t *testing.T) {
+	_, tenantRoot, files := tenantSecretScanFixture(t)
+	inside := a174Write(t, filepath.Join(tenantRoot, "export.txt"), "token LEAK-A174\n")
+	outside := a174Write(t, filepath.Join(t.TempDir(), "export.txt"), "token LEAK-A174\n")
+	scanner := &a174MarkerScanner{files: files}
+	if err := scanner.ValidateLocalTarget(inside); err != nil {
+		t.Fatalf("tenant artifact refused: %v", err)
+	}
+	if report, err := scanner.Scan(t.Context(), inside); err != nil || len(report.Findings) != 1 {
+		t.Fatalf("tenant artifact scan = %+v, %v", report, err)
+	}
+	if err := scanner.ValidateLocalTarget(outside); err == nil {
+		t.Fatal("unbound artifact passed file admission")
+	}
+	if _, err := scanner.Scan(t.Context(), outside); err == nil {
+		t.Fatal("unbound artifact was read")
+	}
+	if err := (&a174MarkerScanner{}).ValidateLocalTarget(inside); err == nil {
+		t.Fatal("scanner without tenant file authority accepted an artifact")
+	}
+}
+
 // A174 Done-when: provider-native annotations. Third-party scans of a Slack
 // export, a Jira export, CI logs from GitHub and GitLab, and a container
 // image's export record leaked_secret findings that carry the provider
@@ -100,7 +156,7 @@ func TestServedThirdPartyFindingsAnnotatedAtTheProvider(t *testing.T) {
 	stand.SeedCommit("gitlab", "acme/api", "b174b174b174b174")
 	image := stand.SeedImage("acme/api", []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":[]}`))
 
-	root := t.TempDir()
+	_, root, files := tenantSecretScanFixture(t)
 	slackRoot := filepath.Join(root, "slack-export")
 	a174Write(t, filepath.Join(slackRoot, "channels.json"), `[{"id":"C0DEPLOY","name":"deploys"}]`)
 	a174Write(t, filepath.Join(slackRoot, "deploys", "2026-10-30.json"), `[
@@ -134,7 +190,7 @@ func TestServedThirdPartyFindingsAnnotatedAtTheProvider(t *testing.T) {
 
 	t.Setenv("TRSTCTL_A174_TOKEN", token)
 	t.Setenv("TRSTCTL_A174_WRONG", "not-the-token")
-	scanner := &a174MarkerScanner{}
+	scanner := &a174MarkerScanner{files: files}
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil),
 		bindOutboundEnvCredentialRefs("secret_third_party", []string{stand.URL()}, "env:TRSTCTL_A174_TOKEN", "env:TRSTCTL_A174_WRONG"), func(d *Deps) { d.SecretScanner = scanner })
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read", "connectors:write", string(authz.PrivateEgress))
