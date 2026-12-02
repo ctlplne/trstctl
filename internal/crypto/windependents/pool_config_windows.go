@@ -56,23 +56,16 @@ func iisMetadata(property *automationObject, name string) (automationVariant, er
 	return property.call("GetMetadata", 1, key.variant())
 }
 func iisPublicMetadata(property *automationObject, name string) (string, error) {
-	value, err := iisMetadata(property, name)
+	// The attribute schema owns encryption metadata, including before the first
+	// credential write. IIS does not support this lookup on every live instance.
+	schema, err := property.object("Schema", 2)
 	if err != nil {
 		return "", err
 	}
-	if value.VT == 0 || value.VT == 1 {
-		value.destroy()
-		// IIS may leave the instance metadata empty before the first password
-		// write. The schema still declares the provider for this attribute.
-		schema, err := property.object("Schema", 2)
-		if err != nil {
-			return "", err
-		}
-		defer schema.destroy()
-		value, err = iisMetadata(schema, name)
-		if err != nil {
-			return "", err
-		}
+	defer schema.destroy()
+	value, err := iisMetadata(schema, name)
+	if err != nil {
+		return "", err
 	}
 	if value.VT != 8 {
 		kind := value.VT

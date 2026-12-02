@@ -73,9 +73,9 @@ not this file.
 | `cmd/trstctl/reconcile_cloudkms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:18` | credential file paths only, no credential value (CWE-798) |
-| `deploy/demo/demo_test.go:244` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/demo/demo_test.go:370` | fixture paths name files; no credential value is embedded. |
-| `deploy/demo/demo_test.go:1910` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
+| `deploy/demo/demo_test.go:264` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/demo/demo_test.go:390` | fixture paths name files; no credential value is embedded. |
+| `deploy/demo/demo_test.go:1930` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
 | `deploy/deploycheck_test.go:1590` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1592` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1612` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -790,15 +790,15 @@ not this file.
 | `internal/server/protocols_certbot_aud73_test.go:18` | fabricated test-only webhook credential (CWE-798) |
 | `internal/server/protocols_served_stock_clients_test.go:59` | fabricated test-only webhook credential (CWE-798) |
 | `internal/server/protocols_served_stock_clients_test.go:198` | fabricated secret reference, never raw credential material (CWE-798) |
-| `internal/server/protocols_served_test.go:386` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:450` | opaque fake secret reference used only by the local test provider (CWE-798). |
-| `internal/server/protocols_served_test.go:694` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:799` | fabricated secret reference, never raw credential material (CWE-798) |
-| `internal/server/protocols_served_test.go:945` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:982` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:1054` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:1136` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/server/protocols_served_test.go:1339` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:387` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:451` | opaque fake secret reference used only by the local test provider (CWE-798). |
+| `internal/server/protocols_served_test.go:695` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:800` | fabricated secret reference, never raw credential material (CWE-798) |
+| `internal/server/protocols_served_test.go:946` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:983` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:1055` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:1137` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/protocols_served_test.go:1340` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/provider_billing_gradient_served_test.go:121` | a test-only value (CWE-798) |
 | `internal/server/provider_billing_halopsa_served_test.go:40` | a test-only value (CWE-798) |
 | `internal/server/provider_billing_pax8_served_test.go:24` | test-only values (CWE-798) |
@@ -874,38 +874,38 @@ not this file.
 | `internal/server/secret_store_providers_served_test.go:118` | credential references to fabricated fixture values (CWE-798) |
 | `internal/server/secret_store_providers_served_test.go:161` | credential references to fabricated fixture values (CWE-798) |
 | `internal/server/secret_store_providers_served_test.go:162` | credential references to fabricated fixture values (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:359` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:416` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:475` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:533` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:586` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:658` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:697` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:790` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:850` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:935` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:980` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1053` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1139` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1193` | fabricated fixture credentials; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1252` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1319` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1405` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1478` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1558` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1656` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1703` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1763` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1826` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1905` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:1972` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2018` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2080` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2151` | fabricated fixture access key; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2366` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2451` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2503` | fabricated fixture credential; no value is real (CWE-798) |
-| `internal/server/secret_sync_hosted_targets_served_test.go:2555` | fabricated fixture credentials; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:352` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:409` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:468` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:526` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:579` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:651` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:690` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:783` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:843` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:928` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:973` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1046` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1132` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1186` | fabricated fixture credentials; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1245` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1312` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1398` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1471` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1551` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1649` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1696` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1756` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1819` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1898` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:1965` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2011` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2073` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2144` | fabricated fixture access key; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2359` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2444` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2496` | fabricated fixture credential; no value is real (CWE-798) |
+| `internal/server/secret_sync_hosted_targets_served_test.go:2548` | fabricated fixture credentials; no value is real (CWE-798) |
 | `internal/server/secret_third_party_scan_retention_served_test.go:94` | fabricated fixture (CWE-798) |
 | `internal/server/secret_third_party_scan_served_test.go:22` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/secret_third_party_scan_signature_served_test.go:29` | fabricated fixture (CWE-798) |
@@ -2649,7 +2649,7 @@ not this file.
 | `cmd/trstctl/nats_key_test.go:46` | task-owned event MAC fixture (CWE-22) |
 | `cmd/trstctl/ssh.go:196` | operator-selected local proof file is matched to the checked private regular inode before reading |
 | `deploy/demo/aud66_test.go:105` | fixed repository test path (CWE-22) |
-| `deploy/demo/demo_test.go:59` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/demo/demo_test.go:60` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:98` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:212` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:294` | test reads its own fixture/tempdir path (CWE-22) |
@@ -2907,7 +2907,7 @@ not this file.
 | `internal/cbom/sourcescan/sourcescan.go:148` | a repository the operator named; reading its files is the product function (CWE-22) |
 | `internal/cbom/sourcescan/sourcescan.go:680` | a repository the operator named; reading its files is the product function (CWE-22) |
 | `internal/cbom/tlssource/tlssource_key_verdict_test.go:19` | a fixed test fixture, named by the test itself (CWE-22) |
-| `internal/cli/access_agent.go:146` | the operator names their own attestation payload file (CWE-22) |
+| `internal/cli/access_agent.go:172` | the operator names their own attestation payload file (CWE-22) |
 | `internal/cli/access_agent_test.go:129` | the file the test's own child wrote in the test's temp dir (CWE-22) |
 | `internal/cli/access_aws_connect_test.go:29` | file was created by gatewayClientLine in this test's private temporary directory (CWE-22) |
 | `internal/cli/access_aws_connect_test.go:52` | file was created by gatewayClientLine in this test's private temporary directory (CWE-22) |
@@ -3522,7 +3522,7 @@ not this file.
 | `internal/server/codesign_pkcs11_lab_p9_test.go:40` | public lab inputs the tool containers read (CWE-22) |
 | `internal/server/decoy_files_container_lab_q6o1_test.go:39` | disposable lab inputs the container reads (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
-| `internal/server/dod_connector_runtime_test.go:830` | public CA fixture (CWE-276) |
+| `internal/server/dod_connector_runtime_test.go:866` | public CA fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:405` | public CA certificate fixture (CWE-276) |
 | `internal/server/host_agent_remote_served_test.go:631` | public CA fixture (CWE-276) |
 | `internal/server/lab_openldap_test.go:106` | the container's directory server reads it; the key is a throwaway lab key (CWE-276) |
