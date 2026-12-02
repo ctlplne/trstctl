@@ -423,9 +423,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// Only the exact full-restore owner stages/settles each tenant-scoped row.
 		"internal/store/restore_raw_history_journal.go": 2,
 		// Disposable PostgreSQL role setup lives in storetest, which production
-		// packages cannot import. These four system statements create/grant,
-		// disable and drop only fixture login roles, never tenant data.
-		"internal/storetest/rewrap_cutover.go": 4,
+		// packages cannot import. Four statements create/grant, disable and drop
+		// fixture login roles; one reloads the fixture's private peer mapping.
+		// None access tenant data.
+		"internal/storetest/rewrap_cutover.go": 5,
 	}
 	found := map[string]int{}
 
