@@ -728,11 +728,11 @@ not this file.
 | `internal/server/itsm_served_test.go:214` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/itsm_served_test.go:222` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/jira_csv_annotation_served_test.go:23` | fabricated fixture credential (CWE-798) |
-| `internal/server/jira_csv_annotation_served_test.go:37` | a credential reference to a fabricated fixture (CWE-798) |
+| `internal/server/jira_csv_annotation_served_test.go:38` | a credential reference to a fabricated fixture (CWE-798) |
 | `internal/server/journey_delivery_served_test.go:36` | fabricated test-only credential (CWE-798) |
 | `internal/server/journey_delivery_served_test.go:560` | fabricated test-only credential (CWE-798) |
 | `internal/server/journey_delivery_served_test.go:735` | fabricated test-only credential (CWE-798) |
-| `internal/server/journey_delivery_served_test.go:955` | fabricated test-only credential (CWE-798) |
+| `internal/server/journey_delivery_served_test.go:960` | fabricated test-only credential (CWE-798) |
 | `internal/server/key_vault_disable_served_test.go:81` | test-only environment variable names, no credential values (CWE-798) |
 | `internal/server/leaked_credential_correlation_served_test.go:107` | a credential reference to a fabricated fixture (CWE-798) |
 | `internal/server/listener_sessions_report_served_test.go:29` | fabricated test-only credential (CWE-798) |
@@ -826,7 +826,7 @@ not this file.
 | `internal/server/rewrap_pending_sync_served_test.go:190` | this is a fixed non-secret idempotency marker in an isolated test |
 | `internal/server/right_size_relay_served_test.go:34` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/right_size_relay_served_test.go:35` | a secret-store NAME the binding references, not a credential value (CWE-798) |
-| `internal/server/scan_annotation_served_test.go:94` | fabricated fixture credential (CWE-798) |
+| `internal/server/scan_annotation_served_test.go:150` | fabricated fixture credential (CWE-798) |
 | `internal/server/scheduler_history_assembled_test.go:35` | deliberately toxic non-routable fixture proves sanitation (CWE-798). |
 | `internal/server/scheduler_history_sanitation_test.go:14` | deliberately toxic non-routable fixture proves sanitation (CWE-798). |
 | `internal/server/secret_access_explain_served_test.go:100` | a secret:// reference in a test fixture, not a credential value (CWE-798) |
@@ -933,7 +933,7 @@ not this file.
 | `internal/server/servicenow_two_way_served_test.go:235` | an env: reference to a test-only value (CWE-798) |
 | `internal/server/servicenow_work_notes_served_test.go:70` | the name of a test-only secret, not a credential (CWE-798) |
 | `internal/server/slack_annotation_retry_served_test.go:25` | fabricated fixture credential (CWE-798) |
-| `internal/server/slack_annotation_retry_served_test.go:84` | a credential reference to a fabricated fixture (CWE-798) |
+| `internal/server/slack_annotation_retry_served_test.go:85` | a credential reference to a fabricated fixture (CWE-798) |
 | `internal/server/slack_app_lost_answer_served_test.go:31` | env: references to test-only values, no credential (CWE-798) |
 | `internal/server/slack_app_served_test.go:144` | env: references to test-only values, no credential (CWE-798) |
 | `internal/server/slack_socket_served_test.go:128` | env: references to test-only values, no credential (CWE-798) |
@@ -1505,9 +1505,9 @@ not this file.
 | `internal/server/run.go:268` | bounded small ints from config (CWE-190) |
 | `internal/server/secret_integrations_outbox.go:1362` | positive int64 is exactly representable as uint64. |
 | `internal/server/secret_integrations_outbox.go:1366` | positive int64 is exactly representable as uint64. |
-| `internal/server/secret_sync_source_sequence_test.go:57` | this fixture appends exactly two events. |
-| `internal/server/secret_sync_source_sequence_test.go:68` | this fixture appends exactly two events. |
-| `internal/server/secret_sync_source_sequence_test.go:73` | this fixture appends exactly two events. |
+| `internal/server/secret_sync_source_sequence_test.go:69` | this fixture appends exactly two events. |
+| `internal/server/secret_sync_source_sequence_test.go:80` | this fixture appends exactly two events. |
+| `internal/server/secret_sync_source_sequence_test.go:85` | this fixture appends exactly two events. |
 | `internal/server/secrets_rotation_served_test.go:2589` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/totp_seed_replace_served_test.go:76` | a positive clock step in a test (CWE-190) |
 | `internal/signing/keystore.go:136` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
@@ -1839,7 +1839,7 @@ not this file.
 | `internal/notify/response_buffer_guard_test.go:37` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/backup_test.go:1075` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/server/scan_annotation_served_test.go:48` | test fixture under t.TempDir (CWE-22) |
+| `internal/server/scan_annotation_served_test.go:81` | collected test fixture under t.TempDir (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:36` | test fixture under t.TempDir (CWE-22) |
 | `internal/signing/design_test.go:137` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/managedkeys_test.go:553` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2386,7 +2386,7 @@ not this file.
 | `tools/dodcensus/connector_substrate_test.go:114` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/external_ca_substrate_test.go:168` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/kmip_substrate_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `tools/dodcensus/main.go:322` | developer tool running fixed toolchain commands over the repo (CWE-78) |
+| `tools/dodcensus/main.go:323` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 | `tools/dodcensus/managed_key_manifest_test.go:623` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/managed_key_manifest_test.go:659` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/proof/launched.go:285` | developer tool running fixed toolchain commands over the repo (CWE-78) |
@@ -2467,7 +2467,7 @@ not this file.
 | `scripts/perf/cmd/soakcapture/main.go:83` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/soakgate/main.go:120` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:171` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
-| `tools/dodcensus/main.go:1342` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `tools/dodcensus/main.go:1343` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/pqclab/main.go:455` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/trstctllint/eventsource/eventsource_test.go:98` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/trstctllint/idempotency/idempotency_test.go:238` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -3233,7 +3233,7 @@ not this file.
 | `internal/server/run_connectors_test.go:92` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/runtime_worker_census_test.go:65` | test reads its own package directory (CWE-22) |
 | `internal/server/s7_l1_verify_served_test.go:31` | test reads its own fixture path |
-| `internal/server/scan_annotation_served_test.go:48` | test fixture under t.TempDir (CWE-22) |
+| `internal/server/scan_annotation_served_test.go:81` | collected test fixture under t.TempDir (CWE-22) |
 | `internal/server/sdk_registry_install_served_test.go:330` | the test reads what it downloaded under its own temp dir (CWE-22) |
 | `internal/server/sdk_registry_install_served_test.go:348` | the test reads what it installed under its own temp dir (CWE-22) |
 | `internal/server/sdk_registry_install_served_test.go:352` | the test reads what it installed under its own temp dir (CWE-22) |
@@ -3325,7 +3325,7 @@ not this file.
 | `tools/dodcensus/claims.go:75` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/claims.go:79` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/kubernetes_posture_manifest_test.go:18` | test reads the exact committed runtime-proof source (CWE-22) |
-| `tools/dodcensus/main.go:536` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `tools/dodcensus/main.go:537` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/main_test.go:538` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/main_test.go:557` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/dodcensus/main_test.go:576` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3364,7 +3364,7 @@ not this file.
 | `tools/dodcensus/runtime.go:225` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime.go:439` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime.go:1143` | developer tool reading the repo paths it is pointed at (CWE-22) |
-| `tools/dodcensus/runtime.go:1504` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `tools/dodcensus/runtime.go:1508` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:99` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:736` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `tools/dodcensus/runtime_runner.go:875` | developer tool reading the repo paths it is pointed at (CWE-22) |
