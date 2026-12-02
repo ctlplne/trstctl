@@ -40,7 +40,7 @@ func persistedIISPasswordProtected(raw []byte, provider string) bool {
 // persistedIISPasswordProvider reads only the provider name from IIS's
 // protected on-disk form. The encrypted value remains in the caller's buffer.
 func persistedIISPasswordProvider(raw []byte) (string, bool) {
-	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider"} {
+	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider", "IISWASOnlyCngProvider"} {
 		if persistedIISPasswordProtected(raw, provider) {
 			return provider, true
 		}

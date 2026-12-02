@@ -133,8 +133,8 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteOwnedIISObject(t, nativeIISPools, name) })
-	// IIS selects its configured provider when committing an encrypted
-	// application-pool password. Readback below verifies the persisted result.
+	// Bind the WAS-only CNG provider for the owned pool before its credential
+	// is committed. Readback below verifies the persisted encrypted result.
 	err = withIISPools(ctx, func(manager, collection *automationObject) error {
 		pool, err := findNativePool(collection, name)
 		if err != nil {
@@ -157,6 +157,21 @@ func createOwnedIISPool(t *testing.T, ctx context.Context, name, account string,
 			return err
 		}
 		defer property.destroy()
+		metadataName, err := newAutomationPublicString("encryptionProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = metadataName.destroy() }()
+		provider, err := newAutomationPublicString("IISWASOnlyCngProvider")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = provider.destroy() }()
+		binding, err := property.call("SetMetadata", 1, metadataName.variant(), provider.variant())
+		binding.destroy()
+		if err != nil {
+			return fmt.Errorf("bind owned IIS password protection provider: %w", err)
+		}
 		// The schema requires encryption; discovery verifies protection after commit.
 		schema, err := property.object("Schema", 2)
 		if err != nil {

@@ -39,7 +39,7 @@ func TestPersistedIISPasswordProtectionMatchesProviderAndCiphertext(t *testing.T
 }
 
 func TestPersistedIISPasswordProviderRequiresRecognizedProtectedReadback(t *testing.T) {
-	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider"} {
+	for _, provider := range []string{"IISWASOnlyAesProvider", "IISWASOnlyRsaProvider", "IISWASOnlyCngProvider"} {
 		t.Run(provider, func(t *testing.T) {
 			got, ok := persistedIISPasswordProvider(iisUTF16Bytes("[enc:" + provider + ":encrypted-data:enc]"))
 			if !ok || got != provider {
@@ -48,11 +48,13 @@ func TestPersistedIISPasswordProviderRequiresRecognizedProtectedReadback(t *test
 		})
 	}
 	for name, raw := range map[string][]byte{
-		"plain value":          iisUTF16Bytes("ordinary-value"),
-		"other provider":       iisUTF16Bytes("[enc:AesProvider:encrypted-data:enc]"),
-		"missing ciphertext":   iisUTF16Bytes("[enc:IISWASOnlyAesProvider::enc]"),
-		"missing closing form": iisUTF16Bytes("[enc:IISWASOnlyAesProvider:encrypted-data"),
-		"truncated encoding":   iisUTF16Bytes("[enc:IISWASOnlyAesProvider:encrypted-data:enc]")[:3],
+		"plain value":              iisUTF16Bytes("ordinary-value"),
+		"other provider":           iisUTF16Bytes("[enc:AesProvider:encrypted-data:enc]"),
+		"missing ciphertext":       iisUTF16Bytes("[enc:IISWASOnlyAesProvider::enc]"),
+		"CNG without ciphertext":   iisUTF16Bytes("[enc:IISWASOnlyCngProvider::enc]"),
+		"CNG without closing form": iisUTF16Bytes("[enc:IISWASOnlyCngProvider:encrypted-data"),
+		"missing closing form":     iisUTF16Bytes("[enc:IISWASOnlyAesProvider:encrypted-data"),
+		"truncated encoding":       iisUTF16Bytes("[enc:IISWASOnlyAesProvider:encrypted-data:enc]")[:3],
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, ok := persistedIISPasswordProvider(raw); ok || got != "" {
