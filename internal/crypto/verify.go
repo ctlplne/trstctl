@@ -278,28 +278,68 @@ func PublicKeyDERFromCert(certDER []byte) ([]byte, error) {
 // that the signer chains to one of the trusted roots, then returns the signed
 // content. A document whose signer does not chain to a trusted root is rejected.
 func VerifyCMSSignature(p7DER []byte, rootsDER [][]byte) (content []byte, err error) {
+	content, _, err = VerifyCMSSignatureSigner(p7DER, rootsDER)
+	return content, err
+}
+
+// CMSSigner is the certificate that signed a verified CMS message. Chaining to
+// a trusted root says only that some certificate under that root signed; a
+// caller whose root also issues to other parties decides by Pinned or Names.
+type CMSSigner struct {
+	// Pinned reports that the signer certificate is itself one of the
+	// trusted certificates, not merely issued under one.
+	Pinned bool
+	// Names are the signer certificate's subject common name and DNS names.
+	Names []string
+}
+
+// VerifyCMSSignatureSigner is VerifyCMSSignature that also describes the one
+// signer. A message with no signer or more than one is refused.
+func VerifyCMSSignatureSigner(p7DER []byte, rootsDER [][]byte) (content []byte, signer CMSSigner, err error) {
+	content, cert, err := verifyCMSSignature(p7DER, rootsDER)
+	if err != nil {
+		return nil, CMSSigner{}, err
+	}
+	for _, r := range rootsDER {
+		if bytes.Equal(r, cert.Raw) {
+			signer.Pinned = true
+			break
+		}
+	}
+	if cert.Subject.CommonName != "" {
+		signer.Names = append(signer.Names, cert.Subject.CommonName)
+	}
+	signer.Names = append(signer.Names, cert.DNSNames...)
+	return content, signer, nil
+}
+
+func verifyCMSSignature(p7DER []byte, rootsDER [][]byte) (content []byte, signer *x509.Certificate, err error) {
 	// Untrusted input (the caller-supplied cloud IID document is parsed BEFORE
 	// any trust is established): route through safeParsePKCS7 so a malformed
 	// document fails closed with an error instead of panicking (FUZZ-001).
 	p7, err := safeParsePKCS7(p7DER)
 	if err != nil {
-		return nil, fmt.Errorf("crypto: parse CMS: %w", err)
+		return nil, nil, fmt.Errorf("crypto: parse CMS: %w", err)
 	}
 	if len(rootsDER) == 0 {
-		return nil, fmt.Errorf("crypto: no trusted roots for CMS verification")
+		return nil, nil, fmt.Errorf("crypto: no trusted roots for CMS verification")
 	}
 	pool := x509.NewCertPool()
 	for _, r := range rootsDER {
 		c, err := x509.ParseCertificate(r)
 		if err != nil {
-			return nil, fmt.Errorf("crypto: parse CMS root: %w", err)
+			return nil, nil, fmt.Errorf("crypto: parse CMS root: %w", err)
 		}
 		pool.AddCert(c)
 	}
 	if err := p7.VerifyWithChain(pool); err != nil {
-		return nil, fmt.Errorf("crypto: CMS verification failed: %w", err)
+		return nil, nil, fmt.Errorf("crypto: CMS verification failed: %w", err)
 	}
-	return p7.Content, nil
+	signer = p7.GetOnlySigner()
+	if signer == nil {
+		return nil, nil, fmt.Errorf("crypto: CMS message must have exactly one signer")
+	}
+	return p7.Content, signer, nil
 }
 
 // SignCMS builds a PKCS#7 SignedData over content, signed by a freshly generated
@@ -346,4 +386,67 @@ func SignCMS(content []byte) (p7DER, signerCertDER []byte, err error) {
 		return nil, nil, fmt.Errorf("crypto: finish CMS: %w", err)
 	}
 	return der, certDER, nil
+}
+
+// SignCMSUnderCA builds a PKCS#7 SignedData over content signed by a leaf
+// certificate named leafCommonName that a freshly generated CA issued, and
+// returns the message with that CA certificate (DER). It models a CMS producer
+// whose trust anchor is a CA that also issues to other parties, so attesters
+// can be tested for which leaf they accept (AN-3).
+func SignCMSUnderCA(content []byte, leafCommonName string) (p7DER, caCertDER []byte, err error) {
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: generate CMS CA key: %w", err)
+	}
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: generate CMS key: %w", err)
+	}
+	caSerial, err := randomSerial()
+	if err != nil {
+		return nil, nil, err
+	}
+	leafSerial, err := randomSerial()
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now()
+	caTmpl := &x509.Certificate{
+		SerialNumber: caSerial, Subject: pkix.Name{CommonName: "trstctl CMS test CA"},
+		NotBefore: IssuanceNotBefore(now), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true,
+	}
+	caCertDER, err = x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: create CMS CA cert: %w", err)
+	}
+	caCert, err := x509.ParseCertificate(caCertDER)
+	if err != nil {
+		return nil, nil, err
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: leafSerial, Subject: pkix.Name{CommonName: leafCommonName}, DNSNames: []string{leafCommonName},
+		NotBefore: IssuanceNotBefore(now), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: create CMS signer cert: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		return nil, nil, err
+	}
+	sd, err := pkcs7.NewSignedData(content)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: new CMS: %w", err)
+	}
+	if err := sd.AddSigner(leaf, leafKey, pkcs7.SignerInfoConfig{}); err != nil {
+		return nil, nil, fmt.Errorf("crypto: add CMS signer: %w", err)
+	}
+	p7DER, err = sd.Finish()
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: finish CMS: %w", err)
+	}
+	return p7DER, caCertDER, nil
 }

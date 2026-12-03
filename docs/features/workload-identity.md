@@ -1037,6 +1037,15 @@ Cloud project IDs, at most 256. A proof from any other account is refused. A
 `gcp_iit` source also needs `issuer` and `audience`. Create and replace refuse a
 cloud source without the list.
 
+The certificate that signed the proof is checked too, since chaining to a CA proves
+little when that CA also issues to others. An `aws_iid` proof must be signed by one of
+the source's `root_certs_pem` certificates itself (AWS publishes its regional signing
+certificates). An `azure_imds` proof must be signed either by one of those certificates
+itself or by a certificate under them that carries the Azure metadata service's name
+(`metadata.azure.com`, `metadata.azure.us`, `metadata.azure.cn`, or a host under one);
+any other certificate under the same CA is refused. An Azure document past its
+`expiresOn` time is refused.
+
 A cloud source saved before this rule has no list. It reads back with
 `account_binding_required: true` and verifies no proof until an issuer
 administrator replaces it with `PUT` and an `allowed_accounts` list.

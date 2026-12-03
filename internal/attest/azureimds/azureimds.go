@@ -11,6 +11,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/crypto"
@@ -23,7 +25,17 @@ type Document struct {
 	ResourceGroupName string `json:"resourceGroupName"`
 	Location          string `json:"location"`
 	Name              string `json:"name"`
+	TimeStamp         struct {
+		ExpiresOn string `json:"expiresOn"`
+	} `json:"timeStamp"`
 }
+
+// DefaultSignerNames are the names Azure's metadata service signs attested
+// documents under in the public and sovereign clouds.
+var DefaultSignerNames = []string{"metadata.azure.com", "metadata.azure.us", "metadata.azure.cn"}
+
+// documentTimeLayout is the attested document's timestamp form.
+const documentTimeLayout = "01/02/06 15:04:05 -0700"
 
 // Attestor verifies Azure IMDS attested documents (PKCS#7 / CMS).
 type Attestor struct {
@@ -31,6 +43,37 @@ type Attestor struct {
 	Roots [][]byte
 	// AllowedSubscriptions, if non-empty, restricts attestation to these subscriptions.
 	AllowedSubscriptions map[string]bool
+	// SignerNames are the names the signing certificate must carry when it is
+	// issued under a trusted CA instead of being a trusted certificate itself.
+	// Empty means DefaultSignerNames.
+	SignerNames []string
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+// signerAllowed decides whether the certificate that signed the document is
+// the metadata service's. The CA above that certificate also issues to other
+// parties, so chaining to it proves nothing about who signed: the signer is
+// either a certificate the operator trusted exactly, or it carries one of the
+// metadata service's names (the name itself or a host under it).
+func (a *Attestor) signerAllowed(signer crypto.CMSSigner) bool {
+	if signer.Pinned {
+		return true
+	}
+	allowed := a.SignerNames
+	if len(allowed) == 0 {
+		allowed = DefaultSignerNames
+	}
+	for _, name := range signer.Names {
+		name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "*."))
+		for _, want := range allowed {
+			want = strings.ToLower(want)
+			if name == want || strings.HasSuffix(name, "."+want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Method implements attest.Attestor.
@@ -38,9 +81,12 @@ func (a *Attestor) Method() string { return "azure_imds" }
 
 // Attest verifies the CMS-signed attested document and returns the attestation.
 func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation, error) {
-	content, err := crypto.VerifyCMSSignature(payload, a.Roots)
+	content, signer, err := crypto.VerifyCMSSignatureSigner(payload, a.Roots)
 	if err != nil {
 		return attest.Attestation{}, fmt.Errorf("azure_imds: %w", err)
+	}
+	if !a.signerAllowed(signer) {
+		return attest.Attestation{}, fmt.Errorf("azure_imds: the document was not signed by the Azure metadata service's certificate")
 	}
 	var doc Document
 	if err := json.Unmarshal(content, &doc); err != nil {
@@ -48,6 +94,19 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	}
 	if doc.VMID == "" || doc.SubscriptionID == "" {
 		return attest.Attestation{}, fmt.Errorf("azure_imds: document missing vmId/subscriptionId")
+	}
+	if doc.TimeStamp.ExpiresOn != "" {
+		expires, err := time.Parse(documentTimeLayout, doc.TimeStamp.ExpiresOn)
+		if err != nil {
+			return attest.Attestation{}, fmt.Errorf("azure_imds: document expiry is not readable")
+		}
+		now := time.Now
+		if a.Now != nil {
+			now = a.Now
+		}
+		if !now().Before(expires) {
+			return attest.Attestation{}, fmt.Errorf("azure_imds: document has expired")
+		}
 	}
 	if len(a.AllowedSubscriptions) > 0 && !a.AllowedSubscriptions[doc.SubscriptionID] {
 		return attest.Attestation{}, fmt.Errorf("azure_imds: subscription %s is not allowed", doc.SubscriptionID)

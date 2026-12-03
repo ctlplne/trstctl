@@ -39,9 +39,15 @@ func (a *Attestor) Method() string { return "aws_iid" }
 
 // Attest verifies the CMS-signed identity document and returns the attestation.
 func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation, error) {
-	content, err := crypto.VerifyCMSSignature(payload, a.Roots)
+	content, signer, err := crypto.VerifyCMSSignatureSigner(payload, a.Roots)
 	if err != nil {
 		return attest.Attestation{}, fmt.Errorf("aws_iid: %w", err)
+	}
+	// AWS signs identity documents with published self-signed regional
+	// certificates. The signer is one of the trusted certificates itself; a
+	// certificate merely issued under a trusted CA did not come from AWS.
+	if !signer.Pinned {
+		return attest.Attestation{}, fmt.Errorf("aws_iid: the document's signing certificate is not one of the trusted AWS certificates")
 	}
 	var doc Document
 	if err := json.Unmarshal(content, &doc); err != nil {
