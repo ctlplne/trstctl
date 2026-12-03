@@ -215,6 +215,23 @@ func ApplyRecoveryRecordEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Eve
 		rec.Fields.RecordType != succession.RecordType("recovery") || len(rec.InclusionProof) != 0 {
 		return errors.New("pcas recovery record: signed tuple differs from source event")
 	}
+	// The event names its own trust root, so a forged event could name any
+	// root. The tenant's configured recovery policy is the authority: when the
+	// policy in force was recorded before this record, its root must be the one
+	// the record was authorized under. A policy recorded later replaced it and
+	// says nothing about an earlier record.
+	var policyRoot []byte
+	var policySequence int64
+	err = tx.QueryRow(ctx, `SELECT trust_root_der, source_sequence FROM pcas_recovery_policy
+		WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1`,
+		p.IdentityID).Scan(&policyRoot, &policySequence)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("pcas recovery record: read recovery policy: %w", err)
+	}
+	// #nosec G115 -- ev.Sequence is bounded by math.MaxInt64 above (CWE-190).
+	if err == nil && policySequence < int64(ev.Sequence) && !bytes.Equal(policyRoot, p.TrustRootDER) {
+		return errors.New("pcas recovery record: trust root differs from the configured recovery policy")
+	}
 	if err := recovery.VerifyRecord(rec, p.TrustRootDER); err != nil {
 		return fmt.Errorf("pcas recovery record: invalid signed record: %w", err)
 	}

@@ -1052,6 +1052,30 @@ func (st *int20Stack) recoveryMint(t *testing.T) {
 		!bytes.Equal(recovered[0].Encoded, rows[0].Encoded) {
 		t.Fatalf("redelivery did not restore exact proved record: rows=%d err=%v", len(recovered), err)
 	}
+	// C0030: the recorded event names its own trust root. The projection
+	// accepts it only when it is the root of the recovery policy in force.
+	setPolicyRoot := func(root []byte) {
+		t.Helper()
+		if err := st.store.WithTenant(st.ctx, st.tenantID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(st.ctx, `UPDATE pcas_recovery_policy SET trust_root_der = $2
+				WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1`, id, root)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	otherRoot, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projection.Reset(st.ctx); err != nil {
+		t.Fatal(err)
+	}
+	setPolicyRoot(otherRoot.Public().DER)
+	if err := projection.Apply(st.ctx, recoverySource); err == nil || !strings.Contains(err.Error(), "configured recovery policy") {
+		t.Fatalf("record under a root the policy does not name = %v, want refusal", err)
+	}
+	setPolicyRoot(trustRoot.Public().DER)
 	if err := projection.Reset(st.ctx); err != nil {
 		t.Fatal(err)
 	}
