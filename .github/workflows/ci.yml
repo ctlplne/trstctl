@@ -2201,13 +2201,13 @@ jobs:
       run:
         working-directory: web
     steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
       - name: Require every web coverage shard
         env:
           SHARD_RESULT: ${{ needs.web-test-shards.result }}
         run: test "$SHARD_RESULT" = success
-
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

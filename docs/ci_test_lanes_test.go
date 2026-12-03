@@ -59,6 +59,32 @@ func ciJobByName(wf ciWorkflow, name string) (string, ciJob, bool) {
 	return "", ciJob{}, false
 }
 
+func TestWebUmbrellaChecksOutBeforeRunningCoverageGate(t *testing.T) {
+	job, ok := readCIWorkflow(t).Jobs["web"]
+	if !ok {
+		t.Fatal("web umbrella job is missing")
+	}
+	checkedOut := false
+	gateSeen := false
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			checkedOut = true
+		}
+		if step.Run != "" && !checkedOut {
+			t.Fatalf("web umbrella runs %q before checkout creates its web working directory", step.Name)
+		}
+		if step.Name == "Require every web coverage shard" {
+			gateSeen = true
+			if strings.TrimSpace(step.Run) != `test "$SHARD_RESULT" = success` || step.Env["SHARD_RESULT"] != "${{ needs.web-test-shards.result }}" {
+				t.Fatal("web umbrella must require all coverage shards to succeed")
+			}
+		}
+	}
+	if !gateSeen {
+		t.Fatal("web umbrella coverage gate is missing")
+	}
+}
+
 // ciUmbrellaGatesOnNeeds reports whether step fails unless every job the umbrella
 // needs succeeded: a failed, cancelled or skipped lane fails the required check.
 func ciUmbrellaGatesOnNeeds(step ciStep) bool {
