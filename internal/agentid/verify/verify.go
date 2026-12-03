@@ -193,9 +193,10 @@ func Verify(cred Credential, root TrustRoot, policy LocalPolicy, action Action, 
 
 	// (7) Short-TTL VALIDITY from the credential alone (AGID-claim-7): expiry/not-yet-valid
 	// is decided from the bound window and the caller's clock, with NO status query.
-	// When the credential carries a window, it is enforced; a credential presenting no
-	// determinable window is honored only if the caller did not require one.
-	if err := checkValidity(win, clk, false); err != nil {
+	// Every form must carry (or be given) a window with an expiry: a credential with no
+	// determinable lifetime, or only a not-before, is refused rather than valid forever
+	// (C0057).
+	if err := checkValidity(win, clk, true); err != nil {
 		return Result{}, err
 	}
 

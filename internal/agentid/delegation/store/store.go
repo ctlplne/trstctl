@@ -709,6 +709,29 @@ func RecordEffectIfAbsentTx(ctx context.Context, tx pgx.Tx, eff RevocationEffect
 	return true, nil
 }
 
+// FetchEffectTx is FetchEffect on the caller's tenant transaction.
+func FetchEffectTx(ctx context.Context, tx pgx.Tx, directiveID, idempotencyKey string) (eff RevocationEffect, found bool, err error) {
+	var completedAt int64
+	e := tx.QueryRow(ctx,
+		`SELECT credential_id, effect_class, executor, completed_at,
+		        evidence_body, evidence_sig, evidence_pub, seq
+		   FROM agent_revocation_effects
+		  WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
+		    AND directive_id = $1 AND idempotency_key = $2`, directiveID, idempotencyKey).
+		Scan(&eff.CredentialID, &eff.EffectClass, &eff.Executor, &completedAt,
+			&eff.EvidenceBody, &eff.EvidenceSig, &eff.EvidencePub, &eff.Seq)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return eff, false, nil
+	}
+	if e != nil {
+		return eff, false, fmt.Errorf("agid store: fetch revocation effect: %w", e)
+	}
+	eff.DirectiveID = directiveID
+	eff.IdempotencyKey = idempotencyKey
+	eff.CompletedAt = completedAt
+	return eff, true, nil
+}
+
 // FetchEffect returns the recorded effect for one (directive, idempotency_key),
 // scoped to tenantID by RLS. found is false when no effect has been recorded yet.
 func (r *Repo) FetchEffect(ctx context.Context, tenantID, directiveID, idempotencyKey string) (eff RevocationEffect, found bool, err error) {

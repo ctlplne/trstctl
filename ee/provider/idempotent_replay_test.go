@@ -68,7 +68,10 @@ func TestProviderReplayedMutationSaysItIsAReplay(t *testing.T) {
 		t.Fatalf("undelegated provisioning = %d replayed=%q, want a fresh 403", denied.Code, denied.Header().Get("Idempotent-Replayed"))
 	}
 	deniedAgain := request("refused-"+suffix, fmt.Sprintf(`{"slug":%q,"name":"Refused"}`, refused))
-	if deniedAgain.Code != http.StatusForbidden || deniedAgain.Header().Get("Idempotent-Replayed") != "true" {
-		t.Fatalf("retried refusal = %d replayed=%q, want the recorded 403 marked as a replay", deniedAgain.Code, deniedAgain.Header().Get("Idempotent-Replayed"))
+	// C0038: an operator with no delegation on the customer is refused BEFORE any retry
+	// record is bound in the customer's partition, so the refusal is fresh every time
+	// and is never marked as a replay (it used to be recorded under the named tenant).
+	if deniedAgain.Code != http.StatusForbidden || deniedAgain.Header().Get("Idempotent-Replayed") != "" {
+		t.Fatalf("retried refusal = %d replayed=%q, want a fresh 403 that bound no receipt", deniedAgain.Code, deniedAgain.Header().Get("Idempotent-Replayed"))
 	}
 }

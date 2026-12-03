@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
@@ -26,15 +27,16 @@ const RevocationEffectSchemaV1 = 1
 // appendEvidenceEvent appends the signed completion evidence for a job to the AN-2
 // log durable-first. The event payload is the signed evidence (body fields +
 // signature + public key), so the evidence is replayable and offline-verifiable from
-// the ledger alone. It is appended AFTER the effect row commits, so the effect row is
-// the idempotency guard and a retried job re-appends the same evidence without a
-// second effect (harmless; the terminal gate reads effect rows, not events).
-func (e *Executor) appendEvidenceEvent(ctx context.Context, p JobPayload, evidence CompletionEvidence, _ []byte) error {
+// the ledger alone. It is appended AFTER the effect row commits. The event id is
+// deterministic per job, so a redelivered job re-appends the stored evidence (healing a
+// failed first append) without a second effect and without a duplicate event.
+func (e *Executor) appendEvidenceEvent(ctx context.Context, p JobPayload, idempotencyKey string, evidence CompletionEvidence, _ []byte) error {
 	data, err := json.Marshal(evidence)
 	if err != nil {
 		return fmt.Errorf("revoke: marshal completion-evidence event: %w", err)
 	}
 	_, err = e.log.Append(ctx, eventspec.Event{
+		ID:            effectEventID(p.TenantID, p.DirectiveID, idempotencyKey),
 		Type:          TypeRevocationEffectRecorded,
 		TenantID:      p.TenantID,
 		SchemaVersion: RevocationEffectSchemaV1,
@@ -44,6 +46,11 @@ func (e *Executor) appendEvidenceEvent(ctx context.Context, p JobPayload, eviden
 		return fmt.Errorf("revoke: append completion-evidence event: %w", err)
 	}
 	return nil
+}
+
+// effectEventID is the stable event id of one job's completion-evidence event.
+func effectEventID(tenantID, directiveID, idempotencyKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(TypeRevocationEffectRecorded+"\x00"+tenantID+"\x00"+directiveID+"\x00"+idempotencyKey)).String()
 }
 
 // recordEffectTx records a job's effect + signed completion evidence on the caller's

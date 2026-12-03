@@ -65,6 +65,26 @@ func (s *Service) GrantDelegations(
 	operations []Operation,
 	expiresAt time.Time,
 ) (OperatorAccess, error) {
+	var out OperatorAccess
+	err := s.withAuthorityFence(ctx, func(ctx context.Context) error {
+		var err error
+		out, err = s.grantDelegationsFenced(ctx, actor, operatorID, customerID, operations, expiresAt)
+		return err
+	})
+	if err != nil {
+		return OperatorAccess{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) grantDelegationsFenced(
+	ctx context.Context,
+	actor Operator,
+	operatorID string,
+	customerID string,
+	operations []Operation,
+	expiresAt time.Time,
+) (OperatorAccess, error) {
 	actorPerms, err := s.mutationPermissions(ctx, actor, PermOperatorsAdmin)
 	if err != nil {
 		return OperatorAccess{}, err
@@ -175,6 +195,22 @@ func (s *Service) RevokeDelegations(
 // and this row on every request, so a console downgrade bites immediately and
 // a console promotion cannot exceed what the IdP asserted.
 func (s *Service) SetOperatorRole(ctx context.Context, actor Operator, operatorID string, role OperatorRole) (OperatorAccess, error) {
+	// C0226: the operator row is read, its Active check evaluated and the role event
+	// appended under one authority fence, so a SCIM deprovision that commits in between
+	// cannot be undone by a stale whole-row snapshot.
+	var out OperatorAccess
+	err := s.withAuthorityFence(ctx, func(ctx context.Context) error {
+		var err error
+		out, err = s.setOperatorRoleFenced(ctx, actor, operatorID, role)
+		return err
+	})
+	if err != nil {
+		return OperatorAccess{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) setOperatorRoleFenced(ctx context.Context, actor Operator, operatorID string, role OperatorRole) (OperatorAccess, error) {
 	actorPerms, err := s.mutationPermissions(ctx, actor, PermOperatorsAdmin)
 	if err != nil {
 		return OperatorAccess{}, err

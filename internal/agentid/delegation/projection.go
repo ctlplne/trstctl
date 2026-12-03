@@ -5,6 +5,7 @@ package delegation
 import (
 	"encoding/hex"
 	"sort"
+	"strings"
 
 	"trstctl.com/trstctl/internal/eventspec"
 )
@@ -149,8 +150,16 @@ type DescendantSet struct {
 // projection and the durable read agree.
 func DescendantSetFromEdges(es EdgeSet, subjectID string) DescendantSet {
 	creds := make([]string, 0)
+	if subjectID == "" {
+		return DescendantSet{Subject: subjectID, Watermark: es.watermark, Credentials: creds}
+	}
+	hexSubject := strings.ToLower(subjectID)
 	for cred, head := range es.chainHead {
-		if es.chainContains(head, subjectID) {
+		// C0054: a subject names a party (delegator or delegate on a record of the
+		// chain), a delegation record (its digest, anywhere on the chain) or a credential
+		// (its id). A credential's recorded subject is not matched on its own: it is
+		// not a party of the chain unless it also appears on it.
+		if cred == subjectID || cred == hexSubject || es.chainContains(head, subjectID) {
 			creds = append(creds, cred)
 		}
 	}
@@ -185,7 +194,7 @@ func (es EdgeSet) chainContains(head, subjectID string) bool {
 		if !ok {
 			return false
 		}
-		if rec.delegator == subjectID || rec.delegate == subjectID {
+		if cur == subjectID || cur == strings.ToLower(subjectID) || rec.delegator == subjectID || rec.delegate == subjectID {
 			return true
 		}
 		if rec.rootAnchor || rec.parent == "" {

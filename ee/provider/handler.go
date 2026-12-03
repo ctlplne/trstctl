@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/api/problem"
@@ -384,6 +387,7 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 	ctx := ContextWithMutationKey(r.Context(), key)
 	ctx = contextWithMutationBinding(ctx, binding)
 	idempotencyTenant := h.mutationTenant(r, body)
+	named := idempotencyTenant
 	receiptKey := key
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/offboard") {
 		// Offboarding erases customer-scoped idempotency rows. Keep its HTTP
@@ -393,6 +397,15 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 		// a new durable erase; this versioned namespace starts independently.
 		receiptKey = "provider.offboard.result.v1/" + crypto.SHA256Hex([]byte(idempotencyTenant+"\x00"+key))
 		idempotencyTenant = corestore.ZeroUUID
+	}
+	// C0038/C0228: the named tenant must be a UUID, and the operator must hold some
+	// authority over it, BEFORE any idempotency row is bound in that tenant's
+	// partition. Offboarding keeps its receipt in the Provider partition (its
+	// delegation is revoked by the erase, and a completed erase must still replay), so
+	// only the identifier is checked for it.
+	if err := h.admitIdempotencyTenant(r, op, named, idempotencyTenant == corestore.ZeroUUID); err != nil {
+		writeProviderError(w, err)
+		return
 	}
 	// A key binds its FIRST outcome, refusals included, so an operator who fixes
 	// the cause and retries with the same key gets the recorded refusal back.
@@ -454,6 +467,48 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 	}
 	w.WriteHeader(response.Status)
 	_, _ = w.Write(response.Body)
+}
+
+// ErrCustomerIdentifierInvalid reports a customer identifier that is not a UUID.
+var ErrCustomerIdentifierInvalid = errors.New("provider: the customer identifier must be a UUID")
+
+// admitIdempotencyTenant refuses, before a durable receipt is bound, a mutation that
+// names a tenant partition the operator has no standing in (C0038) and a tenant
+// identifier that is not a UUID (C0228). The Provider partition itself needs no check.
+// Operator-administration routes need the operators:admin permission and a registered
+// customer; every other customer route needs a delegation on the customer. The
+// per-operation authorization still runs inside the service.
+func (h *handler) admitIdempotencyTenant(r *http.Request, op Operator, tenant string, partitionIsProvider bool) error {
+	if tenant == corestore.ZeroUUID {
+		return nil
+	}
+	if _, err := uuid.Parse(tenant); err != nil {
+		return ErrCustomerIdentifierInvalid
+	}
+	if partitionIsProvider {
+		return nil
+	}
+	if h.svc == nil {
+		return ErrForbidden
+	}
+	ctx := r.Context()
+	if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, "/provider/v1/"), "operators/") {
+		if _, err := h.svc.mutationPermissions(ctx, op, PermOperatorsAdmin); err != nil {
+			return err
+		}
+		if _, err := h.svc.store.Tenant(ctx, tenant); err != nil {
+			return ErrForbidden
+		}
+		return nil
+	}
+	if h.svc.delegations == nil {
+		return ErrForbidden
+	}
+	set, err := h.svc.delegations.Delegations(ctx)
+	if err != nil || !set.DelegatedAny(op, tenant) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func (h *handler) mutationTenant(r *http.Request, body []byte) string {
@@ -1441,6 +1496,14 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, "idempotency_in_progress"
 	case errors.Is(err, ErrMutationPersistence):
 		status, code = http.StatusInternalServerError, "mutation_persistence_failed"
+	case errors.Is(err, ErrBrandDomainInvalid):
+		status, code = http.StatusBadRequest, "brand_domain_invalid"
+	case errors.Is(err, ErrCustomerIdentifierInvalid):
+		status, code = http.StatusBadRequest, "customer_identifier_invalid"
+	case providerDatabaseError(err):
+		// C0228: a database or datastore error never reaches the operator as a 400
+		// carrying the driver's text (table, constraint, SQLSTATE).
+		status, code = http.StatusInternalServerError, "internal_error"
 	}
 	detail := err.Error()
 	if status == http.StatusInternalServerError {
@@ -1453,6 +1516,15 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		WithExtension("code", code).
 		WithExtension("retry_after_seconds", retryAfterSeconds(err)).
 		Write(w)
+}
+
+// providerDatabaseError reports whether err carries a PostgreSQL driver error.
+func providerDatabaseError(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "SQLSTATE")
 }
 
 func retryAfterSeconds(err error) int {

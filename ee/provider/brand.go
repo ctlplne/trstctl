@@ -4,7 +4,9 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 )
 
@@ -73,6 +75,9 @@ func (s *Service) SetTenantBrand(ctx context.Context, actor Operator, customerID
 	brand.Revision = ""
 	brand.ProductName = strings.TrimSpace(brand.ProductName)
 	brand.CustomDomain = strings.ToLower(strings.TrimSpace(brand.CustomDomain))
+	if err := validateBrandDomain(brand.CustomDomain); err != nil {
+		return err
+	}
 	now := s.clock()
 	if s.mutations != nil {
 		if _, err := s.emit(ctx, EventTenantBrandSet, customerID, AuthorityEvent{Brand: &brand, BrandTokenOverrides: brand.TokenOverrides, BrandExpectedRevision: &expectedRevision,
@@ -133,4 +138,50 @@ func (s *Service) GetTenantBrand(ctx context.Context, actor Operator, customerID
 	}
 	brand.TenantID, brand.Revision = customerID, brandRevision(brand)
 	return *brand, nil
+}
+
+// ErrBrandDomainInvalid refuses a custom domain that is not a bindable public DNS host
+// name (C0221).
+var ErrBrandDomainInvalid = errors.New("provider: custom_domain must be a fully qualified DNS host name")
+
+// validateBrandDomain accepts an empty domain (no custom host) or a fully qualified DNS
+// host name: two or more LDH labels, no port, path, wildcard or IP literal, and not a
+// loopback or link-local convention name. The brand resolver answers a public
+// unauthenticated route by Host, so a value that can match the deployment's own console
+// or an internal name must never be bindable. Deployment-specific reserved hosts and a
+// DNS ownership proof are not checked here.
+func validateBrandDomain(domain string) error {
+	if domain == "" {
+		return nil
+	}
+	if len(domain) > 253 || strings.HasSuffix(domain, ".") {
+		return ErrBrandDomainInvalid
+	}
+	if net.ParseIP(domain) != nil {
+		return ErrBrandDomainInvalid
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return ErrBrandDomainInvalid
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return ErrBrandDomainInvalid
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return ErrBrandDomainInvalid
+			}
+		}
+	}
+	// An all-numeric final label cannot be a public TLD and is how some parsers
+	// read an IPv4 literal ("1.2.3.4", "0x7f.1").
+	if last := labels[len(labels)-1]; last[0] >= '0' && last[0] <= '9' {
+		return ErrBrandDomainInvalid
+	}
+	switch last := labels[len(labels)-1]; last {
+	case "localhost", "local", "internal", "invalid", "lan", "home", "corp":
+		return ErrBrandDomainInvalid
+	}
+	return nil
 }

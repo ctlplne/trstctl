@@ -116,6 +116,12 @@ type VerifiedAttestation struct {
 	// Claims are method-specific verified attributes. The "attestation_class" claim,
 	// when present and recognized, sets the class; otherwise the method maps.
 	Claims map[string]string
+	// EvidenceDigest, when a verifier sets it, is a domain-separated digest of the whole
+	// signed evidence (key id, method, subject, claims and evidence bytes) scoped to the
+	// tenant. It makes the recorded evidence digest distinct per piece of evidence, so a
+	// workload's later fresh attestation is not mistaken for a replay of an earlier one
+	// (C0278). Verifiers that leave it empty keep the method+subject digest.
+	EvidenceDigest []byte
 }
 
 // AttestationBody is the decoded attestation-evidence body carried opaquely in
@@ -200,5 +206,8 @@ func attestationEvidenceDigest(att VerifiedAttestation) []byte {
 	b.WriteString(attestEvidenceDomain)
 	writeStr(&b, att.Method)
 	writeStr(&b, att.Subject)
+	if len(att.EvidenceDigest) > 0 {
+		writeBytes(&b, att.EvidenceDigest)
+	}
 	return crypto.SHA256Sum(b.Bytes())
 }

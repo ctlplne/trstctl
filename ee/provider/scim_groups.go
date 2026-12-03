@@ -88,6 +88,15 @@ func (h *providerSCIMHandler) patchOrPutGroup(w http.ResponseWriter, r *http.Req
 		writeProviderSCIMError(w, http.StatusInternalServerError, "", "resolve group members failed")
 		return
 	}
+	// C0230: a group add never reactivates an offboarded operator. Reactivation is an
+	// explicit user-resource change (active=true); a deprovisioned member refuses the
+	// whole change before anything is recorded.
+	for _, id := range sortedIdentityIDs(desired) {
+		if _, member := current[id]; !member && !desired[id].Active {
+			writeProviderSCIMError(w, http.StatusBadRequest, "invalidValue", "group member is deprovisioned; reactivate the user first")
+			return
+		}
+	}
 	baseKey, binding := providerSCIMMutationKey(r, token, raw), providerSCIMBinding(r, token, raw)
 	group := "provider-" + string(role)
 	for _, id := range sortedIdentityIDs(desired) {

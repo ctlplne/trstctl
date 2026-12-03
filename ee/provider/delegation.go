@@ -127,6 +127,17 @@ func (s *DelegationSet) Authorize(operator Operator, customerID string, op Opera
 			"the others", operator.Email, cust, op)
 }
 
+// DelegatedAny reports whether the operator holds at least one operation on the
+// customer. It is the cheap standing check that runs before any customer-partition
+// write; the per-operation Authorize still decides the action.
+func (s *DelegationSet) DelegatedAny(operator Operator, customerID string) bool {
+	if s == nil {
+		return false
+	}
+	ops := s.byOperator[strings.TrimSpace(operator.ID)][strings.TrimSpace(customerID)]
+	return len(ops) > 0
+}
+
 // CustomersFor lists the customers an operator may act on, for the access
 // console. Returns a copy so a caller cannot widen its own scope by mutating
 // the returned slice.

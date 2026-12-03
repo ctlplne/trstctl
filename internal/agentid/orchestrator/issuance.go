@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	"trstctl.com/trstctl/internal/agentid/agentstack"
@@ -161,6 +163,13 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		return fmt.Errorf("agentid issuance worker: decode chain: %w", err)
 	}
 
+	// C0051/C0053: the request is bound to the verified chain head before any verdict or
+	// key operation. A chain-bound credential is issued for the head's delegate, and its
+	// reachability start set is the head's own resource selectors, never free request text.
+	if err := bindRequestToChainHead(&s, preBody); err != nil {
+		return err
+	}
+
 	// (1) Compute the SIGNED reachability verdict for the final record's authority against
 	// the ceiling policy (AGID-06). This is the production caller for reach.NewEngine: the
 	// engine resolves the requested resource values to graph start nodes under RLS, walks
@@ -214,6 +223,36 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		PolicyAttrs:         map[string]any{"designated_class": s.DesignatedClass},
 	}
 	return w.driveChainBoundIssuance(ctx, tenantID, s, staged)
+}
+
+// bindRequestToChainHead refuses a chain-bound request whose agent_id is not the head
+// record's delegate (C0051: a stored chain is not replayable for another identity) or
+// whose resource_values differ from the head authority's resource selectors (C0053),
+// and replaces the request's resource values with the head's. A chainless
+// (attestation-only) request has no head to bind to and is left to the gate.
+func bindRequestToChainHead(s *stagedIssuance, body delegation.PreconditionsBody) error {
+	if len(body.Chain) == 0 {
+		return nil
+	}
+	head := body.Chain[len(body.Chain)-1].Record
+	if s.AgentID != head.DelegateID {
+		return fmt.Errorf("agentid issuance worker: agent_id %q is not the delegate of the chain head; refusing chain-bound issuance", s.AgentID)
+	}
+	headValues := make([]string, 0, len(head.Authority.Resources))
+	for _, r := range head.Authority.Resources {
+		headValues = append(headValues, r.Value)
+	}
+	if len(s.ResourceValues) != 0 {
+		given := append([]string(nil), s.ResourceValues...)
+		want := append([]string(nil), headValues...)
+		sort.Strings(given)
+		sort.Strings(want)
+		if !slices.Equal(given, want) {
+			return fmt.Errorf("agentid issuance worker: resource_values differ from the chain head authority; refusing chain-bound issuance")
+		}
+	}
+	s.ResourceValues = headValues
+	return nil
 }
 
 type revocationChecks interface {

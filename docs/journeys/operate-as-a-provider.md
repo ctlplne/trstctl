@@ -62,6 +62,18 @@ does not supply one. `PUT /provider/v1/tenants/{id}/brand` additionally requires
 the exact current `If-Match` ETag; the contract names these headers so generated
 clients cannot silently omit them.
 
+A mutation that names a customer is refused with `400` (`customer_identifier_invalid`)
+unless the customer is a UUID, and with `403` unless you hold at least one operation on
+that customer, before any retry record is created for it. A custom brand domain must be a
+fully qualified public DNS name: IP literals, single-label names and `localhost`, `.local`
+or `.internal` style names are refused with `400` (`brand_domain_invalid`). Provisioning
+an existing customer returns it unchanged when the request matches, and is a `409`
+otherwise; it never reactivates a suspended customer. Recording a new version of a
+template needs `provision` on every customer already bound to it. An approval whose
+sign-in e-mail is the requester's is refused as the requester, even under a different
+operator id, and adding a deprovisioned operator to a SCIM role group is a `400` until the
+user is reactivated explicitly.
+
 ## Steps
 
 ### 1. Confirm the entitlement

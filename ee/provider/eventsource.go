@@ -912,6 +912,10 @@ func applyAuthorityEventTx(ctx context.Context, tx pgx.Tx, event eventspec.Event
 			`DELETE FROM provider_breakglass_grants WHERE tenant_id = $1`,
 			`DELETE FROM provider_tenant_quotas WHERE tenant_id = $1`,
 			`DELETE FROM tenant_branding WHERE tenant_id = $1`,
+			// C0231: an erased customer's billing/PSA company mapping goes with it, so a
+			// customer later provisioned under the same slug (same derived id) does not
+			// inherit it and the (target, company) slot is freed.
+			`DELETE FROM provider_billing_companies WHERE tenant_id = $1`,
 			`DELETE FROM provider_tenants WHERE tenant_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, statement, event.TenantID); err != nil {
@@ -1004,12 +1008,18 @@ func applyAuthorityEventTx(ctx context.Context, tx pgx.Tx, event eventspec.Event
 			return fmt.Errorf("provider: %s needs tenant state", event.Type)
 		}
 		tenant := payload.Tenant
+		// C0222: a provision event creates the registry row and nothing else. If the
+		// row exists (a replayed or racing provision), it must never overwrite the
+		// customer's current status, name or created_at.
+		onConflict := `ON CONFLICT (tenant_id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name,
+			status = EXCLUDED.status, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at`
+		if event.Type == AuditTenantProvisioned {
+			onConflict = `ON CONFLICT (tenant_id) DO NOTHING`
+		}
 		//trstctl:system-query — provider-global registry projection, explicitly keyed by the event tenant.
 		if _, err := tx.Exec(ctx, `INSERT INTO provider_tenants
 			(tenant_id, slug, name, status, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (tenant_id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name,
-			status = EXCLUDED.status, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at`,
+			VALUES ($1, $2, $3, $4, $5, $6) `+onConflict,
 			tenant.ID, tenant.Slug, tenant.Name, string(tenant.Status), tenant.CreatedAt.UTC(), tenant.UpdatedAt.UTC()); err != nil {
 			return err
 		}

@@ -209,6 +209,18 @@ func (s *Service) RecordTemplate(ctx context.Context, actor Operator, req Templa
 			return latest, nil
 		}
 		version = latest.Version + 1
+		// M0017: a new version of a template is what a delegated operator later applies
+		// (latest by default) to every customer bound to it, so its author must hold
+		// provisioning authority over each of those customers.
+		bindings, err := s.templates.Store.TenantTemplateBindings(ctx, id)
+		if err != nil {
+			return TenantTemplate{}, err
+		}
+		for _, binding := range bindings {
+			if err := s.authorize(ctx, actor, binding.TenantID, OpProvision); err != nil {
+				return TenantTemplate{}, err
+			}
+		}
 	}
 	now := s.clock().UTC()
 	tmpl := TenantTemplate{ID: id, Version: version, Name: name, Baseline: req.Baseline, Digest: digest,

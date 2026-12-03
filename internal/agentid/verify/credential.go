@@ -187,11 +187,11 @@ func decodeAndVerifyWorkload(cred Credential, root TrustRoot) (carriage.BoundVal
 	if err != nil {
 		return carriage.BoundValues{}, Window{}, err
 	}
-	win := windowFromStandardClaims(cred.Bytes)
-	if win.zero() && cred.ValidityWindow != nil {
-		win = *cred.ValidityWindow
+	win, err := windowFromStandardClaims(cred.Bytes)
+	if err != nil {
+		return carriage.BoundValues{}, Window{}, err
 	}
-	return bv, win, nil
+	return bv, tighten(win, cred.ValidityWindow), nil
 }
 
 // decodeAndVerifyToken verifies the signed-token signature and recovers the bound
@@ -226,49 +226,92 @@ func decodeAndVerifyToken(cred Credential, root TrustRoot) (carriage.BoundValues
 	if err != nil {
 		return carriage.BoundValues{}, Window{}, err
 	}
-	win := windowFromTokenClaimsSegment(cred.Bytes)
-	if win.zero() && cred.ValidityWindow != nil {
-		win = *cred.ValidityWindow
+	win, err := windowFromTokenClaimsSegment(cred.Bytes)
+	if err != nil {
+		return carriage.BoundValues{}, Window{}, err
 	}
-	return bv, win, nil
+	return bv, tighten(win, cred.ValidityWindow), nil
 }
 
-// standardClaims are the OPTIONAL registered validity claims a real issuer sets on
-// a workload-identity document or token alongside the AGID binding claim. The
-// verifier reads them (never requires them) to bound the credential's lifetime
-// offline. iat is read for completeness but not enforced.
+// standardClaims are the registered validity claims a real issuer sets on a
+// workload-identity document or token alongside the AGID binding claim. nbf and exp are
+// decoded as json.Number so an RFC 7519 NumericDate that is fractional or in exponent
+// form is read rather than silently dropped; a value of any other JSON type is a
+// malformed claim and is refused (C0057). iat is not decoded: it is not enforced and a
+// typed field would only add a way for a malformed iat to void the whole window.
 type standardClaims struct {
-	NotBefore int64 `json:"nbf"`
-	Expiry    int64 `json:"exp"`
-	IssuedAt  int64 `json:"iat"`
+	NotBefore json.RawMessage `json:"nbf"`
+	Expiry    json.RawMessage `json:"exp"`
 }
 
-// windowFromStandardClaims reads nbf/exp from a workload-identity document's JSON.
-// A document without those claims yields a zero window (the caller's
-// ValidityWindow, if any, then applies).
-func windowFromStandardClaims(docJSON []byte) Window {
+// numericDate reads one optional NumericDate claim as Unix seconds (floored). An absent
+// claim is zero; a present claim that is not a finite, non-negative JSON number is an
+// error.
+func numericDate(raw json.RawMessage) (int64, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err != nil || len(raw) == 0 || raw[0] == '"' {
+		return 0, ErrNoValidityWindow
+	}
+	f, err := n.Float64()
+	if err != nil || f < 0 || f > 1<<53 || f != f {
+		return 0, ErrNoValidityWindow
+	}
+	return int64(f), nil
+}
+
+// windowFromStandardClaims reads nbf/exp from a workload-identity document's JSON. A
+// document without those claims yields a zero window; a malformed claim is an error so
+// a credential that carries a real exp can never be read as having none.
+func windowFromStandardClaims(docJSON []byte) (Window, error) {
 	var c standardClaims
 	if err := json.Unmarshal(docJSON, &c); err != nil {
-		return Window{}
+		return Window{}, ErrNoValidityWindow
 	}
-	return Window{NotBefore: c.NotBefore, NotAfter: c.Expiry}
+	nbf, err := numericDate(c.NotBefore)
+	if err != nil {
+		return Window{}, err
+	}
+	exp, err := numericDate(c.Expiry)
+	if err != nil {
+		return Window{}, err
+	}
+	return Window{NotBefore: nbf, NotAfter: exp}, nil
 }
 
-// windowFromTokenClaimsSegment decodes the CLAIMS segment of a compact JWS and
-// reads its nbf/exp. It does not verify the signature (that is done separately);
-// it only reads validity bounds from the already-decoded credential. A token
-// without those claims yields a zero window.
-func windowFromTokenClaimsSegment(token []byte) Window {
+// windowFromTokenClaimsSegment decodes the CLAIMS segment of a compact JWS and reads its
+// nbf/exp. It does not verify the signature (that is done separately). A malformed
+// segment is an error rather than an empty window.
+func windowFromTokenClaimsSegment(token []byte) (Window, error) {
 	segs := bytes.Split(token, []byte("."))
 	if len(segs) != 3 {
-		return Window{}
+		return Window{}, ErrNoValidityWindow
 	}
 	claimsJSON := make([]byte, base64.RawURLEncoding.DecodedLen(len(segs[1])))
 	n, err := base64.RawURLEncoding.Decode(claimsJSON, segs[1])
 	if err != nil {
-		return Window{}
+		return Window{}, ErrNoValidityWindow
 	}
 	return windowFromStandardClaims(claimsJSON[:n])
+}
+
+// tighten applies both the credential's own window and the caller-supplied one: the
+// later NotBefore and the earlier non-zero NotAfter win, so a caller bound can only
+// narrow what the credential carries, never widen it.
+func tighten(own Window, caller *Window) Window {
+	if caller == nil {
+		return own
+	}
+	out := own
+	if caller.NotBefore > out.NotBefore {
+		out.NotBefore = caller.NotBefore
+	}
+	if caller.NotAfter != 0 && (out.NotAfter == 0 || caller.NotAfter < out.NotAfter) {
+		out.NotAfter = caller.NotAfter
+	}
+	return out
 }
 
 // checkValidity decides a credential's validity from the credential alone at the
@@ -277,7 +320,7 @@ func windowFromTokenClaimsSegment(token []byte) Window {
 // credential is refused (ErrNoValidityWindow). No query for a credential's revocation state is
 // issued; only the bound window and the caller's clock decide.
 func checkValidity(win Window, clk Clock, requireWindow bool) error {
-	if win.zero() {
+	if win.zero() || (requireWindow && win.NotAfter == 0) {
 		if requireWindow {
 			return ErrNoValidityWindow
 		}

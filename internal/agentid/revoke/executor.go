@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
@@ -191,7 +192,21 @@ func (e *Executor) Execute(ctx context.Context, m orchestrator.Message) error {
 		}
 		recorded = ins
 		if !recorded {
-			return nil // effect already landed: no-op (AGID-claim-21)
+			// The effect already landed. Read back the evidence the FIRST attempt
+			// stored, so this redelivery can heal a completion-evidence event that
+			// attempt failed to append (C0286).
+			eff, found, err := agidstore.FetchEffectTx(ctx, tx, p.DirectiveID, idempotencyKey)
+			if err != nil {
+				return err
+			}
+			if found {
+				stored, err := decodeCompletionEvidence(eff.EvidenceBody, eff.EvidenceSig, eff.EvidencePub)
+				if err != nil {
+					return err
+				}
+				signed = stored
+			}
+			return nil // no second effect (AGID-claim-21)
 		}
 		// Downstream-plane publication (AGID-claim-19), SAME tx as the effect, so the
 		// publish intent is durable iff the effect is. Keyed independently but stably
@@ -215,17 +230,12 @@ func (e *Executor) Execute(ctx context.Context, m orchestrator.Message) error {
 	if err != nil {
 		return fmt.Errorf("revoke: execute job %q: %w", idempotencyKey, err)
 	}
-	if !recorded {
-		return nil
-	}
-
-	// The effect + downstream intent committed. Append the signed completion-evidence
-	// event to the ledger durable-first (AN-2). The recorded-effect row is the
-	// idempotency guard, so if this append fails the job is retried and the effect
-	// insert is a no-op — the evidence event is re-appended without a second effect.
-	// Because the effect row is the source of truth for "evidenced", a duplicate
-	// evidence event on retry is harmless (the terminal gate reads effect rows).
-	if err := e.appendEvidenceEvent(ctx, p, signed, body); err != nil {
+	// The effect (and downstream intent) is committed, now or by an earlier attempt.
+	// Append the signed completion-evidence event to the ledger durable-first (AN-2)
+	// under a deterministic event id derived from (tenant, directive, idempotency key):
+	// a redelivery after a failed or interrupted append re-appends the stored evidence,
+	// and a redelivery after a successful append is de-duplicated by the log (C0286).
+	if err := e.appendEvidenceEvent(ctx, p, idempotencyKey, signed, body); err != nil {
 		return fmt.Errorf("revoke: append completion evidence: %w", err)
 	}
 	return nil

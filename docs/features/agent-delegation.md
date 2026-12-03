@@ -346,8 +346,18 @@ agent than it meant to are refused. Finding A2A endpoints is not part of this.
 
 ## Pitfalls & limits
 
+- The offline relying-party verifier requires an expiry on every carriage form: a signed
+  token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,
+  and a caller-supplied window can only narrow the credential's own.
 - Provisioning-gated: the routes attach in every build, but a chain-bound request
   is refused until the signer trust floors above are provisioned.
+- A chain-bound request must name the head record's delegate as `agent_id`, and any
+  `resource_values` must equal the head authority's resource selectors (omit them to use
+  the head's). A revocation `subject` may be a party id, a credential id or a delegation
+  record digest; one that matches nothing is still acknowledged with no credentials
+  revoked. Two limits remain today: chain-bound issuance runs the built-in policy default
+  rather than a tenant policy module, and a credential minted while a revocation directive
+  is still being written can stay active until its short expiry.
 - The TTL ceiling is sub-hour by design and also ends at the earliest record or
   conferred-authority expiry. A request above it or already expired is refused.
   A request without an explicit expiry receives a conservative lifetime within

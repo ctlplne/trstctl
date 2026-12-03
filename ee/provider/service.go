@@ -371,6 +371,21 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	}
 	var result Tenant
 	provision := func(commandCtx context.Context) error {
+		// C0222: provisioning is create-only. An existing registry row is returned
+		// unchanged when the request describes the same active customer, and is a
+		// state conflict otherwise; it is never overwritten back to active (that would
+		// bypass the resume grant and the suspension/offboarding quiescence rules).
+		existing, err := s.store.Tenant(commandCtx, id)
+		switch {
+		case err == nil:
+			if existing.Status == TenantActive && existing.Name == name && strings.EqualFold(existing.Slug, slug) {
+				result = existing
+				return nil
+			}
+			return ErrTenantStateConflict
+		case !errors.Is(err, ErrNotFound):
+			return err
+		}
 		if band := s.license.TenantBand(); band > 0 {
 			replay := false
 			if sink, ok := s.mutations.(*EventMutationSink); ok {
@@ -664,7 +679,33 @@ func (s *Service) RequestBreakGlass(ctx context.Context, actor Operator, req Bre
 // ConsentBreakGlass applies the same live customer authority to approvals and
 // denials. An authenticated name alone cannot approve or veto another
 // customer's emergency request.
+// withAuthorityFence runs a read-decide-append command under the Provider authority
+// fence, so the state it read cannot change between the read and the append (C0226,
+// C0229). Stores without the event sink have no concurrent projection to fence.
+func (s *Service) withAuthorityFence(ctx context.Context, fn func(context.Context) error) error {
+	if sink, ok := s.mutations.(*EventMutationSink); ok {
+		return sink.withMutationFence(ctx, fn)
+	}
+	return fn(ctx)
+}
+
+// ConsentBreakGlass records one operator's decision on a grant. The grant is read,
+// its state checked and the decision appended under the authority fence (C0229): a
+// racing approval can no longer overwrite a denial or withdrawal committed meanwhile.
 func (s *Service) ConsentBreakGlass(ctx context.Context, actor Operator, tenantID, grantID string, approve bool) (BreakGlassGrant, error) {
+	var out BreakGlassGrant
+	err := s.withAuthorityFence(ctx, func(ctx context.Context) error {
+		var err error
+		out, err = s.consentBreakGlassFenced(ctx, actor, tenantID, grantID, approve)
+		return err
+	})
+	if err != nil {
+		return BreakGlassGrant{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) consentBreakGlassFenced(ctx context.Context, actor Operator, tenantID, grantID string, approve bool) (BreakGlassGrant, error) {
 	if err := s.requirePermission(ctx, actor, PermBreakGlassConsent); err != nil {
 		return BreakGlassGrant{}, err
 	}
@@ -741,6 +782,12 @@ func (s *Service) ConsentBreakGlass(ctx context.Context, actor Operator, tenantI
 	// Two-person control on approval: never the requester, and the two approvers
 	// must be distinct operators. A non-empty identity was required above.
 	if subject == grant.OperatorID {
+		return BreakGlassGrant{}, ErrBreakGlassConsentByRequester
+	}
+	// M0018: without Provider SCIM one person can sign in under two raw subjects (a
+	// SAML subject and an OIDC sub). The requester's directory identity is its login
+	// e-mail, so an approver presenting the same e-mail is the requester.
+	if e := strings.ToLower(strings.TrimSpace(actor.Email)); e != "" && e == strings.ToLower(strings.TrimSpace(grant.OperatorEmail)) {
 		return BreakGlassGrant{}, ErrBreakGlassConsentByRequester
 	}
 	if grant.State(now) == GrantPending {

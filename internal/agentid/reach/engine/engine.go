@@ -40,6 +40,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 
 	"trstctl.com/trstctl/internal/agentid/reach"
 	"trstctl.com/trstctl/internal/crypto"
@@ -189,9 +190,10 @@ type Engine struct {
 	maxDepth int
 	// cache is the per-tenant, watermark-keyed graph cache. It is intentionally simple:
 	// one entry per tenant (the latest watermark seen). A build at a new watermark
-	// replaces the tenant's entry. It is guarded by nothing here (single-goroutine use per
-	// the AGID-06 design; a concurrent caller wraps its own synchronization).
-	cache map[string]cachedGraph
+	// replaces the tenant's entry. It is guarded by cacheMu because the residual outbox
+	// sweeps share one Engine and deliver concurrently (C0283).
+	cacheMu sync.Mutex
+	cache   map[string]cachedGraph
 }
 
 // cachedGraph is a cached tenant graph generation.
@@ -269,6 +271,8 @@ func (e *Engine) srcWatermark(ctx context.Context, tenantID string) (*graph.Grap
 	if err != nil {
 		return nil, "", err
 	}
+	e.cacheMu.Lock()
+	defer e.cacheMu.Unlock()
 	if c, ok := e.cache[tenantID]; ok && c.watermark == wm {
 		// Same generation: reuse the cached graph so the digest is stable across queries
 		// without depending on build determinism of the source.

@@ -149,10 +149,15 @@ func (s *DurableAttestationTrustStore) verify(tenantID, method string, payload [
 	if err := s.markSpent(crypto.SHA256Sum(att.signingBytes())); err != nil {
 		return VerifiedAttestation{}, err
 	}
+	var scoped bytes.Buffer
+	scoped.WriteString("agid/agentid/attestation-evidence-tenant/v1")
+	writeStr(&scoped, tenantID)
+	writeBytes(&scoped, att.signingBytes())
 	return VerifiedAttestation{
-		Method:  att.Method,
-		Subject: att.Subject,
-		Claims:  cloneClaims(att.Claims),
+		Method:         att.Method,
+		Subject:        att.Subject,
+		Claims:         cloneClaims(att.Claims),
+		EvidenceDigest: crypto.SHA256Sum(scoped.Bytes()),
 	}, nil
 }
 
