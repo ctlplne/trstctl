@@ -29,7 +29,7 @@ func v2nd99Flow(t *testing.T, tenant, bystander string, restartInsideWindow bool
 	if registered, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: bystander,
 		Data: []byte(`{"name":"V2ND-99 bystander tenant"}`)}); err != nil {
 		t.Fatalf("bystander tenant registration: %v", err)
-	} else if err := projections.New(st).Apply(ctx, registered); err != nil {
+	} else if err := projections.New(st, projections.WithCanonicalEventSource(log)).Apply(ctx, registered); err != nil {
 		t.Fatalf("project bystander tenant registration: %v", err)
 	}
 	dispatcher.dynamicProviders = DynamicSecretProviderRegistry{tenant: {gap11MethodRevokingProvider{provider}}}

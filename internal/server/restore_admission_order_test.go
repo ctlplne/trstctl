@@ -451,10 +451,12 @@ func TestDirectProjectionAfterRewrapMatchesPinnedCanonicalEvent(t *testing.T) {
 	}
 	defer func() { _ = log.Close(); _ = protection.Close() }()
 	const tenant = "49900000-0000-4000-8000-0000000000c6"
-	if err := st.UpsertTenant(t.Context(), store.Tenant{TenantID: tenant,
-		Name: "canonical fixture", EventSeq: 1, CreatedAt: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
+	registerServerTestTenant(t, st, log, tenant, "canonical fixture")
+	if err := projections.New(st, projections.WithCanonicalEventSource(log)).ProjectCatchUp(t.Context(), log); err != nil {
+		t.Fatalf("catch up tenant registration: %v", err)
 	}
+	protection.attachAdmissionProjector(projections.New(st,
+		append(protection.projectionOptions(), projections.WithCanonicalEventSource(log))...))
 	if _, err := st.ApplicationSecretTenantEpoch(t.Context(), tenant); err != nil {
 		t.Fatal(err)
 	}
