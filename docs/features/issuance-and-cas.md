@@ -1306,6 +1306,17 @@ the control plane exposes:
   console present their historical projection as `deletion_pending` rather than
   making an unsupported physical-destruction claim.
 
+On AWS KMS, the signer's credentials need `kms:CreateKey`, `kms:CreateAlias`,
+`kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign`, `kms:DisableKey`,
+`kms:ScheduleKeyDeletion` and `kms:ListResourceTags`. A generate or rotate tags the
+new key with its operation and then binds an alias named `alias/trstctl-op-` plus a
+SHA-256 digest of that operation, so a retry finds its key with one `DescribeKey`
+instead of scanning the account. Only a key with no alias (created before aliases
+existed, or lost between the two calls) is found by a fallback scan, which needs
+`kms:ListKeys`, stops at the first match, and looks at 100 keys at most. Past that
+the operation makes a new key, so in a larger account a lost reply can leave one
+unused key behind, tagged `trstctl-managed-key-operation`, for you to delete.
+
 The **Certificate authorities → Key custody** console turns those first two routes
 into a three-step ELI5 journey: choose a provider and algorithm, review proof that
 nothing changed, then generate and manage the key. It lists configuration variable

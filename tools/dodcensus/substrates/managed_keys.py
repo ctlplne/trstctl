@@ -307,6 +307,7 @@ class State:
         self.mode = self._mode(entry_id)
         self.lock = threading.Lock()
         self.keys: dict[str, Key] = {}
+        self.aliases: dict[str, str] = {}
         self.next_key = 0
         self.auth_failures = 0
         self.create_count = 0
@@ -652,7 +653,23 @@ def handler_for(state: State):
                     "KeyState": "Enabled", "Enabled": True,
                 }})
                 return
-            key = state.key(value.get("KeyId", ""))
+            if target == "TrentService.CreateAlias":
+                alias, target_id = value.get("AliasName", ""), value.get("TargetKeyId", "")
+                if not alias.startswith("alias/") or state.key(target_id) is None:
+                    self.send_json(400, {"__type": "NotFoundException"})
+                    return
+                with state.lock:
+                    if alias in state.aliases:
+                        self.send_json(400, {"__type": "AlreadyExistsException"})
+                        return
+                    state.aliases[alias] = target_id
+                self.send_json(200, {})
+                return
+            requested = value.get("KeyId", "")
+            if requested.startswith("alias/"):
+                with state.lock:
+                    requested = state.aliases.get(requested, "")
+            key = state.key(requested)
             if key is None:
                 self.send_json(400, {"__type": "NotFoundException"})
                 return

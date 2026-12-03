@@ -116,6 +116,9 @@ type operationKMS struct {
 	mu  sync.Mutex
 
 	keys                map[string]*operationKMSKey
+	aliases             map[string]string
+	listKeysCalls       int
+	listTagsCalls       int
 	n                   int
 	disableEffects      int
 	deleteEffects       int
@@ -126,14 +129,16 @@ type operationKMS struct {
 
 func newOperationKMS(t *testing.T) *operationKMS {
 	t.Helper()
-	f := &operationKMS{keys: map[string]*operationKMSKey{}}
+	f := &operationKMS{keys: map[string]*operationKMSKey{}, aliases: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(func() {
 		f.srv.Close()
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		for _, key := range f.keys {
-			key.signer.Destroy()
+			if key.signer != nil {
+				key.signer.Destroy()
+			}
 		}
 	})
 	return f
@@ -153,6 +158,8 @@ func (f *operationKMS) handle(w http.ResponseWriter, r *http.Request) {
 			Key   string `json:"TagKey"`
 			Value string `json:"TagValue"`
 		} `json:"Tags"`
+		AliasName   string `json:"AliasName"`
+		TargetKeyID string `json:"TargetKeyId"`
 	}
 	_ = json.Unmarshal(body, &in)
 	switch r.Header.Get("X-Amz-Target") {
@@ -160,6 +167,8 @@ func (f *operationKMS) handle(w http.ResponseWriter, r *http.Request) {
 		f.listKeys(w)
 	case "TrentService.ListResourceTags":
 		f.listTags(w, in.KeyID)
+	case "TrentService.CreateAlias":
+		f.createAlias(w, in.AliasName, in.TargetKeyID)
 	case "TrentService.CreateKey":
 		f.create(w, in)
 	case "TrentService.DescribeKey":
@@ -175,8 +184,24 @@ func (f *operationKMS) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (f *operationKMS) createAlias(w http.ResponseWriter, alias, target string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.keys[target] == nil {
+		http.Error(w, `{"__type":"NotFoundException"}`, http.StatusBadRequest)
+		return
+	}
+	if _, dup := f.aliases[alias]; dup {
+		http.Error(w, `{"__type":"AlreadyExistsException"}`, http.StatusBadRequest)
+		return
+	}
+	f.aliases[alias] = target
+	writeJSON(w, map[string]any{})
+}
+
 func (f *operationKMS) listKeys(w http.ResponseWriter) {
 	f.mu.Lock()
+	f.listKeysCalls++
 	ids := make([]string, 0, len(f.keys))
 	for id := range f.keys {
 		ids = append(ids, id)
@@ -192,6 +217,7 @@ func (f *operationKMS) listKeys(w http.ResponseWriter) {
 
 func (f *operationKMS) listTags(w http.ResponseWriter, id string) {
 	f.mu.Lock()
+	f.listTagsCalls++
 	key := f.keys[id]
 	f.mu.Unlock()
 	if key == nil {
@@ -213,6 +239,8 @@ func (f *operationKMS) create(w http.ResponseWriter, in struct {
 		Key   string `json:"TagKey"`
 		Value string `json:"TagValue"`
 	} `json:"Tags"`
+	AliasName   string `json:"AliasName"`
+	TargetKeyID string `json:"TargetKeyId"`
 }) {
 	alg := algFor(in.KeySpec)
 	if alg == "" || in.KeyUsage != "SIGN_VERIFY" || len(in.Tags) == 0 {
@@ -245,6 +273,9 @@ func (f *operationKMS) create(w http.ResponseWriter, in struct {
 
 func (f *operationKMS) describe(w http.ResponseWriter, id string) {
 	f.mu.Lock()
+	if target, ok := f.aliases[id]; ok {
+		id = target
+	}
 	key := f.keys[id]
 	f.mu.Unlock()
 	if key == nil {
@@ -413,5 +444,130 @@ func TestKeyDatesAreTheProvidersOwnA168L3(t *testing.T) {
 	}
 	if _, err := dater.KeyDates(ctx, crypto.KeyRef{ID: "missing-key"}); err == nil {
 		t.Fatal("a missing key reported dates")
+	}
+}
+
+func newOperationBackend(f *operationKMS) *awskms.Backend {
+	return awskms.New("us-east-1", awskms.Credentials{AccessKeyID: testAK, SecretAccessKey: []byte(testSK)},
+		awskms.WithEndpoint(f.srv.URL), awskms.WithHTTPClient(f.srv.Client()), awskms.WithOpTimeout(0))
+}
+
+// addUnrelatedKeys models a shared account: keys that belong to no operation.
+func (f *operationKMS) addUnrelatedKeys(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := 0; i < n; i++ {
+		f.keys[fmt.Sprintf("zz-unrelated-%04d", i)] = &operationKMSKey{spec: "ECC_NIST_P256", tags: map[string]string{"team": "other"}, state: "Enabled"}
+	}
+}
+
+func (f *operationKMS) calls() (listKeys, listTags int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listKeysCalls, f.listTagsCalls
+}
+
+// N0018: once an operation's key carries its alias, a retry resolves it with
+// one DescribeKey. It must not walk the account, however many keys it holds.
+func TestOperationRetryFindsKeyByAliasWithoutScanningN0018(t *testing.T) {
+	f := newOperationKMS(t)
+	b := newOperationBackend(f)
+	ctx := context.Background()
+	_, ref, err := b.GenerateManagedKeyForOperation(ctx, "n0018-op", crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.addUnrelatedKeys(1000) // far past any scan cap
+	keysBefore, tagsBefore := f.calls()
+	_, replay, err := b.GenerateManagedKeyForOperation(ctx, "n0018-op", crypto.ECDSAP256)
+	if err != nil {
+		t.Fatalf("replay in a large account: %v", err)
+	}
+	keysAfter, tagsAfter := f.calls()
+	if replay != ref || f.createEffects() != 1 {
+		t.Fatalf("replay ref/effects = %+v/%d, want %+v/1", replay, f.createEffects(), ref)
+	}
+	if keysAfter != keysBefore {
+		t.Fatalf("replay issued %d ListKeys calls, want 0", keysAfter-keysBefore)
+	}
+	if tagsAfter-tagsBefore > 1 {
+		t.Fatalf("replay issued %d ListResourceTags calls, want at most the one ownership check", tagsAfter-tagsBefore)
+	}
+}
+
+// N0018: a key with no alias (created before aliases, or lost between CreateKey
+// and CreateAlias) is found by a scan that exits on the first match and then
+// gets its alias, so the next retry is O(1).
+func TestOperationFallbackExitsEarlyAndBackfillsAliasN0018(t *testing.T) {
+	f := newOperationKMS(t)
+	b := newOperationBackend(f)
+	ctx := context.Background()
+	_, ref, err := b.GenerateManagedKeyForOperation(ctx, "n0018-legacy", crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.aliases = map[string]string{} // as if the key predates aliases
+	f.mu.Unlock()
+	f.addUnrelatedKeys(150)
+	_, tagsBefore := f.calls()
+	_, got, err := b.GenerateManagedKeyForOperation(ctx, "n0018-legacy", crypto.ECDSAP256)
+	if err != nil || got != ref {
+		t.Fatalf("fallback lookup = %+v, %v; want %+v", got, err, ref)
+	}
+	if _, tagsAfter := f.calls(); tagsAfter-tagsBefore > 3 {
+		t.Fatalf("fallback examined %d keys, want an early exit on the first match", tagsAfter-tagsBefore)
+	}
+	keysBefore, _ := f.calls()
+	if _, again, err := b.GenerateManagedKeyForOperation(ctx, "n0018-legacy", crypto.ECDSAP256); err != nil || again != ref {
+		t.Fatalf("second retry = %+v, %v", again, err)
+	}
+	if keysAfter, _ := f.calls(); keysAfter != keysBefore {
+		t.Fatal("the fallback did not backfill the operation alias")
+	}
+}
+
+// N0018: with no alias and no match inside the cap, the lookup gives up after
+// a bounded number of calls and the operation makes its key; a large account
+// neither stalls generation nor blocks it.
+func TestOperationFallbackStopsAtCapN0018(t *testing.T) {
+	f := newOperationKMS(t)
+	b := newOperationBackend(f)
+	f.addUnrelatedKeys(1000)
+	keysBefore, tagsBefore := f.calls()
+	_, ref, err := b.GenerateManagedKeyForOperation(context.Background(), "n0018-capped", crypto.ECDSAP256)
+	if err != nil {
+		t.Fatalf("generate in a large account: %v", err)
+	}
+	keysAfter, tagsAfter := f.calls()
+	if keysAfter-keysBefore > 1 || tagsAfter-tagsBefore > 100 {
+		t.Fatalf("lookup issued %d ListKeys and %d ListResourceTags calls, want at most 1 and 100", keysAfter-keysBefore, tagsAfter-tagsBefore)
+	}
+	if got := f.createEffects(); got != 1 {
+		t.Fatalf("CreateKey effects = %d, want 1", got)
+	}
+	_, replay, err := b.GenerateManagedKeyForOperation(context.Background(), "n0018-capped", crypto.ECDSAP256)
+	if err != nil || replay != ref || f.createEffects() != 1 {
+		t.Fatalf("replay = %+v, %v with %d creates; want the same key and no new one", replay, err, f.createEffects())
+	}
+}
+
+// An alias is account-wide and anyone with kms:CreateAlias can bind one, so a
+// key it names must still carry the operation tag.
+func TestOperationAliasToUntaggedKeyIsRefusedN0018(t *testing.T) {
+	f := newOperationKMS(t)
+	b := newOperationBackend(f)
+	ctx := context.Background()
+	if _, _, err := b.GenerateManagedKeyForOperation(ctx, "n0018-hijack", crypto.ECDSAP256); err != nil {
+		t.Fatal(err)
+	}
+	f.addUnrelatedKeys(1)
+	f.mu.Lock()
+	for alias := range f.aliases {
+		f.aliases[alias] = "zz-unrelated-0000"
+	}
+	f.mu.Unlock()
+	if _, _, err := b.GenerateManagedKeyForOperation(ctx, "n0018-hijack", crypto.ECDSAP256); err == nil {
+		t.Fatal("an alias bound to an untagged key was accepted")
 	}
 }

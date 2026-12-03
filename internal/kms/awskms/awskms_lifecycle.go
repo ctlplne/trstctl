@@ -138,9 +138,24 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	ctx, cancel := b.opContext(ctx)
 	defer cancel()
 	tagValue := managedkeystate.OperationStamp(kind, operationID, source, string(alg))
-	keyID, found, err := b.findKeyByOperationTag(ctx, tagValue)
+	alias := operationAlias(tagValue)
+	// The alias is the O(1) index; the tag scan below only runs when it is
+	// missing and is bounded (see findKeyByOperationTag).
+	keyID, found, err := b.findKeyByAlias(ctx, alias, tagValue)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
+	}
+	if !found {
+		keyID, found, err = b.findKeyByOperationTag(ctx, tagValue)
+		if err != nil {
+			return nil, crypto.KeyRef{}, err
+		}
+		if found {
+			// A key from before aliases existed, or from a crash between
+			// CreateKey and CreateAlias: index it so the next retry is O(1).
+			// Best effort; the tagged key is already the correct answer.
+			_ = b.bindAlias(ctx, alias, keyID)
+		}
 	}
 	if !found {
 		tags := []types.Tag{{
@@ -167,6 +182,11 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 			return nil, crypto.KeyRef{}, fmt.Errorf("aws-kms: create operation-owned key returned no key id")
 		}
 		keyID = awssdk.ToString(created.KeyMetadata.KeyId)
+		// A failure here leaves a tagged key with no alias; the retry finds it
+		// through the bounded tag fallback and binds the alias then.
+		if err := b.bindAlias(ctx, alias, keyID); err != nil {
+			return nil, crypto.KeyRef{}, err
+		}
 	}
 	metadata, err := b.describeKey(ctx, keyID)
 	if err != nil {
@@ -183,10 +203,100 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	return signer, crypto.KeyRef{ID: keyID, Algorithm: alg}, nil
 }
 
+// operationAliasPrefix names the deterministic alias that indexes an
+// operation-owned key, so a retry resolves it with one DescribeKey instead of
+// scanning every key in the account.
+const operationAliasPrefix = "alias/trstctl-op-"
+
+// The tag scan is only a fallback for a key with no alias: one made before
+// aliases existed, or one whose CreateKey reply or CreateAlias call was lost.
+// A shared account can hold any number of keys and every operation waits on
+// this lookup, so the scan looks at one page and then gives up. Giving up
+// means "not found": the operation makes a new key. In an account past the
+// cap, a lost reply can therefore leave one unused, tagged key behind.
+const (
+	maxOperationScanPages = 1
+	maxOperationScanKeys  = 100
+)
+
+func operationAlias(stamp string) string {
+	return operationAliasPrefix + crypto.SHA256Hex([]byte(stamp))
+}
+
+// findKeyByAlias resolves the key an operation's alias names. The key's
+// operation tag is checked too: aliases are account-wide and writable by any
+// principal with kms:CreateAlias, so the alias alone is not proof of ownership.
+func (b *Backend) findKeyByAlias(ctx context.Context, alias, tagValue string) (string, bool, error) {
+	out, err := b.client.DescribeKey(ctx, &awskmssdk.DescribeKeyInput{KeyId: awssdk.String(alias)})
+	if err != nil {
+		if isAWSNotFound(err) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("aws-kms: resolve operation alias: %w", err)
+	}
+	keyID := ""
+	if out.KeyMetadata != nil {
+		keyID = awssdk.ToString(out.KeyMetadata.KeyId)
+	}
+	if keyID == "" {
+		return "", false, fmt.Errorf("aws-kms: operation alias resolved to no key id")
+	}
+	owned, err := b.keyHasOperationTag(ctx, keyID, tagValue)
+	if err != nil {
+		return "", false, err
+	}
+	if !owned {
+		return "", false, fmt.Errorf("aws-kms: operation alias points at key %q that does not carry the operation tag", keyID)
+	}
+	return keyID, true, nil
+}
+
+// bindAlias points alias at keyID. An alias that already names keyID is success
+// (a replay); one naming another key is refused.
+func (b *Backend) bindAlias(ctx context.Context, alias, keyID string) error {
+	_, err := b.client.CreateAlias(ctx, &awskmssdk.CreateAliasInput{AliasName: awssdk.String(alias), TargetKeyId: awssdk.String(keyID)})
+	if err == nil {
+		return nil
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "AlreadyExistsException" {
+		out, descErr := b.client.DescribeKey(ctx, &awskmssdk.DescribeKeyInput{KeyId: awssdk.String(alias)})
+		if descErr == nil && out.KeyMetadata != nil && awssdk.ToString(out.KeyMetadata.KeyId) == keyID {
+			return nil
+		}
+		return fmt.Errorf("aws-kms: operation alias is already bound to a different key")
+	}
+	return fmt.Errorf("aws-kms: bind operation alias: %w", err)
+}
+
+func (b *Backend) keyHasOperationTag(ctx context.Context, keyID, value string) (bool, error) {
+	tags := awskmssdk.NewListResourceTagsPaginator(b.client, &awskmssdk.ListResourceTagsInput{KeyId: awssdk.String(keyID)})
+	for tags.HasMorePages() {
+		page, err := tags.NextPage(ctx)
+		if err != nil {
+			return false, fmt.Errorf("aws-kms: list tags for key %q: %w", keyID, err)
+		}
+		for _, tag := range page.Tags {
+			if awssdk.ToString(tag.TagKey) == operationTagKey && awssdk.ToString(tag.TagValue) == value {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// findKeyByOperationTag is the bounded fallback for keys with no alias. It stops
+// at the first match and examines at most maxOperationScanKeys keys across
+// maxOperationScanPages pages, under the caller's deadline; past that it
+// reports no match.
 func (b *Backend) findKeyByOperationTag(ctx context.Context, value string) (string, bool, error) {
-	keys := awskmssdk.NewListKeysPaginator(b.client, &awskmssdk.ListKeysInput{})
-	match := ""
+	keys := awskmssdk.NewListKeysPaginator(b.client, &awskmssdk.ListKeysInput{Limit: awssdk.Int32(100)})
+	examined, pages := 0, 0
 	for keys.HasMorePages() {
+		if pages >= maxOperationScanPages {
+			return "", false, nil
+		}
+		pages++
 		page, err := keys.NextPage(ctx)
 		if err != nil {
 			return "", false, fmt.Errorf("aws-kms: list keys for operation reconciliation: %w", err)
@@ -196,30 +306,23 @@ func (b *Backend) findKeyByOperationTag(ctx context.Context, value string) (stri
 			if keyID == "" {
 				continue
 			}
-			tags := awskmssdk.NewListResourceTagsPaginator(b.client, &awskmssdk.ListResourceTagsInput{KeyId: awssdk.String(keyID)})
-			owned := false
-			for tags.HasMorePages() {
-				tagPage, err := tags.NextPage(ctx)
-				if err != nil {
-					return "", false, fmt.Errorf("aws-kms: list tags for key %q: %w", keyID, err)
+			if examined >= maxOperationScanKeys {
+				return "", false, nil
+			}
+			examined++
+			owned, err := b.keyHasOperationTag(ctx, keyID, value)
+			if err != nil {
+				if isAWSNotFound(err) {
+					continue // deleted while scanning
 				}
-				for _, tag := range tagPage.Tags {
-					if awssdk.ToString(tag.TagKey) == operationTagKey && awssdk.ToString(tag.TagValue) == value {
-						owned = true
-						break
-					}
-				}
+				return "", false, err
 			}
-			if !owned {
-				continue
+			if owned {
+				return keyID, true, nil
 			}
-			if match != "" && match != keyID {
-				return "", false, fmt.Errorf("aws-kms: operation tag resolved to multiple keys (%q and %q)", match, keyID)
-			}
-			match = keyID
 		}
 	}
-	return match, match != "", nil
+	return "", false, nil
 }
 
 // RevokeKey disables the KMS key so KMS refuses further Sign calls with it
