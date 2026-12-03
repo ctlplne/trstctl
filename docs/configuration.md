@@ -1716,12 +1716,16 @@ references (`file:/absolute/path`, custody-checked, or `env:NAME`; a tenant's
 `secret://` store does not apply to a Provider target), resolved for each delivery
 and wiped after it. `cadence` is `monthly` (the default) or `daily`, in whole UTC
 calendar periods. Startup refuses an invalid target. A target receives nothing until a Provider operator with
-`billing:write` maps a delegated customer to its company there
+`billing:write` and `operators:admin` maps a delegated customer to its company there
 (`PUT /provider/v1/tenants/{id}/billing-companies/{target}` with
 `{"external_company_id": "…"}`; `DELETE` removes it; `GET
 /provider/v1/tenants/{id}/billing-companies` lists the targets and the customer's
 mappings). One company in one target belongs to one customer: mapping a company
-another customer holds is refused with 409 before anything is recorded.
+another customer holds is refused with 409 before anything is recorded, whatever the
+letter case of the identifier. The mapping needs `operators:admin` because nothing in a
+target proves which customer an organization belongs to, and the mapping decides whose
+devices and company the customer's operators reach; removing a mapping needs only
+`billing:write`.
 
 On the leader, the billing-sync sweep (every 10 minutes) looks at the last three
 closed periods of each target's cadence, two hours after each ends, for every
@@ -2601,6 +2605,8 @@ auth:
     enabled: true
     helper_command: /usr/bin/ntlm_auth        # or helper_address: unix:///run/trstctl/ntlm-helper.sock
     domain: CORP
+    service_names: [trstctl.corp.example]     # required: the host names browsers reach the console by
+    channel_binding_cert_file: /etc/trstctl/tls/console.crt   # optional: also require this certificate's TLS channel binding
     session_secret_file: /var/lib/trstctl/ntlm-session.secret
     tenant_mappings:
       - subject: alice@CORP
@@ -3490,8 +3496,11 @@ An `aws-sts` (or `aws-iam`) provider with `revoke_with_deny_policy: true` ends a
 revoked lease's session before its expiry (N3): it writes an inline policy on the
 session's role, through the same `iam_endpoint`, that denies that one session
 (`aws:userid`), reads it back, and deletes the role's denials of expired sessions. Its
-credentials then also need `iam:PutRolePolicy`, `iam:GetRolePolicy` and
-`iam:DeleteRolePolicy` on the bound roles. The setting is refused on any other
+credentials then also need `iam:PutRolePolicy`, `iam:GetRolePolicy`,
+`iam:ListRolePolicies`, `iam:DeleteRolePolicy` and `iam:GetRole` on the bound roles,
+and every bound role must be in the same AWS account as the identity that writes the
+denials: the first revocation checks this with `sts:GetCallerIdentity`, and each
+denial checks the role with `iam:GetRole` (N0034). The setting is refused on any other
 provider type; without it a revoked session stays valid until it expires. A second
 identity can write the denials instead (N3-L1): `deny_access_key_id` with
 `deny_secret_access_key_ref` (and `deny_session_token_ref` when that identity uses
@@ -5290,6 +5299,7 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_KMIP_KEY_FILE` | — | PEM private key for the KMIP listener certificate. Required when KMIP is enabled. |
 | `TRSTCTL_PROTOCOLS_KMIP_CLIENT_CA_FILE` | — | PEM CA bundle used to verify KMIP client certificates. Required when KMIP is enabled, unless client registrations are on; then it serves the CA-issued clients of `…_TENANT_ID`. Certificates signed by the deployment's issuing CA must also have good standing in that tenant's issuer ledger on each handshake and frame. External client CA revocation is not checked; use a tenant-dedicated CA, remove a registered client, or replace the trust bundle and restart the listener in client-CA mode. |
 | `TRSTCTL_PROTOCOLS_KMIP_CLIENT_REGISTRATIONS` | `false` | Serve every tenant's registered KMIP clients on this listener: a client's first request binds its own certificate with its tenant's one-time enrollment (`/api/v1/kmip/clients`). The tenant ID and client CA become optional. |
+| `TRSTCTL_PROTOCOLS_KMIP_SHARED_OBJECTS` | `false` | Let every KMIP client of a tenant use every object of that tenant, for clusters that share keys. Off by default: an object is usable only by the client that created it (a registration, or a CA-issued client's subject). Owners are recorded and audited either way; objects recorded before owners existed stay usable by every client. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_ENABLED` / `…_TENANT_ID` | `false` / — | Serve the SPIFFE Workload API UDS for the named tenant. Requires `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN`. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH` | `/run/trstctl-spiffe/workload.sock` | Absolute UDS path for the SPIFFE Workload API when enabled. The socket directory must be owned by the control-plane uid and mode `0700`; the server creates a missing final directory but does not change permissions on an existing one. Its ancestors must be owned by root or the service uid and must not let other users replace path entries. A root-owned sticky temporary ancestor is accepted for an explicitly configured test path. The server refuses a symlink, regular file, foreign-owned socket, or live listener already at the socket path; an owned stale socket is removed. An unsafe path stops startup rather than leaving an advertised Workload API unserved. Prepare a private directory before enabling SPIFFE on a nonroot host without write access to `/run`. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_TRUST_DOMAIN` | — | SPIFFE trust domain, for example `example.org`. Required when SPIFFE is enabled. |

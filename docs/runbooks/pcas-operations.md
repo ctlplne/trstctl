@@ -180,6 +180,14 @@ version already exceeds this bound, replay quarantines that tenant and keeps
 other tenants moving; treat that tenant's signer state and read model as needing
 operator recovery, since a sealed floor cannot be lowered.
 
+`scope_id` and `parent_scope_id` must be 1 to 128 bytes long and may contain only
+letters, digits, and the characters `.`, `_`, `:`, `/` and `-`. The API, the
+signer, and the signer's scope store all refuse anything else. Each tenant can
+hold at most 1,024 scopes; the 1,025th is refused. A floor command whose floor
+equals the scope's current floor is refused and is not recorded. Scope IDs
+already stored by an older version still load and enforce, but a longer or
+unusual ID cannot be created again.
+
 ```bash
 cat > /secure/pcas-root-scope.json <<'JSON'
 {"scope_id":"qa-root","epoch_floor":1}

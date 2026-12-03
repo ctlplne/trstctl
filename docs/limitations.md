@@ -2562,7 +2562,11 @@ target is a KEM-wrapped data-key envelope: an operator fetches the epoch's
 public encapsulation key (`GET /api/v1/pcas/kem/public-key`, CLI
 `pcas kem public-key`), builds the envelope offline (`pcas kem envelope`
 encapsulates to that key and seals the data key under the derived key; the
-data key never reaches the control plane) and registers it
+data key never reaches the control plane) and registers it. `pcas kem envelope`
+needs `--chain` (the output of `pcas chain get`) and `--trust-root-sha256` (the
+genesis trust-root fingerprint saved out of band at registration), and uses the
+key only when the chain verifies from that root to a signed record naming it.
+It cannot verify a chain that holds a recovery record. The envelope is registered with
 (`POST /api/v1/pcas/kem/data-keys`, `pcas kem data-keys register`). A re-wrap
 request snapshots the predecessor epoch's inventory at acceptance and moves
 exactly those envelopes; an envelope registered later is accepted, waits for the
@@ -7609,7 +7613,14 @@ authenticated (`DOMAIN\user`, normalized to `user@DOMAIN`, optionally pinned to
 account name is lower-cased and the realm or domain upper-cased, `tenant_mappings`
 subjects match without regard to case, and the session takes the spelling the tenant
 already records for the member, so an offboard or role change holds for every spelling
-the directory accepts. A handshake is bound to
+the directory accepts. NTLM sign-in is bound to the console (C0210): `service_names`
+(required) lists the host names browsers reach the console by, and a sign-in is admitted
+only when its NTLMv2 message names `HTTP/<one of them>` and carries the integrity flag,
+so a host that relays a sign-in meant for another server gets no session; NTLMv1 is
+refused. `channel_binding_cert_file` (the PEM certificate browsers see) also requires
+the message's TLS channel binding for that certificate. A machine account (a name
+ending in `$`) signs in only when a mapping names it; `allow_default_tenant` otherwise
+admits every account of the domain. A handshake is bound to
 the connection that started it, expires after thirty seconds, and a refused or
 completed one cannot be replayed. Built and proven against a Samba Active
 Directory domain controller; a Windows forest is the remaining proof.

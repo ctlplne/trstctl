@@ -3745,6 +3745,153 @@
   `appliance_key_generation`).
 
 ### Security
+- **PCAS delegation scopes are bounded, and mints no longer re-read the signer's scope file.**
+  A `certs:write` user could grow the signer's one shared scope file without limit
+  with very long scope IDs, many scopes, or repeated no-op floor commands, and every
+  delegated mint then re-parsed and re-verified the whole file under the minter lock.
+  `scope_id` and `parent_scope_id` are now 1 to 128 bytes of letters, digits and
+  `._:/-` (enforced in the API schema, the handler, the signer, and the scope store).
+  Each tenant can hold at most 1,024 scopes, and a floor command that equals the
+  current floor is refused without being journaled. The signer verifies the file once
+  at startup and serves mints from memory, updating memory only after the file is
+  fsynced. IDs already in an existing file still load. (N0068)
+- **Early revocation of an AWS STS session checks that it denies the right role.**
+  With `revoke_with_deny_policy`, a lease for a role in another AWS account could be
+  recorded as revoked while its session stayed valid, and the deny policy landed on a
+  same-named role in the denial credential's own account. Before any denial, cutoff or
+  pruning write, trstctl now calls `iam:GetRole` and requires the role's ARN and role ID
+  to match the lease's session, and on the first revocation it calls
+  `sts:GetCallerIdentity` and refuses any bound role in a different account. A mismatch
+  leaves the revocation pending until the session expires. The credential that writes
+  the denials now also needs `iam:GetRole`. (N0034)
+- **MDM SCEP counters and device traces start over with a new tenant
+  registration.** A tenant ID registered again after offboarding still showed
+  the SCEP challenge counters and enrollment attempts of its previous lifetime.
+  These reads now begin at the current registration, as policy versions and
+  Vault-compatible mounts already did. (M0011)
+- **PCAS KEM public keys are verified before a data key is wrapped to them.**
+  `pcas kem envelope` used whatever key the control plane returned, so a
+  compromised control plane or a database writer could substitute its own key and
+  later read every data key wrapped for that epoch. The command now requires
+  `--chain` and `--trust-root-sha256`, and wraps only to the key that a chain
+  verified from the pinned genesis trust root names for the epoch. The server
+  also re-verifies the signed paired record each time it serves a KEM public key
+  or registers a data key, and returns the record as `paired_record`. Existing
+  scripts must add the two flags. (M0008)
+- The Envoy SDS push connector now authenticates and no longer reads the serving
+  private key back. An envoy target takes a `token_ref`, sent as `Authorization:
+  Bearer` on every SDS and TLS-posture call, and a non-loopback endpoint without
+  one is refused. Any non-loopback endpoint must use https on both the control-plane
+  and relay paths (http stays loopback-only), and verification after a push
+  compares the certificate and fingerprint only, so an endpoint is never asked to
+  return key material (N0027)
+- The AWS KMS managed-key provider finds the key an operation owns through an
+  alias, `alias/trstctl-op-<digest>`, in one call. Before this every generate
+  and rotate listed every key in the account and read each one's tags while
+  holding the signer's managed-key lock, so one tenant creating keys could slow
+  generation until it timed out for every tenant. The fallback scan for keys
+  with no alias now looks at 100 keys at most. The signer's AWS credentials
+  need `kms:CreateAlias`.
+- A PCAS KEM rewrap now passes the same signer-held gates as an ordinary
+  succession: it must start from the identity's sealed current epoch, a signer
+  that requires dual-control approval for succession requires an approval token
+  for the rewrap, bound to the request, and the epoch floor advances with it.
+  The control plane refuses a rewrap for an identity with no verified genesis
+  or from an epoch that is not current. Before this a single `certs:write`
+  caller could move an identity to a new key with no approval. Prepare the
+  token with `trstctl pcas succession approval prepare` using a `kem_rewrap`
+  intent, and send the rewrap with the Idempotency-Key the intent names.
+- The Windows agent writes its identity key under a temporary name, closes it
+  to every account but its own, Local System and Administrators, and only then
+  gives it its real name; a Windows file otherwise takes its directory's access
+  list, and under `C:\ProgramData` that list lets ordinary users read. On
+  Windows the agent also refuses to start with an identity key or bootstrap
+  token file other accounts can read, or a CA bundle they can change.
+- The signer token command (`signer.auth_token_command`) now receives the
+  content it is asked to approve as `message_b64`: the to-be-signed
+  certificate or CRL body, or the gated-destruction request with its approvals.
+  Before this it received only a digest, so no approval authority could tell
+  what it was approving and a compromised control plane could obtain tokens
+  for any content. Update your command to forward the input to an authority
+  outside the control plane that hashes the content, compares it with
+  `digest_b64` and applies its own policy; `docs/design/signing-service.md`
+  now states that a command that mints from the digest alone gives single
+  control. Existing commands keep working unchanged.
+- Tenant key custody calls to the signer have their own pool of 16 concurrent
+  calls, at most 4 per tenant key domain, apart from the pool that signing and
+  key generation use, and a custody call now stops at its deadline, ending the
+  external KMS adapter with it. Before this one tenant's ordinary reads could
+  hold every signer slot and make signing fail for all tenants.
+- The upstream ACME client no longer lets the authority choose what goes into
+  a standing dns-persist-01 record. The record names the configured
+  `caa_issuer_domain` (or `upstream_dns_persist_issuer`), and the order is
+  refused when the authority does not list that name; before this, with no pin
+  set, the first name the authority listed was published. The account URL must
+  be a plain URL at the directory's own origin, so it can no longer carry extra
+  record parameters, and an authorization for a name the order did not ask for
+  is refused before any DNS change. If your authority lists an issuer name
+  other than its CAA issuer domain, set `upstream_dns_persist_issuer`.
+- The TPM managed-key provider adopts an existing persistent key for an
+  operation only when the TPM reports it as a fixed, TPM-generated signing key
+  of the requested type. The operation tag it looked for is a public value, so
+  a key imported by someone with owner authorization, whose private half they
+  kept, could be adopted as a tenant's managed key.
+- On Windows, the agent and every other program that reads key files now
+  refuse a key or state file owned by an account other than their own, Local
+  System or Administrators, and refuse one whose parent directories another
+  account could write to, delete from or re-permission. The agent service
+  claims its state directory at start and stops if an ordinary user created
+  that directory first. Before this, a local user who created
+  `C:\ProgramData\trstctl` ahead of the installer kept ownership of it and
+  could hand the agent sealing keys of their choosing. Run the two `icacls`
+  lines in `deploy/windows/README.md` on hosts installed earlier.
+- A Kubernetes cluster is now reported only by the controller agent that first reported it, and one agent controls one cluster (new `kubernetes_cluster_controllers` binding, migration 0543). Any enrolled agent in a tenant could report a posture for any cluster, which verified another cluster's trust-bundle rollout, overwrote its posture and cert-manager provenance, created phantom clusters and read its desired trust bundles. A report from another agent is refused with `PermissionDenied` and projects nothing, on the served channel and on replay. The cluster moves to a new agent only after the old one is offboarded.
+- Binding a Provider customer to a company in a billing, PSA or RMM target needs
+  `operators:admin` as well as `billing:write`. An operator delegated one customer
+  could bind it to another customer's organization, then list that organization's
+  devices and run agent install, upgrade or remove on them; nothing in a target proves
+  whose organization an identifier names. The one-company-one-customer check also
+  ignores letter case now, so another spelling of a mapped identifier (a Datto site
+  UID in upper case) is refused as the same company.
+- NTLM browser sign-in refuses a relayed sign-in. The authenticate message was accepted
+  on the helper's verdict alone, so a host a domain account sent NTLM to could pass the
+  messages on and collect that account's console session. A sign-in must now be NTLMv2,
+  name `HTTP/<a host in auth.ntlm.service_names>` as the service the client addressed
+  and carry the integrity flag; with `auth.ntlm.channel_binding_cert_file` set it must
+  also carry that certificate's TLS channel binding. A machine account signs in only
+  when a tenant mapping names it. `auth.ntlm.service_names` is required when NTLM is
+  enabled: set it before upgrading. Clients that send NTLMv1, or no target name, can
+  no longer sign in.
+- A KMIP client can use only the objects it created. Authorization was tenant-wide, so
+  any admitted client of a tenant could Locate, Get, Sign with, change, ReKey, Revoke,
+  Activate and Destroy another client's objects, or name another client's key as a
+  wrapping key. Each object now records its owner: `registration:<id>` for a client
+  admitted through a registration, `subject:<SHA-256 of the subject DN>` for a client
+  the deployment's client CA issued (both survive certificate renewal). An object owned
+  by another client is answered exactly as an unknown one, Locate lists only the
+  caller's objects, and every `kmip.object.*` audit event names the acting client in
+  `client`. Objects recorded before this change have no owner and stay usable by every
+  client of their tenant. `protocols.kmip.shared_objects`
+  (`TRSTCTL_PROTOCOLS_KMIP_SHARED_OBJECTS`, default `false`) keeps the earlier
+  tenant-wide access for clusters that share keys, while still recording and auditing
+  owners. Clients the client CA issues need distinct subjects to be told apart.
+- Cloud instance proofs are accepted only from the cloud's own signing certificate. An
+  `azure_imds` or `aws_iid` proof was accepted when signed by any certificate that
+  chained to the trust source's `root_certs_pem`, so with a CA that also issues to
+  other parties as the anchor, a certificate holder under that CA could author a proof
+  for any machine. An AWS proof must now be signed by a trusted certificate itself; an
+  Azure proof by a trusted certificate itself or one carrying the Azure metadata
+  service's name, and an Azure document past its `expiresOn` is refused. An `aws_iid`
+  source that lists a CA instead of AWS's signing certificates must list the
+  certificates.
+- One tenant's subject erasures can no longer stall every other tenant's commands. An
+  erasure copies the shared event log under a deployment-wide lock; an operator could
+  queue erasures back to back, each holding an API worker, while other tenants'
+  revocations and offboards waited on the lock without a limit. A tenant now runs one
+  erasure at a time and a control plane carries at most three (HTTP 429,
+  `erasure_in_progress`), a request waits at most fifteen seconds for a running
+  erasure before it answers HTTP 503 with `Retry-After` (`history_rewrite_in_progress`),
+  and waiting requests take the lock before the next erasure does.
 - A Kerberos or NTLM account is one member whatever spelling it signs in with. The
   session subject kept the spelling the ticket or the NTLM helper carried, while a
   member's offboard and roles match the subject exactly, so where a directory accepts

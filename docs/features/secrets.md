@@ -66,6 +66,14 @@ In a deployment with more than one tenant, migrate and rotate need an operator
 grant (`secrets.tenant_key_domain_tenants`) because other tenants wait while
 they run, and one tenant's rotations are spaced an hour apart by default.
 
+When the signer holds the wrapper, the tenant's key-domain calls use a pool of
+16 concurrent slots that is separate from signing and key generation, and one
+tenant key domain can hold at most a quarter of it (4). A call past either
+limit fails at once with a retryable "at capacity" error instead of queuing, so
+one tenant's traffic cannot make issuance fail for the others. Waiting for a
+KMS wrapper key, and the KMS adapter process itself, end when the call's
+deadline does.
+
 The hot-state pass also re-wraps pending provider-revocation credentials, Slack
 bot tokens, and staged recording chunks before the old key can retire.
 Recording chunks keep their original immutable object and signed manifest during
@@ -914,12 +922,20 @@ bytea encoding. Workload PostgreSQL clients must support SCRAM-SHA-256.
   session has its own policy, so two revocations never rewrite one document, and
   every revocation first deletes the role's denials of sessions more than five
   minutes past expiry. The provider's credentials then also need
-  `iam:PutRolePolicy`, `iam:GetRolePolicy`, `iam:ListRolePolicies` and
-  `iam:DeleteRolePolicy` on the bound roles, unless a separate denial credential
+  `iam:PutRolePolicy`, `iam:GetRolePolicy`, `iam:ListRolePolicies`,
+  `iam:DeleteRolePolicy` and `iam:GetRole` on the bound roles, unless a separate denial credential
   (`deny_access_key_id` and `deny_secret_access_key_ref`, N3-L1) signs every denial
   call, so the identity that calls `AssumeRole` holds no IAM write permission; a
   refused write or a readback without
-  the statement is a retried, then failed, revocation, never a completed one. A
+  the statement is a retried, then failed, revocation, never a completed one.
+  IAM's role-policy calls name a role without its account, so every bound role must be
+  in the same AWS account as the identity that writes the denials (the denial
+  credential, or the issuing credential when none is set). On the first revocation
+  trstctl calls `sts:GetCallerIdentity` with that identity and refuses a bound role in a
+  different account, and before every denial (and every cutoff or pruning write) it
+  calls `iam:GetRole` and requires the role's ARN and role ID to match the lease's
+  session. A mismatch or a failed lookup leaves the revocation pending until the
+  session expires; it is never recorded as `deny_policy`. A
   role's inline policies share a 10,240-character quota, which bounds how many of its
   sessions can be denied at once; with `deny_quota_fallback: token_issue_time` (N3-L2) a
   revocation that meets it instead attaches a managed policy denying every session of
@@ -1752,6 +1768,25 @@ read-only. A revocation for key or CA compromise leaves the object Compromised, 
 it signs and verifies nothing after that. Locate narrows by object type, algorithm and
 name. A stock client drives all of this in an opt-in proof that builds PyKMIP 0.10:
 `TRSTCTL_PYKMIP_PROOF=1 go test ./internal/kmip -run PyKMIP -v`.
+
+Each object belongs to the client that created it, and only that client can use it.
+An object owned by another client is answered exactly as an object that does not
+exist, for every operation: Locate, Get (including naming the object as a wrapping
+key), Get Attributes, Add, Modify and Delete Attribute, Activate, Sign, Signature
+Verify, ReKey, Revoke and Destroy. Locate lists only the caller's objects. The owner
+identity is `registration:<registration ID>` for a client admitted through a
+registration, and `subject:<SHA-256 of the certificate's subject DN>` for a client the
+deployment's client CA issued. Both stay the same when the client's certificate is
+renewed, as long as a renewed CA-issued certificate keeps its subject (and a
+registered client re-enrolls under the same registration). Give each client of a
+client CA its own subject; clients with the same subject are one client. The audit
+events `kmip.object.created`, `.registered`, `.rekeyed`, `.revoke`, `.activated`,
+`.attributes_changed` and `.destroyed` carry the acting client's owner identity in
+`client`. Objects recorded before owners existed have no owner and stay usable by every
+client of their tenant. For a cluster whose members share keys, set
+`TRSTCTL_PROTOCOLS_KMIP_SHARED_OBJECTS=true` (`protocols.kmip.shared_objects`): every
+client of a tenant can then use every object of that tenant, as before, and owners are
+still recorded and audited.
 
 With `TRSTCTL_PROTOCOLS_KMIP_CLIENT_REGISTRATIONS=true` one listener serves every
 tenant's own clients. A tenant registers a client on the Transit page, with
