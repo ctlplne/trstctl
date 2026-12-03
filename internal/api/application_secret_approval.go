@@ -578,6 +578,13 @@ func (a *API) appendAndProjectApplicationSecretMutationUnbarriered(
 	if err != nil {
 		return events.Event{}, projections.ApplicationSecretMutation{}, err
 	}
+	// Complete the canonical event's attached projections and settle the durable
+	// command projection activity left by the append. The first transaction
+	// validates the tenant epoch and approval use; this replay also makes a
+	// committed append recoverable if that transaction finished separately.
+	if err := projector.Apply(ctx, canonical); err != nil {
+		return events.Event{}, projections.ApplicationSecretMutation{}, err
+	}
 	return canonical, canonicalPayload, nil
 }
 

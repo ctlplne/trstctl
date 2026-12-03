@@ -120,6 +120,14 @@ func TestServedTenantKeyDomainRotationRewrapsTenantDataAndMovesWrappers(t *testi
 			t.Fatalf("create secret = %d body=%s", rec.Code, rec.Body.String())
 		}
 	}
+	for _, tenantID := range []string{rotatingTenant, neighborTenant} {
+		var pending int
+		if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND activity_kind='projection' AND lane='command-apply' AND phase='started'`,
+			tenantID).Scan(&pending); err != nil || pending != 0 {
+			t.Fatalf("tenant %s secret command projection has %d pending activities: %v", tenantID, pending, err)
+		}
+	}
 	neighborBefore := servedSecretStoreCiphertext(t, st, neighborTenant)
 	marker := store.RestoreMarker{
 		OperationID:    "55555555-5555-4555-8555-555555555501",
