@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/config"
@@ -87,8 +88,16 @@ func TestServedSlackInstallAdmissionAndTenantReplay(t *testing.T) {
 	if _, err := h.log.Append(ctx, events.Event{
 		ID: uuid.NewString(), Type: projections.EventSlackInstalled,
 		TenantID: rejectedTenant, Data: retainedData,
-	}); err != nil {
-		t.Fatalf("append retained source: %v", err)
+	}); err == nil {
+		t.Fatal("rejected tenant published a duplicate workspace install")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			t.Fatalf("duplicate install admission error: %v", err)
+		}
+	}
+	if head, err := h.log.LastSequence(ctx); err != nil || head != before+1 {
+		t.Fatalf("rejected install changed source head = %d, err=%v", head, err)
 	}
 	if err := h.srv.orch.RecordSlackEvent(ctx, acceptedTenant, projections.EventSlackApprovalChannelSet,
 		projections.SlackApprovalChannelSet{ChannelID: "C-APPROVALS", ChannelName: "approvals", SetBy: "operator@example.test"}); err != nil {
@@ -97,10 +106,10 @@ func TestServedSlackInstallAdmissionAndTenantReplay(t *testing.T) {
 	if err := h.srv.proj.ProjectCatchUp(ctx, h.log); err != nil {
 		t.Fatalf("catch up retained history: %v", err)
 	}
-	if checkpoint, err := h.store.ProjectionCheckpoint(ctx); err != nil || checkpoint != before+3 {
-		t.Fatalf("projection checkpoint = %d, err=%v, want %d", checkpoint, err, before+3)
+	if checkpoint, err := h.store.ProjectionCheckpoint(ctx); err != nil || checkpoint != before+2 {
+		t.Fatalf("projection checkpoint = %d, err=%v, want %d", checkpoint, err, before+2)
 	}
-	if quarantined, err := h.store.ProjectionTenantQuarantined(ctx, rejectedTenant); err != nil || !quarantined {
+	if quarantined, err := h.store.ProjectionTenantQuarantined(ctx, rejectedTenant); err != nil || quarantined {
 		t.Fatalf("rejected tenant quarantine = %t, err=%v", quarantined, err)
 	}
 	if quarantined, err := h.store.ProjectionTenantQuarantined(ctx, acceptedTenant); err != nil || quarantined {
@@ -111,5 +120,8 @@ func TestServedSlackInstallAdmissionAndTenantReplay(t *testing.T) {
 	}
 	if install, err := h.store.GetSlackInstall(ctx, acceptedTenant); err != nil || install.ApprovalChannelID != "C-APPROVALS" {
 		t.Fatalf("accepted tenant install after rebuild = %+v, err=%v", install, err)
+	}
+	if install, err := h.store.GetSlackInstall(ctx, rejectedTenant); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("rejected tenant install after rebuild = %+v, err=%v", install, err)
 	}
 }

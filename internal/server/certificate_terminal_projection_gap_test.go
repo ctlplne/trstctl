@@ -120,7 +120,7 @@ func TestServedProjectedRevocationWaitsForFreshSignedCRL(t *testing.T) {
 	}
 }
 
-func TestServedDirectCertificateRevocationFencesStatusDuringProjectionGap(t *testing.T) {
+func TestServedDirectCertificateRevocationRetriesAfterProjectionFailure(t *testing.T) {
 	h, owner, body := servedPublicBrokerRevocationFixture(t)
 	issued := servedBrokerIssue(t, h, owner, "direct-terminal-status", body, http.StatusCreated)
 	certificate, err := h.store.GetCertificate(t.Context(), h.tenant, issued.CertificateID)
@@ -156,19 +156,24 @@ func TestServedDirectCertificateRevocationFencesStatusDuringProjectionGap(t *tes
 		crypto.CRLReasonCode(crypto.RevocationReasonKeyCompromise)); err == nil {
 		t.Fatal("direct revoke reported success despite failed issuer projection")
 	}
-	if event, found, err := h.log.EventByID(t.Context(), eventID); err != nil || !found || event.Type != projections.EventCertificateRevoked {
-		t.Fatalf("direct issuer event was not retained: found=%t event=%+v err=%v", found, event, err)
+	if event, found, err := h.log.EventByID(t.Context(), eventID); err != nil || found {
+		t.Fatalf("failed projection published an event: found=%t event=%+v err=%v", found, event, err)
 	}
 	requestDER, err := crypto.BuildOCSPRequestForSerial(h.srv.agentBroker.caCertDER, certificate.Serial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.srv.OCSPResponse(t.Context(), h.tenant, requestDER); err == nil {
-		t.Fatal("retained direct certificate revoke served cached Good OCSP")
+		t.Fatal("incomplete revocation served a Good OCSP response")
 	}
 	clearFault()
-	if healed, err := reconcilePendingCertificateRevocationAuthority(t.Context(), h.store, h.log); err != nil || healed != 1 {
-		t.Fatalf("direct issuer recovery = %d, %v", healed, err)
+	if err := h.srv.orch.RevokeCertificateForCAWithEventID(t.Context(), h.tenant, eventID,
+		certificate.Fingerprint, certificate.Serial, IssuingCAID(), "keyCompromise",
+		crypto.CRLReasonCode(crypto.RevocationReasonKeyCompromise)); err != nil {
+		t.Fatalf("retry direct issuer revocation: %v", err)
+	}
+	if event, found, err := h.log.EventByID(t.Context(), eventID); err != nil || !found || event.Type != projections.EventCertificateRevoked {
+		t.Fatalf("successful retry did not retain revocation: found=%t event=%+v err=%v", found, event, err)
 	}
 	assertPublicCertificateOCSP(t, h, certificate.Serial, "revoked")
 }
