@@ -160,7 +160,9 @@ func TestServedDiscoveryNumberedProviderFailuresKeepTransportStatus(t *testing.T
 				"allow_private_endpoint": true, "private_egress_cidrs": []string{serviceNowSinkCIDR(t, endpoint.URL)},
 			}
 			switch tc.provider {
-			case "aws-iam", "aws-kms", "aws-elbv2":
+			case "aws-iam":
+				provider["access_key_id_ref"], provider["secret_access_key_ref"] = ref, ref
+			case "aws-kms", "aws-elbv2":
 				provider["region"], provider["access_key_id_ref"], provider["secret_access_key_ref"] = "us-east-1", ref, ref
 			case "gcp-iam":
 				provider["token_ref"], provider["project"], provider["activity_endpoint"] = ref, "fixture-project", endpoint.URL

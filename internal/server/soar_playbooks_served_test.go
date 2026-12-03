@@ -234,7 +234,7 @@ func runSOARPlaybookUntilRefused(t *testing.T, h *servedHarness, token string, p
 	return vars, nil
 }
 
-type soarFindingScanner struct{}
+type soarFindingScanner struct{ *secretscan.GitleaksRunner }
 
 func (soarFindingScanner) Scan(_ context.Context, path string) (secretscan.Report, error) {
 	return secretscan.Report{Scanner: "gitleaks", EngineVersion: secretscan.GitleaksPinnedVersion, RulesActive: secretscan.GitleaksDefaultRulesActive,
@@ -251,7 +251,11 @@ func (soarFindingScanner) Scan(_ context.Context, path string) (secretscan.Repor
 // and reaches its end state; a second run converges instead of acting twice.
 func TestServedSOARPlaybookPackN7(t *testing.T) {
 	pack, playbooks := loadSOARPack(t)
-	h, owner, body := servedPublicBrokerRevocationFixture(t, withSecretsEnabled(t, nil), func(d *Deps) { d.SecretScanner = soarFindingScanner{} })
+	root, tenantRoot, files := tenantSecretScanFixture(t)
+	h, owner, body := servedPublicBrokerRevocationFixture(t, withSecretsEnabled(t, nil), func(d *Deps) {
+		d.SecretScanner = soarFindingScanner{GitleaksRunner: files}
+		d.SecretScanRoots = []string{root}
+	})
 
 	// Static conformance against the served document.
 	status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/openapi.json", owner, nil)
@@ -324,7 +328,7 @@ func TestServedSOARPlaybookPackN7(t *testing.T) {
 	if status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", writer, "n7-seed-secret", map[string]any{"name": "payments-db", "value": "first-value"}); status != http.StatusOK && status != http.StatusCreated {
 		t.Fatalf("seed secret: HTTP %d %s", status, raw)
 	}
-	export := filepath.Join(t.TempDir(), "build.log")
+	export := filepath.Join(tenantRoot, "build.log")
 	if err := os.WriteFile(export, []byte("export DB=first-value\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

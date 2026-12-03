@@ -25,11 +25,11 @@ func TestEndpointDNS01EnrollmentSurvivesDurableReviewAndRechecksConsent(t *testi
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.ExternalCAs = []ExternalCA{{ID: "dns01-authority", Type: "digicert", Name: "DNS-01 enrollment authority", UpstreamDNS01: true,
 			CA: digicert.New("dns01-authority", ca.URL(), []byte(ca.APIKey()))}}
-	})
+	}, withDNS01LoopbackEgress)
 	if h.srv.AgentChannelServed() {
 		t.Fatal("control-plane cloud enrollment must be exercised without an agent channel")
 	}
-	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "connectors:write", "certs:issue", "issuers:write", "secrets:read")
+	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "connectors:write", "certs:issue", "issuers:write", "secrets:read", "egress:private")
 	request := func(method, path, key string, payload any, want int) map[string]json.RawMessage {
 		t.Helper()
 		code, body := secretsReqKey(t, h, method, path, token, key, payload)
@@ -55,7 +55,8 @@ func TestEndpointDNS01EnrollmentSurvivesDurableReviewAndRechecksConsent(t *testi
 		"name": "dns01-enrollment", "connector": "aws-acm", "enabled": true,
 		"config": map[string]any{"region": "us-east-1", "access_key_id": "AKIDTESTONLY", "secret_access_key_ref": "secret://connectors/dns01-test"},
 	}, http.StatusCreated)
-	dns := map[string]any{"name": "DNS-01 enrollment zone", "provider": "webhook", "zone": "dns01-enrollment.test", "config": map[string]any{"endpoint": "http://127.0.0.1:8056"}, "allowed_methods": []string{"dns-01"}, "allow_upstream_dv": true}
+	dns := map[string]any{"name": "DNS-01 enrollment zone", "provider": "webhook", "zone": "dns01-enrollment.test", "config": map[string]any{"endpoint": "http://127.0.0.1:8056"}, "allowed_methods": []string{"dns-01"}, "allow_upstream_dv": true,
+		"allow_private_endpoint": true, "private_egress_cidrs": []string{"127.0.0.1/32"}}
 	provider := request(http.MethodPost, "/api/v1/acme/dns-01/provider-configs", "dns01-provider", dns, http.StatusCreated)
 	body := map[string]any{"owner_id": text(owner["id"]), "identity_name": "first.dns01-enrollment.test", "target_id": text(target["id"]), "reason": "exercise durable DNS-01 review", "issuer": map[string]any{"source": "external", "id": "dns01-authority"}}
 	const endpoint = "/api/v1/lifecycle/endpoint-bindings"
