@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3721 annotated sites across 35 rules. Each row is
+3722 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1167,7 +1167,7 @@ not this file.
 | `clients/signing/ksp/module.go:369` | RSA and P-256 key sizes fit 32 bits |
 | `clients/signing/ksp/module.go:631` | RSA sizes fit 32 bits |
 | `clients/signing/ksp/module.go:722` | a signature length fits 32 bits |
-| `cmd/trstctl-agent/main.go:642` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
+| `cmd/trstctl-agent/main.go:644` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:179` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:265` | i is a slice index bounded by the 4 MiB input (CWE-190). |
 | `deploy/helm/helm_test.go:1805` | bounded fixture/corpus value packing inside a test (CWE-190) |
@@ -2425,7 +2425,7 @@ not this file.
 | `clients/embedded/est_client_test.go:73` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `clients/embedded/est_client_test.go:138` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `clients/embedded/est_client_test.go:199` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `cmd/trstctl-agent/cosign_listener_mtls_test.go:144` | deliberately loose, to prove it is tightened (CWE-276) |
+| `cmd/trstctl-agent/cosign_listener_mtls_test.go:146` | deliberately loose, to prove it is tightened (CWE-276) |
 | `cmd/trstctl-trustbundle/main.go:85` | build-time output path named by the image build (CWE-22) |
 | `deploy/docker/dist_test.go:1156` | npm fixture tree in t.TempDir; mirrors a real package layout, nothing secret (CWE-276) |
 | `ee/provider/oidc_login_keycloak_test.go:74` | the container's keycloak user must read the import directory (CWE-276) |
@@ -2489,9 +2489,9 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `cmd/trstctl-agent/cosign_listener_mtls_test.go:45` | deliberately loose test directory |
-| `cmd/trstctl-agent/cosign_listener_mtls_test.go:147` | deliberately loose, to prove it is tightened (CWE-276) |
-| `cmd/trstctl-agent/main.go:770` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
+| `cmd/trstctl-agent/cosign_listener_mtls_test.go:46` | deliberately loose test directory |
+| `cmd/trstctl-agent/cosign_listener_mtls_test.go:149` | deliberately loose, to prove it is tightened (CWE-276) |
+| `cmd/trstctl-agent/main.go:772` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
 | `cmd/trstctl-agent/tomcat_reload_test.go:80` | deliberately public disposable password fixture must be rejected before any request (CWE-276). |
 | `cmd/trstctl-license/main_test.go:147` | regression fixture deliberately starts with an insecure mode to prove signing repairs it (CWE-276) |
 | `cmd/trstctl/ssh_request_file_test.go:49` | deliberately public test fixture must be rejected by the private-file gate |
@@ -2559,7 +2559,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (872 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (873 sites)
 
 | Location | Reason |
 |---|---|
@@ -2569,8 +2569,9 @@ not this file.
 | `clients/signing/trstctlsign/client.go:51` | the operator names the token file |
 | `clients/signing/trstctlsign/client.go:97` | the operator names the CA bundle |
 | `clients/terraform/internal/terraformprovider/client.go:94` | operator-selected public trust bundle (CWE-22) |
-| `cmd/trstctl-agent/cosign_attach.go:80` | explicitly configured public key |
-| `cmd/trstctl-agent/cosign_attach.go:244` | operator-configured local path from the agent's own config (CWE-22) |
+| `cmd/trstctl-agent/cosign_attach.go:87` | explicitly configured public key |
+| `cmd/trstctl-agent/cosign_attach.go:98` | explicitly configured public key |
+| `cmd/trstctl-agent/cosign_attach.go:263` | operator-configured local path from the agent's own config (CWE-22) |
 | `cmd/trstctl-agent/csisecrets.go:30` | the operator's --csi-secrets-config (CWE-22) |
 | `cmd/trstctl-agent/csisecrets.go:45` | operator-configured CA bundle (CWE-22) |
 | `cmd/trstctl-agent/distrust.go:23` | operator-supplied agent flag naming a local distrust list (CWE-22) |
@@ -2609,8 +2610,8 @@ not this file.
 | `cmd/trstctl-agent/factory_test.go:32` | t.TempDir path (CWE-22) |
 | `cmd/trstctl-agent/found_inventory_posture_test.go:17` | a fixed test fixture, named by the test itself (CWE-22) |
 | `cmd/trstctl-agent/inventory_hostcrypto.go:78` | operator-configured keystore password file (CWE-22) |
-| `cmd/trstctl-agent/main.go:1407` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2093` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:1409` | operator-supplied PIN file path, read at their instruction (CWE-22) |
+| `cmd/trstctl-agent/main.go:2095` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -2957,10 +2958,10 @@ not this file.
 | `internal/cli/pcas_kem_envelope.go:170` | operator-named local file (CWE-22) |
 | `internal/cli/pcas_succession_approval.go:278` | operator-selected local public artifact (CWE-22) |
 | `internal/cli/pcas_succession_approval.go:298` | operator-selected create-new output (CWE-22) |
-| `internal/cli/pcas_succession_approval_test.go:45` | test reads the output path under t.TempDir |
-| `internal/cli/pcas_succession_approval_test.go:68` | test reads the output path under t.TempDir |
-| `internal/cli/pcas_succession_approval_test.go:121` | test reads the output path under t.TempDir |
-| `internal/cli/pcas_succession_approval_test.go:137` | test reads the output path under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:46` | test reads the output path under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:69` | test reads the output path under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:122` | test reads the output path under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:138` | test reads the output path under t.TempDir |
 | `internal/cli/report_verify.go:44` | operator-named local file (CWE-22) |
 | `internal/cli/report_verify.go:49` | operator-named local file (CWE-22) |
 | `internal/cli/report_verify_test.go:90` | the test's own temporary file (CWE-22) |
@@ -3198,7 +3199,7 @@ not this file.
 | `internal/server/host_keystore_credentials_served_test.go:117` | fixed filename inside this test's private TempDir (CWE-22). |
 | `internal/server/host_keystore_credentials_served_test.go:166` | fixed filename inside this test's private TempDir (CWE-22). |
 | `internal/server/idempotency_protection_wiring_test.go:61` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/server/kmip_client_registration_served_test.go:163` | test-generated TLS material in the test's temp dir (CWE-22) |
+| `internal/server/kmip_client_registration_served_test.go:232` | test-generated TLS material in the test's temp dir (CWE-22) |
 | `internal/server/lab_openldap_test.go:71` | the test's own temp file (CWE-22) |
 | `internal/server/machine_session_self_end_served_test.go:207` | the test's own temp file (CWE-22) |
 | `internal/server/mcp_authorization_keycloak_test.go:141` | the test's own TempDir audit log (CWE-22) |
@@ -3295,7 +3296,7 @@ not this file.
 | `internal/signing/keystore.go:571` | path joins a sanitized handle to the signer-owned 0700 keystore (CWE-22). |
 | `internal/signing/keystore_test.go:139` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/keystore_test.go:229` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/signing/legacy_migration.go:35` | signer operator supplies the one legacy migration path |
+| `internal/signing/legacy_migration.go:38` | signer operator supplies the one legacy migration path |
 | `internal/signing/managedkeys.go:394` | the signer's own journal directory from its config (CWE-22) |
 | `internal/signing/managedkeys.go:792` | the signer's own keystore/journal directory from its config (CWE-22) |
 | `internal/signing/managedkeys.go:935` | the signer's own keystore/journal directory from its config (CWE-22) |
@@ -3659,7 +3660,7 @@ not this file.
 | `cmd/trstctl-agent/bootstrap_token_test.go:406` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/bootstrap_token_test.go:412` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/bootstrap_token_test.go:420` | test jitter/shuffle, not a security decision (CWE-338) |
-| `cmd/trstctl-agent/main.go:959` | reconnect jitter, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/main.go:961` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:28` | jitter spread, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:61` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:77` | jitter spread (CWE-338) |
@@ -3863,8 +3864,8 @@ not this file.
 | `internal/ca/profilelint/profilelint_test.go:254` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/ca/shellca/shellca_test.go:161` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/ca/shellca/shellca_test.go:182` | test path inside its own tempdir/checkout (CWE-22) |
-| `internal/cli/pcas_succession_approval_test.go:58` | test writes under t.TempDir |
-| `internal/cli/pcas_succession_approval_test.go:129` | test writes under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:59` | test writes under t.TempDir |
+| `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
 | `internal/config/config.go:5552` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/config.go:5571` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:36` | a developer tool reading the module the make target just built (CWE-22). |
