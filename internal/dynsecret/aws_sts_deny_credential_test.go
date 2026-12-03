@@ -74,7 +74,7 @@ func TestAWSSTSDenialsUseTheirOwnCredentialN3L1(t *testing.T) {
 		if err != nil || method != RevocationMethodDenyPolicy {
 			t.Fatalf("%s: revoke = %q %v", name, method, err)
 		}
-		for _, action := range []string{"ListRolePolicies", "DeleteRolePolicy", "PutRolePolicy", "GetRolePolicy"} {
+		for _, action := range []string{"ListRolePolicies", "DeleteRolePolicy", "PutRolePolicy", "GetRolePolicy", "GetRole", "GetCallerIdentity"} {
 			signers := rec.signers(action)
 			if len(signers) == 0 {
 				t.Fatalf("%s: no %s call", name, action)

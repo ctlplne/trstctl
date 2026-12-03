@@ -57,6 +57,14 @@ func newN3L2AWSStandIn(t *testing.T) *n3l2AWSStandIn {
 			expires := time.Now().UTC().Add(time.Duration(seconds) * time.Second).Truncate(time.Second).Format(time.RFC3339)
 			_, _ = fmt.Fprintf(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIAN3L2SESSION%04d</AccessKeyId><SecretAccessKey>n3l2-session-value-%d</SecretAccessKey><SessionToken>n3l2-session-token-%d</SessionToken><Expiration>%s</Expiration></Credentials><AssumedRoleUser><AssumedRoleId>AROAN3L2:%s</AssumedRoleId></AssumedRoleUser></AssumeRoleResult></AssumeRoleResponse>`,
 				s.issued, s.issued, s.issued, expires, r.Form.Get("RoleSessionName")) // #nosec G705 -- test writes fixture bytes to its own local server (CWE-79)
+		case "GetCallerIdentity":
+			_, _ = fmt.Fprint(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/denier</Arn><UserId>AIDADENIER</UserId><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+		case "GetRole":
+			if r.Form.Get("RoleName") != "n3l2-deployer" {
+				http.Error(w, "<ErrorResponse><Error><Code>NoSuchEntity</Code></Error></ErrorResponse>", http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprint(w, `<GetRoleResponse><GetRoleResult><Role><RoleName>n3l2-deployer</RoleName><Arn>arn:aws:iam::123456789012:role/n3l2-deployer</Arn><RoleId>AROAN3L2</RoleId></Role></GetRoleResult></GetRoleResponse>`)
 		case "PutRolePolicy":
 			if _, exists := s.inline[name]; !exists {
 				fail(http.StatusConflict, "LimitExceeded")

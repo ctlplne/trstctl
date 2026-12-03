@@ -177,8 +177,9 @@ type DynamicSecretProviderConfig struct {
 	// RevokeWithDenyPolicy (aws-sts) ends a revoked lease's session before its
 	// expiry with an inline deny policy on its role for that one session (N3).
 	// The provider's credentials then also need iam:PutRolePolicy,
-	// iam:GetRolePolicy, iam:ListRolePolicies and iam:DeleteRolePolicy on the
-	// bound roles. Without it a revoked session lapses at its expiry.
+	// iam:GetRolePolicy, iam:ListRolePolicies, iam:DeleteRolePolicy and
+	// iam:GetRole on the bound roles, and every bound role must be in the
+	// denial credential's account (N0034). Without it a revoked session lapses at its expiry.
 	RevokeWithDenyPolicy bool `json:"revoke_with_deny_policy,omitempty"`
 	// AllowRoleChaining (aws-sts) lets a lease's session assume other roles
 	// (N3-L3). Without it each lease is issued with a session policy that

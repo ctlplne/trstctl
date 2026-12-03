@@ -71,6 +71,22 @@ func newN3L1AWSStandIn(t *testing.T) *n3l1AWSStandIn {
 			expires := time.Now().UTC().Add(time.Duration(seconds) * time.Second).Truncate(time.Second).Format(time.RFC3339)
 			_, _ = fmt.Fprintf(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIAN3L1SESSION%04d</AccessKeyId><SecretAccessKey>n3l1-session-value-%d</SecretAccessKey><SessionToken>n3l1-session-token-%d</SessionToken><Expiration>%s</Expiration></Credentials><AssumedRoleUser><AssumedRoleId>AROAN3L1:%s</AssumedRoleId></AssumedRoleUser></AssumeRoleResult></AssumeRoleResponse>`,
 				s.issued, s.issued, s.issued, expires, r.Form.Get("RoleSessionName")) // #nosec G705 -- test writes fixture bytes to its own local server (CWE-79)
+		case "GetCallerIdentity":
+			if signer != n3l1Denier {
+				denied()
+				return
+			}
+			_, _ = fmt.Fprint(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/denier</Arn><UserId>AIDADENIER</UserId><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+		case "GetRole":
+			if signer != n3l1Denier {
+				denied()
+				return
+			}
+			if r.Form.Get("RoleName") != "n3l1-deployer" {
+				http.Error(w, "<ErrorResponse><Error><Code>NoSuchEntity</Code></Error></ErrorResponse>", http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprint(w, `<GetRoleResponse><GetRoleResult><Role><RoleName>n3l1-deployer</RoleName><Arn>arn:aws:iam::123456789012:role/n3l1-deployer</Arn><RoleId>AROAN3L1</RoleId></Role></GetRoleResult></GetRoleResponse>`)
 		case "PutRolePolicy", "DeleteRolePolicy":
 			if signer != n3l1Denier {
 				denied()

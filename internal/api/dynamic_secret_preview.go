@@ -160,7 +160,7 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 	roleAccess := value("role_access", "Role access", "Per allowed role, read or readwrite: the access class its leases are granted. A role named readonly, reader or read (or writer or readwrite) needs none; startup refuses any other role without one, because a class is never read from a role's name.", false)
 	// N3: the AWS STS issuer's opt-in to end a revoked session early.
 	awsDenyPolicy := value("revoke_with_deny_policy", "Deny revoked sessions",
-		"Optional. Revoking a lease writes an inline policy on the role that denies that one session (aws:userid) until it expires, read back before the revocation counts; the caller then also needs iam:PutRolePolicy, iam:GetRolePolicy, iam:ListRolePolicies and iam:DeleteRolePolicy on the bound roles. Without it a revoked session lapses at its expiry.", false)
+		"Optional. Revoking a lease writes an inline policy on the role that denies that one session (aws:userid) until it expires, read back before the revocation counts; the caller then also needs iam:PutRolePolicy, iam:GetRolePolicy, iam:ListRolePolicies, iam:DeleteRolePolicy and iam:GetRole on the bound roles, all in the account of the credential that writes the denials. Without it a revoked session lapses at its expiry.", false)
 	// N3-L1: a separate credential for the denials.
 	awsDenyCredential := []dynamicSecretProviderRequirement{
 		value("deny_access_key_id", "Denial access key ID", "Optional, with revoke_with_deny_policy: a second IAM identity used only to write, read back and prune the denials, so the caller that assumes roles needs no IAM write permission. Without it the caller's own credential writes them.", false),

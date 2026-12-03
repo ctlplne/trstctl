@@ -40,6 +40,9 @@ func (d *iamQuotaDouble) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	action := r.Form.Get("Action")
 	d.actions = append(d.actions, action)
+	if answerIdentity(w, r, d.role, "", "", "") {
+		return
+	}
 	if !strings.Contains(r.Header.Get("Authorization"), "/iam/aws4_request") {
 		http.Error(w, "<Error><Code>InvalidClientTokenId</Code></Error>", http.StatusForbidden)
 		return

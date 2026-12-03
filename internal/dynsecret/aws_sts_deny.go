@@ -121,6 +121,9 @@ func (b *AWSSTSBackend) RevokeMethod(ctx context.Context, ref string) (string, e
 	if !ok {
 		return "", fmt.Errorf("dynsecret aws-sts: %q is not an IAM role ARN", issued.RoleARN)
 	}
+	if err := b.verifyDenyRole(ctx, roleName, issued); err != nil {
+		return "", err
+	}
 	b.pruneDenyPolicies(ctx, roleName, now)
 	if !now.Before(issued.Expiration.Add(awsSTSDenyClockMargin)) {
 		return RevocationMethodNativeExpiry, nil
@@ -272,4 +275,95 @@ func (b *AWSSTSBackend) denyClient() *AWSIAMBackend {
 		return b.deny
 	}
 	return b.iam
+}
+
+// verifyDenyRole proves that the role the denial credential reaches by name is
+// the role the lease's session was issued for (N0034). IAM's role-policy calls
+// take a role name and no account, so they act on the role of that name in the
+// denial credential's own account; a lease for a same-named role in another
+// account would otherwise be recorded as denied while its session stayed
+// valid. Every write or delete by role name (the inline denial, the cutoff
+// fallback and pruning) runs only after this passes. First the denial
+// credential's account must match every bound role's (once, cached), then
+// iam:GetRole must return the lease's role ARN and the role ID that is the
+// first part of the session's assumed-role ID.
+func (b *AWSSTSBackend) verifyDenyRole(ctx context.Context, roleName string, issued awsSTSRef) error {
+	if err := b.checkDenyAccount(ctx, issued.RoleARN); err != nil {
+		return err
+	}
+	raw, err := b.denyClient().call(ctx, map[string]string{"Action": "GetRole", "Version": awsIAMVersion, "RoleName": roleName})
+	if err != nil {
+		return fmt.Errorf("dynsecret aws-sts: look up role %s before denying its session: %w", roleName, err)
+	}
+	var answer struct {
+		ARN string `xml:"GetRoleResult>Role>Arn"`
+		ID  string `xml:"GetRoleResult>Role>RoleId"`
+	}
+	if err := xml.Unmarshal(raw, &answer); err != nil {
+		return fmt.Errorf("dynsecret aws-sts: decode GetRole for role %s: %w", roleName, err)
+	}
+	wantID, _, _ := strings.Cut(issued.AssumedRoleID, ":")
+	if answer.ARN == "" || answer.ID == "" || wantID == "" || answer.ARN != issued.RoleARN || answer.ID != wantID {
+		return fmt.Errorf("dynsecret aws-sts: the denial credential's role %s is not the lease's role %s (a same-named role in another account or a replaced role); the session is not denied", roleName, issued.RoleARN)
+	}
+	return nil
+}
+
+// checkDenyAccount requires the denial credential's AWS account to be the
+// account of every bound role and of the lease's role (N0034). It is done
+// lazily at the first revocation, not at provider start (start-up makes no AWS
+// calls), and a successful answer is cached for the provider's life; a failed
+// lookup is not cached, so the revocation stays pending and retries.
+func (b *AWSSTSBackend) checkDenyAccount(ctx context.Context, leaseRoleARN string) error {
+	b.denyAccountMu.Lock()
+	account := b.denyAccount
+	b.denyAccountMu.Unlock()
+	if account == "" {
+		raw, err := b.denyIdentity().callService(ctx, map[string]string{"Action": "GetCallerIdentity", "Version": "2011-06-15"}, awsSTSService)
+		if err != nil {
+			return fmt.Errorf("dynsecret aws-sts: identify the denial credential's account: %w", err)
+		}
+		var identity struct {
+			Account string `xml:"GetCallerIdentityResult>Account"`
+		}
+		if err := xml.Unmarshal(raw, &identity); err != nil || identity.Account == "" {
+			return errors.New("dynsecret aws-sts: the denial credential's account could not be read from GetCallerIdentity")
+		}
+		account = identity.Account
+		b.denyAccountMu.Lock()
+		b.denyAccount = account
+		b.denyAccountMu.Unlock()
+	}
+	for _, arn := range append([]string{leaseRoleARN}, mapValues(b.roleARNs)...) {
+		if got, ok := awsRoleAccount(arn); !ok || got != account {
+			return fmt.Errorf("dynsecret aws-sts: revoke_with_deny_policy needs the denial credential (account %s) and every bound role in one account, but %q is in account %q; the IAM role-policy API names a role without its account", account, arn, got)
+		}
+	}
+	return nil
+}
+
+func mapValues(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for _, v := range m {
+		out = append(out, v)
+	}
+	return out
+}
+
+// awsRoleAccount is the account ID of an IAM role ARN.
+func awsRoleAccount(arn string) (string, bool) {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "iam" || parts[4] == "" {
+		return "", false
+	}
+	return parts[4], true
+}
+
+// denyIdentity signs the denial credential's STS calls: its own STS client
+// when a denial credential is set, else the issuing credential's.
+func (b *AWSSTSBackend) denyIdentity() *AWSIAMBackend {
+	if b.denySTS != nil {
+		return b.denySTS
+	}
+	return b.query
 }

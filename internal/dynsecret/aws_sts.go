@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -46,7 +47,10 @@ type AWSSTSConfig struct {
 	// RevokeWithDenyPolicy ends a revoked lease's session before its expiry
 	// with an inline deny policy on the role for that one session (N3). The
 	// credentials then also need iam:PutRolePolicy, iam:GetRolePolicy,
-	// iam:ListRolePolicies and iam:DeleteRolePolicy on the bound roles.
+	// iam:ListRolePolicies, iam:DeleteRolePolicy and iam:GetRole on the bound
+	// roles, and every bound role must be in the denial credential's own
+	// account (N0034; checked at the first revocation with
+	// sts:GetCallerIdentity).
 	RevokeWithDenyPolicy bool
 	// AllowRoleChaining lets a lease's session assume other roles (N3-L3).
 	// Without it every lease's AssumeRole passes awsSTSNoChainingSessionPolicy.
@@ -93,6 +97,11 @@ type AWSSTSBackend struct {
 	roleChaining bool
 	// cutoffWhenFull is DenyBeforeCutoffWhenFull (N3-L2).
 	cutoffWhenFull bool
+	// denySTS signs sts:GetCallerIdentity with the denial credential when it
+	// differs from the issuing one (N0034). denyAccount caches that answer.
+	denySTS       *AWSIAMBackend
+	denyAccountMu sync.Mutex
+	denyAccount   string
 }
 
 type awsSTSRef struct {
@@ -152,6 +161,7 @@ func NewAWSSTSBackend(cfg AWSSTSConfig) (*AWSSTSBackend, error) {
 		return nil, errors.New("dynsecret aws-sts: the cutoff fallback needs revoke_with_deny_policy")
 	}
 	deny := iam
+	var denySTS *AWSIAMBackend
 	if cfg.DenyAccessKeyID != "" {
 		if !cfg.RevokeWithDenyPolicy {
 			query.Close()
@@ -168,8 +178,19 @@ func NewAWSSTSBackend(cfg AWSSTSConfig) (*AWSSTSBackend, error) {
 			iam.Close()
 			return nil, fmt.Errorf("dynsecret aws-sts: initialize the denial client: %w", err)
 		}
+		denySTS, err = NewAWSIAMBackend(AWSIAMConfig{
+			Endpoint: cfg.Endpoint, HTTPClient: cfg.HTTPClient, Region: cfg.Region,
+			AccessKeyID: cfg.DenyAccessKeyID, SecretAccessKey: cfg.DenySecretAccessKey,
+			SessionToken: cfg.DenySessionToken, UsernamePrefix: cfg.SessionPrefix,
+		})
+		if err != nil {
+			query.Close()
+			iam.Close()
+			deny.Close()
+			return nil, fmt.Errorf("dynsecret aws-sts: initialize the denial identity client: %w", err)
+		}
 	}
-	return &AWSSTSBackend{query: query, iam: iam, deny: deny, roleARNs: cloneStringMap(cfg.RoleARNs),
+	return &AWSSTSBackend{query: query, iam: iam, deny: deny, denySTS: denySTS, roleARNs: cloneStringMap(cfg.RoleARNs),
 		denyPolicy: cfg.RevokeWithDenyPolicy, roleChaining: cfg.AllowRoleChaining, cutoffWhenFull: cfg.DenyBeforeCutoffWhenFull}, nil
 }
 
@@ -305,5 +326,8 @@ func (b *AWSSTSBackend) Close() {
 	}
 	if b.deny != nil && b.deny != b.iam {
 		b.deny.Close()
+	}
+	if b.denySTS != nil {
+		b.denySTS.Close()
 	}
 }
