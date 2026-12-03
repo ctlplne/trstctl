@@ -106,8 +106,8 @@ func newAWSKMSSource(cfg AWSKMSSourceConfig) (*awsKMSSource, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, fmt.Errorf("%w: address must be an http(s) URL", errAWSKMSSourceConfig)
 	}
-	if u.Scheme == "http" && !cfg.AllowInsecureLoopback {
-		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback", errAWSKMSSourceConfig)
+	if u.Scheme == "http" && (!cfg.AllowInsecureLoopback || !netsec.IsLoopbackHost(u.Hostname())) {
+		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback and a loopback host", errAWSKMSSourceConfig)
 	}
 	if cfg.MaxObjects <= 0 {
 		cfg.MaxObjects = awsKMSSourceMaxKeys

@@ -20,8 +20,9 @@ const maxScannedRevocationLeaves = 256
 // public bytes the scan kept, its own probe targets (A211): one per CRL
 // distribution point and OCSP responder, keyed by the certificate, so its own
 // serial is checked rather than a representative's. The issuer is a served
-// issuer the scan kept, else a known one, and must verify the leaf's
-// signature; a leaf no issuer verifies is not probed.
+// issuer the scan kept (for a network sweep, one the tenant already holds or one
+// signed by a held issuer), else a known one, and must verify the leaf's
+// signature; a leaf no such issuer verifies is not probed.
 func (s *Server) scannedRevocationTargets(ctx context.Context, tenantID string, certificates []store.Certificate,
 	known []revocationIssuer) ([]revocationhealth.Target, error) {
 	var leaves []store.Certificate
@@ -55,7 +56,8 @@ func (s *Server) scannedRevocationTargets(ctx context.Context, tenantID string, 
 		if err != nil || info.IsCA {
 			continue
 		}
-		issuer := scannedLeafIssuer(leafDER, info.Issuer, chains[strings.ToLower(certificate.Fingerprint)], known)
+		issuer := scannedLeafIssuer(leafDER, info.Issuer, chains[strings.ToLower(certificate.Fingerprint)], known,
+			fromUntrustedNetworkScan(certificate.Source))
 		if len(issuer.DER) == 0 {
 			continue
 		}
@@ -71,14 +73,39 @@ func (s *Server) scannedRevocationTargets(ctx context.Context, tenantID string, 
 
 // scannedLeafIssuer picks the issuer that verifies the leaf: first among the
 // issuers the scan saw served with it, then among the tenant's known issuers.
-func scannedLeafIssuer(leafDER []byte, issuerSubject string, served []store.ScannedIssuer, known []revocationIssuer) revocationIssuer {
+func scannedLeafIssuer(leafDER []byte, issuerSubject string, served []store.ScannedIssuer, known []revocationIssuer, untrusted bool) revocationIssuer {
 	for _, candidate := range served {
 		info, err := certinfo.Inspect(candidate.CertificateDER)
-		if err == nil && info.IsCA && crypto.VerifyLeafSignedByCA(leafDER, candidate.CertificateDER) == nil {
+		if err == nil && info.IsCA && crypto.VerifyLeafSignedByCA(leafDER, candidate.CertificateDER) == nil &&
+			(!untrusted || servedIssuerIsKnown(info.SHA256Fingerprint, candidate.CertificateDER, known)) {
 			return revocationIssuer{Subject: info.Subject, Fingerprint: info.SHA256Fingerprint, DER: candidate.CertificateDER}
 		}
 	}
 	return matchRevocationIssuer(leafDER, issuerSubject, known)
+}
+
+// fromUntrustedNetworkScan reports whether a certificate came from a network sweep, where
+// the scanned host itself chose the leaf and the issuers served with it. A cloud listing
+// is read through the operator's own credentials and is not in this class.
+func fromUntrustedNetworkScan(source string) bool {
+	return strings.HasPrefix(source, "discovery:network")
+}
+
+// servedIssuerIsKnown reports whether an issuer a scanned host served is one the
+// tenant already holds, or is signed by one. A leaf and a CA the scanned host made
+// itself verify against each other, so signature agreement alone would let that host
+// choose the CRL and OCSP URLs the relay requests (C0474); the issuer must chain to a
+// CA in the tenant's own inventory.
+func servedIssuerIsKnown(fingerprint string, issuerDER []byte, known []revocationIssuer) bool {
+	for _, k := range known {
+		if k.Fingerprint != "" && strings.EqualFold(k.Fingerprint, fingerprint) {
+			return true
+		}
+		if len(k.DER) > 0 && crypto.VerifyLeafSignedByCA(issuerDER, k.DER) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func scannedRevocationTarget(certificate store.Certificate, info certinfo.Info, leafDER []byte, issuer revocationIssuer,

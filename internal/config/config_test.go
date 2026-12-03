@@ -557,7 +557,7 @@ func TestValidateRejectsBadValues(t *testing.T) {
 func TestExternalModesValidWithConnection(t *testing.T) {
 	c := Default()
 	c.Postgres.Mode = "external"
-	c.Postgres.DSN = "postgres://u:p@host:5432/db"
+	c.Postgres.DSN = "postgres://u:p@host:5432/db?sslmode=require"
 	c.NATS.Mode = "external"
 	c.NATS.URL = "tls://host:4222"
 	c.NATS.NKeySeedFile = "/run/secrets/test-nats.seed"

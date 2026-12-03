@@ -251,6 +251,12 @@ func (s *Server) revocationTargets(ctx context.Context, tenantID string) ([]revo
 		if certificate.Status != "active" || len(certificate.CertificateDER) == 0 {
 			continue
 		}
+		if fromUntrustedNetworkScan(certificate.Source) {
+			// A certificate a network sweep found names URLs its own server chose. It
+			// is probed only through scannedRevocationTargets, which requires an issuer
+			// the tenant holds (C0474).
+			continue
+		}
 		leafDER, err := certinfo.LeafDER(certificate.CertificateDER)
 		if err != nil {
 			continue

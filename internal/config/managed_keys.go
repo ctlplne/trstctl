@@ -317,6 +317,11 @@ func validateManagedKeys(m ManagedKeys) []error {
 	for i, pin := range m.TenantProviders {
 		if err := uuid.Validate(pin.TenantID); err != nil {
 			errs = append(errs, fmt.Errorf("managed_keys.tenant_providers[%d].tenant_id must be a UUID", i))
+		} else if parsed, _ := uuid.Parse(pin.TenantID); parsed.String() != pin.TenantID {
+			// Enforcement compares this value byte for byte with the signed-in
+			// tenant's canonical ID, so an uppercase, braced, urn: or undashed form
+			// would silently pin nobody (N0135). Refuse it and name the right form.
+			errs = append(errs, fmt.Errorf("managed_keys.tenant_providers[%d].tenant_id must be written as %s (lowercase, hyphenated)", i, parsed.String()))
 		} else if pinned[pin.TenantID] {
 			errs = append(errs, fmt.Errorf("managed_keys.tenant_providers pins tenant %s twice", pin.TenantID))
 		}

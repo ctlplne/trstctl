@@ -9,6 +9,7 @@ package secrets
 
 import (
 	"context"
+	"fmt"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/kek"
@@ -86,7 +87,17 @@ const authSecretSize = 32
 // for the process lifetime and never logs (AN-8); random generation routes through
 // the crypto boundary (AN-3).
 func LoadOrCreateAuthSecret(path string) ([]byte, error) {
-	return secretfile.LoadOrCreate(path, func() ([]byte, error) {
+	secret, err := secretfile.LoadOrCreate(path, func() ([]byte, error) {
 		return crypto.RandomBytes(authSecretSize)
 	})
+	if err != nil {
+		return nil, err
+	}
+	// An operator-provisioned file is used as written, so a short or guessable key
+	// would let one captured token be brute-forced offline (N0242). Match the
+	// session-secret loaders: at least the 256-bit size this package generates.
+	if len(secret) < authSecretSize {
+		return nil, fmt.Errorf("secrets: auth secret %q is too short (%d bytes); want >= %d", path, len(secret), authSecretSize)
+	}
+	return secret, nil
 }

@@ -1,0 +1,93 @@
+package dynsecret
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// fakeDecoyLog serves pg_read_file(file, offset, length) from in-memory files.
+type fakeDecoyLog struct {
+	files map[string]string
+	reads int
+}
+
+type fakeDecoyRow struct{ chunk *string }
+
+func (r fakeDecoyRow) Scan(dest ...any) error {
+	*(dest[0].(**string)) = r.chunk
+	return nil
+}
+
+func (f *fakeDecoyLog) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+	f.reads++
+	file, offset, length := args[0].(string), args[1].(int64), args[2].(int64)
+	data, ok := f.files[file]
+	if !ok {
+		return fakeDecoyRow{}
+	}
+	if offset > int64(len(data)) {
+		offset = int64(len(data))
+	}
+	end := min(offset+length, int64(len(data)))
+	chunk := data[offset:end]
+	return fakeDecoyRow{&chunk}
+}
+
+func decoyRefusalLine(role string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-01 10:00:00.000 UTC","user":%q,"dbname":"app","remote_host":"10.0.0.9","state_code":"28P01"}`, role) + "\n"
+}
+
+// C0489: one call reads through a log busier than one chunk, so refusals behind the
+// first megabyte are reported in the same tick and the cursor lands at the log's end.
+func TestDecoyAuthLogIsReadPastOneChunkPerCall(t *testing.T) {
+	noise := `{"timestamp":"2026-12-01 10:00:00.000 UTC","user":"app","state_code":"00000","message":"` + strings.Repeat("x", 900) + `"}` + "\n"
+	var log strings.Builder
+	for log.Len() < 3*decoyAuthLogChunk {
+		log.WriteString(noise)
+	}
+	log.WriteString(decoyRefusalLine("decoy_admin"))
+	fake := &fakeDecoyLog{files: map[string]string{"log/pg.json": log.String()}}
+
+	found, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/pg.json", DecoyLogCursor{}, map[string]bool{"decoy_admin": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].Role != "decoy_admin" {
+		t.Fatalf("refusals = %+v; want the one behind three chunks of other lines", found)
+	}
+	if cursor.Offset != int64(log.Len()) || fake.reads < 3 {
+		t.Fatalf("cursor offset %d after %d reads; want the log's end %d", cursor.Offset, fake.reads, log.Len())
+	}
+}
+
+// A rotated-away file is read to its end and the read carries on into the new file.
+func TestDecoyAuthLogContinuesFromARotatedFileIntoTheCurrentOne(t *testing.T) {
+	old := decoyRefusalLine("decoy_admin")
+	fake := &fakeDecoyLog{files: map[string]string{"log/old.json": old, "log/new.json": decoyRefusalLine("decoy_admin")}}
+	found, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/new.json", DecoyLogCursor{File: "log/old.json"}, map[string]bool{"decoy_admin": true})
+	if err != nil || len(found) != 2 {
+		t.Fatalf("refusals = %d, %v; want one from the rotated file and one from the current", len(found), err)
+	}
+	if cursor.File != "log/new.json" || cursor.Offset != int64(len(fake.files["log/new.json"])) {
+		t.Fatalf("cursor = %+v; want the end of the current file", cursor)
+	}
+}
+
+// The read is bounded: a log far larger than the budget stops at the chunk limit and
+// leaves the cursor part-way for the next tick.
+func TestDecoyAuthLogReadIsBoundedPerCall(t *testing.T) {
+	line := `{"user":"x","message":"` + strings.Repeat("y", 1000) + `"}` + "\n"
+	big := strings.Repeat(line, (decoyAuthLogMaxChunks+4)*decoyAuthLogChunk/len(line))
+	fake := &fakeDecoyLog{files: map[string]string{"log/pg.json": big}}
+	_, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/pg.json", DecoyLogCursor{}, map[string]bool{"decoy_admin": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.reads != decoyAuthLogMaxChunks || cursor.Offset >= int64(len(big)) {
+		t.Fatalf("reads=%d offset=%d of %d; want the budget to stop the call before the end", fake.reads, cursor.Offset, len(big))
+	}
+}

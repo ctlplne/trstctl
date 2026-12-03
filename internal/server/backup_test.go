@@ -1083,3 +1083,33 @@ func treeContainsBytes(root string, needle []byte) (bool, error) {
 	})
 	return found, err
 }
+
+// C0459: a new full backup refuses an encryption key file shorter than 32 bytes, while
+// a restore still accepts the key an older backup was made with.
+func TestFullBackupRefusesAShortEncryptionKeyForNewBackups(t *testing.T) {
+	dir := t.TempDir()
+	short := filepath.Join(dir, "short.key")
+	if err := os.WriteFile(short, []byte("correct horse"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Backup: config.Backup{EncryptionKeyFile: short}}
+	if enc, err := fullBackupEncryptionForNewBackup(cfg); err == nil {
+		enc.wipe()
+		t.Fatal("a 13-byte backup key was accepted for a new backup")
+	}
+	restore, err := fullBackupEncryptionFromConfig(cfg)
+	if err != nil || !restore.enabled() {
+		t.Fatalf("a restore must still read the older short key: %v", err)
+	}
+	restore.wipe()
+
+	strong := filepath.Join(dir, "strong.key")
+	if err := os.WriteFile(strong, bytes.Repeat([]byte{0x5a}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := fullBackupEncryptionForNewBackup(&config.Config{Backup: config.Backup{EncryptionKeyFile: strong}})
+	if err != nil {
+		t.Fatalf("a 32-byte key was refused: %v", err)
+	}
+	enc.wipe()
+}

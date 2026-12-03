@@ -474,9 +474,9 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 	if err != nil {
 		return nil, nil, err
 	}
-	socket := cfg.Signer.Socket
-	if socket == "" {
-		socket = filepath.Join(os.TempDir(), "trstctl-signer.sock")
+	socket, socketCleanup, err := childSignerSocket(cfg.Signer.Socket)
+	if err != nil {
+		return nil, nil, err
 	}
 	args := []string{
 		"--keystore", cfg.Signer.KeyStoreDir,
@@ -488,6 +488,7 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 	if cfg.ManagedKeys.Enabled {
 		managedKeysConfig, cleanup, err := prepareManagedKeySignerConfig(cfg.ManagedKeys)
 		if err != nil {
+			socketCleanup()
 			return nil, nil, fmt.Errorf("prepare signer managed-key config: %w", err)
 		}
 		managedKeysCleanup = cleanup
@@ -503,12 +504,31 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 	sup, err := signing.Supervise(ctx, signerBin, socket, args...)
 	if err != nil {
 		managedKeysCleanup()
+		socketCleanup()
 		return nil, nil, fmt.Errorf("start signer: %w", err)
 	}
 	return sup, func() {
 		sup.Close()
 		managedKeysCleanup()
+		socketCleanup()
 	}, nil
+}
+
+// childSignerSocket returns the socket the supervised signer listens on. An operator's
+// signer.socket is used as given. With none, the socket goes in a private directory this
+// process creates (0700, random name, owned by the control plane's account), never
+// directly in the shared temp directory: the signer tightens its socket's parent to
+// 0700, which as root would lock every other account out of /tmp, and a local user could
+// squat a fixed name there and answer the readiness check in the signer's place (C0121).
+func childSignerSocket(configured string) (string, func(), error) {
+	if configured != "" {
+		return configured, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "trstctl-sg-")
+	if err != nil {
+		return "", nil, fmt.Errorf("create private signer socket directory: %w", err)
+	}
+	return filepath.Join(dir, "signer.sock"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func appendSignerLicenseArgs(args []string, lic config.License) []string {

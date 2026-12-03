@@ -1642,10 +1642,14 @@ func (t TLS) AllowsTLS12() bool {
 
 // Postgres selects the bundled single-node datastore or an external cluster.
 type Postgres struct {
-	Mode    string `json:"mode"`     // bundled | external
-	DSN     string `json:"dsn"`      // required when external
-	DataDir string `json:"data_dir"` // used when bundled (the embedded data lives here)
-	Port    int    `json:"port"`     // loopback port for the bundled datastore (default 5432)
+	Mode string `json:"mode"` // bundled | external
+	DSN  string `json:"dsn"`  // required when external
+	// AllowPlaintext lets an external DSN reach a non-loopback server over a
+	// connection a network attacker can downgrade to plaintext (sslmode disable,
+	// allow, prefer, or no sslmode). Evaluation only (C0396).
+	AllowPlaintext bool   `json:"allow_plaintext,omitempty"`
+	DataDir        string `json:"data_dir"` // used when bundled (the embedded data lives here)
+	Port           int    `json:"port"`     // loopback port for the bundled datastore (default 5432)
 	// Key-domain rewrap requires a distinct old login disabled by the owner,
 	// a new login used by this process, and a maintenance attestation. These
 	// names are identifiers, never credentials.
@@ -2379,7 +2383,8 @@ type ReconcileAuthoritySource struct {
 	PageSize               int      `json:"page_size,omitempty"`
 	DSNFile                string   `json:"dsn_file,omitempty"`
 	// AllowInsecureLoopback permits http:// and loopback addresses for a lab or
-	// sidecar Vault; PrivateEndpointCIDRs lets the SSRF-safe client dial a
+	// sidecar Vault, and only for a loopback host: plain http to any other host
+	// is refused (N0132). PrivateEndpointCIDRs lets the SSRF-safe client dial a
 	// Vault on an operator-owned private range.
 	AllowInsecureLoopback bool     `json:"allow_insecure_loopback,omitempty"`
 	PrivateEndpointCIDRs  []string `json:"private_endpoint_cidrs,omitempty"`
@@ -2520,8 +2525,8 @@ func validateReconcileAWSKMSSource(label string, src *ReconcileAuthoritySource) 
 	}
 	if address := strings.TrimSpace(src.Address); address != "" {
 		u, err := url.Parse(address)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !src.AllowInsecureLoopback)) {
-			errs = append(errs, fmt.Errorf("%s.address must be an https URL (plain http needs allow_insecure_loopback)", label))
+		if err != nil || u.Host == "" || (u.Scheme != "https" && !reconcilePlainHTTPAllowed(u, src.AllowInsecureLoopback)) {
+			errs = append(errs, fmt.Errorf("%s.address must be an https URL (plain http needs allow_insecure_loopback and a loopback host)", label))
 		}
 	}
 	if src.MaxObjects < 0 {
@@ -2558,8 +2563,8 @@ func validateReconcileTokenKMSSource(label string, src *ReconcileAuthoritySource
 	}
 	if address != "" {
 		u, err := url.Parse(address)
-		if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "https" && (u.Scheme != "http" || !src.AllowInsecureLoopback)) {
-			errs = append(errs, fmt.Errorf("%s.address must be an https URL with no path (plain http needs allow_insecure_loopback)", label))
+		if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "https" && !reconcilePlainHTTPAllowed(u, src.AllowInsecureLoopback)) {
+			errs = append(errs, fmt.Errorf("%s.address must be an https URL with no path (plain http needs allow_insecure_loopback and a loopback host)", label))
 		}
 	}
 	if src.MaxObjects < 0 {
@@ -2678,6 +2683,14 @@ func validateReconcileKMIPSource(label string, src *ReconcileAuthoritySource) []
 	return errs
 }
 
+// reconcilePlainHTTPAllowed reports whether a reconcile source may speak plain http
+// to u: only with allow_insecure_loopback AND a loopback host. The flag is named for
+// loopback, so it must not send a Vault token or cloud bearer token in cleartext to
+// any other host (N0132).
+func reconcilePlainHTTPAllowed(u *url.URL, allowInsecureLoopback bool) bool {
+	return u != nil && u.Scheme == "http" && allowInsecureLoopback && netsec.IsLoopbackHost(u.Hostname())
+}
+
 func validateReconcileVaultSource(label string, src *ReconcileAuthoritySource) []error {
 	var errs []error
 	address := strings.TrimSpace(src.Address)
@@ -2686,9 +2699,9 @@ func validateReconcileVaultSource(label string, src *ReconcileAuthoritySource) [
 	case address == "" || err != nil || u.Host == "":
 		errs = append(errs, fmt.Errorf("%s.address must be an http(s) URL with a host", label))
 	case u.Scheme == "https":
-	case u.Scheme == "http" && src.AllowInsecureLoopback:
+	case reconcilePlainHTTPAllowed(u, src.AllowInsecureLoopback):
 	default:
-		errs = append(errs, fmt.Errorf("%s.address must use https (http needs allow_insecure_loopback)", label))
+		errs = append(errs, fmt.Errorf("%s.address must use https (http needs allow_insecure_loopback and a loopback host)", label))
 	}
 	if strings.TrimSpace(src.TokenFile) == "" {
 		errs = append(errs, fmt.Errorf("%s.token_file is required", label))
@@ -4381,6 +4394,7 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
 	setString(getenv, "TRSTCTL_POSTGRES_DSN", &c.Postgres.DSN)
+	setBool(getenv, "TRSTCTL_POSTGRES_ALLOW_PLAINTEXT", &c.Postgres.AllowPlaintext)
 	setString(getenv, "TRSTCTL_POSTGRES_REWRAP_OLD_LOGIN_ROLE", &c.Postgres.RewrapOldLoginRole)
 	setString(getenv, "TRSTCTL_POSTGRES_REWRAP_NEW_LOGIN_ROLE", &c.Postgres.RewrapNewLoginRole)
 	setString(getenv, "TRSTCTL_POSTGRES_REWRAP_MAINTENANCE_ATTESTATION", &c.Postgres.RewrapMaintenanceAttestation)
@@ -5265,6 +5279,8 @@ func validateDatastores(c *Config) []error {
 	case PostgresExternal:
 		if c.Postgres.DSN == "" {
 			errs = append(errs, errors.New("postgres.dsn is required when postgres.mode is external"))
+		} else if err := c.Postgres.ValidateTransport(); err != nil {
+			errs = append(errs, err)
 		}
 	default:
 		errs = append(errs, fmt.Errorf("postgres.mode %q is invalid (want %q or %q)", c.Postgres.Mode, PostgresBundled, PostgresExternal))
@@ -7096,6 +7112,28 @@ func (s SCIM) validate() []error {
 			errs = append(errs, validateSCIMWriteback(i, tok)...)
 		}
 		errs = append(errs, validateSCIMGroupRoles(i, tok.GroupRoles)...)
+	}
+	errs = append(errs, validateSCIMWritebackTenantsAreSingleToken(s.Tokens)...)
+	return errs
+}
+
+// validateSCIMWritebackTenantsAreSingleToken refuses a tenant that has a writeback
+// directory and more than one SCIM token. Writeback targets are keyed by tenant and a
+// member records no provisioning token, so a second token for that tenant could plant
+// a member whose later offboarding is written to the first token's directory with
+// that directory's bearer, and a second writeback target would silently replace the
+// first (C0397). One token per writeback tenant makes the directory unambiguous.
+func validateSCIMWritebackTenantsAreSingleToken(tokens []SCIMToken) []error {
+	count := map[string]int{}
+	for _, tok := range tokens {
+		count[strings.ToLower(strings.TrimSpace(tok.TenantID))]++
+	}
+	var errs []error
+	for i, tok := range tokens {
+		tenant := strings.ToLower(strings.TrimSpace(tok.TenantID))
+		if tenant != "" && tok.WritebackConfigured() && count[tenant] > 1 {
+			errs = append(errs, fmt.Errorf("auth.scim.tokens[%d]: tenant %s has writeback configured and %d tokens; a writeback tenant may have only one SCIM token, because a writeback is delivered by tenant and cannot tell which directory provisioned a member", i, tenant, count[tenant]))
+		}
 	}
 	return errs
 }

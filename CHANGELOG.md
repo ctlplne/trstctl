@@ -3752,6 +3752,49 @@
   `appliance_key_generation`).
 
 ### Security
+- **The machine-login key file must hold at least 32 bytes.** A key an operator
+  wrote by hand and kept short could be guessed offline from one captured token.
+  Startup now refuses an `auth_secret_file` under 32 bytes. (N0242)
+- **A managed-key tenant pin written in a non-canonical UUID form is refused.**
+  An uppercase, braced, `urn:uuid:` or undashed `tenant_id` matched no tenant, so
+  the pin silently did nothing. Startup now names the canonical form. (N0135)
+- **A reconcile source's plain-http allowance covers loopback only.** With
+  `allow_insecure_loopback`, a Vault, AWS KMS, GCP KMS or Azure Key Vault source
+  could send its token in cleartext to any host. Plain http now needs a loopback
+  host, in config validation and when the source is built. (N0132)
+- **A CA re-key drafted by the calendar needs two approvals.** The calendar opens
+  the ceremony and is not a person, so at the default floor one `issuers:write`
+  holder could approve and run the re-key alone. (C0485)
+- **A tenant with SCIM directory writeback may have only one SCIM token.** A second
+  token for the tenant could plant a member whose offboarding was written to the
+  first token's directory, and a second writeback silently replaced the first.
+  Startup now refuses the combination. (C0397)
+- **A new full backup needs an encryption key file of at least 32 bytes.** A short
+  key could be guessed offline from a stolen backup. Restores still read the key an
+  older backup used. (C0459)
+- **An external PostgreSQL DSN must use TLS off loopback.** `sslmode=disable`,
+  `allow`, `prefer` and a DSN with no `sslmode` let an on-path attacker force a
+  plaintext session. Startup now refuses them for a host that is not loopback or a
+  Unix socket, unless `postgres.allow_plaintext` is set; the Compose evaluation
+  stacks set it. (C0396)
+- **The supervised signer's default socket is in a private directory.** It was a
+  fixed name in the shared temp directory, which the signer would tighten to 0700
+  as root and a local user could squat. The control plane now creates a private
+  0700 directory with a random name. (C0121)
+- **KMIP client certificates from a tenant's managed authority are checked for
+  revocation.** Only leaves of the built-in issuing CA were, so a revoked managed
+  leaf kept its KMIP access. (C0430)
+- **A network sweep's certificate is probed only under an issuer the tenant holds.**
+  A scanned host could serve a leaf with a CA it made itself and so choose the CRL
+  and OCSP addresses a relay requested. (C0474)
+- **The decoy sign-in watch reads a busy PostgreSQL log through to its end.** One
+  1 MiB chunk per 30-second tick let refusals fall behind and be lost to rotation.
+  Each tick now reads up to 32 chunks. (C0489)
+- **An AWS STS gateway session forwards identity lookups only.** It signed any
+  action, so a user could call AssumeRole through it and receive raw credentials.
+  An `sts` gateway with `allow_role_chaining` is refused at startup. (C0239)
+- **A SAP HANA provider reaches a non-loopback host over verified TLS by default.**
+  A DSN with no TLS option sent each leased password in cleartext. (N0179)
 - **The SFTP recording now names OpenSSH extension requests and FSETSTAT.** The
   stock client's `rename` is `posix-rename@openssh.com`, and `hardlink`,
   `copy-data`, `fsync` and attribute changes through an open handle changed files

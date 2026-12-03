@@ -62,6 +62,9 @@ func TestManagedKeysRunSeveralProvidersWithTenantPins(t *testing.T) {
 		"an unknown provider is listed":           func(m *ManagedKeys) { m.Providers = append(m.Providers, "vault") },
 		"a pin names an unlisted provider":        func(m *ManagedKeys) { m.TenantProviders[1].Provider = "gcp-kms" },
 		"a pin names no tenant":                   func(m *ManagedKeys) { m.TenantProviders[0].TenantID = "not-a-uuid" },
+		"a pin spells the tenant in uppercase":    func(m *ManagedKeys) { m.TenantProviders[0].TenantID = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA" },
+		"a pin spells the tenant without dashes":  func(m *ManagedKeys) { m.TenantProviders[0].TenantID = strings.ReplaceAll(managedKeyTenantA, "-", "") },
+		"a pin spells the tenant as a urn":        func(m *ManagedKeys) { m.TenantProviders[0].TenantID = "urn:uuid:" + managedKeyTenantA },
 		"a tenant is pinned twice": func(m *ManagedKeys) {
 			m.TenantProviders = append(m.TenantProviders, ManagedKeyTenantProvider{TenantID: managedKeyTenantA, Provider: "aws"})
 		},

@@ -59,32 +59,73 @@ func (b *PostgresBackend) DecoyFailedLogins(ctx context.Context, cursor DecoyLog
 	if current == nil || *current == "" {
 		return nil, cursor, ErrDecoyAuthLogUnavailable
 	}
+	return drainDecoyAuthLog(ctx, conn, *current, cursor, roles)
+}
+
+// decoyAuthLogMaxChunks bounds the chunks one call reads, so a busy log is caught up
+// within a tick without one call reading without end (AN-7). With 1 MiB chunks it is
+// 32 MiB per watch tick.
+const decoyAuthLogMaxChunks = 32
+
+// decoyLogQueryer is the part of a connection the log reader uses.
+type decoyLogQueryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// drainDecoyAuthLog reads the log from the cursor toward the end, a chunk at a time,
+// until it reaches the current file's end, the chunk budget or the deadline. One chunk
+// per tick (about 35 KB/s) let a log busier than that, or a restart with a large
+// current file, fall behind and lose refusals to rotation (C0489).
+func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, cursor DecoyLogCursor, roles map[string]bool) ([]DecoyFailedLogin, DecoyLogCursor, error) {
 	var found []DecoyFailedLogin
-	if cursor.File != "" && cursor.File != *current {
-		more, next, done, err := readDecoyAuthLog(ctx, conn, cursor, roles)
+	for chunks := 0; chunks < decoyAuthLogMaxChunks; chunks++ {
+		if ctx.Err() != nil {
+			return found, cursor, nil
+		}
+		if cursor.File != "" && cursor.File != current {
+			// A log the server rotated away from is read to its end before the new one.
+			more, next, done, err := readDecoyAuthLog(ctx, q, cursor, roles)
+			if err != nil {
+				return keepProgress(found, cursor, err)
+			}
+			found = append(found, more...)
+			cursor = next
+			if done {
+				cursor = DecoyLogCursor{File: current}
+			}
+			continue
+		}
+		if cursor.File != current {
+			cursor = DecoyLogCursor{File: current}
+		}
+		more, next, done, err := readDecoyAuthLog(ctx, q, cursor, roles)
 		if err != nil {
-			return nil, cursor, err
+			return keepProgress(found, cursor, err)
 		}
 		found = append(found, more...)
-		if !done {
-			return found, next, nil
+		cursor = next
+		if done {
+			break
 		}
-		cursor = DecoyLogCursor{}
 	}
-	if cursor.File != *current {
-		cursor = DecoyLogCursor{File: *current}
-	}
-	more, next, _, err := readDecoyAuthLog(ctx, conn, cursor, roles)
-	if err != nil {
+	return found, cursor, nil
+}
+
+// keepProgress returns what earlier chunks of the same call already found when a later
+// chunk fails, so those refusals are reported and the cursor stays past them; the next
+// tick retries the failed chunk and reports its error then. With nothing read yet the
+// error is returned as before.
+func keepProgress(found []DecoyFailedLogin, cursor DecoyLogCursor, err error) ([]DecoyFailedLogin, DecoyLogCursor, error) {
+	if len(found) == 0 {
 		return nil, cursor, err
 	}
-	return append(found, more...), next, nil
+	return found, cursor, nil
 }
 
 // readDecoyAuthLog reads one bounded chunk of a log file from the cursor:
 // the refusals on its complete lines, the cursor after them, and whether the
 // read reached the end of the file.
-func readDecoyAuthLog(ctx context.Context, conn *pgx.Conn, cursor DecoyLogCursor, roles map[string]bool) ([]DecoyFailedLogin, DecoyLogCursor, bool, error) {
+func readDecoyAuthLog(ctx context.Context, conn decoyLogQueryer, cursor DecoyLogCursor, roles map[string]bool) ([]DecoyFailedLogin, DecoyLogCursor, bool, error) {
 	var chunk *string
 	if err := conn.QueryRow(ctx, `SELECT pg_read_file($1, $2, $3, true)`, cursor.File, cursor.Offset, int64(decoyAuthLogChunk)).Scan(&chunk); err != nil {
 		return nil, cursor, false, fmt.Errorf("dynsecret postgres: read the server log: %w", err)

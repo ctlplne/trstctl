@@ -185,6 +185,22 @@ func TestLoadOrCreateAuthSecretRejectsUnsafeExistingFileMode(t *testing.T) {
 	}
 }
 
+func TestLoadOrCreateAuthSecretRejectsShortExistingKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.bin")
+	if err := os.WriteFile(path, []byte("passphrase"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.LoadOrCreateAuthSecret(path); err == nil {
+		t.Fatal("LoadOrCreateAuthSecret accepted a 10-byte machine-login key")
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte{0x41}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.LoadOrCreateAuthSecret(path); err != nil {
+		t.Fatalf("a 32-byte key must load: %v", err)
+	}
+}
+
 func loadKEK(t *testing.T) *secrets.KEK {
 	t.Helper()
 	k, err := secrets.LoadOrCreateKEK(filepath.Join(t.TempDir(), "kek.bin"))

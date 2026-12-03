@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -103,9 +104,14 @@ func (s *Server) configureKMIPSurface(ctx context.Context, d Deps, clients KMIPC
 func (s *Server) kmipClientCertificateStanding(d Deps) func(context.Context, string, []byte) error {
 	issuer := append([]byte(nil), s.caCertDER...)
 	return func(ctx context.Context, tenantID string, leafDER []byte) error {
-		if len(issuer) == 0 || crypto.VerifyLeafSignedByCA(leafDER, issuer) != nil {
-			// An external client CA's revocation status is not in our issuer
-			// ledger. The TLS client-CA chain and leaf lifetime still apply.
+		caID, held, err := kmipLeafIssuerID(ctx, d, tenantID, issuer, leafDER)
+		if err != nil {
+			return err
+		}
+		if !held {
+			// An external client CA's revocation status is not in any issuer
+			// ledger trstctl holds. The TLS client-CA chain and leaf lifetime
+			// still apply.
 			return nil
 		}
 		if d.Store == nil || tenantID == "" {
@@ -115,7 +121,7 @@ func (s *Server) kmipClientCertificateStanding(d Deps) func(context.Context, str
 		if err != nil {
 			return fmt.Errorf("server: inspect KMIP client certificate: %w", err)
 		}
-		standing, _, err := issuedCertStatus(ctx, d.Store, tenantID, IssuingCAID(), info.SerialNumber)
+		standing, _, err := issuedCertStatus(ctx, d.Store, tenantID, caID, info.SerialNumber)
 		if err != nil {
 			return fmt.Errorf("server: read KMIP client certificate standing: %w", err)
 		}
@@ -131,6 +137,34 @@ func (s *Server) kmipClientCertificateStanding(d Deps) func(context.Context, str
 		}
 		return nil
 	}
+}
+
+// kmipLeafIssuerID names the issuer ledger a KMIP client leaf belongs to: the
+// built-in issuing CA, or one of the tenant's managed authorities whose
+// certificate signed the leaf. held is false for a leaf from a CA trstctl keeps
+// no revocation state for. A leaf from a managed authority was previously treated
+// as external and never checked, so revoking it did not stop its KMIP access (C0430).
+func kmipLeafIssuerID(ctx context.Context, d Deps, tenantID string, builtInIssuer, leafDER []byte) (caID string, held bool, err error) {
+	if len(builtInIssuer) != 0 && crypto.VerifyLeafSignedByCA(leafDER, builtInIssuer) == nil {
+		return IssuingCAID(), true, nil
+	}
+	if d.Store == nil || tenantID == "" {
+		return "", false, nil
+	}
+	authorities, err := d.Store.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return "", false, fmt.Errorf("server: list the tenant's CA authorities for KMIP client standing: %w", err)
+	}
+	for _, authority := range authorities {
+		block, _ := pem.Decode([]byte(authority.CertificatePEM))
+		if block == nil || block.Type != "CERTIFICATE" {
+			continue
+		}
+		if crypto.VerifyLeafSignedByCA(leafDER, block.Bytes) == nil {
+			return authority.ID, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // KMIPServed reports whether the running server has the KMS-02 KMIP listener

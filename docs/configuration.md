@@ -106,7 +106,8 @@ data directory. The socket directory is removed after a clean stop.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_POSTGRES_MODE` | `bundled` | `bundled` (embedded single-node eval on a manifest-pinned host archive; downloads once and fails closed if unpinned) or `external` (managed cluster; recommended for production). |
-| `TRSTCTL_POSTGRES_DSN` | — | Connection string; **required** when mode is `external`. |
+| `TRSTCTL_POSTGRES_DSN` | — | Connection string; **required** when mode is `external`. A host that is not loopback or a Unix socket must use `sslmode=require` or stronger (`verify-full` with `sslrootcert` is recommended): `disable`, `allow`, `prefer` and a DSN with no `sslmode` (which means `prefer`) let an on-path attacker force a plaintext session, so startup refuses them. |
+| `TRSTCTL_POSTGRES_ALLOW_PLAINTEXT` | `false` | Evaluation only. Lets an external DSN keep a weaker `sslmode` against a non-loopback host (the Compose evaluation stacks set it). Never set it in production. JSON: `postgres.allow_plaintext`. |
 | `TRSTCTL_POSTGRES_REWRAP_OLD_LOGIN_ROLE` | — | Login role used by the retired control-plane build before tenant or deployment key rewrap. The owner disables LOGIN and drains its sessions before the rewrap. |
 | `TRSTCTL_POSTGRES_REWRAP_NEW_LOGIN_ROLE` | — | Distinct login role used by the current control-plane build. It must equal PostgreSQL `session_user`; both login roles must explicitly belong to `trstctl_app`. |
 | `TRSTCTL_POSTGRES_REWRAP_MAINTENANCE_ATTESTATION` | — | Owner's non-secret maintenance acknowledgement for the old-login shutdown. Rewrap refuses an absent acknowledgement, an old role that can log in, a live old session, or any application-role session without this build's exact PostgreSQL application label. These fields correspond to `postgres.rewrap_*` in JSON. |
@@ -2503,6 +2504,8 @@ directory's User (`active` and `roles`), read back, and recorded as
 like the inbound tokens, reloaded when its file changes (A207-L1): rotate it by
 writing the file, and the next write-back carries the new bearer without a
 restart; an unreadable or empty rewrite keeps the last good one.
+A writeback is delivered by tenant, so a tenant whose token has writeback may have only
+that one SCIM token; startup refuses a second token (with or without writeback) for it.
 
 A directory on a private network is reached only through the networks the
 operator lists for that token in `writeback_private_egress_cidrs` (exact private
@@ -2843,7 +2846,7 @@ cryptography lives behind the platform's single crypto boundary.
 | `TRSTCTL_IDEMPOTENCY_RESULT_FLEET_READY` | `false` | Operator assertion that **every** process writing this PostgreSQL database understands `sealed-row-v1` and durable indeterminate claims. After the legacy drain, startup installs a sealed-only PostgreSQL default/constraint. Never enable it while an older writer is running; the ratchet is deliberately incompatible and is not inferred from one node seeing zero rows. |
 | `TRSTCTL_SECRET_ROTATION_HISTORY_FLEET_READY` | `false` | Operator assertion that every older process able to read, export, or write schema-v1 `secret.rotation_schedule.ran` events is stopped. When retained unsafe error details exist, startup stays unready until this is true; it then performs the signed, deterministic live-generation sanitation and installs the v1 write floor. This is a one-way fleet compatibility decision, not a per-pod readiness guess. |
 | `TRSTCTL_SECRETS_ENABLE_API` | `false` | Enables the served `/api/v1/secrets/*` surface, including store, dynamic leases, sharing, CSR-first PKI secret signing, deprecated auditable PKI keypair generation, machine login, sync, and Gitleaks scans. It also enables the Vault/OpenBao-compatible common aliases under `/v1/auth/token/lookup-self`, `/v1/secret/data/*`, `/v1/pki/sign/*`, and `/v1/pki/issue/*`. |
-| `TRSTCTL_SECRETS_AUTH_SECRET_FILE` | unset | Optional HMAC key file for the builtin machine-login token verifier. Setting it also requires the tenant pin and explicit scopes below. The login method otherwise fails closed while other secrets routes continue to work. |
+| `TRSTCTL_SECRETS_AUTH_SECRET_FILE` | unset | Optional HMAC key file for the builtin machine-login token verifier. An existing file must hold at least 32 bytes (for example `head -c 32 /dev/urandom > file`); a shorter key is refused at startup. Setting it also requires the tenant pin and explicit scopes below. The login method otherwise fails closed while other secrets routes continue to work. |
 | `TRSTCTL_SECRETS_AUTH_TOKEN_TENANT_ID` | unset | Exact tenant UUID allowed to use the builtin HMAC token authority. One deployment-wide verifier is never implicitly trusted across tenants. Required with `TRSTCTL_SECRETS_AUTH_SECRET_FILE`. |
 | `TRSTCTL_SECRETS_AUTH_TOKEN_SCOPES` | unset | Comma-separated least-privilege API permissions returned by the builtin token exchange, for example `secrets:read`. Required and non-empty with `TRSTCTL_SECRETS_AUTH_SECRET_FILE`; there is no implicit wildcard or inert empty grant. |
 | `TRSTCTL_SECRETS_GITLEAKS_BIN` | unset | Absolute path to the pinned Gitleaks `v8.27.2` binary used by `POST /api/v1/secrets/scans`, outside every scan root. An absolute `TRSTCTL_GITLEAKS_BIN` is also accepted. Run `tools/gitleaks/install.sh` during image build or host provisioning to install the supported checksum-verified release tarball. Served scans do not search the working directory or `PATH`; a missing binary makes requests fail closed with `503`. |
@@ -3536,6 +3539,9 @@ must chain roles: its leases are issued without the session policy, read
 session's expiry, the longest AWS lets a chained session run. It is refused
 together with `revoke_with_deny_policy`, whose denial on the lease's role does not
 reach a session chained into another role, and on any other provider type.
+It is also refused on a provider whose access-gateway binding has `service: sts`: the
+gateway's STS session forwards only `GetCallerIdentity`, `GetAccessKeyInfo` and
+`DecodeAuthorizationMessage`, and never `AssumeRole` or another credential-issuing action.
 
 #### Signed webhook, Parameter Store and Netlify targets
 
@@ -4168,7 +4174,8 @@ existing users in `rotation_accounts` (A240).
 
 For SAP HANA (A239, `hana`), set `admin_dsn_ref` to a go-hdb URL
 (`hdb://<user>:<password>@<host>:<port>`, the tenant database's SQL port; TLS options go in
-its query) of an administrator with `USER ADMIN`, `SESSION ADMIN` and `CATALOG READ` who
+its query; a host that is not loopback is always reached over TLS verified against the system roots, or the CA
+the provider pins with `tls_ca_ref`, and the HANA server must offer TLS) of an administrator with `USER ADMIN`, `SESSION ADMIN` and `CATALOG READ` who
 holds the bound roles `WITH ADMIN OPTION`, and `role_bindings` to existing HANA roles per
 allowed role, as HANA stores them. Each lease is an upper-case user granted exactly those
 roles, with no password lifetime; revocation deactivates it, disconnects its sessions and
@@ -4575,7 +4582,7 @@ production full backups require an operator-held encryption key.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` | unset | Raw key-material file (normally 32 random bytes, never itself copied into the backup) used to AES-256-GCM-encrypt every sensitive full-backup artifact. Required for `--full-backup-dir` unless the override below is set. |
+| `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` | unset | Raw key-material file (32 random bytes, for example `head -c 32 /dev/urandom`, never itself copied into the backup; a new full backup refuses a file shorter than 32 bytes, while a restore still reads the shorter key an older backup used) used to AES-256-GCM-encrypt every sensitive full-backup artifact. Required for `--full-backup-dir` unless the override below is set. |
 | `TRSTCTL_BACKUP_ALLOW_UNENCRYPTED` | `false` | Break-glass override that permits an unencrypted full backup for a lab/export case. The choice is recorded in the backup manifest so an auditor can see the locked box was not used. |
 | `TRSTCTL_BACKUP_DIRECTORY` | unset | Full-backup directory the served integrity check and scheduled full-set restore drill read. Empty means the control plane reports backup automation as externally managed. |
 | `TRSTCTL_BACKUP_DRILL_INTERVAL` | `24h` | Scheduled full restore cadence. `0` explicitly disables scheduling; malformed durations fail startup. Equivalent config key: `backup.drill_interval`. |
@@ -4743,7 +4750,7 @@ stays in the inventory but cannot be changed until that provider returns.
 | `TRSTCTL_MANAGED_KEYS_ENABLED` | `false` | Enables licensed managed-key event/outbox assembly. When false, the routes fail closed; no provider is constructed. |
 | `TRSTCTL_MANAGED_KEYS_PROVIDER` | `aws` | Default custody provider: `aws`, `azure-key-vault`, `gcp-kms`, `pkcs11`, `tpm2`, or `yubihsm2`; a key goes to it when the request does not name one. Selection is startup-static ordinary interface injection, not a runtime plugin engine. |
 | `TRSTCTL_MANAGED_KEYS_PROVIDERS` | the provider above | Comma-separated providers the deployment runs at once; each one's settings below are required. |
-| `TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS` | unset | Comma-separated `<tenant-id>:<provider>` pins; a pinned tenant's keys go only to its provider. |
+| `TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS` | unset | Comma-separated `<tenant-id>:<provider>` pins; a pinned tenant's keys go only to its provider. The tenant ID must be the canonical lowercase hyphenated UUID; any other spelling is refused at startup because it would pin nobody. |
 | `TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS` | `tpm2:4`, `yubihsm2:16`, `pkcs11:32`, cloud providers `100` | Comma-separated `<provider>:<limit>` pairs: how many managed keys one tenant may hold under that provider (1 to 100000). |
 | `TRSTCTL_MANAGED_KEYS_AWS_REGION` | unset | AWS region for KMS, for example `us-east-1`. Required when enabled. |
 | `TRSTCTL_MANAGED_KEYS_AWS_ENDPOINT` | unset | Optional absolute HTTPS endpoint override, used for VPC endpoints or partitions. Leave unset for regional AWS KMS. |
@@ -4937,7 +4944,7 @@ two ways:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_SIGNER_MODE` | `child` | `child`: the control plane supervises `trstctl-signer` as a child process (single binary). `external`: it connects to a **separately deployed** signer service over a UDS (`TRSTCTL_SIGNER_SOCKET`) or, across nodes, mTLS (`TRSTCTL_SIGNER_MTLS_ADDRESS`). |
-| `TRSTCTL_SIGNER_SOCKET` | — | The signer's Unix-domain socket. In `external` mode set **either** this **or** `TRSTCTL_SIGNER_MTLS_ADDRESS`; in `child` mode a temp socket is used if unset. |
+| `TRSTCTL_SIGNER_SOCKET` | — | The signer's Unix-domain socket. In `external` mode set **either** this **or** `TRSTCTL_SIGNER_MTLS_ADDRESS`; in `child` mode, if unset, the control plane creates a private `0700` directory with a random name under the temp directory and puts the socket there (removed on exit). An operator-chosen socket must sit in a directory only the service account can use: the signer sets its parent directory to `0700`. |
 | `TRSTCTL_SIGNER_CALL_TIMEOUT` | `10s` | Bounds every signer RPC that lacks a tighter caller deadline (OPS-TIMEOUTS-001), so a hung signer fails closed instead of stalling issuance. Accepts `1s`..`2m`. |
 | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys` | Directory where the signer **seals its keys at rest** (child mode passes it to the signer; in external mode set it on the signer service). |
 | `TRSTCTL_SIGNER_AUTH_SECRET_FILE` | `data/signer/sign-auth.bin` | Signer-side content-authorization verifier secret. The signer uses it to verify dual-control tokens before using privileged handles. Do not mount it into the control plane in production. |
@@ -5170,7 +5177,7 @@ single-node deployments are unaffected.
 | --- | --- | --- |
 | `TRSTCTL_CA_GOVERNANCE_MODE` | `standard` | `standard` (or unset): the controls are independent. `regulated`: fail startup unless the policy gate, four-eyes dual control, a bound default profile, revocation publication, and any declared FIPS requirement are **all** present together. |
 | `TRSTCTL_CA_REQUIRE_FIPS` | `false` | In `regulated` mode, additionally require the FIPS 140-3 module to be active (build with `GOFIPS140=v1.0.0` or run with `GODEBUG=fips140=on`); otherwise startup fails closed. Ignored outside regulated mode. |
-| `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. |
+| `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. |
 | `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |
 | `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` | unset | HTTP(S) origin published in managed CA leaves for the exact issuer's CRL and OCSP URLs. Use a relying-party-reachable control-plane address. Required before managed CA leaf issuance in `regulated` mode; without it, `standard` mode issues leaves with no managed CA status pointer. |
 
@@ -5435,7 +5442,9 @@ relay's TLS discovery sweep returns the public bytes of each leaf it finds and o
 four issuers served after it, the control plane keeps only bytes that hash to what the
 relay reported, and the revocation health scheduler checks each such certificate's own
 serial at its CRL distribution points and OCSP responders against the served issuer that
-signed it (up to 256 scanned certificates per tenant per sweep). A `cloud_certificate`
+signed it, when the tenant already holds that issuer or it is signed by one the tenant
+holds (a certificate and CA a scanned host made for itself are never probed); up to 256
+scanned certificates per tenant per sweep. A `cloud_certificate`
 discovery run keeps the same public bytes under the same rule: the certificate the
 provider returned, only when it hashes to the certificate it listed, and up to four
 issuers returned after it. AWS ACM and GCP Certificate Manager return the chain; Azure

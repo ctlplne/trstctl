@@ -105,8 +105,8 @@ func newGCPKMSSource(cfg GCPKMSSourceConfig) (*gcpKMSSource, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("%w: address must be an http(s) URL with no path", errGCPKMSSourceConfig)
 	}
-	if u.Scheme == "http" && !cfg.AllowInsecureLoopback {
-		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback", errGCPKMSSourceConfig)
+	if u.Scheme == "http" && (!cfg.AllowInsecureLoopback || !netsec.IsLoopbackHost(u.Hostname())) {
+		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback and a loopback host", errGCPKMSSourceConfig)
 	}
 	if cfg.MaxObjects <= 0 {
 		cfg.MaxObjects = gcpKMSSourceMaxVersions

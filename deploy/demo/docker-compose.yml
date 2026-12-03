@@ -201,6 +201,9 @@ services:
       TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS: "discovery.run,endpoint.verify,connector.test"
       TRSTCTL_POSTGRES_MODE: external
       TRSTCTL_POSTGRES_DSN: "postgres://trstctl:trstctl_demo@postgres:5432/trstctl?sslmode=disable"
+      # EVAL ONLY: the DSN above is plaintext to a container on this Compose network;
+      # a production DSN uses sslmode=require or verify-full and leaves this unset.
+      TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: "true"
       TRSTCTL_NATS_MODE: external
       TRSTCTL_NATS_URL: "nats://nats:4222"
       # The demo's isolated NATS listener is local to this Compose network.
@@ -497,6 +500,9 @@ services:
     environment:
       TRSTCTL_POSTGRES_MODE: external
       TRSTCTL_POSTGRES_DSN: "postgres://trstctl:trstctl_demo@postgres:5432/trstctl?sslmode=disable"
+      # EVAL ONLY: the DSN above is plaintext to a container on this Compose network;
+      # a production DSN uses sslmode=require or verify-full and leaves this unset.
+      TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: "true"
       TRSTCTL_NATS_MODE: external
       TRSTCTL_NATS_URL: "nats://nats:4222"
       # The seed joins the same isolated evaluation broker as the control plane.

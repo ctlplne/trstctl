@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -179,6 +180,9 @@ func TestServedScannedCertificateRevocationIsProbedAgainstItsServedIssuer(t *tes
 		t.Fatalf("kept chain = %+v err=%v; want the served CA", chains, err)
 	}
 
+	// The tenant holds this issuer: scanned leaves are probed only under a CA the
+	// tenant already has (C0474), not under one the scanned host brought itself.
+	registerScannedIssuer(t, h, f)
 	if _, err := h.srv.RunRevocationHealthOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +258,42 @@ func TestServedScannedCertificateRevocationIsProbedAgainstItsServedIssuer(t *tes
 	status, body = secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/revocation/health", token, nil)
 	if status != http.StatusOK || strings.Contains(string(body), `"scope":"certificate"`) {
 		t.Fatalf("endpoint health listed certificate checks: %d %s", status, body)
+	}
+}
+
+func registerScannedIssuer(t *testing.T, h *roleHarness, f scannedRevocationFixture) {
+	t.Helper()
+	caInfo, err := certinfo.Inspect(f.caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.InsertCAAuthority(t.Context(), store.CAAuthority{
+		TenantID: h.tenant, CommonName: "A211 Scanned Issuing CA", Kind: "root", Status: "active",
+		CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.caDER})), Serial: caInfo.SerialNumber,
+	}); err != nil {
+		t.Fatalf("register the tenant's issuer: %v", err)
+	}
+}
+
+// C0474: a scanned host can serve a leaf together with a CA it made itself, and the two
+// verify each other. Its CRL and OCSP URLs are then not probed: the relay would
+// otherwise request whatever address the certificate names.
+func TestServedScannedCertificateWithAnUnknownIssuerIsNotProbed(t *testing.T) {
+	ctx := t.Context()
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork},
+		[]string{relay.KindDiscoveryRun, relay.KindRevocationProbe}, func(d *Deps) { d.ProbeScannedCertificates = true })
+	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "a211-test", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	f := newScannedRevocationFixture(t)
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "certs:read")
+	sweepScannedListener(t, h, f, token)
+	stored, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, f.leaf.SHA256Fingerprint)
+	if err != nil || len(stored.CertificateDER) == 0 {
+		t.Fatalf("the sweep did not keep the served leaf (%v)", err)
+	}
+	if n, err := h.srv.RunRevocationHealthOnce(ctx); err != nil || n != 0 {
+		t.Fatalf("scheduler queued %d endpoints (%v) for a scanned leaf whose issuer the tenant does not hold", n, err)
 	}
 }
 

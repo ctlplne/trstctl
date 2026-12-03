@@ -37,6 +37,19 @@ func OpenHANAExecutorWithTransport(ctx context.Context, raw []byte, transport *D
 }
 
 func hanaProfileDB(target dbdsn.Target, transport *DatabaseTransport) (*sql.DB, error) {
+	config, err := hanaProfileConfig(target, transport)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := hdb.NewConfigConnector(config)
+	if err != nil {
+		return nil, errors.New("dynsecret hana: open native connection failed")
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// hanaProfileConfig builds the native connector configuration, including its TLS.
+func hanaProfileConfig(target dbdsn.Target, transport *DatabaseTransport) (*hdb.ConnectorConfig, error) {
 	policy := databaseTransport(transport)
 	if target.CAFile != "" && len(policy.CAPEM) == 0 {
 		return nil, dbdsn.ErrTrust
@@ -56,7 +69,15 @@ func hanaProfileDB(target dbdsn.Target, transport *DatabaseTransport) (*sql.DB, 
 	config.ReadTimeout, config.WriteTimeout = config.DialTimeout, config.DialTimeout
 	pingInterval, _ := strconv.Atoi(target.Options["pingInterval"])
 	config.PingInterval = time.Duration(pingInterval) * time.Second
-	if len(policy.CAPEM) != 0 || policy.ServerName != "" || target.Options["TLSServerName"] != "" || target.Options["TLSInsecureSkipVerify"] != "" {
+	// TLS is on whenever the operator gave any trust hint, and also for every host
+	// that is not loopback: a DSN with no hint no longer means a plaintext session
+	// that carries each leased password across the network (N0179). With no pinned CA
+	// the system roots verify the host named in the DSN.
+	hostOnly, _, splitErr := net.SplitHostPort(config.Host)
+	if splitErr != nil {
+		hostOnly = config.Host
+	}
+	if len(policy.CAPEM) != 0 || policy.ServerName != "" || target.Options["TLSServerName"] != "" || target.Options["TLSInsecureSkipVerify"] != "" || !netsec.IsLoopbackHost(hostOnly) {
 		name := policy.ServerName
 		if option := target.Options["TLSServerName"]; option != "" {
 			parsed, _ := dbdsn.HostName(option)
@@ -74,11 +95,7 @@ func hanaProfileDB(target dbdsn.Target, transport *DatabaseTransport) (*sql.DB, 
 		}
 		config.TLSConfig = tlsConfig
 	}
-	connector, err := hdb.NewConfigConnector(config)
-	if err != nil {
-		return nil, errors.New("dynsecret hana: open native connection failed")
-	}
-	return sql.OpenDB(connector), nil
+	return config, nil
 }
 
 type hanaProfileDial struct {

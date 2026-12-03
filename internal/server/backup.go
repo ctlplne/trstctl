@@ -418,7 +418,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return backup.FullManifest{}, fmt.Errorf("create full backup dir: %w", err)
 	}
-	enc, err := fullBackupEncryptionFromConfig(cfg)
+	enc, err := fullBackupEncryptionForNewBackup(cfg)
 	if err != nil {
 		return backup.FullManifest{}, err
 	}
@@ -1490,6 +1490,29 @@ func fullBackupEncryptionFromConfig(cfg *config.Config) (*fullBackupEncryption, 
 	}
 	enc.key = key
 	enc.keyID = keyID
+	return enc, nil
+}
+
+// minFullBackupKeyBytes is the shortest encryption key file a new full backup
+// accepts. The key is hashed once into the AES key and its 64-bit identifier is
+// published in the manifest, so a passphrase-grade file could be guessed offline
+// from a stolen backup (C0459).
+const minFullBackupKeyBytes = 32
+
+// fullBackupEncryptionForNewBackup reads the configured key like
+// fullBackupEncryptionFromConfig and refuses a file shorter than 32 bytes before a
+// new backup is written. Restores keep accepting any non-empty key, so a backup an
+// older version made under a shorter key can still be restored and then replaced.
+func fullBackupEncryptionForNewBackup(cfg *config.Config) (*fullBackupEncryption, error) {
+	enc, err := fullBackupEncryptionFromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if enc.enabled() && len(enc.key) < minFullBackupKeyBytes {
+		n := len(enc.key)
+		enc.wipe()
+		return nil, fmt.Errorf("full-backup encryption key file %q holds %d bytes; a new backup needs at least %d random bytes (for example `head -c 32 /dev/urandom > key`)", cfg.Backup.EncryptionKeyFile, n, minFullBackupKeyBytes)
+	}
 	return enc, nil
 }
 

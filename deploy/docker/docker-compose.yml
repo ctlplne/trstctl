@@ -174,6 +174,9 @@ services:
       # source the DSN from a Secret and use sslmode=require with the server's CA —
       # the Helm chart (deploy/helm/trstctl) does exactly this. See the file banner.
       TRSTCTL_POSTGRES_DSN: "postgres://trstctl:trstctl@postgres:5432/trstctl?sslmode=disable"
+      # EVAL ONLY: the DSN above is plaintext to a container on this Compose network;
+      # a production DSN uses sslmode=require or verify-full and leaves this unset.
+      TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: "true"
       TRSTCTL_NATS_MODE: external
       TRSTCTL_NATS_URL: "nats://nats:4222"
       TRSTCTL_NATS_NKEY_SEED_FILE: /data/natsauth/nats.seed

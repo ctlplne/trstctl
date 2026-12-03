@@ -78,7 +78,7 @@ func TestServedCARolloverIsDraftedAtTheBandAndWaitsForAPerson(t *testing.T) {
 	}
 	authorities := listRolloverAuthorities(t, h, operator)
 	draft := authorities[near.ID].RolloverDraft
-	if draft == nil || draft.CeremonyID == "" || draft.CeremonyStatus != "pending" || draft.Approvals != 0 || draft.Threshold != 1 ||
+	if draft == nil || draft.CeremonyID == "" || draft.CeremonyStatus != "pending" || draft.Approvals != 0 || draft.Threshold != 2 ||
 		draft.BandMonths > 12 || draft.TTLSeconds != int64((200*24*time.Hour).Seconds()) ||
 		!strings.Contains(draft.Reason, "Scheduled rollover: rollover near root") {
 		t.Fatalf("near root draft = %+v; want a pending re-key ceremony with the reviewed plan", draft)
@@ -104,6 +104,14 @@ func TestServedCARolloverIsDraftedAtTheBandAndWaitsForAPerson(t *testing.T) {
 	if got := listRolloverAuthorities(t, h, operator)[near.ID]; got.Status != "active" || got.SignerHandle != near.SignerHandle {
 		t.Fatalf("approval alone rotated the authority: %+v", got)
 	}
+	// C0485: the calendar opened this ceremony, so one approval is not two people.
+	// One issuers:write holder approving and executing alone must be refused.
+	if code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/"+near.ID+"/rekey", approver, "rollover-solo-execute", map[string]any{
+		"ceremony_id": draft.CeremonyID, "ttl_seconds": draft.TTLSeconds, "reason": draft.Reason,
+	}); code == http.StatusCreated {
+		t.Fatalf("a calendar-drafted re-key ran on a single approval: %d %s", code, raw)
+	}
+	approveCACeremony(t, h, operator, draft.CeremonyID, 2, "rollover-draft-approval-2")
 
 	code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/"+near.ID+"/rekey", operator, "rollover-execute", map[string]any{
 		"ceremony_id": draft.CeremonyID, "ttl_seconds": draft.TTLSeconds, "reason": draft.Reason,

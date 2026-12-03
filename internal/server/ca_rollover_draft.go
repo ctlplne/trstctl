@@ -31,6 +31,10 @@ var caRolloverNamespace = uuid.MustParse("4d2b7e1c-9a63-5f08-b1c4-6e0a3f8d2c57")
 // caCalendarActor opens drafted ceremonies.
 const caCalendarActor = "trstctl:ca-calendar"
 
+// caCalendarMinApprovals is the approval count a calendar-drafted ceremony needs at
+// minimum: the calendar opens it, so two people must still approve (C0485).
+const caCalendarMinApprovals = 2
+
 // RunCARolloverDraftsOnce drafts a re-key ceremony for each active authority
 // inside the configured band that has no live draft, and returns how many
 // drafts it recorded.
@@ -135,9 +139,13 @@ func (s *Server) openRolloverCeremony(ctx context.Context, h *caHierarchyService
 		lifetime = lifetime.Truncate(time.Hour)
 	}
 	ttl := int64(lifetime / time.Second)
+	// The calendar is not a person, so it cannot be one of the two people the
+	// default floor promises (an opener plus an approver). Require two human
+	// approvals here, so one issuers:write holder cannot approve and run the
+	// re-key alone (C0485).
 	threshold := h.minApprovals
-	if threshold < 1 {
-		threshold = 1
+	if threshold < caCalendarMinApprovals {
+		threshold = caCalendarMinApprovals
 	}
 	req := api.CACeremonyStartRequest{
 		Operation: "rekey_ca", AuthorityID: authority.ID, Threshold: threshold,

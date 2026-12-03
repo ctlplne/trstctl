@@ -977,6 +977,9 @@ func validateDynamicProvider(where string, c DynamicSecretProviderConfig) []erro
 			if c.Gateway.Service != "s3" && c.Gateway.Service != "sts" {
 				errs = append(errs, fmt.Errorf("%s gateway service must be s3 or sts", where))
 			}
+			if c.Gateway.Service == "sts" && c.AllowRoleChaining {
+				errs = append(errs, fmt.Errorf("%s gateway service sts can't be combined with allow_role_chaining: a gateway user could chain into another role and receive its credentials", where))
+			}
 			if !awsHoneyRegion.MatchString(c.Gateway.Region) {
 				errs = append(errs, fmt.Errorf("%s gateway region must be explicit", where))
 			}

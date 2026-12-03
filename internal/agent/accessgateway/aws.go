@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -124,6 +125,26 @@ func maskCredentialHead(head []byte, size int, literals ...[]byte) []byte {
 	return masked
 }
 
+// stsActionAllowed reports whether an STS request names only an action that issues no
+// credentials. The gateway signs whatever it is sent with the vaulted session, so an
+// unfiltered STS session lets its user call AssumeRole (or another issuing action) and
+// receive raw credentials the gateway promised to keep from them (C0239). The Action
+// may be in the query or the form body; an action named twice, or none, is refused.
+func stsActionAllowed(r *http.Request, body []byte) bool {
+	actions := append([]string(nil), r.URL.Query()["Action"]...)
+	if form, err := url.ParseQuery(string(body)); err == nil {
+		actions = append(actions, form["Action"]...)
+	}
+	if len(actions) != 1 {
+		return false
+	}
+	switch actions[0] {
+	case "GetCallerIdentity", "GetAccessKeyInfo", "DecodeAuthorizationMessage":
+		return true
+	}
+	return false
+}
+
 func serveAWS(ctx context.Context, client net.Conn, raw []byte, upstream httpUpstream, service, region string, deadline time.Time, dial func(context.Context, string, string) (net.Conn, error), rec *connRecorder) error {
 	material, err := parseAWSGatewayMaterial(raw)
 	secret.Wipe(raw)
@@ -145,6 +166,10 @@ func serveAWS(ctx context.Context, client net.Conn, raw []byte, upstream httpUps
 		if err != nil || len(body) > snowflakeRequestBytes {
 			w.Header().Set("Connection", "close")
 			http.Error(w, "cloud request exceeds its bound", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if service == "sts" && !stsActionAllowed(r, body) {
+			http.Error(w, "this STS session forwards identity lookups only; it does not issue credentials", http.StatusForbidden)
 			return
 		}
 		// Query auth is removed by the signer; record only the method/path/body,

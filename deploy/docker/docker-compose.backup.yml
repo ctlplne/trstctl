@@ -12,6 +12,8 @@ services:
     environment:
       TRSTCTL_POSTGRES_MODE: external
       TRSTCTL_POSTGRES_DSN: ${TRSTCTL_DR_POSTGRES_DSN:?set the source PostgreSQL DSN}
+      # A non-loopback DSN needs sslmode=require or stronger; set this to true only for a lab DSN.
+      TRSTCTL_POSTGRES_ALLOW_PLAINTEXT: ${TRSTCTL_DR_POSTGRES_ALLOW_PLAINTEXT:-false}
       TRSTCTL_NATS_MODE: external
       TRSTCTL_NATS_URL: ${TRSTCTL_DR_NATS_URL:?set the source NATS URL}
       TRSTCTL_NATS_REPLICAS: "1"

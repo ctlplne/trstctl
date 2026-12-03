@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/reconcile/canon"
 	"trstctl.com/trstctl/internal/reconcile/canon/reducers"
 	"trstctl.com/trstctl/internal/secrettext"
@@ -91,8 +92,8 @@ func newAzureKVKeySource(cfg AzureKVKeySourceConfig) (*azureKVKeySource, error) 
 	if cfg.AuthorityID == "" || err != nil || vault.Host == "" || (vault.Scheme != "https" && vault.Scheme != "http") || vault.Path != "" || vault.RawQuery != "" {
 		return nil, fmt.Errorf("%w: authority id and a vault URL with no path required", errAzureKVSourceConfig)
 	}
-	if vault.Scheme == "http" && !cfg.AllowInsecureLoopback {
-		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback", errAzureKVSourceConfig)
+	if vault.Scheme == "http" && (!cfg.AllowInsecureLoopback || !netsec.IsLoopbackHost(vault.Hostname())) {
+		return nil, fmt.Errorf("%w: plain http needs allow_insecure_loopback and a loopback host", errAzureKVSourceConfig)
 	}
 	if strings.TrimSpace(cfg.TokenFile) == "" {
 		return nil, fmt.Errorf("%w: token_file required", errAzureKVSourceConfig)
