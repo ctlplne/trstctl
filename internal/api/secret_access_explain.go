@@ -182,14 +182,28 @@ func (a *API) explainSecretAccess(ctx context.Context, tenantID, subject, secret
 		acl.Detail = "the Vault ACL policies named for its roles do not allow " + capability + " on " + kvPath
 	}
 
-	reference := environment
-	if reference.Allowed {
-		reference.Detail += "; the configuration that keeps the reference still needs its own route's permission"
+	referencePermission := secretAccessLayer{Layer: secretAccessLayerPermission, Allowed: who.can(authz.SecretsRead)}
+	if referencePermission.Allowed {
+		referencePermission.Detail = "its " + secretAccessCredentialsNoun(who.credentials) + " grant secrets:read"
+	} else {
+		referencePermission.Detail = "its " + secretAccessCredentialsNoun(who.credentials) + " do not grant secrets:read"
+	}
+	referenceEnvironment := environment
+	if scope.InProject && scope.Restricted && write {
+		referenceEnvironment.Allowed = scope.CanRead
+		if scope.CanRead {
+			referenceEnvironment.Detail = "a member granted restricted environment " + scope.Environment + " with read access"
+		} else {
+			referenceEnvironment.Detail = "no read grant for restricted environment " + scope.Environment
+		}
+	}
+	if referenceEnvironment.Allowed {
+		referenceEnvironment.Detail += "; the configuration that keeps the reference still needs its own route's permission"
 	}
 	resp.Surfaces = []secretAccessSurface{
 		secretAccessSurfaceOf("native", permission, environment),
 		secretAccessSurfaceOf("vault_kv", kvPermission, environment, acl),
-		secretAccessSurfaceOf("reference", reference),
+		secretAccessSurfaceOf("reference", referencePermission, referenceEnvironment),
 	}
 	return resp, nil
 }

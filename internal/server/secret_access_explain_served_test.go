@@ -19,8 +19,8 @@ import (
 // roles. The explain names, per surface, the layer that denies, and each
 // verdict is what the surface itself then does: an outsider with
 // secrets:read is denied by the environment on all three surfaces; a member
-// without secrets:read is denied by its permission on the native and KV
-// surfaces while its reference is allowed; a member with secrets:read reads
+// without secrets:read is denied by its permission on every read surface;
+// a member with secrets:read reads
 // natively and over KV until a Vault ACL policy denies the path, when the
 // explain names the ACL policy for KV alone and the KV read is refused.
 func TestServedSecretAccessExplainNamesTheDenyingLayerA235L4(t *testing.T) {
@@ -116,14 +116,13 @@ func TestServedSecretAccessExplainNamesTheDenyingLayerA235L4(t *testing.T) {
 		t.Fatalf("the outsider set up a reference into stage: HTTP %d %s", status, raw)
 	}
 
-	// A member without secrets:read: its permission denies the native and KV
-	// reads; its membership allows the reference.
+	// A member without secrets:read cannot create a reference that would read it.
 	_, got = explain("a235l4-noread")
-	want("a235l4-noread", got, "denied by permission", "denied by permission", "allowed")
+	want("a235l4-noread", got, "denied by permission", "denied by permission", "denied by permission")
 	call(noRead, http.MethodGet, "/api/v1/secrets/store/"+name, nil, http.StatusForbidden)
 	vaultServedRequest(t, h, noRead, http.MethodGet, "/v1/secret/data/"+name, nil, http.StatusForbidden)
-	if status, raw := reference(noRead, "webhook"); status != http.StatusCreated {
-		t.Fatalf("a stage member's reference was refused: HTTP %d %s", status, raw)
+	if status, raw := reference(noRead, "webhook"); status != http.StatusForbidden {
+		t.Fatalf("a stage member without read access created a reference: HTTP %d %s", status, raw)
 	}
 
 	// A member with secrets:read reads natively and over KV ...
@@ -163,7 +162,7 @@ func TestServedSecretAccessExplainNamesTheDenyingLayerA235L4(t *testing.T) {
 	if credentials != "member" {
 		t.Fatalf("a tenant member's credentials read %q, want member", credentials)
 	}
-	want("a235l4-person", got, "denied by permission", "denied by permission", "allowed")
+	want("a235l4-person", got, "denied by permission", "denied by permission", "denied by permission")
 
 	// The explain is not the subject's to read without access:read, and it
 	// names only a secret of the project.
