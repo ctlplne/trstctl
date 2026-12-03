@@ -83,12 +83,27 @@ runs:
           fi
         done
 
-        # pull_request_target can expose upstream secrets while a fork controls
-        # the proposed code. Refuse fork PRs locally before requesting OIDC; the
-        # server's allowed_owners check remains the cryptographic boundary.
+        # The API token or the OIDC bearer goes to this URL, so it is checked
+        # before either exists: https only, or plain http to this runner's own
+        # loopback. curl is held to the same scheme, so a URL without a scheme
+        # cannot fall back to http.
+        case "$TRSTCTL_URL" in
+          https://?*) TRSTCTL_PROTO='=https' ;;
+          http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]|http://\[::1\][:/]*) TRSTCTL_PROTO='=http' ;;
+          *)
+            echo "::error::'url' must be an https:// URL (plain http is accepted only for 127.0.0.1, localhost or [::1])" >&2
+            exit 1 ;;
+        esac
+
+        # pull_request_target can expose upstream secrets while another
+        # repository controls the proposed code. Refuse, before requesting OIDC,
+        # every pull request whose head is not this same repository: a fork, a
+        # deleted fork (head.repo is null) and a cross-repository head that is
+        # not itself a fork all fail this test. The server's allowed_owners
+        # check remains the cryptographic boundary.
         if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] || [ "${GITHUB_EVENT_NAME:-}" = "pull_request_target" ]; then
-          if jq -e '.pull_request.head.repo.fork == true' "$GITHUB_EVENT_PATH" >/dev/null; then
-            echo "::error::attested issuance is refused for pull_request events whose .head.repo.fork is true" >&2
+          if ! jq -e '(.pull_request.head.repo.id | type) == "number" and .pull_request.head.repo.id == .pull_request.base.repo.id and .pull_request.head.repo.fork != true' "$GITHUB_EVENT_PATH" >/dev/null; then
+            echo "::error::attested issuance is refused for pull_request events whose head is not this same repository (a fork, a deleted fork or another repository)" >&2
             exit 1
           fi
         fi
@@ -123,7 +138,7 @@ runs:
         fi
         openssl ec -in "$TRSTCTL_OUT_DIR/key.pem" -pubout -out "$TRSTCTL_OUT_DIR/public.pem"
 
-        OIDC_JWT="$(curl --fail --silent --show-error \
+        OIDC_JWT="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
           -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
           "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${TRSTCTL_AUDIENCE}" | jq -r '.value')"
 
@@ -148,7 +163,8 @@ runs:
             --argjson pubkey "$PUBKEY_JSON" \
             --argjson ttl "$TRSTCTL_TTL_SECONDS" \
             '{method: $method, payload_base64: $payload, public_key_pem: $pubkey, ttl_seconds: $ttl}' \
-          | curl --silent --show-error --output "$TRSTCTL_OUT_DIR/response.json" --write-out '%{http_code}' \
+          | curl --silent --show-error --proto "$TRSTCTL_PROTO" --connect-timeout 10 --max-time 120 \
+            --output "$TRSTCTL_OUT_DIR/response.json" --write-out '%{http_code}' \
             -X POST "${TRSTCTL_URL%/}/api/v1/workloads/attested-issuance" \
             "${AUTH_ARGS[@]}" \
             -H "Content-Type: application/json" \

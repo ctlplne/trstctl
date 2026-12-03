@@ -72,8 +72,11 @@ claims. On the server, `allowed_owner_ids` checks the signed `repository_owner_i
 and `allowed_repository_ids` checks the signed `repository_id`. Both apply within
 the configured issuer's namespace. A repository ID follows the repository after
 a transfer. Add an owner ID pin to restrict the permitted destination owners.
-The Action also reads GitHub's event document and refuses fork pull requests
-before requesting OIDC.
+The Action also reads GitHub's event document and, before requesting OIDC,
+refuses every pull request whose head is not this same repository: a fork, a
+deleted fork and a head in another repository. It sends its credential only to
+an `https://` URL (plain `http://` is accepted for `127.0.0.1`, `localhost` and
+`[::1]` only).
 
 For a source reporting `immutable_pin_required`, follow the
 [CLI repair workflow](../../docs/cli.md#add-ids-to-an-existing-github-oidc-trust-source)

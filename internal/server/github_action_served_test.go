@@ -216,19 +216,41 @@ func TestShippedGitHubActionRunsAgainstServedDeploymentAUD47(t *testing.T) {
 
 	// The local guard is defense in depth before OIDC acquisition; the server's
 	// allowed_owners verifier above remains the signed-token boundary.
-	forkEvent := filepath.Join(t.TempDir(), "fork.json")
-	if err := os.WriteFile(forkEvent, []byte(`{"pull_request":{"head":{"repo":{"fork":true}}}}`), 0o600); err != nil {
-		t.Fatal(err)
+	// C0190: every pull request whose head is not this same repository is
+	// refused, including a deleted fork (head.repo null) and a head in another
+	// repository that is not itself a fork. A same-repository head proceeds.
+	for name, event := range map[string]string{
+		"fork":                       `{"pull_request":{"head":{"repo":{"id":2,"fork":true}},"base":{"repo":{"id":1}}}}`,
+		"deleted fork":               `{"pull_request":{"head":{"repo":null},"base":{"repo":{"id":1}}}}`,
+		"other repository, not fork": `{"pull_request":{"head":{"repo":{"id":2,"fork":false}},"base":{"repo":{"id":1}}}}`,
+		"no repository ids":          `{"pull_request":{"head":{"repo":{"fork":false}},"base":{"repo":{}}}}`,
+	} {
+		eventPath := filepath.Join(t.TempDir(), "event.json")
+		if err := os.WriteFile(eventPath, []byte(event), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, eventName := range []string{"pull_request", "pull_request_target"} {
+			env := append(append([]string{}, baseEnv...),
+				"TRSTCTL_OUT_DIR="+t.TempDir(), "GITHUB_OUTPUT="+filepath.Join(t.TempDir(), "github-output"),
+				"GITHUB_EVENT_NAME="+eventName, "GITHUB_EVENT_PATH="+eventPath)
+			output, err := runShippedGitHubActionAUD47(t, script, env)
+			if err == nil || !strings.Contains(output, "head is not this same repository") {
+				t.Fatalf("%s (%s) was not refused before OIDC: err=%v\n%s", name, eventName, err, output)
+			}
+		}
 	}
-	forkEnv := append(append([]string{}, baseEnv...),
-		"TRSTCTL_OUT_DIR="+t.TempDir(), "GITHUB_OUTPUT="+filepath.Join(t.TempDir(), "github-output"),
-		"GITHUB_EVENT_NAME=pull_request", "GITHUB_EVENT_PATH="+forkEvent)
-	output, forkErr := runShippedGitHubActionAUD47(t, script, forkEnv)
-	if forkErr == nil || !strings.Contains(output, ".head.repo.fork is true") {
-		t.Fatalf("fork pull request was not refused before OIDC: err=%v\n%s", forkErr, output)
+	// C0190: the bearer never goes to a URL that is not https, loopback aside.
+	for _, target := range []string{"http://trstctl.example.test", "trstctl.example.test", "ftp://trstctl.example.test",
+		"http://127.0.0.1.example.test", "http://localhost.example.test", "https://"} {
+		env := append(append([]string{}, baseEnv...), "TRSTCTL_URL="+target,
+			"TRSTCTL_OUT_DIR="+t.TempDir(), "GITHUB_OUTPUT="+filepath.Join(t.TempDir(), "github-output"))
+		output, err := runShippedGitHubActionAUD47(t, script, env)
+		if err == nil || !strings.Contains(output, "must be an https:// URL") {
+			t.Fatalf("url %q was not refused before OIDC: err=%v\n%s", target, err, output)
+		}
 	}
 	if oidcReads.Load() != 4 {
-		t.Fatalf("OIDC endpoint read %d times, want two attempts plus two refused repeats and no fork request", oidcReads.Load())
+		t.Fatalf("OIDC endpoint read %d times, want two attempts plus two refused repeats and no request for a refused pull request or URL", oidcReads.Load())
 	}
 }
 
