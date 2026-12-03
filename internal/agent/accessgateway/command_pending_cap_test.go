@@ -19,7 +19,6 @@ import (
 type pendingReviewer struct {
 	blockingReviewer
 	release chan struct{}
-	once    sync.Once
 	polled  chan struct{}
 }
 

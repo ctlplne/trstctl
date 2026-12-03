@@ -118,7 +118,7 @@ func mysqlOperations(raw []byte, backslash, ansi bool, depth int, seen *[64]bool
 					closed = true
 					break
 				}
-				if backslash && quote != '`' && !(ansi && quote == '"') && raw[i] == '\\' {
+				if backslash && quote != '`' && (!ansi || quote != '"') && raw[i] == '\\' {
 					i++
 					if i >= len(raw) {
 						return ErrUninspectable

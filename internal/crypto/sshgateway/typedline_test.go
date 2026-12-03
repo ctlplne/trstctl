@@ -90,7 +90,7 @@ func TestTypedLinesTheGatewayCannotFollowAreRefused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			device, _, judged, refused := pumpFor(t, tc.input)
-			if strings.ContainsAny(device, "\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xc2\xcc") {
+			if strings.IndexFunc(device, func(r rune) bool { return r >= 0x80 }) >= 0 {
 				t.Fatalf("a non-ASCII byte reached the device: %q", device)
 			}
 			if len(judged) != 1 || judged[0].readable || refused != 1 || !strings.HasSuffix(device, "\x15\r") {
