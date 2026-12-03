@@ -74,7 +74,10 @@ type BillingCompany struct {
 // another mapping.
 type BillingCompanyStore interface {
 	BillingCompanies(ctx context.Context, customerID string) ([]BillingCompany, error)
-	BillingCompanyOwner(ctx context.Context, targetID, externalCompanyID string) (string, error)
+	// BillingCompanyOwner returns a customer other than exceptTenantID that
+	// holds the company in the target, matched without regard to letter
+	// case, or "" when no other customer does.
+	BillingCompanyOwner(ctx context.Context, targetID, externalCompanyID, exceptTenantID string) (string, error)
 	WithMappingFence(ctx context.Context, fn func(context.Context) error) error
 }
 
@@ -117,14 +120,18 @@ func (p *PGBillingCompanyStore) BillingCompanies(ctx context.Context, customerID
 
 // BillingCompanyOwner names the customer that holds a company in a target,
 // or "" when none does.
-func (p *PGBillingCompanyStore) BillingCompanyOwner(ctx context.Context, targetID, externalCompanyID string) (string, error) {
+func (p *PGBillingCompanyStore) BillingCompanyOwner(ctx context.Context, targetID, externalCompanyID, exceptTenantID string) (string, error) {
 	if p == nil || p.store == nil {
 		return "", errors.New("provider: durable billing company store is unavailable")
 	}
 	var owner string
 	//trstctl:system-query — the one-company-one-customer check must see every customer's mapping; it reads only the owning tenant ID.
+	// Connectors treat an organization identifier without regard to letter
+	// case (a Datto site UID is lower-cased before use), so two spellings of
+	// one identifier are one company here too (C0223).
 	err := p.store.SystemPool().QueryRow(ctx, `SELECT tenant_id::text FROM provider_billing_companies
-		WHERE target_id = $1 AND external_company_id = $2`, targetID, externalCompanyID).Scan(&owner)
+		WHERE target_id = $1 AND lower(external_company_id) = lower($2) AND tenant_id::text <> $3
+		LIMIT 1`, targetID, externalCompanyID, exceptTenantID).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -181,8 +188,17 @@ func (s *Service) requireBillingCompanies() error {
 // SetTenantBillingCompany maps a delegated customer to its company in one
 // configured billing target. Mapping the same company again is a no-op
 // replay; mapping a company another customer holds is refused.
+//
+// Nothing in a target proves which customer an organization belongs to, and
+// the binding decides whose devices the customer's operators list and run
+// agent scripts on and whose company receives its usage and tickets. So a
+// binding is not taken on the word of an operator delegated one customer: it
+// needs operators:admin as well (C0223).
 func (s *Service) SetTenantBillingCompany(ctx context.Context, actor Operator, customerID, targetID, externalCompanyID string) error {
 	if err := s.requirePermission(ctx, actor, PermBillingWrite); err != nil {
+		return err
+	}
+	if err := s.requirePermission(ctx, actor, PermOperatorsAdmin); err != nil {
 		return err
 	}
 	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
@@ -200,11 +216,11 @@ func (s *Service) SetTenantBillingCompany(ctx context.Context, actor Operator, c
 	}
 	now := s.clock()
 	return s.billingCompanies.WithMappingFence(ctx, func(ctx context.Context) error {
-		owner, err := s.billingCompanies.BillingCompanyOwner(ctx, targetID, company)
+		owner, err := s.billingCompanies.BillingCompanyOwner(ctx, targetID, company, customerID)
 		if err != nil {
 			return err
 		}
-		if owner != "" && owner != customerID {
+		if owner != "" {
 			return ErrBillingCompanyConflict
 		}
 		mapping := BillingCompany{TenantID: customerID, TargetID: targetID, ExternalCompanyID: company, MappedBy: actor.Email}

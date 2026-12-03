@@ -59,7 +59,8 @@ func (s *Service) consoleAuthority(ctx context.Context, actor Operator) ConsoleA
 	// A90: each control follows its own permission, not an admin bit.
 	can := func(perm Permission) bool { return s.requirePermission(ctx, actor, perm) == nil }
 	canProvision, canLifecycle := can(PermTenantsProvision), can(PermTenantsLifecycle)
-	canQuota, canBrand, canBilling := can(PermQuotaWrite), can(PermBrandWrite), can(PermBillingWrite)
+	// Binding a customer to a company also needs operators:admin (C0223).
+	canQuota, canBrand, canBilling := can(PermQuotaWrite), can(PermBrandWrite), can(PermBillingWrite) && can(PermOperatorsAdmin)
 	canRMM := can(PermRMMWrite) && s.rmmActions != nil && s.hasRMMTarget()
 	canBreakGlassWrite := can(PermBreakGlassRequest) || can(PermBreakGlassConsent)
 	a.AccessRead = s.requireAdminAccessRead(ctx, actor) == nil && s.access != nil

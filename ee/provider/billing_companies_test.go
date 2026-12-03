@@ -113,6 +113,11 @@ func TestProviderBillingCompanyMappingsMSP2(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "billing_company_conflict") {
 		t.Fatalf("B mapping A's company = %d %s", rec.Code, rec.Body.String())
 	}
+	// C0223: another spelling of A's company is A's company. A connector
+	// treats the identifier without regard to case, so B may not take it.
+	if rec := set(customerB, "Bearer billing-admin", "map-b-case-"+suffix, "company-a"); rec.Code != http.StatusConflict {
+		t.Fatalf("B mapping another spelling of A's company = %d %s", rec.Code, rec.Body.String())
+	}
 	var appended int
 	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM provider_billing_companies WHERE tenant_id = $1`, customerB).Scan(&appended); err != nil || appended != 0 {
 		t.Fatalf("B's refused mapping left %d rows (%v)", appended, err)
