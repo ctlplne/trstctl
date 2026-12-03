@@ -27,7 +27,7 @@ func TestCR831SCIMCannotAdoptOrOffboardLocalAndTokenOnlySubjects(t *testing.T) {
 	local := []string{"cr831-delete@local", "cr831-inactive@local", "cr831-group@local"}
 	for _, subject := range local {
 		status, body := doBearer(t, d.ts, http.MethodPut, "/api/v1/access/members/"+url.PathEscape(subject), d.admin,
-			"cr831-seed-"+subject, map[string]any{"display_name": subject, "roles": []string{"viewer"}, "source": "local"})
+			"cr831-seed-"+subject, map[string]any{"display_name": subject, "roles": []string{"viewer"}, "source": "manual"})
 		if status != http.StatusOK {
 			t.Fatalf("seed local member %s: %d %s", subject, status, body)
 		}
@@ -70,7 +70,7 @@ func TestCR831SCIMCannotAdoptOrOffboardLocalAndTokenOnlySubjects(t *testing.T) {
 		for _, member := range append(page.Members, page.Items...) {
 			if member.Subject == subject {
 				found = true
-				unchanged = unchanged && member.Source == "local" && member.Status == "active" && slices.Equal(member.Roles, []string{"viewer"})
+				unchanged = unchanged && member.Source == "manual" && member.Status == "active" && slices.Equal(member.Roles, []string{"viewer"})
 			}
 		}
 		unchanged = unchanged && found
