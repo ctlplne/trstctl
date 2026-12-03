@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/agent/relay"
@@ -21,7 +23,14 @@ const (
 	commandTargetBytes   = 4 << 20
 	commandProtocolCalls = 8
 	commandTargetCalls   = 4
+	// A held command asks for its decision every commandReviewPoll. All of a
+	// gateway's calls share one metered allowance at the control plane, so a
+	// held command must leave room for the claims, extensions and reports of
+	// every other session.
+	commandReviewThrottleRetries = 8
 )
+
+var commandReviewPoll = time.Second
 
 var errCommandBusy = errors.New("accessgateway: command capacity is full")
 
@@ -138,16 +147,39 @@ func (c *commandConnection) evaluate(ctx context.Context, phase string, operatio
 		return result, errCommandBusy
 	}
 	defer release()
+	wait := func(d time.Duration) bool {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return true
+		}
+	}
+	throttled := 0
 	for {
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		decision, err := c.reviewer.ReviewGatewayAction(work, c.job.JobID, c.job.Attempt, id, observation, false)
 		cancel()
+		if err != nil && ctx.Err() == nil && status.Code(err) == codes.ResourceExhausted && throttled < commandReviewThrottleRetries {
+			// The control plane meters every call this gateway makes. A metered
+			// read is not a decision: the command stays held and is asked about
+			// again, more slowly, for a bounded number of tries.
+			throttled++
+			if wait(time.Duration(throttled) * commandReviewPoll) {
+				continue
+			}
+			c.cancelAction(id, observation)
+			return result, ctx.Err()
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				c.cancelAction(id, observation)
 			}
 			return result, err
 		}
+		throttled = 0
 		if accessrules.ValidateDecision(decision) != nil || decision.ID != id || decision.SessionID != c.sessionID || decision.JobID != c.job.JobID || decision.Attempt != c.job.Attempt || decision.Protocol != c.protocol || decision.PolicyDigest != c.policyDigest || !reflect.DeepEqual(decision.Observation, observation) {
 			return result, errors.New("accessgateway: command decision differs from the held occurrence")
 		}
@@ -163,13 +195,9 @@ func (c *commandConnection) evaluate(ctx context.Context, phase string, operatio
 			}
 			return result, nil
 		}
-		timer := time.NewTimer(300 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !wait(commandReviewPoll) {
 			c.cancelAction(id, observation)
 			return result, ctx.Err()
-		case <-timer.C:
 		}
 	}
 }

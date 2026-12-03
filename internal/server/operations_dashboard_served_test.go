@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,10 +36,17 @@ func TestServedOperationsDashboardMatchesIndependentReadsA246(t *testing.T) {
 	manifest := backup.NewFullManifest([]backup.Artifact{{Name: "events", Role: "event-log", Path: "events.jsonl",
 		SHA256: sum, Bytes: size, Exists: true, Captured: true, Required: true}})
 	manifest.CreatedAt = time.Now().UTC().Add(-30 * time.Hour).Truncate(time.Second)
-	if err := backup.WriteFullManifest(filepath.Join(backupDir, backup.FullManifestName), manifest); err != nil {
+	// Readiness accepts only a manifest authenticated under the deployment key.
+	backupKey := bytes.Repeat([]byte{0x46}, 32)
+	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(backupDir, backup.FullManifestName), manifest, backupKey); err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.BackupDirectory = backupDir })
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.BackupDirectory = backupDir
+		d.BackupVerifier = func() (backup.VerifyReport, error) {
+			return backup.VerifyAuthenticatedFullBackup(backupDir, backupKey)
+		}
+	})
 	tok := seedScopedToken(t, h.store, h.tenant, "access:read", "owners:write", "identities:read", "identities:write",
 		"certs:issue", "connectors:read", "connectors:write")
 	post := func(path, key string, body any) map[string]any {

@@ -334,7 +334,9 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 		t.Fatal(err)
 	}
 	f.gw, err = accessgateway.New(accessgateway.Config{Channel: &sshCollectionServedChannel{t: t, h: h}, Listener: ln,
-		ClaimInterval: 100 * time.Millisecond, ExtendInterval: 200 * time.Millisecond,
+		// Every agent RPC shares one per-certificate allowance (4 a second).
+		// Poll well inside it, so a held command's review reads are admitted.
+		ClaimInterval: time.Second, ExtendInterval: 2 * time.Second,
 		Logf: func(format string, args ...any) {
 			_, _ = f.gatewayLog.Write([]byte(strings.TrimSpace(fmt.Sprintf(format, args...)) + "\n"))
 		}})

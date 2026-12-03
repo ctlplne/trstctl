@@ -937,7 +937,7 @@ func TestServedACMEDomainValidationPolicyLimitsOrderChallengesTRACE016(t *testin
 	h := newOperatingServedHarness(t,
 		config.Protocols{ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}},
 	)
-	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read")
 
 	create := map[string]any{
 		"name":     "trace016-dv-policy",
