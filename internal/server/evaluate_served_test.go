@@ -37,7 +37,10 @@ func TestServedEvaluationJourneyA188(t *testing.T) {
 	ctx := t.Context()
 	auditKey := testAuditSigningKey(t)
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{"connector.deploy", agentJobKindEndpointRenew},
-		func(d *Deps) { d.AuditSigningKey = auditKey })
+		func(d *Deps) {
+			d.AuditSigningKey = auditKey
+			d.CBOMPrivateEgressCIDRs = []string{"127.0.0.1/32"} // the lab listener is loopback
+		})
 	const name = "eval.lab.test"
 
 	// The lab target starts out serving a certificate trstctl did not issue.
@@ -139,7 +142,8 @@ func TestServedEvaluationJourneyA188(t *testing.T) {
 
 	token := seedScopedTokenSubject(t, h.store, h.tenant, "design-partner", "*")
 	options := evaluate.Options{Server: h.ts.URL, Token: token, HTTPClient: h.ts.Client(), DeploymentTarget: target.ID,
-		Timeout: 45 * time.Second, PollInterval: 100 * time.Millisecond}
+		Timeout: 45 * time.Second, PollInterval: 100 * time.Millisecond,
+		PrivateEgressCIDRs: []string{"127.0.0.1/32"}}
 	pack, err := evaluate.Evaluate(ctx, options)
 	if err != nil {
 		t.Fatal(err)

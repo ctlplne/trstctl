@@ -38,6 +38,15 @@ func TestServedDeploymentVerificationBindsTheClaimedIntent(t *testing.T) {
 		for _, mutation := range []string{"malformed", "other-endpoint", "other-address", "other-leaf", "relay-vantage", "wrong-digest", "false-verified"} {
 			t.Run(kind+"/"+mutation, func(t *testing.T) {
 				ctx := t.Context()
+				// The agent channel meters every RPC (32 burst, 4 a second). The
+				// fourteen cases would otherwise share one bucket and be refused
+				// for pacing, which is not what this test proves.
+				if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+					_, err := tx.Exec(ctx, `DELETE FROM rate_limits WHERE tenant_id=$1 AND bucket LIKE 'agent:rpc:%'`, h.tenant)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
 				intent := relay.DeployIntent{Connector: "postgresql", Target: "owned-db", TargetID: kind + "-" + mutation, Fingerprint: expect.SHA256Fingerprint, VerifyAddress: "127.0.0.1:5432", VerifyServerName: "db.example.test", TargetConfig: json.RawMessage(`{"verify_address":"127.0.0.1:5432","verify_server_name":"db.example.test"}`)}
 				var queued any = intent
 				if kind == "connector.rollback" {

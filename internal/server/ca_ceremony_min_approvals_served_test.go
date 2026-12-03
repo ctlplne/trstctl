@@ -49,7 +49,8 @@ func TestServedCeremonyApprovalFloorComesFromDeploymentConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit key: %v", err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}, st, auditKey)
+	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}, st, auditKey,
+		events.WithFixtureAppendAdmission())
 	if err != nil {
 		t.Fatalf("open event log: %v", err)
 	}

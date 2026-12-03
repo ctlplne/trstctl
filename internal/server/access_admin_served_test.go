@@ -76,6 +76,9 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open event log: %v", err)
 	}
+	// Policy and approval commands resolve the live tenant's retained
+	// registration, so the tenant is registered through the event spine.
+	registerServerTestTenant(t, st, log, tenantID, "acme")
 	srv, err := Build(ctx, Deps{
 		Store:            st,
 		Log:              log,

@@ -138,8 +138,9 @@ func TestServedFirstLeafResultIsExactPendingIdempotentAndReplayable(t *testing.T
 	if status != http.StatusOK || !bytes.Equal(body, again) {
 		t.Fatalf("replay changed exact public result: %d %s", status, again)
 	}
-	// Ordinary served inventory import changes current provenance, not the
-	// immutable issuance result. No private key or issuance key is imported.
+	// Ordinary served inventory import is an observation: it changes neither the
+	// immutable issuance result nor the certificate's recorded provenance, which
+	// stays "issued" (4559469fa). No private key or issuance key is imported.
 	status, imported := secretsReqKey(t, h, http.MethodPost, "/api/v1/certificates", token,
 		"first-leaf-public-reimport", map[string]any{"pem": string(pem.EncodeToMemory(first)), "owner_id": owner})
 	if status != http.StatusCreated {
@@ -160,8 +161,8 @@ func TestServedFirstLeafResultIsExactPendingIdempotentAndReplayable(t *testing.T
 	if err := json.Unmarshal(importedResult, &afterImport); err != nil || status != http.StatusOK ||
 		afterImport.State != "issued" || afterImport.IdentityID != identity || afterImport.RequestKey != transitionKey ||
 		afterImport.PEM != result.PEM || afterImport.Certificate.ID != result.Certificate.ID ||
-		afterImport.Certificate.Fingerprint != result.Certificate.Fingerprint || afterImport.Certificate.Source != "import" {
-		t.Fatalf("re-import lost exact issuance or misstated provenance: %d %s err=%v", status, importedResult, err)
+		afterImport.Certificate.Fingerprint != result.Certificate.Fingerprint || afterImport.Certificate.Source != "issued" {
+		t.Fatalf("re-import lost exact issuance or let an observation rewrite provenance: %d %s err=%v", status, importedResult, err)
 	}
 	if err := projections.New(h.store).Rebuild(t.Context(), h.log); err != nil {
 		t.Fatal(err)

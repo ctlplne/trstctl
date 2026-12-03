@@ -159,6 +159,16 @@ func TestV8L3ExpiredCertificateRenewsItselfOnAnOpenConnection(t *testing.T) {
 	if err := id.UseCertificate(chain); err != nil {
 		t.Fatal(err)
 	}
+	// The agent channel serves only an enrolled certificate (CR-016), so the
+	// short-lived leaf is recorded as this name's enrollment, as the enroll
+	// endpoint records a first certificate.
+	leafDER, err := certinfo.LeafDER(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agentCertificateRecorded(h.store, h.log)(ctx, h.tenant, cn, nil, leafDER); err != nil {
+		t.Fatalf("record the short-lived enrollment: %v", err)
+	}
 	client := v8Dial(t, h, id)
 	if _, err := client.Heartbeat(ctx, &transport.HeartbeatRequest{Version: "v8", Status: "active"}); err != nil {
 		t.Fatalf("heartbeat while valid: %v", err)

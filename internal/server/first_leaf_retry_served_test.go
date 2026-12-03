@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -97,7 +98,11 @@ func TestServedFirstLeafCanRequestOneAuditedRetry(t *testing.T) {
 }
 
 func TestServedFirstLeafRetryRefusesUnsafeRequestsAndNeverRefundsAnAttempt(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	// The second tenant below ends the one-tenant evaluation contract, so the
+	// shared platform CA needs an operator-owned namespace for the first (CR-042).
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"example.test"}}
+	})
 	ctx := t.Context()
 	token := seedScopedToken(t, h.store, h.tenant, "owners:read", "owners:write", "identities:read", "identities:write", "certs:read", "certs:issue")
 	reader := seedScopedToken(t, h.store, h.tenant, "identities:read", "certs:read")

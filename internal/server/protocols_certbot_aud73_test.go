@@ -22,7 +22,7 @@ func TestCertbotHarnessAssemblesProductionDNSPolicyAUD73(t *testing.T) {
 	h := newServedHarness(t,
 		config.Protocols{ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}},
 		withSecretsEnabled(t, nil),
-		func(d *Deps) { d.ACMEValidators = &validators },
+		func(d *Deps) { d.ACMEValidators = &validators; withDNS01LoopbackEgress(d) },
 	)
 	startServedOutboxPump(t, h.srv)
 

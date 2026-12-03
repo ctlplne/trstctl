@@ -52,7 +52,7 @@ func TestServedSectigoDomainValidationCompletesUnattendedA165L1(t *testing.T) {
 	address := netip.MustParseAddr(endpoint.Hostname())
 	holder := &upstreamDVHolder{}
 	upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
-		ID: "corp-sectigo", Type: "sectigo", Name: "Corp Sectigo", Endpoint: sc.URL(), Login: sc.Login(),
+		ID: "corp-sectigo", TenantID: servedTestTenant, Type: "sectigo", Name: "Corp Sectigo", Endpoint: sc.URL(), Login: sc.Login(),
 		PasswordRef: "file:" + passwordFile, CustomerURI: sc.CustomerURI(), OrgID: 1, CertType: 2,
 		UpstreamDNS01: true, CAAIssuerDomain: "sectigo.com", PollInterval: "10ms",
 		Network: config.ExternalCANetworkConfig{AllowInsecureHTTP: true, AllowPrivateEndpoint: true,

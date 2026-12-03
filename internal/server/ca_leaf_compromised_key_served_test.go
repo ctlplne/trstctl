@@ -63,8 +63,10 @@ func TestServedCAAuthorityLeafIssueRefusesARecordedCompromisedKey(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := issue(stolenCSR, "compromised-issue"); code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "compromise") {
-		t.Fatalf("issuing for a recorded-compromised key = %d %s; want 422 naming the compromise", code, body)
+	// The authority leaf route decides the request with the same evaluation an
+	// approver sees (68870d0f2) and answers that refusal as a 400 naming why.
+	if code, body := issue(stolenCSR, "compromised-issue"); code != http.StatusBadRequest || !strings.Contains(string(body), "compromised") {
+		t.Fatalf("issuing for a recorded-compromised key = %d %s; want 400 naming the compromise", code, body)
 	}
 	fresh, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {

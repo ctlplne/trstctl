@@ -13,7 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// TestServedConcurrentObserversUnderOneNameRegisterOnceLS1L1 (served): eight
+// TestServedConcurrentObserversUnderOneNameRegisterOnceLS1L1 (served): four
 // registrations of one observer name at once register it once; the rest are
 // refused with 409 before anything is appended, so the log grows by exactly
 // one event and a rebuild applies it. The command checks the name under the
@@ -26,7 +26,10 @@ func TestServedConcurrentObserversUnderOneNameRegisterOnceLS1L1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const racers = 8
+	// One client address may hold half the API pool's eight workers at once
+	// (454516cae); more in flight are refused 429 before any work, so the race
+	// runs at that cap. Eight at once also exhausted the request connection budget.
+	const racers = 4
 	// A name of this run's own: the served tenant outlives one run.
 	name := "ls1l1-edge-probe-" + uuid.NewString()[:8]
 	statuses := make([]int, racers)
@@ -55,7 +58,7 @@ func TestServedConcurrentObserversUnderOneNameRegisterOnceLS1L1(t *testing.T) {
 		}
 	}
 	if created != 1 || refused != racers-1 {
-		t.Fatalf("eight registrations under one name: %d created, %d refused (%v), want 1 and 7", created, refused, statuses)
+		t.Fatalf("%d registrations under one name: %d created, %d refused (%v), want 1 and %d", racers, created, refused, statuses, racers-1)
 	}
 	if after, err := h.log.LastSequence(t.Context()); err != nil || after != before+1 {
 		t.Fatalf("the log grew from %d to %d (%v), want exactly one event", before, after, err)
