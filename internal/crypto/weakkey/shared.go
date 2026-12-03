@@ -93,13 +93,21 @@ func SharedFactors(ctx context.Context, keys [][]byte) (SharedFactorReport, erro
 	one := big.NewInt(1)
 	for a := 0; a < len(flagged); a++ {
 		for b := a + 1; b < len(flagged); b++ {
-			if g.GCD(nil, nil, moduli[flagged[a]], moduli[flagged[b]]).Cmp(one) > 0 {
+			// A shared prime is a common divisor smaller than both moduli. A
+			// divisor equal to one modulus only says the other is a multiple
+			// of it, which anyone can build from a public key (C0511): that
+			// proves nothing about the smaller key and names no partner.
+			g.GCD(nil, nil, moduli[flagged[a]], moduli[flagged[b]])
+			if g.Cmp(one) > 0 && g.Cmp(moduli[flagged[a]]) < 0 && g.Cmp(moduli[flagged[b]]) < 0 {
 				partners[flagged[a]] = append(partners[flagged[a]], flagged[b])
 				partners[flagged[b]] = append(partners[flagged[b]], flagged[a])
 			}
 		}
 	}
 	for _, m := range flagged {
+		if len(partners[m]) == 0 {
+			continue // flagged only as a multiple or a divisor of another modulus
+		}
 		var others []int
 		for _, p := range partners[m] {
 			others = append(others, byModulus[string(moduli[p].Bytes())]...)
