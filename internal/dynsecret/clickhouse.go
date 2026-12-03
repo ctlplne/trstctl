@@ -124,7 +124,7 @@ func (b *ClickHouseBackend) CreateCredential(ctx context.Context, req GenerateRe
 	}
 	for _, statement := range []string{"GRANT " + grant + " TO " + user, "SET DEFAULT ROLE " + grant + " TO " + user} {
 		if err := b.exec(ctx, []byte(statement)); err != nil {
-			_ = b.Revoke(ctx, user)
+			_ = b.dropUser(ctx, user)
 			return "", nil, fmt.Errorf("dynsecret clickhouse: grant: %w", err)
 		}
 	}
@@ -136,12 +136,28 @@ func (b *ClickHouseBackend) CreateCredential(ctx context.Context, req GenerateRe
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the server and administrator that created its
+// user (N0178): a user name alone says nothing once the provider is
+// re-pointed, and a missing user on another server would read as revoked.
+func (b *ClickHouseBackend) leaseRef(user string) string {
+	return boundPrincipalRef("clickhouse", b.prefix, user, b.endpoint, b.adminUser)
 }
 
 // Revoke implements Backend: the user is dropped, so ClickHouse refuses its
-// next login. Only users this provider names are ever dropped.
+// next login. Only users this provider names are ever dropped, and only on the
+// target that created them.
 func (b *ClickHouseBackend) Revoke(ctx context.Context, ref string) error {
+	user, err := principalFromBoundRef(ref, "clickhouse", b.endpoint, b.adminUser)
+	if err != nil {
+		return err
+	}
+	return b.dropUser(ctx, user)
+}
+
+func (b *ClickHouseBackend) dropUser(ctx context.Context, ref string) error {
 	if !clickHouseIdentifier.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret clickhouse: refusing to drop %q, which this provider did not create", ref)
 	}

@@ -21,6 +21,12 @@ func boundPrincipalRef(provider, prefix, name string, targetParts ...string) str
 }
 
 func principalFromBoundRef(ref, provider string, targetParts ...string) (string, error) {
+	return principalFromBoundRefWith(ref, provider, '_', targetParts...)
+}
+
+// principalFromBoundRefWith is principalFromBoundRef for names issued with
+// separator sep (AWS cache user IDs take only hyphens).
+func principalFromBoundRefWith(ref, provider string, sep byte, targetParts ...string) (string, error) {
 	parts := strings.SplitN(ref, ":", 4)
 	if len(parts) != 4 || parts[0] != "v1" {
 		return "", errors.New("dynsecret: legacy target-unbound lease reference needs manual revocation at its original target")
@@ -28,7 +34,7 @@ func principalFromBoundRef(ref, provider string, targetParts ...string) (string,
 	if parts[1] != boundTargetDigest(provider, targetParts...) {
 		return "", fmt.Errorf("dynsecret: refusing to revoke a %s lease on a different target", provider)
 	}
-	if parts[2] == "" || !issuedPrincipalName(parts[2], parts[3]) {
+	if parts[2] == "" || !issuedPrincipalNameWith(parts[2], parts[3], sep) {
 		return "", fmt.Errorf("dynsecret: %s lease reference has no issued principal", provider)
 	}
 	return parts[3], nil

@@ -3,6 +3,7 @@
 package signing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,16 @@ func (c *Client) ApplyDelegation(ctx context.Context, cmd delegation.Command) (d
 	}
 	if err := receipt.Verify(); err != nil {
 		return delegation.Receipt{}, err
+	}
+	// Verify trusts the key the receipt carries, so any self-made key pair
+	// passes it. Pin that key to the one this signer holds for the receipt
+	// handle before the receipt can mean "the signer applied this" (C0532).
+	pinned, err := c.svc.GetPublicKey(ctx, &signerpb.GetPublicKeyRequest{Handle: &signerpb.KeyHandle{Id: delegationReceiptHandle}})
+	if err != nil {
+		return delegation.Receipt{}, err
+	}
+	if len(pinned.GetPublicKey()) == 0 || !bytes.Equal(pinned.GetPublicKey(), receipt.PublicKeyDER) {
+		return delegation.Receipt{}, errors.New("signing: delegation receipt is not signed by the signer's receipt key")
 	}
 	return receipt, nil
 }

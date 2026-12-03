@@ -66,10 +66,11 @@ func newTestOracle(t *testing.T, fake *fakeOracle) *OracleBackend {
 func TestOracleLeaseIsAUserGrantedOnlyItsRoles(t *testing.T) {
 	fake := &fakeOracle{}
 	b := newTestOracle(t, fake)
-	ref, raw, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
+	bound, raw, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ref := leaseUser(bound)
 	var credential struct{ Username, Password string }
 	if err := json.Unmarshal(raw, &credential); err != nil || credential.Username != ref || len(credential.Password) != 30 {
 		t.Fatalf("credential %s: %v", raw, err)
@@ -95,7 +96,7 @@ func TestOracleLeaseIsAUserGrantedOnlyItsRoles(t *testing.T) {
 		}
 	}
 	again, _, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
-	if err != nil || again != ref {
+	if err != nil || again != bound {
 		t.Fatalf("a retry of the same lease = %q, %v", again, err)
 	}
 }
@@ -122,7 +123,7 @@ func TestOracleRevokeEndsSessionsThenDropsOnlyIssuedUsers(t *testing.T) {
 	fake := &fakeOracle{fail: map[string][]error{"'DROP USER '": {connected, connected, nil}}}
 	b := newTestOracle(t, fake)
 	ref := "TRSTCTL_READER_ABB2116E09"
-	if err := b.Revoke(context.Background(), ref); err != nil {
+	if err := b.Revoke(context.Background(), b.leaseRef(ref)); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 4 || fake.calls[0].statement != oracleEndSessions || fake.calls[0].binds["lock_account"] != 1 {

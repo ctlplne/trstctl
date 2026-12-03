@@ -191,13 +191,29 @@ func (b *HANABackend) CreateCredential(ctx context.Context, req GenerateRequest)
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the database address that created its user
+// (N0178), so a re-pointed provider cannot report a user it never held as
+// revoked.
+func (b *HANABackend) leaseRef(user string) string {
+	return boundPrincipalRef("hana", b.prefix, user, strings.Join(b.profile.Hosts, ","), b.profile.Database)
 }
 
 // Revoke implements Backend: the user is deactivated, its sessions are
 // disconnected and it is dropped, so its next login fails. Only users this
-// provider names are dropped; one already gone counts as revoked.
+// provider names are dropped, and only at the address that created them; one
+// already gone counts as revoked.
 func (b *HANABackend) Revoke(ctx context.Context, ref string) error {
+	user, err := principalFromBoundRef(ref, "hana", strings.Join(b.profile.Hosts, ","), b.profile.Database)
+	if err != nil {
+		return err
+	}
+	return b.dropUser(ctx, user)
+}
+
+func (b *HANABackend) dropUser(ctx context.Context, ref string) error {
 	if !hanaUser.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret hana: refusing to drop %q, which this provider did not create", ref)
 	}

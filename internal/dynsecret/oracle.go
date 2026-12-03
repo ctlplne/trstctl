@@ -207,7 +207,14 @@ func (b *OracleBackend) CreateCredential(ctx context.Context, req GenerateReques
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the database address that created its user
+// (N0178), so a re-pointed provider cannot report a user it never held as
+// revoked.
+func (b *OracleBackend) leaseRef(user string) string {
+	return boundPrincipalRef("oracle", b.prefix, user, strings.Join(b.profile.Hosts, ","), b.profile.Database)
 }
 
 // stageTwoUser sets a new password on the role's inactive account (A240). A
@@ -245,6 +252,11 @@ func (b *OracleBackend) Revoke(ctx context.Context, ref string) error {
 	if isRotationAccount(b.rotationAccounts, ref) {
 		return b.retireTwoUser(ctx, ref)
 	}
+	user, err := principalFromBoundRef(ref, "oracle", strings.Join(b.profile.Hosts, ","), b.profile.Database)
+	if err != nil {
+		return err
+	}
+	ref = user
 	if !oracleName.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret oracle: refusing to drop %q, which this provider did not create", ref)
 	}

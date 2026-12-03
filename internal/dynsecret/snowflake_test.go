@@ -185,7 +185,8 @@ func TestSnowflakeLeaseIsAKeyPairServiceUserA239(t *testing.T) {
 	sf.accepted = 1 // the first CREATE USER runs asynchronously
 	b := newLabSnowflake(t, srv, adminKey)
 	req := GenerateRequest{Role: "analyst", LeaseID: "lease-0001", PrincipalSuffix: testPrincipalSuffix("lease-0001")}
-	user, credential, err := b.CreateCredential(context.Background(), req)
+	ref, credential, err := b.CreateCredential(context.Background(), req)
+	user := leaseUser(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,16 +237,16 @@ func TestSnowflakeLeaseIsAKeyPairServiceUserA239(t *testing.T) {
 		PrivateKey string `json:"private_key"`
 	}
 	_ = json.Unmarshal(credential2, &got2)
-	if err != nil || again != user || len(sf.keys) != 2 || login(got.PrivateKey) == http.StatusOK || login(got2.PrivateKey) != http.StatusOK {
+	if err != nil || again != ref || len(sf.keys) != 2 || login(got.PrivateKey) == http.StatusOK || login(got2.PrivateKey) != http.StatusOK {
 		t.Fatalf("retry: %q (%v); users %d", again, err, len(sf.keys))
 	}
-	if err := b.Revoke(context.Background(), user); err != nil {
+	if err := b.Revoke(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
 	if _, exists := sf.keys[user]; exists || login(got2.PrivateKey) == http.StatusOK {
 		t.Fatal("the user survived revocation")
 	}
-	if err := b.Revoke(context.Background(), user); err != nil {
+	if err := b.Revoke(context.Background(), ref); err != nil {
 		t.Fatalf("a second revocation of a dropped user: %v", err)
 	}
 	for _, foreign := range []string{"TRSTCTL_ADMIN_X", "ACCOUNTADMIN", "trstctl_analyst_x", `TRSTCTL_"; DROP USER X; --`} {

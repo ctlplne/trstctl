@@ -61,7 +61,8 @@ func TestClickHouseLeaseIsAUserWithItsRoleUntilItsLifetimeA239(t *testing.T) {
 	lab, srv := newClickHouseLab(t)
 	b := newLabClickHouse(t, srv, now)
 	req := GenerateRequest{Role: "reader", TTL: 10 * time.Minute, LeaseID: "lease-0001", PrincipalSuffix: testPrincipalSuffix("lease-0001")}
-	user, credential, err := b.CreateCredential(context.Background(), req)
+	ref, credential, err := b.CreateCredential(context.Background(), req)
+	user := leaseUser(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +87,10 @@ func TestClickHouseLeaseIsAUserWithItsRoleUntilItsLifetimeA239(t *testing.T) {
 	}
 	// A retry of the same lease replaces the same user rather than adding one.
 	again, _, err := b.CreateCredential(context.Background(), req)
-	if err != nil || again != user {
+	if err != nil || again != ref {
 		t.Fatalf("retry created %q (%v), want the same user %q", again, err, user)
 	}
-	if err := b.Revoke(context.Background(), user); err != nil {
+	if err := b.Revoke(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
 	if last := lab.statements[len(lab.statements)-1]; last != "DROP USER IF EXISTS "+user {

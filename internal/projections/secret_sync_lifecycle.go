@@ -20,6 +20,11 @@ type secretSyncLifecycleJob struct {
 	sequences map[uint64]struct{}
 }
 
+type secretSyncTerminalIdentity struct {
+	digest string
+	jobKey string
+}
+
 type secretSyncTenantLifecycle struct {
 	registered       bool
 	offboarded       bool
@@ -34,13 +39,15 @@ type secretSyncTenantLifecycle struct {
 // a late old outcome cannot become live merely because the same tenant UUID was
 // registered again.
 type secretSyncLifecycleAuthority struct {
-	head               uint64
-	quarantinePlan     *retainedLifecycleQuarantinePlan
-	skipSequences      map[uint64]struct{}
-	lifecycles         map[string]secretSyncTenantLifecycle
-	erasedJobs         map[string]struct{}
-	erasedAt           map[string]uint64
-	terminalByIdentity map[string]events.Event
+	head           uint64
+	quarantinePlan *retainedLifecycleQuarantinePlan
+	skipSequences  map[uint64]struct{}
+	lifecycles     map[string]secretSyncTenantLifecycle
+	erasedJobs     map[string]struct{}
+	erasedAt       map[string]uint64
+	// terminalByIdentity maps a terminal event ID to its envelope digest and
+	// job key; the event itself lives once in terminalByJob (N0223).
+	terminalByIdentity map[string]secretSyncTerminalIdentity
 	terminalByJob      map[string]retainedSecretSyncTerminal
 	activeTerminal     map[string]retainedSecretSyncTerminal
 }
@@ -51,7 +58,7 @@ func newSecretSyncLifecycleAuthority() *secretSyncLifecycleAuthority {
 		lifecycles:         map[string]secretSyncTenantLifecycle{},
 		erasedJobs:         map[string]struct{}{},
 		erasedAt:           map[string]uint64{},
-		terminalByIdentity: map[string]events.Event{},
+		terminalByIdentity: map[string]secretSyncTerminalIdentity{},
 		terminalByJob:      map[string]retainedSecretSyncTerminal{},
 		activeTerminal:     map[string]retainedSecretSyncTerminal{},
 	}
@@ -322,13 +329,11 @@ func (a *secretSyncLifecycleAuthority) decodeTerminal(
 		return retainedSecretSyncTerminal{}, false, err
 	}
 	if prior, ok := a.terminalByIdentity[event.ID]; ok {
-		if !sameSecretSyncLifecycleEnvelope(prior, event) {
+		if prior.digest != lifecycleEnvelopeDigest(event) {
 			return retainedSecretSyncTerminal{}, false, fmt.Errorf("%w: secret-sync terminal event id %q has conflicting retained envelopes", events.ErrConflictingEventIdentity, event.ID)
 		}
-		for _, terminal := range a.terminalByJob {
-			if terminal.event.ID == event.ID {
-				return terminal, true, nil
-			}
+		if terminal, ok := a.terminalByJob[prior.jobKey]; ok && terminal.event.ID == event.ID {
+			return terminal, true, nil
 		}
 		return retainedSecretSyncTerminal{}, false, fmt.Errorf("%w: secret-sync terminal event id %q lost its job binding", store.ErrIdempotencyConflict, event.ID)
 	}
@@ -381,7 +386,7 @@ func (a *secretSyncLifecycleAuthority) decodeTerminal(
 		return retainedSecretSyncTerminal{}, false, fmt.Errorf("%w: secret-sync job %s has two terminal event identities", store.ErrIdempotencyConflict, terminal.JobID)
 	}
 	retained := retainedSecretSyncTerminal{event: event, row: terminal}
-	a.terminalByIdentity[event.ID] = event
+	a.terminalByIdentity[event.ID] = secretSyncTerminalIdentity{digest: lifecycleEnvelopeDigest(event), jobKey: jobKey}
 	a.terminalByJob[jobKey] = retained
 	return retained, false, nil
 }

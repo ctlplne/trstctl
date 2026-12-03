@@ -164,7 +164,7 @@ func (b *AWSCacheUsersBackend) CreateCredential(ctx context.Context, req Generat
 		return "", nil, fmt.Errorf("%s: create user %s: %w", b.label(), user, err)
 	}
 	if err := b.join(ctx, user); err != nil {
-		_ = b.Revoke(ctx, user)
+		_ = b.deleteUser(ctx, user)
 		return "", nil, fmt.Errorf("%s: add %s to %s: %w", b.label(), user, b.userGroup, err)
 	}
 	credential, err := json.Marshal(struct { // #nosec G117 -- the lease credential is this provider's output: the outbox seals it and only the authorized issue response opens it (CWE-200)
@@ -175,7 +175,15 @@ func (b *AWSCacheUsersBackend) CreateCredential(ctx context.Context, req Generat
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the service, endpoint, region, user group and
+// access key that created its user (N0178), so a re-pointed provider cannot
+// report a user it never held as deleted.
+func (b *AWSCacheUsersBackend) leaseRef(user string) string {
+	return boundPrincipalRef("aws-"+string(b.service), b.prefix, user,
+		b.signer.endpoint, b.signer.region, b.userGroup, b.signer.accessKeyID)
 }
 
 // upsertUser creates the user, or with modify replaces its password and access
@@ -250,6 +258,15 @@ func (b *AWSCacheUsersBackend) join(ctx context.Context, user string) error {
 // group and cluster, after which its next AUTH fails. Only users this provider
 // issued are deleted; one already gone counts as revoked.
 func (b *AWSCacheUsersBackend) Revoke(ctx context.Context, ref string) error {
+	user, err := principalFromBoundRefWith(ref, "aws-"+string(b.service), '-',
+		b.signer.endpoint, b.signer.region, b.userGroup, b.signer.accessKeyID)
+	if err != nil {
+		return err
+	}
+	return b.deleteUser(ctx, user)
+}
+
+func (b *AWSCacheUsersBackend) deleteUser(ctx context.Context, ref string) error {
 	if !awsCacheUserID.MatchString(ref) || !issuedPrincipalNameWith(b.prefix, ref, '-') {
 		return fmt.Errorf("%s: refusing to delete %q, which this provider did not create", b.label(), ref)
 	}

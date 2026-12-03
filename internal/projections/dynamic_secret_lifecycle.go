@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -66,7 +67,10 @@ type dynamicSecretLifecycleAuthority struct {
 	erasedLeaseEpochs    map[string]struct{}
 	erasedOperationIDs   map[string]struct{}
 	erasedOperationEpoch map[string]struct{}
-	seenByIdentity       map[string]events.Event
+	// seenByIdentity keeps a digest of each retained envelope, not the
+	// event: a duplicate ID is compared by digest, so heap does not hold
+	// every event's Data (N0257).
+	seenByIdentity map[string]string
 }
 
 func newDynamicSecretLifecycleAuthority() *dynamicSecretLifecycleAuthority {
@@ -77,7 +81,7 @@ func newDynamicSecretLifecycleAuthority() *dynamicSecretLifecycleAuthority {
 		erasedLeaseEpochs:    map[string]struct{}{},
 		erasedOperationIDs:   map[string]struct{}{},
 		erasedOperationEpoch: map[string]struct{}{},
-		seenByIdentity:       map[string]events.Event{},
+		seenByIdentity:       map[string]string{},
 	}
 }
 
@@ -281,15 +285,16 @@ func (a *dynamicSecretLifecycleAuthority) observe(event events.Event) (bool, err
 		if err := ValidateSchemaVersion(event); err != nil {
 			return false, err
 		}
+		digest := lifecycleEnvelopeDigest(event)
 		if prior, ok := a.seenByIdentity[event.ID]; ok {
-			if !sameDynamicSecretLifecycleEnvelope(prior, event, false) {
+			if prior != digest {
 				return false, fmt.Errorf("%w: dynamic-secret event id %q has conflicting retained envelopes", events.ErrConflictingEventIdentity, event.ID)
 			}
 			a.skipSequences[event.Sequence] = struct{}{}
 			skip = true
 			break
 		}
-		a.seenByIdentity[event.ID] = event
+		a.seenByIdentity[event.ID] = digest
 		var err error
 		skip, err = a.observeTransition(event, &lifecycle)
 		if err != nil {
@@ -749,4 +754,22 @@ func isDynamicSecretTransitionEventType(eventType string) bool {
 	default:
 		return false
 	}
+}
+
+// lifecycleEnvelopeDigest is a fixed-size fingerprint of everything
+// sameDynamicSecretLifecycleEnvelope compares for one event ID (all but the
+// sequence). Equal digests mean equal envelopes; the lifecycle authorities
+// keep it in place of the whole event (N0223, N0257).
+func lifecycleEnvelopeDigest(event events.Event) string {
+	actor, _ := json.Marshal(event.Actor)
+	var b bytes.Buffer
+	for _, part := range [][]byte{
+		[]byte(event.ID), []byte(event.Type), []byte(event.TenantID),
+		[]byte(event.Time.UTC().Format(time.RFC3339Nano)), []byte(fmt.Sprint(event.SchemaVersion)),
+		event.Data, actor,
+	} {
+		fmt.Fprintf(&b, "%d:", len(part))
+		b.Write(part)
+	}
+	return crypto.SHA256Hex(b.Bytes())
 }

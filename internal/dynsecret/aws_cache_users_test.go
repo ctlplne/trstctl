@@ -162,7 +162,8 @@ func TestAWSCacheLeaseIsAnRBACUserInTheGroupA239(t *testing.T) {
 			}
 			defer b.Close()
 			req := GenerateRequest{Role: "reader", LeaseID: "lease-0001", PrincipalSuffix: testPrincipalSuffix("lease-0001")}
-			user, credential, err := b.CreateCredential(context.Background(), req)
+			ref, credential, err := b.CreateCredential(context.Background(), req)
+			user := leaseUser(ref)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,13 +185,13 @@ func TestAWSCacheLeaseIsAnRBACUserInTheGroupA239(t *testing.T) {
 			again, credential2, err := b.CreateCredential(context.Background(), req)
 			var got2 struct{ Password string }
 			_ = json.Unmarshal(credential2, &got2)
-			if err != nil || again != user || len(lab.users) != 1 || lab.users[user]["password"] != got2.Password || got2.Password == got.Password {
+			if err != nil || again != ref || len(lab.users) != 1 || lab.users[user]["password"] != got2.Password || got2.Password == got.Password {
 				t.Fatalf("retry: %q (%v); users %v", again, err, lab.users)
 			}
-			if err := b.Revoke(context.Background(), user); err != nil || len(lab.users) != 0 || len(lab.group) != 0 {
+			if err := b.Revoke(context.Background(), ref); err != nil || len(lab.users) != 0 || len(lab.group) != 0 {
 				t.Fatalf("revoke: %v; users %v group %v", err, lab.users, lab.group)
 			}
-			if err := b.Revoke(context.Background(), user); err != nil {
+			if err := b.Revoke(context.Background(), ref); err != nil {
 				t.Fatalf("a second revocation of a deleted user: %v", err)
 			}
 			for _, foreign := range []string{"default", "trstctl-admin", "app-reader-0123456789", "trstctl_reader_0123456789", "trstctl-reader-01234"} {

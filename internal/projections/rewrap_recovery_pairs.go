@@ -133,7 +133,20 @@ func (p *Projector) preverifyRewrappedSourcePairs(ctx context.Context, tx pgx.Tx
 	head uint64, operationID string,
 	pair func(context.Context, string, []byte, []byte, []byte) (bool, error),
 ) error {
+	// active tracks each tenant's registration lifecycle on this one forward
+	// pass, exactly as sourceCopyFromHistory does on its own rescan. An event
+	// of a tenant that is offboarded (or not yet registered) at its position
+	// has no retained source, so the rescan is skipped (N0222).
+	active := map[string]bool{}
 	return replayProjectionThrough(ctx, log, 1, head, func(event events.Event) error {
+		switch event.Type {
+		case EventTenantRegistered:
+			active[event.TenantID] = true
+			return nil
+		case EventTenantOffboarded:
+			active[event.TenantID] = false
+			return nil
+		}
 		if event.Type != EventApplicationSecretRecovered && event.Type != EventApplicationSecretUndeleted {
 			return nil
 		}
@@ -172,6 +185,9 @@ func (p *Projector) preverifyRewrappedSourcePairs(ctx context.Context, tx pgx.Tx
 			// On a fresh restore target the source row can be produced by an
 			// earlier replay event. Re-read that exact pinned prefix without
 			// retaining an unbounded map of every secret in history.
+			if !active[event.TenantID] {
+				return nil // an offboarded historical lifecycle has no retained source
+			}
 			sourceSealed, err = sourceCopyFromHistory(ctx, log, event, mutation)
 			if err != nil {
 				return err

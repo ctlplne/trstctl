@@ -213,7 +213,7 @@ func (b *SnowflakeBackend) CreateCredential(ctx context.Context, req GenerateReq
 	}
 	for _, role := range roles {
 		if err := b.execute(ctx, fmt.Sprintf(`GRANT ROLE "%s" TO USER %s`, role, quoted)); err != nil {
-			_ = b.Revoke(ctx, user)
+			_ = b.dropUser(ctx, user)
 			return "", nil, fmt.Errorf("dynsecret snowflake: grant role %s to %s: %w", role, user, err)
 		}
 	}
@@ -228,13 +228,29 @@ func (b *SnowflakeBackend) CreateCredential(ctx context.Context, req GenerateReq
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the account, endpoint and administrator that
+// created its user (N0178), so a re-pointed provider cannot report a user it
+// never held as revoked.
+func (b *SnowflakeBackend) leaseRef(user string) string {
+	return boundPrincipalRef("snowflake", b.prefix, user, b.endpoint, b.account, b.adminUser)
 }
 
 // Revoke implements Backend: the user is disabled, which aborts its running
 // queries and refuses its logins, then dropped. Only users this provider names
-// are touched; one already gone counts as revoked.
+// are touched, on the target that created them; one already gone counts as
+// revoked.
 func (b *SnowflakeBackend) Revoke(ctx context.Context, ref string) error {
+	user, err := principalFromBoundRef(ref, "snowflake", b.endpoint, b.account, b.adminUser)
+	if err != nil {
+		return err
+	}
+	return b.dropUser(ctx, user)
+}
+
+func (b *SnowflakeBackend) dropUser(ctx context.Context, ref string) error {
 	if !snowflakeUser.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret snowflake: refusing to drop %q, which this provider did not create", ref)
 	}

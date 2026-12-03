@@ -56,10 +56,11 @@ func newTestHANA(t *testing.T, fake *fakeHANA) *HANABackend {
 func TestHANALeaseIsAUserGrantedOnlyItsRolesA239(t *testing.T) {
 	fake := &fakeHANA{}
 	b := newTestHANA(t, fake)
-	ref, raw, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
+	bound, raw, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-1", PrincipalSuffix: testPrincipalSuffix("lease-1")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ref := leaseUser(bound)
 	var credential struct{ Username, Password string }
 	if err := json.Unmarshal(raw, &credential); err != nil || credential.Username != ref || len(credential.Password) != 32 {
 		t.Fatalf("credential %s: %v", raw, err)
@@ -100,7 +101,7 @@ func TestHANAFailedGrantAndRevocationA239(t *testing.T) {
 	}
 	fake = &fakeHANA{}
 	b = newTestHANA(t, fake)
-	if err := b.Revoke(context.Background(), "TRSTCTL_READER_ABB2116E09"); err != nil {
+	if err := b.Revoke(context.Background(), b.leaseRef("TRSTCTL_READER_ABB2116E09")); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 || fake.calls[0].statement != hanaRevokeUser || fake.calls[0].args[0] != "TRSTCTL_READER_ABB2116E09" {
