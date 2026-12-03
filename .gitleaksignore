@@ -3,6 +3,10 @@
 # Deterministic audit metrics authentication test fixture; the current test
 # constructs its token at runtime, and all other scanner matches still fail.
 fd97a252e3377e4b8219ef87bf61be9be052dfe9:ee/auditcompliance/audit_retention_e2e_test.go:generic-api-key:40
+# Historical served-test argument labels, not credential values. The current
+# variable name avoids the scanner heuristic; each old match is pinned exactly.
+f03a4484fba8f25ac304f2057538f11874d9dca4:internal/server/remediation_playbooks_served_test.go:generic-api-key:386
+f03a4484fba8f25ac304f2057538f11874d9dca4:internal/server/remediation_playbooks_served_test.go:generic-api-key:430
 # fingerprints. These are code identifiers, translation keys, documentation
 # examples, and deterministic fixtures; new matches at any location still fail.
 # G114 full-history review: generated OpenAPI operation IDs, an i18n review

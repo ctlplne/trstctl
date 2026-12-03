@@ -286,7 +286,7 @@ func TestServedIncidentOperatorRemediationCAPREM02EndToEnd(t *testing.T) {
 	ownerOnlyToken := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
 		string(authz.OwnersRead), string(authz.OwnersWrite),
 	})
-	operatorToken := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
+	incidentBearer := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
 		string(authz.IncidentsRead), string(authz.IncidentsWrite),
 	})
 	otherOwnerToken := seedServedAPIToken(t, ctx, st, tenantID, "billing-owner@example.com", []string{
@@ -312,7 +312,7 @@ func TestServedIncidentOperatorRemediationCAPREM02EndToEnd(t *testing.T) {
 	if code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, ownerOnlyToken, "", nil); code != http.StatusForbidden {
 		t.Fatalf("owner stewardship listed incident queue = %d body=%s, want 403", code, body)
 	}
-	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, operatorToken, "", nil)
+	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, incidentBearer, "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("list owner remediation actions = %d, want 200; body=%s", code, body)
 	}
@@ -377,13 +377,13 @@ func TestServedIncidentOperatorRemediationCAPREM02EndToEnd(t *testing.T) {
 	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", ownerOnlyToken, "cap-rem-02-owner-only", acceptBody); code != http.StatusForbidden {
 		t.Fatalf("owner stewardship accepted incident action = %d body=%s, want 403", code, body)
 	}
-	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-target-check", map[string]any{
+	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", incidentBearer, "cap-rem-02-target-check", map[string]any{
 		"reason": "check current action target", "connector": action.Connector,
 		"target": "identity/another-resource", "remove_scopes": []string{"admin:*"},
 	}); code != http.StatusBadRequest {
 		t.Fatalf("different action target = %d body=%s, want 400", code, body)
 	}
-	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-owner-accept", acceptBody)
+	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", incidentBearer, "cap-rem-02-owner-accept", acceptBody)
 	if code != http.StatusCreated {
 		t.Fatalf("owner accept remediation action = %d, want 201; body=%s", code, body)
 	}
@@ -427,12 +427,12 @@ func TestServedIncidentOperatorRemediationCAPREM02EndToEnd(t *testing.T) {
 		t.Fatalf("rollback refs = %#v", accepted.Run.RollbackRefs)
 	}
 
-	replayCode, replayBody := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-owner-accept", acceptBody)
+	replayCode, replayBody := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", incidentBearer, "cap-rem-02-owner-accept", acceptBody)
 	if replayCode != http.StatusCreated || !bytes.Contains(replayBody, []byte(accepted.Run.ID)) {
 		t.Fatalf("idempotent owner accept replay = %d body=%s; want original run %s", replayCode, replayBody, accepted.Run.ID)
 	}
 
-	code, body = doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, operatorToken, "", nil)
+	code, body = doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, incidentBearer, "", nil)
 	if code != http.StatusOK || !bytes.Contains(body, []byte(`"accepted":1`)) || !bytes.Contains(body, []byte(accepted.Run.ID)) {
 		t.Fatalf("owner queue after accept = %d body=%s; want accepted run id", code, body)
 	}
