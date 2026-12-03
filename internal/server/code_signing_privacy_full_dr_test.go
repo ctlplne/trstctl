@@ -22,13 +22,22 @@ import (
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantseal"
 )
 
-func openCodeSigningPrivacyFullDRLog(t *testing.T, st *store.Store) *events.Log {
+func openCodeSigningPrivacyFullDRLog(t *testing.T, st *store.Store, access tenantseal.Access) *events.Log {
 	t.Helper()
 	log, err := eventstest.OpenFixture(
 		context.Background(),
 		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithAppendAdmission(func(ctx context.Context, event events.Event,
+			publish func(context.Context) (events.Event, error),
+		) (events.Event, error) {
+			if !events.SealedBearingEvent(event) {
+				return publish(ctx)
+			}
+			return restoreEventIngressAdmissionWithCustody(st, func() tenantseal.Access { return access })(ctx, event, publish)
+		}),
 		events.WithHistoryRewriteCoordinator(store.NewHistoryRewriteCoordinator(st)),
 		events.WithHistoryRewriteContinuityVerifier(codeSigningPrivacyFullDRContinuityVerifier),
 	)
@@ -203,8 +212,16 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 		fencedRequestHash  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
 	base := time.Date(2026, 8, 11, 14, 0, 0, 0, time.UTC)
-	sourceLog := openCodeSigningPrivacyFullDRLog(t, h.store)
-	projector := projections.New(h.store)
+	registry, err := tenantseal.NewLocalWrapperRegistry(nil)
+	if err != nil {
+		t.Fatalf("create tenant wrapper registry: %v", err)
+	}
+	access, err := tenantseal.NewAccess(h.store, h.kek, registry)
+	if err != nil {
+		t.Fatalf("create tenant custody: %v", err)
+	}
+	sourceLog := openCodeSigningPrivacyFullDRLog(t, h.store, access)
+	projector := projections.New(h.store, projections.WithCanonicalEventSource(sourceLog))
 	if _, err := sourceLog.Append(ctx, events.Event{
 		ID:   "77953100-0000-4000-8000-000000000000",
 		Type: projections.EventTenantRegistered, TenantID: tenantID,
@@ -233,8 +250,15 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	subjectPayload := projections.CodeSigningCommanded{
 		OperationID: subjectOperationID, IdempotencyKey: subjectKey,
 		Mode: "key", RequestHash: subjectRequestHash,
-		SealedCommand: []byte("tenant-sealed-subject-key-command"), Approval: &subjectUse,
+		Approval: &subjectUse,
 	}
+	sealedSubject, err := sealTenantValue(ctx, access, h.kek,
+		tenantID, []byte("subject-key-command-fixture"),
+		codeSigningCommandAAD(tenantID, subjectOperationID, subjectPayload.Mode, subjectRequestHash))
+	if err != nil {
+		t.Fatalf("seal subject-key command fixture: %v", err)
+	}
+	subjectPayload.SealedCommand = sealedSubject
 	subjectData, err := json.Marshal(subjectPayload)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +306,13 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	fencedPayload := projections.CodeSigningCommanded{
 		OperationID: fencedOperationID, IdempotencyKey: fencedKey,
 		Mode: "key", RequestHash: fencedRequestHash,
-		SealedCommand: []byte("tenant-sealed-fenced-command"), Approval: &fencedUse,
+		Approval: &fencedUse,
+	}
+	fencedPayload.SealedCommand, err = sealTenantValue(ctx, access, h.kek,
+		tenantID, []byte("fenced-command-fixture"),
+		codeSigningCommandAAD(tenantID, fencedOperationID, fencedPayload.Mode, fencedRequestHash))
+	if err != nil {
+		t.Fatalf("seal fenced command fixture: %v", err)
 	}
 	fencedData, err := json.Marshal(fencedPayload)
 	if err != nil {
@@ -615,11 +645,11 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	}
 
 	resetServerTestStore(t, h.store)
-	restoredLog := openCodeSigningPrivacyFullDRLog(t, h.store)
+	restoredLog := openCodeSigningPrivacyFullDRLog(t, h.store, access)
 	if _, err := backup.RestoreLog(ctx, restoredLog, bytes.NewReader(eventArtifact.Bytes())); err != nil {
 		t.Fatalf("restore event artifact: %v", err)
 	}
-	if err := projections.New(h.store).Rebuild(ctx, restoredLog); err != nil {
+	if err := projections.New(h.store, projections.WithCanonicalEventSource(restoredLog)).Rebuild(ctx, restoredLog); err != nil {
 		t.Fatalf("preliminary rebuild from restored history: %v", err)
 	}
 	if _, err := backup.RestorePostgresState(ctx, h.store, bytes.NewReader(postgresArtifact.Bytes())); err != nil {
@@ -638,7 +668,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	// preliminary rebuild, PostgreSQL import, then the final read-model rebuild.
 	// The latter consumes the crash-shaped fence only after the imported state is
 	// in place; startup assembly must then accept that recovered state unchanged.
-	if err := projections.New(h.store).Rebuild(ctx, restoredLog); err != nil {
+	if err := projections.New(h.store, projections.WithCanonicalEventSource(restoredLog)).Rebuild(ctx, restoredLog); err != nil {
 		t.Fatalf("final read-model rebuild after postgres state restore: %v", err)
 	}
 	if _, err := h.store.GetApprovedTargetFence(
@@ -687,7 +717,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 			t.Fatalf("restored approval retained raw subject: %s err=%v", approvalJSON, err)
 		}
 	}
-	if written, err := projections.New(h.store).Snapshot(ctx); err != nil || written != 2 {
+	if written, err := projections.New(h.store, projections.WithCanonicalEventSource(restoredLog)).Snapshot(ctx); err != nil || written != 2 {
 		t.Fatalf("snapshot restored read model = (%d,%v), want complete two-tenant set", written, err)
 	}
 	var restoredState []byte

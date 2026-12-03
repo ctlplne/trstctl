@@ -60,11 +60,11 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 	}
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "incident-commander", []string{
 		string(authz.IncidentsRead), string(authz.IncidentsWrite), string(authz.NHIRead),
-		string(authz.ConnectorsRead),
+		string(authz.ConnectorsRead), string(authz.ConnectorsWrite),
 	})
 	otherAdminToken := seedServedAPIToken(t, ctx, st, tenantID, "different-incident-commander", []string{
 		string(authz.IncidentsRead), string(authz.IncidentsWrite), string(authz.NHIRead),
-		string(authz.ConnectorsRead),
+		string(authz.ConnectorsRead), string(authz.ConnectorsWrite),
 	})
 
 	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
@@ -87,12 +87,22 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 	if code != http.StatusOK || !bytes.Contains(catalogBody, []byte(`"id":"nhi-right-size"`)) || !bytes.Contains(catalogBody, []byte(`"id":"credential-rotate"`)) {
 		t.Fatalf("playbook catalog = %d body=%s; want revoke/rotate/right-size catalog", code, catalogBody)
 	}
+	code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/playbooks/nhi-right-size/runs", adminToken, "cap-rem-01-target-check", map[string]any{
+		"target_identity_id": identity.ID,
+		"reason":             "check current finding target",
+		"connector":          "aws-iam",
+		"target":             "arn:aws:iam::123456789012:role/payments-bot",
+		"remove_scopes":      []string{"secrets:write", "admin:*"},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("different target = %d body=%s, want 400", code, body)
+	}
 
-	code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/playbooks/nhi-right-size/runs", adminToken, "cap-rem-01-right-size", map[string]any{
+	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/remediation/playbooks/nhi-right-size/runs", adminToken, "cap-rem-01-right-size", map[string]any{
 		"target_identity_id": identity.ID,
 		"reason":             "remove unused production grants",
 		"connector":          "aws-iam",
-		"target":             "arn:aws:iam::123456789012:role/payments-bot",
+		"target":             identity.ID,
 		"remove_scopes":      []string{"secrets:write", "admin:*"},
 		"rollback_ref":       "restore iam policy version v17",
 	})
@@ -130,7 +140,7 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 	if run.Status != "queued" || run.Phase != "right_size_connector_intent_queued" || run.Action != "right_size" {
 		t.Fatalf("run status/phase/action = %s/%s/%s", run.Status, run.Phase, run.Action)
 	}
-	if run.Connector != "aws-iam" || run.Target != "arn:aws:iam::123456789012:role/payments-bot" {
+	if run.Connector != "aws-iam" || run.Target != identity.ID {
 		t.Fatalf("connector target = %s/%s", run.Connector, run.Target)
 	}
 	if run.ConnectorDeliveryID == "" || run.ConnectorDelivery.Destination != orchestrator.DestinationConnectorRightSize || run.ConnectorDelivery.Status != "queued" {
@@ -164,7 +174,7 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 		"target_identity_id": identity.ID,
 		"reason":             "remove unused production grants",
 		"connector":          "aws-iam",
-		"target":             "arn:aws:iam::123456789012:role/payments-bot",
+		"target":             identity.ID,
 		"remove_scopes":      []string{"secrets:write", "admin:*"},
 		"rollback_ref":       "restore iam policy version v17",
 	})
@@ -181,7 +191,7 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 		"target_identity_id": identity.ID,
 		"reason":             "changed command must conflict",
 		"connector":          "aws-iam",
-		"target":             "arn:aws:iam::123456789012:role/payments-bot",
+		"target":             identity.ID,
 		"remove_scopes":      []string{"admin:*"},
 	})
 	if changedCode != http.StatusConflict {
@@ -191,7 +201,7 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 		"target_identity_id": identity.ID,
 		"reason":             "remove unused production grants",
 		"connector":          "aws-iam",
-		"target":             "arn:aws:iam::123456789012:role/payments-bot",
+		"target":             identity.ID,
 		"remove_scopes":      []string{"secrets:write", "admin:*"},
 		"rollback_ref":       "restore iam policy version v17",
 	})
@@ -239,11 +249,10 @@ func TestServedRemediationPlaybooksCAPREM01RightSizeEndToEnd(t *testing.T) {
 	}
 }
 
-// CAP-REM-02 acceptance: owners get a narrow self-remediation lane rather than
-// needing broad incident-operator authority. The queue is derived from served
-// posture evidence, ownership is enforced before accept, and accepting the action
-// records the same outbox-backed remediation playbook evidence as the operator path.
-func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
+// CAP-REM-02 acceptance: incident operators can review current owner actions and
+// accept only the finding's current target. Owner stewardship alone cannot read
+// or accept the queue. Acceptance records outbox-backed playbook evidence.
+func TestServedIncidentOperatorRemediationCAPREM02EndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts an embedded PostgreSQL; skipped in -short")
 	}
@@ -274,8 +283,11 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed identity: %v", err)
 	}
-	ownerToken := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
+	ownerOnlyToken := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
 		string(authz.OwnersRead), string(authz.OwnersWrite),
+	})
+	operatorToken := seedServedAPIToken(t, ctx, st, tenantID, ownerSubject, []string{
+		string(authz.IncidentsRead), string(authz.IncidentsWrite),
 	})
 	otherOwnerToken := seedServedAPIToken(t, ctx, st, tenantID, "billing-owner@example.com", []string{
 		string(authz.OwnersRead), string(authz.OwnersWrite),
@@ -297,7 +309,10 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, ownerToken, "", nil)
+	if code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, ownerOnlyToken, "", nil); code != http.StatusForbidden {
+		t.Fatalf("owner stewardship listed incident queue = %d body=%s, want 403", code, body)
+	}
+	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, operatorToken, "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("list owner remediation actions = %d, want 200; body=%s", code, body)
 	}
@@ -315,6 +330,8 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 			InventoryID       string   `json:"inventory_id"`
 			TargetIdentityID  string   `json:"target_identity_id"`
 			PlaybookID        string   `json:"playbook_id"`
+			Connector         string   `json:"connector"`
+			Target            string   `json:"target"`
 			Status            string   `json:"status"`
 			RemoveScopes      []string `json:"remove_scopes"`
 			RecommendedScopes []string `json:"recommended_scopes"`
@@ -331,7 +348,7 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 		t.Fatalf("queue items = %d, want 1", len(queue.Items))
 	}
 	action := queue.Items[0]
-	if action.OwnerID != owner.ID || action.InventoryID != "identity/"+identity.ID || action.TargetIdentityID != identity.ID || action.PlaybookID != "nhi-right-size" || action.Status != "open" {
+	if action.OwnerID != owner.ID || action.InventoryID != "identity/"+identity.ID || action.TargetIdentityID != identity.ID || action.PlaybookID != "nhi-right-size" || action.Status != "open" || action.Connector != "least-privilege" || action.Target != identity.ID {
 		t.Fatalf("owner action = %+v", action)
 	}
 	if !bytes.Contains([]byte(strings.Join(action.RemoveScopes, ",")), []byte("admin:*")) || !bytes.Contains([]byte(strings.Join(action.RecommendedScopes, ",")), []byte("secrets:read")) {
@@ -351,13 +368,22 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 	}
 
 	acceptBody := map[string]any{
-		"reason":        "owner accepted least-privilege recommendation",
-		"connector":     "aws-iam",
-		"target":        "arn:aws:iam::123456789012:role/payments-owner-bot",
+		"reason":        "incident operator accepted least-privilege recommendation",
+		"connector":     action.Connector,
+		"target":        action.Target,
 		"remove_scopes": []string{"admin:*"},
 		"rollback_ref":  "restore iam policy version v22",
 	}
-	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", ownerToken, "cap-rem-02-owner-accept", acceptBody)
+	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", ownerOnlyToken, "cap-rem-02-owner-only", acceptBody); code != http.StatusForbidden {
+		t.Fatalf("owner stewardship accepted incident action = %d body=%s, want 403", code, body)
+	}
+	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-target-check", map[string]any{
+		"reason": "check current action target", "connector": action.Connector,
+		"target": "identity/another-resource", "remove_scopes": []string{"admin:*"},
+	}); code != http.StatusBadRequest {
+		t.Fatalf("different action target = %d body=%s, want 400", code, body)
+	}
+	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-owner-accept", acceptBody)
 	if code != http.StatusCreated {
 		t.Fatalf("owner accept remediation action = %d, want 201; body=%s", code, body)
 	}
@@ -401,12 +427,12 @@ func TestServedOwnerDrivenSelfRemediationCAPREM02EndToEnd(t *testing.T) {
 		t.Fatalf("rollback refs = %#v", accepted.Run.RollbackRefs)
 	}
 
-	replayCode, replayBody := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", ownerToken, "cap-rem-02-owner-accept", acceptBody)
+	replayCode, replayBody := doBearer(t, ts, http.MethodPost, "/api/v1/remediation/owner-actions/"+action.ID+"/accept", operatorToken, "cap-rem-02-owner-accept", acceptBody)
 	if replayCode != http.StatusCreated || !bytes.Contains(replayBody, []byte(accepted.Run.ID)) {
 		t.Fatalf("idempotent owner accept replay = %d body=%s; want original run %s", replayCode, replayBody, accepted.Run.ID)
 	}
 
-	code, body = doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, ownerToken, "", nil)
+	code, body = doBearer(t, ts, http.MethodGet, "/api/v1/remediation/owner-actions?owner_id="+owner.ID, operatorToken, "", nil)
 	if code != http.StatusOK || !bytes.Contains(body, []byte(`"accepted":1`)) || !bytes.Contains(body, []byte(accepted.Run.ID)) {
 		t.Fatalf("owner queue after accept = %d body=%s; want accepted run id", code, body)
 	}

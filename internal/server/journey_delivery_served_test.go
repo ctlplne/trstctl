@@ -305,7 +305,7 @@ func TestServedFailedDeployPublishesReceiptAndBlocksRotation(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write",
 		"identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "lifecycle:read",
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read",
 	)
 
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/owners", tok, map[string]any{
@@ -404,7 +404,7 @@ func TestServedLifecycleSchedulerUsesARIWindowForRenewal(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write",
 		"identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "lifecycle:read",
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read",
 	)
 
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/owners", tok, map[string]any{

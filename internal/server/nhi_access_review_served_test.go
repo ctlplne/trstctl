@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -19,11 +21,9 @@ func TestServedNHIAccessReviewCAPGOV02EndToEnd(t *testing.T) {
 	creator := seedScopedTokenSubject(t, h.store, h.tenant, "iga-creator", "access:read", "access:write")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "iga-reviewer", "access:read", "access:write")
 
-	campaignID := "44444444-4444-4444-8444-444444444444"
 	item1 := "55555555-5555-4555-8555-555555555555"
 	item2 := "66666666-6666-4666-8666-666666666666"
 	request := map[string]any{
-		"id":               campaignID,
 		"name":             "Q3 NHI access certification",
 		"scope":            "production-nhi",
 		"reviewer_subject": "iga-reviewer",
@@ -76,7 +76,11 @@ func TestServedNHIAccessReviewCAPGOV02EndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatalf("decode campaign: %v", err)
 	}
-	if created.ID != campaignID || created.TenantID != h.tenant || created.ReviewerSubject != "iga-reviewer" ||
+	if _, err := uuid.Parse(created.ID); err != nil {
+		t.Fatalf("campaign ID was not assigned by server: %q: %v", created.ID, err)
+	}
+	campaignID := created.ID
+	if created.TenantID != h.tenant || created.ReviewerSubject != "iga-reviewer" ||
 		created.RequestedBy != "iga-creator" || created.Status != "open" || created.ItemCount != 2 ||
 		created.PendingCount != 2 || len(created.Items) != 2 {
 		t.Fatalf("bad campaign response: %+v", created)
@@ -166,10 +170,9 @@ func TestServedNHIAccessReviewReviewerAuthorityBeforeAppend(t *testing.T) {
 	creator := seedScopedTokenSubject(t, h.store, h.tenant, "review-creator", "access:read", "access:write")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "assigned-reviewer", "access:read", "access:write")
 	other := seedScopedTokenSubject(t, h.store, h.tenant, "other-writer", "access:read", "access:write")
-	const campaignID = "77777777-7777-4777-8777-777777777771"
 	const itemID = "77777777-7777-4777-8777-777777777772"
 	request := map[string]any{
-		"id": campaignID, "name": "reviewer authority fence", "reviewer_subject": "assigned-reviewer",
+		"name": "reviewer authority fence", "reviewer_subject": "assigned-reviewer",
 		"items": []map[string]any{{
 			"item_id": itemID, "nhi_id": "spiffe://qa.local/reviewer-fence", "nhi_kind": "workload",
 			"resource": "qa-local-postgres", "entitlement": "schema:qa/read",
@@ -180,12 +183,17 @@ func TestServedNHIAccessReviewReviewerAuthorityBeforeAppend(t *testing.T) {
 		t.Fatalf("start review = %d body %s", status, body)
 	}
 	var started struct {
+		ID              string `json:"id"`
 		RequestedBy     string `json:"requested_by"`
 		ReviewerSubject string `json:"reviewer_subject"`
 	}
 	if err := json.Unmarshal(body, &started); err != nil || started.RequestedBy != "review-creator" || started.ReviewerSubject != "assigned-reviewer" {
 		t.Fatalf("campaign actor binding = %+v err %v", started, err)
 	}
+	if _, err := uuid.Parse(started.ID); err != nil {
+		t.Fatalf("campaign ID was not assigned by server: %q: %v", started.ID, err)
+	}
+	campaignID := started.ID
 	path := "/api/v1/access/reviews/" + campaignID + "/items/" + itemID + "/decision"
 	for _, attempt := range []struct {
 		name, token string
@@ -236,10 +244,9 @@ func TestServedNHIAccessReviewOmittedReviewerUsesDistinctQueue(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	creator := seedScopedTokenSubject(t, h.store, h.tenant, "queue-creator", "access:read", "access:write")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "queue-reviewer", "access:read", "access:write")
-	const campaignID = "5cb47a1c-1e34-4e9e-8170-e149e0e083de"
 	const itemID = "aa86ab1e-29b4-4115-9fd8-3d463a6c8588"
 	request := map[string]any{
-		"id": campaignID, "name": "review queue compatibility",
+		"name": "review queue compatibility",
 		"items": []map[string]any{{
 			"item_id": itemID, "nhi_id": "spiffe://qa.local/review-queue", "nhi_kind": "workload",
 			"resource": "qa-local-postgres", "entitlement": "schema:qa/read",
@@ -249,6 +256,16 @@ func TestServedNHIAccessReviewOmittedReviewerUsesDistinctQueue(t *testing.T) {
 	if status != http.StatusCreated || !strings.Contains(string(body), `"reviewer_subject":"urn:trstctl:access-review:any-distinct"`) {
 		t.Fatalf("omitted reviewer queue = %d body %s, want unassigned campaign", status, body)
 	}
+	var started struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &started); err != nil {
+		t.Fatalf("decode campaign: %v", err)
+	}
+	if _, err := uuid.Parse(started.ID); err != nil {
+		t.Fatalf("campaign ID was not assigned by server: %q: %v", started.ID, err)
+	}
+	campaignID := started.ID
 	path := "/api/v1/access/reviews/" + campaignID + "/items/" + itemID + "/decision"
 	status, body = doBearer(t, h.ts, http.MethodPost, path, creator, "review-queue-self", map[string]any{"decision": "certified"})
 	if status != http.StatusForbidden {
@@ -267,7 +284,6 @@ func TestServedNHIAccessReviewOmittedReviewerUsesDistinctQueue(t *testing.T) {
 		t.Fatalf("distinct review appended %d events, want one", got)
 	}
 	request["reviewer_subject"] = "urn:trstctl:access-review:any-distinct"
-	request["id"] = "8a513db6-58ad-4b12-a8b4-5943d3c3e80f"
 	status, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/access/reviews", creator, "review-queue-marker-spoof", request)
 	if status != http.StatusBadRequest {
 		t.Fatalf("explicit queue marker = %d body %s, want 400", status, body)

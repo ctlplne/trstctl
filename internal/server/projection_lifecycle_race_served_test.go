@@ -29,7 +29,7 @@ func TestServedDefaultWindowRenewalBurstConvergesWithLiveTail(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant,
 		"owners:read", "owners:write",
 		"identities:read", "identities:write",
-		"certs:read", "certs:issue", "connectors:read", "lifecycle:read",
+		"certs:read", "certs:issue", "connectors:read", "connectors:write", "lifecycle:read",
 	)
 
 	tailCtx, cancelTail := context.WithCancel(t.Context())
