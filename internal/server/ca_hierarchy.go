@@ -1863,6 +1863,13 @@ func applyAuthorityLane(profile crypto.LeafProfile, ca store.CAAuthority) crypto
 // would send managed-CA relying parties to a different authority's responder.
 func (h *caHierarchyService) leafProfileForAuthority(tenantID string, ca store.CAAuthority, profile crypto.LeafProfile) (crypto.LeafProfile, error) {
 	profile.EnforceBoundSubject = true
+	// C0555: a profile whose DNS suffixes share nothing with the CA's name
+	// constraints would intersect to an empty list, which the signer reads as
+	// "no DNS policy". Refuse instead of issuing outside the CA's subtrees.
+	if len(ca.PermittedDNSNames) > 0 && len(profile.PermittedDNSSuffixes) > 0 &&
+		len(intersectDNSSuffixes(profile.PermittedDNSSuffixes, ca.PermittedDNSNames)) == 0 {
+		return crypto.LeafProfile{}, fmt.Errorf("%w: the profile's permitted DNS suffixes are outside CA %s's name constraints", api.ErrCAHierarchyInvalid, ca.ID)
+	}
 	profile = applyAuthorityLane(profile, ca)
 	profile.CRLDistributionPoints = nil
 	profile.OCSPServers = nil

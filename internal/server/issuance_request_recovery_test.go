@@ -152,7 +152,7 @@ func TestIssuanceRequestWorkerRecoversRecordedResultAfterRetirement(t *testing.T
 		t.Fatalf("recorded certificates=%d", len(certs))
 	}
 	certificate := certs[0]
-	if err := h.orch.Transition(ctx, h.tenant, identity.ID, orchestrator.StateRevoked, "revoke before worker resumes"); err != nil {
+	if err := h.orch.Transition(ctx, h.tenant, identity.ID, orchestrator.StateRevoked, "keyCompromise"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.orch.RevokeCertificate(ctx, h.tenant, certificate.Fingerprint, certificate.Serial, "keyCompromise", time.Now().UTC()); err != nil {

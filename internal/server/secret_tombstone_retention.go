@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -80,17 +81,26 @@ func (s *Server) PurgeDeletedSecretsOnce(ctx context.Context, now time.Time) (in
 	total := 0
 	for pass := 0; pass < deletedSecretPurgePasses; pass++ {
 		purged, err := s.store.PurgeDeletedSecretsBefore(ctx, cutoff, deletedSecretPurgeBatch)
-		if err != nil {
-			return total, err
-		}
+		// C0522: rows purged before a mid-pass error are already gone, so
+		// they are audited whether or not the pass failed, and a failed audit
+		// append is retried and then reported, not dropped.
+		var auditErr error
 		for _, p := range purged {
-			data, err := json.Marshal(map[string]string{"name": p.Name, "reason": "retention"})
-			if err != nil {
-				return total, err
+			data, mErr := json.Marshal(map[string]string{"name": p.Name, "reason": "retention"})
+			if mErr != nil {
+				auditErr = errors.Join(auditErr, mErr)
+				continue
 			}
-			_ = auditsink.Emit(ctx, auditor, nil, "secret.deleted_purged", p.TenantID, data)
+			emitErr := auditsink.Emit(ctx, auditor, nil, "secret.deleted_purged", p.TenantID, data)
+			if emitErr != nil {
+				emitErr = auditsink.Emit(ctx, auditor, nil, "secret.deleted_purged", p.TenantID, data)
+			}
+			auditErr = errors.Join(auditErr, emitErr)
 		}
 		total += len(purged)
+		if err != nil || auditErr != nil {
+			return total, errors.Join(err, auditErr)
+		}
 		if len(purged) < deletedSecretPurgeBatch {
 			break
 		}

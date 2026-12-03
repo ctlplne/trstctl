@@ -35,7 +35,7 @@ func distrustRemovalJob(claim store.AgentJobResultClaim) (relay.TrustDistributio
 func distrustRemovalStatus(report relay.DistrustRemovalReport) (string, string) {
 	switch report.State {
 	case relay.DistrustRemovalRemoved:
-		return servedstatus.ConnectorTrustAnchorRemoved, "removed the distrusted root (" + report.DistrustEntry + ") from the host trust store"
+		return servedstatus.ConnectorTrustAnchorRemoved, "removed the distrusted root from the host trust store"
 	case relay.DistrustRemovalAbsent:
 		return servedstatus.ConnectorTrustAnchorAbsent, "nothing exists at the trust-store path any more"
 	case relay.DistrustRemovalBundle:

@@ -412,7 +412,7 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>]")
+		return errors.New("usage: trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
@@ -421,6 +421,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
 	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes; default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes")
+	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -450,6 +451,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 		TenantName: *tenantName,
 		Subject:    *subject,
 		Scopes:     scopes,
+		ExpiresIn:  *expiresIn,
 	})
 	if err != nil {
 		return fmt.Errorf("token create: %w", err)

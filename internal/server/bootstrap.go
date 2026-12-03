@@ -43,6 +43,34 @@ type TokenCreateOptions struct {
 	// so a bootstrap credential cannot self-issue a certificate (RED-004). The
 	// bootstrap mints an API credential only; it invokes no signing/issuance path.
 	Scopes []string
+	// ExpiresIn is the token's lifetime. Zero takes the deployment's API token
+	// lifetime limit (auth.api_tokens.max_lifetime, 90 days unless set); a
+	// longer one is refused. Where the operator set that limit to 0 (unlimited)
+	// and names no lifetime, the token does not expire (C0193).
+	ExpiresIn time.Duration
+}
+
+// bootstrapTokenExpiry resolves the expiry of a locally minted token against
+// the deployment's API token lifetime limit.
+func bootstrapTokenExpiry(cfg *config.Config, requested time.Duration, now time.Time) (*time.Time, error) {
+	if requested < 0 {
+		return nil, errors.New("bootstrap: the token lifetime must not be negative")
+	}
+	limit, err := cfg.Auth.APITokens.MaxLifetimeValue()
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
+	if limit > 0 && requested > limit {
+		return nil, fmt.Errorf("bootstrap: the token lifetime %s exceeds auth.api_tokens.max_lifetime (%s)", requested, limit)
+	}
+	if requested == 0 {
+		requested = limit
+	}
+	if requested == 0 {
+		return nil, nil
+	}
+	at := now.Add(requested).UTC()
+	return &at, nil
 }
 
 // BootstrapAdminScopes is the bounded default scope set for the first bootstrap
@@ -100,6 +128,10 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	scopes := opts.Scopes
 	if len(scopes) == 0 {
 		scopes = BootstrapAdminScopes()
+	}
+	expiresAt, err := bootstrapTokenExpiry(cfg, opts.ExpiresIn, time.Now())
+	if err != nil {
+		return nil, err
 	}
 
 	// A quiet logger: the bundled-datastore startup logs through it, but the token
@@ -224,7 +256,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		err := st.WithTenantEventProtection(ctx, opts.TenantID, func(protected context.Context) error {
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: "trstctl:local-token-create"})
-			_, minted, mintErr := orch.CreateAPIToken(mintCtx, opts.TenantID, opts.Subject, scopes, nil)
+			_, minted, mintErr := orch.CreateAPIToken(mintCtx, opts.TenantID, opts.Subject, scopes, expiresAt)
 			raw = minted
 			return mintErr
 		})

@@ -35,7 +35,7 @@ func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
 	// Its own tenant: it writes thousands of notifications.
 	const tenant = "a2440003-44a3-4a44-8a44-0000a2440003"
 	registerServedTenantID(t, h, tenant, "A244-L3 tenant")
-	tok := seedScopedTokenSubject(t, h.store, tenant, "a244l3-reader", "owners:write", "identities:read", "identities:write")
+	tok := seedScopedTokenSubject(t, h.store, tenant, "a244l3-reader", "owners:write", "identities:read", "identities:write", "certs:issue", "notifications:read")
 	status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/owners", tok, "a244l3-owner", map[string]any{"kind": "workload", "name": "a244l3-app"})
 	var owner struct {
 		ID string `json:"id"`

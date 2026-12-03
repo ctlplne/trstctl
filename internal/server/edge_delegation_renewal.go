@@ -261,6 +261,23 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 		return api.EdgeDelegation{}, fmt.Errorf("%w: the renewal CSR is not for the delegated CA's key; a renewal keeps the key",
 			api.ErrEdgeDelegationRefused)
 	}
+	// C0494: the key is unchanged, so what was proven about it carries over.
+	// A segment that now requires token attestation refuses to renew a
+	// PKCS#11 delegation that never recorded one; one that did keeps its
+	// recorded attestation and hardware-attested assurance.
+	var carried *deviceattest.TokenAttestation
+	if provider == "pkcs11" {
+		if current.TokenAttestationRootSHA256 != "" {
+			carried = &deviceattest.TokenAttestation{
+				RootSHA256: current.TokenAttestationRootSHA256, Serial: current.TokenAttestationSerial,
+				PINPolicy: current.TokenAttestationPINPolicy, TouchPolicy: current.TokenAttestationTouchPolicy,
+			}
+			custody.assurance = "hardware_key_attested"
+		} else if policy.RequirePKCS11Attestation {
+			return api.EdgeDelegation{}, fmt.Errorf("%w: segment %s requires token attestation of a PKCS#11 key and delegation %s recorded none; the host asks again through the attested mint",
+				api.ErrEdgeDelegationRefused, current.SegmentID, current.ID)
+		}
+	}
 	lifetime := current.NotAfter.Sub(current.NotBefore)
 	if lifetime > time.Hour {
 		lifetime = lifetime.Truncate(time.Hour)
@@ -268,7 +285,7 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 	delegation, err := s.mintAndRecord(ctx, tenantID, edgeMint{
 		segmentID: current.SegmentID, caID: current.CAID, host: current.Host, commonName: current.CommonName,
 		ttl: lifetime, csrDER: r.csrDER, policy: policy, provider: provider, custody: custody,
-		attestation: attestation, renewedFrom: current.ID,
+		attestation: attestation, token: carried, renewedFrom: current.ID,
 	})
 	if err != nil {
 		return api.EdgeDelegation{}, err

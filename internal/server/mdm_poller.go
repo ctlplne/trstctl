@@ -278,6 +278,12 @@ func (s *Server) recordMDMSync(ctx context.Context, tenantID, agentName, idempot
 	if len(report.Devices) > cmdbPageLimit {
 		return fmt.Errorf("server: MDM relay report exceeds the %d-device bound", cmdbPageLimit)
 	}
+	// C0499: every device must belong to the provider the job was queued for.
+	for _, d := range report.Devices {
+		if d.MDM != intent.MDM {
+			return fmt.Errorf("server: MDM relay report carries a device from provider %q, not the durable intent's %q", d.MDM, intent.MDM)
+		}
+	}
 	msg := ""
 	correlateErr := s.correlateMDMRelayDevices(ctx, tenantID, idempotencyKey, report.Devices)
 	if correlateErr != nil {

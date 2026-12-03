@@ -402,7 +402,12 @@ func (a *agentService) startClaimedADCSRun(ctx context.Context, tenantID, agentN
 // terminal report for a retained original claim may instead record completion
 // of that old executor, without changing a newer claim or renewing any access.
 func (a *agentService) ReportJobResult(ctx context.Context, req *transport.ReportJobResultRequest) (*transport.ReportJobResultResponse, error) {
-	outcome := strings.TrimSpace(req.Outcome)
+	// C0484: every handler compares the raw value, so a padded outcome must
+	// never be accepted as its trimmed form; refuse it before any work.
+	if req.Outcome != strings.TrimSpace(req.Outcome) {
+		return nil, status.Error(codes.InvalidArgument, "job outcome must not carry surrounding whitespace")
+	}
+	outcome := req.Outcome
 	terminal := outcome == transport.JobOutcomeExecuted || outcome == transport.JobOutcomeVerified ||
 		outcome == transport.JobOutcomeVerifyFailed || outcome == transport.JobOutcomeFailed
 	begin := a.beginPeerWork
@@ -801,7 +806,11 @@ func (a *agentService) recordExecutedReportObservations(ctx context.Context, inf
 	// work" from "a deploy would not" — reporting only that the JOB
 	// succeeded would bury the answer the operator asked for.
 	if destination == "connector.test" && a.recordDryRun != nil {
-		a.recordDryRun(ctx, info.TenantID, info.CommonName, idemKey, req.Detail)
+		// C0487: the receipt names the connector and target the control
+		// plane queued, never the ones the agent says it tested.
+		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail); ok {
+			a.recordDryRun(ctx, info.TenantID, info.CommonName, idemKey, plan)
+		}
 	}
 	// D2 + D4: the deploy applied and the listener is not serving it. That is
 	// the one condition under which a rollback is unambiguously the right
@@ -1257,6 +1266,19 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	var ok bool
 	var releaseErr error
 	if permanent {
+		// C0483: a reason that is still the agent's raw text is redacted the
+		// way the event log is (a credential-bearing attempt gets the closed
+		// marker) and capped before it reaches outbox.last_error.
+		if terminalReason == strings.TrimSpace(req.Detail) {
+			if claim.Destination == relay.KindMDMCheckIn {
+				// The check-in's failure reason is the operator-facing
+				// answer by design (N9); it is still secret-redacted and
+				// capped.
+				terminalReason = boundedTerminalReason(redactAgentDetail(req.Detail))
+			} else {
+				terminalReason = boundedTerminalReason(a.agentDetailForHistory(ctx, info.TenantID, agentID, req))
+			}
+		}
 		ok, releaseErr = a.store.FailAgentJobTerminally(ctx, info.TenantID, agentID, req.JobID, req.Attempt, terminalReason, now)
 	} else {
 		ok, releaseErr = a.store.ReleaseAgentJob(ctx, info.TenantID, agentID, req.JobID, req.Attempt, req.Detail, now)
@@ -1578,8 +1600,12 @@ func (a *agentService) verifyJobReceipt(ctx context.Context, info mtls.PeerCertI
 		// naming job ids it never claimed would fill that count with jobs that
 		// do not exist.
 		if a.store != nil {
-			if held, herr := a.store.AgentJobIsClaimedBy(ctx, info.TenantID,
-				agentRowID(info.TenantID, info.CommonName), req.JobID); herr == nil && held {
+			//
+			// C0513: and only for the claim generation it holds now. The
+			// attempt is part of the ledger key, so a report naming an
+			// arbitrary attempt would otherwise add a row per number.
+			if _, held, herr := a.store.AgentJobClaimForResult(ctx, info.TenantID,
+				agentRowID(info.TenantID, info.CommonName), req.JobID, req.Attempt, now); herr == nil && held {
 				_ = a.store.RecordAgentJobReceipt(ctx, info.TenantID, store.AgentJobReceipt{
 					JobID: req.JobID, Attempt: req.Attempt, Agent: info.CommonName,
 					Outcome: strings.TrimSpace(req.Outcome), State: store.AgentJobReceiptRejected,
@@ -2228,4 +2254,14 @@ func leaseRemainingMillis(until time.Time) int64 {
 		return remaining
 	}
 	return 1
+}
+
+// maxTerminalReasonRunes bounds an agent-derived terminal failure reason.
+const maxTerminalReasonRunes = 256
+
+func boundedTerminalReason(reason string) string {
+	if r := []rune(reason); len(r) > maxTerminalReasonRunes {
+		return string(r[:maxTerminalReasonRunes])
+	}
+	return reason
 }

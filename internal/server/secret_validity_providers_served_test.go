@@ -25,6 +25,21 @@ import (
 // reports its default rules.
 type p14l1Scanner struct {
 	rules map[string]string // marker -> rule
+	files *secretscan.GitleaksRunner
+}
+
+// The served ingest reads only root-confined files, through the scanner.
+func (s *p14l1Scanner) ValidateLocalTarget(path string) error {
+	return s.files.ValidateLocalTarget(path)
+}
+func (s *p14l1Scanner) ReadLocalRegular(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
+	return s.files.ReadLocalRegular(ctx, path, maxBytes)
+}
+func (s *p14l1Scanner) HashLocalRegular(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
+	return s.files.HashLocalRegular(ctx, path, maxBytes)
+}
+func (s *p14l1Scanner) RemoveLocalRegular(path string) error {
+	return s.files.RemoveLocalRegular(path)
 }
 
 func (s *p14l1Scanner) Scan(_ context.Context, target string) (secretscan.Report, error) {
@@ -101,7 +116,11 @@ func TestServedLeakedTokensAreCheckedByTheirOwnProvidersP14L1(t *testing.T) {
 	t.Cleanup(google.Close)
 	keyPEM := google.ServiceAccountKeyPEM()
 
-	artifact := t.TempDir()
+	root, tenantRoot, files := tenantSecretScanFixture(t)
+	artifact := filepath.Join(tenantRoot, "ci-artifact")
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	keyJSON, err := json.MarshalIndent(map[string]string{"type": "service_account", "private_key": string(keyPEM), "client_email": account, // #nosec G101 -- a key file for a key generated at run time for the stand-in, not a credential (CWE-798)
 		"private_key_id": strings.Repeat("cd", 20), "token_uri": "https://elsewhere.example.test/token"}, "", "  ")
 	if err != nil {
@@ -122,10 +141,11 @@ func TestServedLeakedTokensAreCheckedByTheirOwnProvidersP14L1(t *testing.T) {
 			validity.ProviderAzure: idp.URL(), validity.ProviderGCP: google.URL()},
 		Allowlist: []string{tokens.URL, idp.URL(), google.URL()}, Client: tokens.Client(),
 		Rates: map[string]float64{validity.ProviderGitHub: 50, validity.ProviderGitLab: 50, validity.ProviderSlack: 50, validity.ProviderAzure: 50, validity.ProviderGCP: 50}})
-	scanner := &p14l1Scanner{rules: map[string]string{"ghp_": "github-pat", "glpat-": "gitlab-pat", "xoxb-": "slack-bot-token",
+	scanner := &p14l1Scanner{files: files, rules: map[string]string{"ghp_": "github-pat", "glpat-": "gitlab-pat", "xoxb-": "slack-bot-token",
 		"Q~": "azure-ad-client-secret", "BEGIN PRIVATE KEY": "private-key"}}
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
 		d.SecretScanner = scanner
+		d.SecretScanRoots = []string{root}
 		d.SecretValidity = checker
 	})
 	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read")

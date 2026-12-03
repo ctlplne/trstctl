@@ -71,7 +71,7 @@ func (s *Server) tokenExchangeHandler(methods func(string) []authmethod.Method) 
 		// M4-L6: each client address's requests are bounded before the
 		// subject token is read, so no one client can keep the verifier busy.
 		if sp := s.spiffeForExchange(); sp != nil && sp.exchangeLimiter != nil {
-			if wait, ok := sp.exchangeLimiter.allow(netsec.ClientIP(r), time.Now()); !ok {
+			if wait, ok := sp.exchangeLimiter.allow(clientLimiterKey(netsec.ClientIP(r)), time.Now()); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)

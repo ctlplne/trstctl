@@ -70,7 +70,12 @@ func (s *Server) oidcIssuerJWKSHandler() http.Handler {
 			return
 		}
 		// M4-L5: the tenant's own key set.
-		jwks, err := s.exchangeFor(tenantID).issuer.JWTBundle(r.Context())
+		ex := s.exchangeForCtx(r.Context(), tenantID)
+		if ex == nil {
+			http.NotFound(w, r)
+			return
+		}
+		jwks, err := ex.issuer.JWTBundle(r.Context())
 		if err != nil {
 			http.Error(w, "the JWT bundle is unavailable", http.StatusServiceUnavailable)
 			return
@@ -85,7 +90,9 @@ func (s *Server) oidcIssuerJWKSHandler() http.Handler {
 // one and the tenant is the one the token exchange serves.
 func (s *Server) publishedOIDCIssuer(ctx context.Context, tenantID string) (string, bool) {
 	sp := s.spiffeForExchange()
-	if _, err := uuid.Parse(tenantID); err != nil || sp == nil || sp.oidcIssuerBase == "" || s.exchangeForCtx(ctx, tenantID) == nil {
+	// C0500: only the canonical spelling is published, so every later lookup
+	// by the same string finds the exchange this gate found.
+	if parsed, err := uuid.Parse(tenantID); err != nil || parsed.String() != tenantID || sp == nil || sp.oidcIssuerBase == "" || s.exchangeForCtx(ctx, tenantID) == nil {
 		return "", false
 	}
 	return sp.oidcIssuer(tenantID), true

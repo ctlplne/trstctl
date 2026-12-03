@@ -1479,3 +1479,5 @@ glossary: [CA](../glossary.md), [CSR](../glossary.md), [OCSP](../glossary.md),
 [CRL](../glossary.md), [HSM/KMS](../glossary.md)
 
 **Covers:** F4, F48, F53, F46, F47, F26
+
+A managed-CA issuance whose profile DNS suffixes are disjoint from the CA's permitted DNS names is refused rather than issued without a DNS policy.

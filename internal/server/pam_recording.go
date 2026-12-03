@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -266,21 +268,31 @@ func (s *pamService) sealRecording(ctx context.Context, tenantID, sessionID stri
 		manifest.Chunks = append(manifest.Chunks, recordingManifestChunk{Ord: c.Ord, Attempt: c.Attempt, Seq: c.Seq,
 			ObjectRef: c.ObjectRef, SHA256: c.SHA256, SealedSHA256: c.SealedSHA256, Size: c.Size})
 	}
+	view, err := objectstore.ForTenant(ctx, s.recordings.objects, tenantID)
+	if err != nil {
+		return err
+	}
 	body, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	ref, err := view.Create(ctx, "recordings/"+sessionID+"/manifest.json", bytes.NewReader(body), int64(len(body)), crypto.SHA256Sum(body))
+	if errors.Is(err, objectstore.ErrExists) {
+		// C0503: an earlier attempt wrote the manifest and did not append the
+		// sealed event. Adopt the stored body when it describes exactly this
+		// recording, then finish the seal from it.
+		var stored bytes.Buffer
+		if _, getErr := view.Get(ctx, "recordings/"+sessionID+"/manifest.json", &stored, 16<<20); getErr != nil {
+			return getErr
+		}
+		body, manifest, err = adoptStoredRecordingManifest(stored.Bytes(), manifest)
+	}
 	if err != nil {
 		return err
 	}
 	signature, err := s.recordings.signer.SignArtifact(recordingManifestArtifact, body)
 	if err != nil {
 		return fmt.Errorf("sign the recording manifest: %w", err)
-	}
-	view, err := objectstore.ForTenant(ctx, s.recordings.objects, tenantID)
-	if err != nil {
-		return err
-	}
-	ref, err := view.Create(ctx, "recordings/"+sessionID+"/manifest.json", bytes.NewReader(body), int64(len(body)), crypto.SHA256Sum(body))
-	if err != nil {
-		return err
 	}
 	finalReceived := rec.FinalReceived
 	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("pam-recording-sealed\x00"+tenantID+"\x00"+sessionID)).String()
@@ -845,6 +857,8 @@ func (s *Server) ExportPAMRecording(ctx context.Context, tenantID, sessionID, ac
 // SetPAMRecordingLegalHold places (hold) or releases a legal hold on a
 // recording; a held recording outlives its retention (A255).
 func (s *Server) SetPAMRecordingLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (api.PAMRecording, error) {
+	unlock := lockPAMRecording(tenantID, sessionID)
+	defer unlock()
 	rec, err := s.pamRecordingFor(ctx, tenantID, sessionID)
 	if err != nil {
 		return api.PAMRecording{}, err
@@ -907,6 +921,18 @@ func (s *pamService) deleteExpiredRecordings(ctx context.Context) {
 }
 
 func (s *pamService) deleteRecording(ctx context.Context, rec store.PAMRecording) error {
+	// C0526: the listed row is a snapshot. Serialize with the hold path and
+	// look again: a recording put on hold since it was listed is kept.
+	unlock := lockPAMRecording(rec.TenantID, rec.SessionID)
+	defer unlock()
+	current, err := s.store.GetPAMRecording(ctx, rec.TenantID, rec.SessionID)
+	if err != nil {
+		return err
+	}
+	if current.LegalHold || current.Status != "sealed" {
+		return nil
+	}
+	rec = current
 	view, err := objectstore.ForTenant(ctx, s.recordings.objects, rec.TenantID)
 	if err != nil {
 		return err
@@ -954,4 +980,39 @@ func (s *pamService) recordingScope(ctx context.Context, tenantID, sessionID str
 		return accessconsole.RecordingScope, nil
 	}
 	return "", nil
+}
+
+// adoptStoredRecordingManifest accepts a manifest object left by an earlier,
+// unfinished seal when it equals the manifest built now apart from its seal
+// time (C0503); anything else is refused and the recording stays open.
+func adoptStoredRecordingManifest(stored []byte, built recordingManifest) ([]byte, recordingManifest, error) {
+	var prior recordingManifest
+	if err := json.Unmarshal(stored, &prior); err != nil {
+		return nil, recordingManifest{}, fmt.Errorf("server: stored recording manifest is unreadable: %w", err)
+	}
+	built.SealedAt = prior.SealedAt
+	want, err := json.Marshal(built)
+	if err != nil {
+		return nil, recordingManifest{}, err
+	}
+	have, err := json.Marshal(prior)
+	if err != nil {
+		return nil, recordingManifest{}, err
+	}
+	if !bytes.Equal(want, have) || prior.SealedAt.IsZero() {
+		return nil, recordingManifest{}, errors.New("server: a different recording manifest already exists for this session")
+	}
+	return stored, prior, nil
+}
+
+var pamRecordingLocks [64]sync.Mutex
+
+// lockPAMRecording takes the striped lock shared by the legal-hold path and
+// the retention delete of one recording (C0526); it returns the unlock.
+func lockPAMRecording(tenantID, sessionID string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(tenantID + "\x00" + sessionID))
+	m := &pamRecordingLocks[h.Sum32()%uint32(len(pamRecordingLocks))]
+	m.Lock()
+	return m.Unlock
 }

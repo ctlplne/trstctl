@@ -4,6 +4,7 @@ package server
 
 import (
 	"math"
+	"net"
 	"sync"
 	"time"
 )
@@ -21,6 +22,20 @@ type clientRateLimiter struct {
 	maxClients int
 	clients    map[string]*clientBucket
 	overflow   clientBucket
+	// lastSweep rate-limits the full-table scan (C0486): at most one per
+	// second, so a flood of unseen keys cannot make every request O(table).
+	lastSweep time.Time
+}
+
+// clientLimiterKey folds a client address into its limiter key: an IPv4
+// address as is, an IPv6 address to its /64, so one /64 holder gets one
+// bucket rather than as many as it has addresses (C0486).
+func clientLimiterKey(client string) string {
+	ip := net.ParseIP(client)
+	if ip == nil {
+		return client
+	}
+	return intakeSourceKey(ip)
 }
 
 type clientBucket struct {
@@ -47,7 +62,8 @@ func (l *clientRateLimiter) allow(client string, now time.Time) (time.Duration, 
 	defer l.mu.Unlock()
 	b, ok := l.clients[client]
 	if !ok {
-		if len(l.clients) >= l.maxClients {
+		if len(l.clients) >= l.maxClients && now.Sub(l.lastSweep) >= time.Second {
+			l.lastSweep = now
 			l.sweepLocked(now)
 		}
 		if len(l.clients) >= l.maxClients {

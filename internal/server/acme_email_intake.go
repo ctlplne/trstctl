@@ -32,11 +32,15 @@ import (
 // matches a reply, whichever replica created the order (P15-L1).
 
 const (
-	acmeEmailIntakeMaxSessions      = 16
-	acmeEmailIntakeSessionTimeout   = 2 * time.Minute
-	acmeEmailIntakeMaxCommands      = 64
-	acmeEmailIntakeMaxLine          = 1024
-	acmeEmailRefusedEventsPerMinute = 120
+	acmeEmailIntakeMaxSessions    = 128
+	acmeEmailIntakeSessionTimeout = 2 * time.Minute
+	// The first command must arrive within 15s of the greeting and each later
+	// read within 30s, always under the session ceiling (C0481).
+	acmeEmailIntakeFirstCommandTimeout = 15 * time.Second
+	acmeEmailIntakeIdleTimeout         = 30 * time.Second
+	acmeEmailIntakeMaxCommands         = 64
+	acmeEmailIntakeMaxLine             = 1024
+	acmeEmailRefusedEventsPerMinute    = 120
 )
 
 // acmeEmailIntake is the configured reply intake.
@@ -154,7 +158,11 @@ func (s *Server) serveACMEEmailIntake(ctx context.Context, ln net.Listener, tlsC
 // acmeEmailIntakeSession runs one SMTP session (RFC 5321) for replies.
 func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsCert *mtls.ServerCert) {
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(acmeEmailIntakeSessionTimeout))
+	hard := time.Now().Add(acmeEmailIntakeSessionTimeout)
+	_ = conn.SetDeadline(hard)
+	// C0481: a silent peer holds a session slot for the greeting/command idle
+	// window, not the whole session ceiling.
+	conn = &idleReadConn{Conn: conn, hard: hard, idle: acmeEmailIntakeFirstCommandTimeout}
 	intake := s.acmeEmailIntake
 	r, w := bufio.NewReader(conn), bufio.NewWriter(conn)
 	reply := func(lines ...string) {
@@ -417,4 +425,25 @@ func hasBareLineEnd(msg []byte) bool {
 		}
 	}
 	return false
+}
+
+// idleReadConn refreshes a short read deadline before every read, never past
+// the session's hard deadline.
+type idleReadConn struct {
+	net.Conn
+	hard time.Time
+	idle time.Duration
+	read bool
+}
+
+func (c *idleReadConn) Read(p []byte) (int, error) {
+	d := time.Now().Add(c.idle)
+	if d.After(c.hard) {
+		d = c.hard
+	}
+	_ = c.Conn.SetReadDeadline(d)
+	if !c.read {
+		c.read, c.idle = true, acmeEmailIntakeIdleTimeout
+	}
+	return c.Conn.Read(p)
 }

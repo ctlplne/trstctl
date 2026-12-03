@@ -875,3 +875,5 @@ glossary: [ACME](../glossary.md), [certificate](../glossary.md), [CSR](../glossa
 Order identifiers must be hostnames (an optional leading `*.` for wildcards, which are validated only through DNS challenges), and a JWS with both `kid` and `jwk` is refused.
 
 A reused `Idempotency-Key` with a different body on the ACME external-account policy and rotate routes now returns a conflict, and the DNS-01 preflight reports a failed CAA lookup by class (timed out, temporary, resolver error) without resolver addresses.
+
+The email-reply intake closes a connection that sends nothing within 15 seconds of the greeting (30 seconds between later reads) and allows 128 concurrent sessions in all, so silent peers cannot hold every slot for the full two-minute session ceiling.

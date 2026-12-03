@@ -18,6 +18,14 @@ import (
 // the hook's exact private-network grant, not a local-file shortcut.
 func serveTestGitHTTPS(t *testing.T, source string) string {
 	t.Helper()
+	cloneURL, _ := serveTestGitHTTPSRepository(t, source)
+	return cloneURL
+}
+
+// serveTestGitHTTPSRepository also returns the hosted bare repository's path,
+// so a test that commits after the first clone can push to it.
+func serveTestGitHTTPSRepository(t *testing.T, source string) (string, string) {
+	t.Helper()
 	execPath, err := exec.Command("git", "--exec-path").Output() // #nosec G204 -- fixed local Git tool (CWE-78)
 	if err != nil {
 		t.Skipf("git is unavailable: %v", err)
@@ -40,5 +48,5 @@ func serveTestGitHTTPS(t *testing.T, source string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_SSL_CAINFO", ca)
-	return server.URL + "/payments.git"
+	return server.URL + "/payments.git", filepath.Join(hosted, "payments.git")
 }

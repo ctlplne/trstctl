@@ -85,16 +85,6 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 	previous := slog.Default()
 	slog.SetDefault(logger)
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
-		d.Logger = logger
-		d.SecretMoveClosureInterval = time.Hour // the test runs the closure itself
-		d.SecretScanWebhooks = []config.SecretScanWebhook{{
-			ID: "gh-p6", TenantID: servedTestTenant, Provider: "github",
-			SecretRef: writeServedCredentialFile(t, "gh-p6-hook", "p6-move-hook-secret"),
-		}}
-	})
-	operator := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "secrets:read", "secrets:write")
-	consumer := seedScopedTokenSubject(t, h.store, h.tenant, "payments-api", "secrets:read")
 	leaked := sec07SlackBotToken
 
 	// The repository: the token committed in app.env.
@@ -121,12 +111,29 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 	git("commit", "-q", "-m", "payments config")
 	leakCommit := git("rev-parse", "HEAD")
 
+	// The hook clones over the test's smart-HTTPS host; later commits are
+	// pushed to the hosted repository before their delivery.
+	cloneURL, hosted := serveTestGitHTTPSRepository(t, origin)
+	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
+		d.Logger = logger
+		d.SecretMoveClosureInterval = time.Hour // the test runs the closure itself
+		d.SecretScanWebhooks = []config.SecretScanWebhook{{
+			ID: "gh-p6", TenantID: servedTestTenant, Provider: "github",
+			SecretRef:               writeServedCredentialFile(t, "gh-p6-hook", "p6-move-hook-secret"),
+			CloneCredentialRef:      writeServedCredentialFile(t, "gh-p6-clone", "fixture-token"),
+			CloneOrigin:             strings.TrimSuffix(cloneURL, "/payments.git"),
+			ClonePrivateEgressCIDRs: []string{"127.0.0.1/32"},
+		}}
+	})
+	operator := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "secrets:read", "secrets:write")
+	consumer := seedScopedTokenSubject(t, h.store, h.tenant, "payments-api", "secrets:read")
 	delivery := 0
 	push := func(commit string) string {
 		t.Helper()
 		delivery++
+		git("push", "-q", hosted, "main")
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
-			`"repository":{"full_name":"acme/payments","clone_url":"` + origin + `"}}`)
+			`"repository":{"full_name":"acme/payments","clone_url":"` + cloneURL + `"}}`)
 		req, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/api/v1/secrets/scans/hooks/gh-p6", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-GitHub-Event", "push")

@@ -312,7 +312,7 @@ func TestBuildHTTPConnectorUsesClosedTargetSchemasAndTenantCredentialRuntime(t *
 	}
 	runtime := nativeConnectorRuntime{cfg: config.Connectors{AllowInsecureHTTP: true}, httpClient: client}
 	targets := map[string]map[string]any{
-		"envoy":                   {"endpoint": "https://envoy.example.test", "secret_name": "edge"},
+		"envoy":                   {"endpoint": "https://envoy.example.test", "secret_name": "edge", "token_ref": "secret://connectors/envoy"},
 		"a10":                     {"endpoint": "https://a10.example.test", "username": "admin", "password_ref": "secret://connectors/a10"},
 		"f5":                      {"endpoint": "https://f5.example.test", "client_ssl_profile": "edge", "username": "admin", "password_ref": "secret://connectors/f5"},
 		"netscaler":               {"endpoint": "https://netscaler.example.test", "username": "admin", "password_ref": "secret://connectors/netscaler", "file_location": "/nsconfig/ssl"},
@@ -333,13 +333,6 @@ func TestBuildHTTPConnectorUsesClosedTargetSchemasAndTenantCredentialRuntime(t *
 			built, ops, cleanup, err := buildHTTPConnector(runtime, context.Background(), name, connector.DeployPayload{
 				TenantID: "tenant-a", TargetConfig: raw,
 			})
-			if name == "envoy" {
-				if err != nil || built == nil || ops == nil || cleanup == nil {
-					t.Fatalf("credential-free Envoy build = %T, %T, cleanup=%t, err=%v", built, ops, cleanup != nil, err)
-				}
-				cleanup()
-				return
-			}
 			if err == nil || !strings.Contains(err.Error(), "secret-store runtime is unavailable") {
 				t.Fatalf("%s without tenant secret-store custody = %v", name, err)
 			}

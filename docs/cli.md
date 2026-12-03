@@ -821,7 +821,7 @@ boundary. It writes straight to the datastore (no existing HTTP credential or
 network trust required) and prints a tenant-scoped token once:
 
 ```bash
-trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>]
+trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]
 ```
 
 For the shipped evaluation Compose stack, run that server binary inside the
@@ -835,6 +835,10 @@ docker compose -f deploy/docker/docker-compose.yml exec -T trstctl \
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.
 
+- `--expires-in` is the token's lifetime, such as `24h`. Without it the token
+  takes the deployment's API token lifetime limit (`auth.api_tokens.max_lifetime`,
+  90 days unless set); a longer lifetime is refused. Only a deployment that sets
+  that limit to `0` mints a token with no expiry.
 - `--tenant` (required) is the UUID the token is scoped to. If it is new, the
   tenant is registered through the event log. If it already exists, the command
   first proves that the read model points to the exact retained

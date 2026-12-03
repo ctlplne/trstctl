@@ -28,7 +28,7 @@ func TestServedRehearsalSandboxAndLiveModesA247(t *testing.T) {
 	}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.AuditSigningKey = auditKey })
 	author := seedScopedTokenSubject(t, h.store, h.tenant, "scenario-author", "incidents:read", "incidents:write", "connectors:write")
-	lead := seedScopedTokenSubject(t, h.store, h.tenant, "game-day-lead", "incidents:read", "incidents:game-day")
+	lead := seedScopedTokenSubject(t, h.store, h.tenant, "game-day-lead", "incidents:read", "incidents:game-day", "connectors:write")
 
 	target := func(key, name, environment string) string {
 		t.Helper()

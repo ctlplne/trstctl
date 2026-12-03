@@ -24,7 +24,7 @@ func TestRestoreResumesExactHistoryBeforeSchedulerSanitation(t *testing.T) {
 	// The configured wrapper must select raw history and retain the exact
 	// authenticated restore authority. The normal constructor below still owns
 	// the pending-restore-before-sanitation guard for every ordinary open.
-	open := strings.Index(body, "openConfiguredEventSource(ctx, cfg, st, auditKey, false, []string{path}, events.WithBackupRestoreAuthorizer(restoreAuthorizer))")
+	open := strings.Index(body, "openConfiguredEventSourceWithExistingCustodyBeforeOpen(\n\t\t\topenCtx, cfg, st, auditKey, signerRuntime.signer, false, []string{path}, beforeOpen,\n\t\t\tevents.WithBackupRestoreAuthorizer(restoreAuthorizer))")
 	floor := strings.Index(body, "EnforceLegacySchedulerWriteFloor()")
 	restore := strings.Index(body, "backup.RestoreLogWithKey(")
 	pending := strings.Index(body, "RequireNoPendingBackupRestore(")

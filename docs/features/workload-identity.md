@@ -1236,3 +1236,5 @@ glossary: [workload](../glossary.md), [attestation](../glossary.md),
 [SPIFFE/SVID](../glossary.md)
 
 **Covers:** F24, F25, F30, F59, F61
+
+The token-exchange endpoint rate-limits IPv6 clients per /64 rather than per address, and the OIDC discovery and JWKS documents are served only under the canonical lower-case hyphenated tenant ID.

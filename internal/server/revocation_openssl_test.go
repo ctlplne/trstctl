@@ -96,6 +96,12 @@ func TestServedRevocationOpenSSLInterop(t *testing.T) {
 	if _, err := svc.generateCRL(ctx, publicCRLTestTenant); err != nil {
 		t.Fatalf("generate CRL: %v", err)
 	}
+	// Issuance and the scheduler provision the delegated responder; a public
+	// status request only reads it. This fixture issues nothing through the
+	// served path, so it takes the scheduler's step itself.
+	if _, err := svc.activeOCSPResponder(ctx, publicCRLTestTenant); err != nil {
+		t.Fatalf("provision the OCSP responder: %v", err)
+	}
 
 	mux := http.NewServeMux()
 	svc.routes(mux)

@@ -403,6 +403,15 @@ func TestServedDryRunProducesAPlanAndChangesNothing(t *testing.T) {
 	ctx := context.Background()
 	h := newRoleHarness(t, []string{mtls.AgentRoleNetwork}, "connector.test")
 	seedRoleJobWithDemand(t, ctx, h, "connector.test", "test:edge-f5", "network")
+	// C0487: the receipt follows the queued job, so the job names the connector
+	// and target the relay reports below.
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET payload = $3 WHERE tenant_id = $1 AND idempotency_key = $2`,
+			h.tenant, "test:edge-f5", []byte(`{"connector":"f5","target":"edge-f5"}`))
+		return err
+	}); err != nil {
+		t.Fatalf("name the queued dry-run target: %v", err)
+	}
 
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{
 		Kinds: []string{"connector.test"}, Limit: 5, LeaseSeconds: 60,

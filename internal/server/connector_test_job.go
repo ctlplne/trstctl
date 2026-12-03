@@ -254,3 +254,59 @@ func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempot
 		return
 	}
 }
+
+const (
+	dryRunMaxSteps    = 64
+	dryRunMaxTextRune = 512
+)
+
+// dryRunPlanForJob binds a relay's reported dry-run plan to the queued job
+// (C0487). The connector and target in the plan must equal the queued job's;
+// the plan is re-encoded from a strict decode with bounded step counts and text,
+// so unknown fields and oversized strings never reach the receipt.
+func dryRunPlanForJob(jobPayload []byte, reported string) (string, bool) {
+	var queued struct {
+		Connector string `json:"connector"`
+		Target    string `json:"target"`
+	}
+	if json.Unmarshal(jobPayload, &queued) != nil || queued.Connector == "" || queued.Target == "" {
+		return "", false
+	}
+	type step struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	var plan struct {
+		Connector   string   `json:"connector"`
+		Target      string   `json:"target"`
+		Endpoint    string   `json:"endpoint"`
+		Ready       bool     `json:"ready"`
+		Steps       []step   `json:"steps"`
+		WouldMutate []string `json:"would_mutate"`
+	}
+	dec := json.NewDecoder(strings.NewReader(reported))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&plan) != nil || plan.Connector != queued.Connector || plan.Target != queued.Target ||
+		len(plan.Steps) > dryRunMaxSteps || len(plan.WouldMutate) > dryRunMaxSteps {
+		return "", false
+	}
+	bound := func(v string) string {
+		if r := []rune(v); len(r) > dryRunMaxTextRune {
+			return string(r[:dryRunMaxTextRune])
+		}
+		return v
+	}
+	plan.Endpoint = bound(plan.Endpoint)
+	for i := range plan.Steps {
+		plan.Steps[i] = step{Name: bound(plan.Steps[i].Name), Status: bound(plan.Steps[i].Status), Detail: bound(plan.Steps[i].Detail)}
+	}
+	for i := range plan.WouldMutate {
+		plan.WouldMutate[i] = bound(plan.WouldMutate[i])
+	}
+	out, err := json.Marshal(plan)
+	if err != nil {
+		return "", false
+	}
+	return string(out), true
+}

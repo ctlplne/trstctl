@@ -104,6 +104,10 @@ const maxLazyExchanges = 10000
 // not registered, suspended or being offboarded gets none, and no key is
 // created for it.
 func (s *Server) exchangeForCtx(ctx context.Context, tenantID string) *workloadExchange {
+	// C0500: one canonical spelling for every lookup below.
+	if parsed, err := uuid.Parse(tenantID); err == nil {
+		tenantID = parsed.String()
+	}
 	if ex := s.exchangeFor(tenantID); ex != nil {
 		return ex
 	}

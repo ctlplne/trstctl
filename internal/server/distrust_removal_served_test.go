@@ -148,7 +148,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 		t.Fatalf("report = %+v err=%v", res, err)
 	}
 	final, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, receipt.OutboxID)
-	if err != nil || final.Status != "trust_anchor_removed" || !strings.Contains(final.Reason, "emSign ECC Root CA - G3") ||
+	if err != nil || final.Status != "trust_anchor_removed" || final.Reason != "removed the distrusted root from the host trust store" ||
 		!strings.Contains(final.Detail, `"state":"removed"`) {
 		t.Fatalf("final receipt = %+v err=%v", final, err)
 	}

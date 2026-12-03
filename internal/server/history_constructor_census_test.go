@@ -20,10 +20,12 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	allowed := map[string]bool{
 		"internal/eventstest/fixture.go":     true, // explicit test-only fixture adapter
 		"internal/server/history_rewrite.go": true, // central production constructor
+		// The live performance harness opens its own broker with the served
+		// constructor's required, store-backed custody admission (counted below).
+		"internal/perf/live.go": true,
 	}
 	found := make(map[string]bool)
 	allowedFixture := map[string]int{
-		"internal/perf/live.go":                      1,
 		"scripts/perf/cmd/capacitycalibrate/main.go": 1,
 		"scripts/perf/cmd/soakcapture/main.go":       1,
 		"scripts/perf/cmd/spineburst/main.go":        2,
@@ -151,6 +153,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 		"internal/server/event_protection_source.go:WithBackupHistoryAdmission":         1,
 		"ee/provider/grantcmd.go:WithRequiredAppendAdmission":                           1,
 		"ee/provider/grantcmd.go:WithAppendAdmission":                                   1,
+		"internal/perf/live.go:WithRequiredAppendAdmission":                             1,
 	}
 	if len(productionOptionFound) != len(expectedProductionOptions) {
 		t.Errorf("configured production source lost its event or raw-history admission adapter: %v", productionOptionFound)
