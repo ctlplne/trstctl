@@ -37,6 +37,7 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 	ticketFile := fs.String("ticket-file", "", "file holding the session's one-time ticket (from the open)")
 	listen := fs.String("listen", "127.0.0.1:0", "loopback address the local client connects to")
 	knownHosts := fs.String("known-hosts", "", "SSH sessions: file to write the gateway's host key to (default: the ticket file with .known_hosts appended)")
+	allowOthers := fs.Bool("allow-other-local-users", false, "admit tunnel connections from every user on this host, not only the user running this command")
 	kubeconfig := fs.String("kubeconfig", "", "Kubernetes sessions: file to write a kubeconfig for the tunnel to (default: the ticket file with .kubeconfig appended)")
 	// The session ID may come before or after the flags.
 	var sessionID string
@@ -126,6 +127,10 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 			}
 			_, _ = fmt.Fprintln(stderr, "trstctl: accept:", err)
 			return 1
+		}
+		if !admitLocalTunnelPeer(local, *allowOthers, stderr) {
+			_ = local.Close()
+			continue
 		}
 		wg.Add(1)
 		go func() {

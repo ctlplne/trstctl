@@ -1752,6 +1752,13 @@ link: the CLI's private client file or browser bootstrap supplies a separate
 local capability. A raw request to the loopback port is refused. The capability
 comes from the one-time ticket and is removed before upstream forwarding; the
 CLI removes its temporary client files when it exits.
+The loopback port serves only the user running the command: for each connection the
+CLI looks up the owner of the connecting socket (Linux: `/proc/net/tcp`; macOS: the
+kernel's TCP table) and closes a connection from any other local user, or one whose
+owner it cannot determine, with a line on stderr. `--allow-other-local-users` turns the
+check off for a host where another account must use the tunnel; on other operating
+systems the owner cannot be read, so the flag is required there. `access agent` applies
+the same check to the ports it opens for its command and has no such flag.
 For an SSH session it writes the gateway's host key to the known_hosts file and prints the
 ssh command to run. `trstctl-cli access sessions watch <session-id>` follows a gateway
 session's recording live (`recordings:read`); `access sessions terminate`, `recording`,

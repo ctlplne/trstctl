@@ -495,6 +495,12 @@ func (l *agentLauncher) serve(ctx context.Context, wg *sync.WaitGroup, s *agentS
 			if err != nil {
 				return
 			}
+			// The launched command runs as this user; nobody else on the
+			// host may use the session through its loopback port.
+			if !admitLocalTunnelPeer(local, false, l.stderr) {
+				_ = local.Close()
+				continue
+			}
 			conns.Add(1)
 			go func() {
 				defer conns.Done()
