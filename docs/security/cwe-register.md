@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3710 annotated sites across 35 rules. Each row is
+3718 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1159,7 +1159,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (569 sites)
+### G115 — CWE-190 Integer overflow or wraparound (573 sites)
 
 | Location | Reason |
 |---|---|
@@ -1628,6 +1628,10 @@ not this file.
 | `internal/store/incident_closures.go:39` | bounded above (CWE-190) |
 | `internal/store/key_compromise_retry.go:25` | bounded above by the MaxInt64 check; the column is a Postgres bigint (CWE-190) |
 | `internal/store/key_vault_disables.go:44` | bounded above (CWE-190) |
+| `internal/store/kubernetes_cluster_controller.go:57` | an event sequence, bounded above (CWE-190) |
+| `internal/store/kubernetes_cluster_controller.go:63` | an event sequence, bounded above (CWE-190) |
+| `internal/store/kubernetes_cluster_controller.go:68` | an event sequence, bounded above (CWE-190) |
+| `internal/store/kubernetes_cluster_controller.go:155` | stored from a non-negative event sequence (CWE-190) |
 | `internal/store/listener_sessions.go:45` | bounded by MaxInt64 above. |
 | `internal/store/mdm_check_ins.go:45` | bounded above (CWE-190) |
 | `internal/store/migration_run.go:120` | JetStream/PostgreSQL event sequence is bounded by bigint (CWE-190) |
@@ -1963,8 +1967,8 @@ not this file.
 | `deploy/docker/context_size_test.go:66` | fixed repository script; the test-owned directory is a separate argv value, never shell code (CWE-78). |
 | `deploy/docker/dist_test.go:776` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/dist_test.go:905` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `deploy/docker/dist_test.go:1220` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `deploy/docker/dist_test.go:1286` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/docker/dist_test.go:1226` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/docker/dist_test.go:1292` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/reproducible_test.go:64` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/reproducible_test.go:97` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/helm/airgap_bundle_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2420,7 +2424,7 @@ not this file.
 | `clients/embedded/est_client_test.go:199` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `cmd/trstctl-agent/cosign_listener_mtls_test.go:144` | deliberately loose, to prove it is tightened (CWE-276) |
 | `cmd/trstctl-trustbundle/main.go:85` | build-time output path named by the image build (CWE-22) |
-| `deploy/docker/dist_test.go:1150` | npm fixture tree in t.TempDir; mirrors a real package layout, nothing secret (CWE-276) |
+| `deploy/docker/dist_test.go:1156` | npm fixture tree in t.TempDir; mirrors a real package layout, nothing secret (CWE-276) |
 | `ee/provider/oidc_login_keycloak_test.go:74` | the container's keycloak user must read the import directory (CWE-276) |
 | `internal/agent/csitrust/driver.go:147` | the volume holds public CA certificates the pod's containers read (CWE-276) |
 | `internal/agent/destination/fs_unix_test.go:79` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -2552,7 +2556,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (869 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (872 sites)
 
 | Location | Reason |
 |---|---|
@@ -2679,7 +2683,7 @@ not this file.
 | `deploy/docker/alpine_packages_test.go:189` | the test's own temp directory (CWE-22) |
 | `deploy/docker/context_size_test.go:28` | fixed filename below this test's private t.TempDir (CWE-22). |
 | `deploy/docker/dist_test.go:25` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/docker/dist_test.go:1237` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/docker/dist_test.go:1243` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/docker/reproducible_test.go:35` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/docker/saml_local_module_inputs_test.go:23` | fixed repository Dockerfile list (CWE-22) |
 | `deploy/helm/airgap_bundle_test.go:62` | bundle is created inside this test's TempDir (CWE-22). |
@@ -3307,6 +3311,9 @@ not this file.
 | `internal/store/store_isolation_test.go:496` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/succession/agent/approval_results.go:77` | agent-owned state directory, random filename |
 | `internal/succession/delegation/durable.go:369` | signer-owned keystore directory selected at signer startup; fsync makes the scope rename durable (CWE-22) |
+| `internal/succession/delegation/durable_test.go:190` | the test's own temp directory (CWE-22) |
+| `internal/succession/delegation/durable_test.go:197` | the test's own temp directory (CWE-22) |
+| `internal/succession/delegation/durable_test.go:214` | the test's own temp directory (CWE-22) |
 | `internal/succession/minter/spentstore.go:70` | signer-owned custody directory selected at signer startup (CWE-22). |
 | `internal/succession/minter/spentstore.go:113` | claim path is signer-owned custody dir plus a fixed SHA-256 hex nonce digest (CWE-22). |
 | `internal/supportbundle/supportbundle.go:438` | operator-invoked support bundle collecting its configured files (CWE-22) |
@@ -3448,9 +3455,9 @@ not this file.
 | `cmd/trstctl-trustbundle/main.go:96` | build evidence at a build-time path, not a secret (CWE-276) |
 | `cmd/trstctl-trustbundle/main.go:185` | audit evidence at an operator path (CWE-276) |
 | `cmd/trstctl/backup_cmd_test.go:31` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `deploy/docker/dist_test.go:1153` | non-secret npm fixture manifest in t.TempDir (CWE-276) |
-| `deploy/docker/dist_test.go:1156` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `deploy/docker/dist_test.go:1196` | fake npm shim in a test tempdir must be executable (CWE-276) |
+| `deploy/docker/dist_test.go:1159` | non-secret npm fixture manifest in t.TempDir (CWE-276) |
+| `deploy/docker/dist_test.go:1162` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `deploy/docker/dist_test.go:1202` | fake npm shim in a test tempdir must be executable (CWE-276) |
 | `deploy/helm/airgap_bundle_test.go:149` | the executable is a disposable fake Docker client inside this test's private temporary directory. |
 | `docs/lint_gate_test.go:94` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `ee/managedkeys/signerwiring/tenantkek_kms_test.go:61` | fixture script in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -3806,7 +3813,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1439` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:978` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (183 sites)
+### G703 — CWE-22 Path traversal (taint) (184 sites)
 
 | Location | Reason |
 |---|---|
@@ -3964,6 +3971,7 @@ not this file.
 | `internal/signing/keystore.go:597` | path passed the explicit signer-keystore confinement check above (CWE-22) |
 | `internal/signing/keystore_test.go:233` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/signing/revocation.go:148` | path passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/succession/delegation/durable_test.go:230` | the test's own temp directory (CWE-22) |
 | `internal/testutil/openssltest/openssltest.go:89` | test-support helper probing fixed well-known openssl paths; not linked into served binaries (CWE-22) |
 | `internal/tsa/http_test.go:103` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/tsa/http_test.go:112` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |

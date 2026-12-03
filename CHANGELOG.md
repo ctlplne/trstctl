@@ -3745,6 +3745,28 @@
   `appliance_key_generation`).
 
 ### Security
+- **HSM signer and PKCS#11 agent images check every package they install.**
+  Their Debian packages come from a dated snapshot over plain HTTP, so an older
+  signed package index replayed on the build path could have shipped older
+  libraries. The build now compares each added package and its exact version
+  with a committed list and fails on any difference. The snapshot moves from
+  2026-07-01 to 2026-12-01, which brings in the Debian security fixes published
+  in between. (N0086)
+- **Local and demo image builds use the pinned base images.** The Dockerfile
+  defaults for the web builder, Go builder and runtime base were mutable tags;
+  only the release pipeline used digests. The defaults now carry the committed
+  digests, a test keeps them equal to `.github/base-image-digests.env`, and the
+  image-pin guard resolves `FROM ${ARG}` against its default. (N0087)
+- **Nested key files stay out of image builds.** The Docker ignore rules for
+  key, certificate, keystore, Terraform state, SSH key, kubeconfig and tool-state
+  files matched only at the repository root, so such a file in a subdirectory of
+  a working tree was sent to the builder. They now match at any depth, and the
+  context audit plants nested canaries. (N0074)
+- **The Sigstore admission example now says how to switch it on.** The policy is
+  enforced only in namespaces labeled `policy.sigstore.dev/include=true`. The
+  agent namespace manifest carries the label, and the example, install guide and
+  supply-chain page give the label command and the `no-match-policy` setting.
+  (N0090)
 - **PCAS delegation scopes are bounded, and mints no longer re-read the signer's scope file.**
   A `certs:write` user could grow the signer's one shared scope file without limit
   with very long scope IDs, many scopes, or repeated no-op floor commands, and every
