@@ -3,6 +3,7 @@
 package orchestrator_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -24,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/succession/minter"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
+	"trstctl.com/trstctl/internal/translog"
 )
 
 // substitutingCustody is a control plane that has been taken over: it asks the real
@@ -51,6 +55,39 @@ func (c substitutingCustody) GenerateKeyHandle(ctx context.Context, alg crypto.A
 func (c substitutingCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
 	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
 	return orchestrator.SuccessorKeyAttestation{Algorithm: a.Algorithm, PublicKeyDER: a.PublicKeyDER, Signature: a.Signature}, err
+}
+
+// realCustody is the control plane's own view of the isolated signer: the typed
+// calls pass straight through, and key handles come back as message signers.
+type realCustody struct{ *signing.Client }
+
+func (c realCustody) SignerForHandle(ctx context.Context, handle string) (crypto.Signer, error) {
+	rs, err := c.Client.SignerForHandle(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	return crypto.SignerFromDigestSigner(rs), nil
+}
+
+func (c realCustody) GenerateKeyHandle(ctx context.Context, alg crypto.Algorithm, handle string) (crypto.Signer, error) {
+	rs, err := c.Client.GenerateKeyHandle(ctx, alg, handle)
+	if err != nil {
+		return nil, err
+	}
+	return crypto.SignerFromDigestSigner(rs), nil
+}
+
+func (c realCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
+	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
+	return orchestrator.SuccessorKeyAttestation{Algorithm: a.Algorithm, PublicKeyDER: a.PublicKeyDER, Signature: a.Signature}, err
+}
+
+func (c realCustody) SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
+	return c.Client.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
+}
+
+func (c substitutingCustody) SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
+	return c.Client.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
 }
 
 // TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation drives the workload-held
@@ -213,10 +250,8 @@ func TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation(t *testing.T) {
 
 	// 2. The legitimate request: the signer's attestation of its own successor key
 	//    carries the co-sign through the real transport, with the same approval the
-	//    failed attacks did not spend. (The successor's possession signature that
-	//    completes a record is a generic Sign on a custody handle, which the real
-	//    signer refuses; that step is covered with software custody in
-	//    TestWorkloadHeldSuccessionCoSignsThroughAgent.)
+	//    failed attacks did not spend. Step 3 completes a record with the signer's
+	//    typed possession-signing call.
 	fields.SuccessorAlg, fields.SuccessorPub = genuine.Algorithm, genuine.PublicKeyDER
 	resp, err := remote.CoSign(agent.Request{Purpose: agent.Purpose, Fields: fields, Authorization: approval, SuccessorAttestation: genuine.Signature})
 	if err != nil {
@@ -236,5 +271,60 @@ func TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation(t *testing.T) {
 	fields.NotAfter++
 	if _, err := remote.CoSign(agent.Request{Purpose: agent.Purpose, Fields: fields, Authorization: approval, SuccessorAttestation: genuine.Signature}); !errors.Is(err, agent.ErrApproval) {
 		t.Fatalf("spent approval accepted again: %v", err)
+	}
+
+	// 3. The genuine flow end to end. The worker takes the successor from the real
+	//    signer, the real agent co-signs over the real transport with a fresh
+	//    independent approval, and the successor's possession signature comes from the
+	//    signer's typed call (generic Sign refuses the custody handle). The assembled
+	//    record passes the normal chain and workload-held verification.
+	successorRemote, err := client.SignerForHandle(ctx, succession.TenantKeyHandle(tenantA, identity, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := successorRemote.SignDigest(make([]byte, 32), crypto.SignOptions{Hash: crypto.SHA256}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("generic Sign on the successor custody handle must stay refused: %v", err)
+	}
+	approvalPayload2, err := json.Marshal(minter.AuthorizationToken{IdentityID: identity, TenantID: tenantA,
+		PredecessorCustody: succession.PredecessorCustodyWorkload, TargetAlgorithm: crypto.ECDSAP384,
+		ParamsDigest: minter.RequestParamsDigest(approvalReq), Nonce: "n0071-approval-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval2, err := minter.SignEnvelope(authority, approvalPayload2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	genuineBody, _ := json.Marshal(map[string]any{
+		"request_id": "n0071-genuine", "identity_id": identity, "credential_type": "x509",
+		"target_algorithm": string(crypto.ECDSAP384), "policy_ref": "policy:workload", "deployment_scope": scope,
+		"predecessor_custody": "workload", "authorization": json.RawMessage(approval2),
+	})
+	honest := orchestrator.NewSuccessionRequestWorker(orchestrator.New(cs, nil)).WithWorkloadCoSign(realCustody{Client: client}, dialer)
+	if err := honest.Handle(ctx, tenantA, genuineBody); err != nil {
+		t.Fatalf("genuine workload-held succession against the real signer: %v", err)
+	}
+	chain, err := repo.FetchChain(ctx, tenantA, identity)
+	if err != nil || len(chain) != 1 {
+		t.Fatalf("chain len=%d err=%v", len(chain), err)
+	}
+	rec, err := minter.DecodeRecord(chain[0].Encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Fields.Epoch != 1 || !bytes.Equal(rec.Fields.PredecessorPub, workloadKey.Public().DER) || !bytes.Equal(rec.Fields.SuccessorPub, genuine.PublicKeyDER) {
+		t.Fatalf("record fields: %+v", rec.Fields)
+	}
+	recCommitment, err := succession.Commit(rec.Fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.VerifyWorkloadHeld(rec, func(proof []byte) error {
+		return translog.VerifyEncodedInclusion(recCommitment, proof, root.Public().DER)
+	}); err != nil {
+		t.Fatalf("workload-held verification of the signer-assembled record: %v", err)
+	}
+	if err := succession.VerifyChain(genesis, []succession.SuccessionRecord{rec}, 0); err != nil {
+		t.Fatalf("chain verification of the signer-assembled record: %v", err)
 	}
 }

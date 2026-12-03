@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/succession"
 )
 
 // NewLicensedOutboxFactory returns the PCAS licensed-outbox factory (INT-04). The
@@ -84,6 +85,10 @@ func (k kemCustodyKeys) GenerateKeyHandle(ctx context.Context, algorithm crypto.
 		return nil, err
 	}
 	return crypto.SignerFromDigestSigner(rs), nil
+}
+
+func (k kemCustodyKeys) SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, predecessorCoSignature []byte) ([]byte, error) {
+	return k.custody.SignPCASWorkloadHeldSuccessor(ctx, fields, predecessorCoSignature)
 }
 
 func (k kemCustodyKeys) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error) {

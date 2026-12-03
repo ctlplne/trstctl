@@ -56,6 +56,31 @@ func (c *softwareCustody) AttestSuccessorKey(_ context.Context, tenantID, identi
 	return orchestrator.SuccessorKeyAttestation{Algorithm: held.Algorithm(), PublicKeyDER: held.Public().DER, Signature: sig}, nil
 }
 
+// SignWorkloadHeldSuccessor stands in for the isolated signer's typed
+// SignPCASWorkloadHeldSuccessor RPC: it derives the handle, requires the held key to
+// be the commitment's successor key, applies the shared structural check, verifies
+// the predecessor co-signature over the rebuilt commitment, and only then signs.
+func (c *softwareCustody) SignWorkloadHeldSuccessor(_ context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
+	held, ok := c.keys[succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)]
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "signer holds no successor key")
+	}
+	if held.Algorithm() != fields.SuccessorAlg || !bytes.Equal(held.Public().DER, fields.SuccessorPub) {
+		return nil, status.Error(codes.FailedPrecondition, "successor key is not the held key")
+	}
+	if err := succession.CheckWorkloadHeldStructure(fields); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	commitment, err := succession.Commit(fields)
+	if err != nil {
+		return nil, err
+	}
+	if err := crypto.VerifyAlgorithmMessage(crypto.PublicKey{Algorithm: fields.PredecessorAlg, DER: fields.PredecessorPub}, commitment, coSignature); err != nil {
+		return nil, status.Error(codes.PermissionDenied, "predecessor co-signature does not verify")
+	}
+	return held.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
+}
+
 func (c *softwareCustody) SignerForHandle(_ context.Context, handle string) (crypto.Signer, error) {
 	if s, ok := c.keys[handle]; ok {
 		return s, nil

@@ -61,6 +61,8 @@ var expensiveMethods = map[string]bool{
 	signerpb.SignerService_DestroyKey_FullMethodName: true,
 	// A successor attestation is one signature with the signer's attestation key.
 	signerpb.SignerService_AttestPCASSuccessorKey_FullMethodName: true,
+	// A workload-held successor possession proof is one verification and one signature.
+	signerpb.SignerService_SignPCASWorkloadHeldSuccessor_FullMethodName: true,
 }
 
 // custodyMethods are the tenant KEK custody RPCs. Each is at least one HSM or

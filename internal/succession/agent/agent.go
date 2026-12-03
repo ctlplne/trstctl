@@ -73,9 +73,7 @@ const (
 	// agent's own clock.
 	MaxNotBeforeSkew = 10 * time.Minute
 	// MaxValidity is the longest validity window the agent will co-sign.
-	MaxValidity = 366 * 24 * time.Hour
-	// requiredCommitmentVersion is the only commitment format this agent signs.
-	requiredCommitmentVersion = 2
+	MaxValidity = succession.WorkloadMaxValidity
 )
 
 // Config binds a workload agent to exactly one identity and holds its predecessor
@@ -228,31 +226,27 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 // control plane chose these fields, so the agent verifies each against what a
 // legitimate ordinary workload-held succession looks like (N0071).
 func (a *CoSigner) checkStructure(f succession.CommitmentFields) error {
-	if f.Epoch == 0 || f.Epoch != f.PredecessorEpoch+1 {
+	err := succession.CheckWorkloadHeldStructure(f)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, succession.ErrWorkloadEpochNotNext):
 		return ErrEpochNotNext
-	}
-	if f.RecordType != "" {
+	case errors.Is(err, succession.ErrWorkloadRecordTypeNotAllowed):
 		return ErrRecordTypeNotAllowed
-	}
-	if f.DelegationPath != "" {
+	case errors.Is(err, succession.ErrWorkloadDelegationPathPresent):
 		return ErrDelegationPathPresent
-	}
-	if len(f.AuthzDigest) != 0 {
+	case errors.Is(err, succession.ErrWorkloadAuthzDigestPresent):
 		return ErrAuthzDigestPresent
-	}
-	if len(f.AttestationEvidenceDigest) != 0 || f.AttestationType != "" {
+	case errors.Is(err, succession.ErrWorkloadAttestationEvidence):
 		return ErrAttestationEvidence
-	}
-	if f.CommitmentVersion != requiredCommitmentVersion {
+	case errors.Is(err, succession.ErrWorkloadCommitmentVersion):
 		return ErrCommitmentVersion
-	}
-	if f.HashAlg != succession.HashAlgSHA256 {
+	case errors.Is(err, succession.ErrWorkloadHashAlg):
 		return ErrHashAlg
-	}
-	if f.NotAfter <= f.NotBefore || f.NotAfter-f.NotBefore > int64(MaxValidity/time.Second) {
+	default:
 		return ErrValidityWindow
 	}
-	return nil
 }
 
 // checkClock refuses a not-before that is not close to this agent's own clock, so
@@ -289,8 +283,25 @@ func MintWorkloadHeld(fields succession.CommitmentFields, agent PredecessorCoSig
 // signer's attestation of the successor key to the workload agent, which verifies
 // both before releasing the predecessor signature.
 func MintWorkloadHeldAuthorized(fields succession.CommitmentFields, agent PredecessorCoSigner, successor crypto.Signer, authorization, successorAttestation []byte) (succession.SuccessionRecord, error) {
-	fields.SuccessorAlg = successor.Algorithm()
-	fields.SuccessorPub = successor.Public().DER
+	return MintWorkloadHeldWithPossession(fields, successor.Algorithm(), successor.Public().DER, agent, authorization, successorAttestation,
+		func(commitment []byte, _ succession.CommitmentFields, _ []byte) ([]byte, error) {
+			return successor.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
+		})
+}
+
+// PossessionSigner produces the successor key's possession signature. It receives
+// the commitment and the fields it was built from, and the verified predecessor
+// co-signature, so a signer that cannot sign caller-chosen bytes (the isolated
+// signer) can rebuild and re-check the commitment itself.
+type PossessionSigner func(commitment []byte, fields succession.CommitmentFields, predecessorCoSignature []byte) ([]byte, error)
+
+// MintWorkloadHeldWithPossession is MintWorkloadHeldAuthorized for a successor key
+// this process cannot sign with directly: the successor is named by algorithm and
+// public key, and possess supplies the possession signature after the predecessor
+// co-signature has been verified.
+func MintWorkloadHeldWithPossession(fields succession.CommitmentFields, successorAlg crypto.Algorithm, successorPub []byte, agent PredecessorCoSigner, authorization, successorAttestation []byte, possess PossessionSigner) (succession.SuccessionRecord, error) {
+	fields.SuccessorAlg = successorAlg
+	fields.SuccessorPub = append([]byte(nil), successorPub...)
 
 	commitment, err := succession.Commit(fields)
 	if err != nil {
@@ -303,7 +314,7 @@ func MintWorkloadHeldAuthorized(fields succession.CommitmentFields, agent Predec
 	if err := crypto.VerifyAlgorithmMessage(crypto.PublicKey{Algorithm: fields.PredecessorAlg, DER: fields.PredecessorPub}, commitment, resp.Signature); err != nil {
 		return succession.SuccessionRecord{}, fmt.Errorf("%w: %v", ErrCoSignInvalid, err)
 	}
-	succSig, err := successor.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
+	succSig, err := possess(commitment, fields, resp.Signature)
 	if err != nil {
 		return succession.SuccessionRecord{}, err
 	}

@@ -69,6 +69,7 @@ const (
 	SignerService_PrepareKeyImportV2_FullMethodName            = "/trstctl.signing.v1.SignerService/PrepareKeyImportV2"
 	SignerService_ImportWrappedKeyV2_FullMethodName            = "/trstctl.signing.v1.SignerService/ImportWrappedKeyV2"
 	SignerService_AttestPCASSuccessorKey_FullMethodName        = "/trstctl.signing.v1.SignerService/AttestPCASSuccessorKey"
+	SignerService_SignPCASWorkloadHeldSuccessor_FullMethodName = "/trstctl.signing.v1.SignerService/SignPCASWorkloadHeldSuccessor"
 )
 
 // SignerServiceClient is the client API for SignerService service.
@@ -242,6 +243,14 @@ type SignerServiceClient interface {
 	// it co-signs a succession to that successor (N0071). Refused when the
 	// signer holds no key at the handle.
 	AttestPCASSuccessorKey(ctx context.Context, in *AttestPCASSuccessorKeyRequest, opts ...grpc.CallOption) (*AttestPCASSuccessorKeyResponse, error)
+	// Sign the possession proof of a workload-held PCAS succession with the
+	// successor key the signer holds. Generic Sign refuses every pcas: custody
+	// handle, so this typed call is the only way the successor key signs, and it
+	// signs only the succession commitment the signer rebuilds itself from the
+	// structured fields: the handle is derived from tenant, identity and epoch,
+	// the predecessor co-signature must verify over that commitment, and the key
+	// held there must be the commitment's successor key. Returns the signature only.
+	SignPCASWorkloadHeldSuccessor(ctx context.Context, in *SignPCASWorkloadHeldSuccessorRequest, opts ...grpc.CallOption) (*SignPCASWorkloadHeldSuccessorResponse, error)
 }
 
 type signerServiceClient struct {
@@ -645,6 +654,16 @@ func (c *signerServiceClient) AttestPCASSuccessorKey(ctx context.Context, in *At
 	return out, nil
 }
 
+func (c *signerServiceClient) SignPCASWorkloadHeldSuccessor(ctx context.Context, in *SignPCASWorkloadHeldSuccessorRequest, opts ...grpc.CallOption) (*SignPCASWorkloadHeldSuccessorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SignPCASWorkloadHeldSuccessorResponse)
+	err := c.cc.Invoke(ctx, SignerService_SignPCASWorkloadHeldSuccessor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SignerServiceServer is the server API for SignerService service.
 // All implementations must embed UnimplementedSignerServiceServer
 // for forward compatibility.
@@ -816,6 +835,14 @@ type SignerServiceServer interface {
 	// it co-signs a succession to that successor (N0071). Refused when the
 	// signer holds no key at the handle.
 	AttestPCASSuccessorKey(context.Context, *AttestPCASSuccessorKeyRequest) (*AttestPCASSuccessorKeyResponse, error)
+	// Sign the possession proof of a workload-held PCAS succession with the
+	// successor key the signer holds. Generic Sign refuses every pcas: custody
+	// handle, so this typed call is the only way the successor key signs, and it
+	// signs only the succession commitment the signer rebuilds itself from the
+	// structured fields: the handle is derived from tenant, identity and epoch,
+	// the predecessor co-signature must verify over that commitment, and the key
+	// held there must be the commitment's successor key. Returns the signature only.
+	SignPCASWorkloadHeldSuccessor(context.Context, *SignPCASWorkloadHeldSuccessorRequest) (*SignPCASWorkloadHeldSuccessorResponse, error)
 	mustEmbedUnimplementedSignerServiceServer()
 }
 
@@ -942,6 +969,9 @@ func (UnimplementedSignerServiceServer) ImportWrappedKeyV2(context.Context, *Imp
 }
 func (UnimplementedSignerServiceServer) AttestPCASSuccessorKey(context.Context, *AttestPCASSuccessorKeyRequest) (*AttestPCASSuccessorKeyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AttestPCASSuccessorKey not implemented")
+}
+func (UnimplementedSignerServiceServer) SignPCASWorkloadHeldSuccessor(context.Context, *SignPCASWorkloadHeldSuccessorRequest) (*SignPCASWorkloadHeldSuccessorResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SignPCASWorkloadHeldSuccessor not implemented")
 }
 func (UnimplementedSignerServiceServer) mustEmbedUnimplementedSignerServiceServer() {}
 func (UnimplementedSignerServiceServer) testEmbeddedByValue()                       {}
@@ -1655,6 +1685,24 @@ func _SignerService_AttestPCASSuccessorKey_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SignerService_SignPCASWorkloadHeldSuccessor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SignPCASWorkloadHeldSuccessorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SignerServiceServer).SignPCASWorkloadHeldSuccessor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SignerService_SignPCASWorkloadHeldSuccessor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SignerServiceServer).SignPCASWorkloadHeldSuccessor(ctx, req.(*SignPCASWorkloadHeldSuccessorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SignerService_ServiceDesc is the grpc.ServiceDesc for SignerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1813,6 +1861,10 @@ var SignerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AttestPCASSuccessorKey",
 			Handler:    _SignerService_AttestPCASSuccessorKey_Handler,
+		},
+		{
+			MethodName: "SignPCASWorkloadHeldSuccessor",
+			Handler:    _SignerService_SignPCASWorkloadHeldSuccessor_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

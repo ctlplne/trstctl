@@ -2011,6 +2011,13 @@
   runbooks join the upgrade and disaster-recovery runbooks.
 
 ### Fixed
+- A workload-held PCAS succession now completes against the real isolated signer.
+  The successor key's possession signature comes from a new typed signer call,
+  `SignPCASWorkloadHeldSuccessor`, instead of the generic `Sign` RPC, which still
+  refuses every `pcas:` custody handle. The signer derives the handle from tenant,
+  identity and epoch, rebuilds the commitment with the verifier's own function,
+  checks the same structural rules the workload agent applies, and signs only after
+  the predecessor co-signature verifies over it.
 - Windows local administrator rotations can replay a prepared event recorded with
   nanosecond precision after a restart. The projection and retained-source check
   compare the instant at PostgreSQL's microsecond precision, and new native

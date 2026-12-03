@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/tenantseal"
 	"trstctl.com/trstctl/internal/transit"
 )
@@ -136,6 +137,10 @@ type KEMCustody interface {
 	// AttestPCASSuccessorKey has the isolated signer attest the successor key it holds
 	// at the tenant-bound handle for an epoch (N0071).
 	AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (signing.SuccessorAttestation, error)
+	// SignPCASWorkloadHeldSuccessor has the isolated signer sign the successor
+	// possession proof of a workload-held succession after it verifies the
+	// predecessor co-signature over the commitment it rebuilds.
+	SignPCASWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, predecessorCoSignature []byte) ([]byte, error)
 	GenerateSuccessorKEM(ctx context.Context, handle string, alg signing.KEMAlgorithm) (signing.KEMPublicKey, error)
 	RewrapDataKey(ctx context.Context, predecessorHandle, successorHandle string, kemCiphertext, wrappedDEK, predecessorAAD, successorAAD []byte) (successorCiphertext, successorWrappedDEK, dekSHA256 []byte, err error)
 	VerifyDataKey(ctx context.Context, handle string, kemCiphertext, wrappedDEK, aad []byte) ([]byte, error)

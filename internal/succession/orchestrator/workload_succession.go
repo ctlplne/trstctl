@@ -30,6 +30,11 @@ type KeyCustody interface {
 	// AttestSuccessorKey has the isolated signer attest the successor key it holds
 	// at succession.TenantKeyHandle(tenant, identity, epoch) (N0071).
 	AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error)
+	// SignWorkloadHeldSuccessor returns the held successor key's possession
+	// signature over the commitment built from fields. The signer rebuilds the
+	// commitment, verifies the predecessor co-signature and signs only then; the
+	// generic Sign RPC refuses custody handles, so this is the only way.
+	SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, predecessorCoSignature []byte) ([]byte, error)
 }
 
 // SuccessorKeyAttestation is the isolated signer's attestation of one successor
@@ -132,7 +137,10 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 		return err
 	}
 	defer release()
-	rec, err := agent.MintWorkloadHeldAuthorized(fields, cosigner, successor, p.Authorization, attestation.Signature)
+	rec, err := agent.MintWorkloadHeldWithPossession(fields, successor.Algorithm(), successor.Public().DER, cosigner, p.Authorization, attestation.Signature,
+		func(_ []byte, f succession.CommitmentFields, coSignature []byte) ([]byte, error) {
+			return w.custody.SignWorkloadHeldSuccessor(ctx, f, coSignature)
+		})
 	if err != nil {
 		return fmt.Errorf("pcas succession: workload-held mint: %w", err)
 	}

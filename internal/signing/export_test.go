@@ -5,6 +5,7 @@ package signing
 import (
 	"context"
 
+	"trstctl.com/trstctl/internal/crypto"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
@@ -27,3 +28,16 @@ func (c *Client) RawSignForTest(ctx context.Context, req *signerpb.SignRequest) 
 // in-flight bulkhead slot, so a served saturation test can deterministically
 // fill the pool. Test-only seam; nil in production.
 func (s *Server) SetSignGateForTest(gate func()) { s.signGate = gate }
+
+// InsertPlainKeyForTest holds a key with no custody flags at handle, the shape a
+// key that did not come from a succession custody path would have.
+func (s *Server) InsertPlainKeyForTest(handle string, alg crypto.Algorithm) (crypto.PublicKey, error) {
+	ls, err := s.keyspec.GenerateSigningKeyFromProto(s.keyspec.ProtoFromAlgorithm(alg))
+	if err != nil {
+		return crypto.PublicKey{}, err
+	}
+	s.mu.Lock()
+	s.keys[handle] = &heldKey{signer: ls}
+	s.mu.Unlock()
+	return ls.Public(), nil
+}

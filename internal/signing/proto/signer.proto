@@ -209,6 +209,15 @@ service SignerService {
   // it co-signs a succession to that successor (N0071). Refused when the
   // signer holds no key at the handle.
   rpc AttestPCASSuccessorKey(AttestPCASSuccessorKeyRequest) returns (AttestPCASSuccessorKeyResponse);
+
+  // Sign the possession proof of a workload-held PCAS succession with the
+  // successor key the signer holds. Generic Sign refuses every pcas: custody
+  // handle, so this typed call is the only way the successor key signs, and it
+  // signs only the succession commitment the signer rebuilds itself from the
+  // structured fields: the handle is derived from tenant, identity and epoch,
+  // the predecessor co-signature must verify over that commitment, and the key
+  // held there must be the commitment's successor key. Returns the signature only.
+  rpc SignPCASWorkloadHeldSuccessor(SignPCASWorkloadHeldSuccessorRequest) returns (SignPCASWorkloadHeldSuccessorResponse);
 }
 
 // Algorithm mirrors internal/crypto.Algorithm. Proprietary algorithms use
@@ -930,4 +939,36 @@ message AttestPCASSuccessorKeyResponse {
   Algorithm algorithm = 1;
   bytes public_key_der = 2;
   bytes signature = 3;
+}
+
+// PCASWorkloadHeldFields carries the structured fields of an ordinary
+// workload-held succession commitment (commitment version 2, SHA-256). Fields an
+// ordinary record never has (record type, delegation path, authorization digest,
+// custody evidence) are not carried at all, so they are empty by construction.
+message PCASWorkloadHeldFields {
+  string deployment_scope = 1;
+  string identity_id = 2;
+  string tenant_id = 3;
+  uint64 predecessor_epoch = 4;
+  uint64 epoch = 5;
+  string predecessor_algorithm = 6; // internal/crypto.Algorithm name
+  bytes predecessor_public_key = 7;
+  string successor_algorithm = 8;
+  bytes successor_public_key = 9;
+  string policy_ref = 10;
+  string hash_alg = 11;
+  int64 not_before = 12;
+  int64 not_after = 13;
+  uint32 commitment_version = 14;
+}
+
+message SignPCASWorkloadHeldSuccessorRequest {
+  PCASWorkloadHeldFields fields = 1;
+  // predecessor_cosignature is the workload agent's signature over the
+  // commitment rebuilt from fields.
+  bytes predecessor_cosignature = 2;
+}
+
+message SignPCASWorkloadHeldSuccessorResponse {
+  bytes signature = 1;
 }

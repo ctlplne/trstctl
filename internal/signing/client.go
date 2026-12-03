@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
+	"trstctl.com/trstctl/internal/succession"
 )
 
 // Client is a control-plane client of the signing service over a Unix domain
@@ -261,6 +262,29 @@ func (c *Client) AttestPCASSuccessorKey(ctx context.Context, tenantID, identityI
 		return SuccessorAttestation{}, err
 	}
 	return SuccessorAttestation{Algorithm: alg, PublicKeyDER: resp.GetPublicKeyDer(), Signature: resp.GetSignature()}, nil
+}
+
+// SignPCASWorkloadHeldSuccessor asks the isolated signer for the successor key's
+// possession signature over the workload-held succession commitment built from
+// fields. The signer derives the successor handle itself, rebuilds the commitment
+// and verifies the predecessor co-signature before it signs; only the signature
+// returns.
+func (c *Client) SignPCASWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, predecessorCoSignature []byte) ([]byte, error) {
+	resp, err := c.svc.SignPCASWorkloadHeldSuccessor(ctx, &signerpb.SignPCASWorkloadHeldSuccessorRequest{
+		Fields: &signerpb.PCASWorkloadHeldFields{
+			DeploymentScope: fields.DeploymentScope, IdentityId: fields.IdentityID, TenantId: fields.TenantID,
+			PredecessorEpoch: fields.PredecessorEpoch, Epoch: fields.Epoch,
+			PredecessorAlgorithm: string(fields.PredecessorAlg), PredecessorPublicKey: fields.PredecessorPub,
+			SuccessorAlgorithm: string(fields.SuccessorAlg), SuccessorPublicKey: fields.SuccessorPub,
+			PolicyRef: fields.PolicyRef, HashAlg: fields.HashAlg,
+			NotBefore: fields.NotBefore, NotAfter: fields.NotAfter, CommitmentVersion: fields.CommitmentVersion,
+		},
+		PredecessorCosignature: predecessorCoSignature,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetSignature(), nil
 }
 
 // GatedIssue asks the isolated signer to drive a gated agent-credential issuance over the
