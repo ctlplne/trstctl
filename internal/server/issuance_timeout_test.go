@@ -105,7 +105,9 @@ func TestIssueLeafRejectsAnExpiredServedIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &Server{caSigner: caKey, caCertDER: caDER, signTO: time.Second}
+	st, log := notificationOwnershipTestStack(t)
+	registerServerTestTenant(t, st, log, "2fe49efa-07b0-409d-96bd-a7374a332ffe", "issuer-expiry")
+	s := &Server{store: st, caSigner: caKey, caCertDER: caDER, signTO: time.Second}
 	if _, err := s.IssueLeaf(context.Background(), csrDER, time.Hour); err == nil {
 		t.Fatal("the served path issued a leaf after its CA expired")
 	} else if !strings.Contains(err.Error(), "issuing CA expired") {

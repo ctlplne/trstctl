@@ -40,6 +40,7 @@ func TestNormalRecoveryCallbackRefusesActualPendingBackupBinding(t *testing.T) {
 	cfg.URL = startBackupTestNATS(t).ClientURL()
 	cfg.Replicas = 1
 	cfg.AllowSingleReplica = true
+	cfg.AllowPlaintextDev = true
 	// Public deterministic fixture bytes, not a deployment credential.
 	authorizer, err := crypto.NewBackupRestoreAuthorizer(bytes.Repeat([]byte{0x3a}, 32))
 	if err != nil {

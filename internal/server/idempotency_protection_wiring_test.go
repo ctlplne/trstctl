@@ -43,15 +43,15 @@ func TestProductionIdempotencyConstructorsAttachTenantResultProtector(t *testing
 	assertSourceContains(t, filepath.Join(serverDir, "server.go"),
 		"api.WithTenantKeyDomainLifecycle(d.TenantKeyDomains)")
 	assertSourceContains(t, filepath.Join(serverDir, "secrets.go"),
-		"TenantCrypto:       d.TenantCrypto")
+		"TenantCrypto:        d.TenantCrypto")
 	assertSourceContains(t, filepath.Join(serverDir, "..", "api", "secrets.go"),
 		"TenantCrypto tenantseal.Access")
 	assertSourceContains(t, filepath.Join(serverDir, "bootstrap.go"),
-		"idempotencyResultProtectionFromConfig(cfg.Secrets, st, kek, signerRuntime.signer)")
+		"newRunTenantCustodyCore(cfg, st, kek, signerRuntime.signer)")
 	assertSourceContains(t, filepath.Join(serverDir, "bootstrap.go"),
-		"resultMigrator.MigrateAll(ctx)")
+		"core.migrator.MigrateAll(ctx)")
 	assertSourceContains(t, filepath.Join(serverDir, "bootstrap.go"),
-		"app.New(log, st, resultProtector)")
+		"app.New(log, st, core.protector)")
 	assertSourceContains(t, filepath.Join(serverDir, "..", "app", "app.go"),
 		"orchestrator.WithResultProtector(resultProtector)")
 }

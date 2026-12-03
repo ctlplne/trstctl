@@ -1216,7 +1216,9 @@ func resolveSignTokenProvider(d Deps) signing.SignTokenProvider {
 	return nil
 }
 
-func Build(ctx context.Context, d Deps) (*Server, error) {
+func Build(ctx context.Context, d Deps) (_ *Server, err error) {
+	notificationOwner := ensureNotificationChannelOwnership(&d)
+	defer notificationOwner.closeOnError(&err)
 	if d.CBOMTLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(d.CBOMTLSProbeOpenSSL); err != nil {
 			return nil, fmt.Errorf("server: CBOM native TLS probe: %w", err)
