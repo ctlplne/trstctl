@@ -141,9 +141,35 @@ func TestServedEdgeDelegationRenewsWithFreshAttestation(t *testing.T) {
 		t.Fatalf("an unrooted attestation = %v; want PermissionDenied", err)
 	}
 
-	renewed, err := renew(oldSerial, renewalCSR, freshCredential)
-	if err != nil {
-		t.Fatalf("renew: %v", err)
+	// C0495: the host sends the same renewal eight times at once. One call
+	// gets the successor; the others are told it was already renewed, and the
+	// parent CA signs once.
+	type renewalResult struct {
+		resp *transport.EdgeRenewalResponse
+		err  error
+	}
+	results := make(chan renewalResult, 8)
+	for range 8 {
+		go func() {
+			resp, err := renew(oldSerial, renewalCSR, freshCredential)
+			results <- renewalResult{resp, err}
+		}()
+	}
+	var renewed *transport.EdgeRenewalResponse
+	for range 8 {
+		r := <-results
+		switch {
+		case r.err == nil && renewed == nil:
+			renewed = r.resp
+		case r.err == nil:
+			t.Fatalf("two concurrent renewals each got a successor: %s and %s", renewed.DelegationID, r.resp.DelegationID)
+		case status.Code(r.err) != codes.PermissionDenied ||
+			(!strings.Contains(r.err.Error(), "already renewed") && !strings.Contains(r.err.Error(), "already being renewed")):
+			t.Fatalf("a losing concurrent renewal = %v; want PermissionDenied, already renewed or being renewed", r.err)
+		}
+	}
+	if renewed == nil {
+		t.Fatal("no concurrent renewal succeeded")
 	}
 	if renewed.DelegationID == "" || renewed.DelegationID == oldID || normalizeEdgeSerial(renewed.Serial) == normalizeEdgeSerial(oldSerial) ||
 		renewed.NotAfter.Before(oldNotAfter) || !strings.Contains(renewed.CertificatePEM, "BEGIN CERTIFICATE") {

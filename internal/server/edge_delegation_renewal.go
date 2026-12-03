@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -109,7 +111,13 @@ func (s *edgeDelegationService) mintAndRecord(ctx context.Context, tenantID stri
 	if err != nil {
 		return store.EdgeDelegation{}, err
 	}
+	// C0495: a renewal's successor has one id, derived from the delegation it
+	// renews, so the read model's (tenant_id, id) arbiter keeps exactly one
+	// successor even when two replicas race.
 	id := uuid.NewString()
+	if m.renewedFrom != "" {
+		id = edgeRenewalSuccessorID(tenantID, m.renewedFrom)
+	}
 	if err := s.orch.RecordEdgeDelegationIssued(ctx, tenantID, projections.EdgeDelegationIssued{
 		ID: id, SegmentID: m.segmentID, CAID: m.caID, Host: m.host,
 		CommonName: issued.CommonName, Serial: issued.Serial,
@@ -133,7 +141,37 @@ func (s *edgeDelegationService) mintAndRecord(ctx context.Context, tenantID stri
 		return store.EdgeDelegation{}, err
 	}
 	delegation, _, err := s.store.GetEdgeDelegation(ctx, tenantID, id)
-	return delegation, err
+	if err != nil {
+		return store.EdgeDelegation{}, err
+	}
+	if m.renewedFrom != "" && normalizeEdgeSerial(delegation.Serial) != normalizeEdgeSerial(issued.Serial) {
+		// Another replica recorded the successor first. The certificate signed
+		// here is not recorded and is not handed to the host.
+		return store.EdgeDelegation{}, fmt.Errorf("%w: delegation %s was already renewed as %s; renew the newest one",
+			api.ErrEdgeDelegationRefused, m.renewedFrom, delegation.ID)
+	}
+	return delegation, nil
+}
+
+var edgeRenewalNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl:edge-delegation-renewal:v1"))
+
+// edgeRenewalSuccessorID is the one id a delegation's successor can have.
+func edgeRenewalSuccessorID(tenantID, renewedFrom string) string {
+	return uuid.NewSHA1(edgeRenewalNamespace, []byte(tenantID+"\x00"+renewedFrom)).String()
+}
+
+// edgeRenewalLocks admits one check, mint and record of a delegation's
+// renewal at a time inside this process, so concurrent calls from one host do
+// not each pass the "already renewed" check and each have the parent CA sign
+// (C0495). Across replicas the derived successor id decides. The array is
+// striped by hash, so an unrelated delegation can share a stripe and be asked
+// to retry.
+var edgeRenewalLocks [64]sync.Mutex
+
+func edgeRenewalLock(tenantID, delegationID string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(tenantID + "\x00" + delegationID))
+	return &edgeRenewalLocks[h.Sum32()%uint32(len(edgeRenewalLocks))]
 }
 
 func (s *edgeDelegationService) renewedBy(ctx context.Context, tenantID, id string) (string, error) {
@@ -167,6 +205,22 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 	}
 	if current == nil {
 		return api.EdgeDelegation{}, fmt.Errorf("%w: no delegation of host %s has serial %s", api.ErrEdgeDelegationNotFound, r.host, r.serial)
+	}
+	// A call that finds this delegation's renewal already running here is
+	// refused at once. It must not wait: every agent call holds a tenant
+	// database session, and waiters would starve the call that is minting.
+	lock := edgeRenewalLock(tenantID, current.ID)
+	if !lock.TryLock() {
+		return api.EdgeDelegation{}, fmt.Errorf("%w: delegation %s is already being renewed; read the newest delegation before asking again",
+			api.ErrEdgeDelegationRefused, current.ID)
+	}
+	defer lock.Unlock()
+	// Read again under the lock: a call that waited here must see the
+	// successor the call before it recorded.
+	if successor, err := s.renewedBy(ctx, tenantID, current.ID); err != nil {
+		return api.EdgeDelegation{}, err
+	} else if successor != "" {
+		renewedBy[current.ID] = successor
 	}
 	now := time.Now().UTC()
 	switch {

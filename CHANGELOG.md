@@ -3767,6 +3767,7 @@
   `appliance_key_generation`).
 
 ### Security
+- **A delegated edge CA renews into exactly one successor.** The "already renewed" check read a snapshot before the parent CA signed, so a host that sent the same renewal several times at once got several live delegated-CA certificates for one delegation, and only one of them showed as `renewed_by`. Renewals of one delegation now run one at a time and re-read the successor first, and the successor's id is derived from the delegation it renews, so two replicas cannot both record one. (C0495)
 - **Purge wipes the compromised key from the rollback ledger after a replacement, and scrubs an orphaned key file.** `endpoint.purge` on a target that already serves a different certificate now wipes the ledger snapshot carrying the reviewed fingerprint (the installed files are untouched and `ledger_wiped` says so); a key file left beside a missing certificate is scrubbed. (C0264)
 - **A CRL with no usable freshness window can no longer crash the agent.** The revocation cache refuses a CRL with no `nextUpdate`, a `nextUpdate` not after `thisUpdate`, or a pre-1970 `thisUpdate`, and the signed posture no longer panics on such times. (C0265)
 - **A silent TLS-observer blackout is logged.** When the session probes drop events and no session completes in an interval, the agent logs the drop counters. (C0271)
