@@ -57,6 +57,17 @@ func (s leafOperationSigner) SignDigest(digest []byte, opts crypto.SignOptions) 
 	return s.SignDigestForOperation(s.operationID, digest, opts)
 }
 
+// SignDigestOfMessage keeps the to-be-signed body with the digest on its way
+// to a signer whose approval authority reads it (crypto.MessageDigestSigner).
+func (s leafOperationSigner) SignDigestOfMessage(message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	if aware, ok := s.journaledLeafSigner.(interface {
+		SignDigestOfMessageForOperation(string, []byte, []byte, crypto.SignOptions) ([]byte, error)
+	}); ok {
+		return aware.SignDigestOfMessageForOperation(s.operationID, message, digest, opts)
+	}
+	return s.SignDigestForOperation(s.operationID, digest, opts)
+}
+
 // Retain the public template before crossing the signer boundary. A lost reply
 // or a failed certificate.recorded append then asks the persistent signer for
 // precisely the same digest and receives precisely the same signature. These

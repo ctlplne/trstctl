@@ -147,6 +147,53 @@ func TestSignTokenCommandProviderReturnsExternalToken(t *testing.T) {
 	}
 }
 
+// M0012: the helper is handed the content the digest covers, so the authority
+// behind it can read what it approves; when the signing path has only a
+// digest, or the content is too large, the helper is told so.
+func TestSignTokenCommandHandsTheHelperTheSignedContent(t *testing.T) {
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "intent.json")
+	script := filepath.Join(dir, "approve.sh")
+	body := "#!/bin/sh\ncat >'" + seen + "'\nprintf '%s' '" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xA7}, 32)) + "'\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil { // #nosec G306 -- fixture file in a test tempdir; the mode is part of the fixture (CWE-276)
+		t.Fatal(err)
+	}
+	content := []byte("to-be-signed certificate body")
+	base := crypto.SignIntent{KeyHandle: "issuing-ca", Purpose: int32(signing.PurposeCASign), Hash: crypto.SHA256, Digest: crypto.SHA256Sum(content)}
+	ask := func(intent crypto.SignIntent) signTokenCommandIntent {
+		t.Helper()
+		if _, err := newSignTokenCommand(script).Authorize(intent); err != nil {
+			t.Fatalf("Authorize: %v", err)
+		}
+		raw, err := os.ReadFile(seen) // #nosec G304 -- test-owned temp path (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got signTokenCommandIntent
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("helper input %q: %v", raw, err)
+		}
+		return got
+	}
+	got := ask(base.WithMessage(content))
+	shown, err := base64.StdEncoding.DecodeString(got.MessageB64)
+	if err != nil || !bytes.Equal(shown, content) || got.MessageOmitted != "" {
+		t.Fatalf("helper was shown %q (omitted %q), want the signed content", shown, got.MessageOmitted)
+	}
+	digest, _ := base64.StdEncoding.DecodeString(got.DigestB64)
+	if !bytes.Equal(crypto.SHA256Sum(shown), digest) {
+		t.Fatal("the content shown to the helper does not hash to the digest it is asked to approve")
+	}
+	if got := ask(base); got.MessageB64 != "" || got.MessageOmitted != "unavailable" {
+		t.Fatalf("a digest-only intent reached the helper as %+v", got)
+	}
+	large := bytes.Repeat([]byte{1}, signTokenCommandMessageLimit+1)
+	oversized := crypto.SignIntent{KeyHandle: "issuing-ca", Hash: crypto.SHA256, Digest: crypto.SHA256Sum(large)}.WithMessage(large)
+	if got := ask(oversized); got.MessageB64 != "" || got.MessageOmitted != "too_large" {
+		t.Fatalf("an oversized body reached the helper as omitted=%q with %d bytes", got.MessageOmitted, len(got.MessageB64))
+	}
+}
+
 func TestSignerTokenCommandHelper(t *testing.T) {
 	if os.Getenv("TRSTCTL_SIGNER_TOKEN_HELPER") != "1" {
 		return

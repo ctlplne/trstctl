@@ -395,7 +395,7 @@ func signOpaqueTBS(signer DigestSigner, tbs []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return signer.SignDigest(digest, SignOptions{Hash: h})
+	return SignDigestOfMessage(signer, tbs, digest, SignOptions{Hash: h})
 }
 
 func opaqueIPs(raw []string) ([]net.IP, error) {

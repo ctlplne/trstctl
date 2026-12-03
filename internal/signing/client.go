@@ -663,7 +663,22 @@ func (r *RemoteSigner) RequiresAuthorization() bool { return r.requiresAuthoriza
 // asserts the signer's bound purpose; if the key is purpose-constrained and the
 // purpose is not permitted, the signer refuses with FailedPrecondition.
 func (r *RemoteSigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	return r.signDigest("", digest, opts)
+	return r.signDigest("", nil, digest, opts)
+}
+
+// SignDigestOfMessage signs digest and shows message, the content the digest
+// was taken over, to the key's approval authority (crypto.MessageDigestSigner).
+func (r *RemoteSigner) SignDigestOfMessage(message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	return r.signDigest("", message, digest, opts)
+}
+
+// SignDigestOfMessageForOperation is SignDigestForOperation with the content
+// the digest was taken over, for the key's approval authority.
+func (r *RemoteSigner) SignDigestOfMessageForOperation(operationID string, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	if operationID == "" {
+		return nil, fmt.Errorf("signing: operation id is required for durable signing")
+	}
+	return r.signDigest(operationID, message, digest, opts)
 }
 
 // SignDigestForOperation asks the persistent signer to journal the exact result
@@ -674,10 +689,10 @@ func (r *RemoteSigner) SignDigestForOperation(operationID string, digest []byte,
 	if operationID == "" {
 		return nil, fmt.Errorf("signing: operation id is required for durable signing")
 	}
-	return r.signDigest(operationID, digest, opts)
+	return r.signDigest(operationID, nil, digest, opts)
 }
 
-func (r *RemoteSigner) signDigest(operationID string, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+func (r *RemoteSigner) signDigest(operationID string, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	req := &signerpb.SignRequest{
@@ -696,7 +711,9 @@ func (r *RemoteSigner) signDigest(operationID string, digest []byte, opts crypto
 	// intent are byte-equal even when opts left a field at its zero value (e.g.
 	// empty RSAPadding -> PKCS1v15).
 	if r.authorizer != nil {
-		token, err := r.authorizer.Authorize(intentFor(req))
+		// The approver also gets the content the digest covers, when the caller
+		// had it, so it can decide on what is being signed (M0012).
+		token, err := r.authorizer.Authorize(intentFor(req).WithMessage(message))
 		if err != nil {
 			return nil, fmt.Errorf("mint sign authorization: %w", err)
 		}

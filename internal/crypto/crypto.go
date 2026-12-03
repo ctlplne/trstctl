@@ -146,3 +146,22 @@ type DigestSigner interface {
 	Algorithm() Algorithm
 	SignDigest(digest []byte, opts SignOptions) (signature []byte, err error)
 }
+
+// MessageDigestSigner is a DigestSigner that can also be told which bytes the
+// digest was taken over. The signature is still made over the digest. A remote
+// key that needs an approval for each signature passes the message to its
+// approver, so the approver can read what it is approving instead of trusting
+// an opaque digest (M0012).
+type MessageDigestSigner interface {
+	DigestSigner
+	SignDigestOfMessage(message, digest []byte, opts SignOptions) (signature []byte, err error)
+}
+
+// SignDigestOfMessage signs digest, handing message to signers that can show
+// it to an approver. Callers pass the exact bytes digest was computed over.
+func SignDigestOfMessage(signer DigestSigner, message, digest []byte, opts SignOptions) ([]byte, error) {
+	if aware, ok := signer.(MessageDigestSigner); ok && len(message) != 0 {
+		return aware.SignDigestOfMessage(message, digest, opts)
+	}
+	return signer.SignDigest(digest, opts)
+}

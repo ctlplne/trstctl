@@ -74,8 +74,11 @@ func GatedDestroyIntent(req GatedDestroyRequest) (crypto.SignIntent, error) {
 	if err != nil {
 		return crypto.SignIntent{}, err
 	}
+	// The canonical request rides along for the approval authority: without it
+	// the authority would be asked to approve a digest of approvals and
+	// evidence it was never shown (M0012).
 	return crypto.SignIntent{KeyHandle: req.Handle, Purpose: -12, Hash: crypto.SHA256,
-		Digest: crypto.SHA256Sum(canonical)}, nil
+		Digest: crypto.SHA256Sum(canonical)}.WithMessage(canonical), nil
 }
 
 // GatedDestructionFinalizer is the optional second half of one signer-local

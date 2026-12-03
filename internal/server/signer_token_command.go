@@ -29,7 +29,17 @@ type signTokenCommandIntent struct {
 	Hash      string `json:"hash"`
 	Padding   string `json:"padding"`
 	DigestB64 string `json:"digest_b64"`
+	// MessageB64 is the content the digest was taken over, when the caller
+	// had it and it fits signTokenCommandMessageLimit: a to-be-signed
+	// certificate or CRL body, or the canonical gated-destruction request.
+	MessageB64 string `json:"message_b64,omitempty"`
+	// MessageOmitted says why message_b64 is absent: "too_large", or
+	// "unavailable" when the signing path holds only the digest.
+	MessageOmitted string `json:"message_omitted,omitempty"`
 }
+
+// signTokenCommandMessageLimit bounds the content handed to the helper.
+const signTokenCommandMessageLimit = 4 << 20
 
 func newSignTokenCommand(path string) signTokenCommand {
 	return signTokenCommand{path: path, timeout: signTokenCommandTimeout}
@@ -38,6 +48,12 @@ func newSignTokenCommand(path string) signTokenCommand {
 // Authorize asks an independent approval-token authority to mint the signer token
 // for this exact digest tuple. The command receives structured intent JSON on
 // stdin and writes the raw token as base64 on stdout.
+//
+// This process starts the command and chooses its input, so the command is
+// only a messenger. The decision belongs to an authority outside this
+// process's reach, which must hash message_b64 itself, compare the result
+// with digest_b64, and decide on what the content says. A command that mints
+// from the digest alone approves whatever a compromised control plane hashes.
 func (p signTokenCommand) Authorize(intent crypto.SignIntent) ([]byte, error) {
 	if strings.TrimSpace(p.path) == "" {
 		return nil, errPrivilegedSignerAuthorizationRequired
@@ -46,13 +62,22 @@ func (p signTokenCommand) Authorize(intent crypto.SignIntent) ([]byte, error) {
 	if timeout <= 0 {
 		timeout = signTokenCommandTimeout
 	}
-	payload, err := json.Marshal(signTokenCommandIntent{
+	wire := signTokenCommandIntent{
 		KeyHandle: intent.KeyHandle,
 		Purpose:   intent.Purpose,
 		Hash:      string(intent.Hash),
 		Padding:   string(intent.Padding),
 		DigestB64: base64.StdEncoding.EncodeToString(intent.Digest),
-	})
+	}
+	switch {
+	case len(intent.Message) == 0:
+		wire.MessageOmitted = "unavailable"
+	case len(intent.Message) > signTokenCommandMessageLimit:
+		wire.MessageOmitted = "too_large"
+	default:
+		wire.MessageB64 = base64.StdEncoding.EncodeToString(intent.Message)
+	}
+	payload, err := json.Marshal(wire)
 	if err != nil {
 		return nil, fmt.Errorf("marshal signer authorization intent: %w", err)
 	}

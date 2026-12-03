@@ -527,6 +527,32 @@ func (a *x509Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([
 	return a.inner.SignDigest(digest, sopts)
 }
 
+// SignMessage implements the standard library's crypto.MessageSigner, which
+// the X.509 builders prefer over Sign: it hands this adapter the to-be-signed
+// body, not only its digest. The body goes on to a signer whose approver wants
+// to read it (M0012); the signature is over the same digest either way.
+func (a *x509Signer) SignMessage(rand io.Reader, msg []byte, opts crypto.SignerOpts) ([]byte, error) {
+	hashFunc := opts.HashFunc()
+	if hashFunc == 0 || !hashFunc.Available() {
+		return a.Sign(rand, msg, opts)
+	}
+	h, err := hashFromCrypto(hashFunc)
+	if err != nil {
+		return nil, err
+	}
+	hasher := hashFunc.New()
+	_, _ = hasher.Write(msg)
+	sopts := SignOptions{Hash: h}
+	if a.isRSA {
+		if _, ok := opts.(*rsa.PSSOptions); ok {
+			sopts.RSAPadding = RSAPSS
+		} else {
+			sopts.RSAPadding = RSAPKCS1v15
+		}
+	}
+	return SignDigestOfMessage(a.inner, msg, hasher.Sum(nil), sopts)
+}
+
 func hashFromCrypto(h crypto.Hash) (Hash, error) {
 	switch h {
 	case crypto.SHA256:

@@ -51,6 +51,29 @@ type SignIntent struct {
 	Hash      Hash   // the digest algorithm
 	Padding   RSAPadding
 	Digest    []byte // the exact pre-computed digest to be signed
+	// Message, when set, is the exact content Digest was computed over: the
+	// to-be-signed certificate or CRL body, or the gated-destruction request.
+	// It is not part of the token (the digest already commits to it). It is
+	// for the approval authority, which must hash it, compare the result with
+	// Digest, and decide on what the content says. An authority that approves
+	// from Digest alone approves whatever its caller chose to hash.
+	Message []byte
+}
+
+// WithMessage returns the intent carrying message, when message hashes to the
+// intent's digest under the intent's hash. A message that does not is dropped,
+// so an approver is never shown content other than what will be signed.
+func (si SignIntent) WithMessage(message []byte) SignIntent {
+	si.Message = nil
+	if len(message) == 0 || si.Hash == "" || si.Hash == HashNone {
+		return si
+	}
+	digest, err := Digest(si.Hash, message)
+	if err != nil || !ConstantTimeEqual(digest, si.Digest) {
+		return si
+	}
+	si.Message = append([]byte(nil), message...)
+	return si
 }
 
 // canonicalBytes serializes a SignIntent into an unambiguous, length-prefixed byte

@@ -139,9 +139,25 @@ fully mitigate; defense in depth lives upstream and around it:
   the control plane gets only the per-intent token, from
   `TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND` (or the explicitly eval-only co-resident
   path). The token commits to one specific digest, cannot be replayed onto
-  different bytes, and the approver secret is never exposed on the socket —
-  so a control-plane/socket compromise can no longer coerce a dual-control
-  key into forging arbitrary trust. The token travels as gRPC metadata (wire
+  different bytes, and the approver secret is never exposed on the socket.
+  How much this contains depends on who decides. The control plane starts
+  the token command and writes its input, so the command itself is only a
+  messenger. Its input is JSON with `key_handle`, `purpose`, `hash`,
+  `padding`, `digest_b64`, and `message_b64`: the content the digest was
+  taken over, which is the to-be-signed certificate or CRL body, or the
+  canonical gated-destruction request with its approvals and evidence
+  digest. When the signing path holds only a digest (OCSP responses,
+  managed-key signatures over caller content) or the content is over 4 MiB,
+  `message_b64` is absent and `message_omitted` says `unavailable` or
+  `too_large`. Dual control contains a control-plane compromise only when
+  the command forwards this input to an authority the control plane cannot
+  reach into (another host, container or account, over an authenticated
+  channel), and that authority hashes `message_b64`, compares it with
+  `digest_b64`, reads the content, and applies its own policy, refusing
+  what it cannot read. A command that holds the approver secret itself, or
+  that mints from the digest alone, approves whatever a compromised control
+  plane chooses to hash: that deployment has single control, and a
+  control-plane compromise can have dual-control keys sign forged content. The token travels as gRPC metadata (wire
   proto frozen); the flag is sealed with the key and re-enforced across
   restarts; the verifier lives behind the single crypto boundary in mlock'd,
   wipeable memory. A signer with no verifier, or a control plane with no
@@ -164,9 +180,10 @@ fully mitigate; defense in depth lives upstream and around it:
 
 What the signer guarantees is narrower and absolute: the private key bytes
 never leave the process, even under full control-plane compromise. A
-dual-control key additionally will not sign without independent authorization
-bound to the exact digest, closing the digest-blind forge surface for those
-classes. Raising the bar further — so even an attacker holding both the socket
+dual-control key additionally will not sign without an authorization bound to
+the exact digest. That closes the digest-blind forge surface for those classes
+when the authorization comes from an authority outside the control plane that
+reads the content it approves, as described above, and not otherwise. Raising the bar further — so even an attacker holding both the socket
 and the approver secret cannot sign offline — is the job of HSMs and offline
 ceremonies.
 
