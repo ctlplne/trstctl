@@ -148,3 +148,23 @@ func chdir(t *testing.T, dir string) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(old) })
 }
+
+// TestN0085CBOMTemplatesPinArchiveDigestOutsideRelease: both CBOM CI templates verify
+// the CLI archive against an operator-supplied SHA-256 before running the binary.
+func TestN0085CBOMTemplatesPinArchiveDigestOutsideRelease(t *testing.T) {
+	for file, marker := range map[string]string{
+		"github/trstctl-cbom.yml":           "TRSTCTL_CLI_SHA256",
+		"gitlab/trstctl-cbom.gitlab-ci.yml": "TRSTCTL_CLI_SHA256",
+	} {
+		body, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ci", file)) // #nosec G304 -- test reads the repo's own shipped template (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(body)
+		pin := strings.Index(doc, `"$TRSTCTL_CLI_SHA256"`)
+		run := strings.Index(doc, "--version")
+		if !strings.Contains(doc, marker) || pin < 0 || run < 0 || pin > run {
+			t.Errorf("%s must check the archive against TRSTCTL_CLI_SHA256 before running the binary", file)
+		}
+	}
+}

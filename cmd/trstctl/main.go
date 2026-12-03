@@ -24,10 +24,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/cli/doctor"
 	"trstctl.com/trstctl/internal/cli/evaluate"
@@ -237,7 +239,10 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, err
 	}
 	if flags.backupPath != "" {
-		n, err := server.RunBackup(ctx, cfg, flags.backupPath)
+		var n int
+		var err error
+		withPrivateUmask(func() { n, err = server.RunBackup(ctx, cfg, flags.backupPath) })
+		tightenBackupMode(flags.backupPath, 0o600)
 		if err != nil {
 			return true, fmt.Errorf("backup: %w", err)
 		}
@@ -245,7 +250,11 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	if flags.fullBackupDir != "" {
-		manifest, err := server.RunFullBackup(ctx, cfg, flags.fullBackupDir)
+		var manifest backup.FullManifest
+		var err error
+		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, flags.fullBackupDir) })
+		tightenBackupMode(flags.fullBackupDir, 0o700)
+		tightenBackupMode(filepath.Join(flags.fullBackupDir, "events.jsonl"), 0o600)
 		if err != nil {
 			return true, fmt.Errorf("full backup: %w", err)
 		}
@@ -883,4 +892,13 @@ func redactKeywordValueDSN(conn string) (string, bool) {
 		return "", false
 	}
 	return strings.Join(out, " "), true
+}
+
+// tightenBackupMode lowers an existing backup artifact's mode to at most mode, so an
+// older, looser file or directory is tightened too (C0466). Best effort: a missing path
+// is skipped and the backup itself already reported any real failure.
+func tightenBackupMode(path string, mode os.FileMode) {
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 {
+		_ = os.Chmod(path, info.Mode().Perm()&mode)
+	}
 }

@@ -2034,7 +2034,9 @@ jobs:
           language: go
           sanitizer: address
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          upload-build: true
+          # A pull request (including a fork's) must not write build artifacts that later
+          # runs could select by name (C0189); only push/schedule runs upload.
+          upload-build: ${{ github.event_name != 'pull_request' }}
 
       - name: Run ClusterFuzzLite fuzzers (address)
         id: cflite-run
@@ -2061,7 +2063,7 @@ jobs:
             echo "mode=${{ github.event_name == 'schedule' && 'batch' || 'code-change' }}"
             echo "build_action=google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1"
             echo "run_action=google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1"
-            echo "upload_build=true"
+            echo "upload_build=${{ github.event_name != 'pull_request' }}"
             echo "output_sarif=true"
             echo
             echo "candidate_artifacts:"

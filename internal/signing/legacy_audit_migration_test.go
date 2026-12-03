@@ -151,3 +151,42 @@ func TestLegacyAuditKeyMigratesInsidePersistentSigner(t *testing.T) {
 		t.Fatal("missing legacy file was reported as migrated")
 	}
 }
+
+// TestC0204LegacyKeyFileRefusedWhenWritableOrSymlink: a legacy key file that is
+// group/other-writable, or a symlink, is refused before any key material is read.
+func TestC0204LegacyKeyFileRefusedWhenWritableOrSymlink(t *testing.T) {
+	legacy, err := jose.GenerateRSASigningKey("audit-export")
+	if err != nil {
+		t.Fatalf("GenerateRSASigningKey: %v", err)
+	}
+	pemBytes, err := legacy.MarshalPrivateKey()
+	if err != nil {
+		t.Fatalf("MarshalPrivateKey: %v", err)
+	}
+	dir := t.TempDir()
+	open := filepath.Join(dir, "open.pem")
+	if err := os.WriteFile(open, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.pem")
+	good := filepath.Join(dir, "good.pem")
+	if err := os.WriteFile(good, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(good, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	s, err := signing.NewPersistentServer(signing.NewKeyStore(t.TempDir(), testKEK(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{open, link} {
+		migrated, err := s.MigrateLegacySigningKeyFile(p, "audit-export", []signing.KeyPurpose{signing.PurposeAuditEvidence})
+		if err == nil || migrated {
+			t.Fatalf("%s: migrated=%v err=%v, want refusal", filepath.Base(p), migrated, err)
+		}
+	}
+}

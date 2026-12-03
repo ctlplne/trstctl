@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/deviceattest"
 )
 
@@ -48,9 +50,11 @@ func runCertificateVerifyKeyAttestation(args []string, stdout, stderr io.Writer)
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
+	// The fingerprint is computed from the certificate that was checked, never copied
+	// from the unsigned evidence file (N0125).
 	_, _ = fmt.Fprintf(stdout, "verified: certificate %s holds a device-bound key\n", evidence.Fingerprint)
 	_, _ = fmt.Fprintf(stdout, "  the TPM generated it and will not release it (sensitiveDataOrigin, fixedTPM, fixedParent)\n")
-	_, _ = fmt.Fprintf(stdout, "  attested by the TPM attestation key whose certificate is sha256:%s, verified %s\n",
+	_, _ = fmt.Fprintf(stdout, "  attested by the TPM attestation key whose certificate is sha256:%s; chain checked as of %s (a time the evidence file claims, not an authenticated one)\n",
 		hex.EncodeToString(result.AttestationCertificateSHA256), evidence.VerifiedAt.UTC().Format(time.RFC3339))
 	return 0
 }
@@ -94,5 +98,20 @@ func verifyKeyAttestationFiles(evidenceFile, rootsFile, certificateFile string) 
 	result, err := deviceattest.VerifyTPMCustodyEvidence(deviceattest.TPMCustodyEvidence{
 		Credential: evidence.Credential, Binding: evidence.Binding, VerifiedAt: evidence.VerifiedAt,
 	}, certificate, [][]byte{roots})
-	return evidence, result, err
+	if err != nil {
+		return evidence, result, err
+	}
+	info, err := certinfo.Inspect(certificate)
+	if err != nil {
+		return evidence, result, fmt.Errorf("read the checked certificate: %w", err)
+	}
+	claimed := strings.TrimPrefix(strings.ToLower(strings.ReplaceAll(strings.TrimSpace(evidence.Fingerprint), ":", "")), "sha256")
+	if certificateFile == "" && claimed != "" && claimed != info.SHA256Fingerprint {
+		return evidence, result, errors.New("the evidence's fingerprint does not match the certificate it carries")
+	}
+	if evidence.VerifiedAt.Before(info.NotBefore) || evidence.VerifiedAt.After(info.NotAfter) {
+		return evidence, result, errors.New("the evidence's verified_at falls outside the checked certificate's validity period")
+	}
+	evidence.Fingerprint = info.SHA256Fingerprint
+	return evidence, result, nil
 }

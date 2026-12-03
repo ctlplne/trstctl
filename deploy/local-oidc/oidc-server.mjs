@@ -65,7 +65,8 @@ if (usersPath) {
 // client when OIDC_PROVIDER_CLIENT_ID is set: GET /provider/sign-in shows who
 // you are signing in as and a single-use form; POST /provider/token with that
 // form's nonce returns the bearer. Like the tenant flow, it asks no password:
-// this IdP is a loopback-only evaluation stand-in, never an internet identity.
+// this IdP is a loopback-only evaluation stand-in, never an internet identity. Provider
+// routes answer only to the issuer Host (127.0.0.1 / localhost), not to any other name.
 const providerClientID = process.env.OIDC_PROVIDER_CLIENT_ID || "";
 const providerSubject = process.env.OIDC_PROVIDER_SUBJECT || "provider-admin";
 const providerEmail = process.env.OIDC_PROVIDER_EMAIL || "provider-admin@trstctl.local";
@@ -350,6 +351,21 @@ function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+// providerHostAllowed refuses provider-plane requests whose Host header is not the
+// configured issuer host (or its localhost alias), so a lab container reaching this
+// listener by another name (or a DNS-rebinding page) cannot mint operator tokens (C0538).
+function providerHostAllowed(req) {
+  const host = String(req.headers.host || "").toLowerCase();
+  const issuerURL = new URL(issuer);
+  const allowed = new Set([issuerURL.host.toLowerCase()]);
+  if (issuerURL.hostname === "127.0.0.1" || issuerURL.hostname === "localhost") {
+    const port = issuerURL.port ? `:${issuerURL.port}` : "";
+    allowed.add(`127.0.0.1${port}`);
+    allowed.add(`localhost${port}`);
+  }
+  return allowed.has(host);
+}
+
 function providerSignInPage(res) {
   for (const [nonce, createdAt] of providerSignInNonces) {
     if (Date.now() - createdAt > providerNonceTTL) providerSignInNonces.delete(nonce);
@@ -440,6 +456,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/token") return exchange(req, res);
     if (req.method === "GET" && url.pathname === "/backchannel/logout-token") return logoutTokenPage(req, res);
     if (req.method === "POST" && url.pathname === "/backchannel/logout-token") return logoutToken(req, res);
+    if (providerClientID && url.pathname.startsWith("/provider/") && !providerHostAllowed(req)) {
+      return json(res, 421, { error: "misdirected_request", error_description: "provider sign-in is served only on the issuer host" });
+    }
     if (providerClientID && req.method === "GET" && url.pathname === "/provider/sign-in") return providerSignInPage(res);
     if (providerClientID && req.method === "POST" && url.pathname === "/provider/token") return providerToken(req, res);
     return json(res, 404, { error: "not_found" });

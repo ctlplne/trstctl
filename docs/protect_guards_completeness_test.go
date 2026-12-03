@@ -319,7 +319,7 @@ func TestFuzz006SmokeAndOSSFuzzStayReal(t *testing.T) {
 		"language: go",
 		"mode: ${{ github.event_name == 'schedule' && 'batch' || 'code-change' }}",
 		"fuzz-seconds: ${{ github.event_name == 'schedule' && '900' || '180' }}",
-		"upload-build: true",
+		"upload-build: ${{ github.event_name != 'pull_request' }}",
 		"output-sarif: true",
 		"Record ClusterFuzzLite artifact manifest",
 		"Upload ClusterFuzzLite artifacts",

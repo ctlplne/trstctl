@@ -3,7 +3,8 @@
 # Scans the project's crypto uses offline with trstctl-cli, then imports the
 # CycloneDX CBOM into trstctl as source:<group>/<project>. Importing the same
 # BOM again changes nothing. Set these CI/CD variables: TRSTCTL_RELEASE_VERSION
-# (a published release), TRSTCTL_SERVER (the control plane's base URL) and
+# (a published release), TRSTCTL_CLI_SHA256 (the linux_amd64 archive's SHA-256 from your
+# own records, so a substituted release asset is refused), TRSTCTL_SERVER (the control plane's base URL) and
 # TRSTCTL_TOKEN (masked and protected: an API token with discovery:write only).
 #
 #   include:
@@ -19,6 +20,7 @@ trstctl-cbom:
     - |
       set -eu
       version="$TRSTCTL_RELEASE_VERSION"
+      : "${TRSTCTL_CLI_SHA256:?set TRSTCTL_CLI_SHA256 to the expected archive SHA-256}"
       platform=linux_amd64
       base="https://github.com/ctlplne/trstctl/releases/download/v${version}"
       archive="trstctl-cli_${version}_${platform}.tar.gz"
@@ -27,11 +29,12 @@ trstctl-cbom:
       for file in "$archive" "$manifest" "$checksums"; do
         curl --fail --location --proto '=https' --tlsv1.2 --remote-name "${base}/${file}"
       done
+      printf '%s  %s\n' "$TRSTCTL_CLI_SHA256" "$archive" | sha256sum -c -
       grep -E " (${archive}|${manifest})$" "$checksums" | sha256sum -c -
       tar -xzf "$archive" trstctl-cli
       expected_commit="$(jq -r .source_commit "$manifest")"
       case "$expected_commit" in (*[!0-9a-f]*|'') exit 1;; esac
-      ./trstctl-cli --version | grep -F "commit ${expected_commit}"
+      env -u TRSTCTL_TOKEN ./trstctl-cli --version | grep -F "commit ${expected_commit}"
       install -m 0755 trstctl-cli /usr/local/bin/trstctl-cli
     - trstctl-cli cbom scan-source "$SCAN_DIR" --out cbom.cdx.json
     - trstctl-cli cbom import --source "${CBOM_SOURCE:-source:$CI_PROJECT_PATH}" -f cbom.cdx.json

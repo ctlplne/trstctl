@@ -94,7 +94,9 @@ spec:
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled }}
             - "--legacy-audit-key=/data/audit/audit-signing.key"
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -109,7 +111,7 @@ spec:
             - name: cp-data
               mountPath: /data
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
-            - name: kek
+            - name: {{ if and .Values.signer .Values.signer.kek .Values.signer.kek.existingSecret }}signer-kek{{ else }}kek{{ end }}
               mountPath: /etc/trstctl/kek
               readOnly: true
             {{- end }}
@@ -274,6 +276,15 @@ spec:
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
             defaultMode: 0440
+        {{- if and .Values.signer .Values.signer.kek .Values.signer.kek.existingSecret (not (and .Values.externalKMS .Values.externalKMS.enabled)) }}
+        - name: signer-kek
+          secret:
+            secretName: {{ .Values.signer.kek.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.signer.kek.existingSecretKey | default "kek.bin" }}
+                path: kek.bin
+        {{- end }}
         {{- if and .Values.metrics .Values.metrics.existingSecret }}
         - name: metrics-token
           secret:

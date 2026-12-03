@@ -5,9 +5,10 @@ metadata:
   namespace: flux-system
 spec:
   interval: 1m
-  url: https://github.com/ctlplne/trstctl.git
+  # Point at YOUR fork or mirror and pin a reviewed commit; never track an upstream branch.
+  url: https://github.com/<your-org>/<your-repo>.git
   ref:
-    branch: main
+    commit: <reviewed-commit-sha>
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

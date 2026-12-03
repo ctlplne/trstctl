@@ -67,7 +67,9 @@ spec:
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled }}
             - "--legacy-audit-key=/data/audit/audit-signing.key"
+            {{- end }}
           env:
             {{- with .Values.fips }}{{- if .required }}
             - name: TRSTCTL_FIPS
@@ -141,8 +143,13 @@ spec:
         {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
         - name: kek
           secret:
-            secretName: {{ include "trstctl.kekSecretName" . }}
+            secretName: {{ if and .Values.signer.kek .Values.signer.kek.existingSecret }}{{ .Values.signer.kek.existingSecret }}{{ else }}{{ include "trstctl.kekSecretName" . }}{{ end }}
             defaultMode: 0440
+            {{- if and .Values.signer.kek .Values.signer.kek.existingSecret }}
+            items:
+              - key: {{ .Values.signer.kek.existingSecretKey | default "kek.bin" }}
+                path: kek.bin
+            {{- end }}
         {{- end }}
         - name: signer-auth
           secret:

@@ -15,9 +15,14 @@ JSON lines.
    `token_ref` naming the receiver's CA certificate when the system roots do
    not cover it.
 
-For mutual TLS (P5-L2), set the `StreamDriver.AuthMode` parameter to
-`x509/certvalid`: the feed then needs a `client_cert_ref` holding a
-certificate this CA issued.
+Both receivers require mutual TLS (N0017): `StreamDriver.AuthMode="x509/name"`
+with `StreamDriver.PermittedPeers` (and, for RELP, `tls.authMode="name"` with
+`tls.permittedPeer`) set to the DNS name of the feed's client certificate. Replace
+the placeholder `trstctl-audit-feed.example.com` and give the feed a
+`client_cert_ref` holding a certificate this CA issued. Anonymous mode
+(`anon`) is a closed-lab opt-out only: anyone who reaches the port can append
+forged audit lines to `audit.json`. Lines in `audit.json` are receiver-side
+copies; verify them against trstctl's audit chain before trusting them.
 
 `trstctl-audit-relp.conf` (P5-L3) receives the same feed over RELP on TLS on
 port 2514 instead (rsyslog's `imrelp` input; install its RELP module too), and

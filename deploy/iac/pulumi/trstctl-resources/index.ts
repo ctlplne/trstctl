@@ -25,6 +25,21 @@ async function trstctlPost(path: string, bearer: string, idempotencyKey: string,
   return (await res.json()) as Record<string, unknown>;
 }
 
+// Pulumi persists a dynamic resource's outs in its state. Never keep key material there
+// (N0089): drop every private-key or plaintext field the server returns, and mark the
+// remaining result secret so it is encrypted in state. For production use a CSR-first
+// flow: generate the key locally and send csr_pem, so no private key crosses the wire.
+function stateSafe(out: Record<string, unknown>): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(out)) {
+    if (/private_key|plaintext|secret/i.test(key)) continue;
+    safe[key] = value;
+  }
+  return safe;
+}
+
+const secretOutputs: pulumi.CustomResourceOptions = { additionalSecretOutputs: ["result"] };
+
 class ProfileResource extends pulumi.dynamic.Resource {
   constructor(name: string, args: { profileName: string }, opts?: pulumi.CustomResourceOptions) {
     super(new TrstctlProvider("/api/v1/profiles", (bearer) => ({
@@ -33,7 +48,7 @@ class ProfileResource extends pulumi.dynamic.Resource {
       created_by: "pulumi",
       spec: { allowed_key_algorithms: ["ECDSA-P256"], max_validity: "1h" },
       bearer,
-    })), name, args, opts);
+    })), name, args, { ...secretOutputs, ...opts });
   }
 }
 
@@ -43,7 +58,7 @@ class PkiCertificateResource extends pulumi.dynamic.Resource {
       common_name: args.commonName,
       ttl_seconds: 900,
       bearer,
-    })), name, args, opts);
+    })), name, args, { ...secretOutputs, ...opts });
   }
 }
 
@@ -53,7 +68,7 @@ class SecretResource extends pulumi.dynamic.Resource {
       name: args.secretName,
       plaintext: "replace-me-from-ci-secret",
       bearer,
-    })), name, args, opts);
+    })), name, args, { ...secretOutputs, ...opts });
   }
 }
 
@@ -78,7 +93,7 @@ class TrstctlProvider implements pulumi.dynamic.ResourceProvider {
     const body = this.body(String(bearer));
     delete body.bearer;
     const out = await trstctlPost(this.path, String(bearer), idempotencyKey, body);
-    return { id: String(out.id ?? idempotencyKey), outs: { ...inputs, result: out } };
+    return { id: String(out.id ?? idempotencyKey), outs: { ...inputs, result: stateSafe(out) } };
   }
 }
 

@@ -106,7 +106,7 @@ func TestContentPacksAreDeterministicAndCompleteP5L5(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`$programname == "trstctl"`, `$msgid == "trstctl-audit"`, `module(load="mmjsonparse")`, `StreamDriver.Mode="1"`} {
+	for _, want := range []string{`$programname == "trstctl"`, `$msgid == "trstctl-audit"`, `module(load="mmjsonparse")`, `StreamDriver.Mode="1"`, `StreamDriver.AuthMode="x509/name"`, `StreamDriver.PermittedPeers=`} {
 		if !strings.Contains(string(conf), want) {
 			t.Fatalf("the rsyslog receiver lacks %s", want)
 		}
@@ -126,7 +126,7 @@ func TestRsyslogRELPReceiverContentP5L3(t *testing.T) {
 	}
 	for _, want := range []string{
 		`$programname == "trstctl"`, `$msgid == "trstctl-audit"`, `module(load="mmjsonparse")`, `module(load="imrelp")`,
-		`tls="on"`, `maxDataSize="128k"`, `oversizeMode="abort"`, `global(maxMessageSize="128k")`,
+		`tls="on"`, `tls.authMode="name"`, `tls.permittedPeer=`, `maxDataSize="128k"`, `oversizeMode="abort"`, `global(maxMessageSize="128k")`,
 	} {
 		if !strings.Contains(string(conf), want) {
 			t.Fatalf("the RELP receiver lacks %s", want)

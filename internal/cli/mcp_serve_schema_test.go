@@ -35,7 +35,7 @@ func TestMCPServeAdvertisesTheResultSchemaAndReturnsStructuredContent(t *testing
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"distrust_exposure","arguments":{"subject":"emSign ECC Root CA - G3"}}}`,
 	}, "\n") + "\n"
 	var out, errOut bytes.Buffer
-	if code := Run(context.Background(), []string{"--server", ts.URL, "--token", "trst_test_token", "mcp", "serve"}, Env{}, strings.NewReader(in), &out, &errOut); code != 0 {
+	if code := Run(context.Background(), []string{"--server", ts.URL, "mcp", "serve"}, Env{Token: "trst_test_token"}, strings.NewReader(in), &out, &errOut); code != 0 {
 		t.Fatalf("mcp serve exit %d, stderr %s", code, errOut.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")

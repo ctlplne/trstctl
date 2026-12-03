@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -34,6 +35,9 @@ func (s *Server) MigrateLegacySigningKeyFile(path, handle string, allowedPurpose
 	}
 	if hierarchy, err := hierarchyCustodySlot(handle); hierarchy || err != nil {
 		return false, errors.New("signing: legacy audit migration cannot write a CA hierarchy slot")
+	}
+	if err := checkLegacyKeyFile(path); err != nil {
+		return false, err
 	}
 	pemBytes, err := os.ReadFile(path) // #nosec G304 -- signer operator supplies the one legacy migration path
 	if errors.Is(err, os.ErrNotExist) {
@@ -154,4 +158,24 @@ func (ks *KeyStore) syncHandle(handle string) error {
 		return err
 	}
 	return syncDirectory(ks.dir)
+}
+
+// checkLegacyKeyFile refuses a legacy audit key file that a less-trusted writer could
+// have planted or replaced (C0204): it must be a regular file (not a symlink or device)
+// and must not be group- or other-writable. A missing file is left to the caller.
+func checkLegacyKeyFile(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("signing: inspect legacy key: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("signing: legacy key path is not a regular file; refusing to import")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
+		return errors.New("signing: legacy key file is group- or other-writable; refusing to import")
+	}
+	return nil
 }

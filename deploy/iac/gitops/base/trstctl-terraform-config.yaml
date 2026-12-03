@@ -10,7 +10,9 @@ data:
       required_providers {
         trstctl = {
           source  = "trstctl/trstctl"
-          version = ">= 0.1.0"
+          # Exact version (N0088): replace with the release you vetted and commit its
+          # .terraform.lock.hcl hashes, or serve it from your own provider mirror.
+          version = "= 0.1.0"
         }
       }
     }

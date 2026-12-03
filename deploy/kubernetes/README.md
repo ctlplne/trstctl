@@ -83,7 +83,7 @@ digest, and apply the agent manifests:
 ```sh
 export TRSTCTL_SERVER=https://cp.example.com
 export TRSTCTL_TOKEN=trst_...
-export TRSTCTL_ISSUER_TOKEN=trst_... # dedicated issuer token
+export TRSTCTL_ISSUER_TOKEN=trst_... # dedicated token: certs issue on the one CA authority below; never $TRSTCTL_TOKEN
 export TRSTCTL_AGENT_IMAGE='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
 
 umask 077
@@ -122,6 +122,10 @@ TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
 kubectl apply -f "$rendered_agent_daemonset"
 kubectl apply -f "$rendered_issuer_controller"
 ```
+
+`TRSTCTL_ISSUER_TOKEN` is mounted into the controller pod, so mint it with only the
+`certs:issue` permission scoped to the named CA authority. Never reuse the operator
+token (`TRSTCTL_TOKEN`), which can also mint agent enrollment tokens.
 
 Keep the Helm release and its KEK, database, signer-authorization, and serving-key
 Secrets in `trstctl`. The node service account has no Kubernetes API grants or

@@ -1238,3 +1238,19 @@ func TestCSRApproverRBACIsOptInAndScopedToTrstctlSigners(t *testing.T) {
 		t.Fatal("the agent ClusterRole must not carry CSR approval; the approver grant is opt-in")
 	}
 }
+
+// TestC0205IssuerSecretNeverCarriesOperatorToken: the cert-manager issuer Secret is
+// written from the dedicated issuer token, never the operator's CLI token.
+func TestC0205IssuerSecretNeverCarriesOperatorToken(t *testing.T) {
+	body, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(body)
+	if strings.Contains(doc, `--from-literal=token="$TRSTCTL_TOKEN"`) {
+		t.Fatal("README writes the operator token into the issuer Secret")
+	}
+	if !strings.Contains(doc, `--from-literal=token="$TRSTCTL_ISSUER_TOKEN"`) || !strings.Contains(doc, "Never reuse the operator") {
+		t.Fatal("README must use the dedicated issuer token and say never to reuse the operator token")
+	}
+}

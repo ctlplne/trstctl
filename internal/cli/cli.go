@@ -59,6 +59,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	fs.SetOutput(stderr)
 	server := fs.String("server", env.Server, "control-plane base URL (env TRSTCTL_SERVER)")
 	token := fs.String("token", env.Token, "API token (env TRSTCTL_TOKEN)")
+	tokenFile := fs.String("token-file", "", "file holding the API token (preferred over --token, which shows in process arguments)")
 	tenant := fs.String("tenant", env.Tenant, "tenant id for header auth (env TRSTCTL_TENANT)")
 	caFile := fs.String("ca-file", env.CAFile, "PEM CA bundle for control-plane TLS (env TRSTCTL_CA_FILE)")
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
@@ -80,10 +81,34 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	})
 	delegatedCommand := len(rest) > 0 && (rest[0] == "run" ||
-		(len(rest) >= 2 && rest[0] == "access" && (rest[1] == "agent" || rest[1] == "run")))
+		(len(rest) >= 2 && rest[0] == "access" && (rest[1] == "agent" || rest[1] == "run")) ||
+		(len(rest) >= 2 && rest[0] == "mcp" && rest[1] == "serve") ||
+		(len(rest) >= 3 && rest[0] == "access" && rest[1] == "sessions" && rest[2] == "watch"))
 	if callerTokenInArguments && delegatedCommand {
-		_, _ = fmt.Fprintln(stderr, "error: commands that launch a child require TRSTCTL_TOKEN from the environment; --token exposes the caller credential in process arguments")
+		_, _ = fmt.Fprintln(stderr, "error: long-running and child-launching commands require TRSTCTL_TOKEN from the environment or --token-file; --token exposes the caller credential in process arguments")
 		return 2
+	}
+	if callerTokenInArguments && *tokenFile != "" {
+		_, _ = fmt.Fprintln(stderr, "error: --token and --token-file are mutually exclusive")
+		return 2
+	}
+	if *tokenFile != "" {
+		raw, err := os.ReadFile(*tokenFile) // #nosec G304 -- the operator names their own token file (CWE-22)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "error: read --token-file: %v\n", err)
+			return 2
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		for i := range raw {
+			raw[i] = 0
+		}
+		if trimmed == "" {
+			_, _ = fmt.Fprintln(stderr, "error: --token-file is empty")
+			return 2
+		}
+		*token = trimmed
+	} else if callerTokenInArguments {
+		_, _ = fmt.Fprintln(stderr, "warning: --token puts the API token in process arguments; prefer TRSTCTL_TOKEN or --token-file")
 	}
 	if showVersion {
 		_, _ = fmt.Fprintln(stdout, buildinfo.String("trstctl-cli"))

@@ -839,6 +839,10 @@ func (j *journey) awaitOCSP(ctx context.Context, leaf, issuer []byte, want strin
 	if info, err := certinfo.Inspect(leaf); err == nil && len(info.OCSPServers) > 0 {
 		responder = info.OCSPServers[0]
 	}
+	leafInfo, err := certinfo.Inspect(leaf)
+	if err != nil {
+		return crypto.OCSPStatusInfo{}, responder, fmt.Errorf("the certificate under test could not be read: %w", err)
+	}
 	request, err := crypto.BuildOCSPRequest(leaf, issuer)
 	if err != nil {
 		return crypto.OCSPStatusInfo{}, responder, err
@@ -851,6 +855,9 @@ func (j *journey) awaitOCSP(ctx context.Context, leaf, issuer []byte, want strin
 		}
 		if status, err = crypto.ParseOCSPResponse(raw, issuer); err != nil {
 			return false, fmt.Errorf("the OCSP answer did not verify: %w", err)
+		}
+		if err := checkOCSPAnswerAbout(status, leafInfo.SerialNumber, j.opts.Now()); err != nil {
+			return false, err
 		}
 		return status.Status == want, nil
 	})
@@ -966,4 +973,23 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// ocspClockSkew is how far a responder's clock may differ from this one.
+const ocspClockSkew = 5 * time.Minute
+
+// checkOCSPAnswerAbout requires a verified OCSP answer to be about the queried
+// certificate and to be current. A signed answer from the right CA about another
+// serial, or a stale one, must not be recorded as an observation (N0128).
+func checkOCSPAnswerAbout(status crypto.OCSPStatusInfo, leafSerial string, now time.Time) error {
+	if !strings.EqualFold(strings.TrimLeft(status.Serial, "0"), strings.TrimLeft(leafSerial, "0")) {
+		return errors.New("the OCSP answer is about a different certificate serial than the one asked about")
+	}
+	if status.ThisUpdate.IsZero() || status.ThisUpdate.After(now.Add(ocspClockSkew)) {
+		return errors.New("the OCSP answer has no valid thisUpdate time")
+	}
+	if !status.NextUpdate.IsZero() && now.After(status.NextUpdate.Add(ocspClockSkew)) {
+		return errors.New("the OCSP answer is stale: its nextUpdate has passed")
+	}
+	return nil
 }

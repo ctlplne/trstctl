@@ -3,6 +3,7 @@
 package helm
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -238,5 +239,75 @@ func TestAgentChannelHiddenWhenDisabled(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestC0203AgentPortRuleOmittedWithoutSources: with the agent channel on and NO ingress
+// source configured, the NetworkPolicy must not emit an agent-port rule with an empty
+// `from` (which Kubernetes treats as "all sources").
+func TestC0203AgentPortRuleOmittedWithoutSources(t *testing.T) {
+	v := agentChannelEnabledValues()
+	ac := v["agentChannel"].(map[string]any)
+	ac["allowedCIDRs"] = []any{}
+	np := v["networkPolicy"].(map[string]any)
+	np["ingress"] = map[string]any{
+		"ingressController": map[string]any{"enabled": false},
+		"sameNamespace":     false,
+	}
+	obj := renderSimpleObj(t, "networkpolicy.yaml", v)
+	spec, _ := obj["spec"].(map[string]any)
+	ingress, _ := spec["ingress"].([]any)
+	for _, r := range ingress {
+		rule, _ := r.(map[string]any)
+		from, _ := rule["from"].([]any)
+		if len(from) == 0 {
+			t.Fatalf("ingress rule with empty from admits all sources: %v", rule)
+		}
+	}
+}
+
+// TestC0204LegacyAuditKeyFlagIsOptIn: the one-time --legacy-audit-key import flag is
+// absent from the rendered signer args unless signer.legacyAuditKeyMigration.enabled.
+func TestC0204LegacyAuditKeyFlagIsOptIn(t *testing.T) {
+	off := renderChartFile(t, "deployment.yaml", defaultishValues())
+	if strings.Contains(off, "--legacy-audit-key") {
+		t.Fatalf("default render passes --legacy-audit-key to the signer")
+	}
+	v := defaultishValues()
+	signer, _ := v["signer"].(map[string]any)
+	if signer == nil {
+		signer = map[string]any{}
+		v["signer"] = signer
+	}
+	signer["legacyAuditKeyMigration"] = map[string]any{"enabled": true}
+	if on := renderChartFile(t, "deployment.yaml", v); !strings.Contains(on, "--legacy-audit-key") {
+		t.Fatalf("opt-in render omits --legacy-audit-key")
+	}
+	if body := read(t, "templates", "signer-deployment.yaml"); !strings.Contains(body, "legacyAuditKeyMigration.enabled") {
+		t.Fatalf("signer-deployment.yaml does not gate --legacy-audit-key")
+	}
+}
+
+// TestC0032SignerKekSecretIsNotMountedIntoControlPlane: with signer.kek.existingSecret
+// set, the sidecar signer container mounts that Secret (not the shared deployment KEK),
+// and the control-plane container keeps the deployment KEK only.
+func TestC0032SignerKekSecretIsNotMountedIntoControlPlane(t *testing.T) {
+	v := defaultishValues()
+	v["kek"] = map[string]any{"existingSecret": "cp-kek", "existingSecretKey": "kek.bin"}
+	signer, _ := v["signer"].(map[string]any)
+	if signer == nil {
+		signer = map[string]any{}
+		v["signer"] = signer
+	}
+	signer["kek"] = map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin"}
+	out := renderChartFile(t, "deployment.yaml", v)
+	if !strings.Contains(out, "secretName: signer-only-kek") {
+		t.Fatalf("signer-only KEK Secret not rendered:\n%s", out)
+	}
+	if strings.Count(out, "mountPath: /etc/trstctl/kek") != 2 {
+		t.Fatalf("expected the signer and control-plane KEK mounts:\n%s", out)
+	}
+	if !strings.Contains(out, "name: signer-kek") {
+		t.Fatalf("signer container does not use the signer-kek volume")
 	}
 }

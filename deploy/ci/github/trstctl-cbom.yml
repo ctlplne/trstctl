@@ -13,6 +13,7 @@
 #       uses: ./.github/workflows/trstctl-cbom.yml
 #       with:
 #         trstctl-version: "0.8.0"
+#         trstctl-cli-sha256: "<SHA-256 of the linux_amd64 archive, from your own records>"
 #         server: https://trstctl.example.com
 #       secrets:
 #         TRSTCTL_TOKEN: ${{ secrets.TRSTCTL_TOKEN }}
@@ -23,6 +24,10 @@ on:
     inputs:
       trstctl-version:
         description: A published trstctl release with the CLI archive, manifest and checksums
+        required: true
+        type: string
+      trstctl-cli-sha256:
+        description: The expected SHA-256 of the CLI archive, pinned outside the release so a substituted release asset is refused (N0085)
         required: true
         type: string
       server:
@@ -55,9 +60,10 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Install trstctl-cli (pinned release, checksums and commit verified)
+      - name: Install trstctl-cli (archive pinned to the expected SHA-256)
         env:
           TRSTCTL_RELEASE_VERSION: ${{ inputs.trstctl-version }}
+          TRSTCTL_CLI_SHA256: ${{ inputs.trstctl-cli-sha256 }}
         run: |
           set -eu
           version="$TRSTCTL_RELEASE_VERSION"
@@ -69,6 +75,7 @@ jobs:
           for file in "$archive" "$manifest" "$checksums"; do
             curl --fail --location --proto '=https' --tlsv1.2 --remote-name "${base}/${file}"
           done
+          printf '%s  %s\n' "$TRSTCTL_CLI_SHA256" "$archive" | sha256sum -c -
           grep -E " (${archive}|${manifest})$" "$checksums" | sha256sum -c -
           tar -xzf "$archive" trstctl-cli
           expected_commit="$(jq -r .source_commit "$manifest")"

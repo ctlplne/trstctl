@@ -13,6 +13,13 @@ set -euo pipefail
 
 artifact="${1:?usage: sign-windows-artifact-oidc.sh <artifact>}"
 url="${WINDOWS_CODESIGN_URL:?WINDOWS_CODESIGN_URL must point at the remote Authenticode signer}"
+case "$url" in
+https://?*) ;;
+*)
+	echo "sign-windows-artifact-oidc: WINDOWS_CODESIGN_URL must be an https:// URL" >&2
+	exit 1
+	;;
+esac
 audience="${WINDOWS_CODESIGN_AUDIENCE:-trstctl-windows-codesign}"
 : "${ACTIONS_ID_TOKEN_REQUEST_URL:?GitHub OIDC request URL is missing; job needs id-token: write}"
 : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?GitHub OIDC request token is missing; job needs id-token: write}"
@@ -24,7 +31,7 @@ fi
 
 audience_q="$(jq -rn --arg v "$audience" '$v|@uri')"
 jwt="$(
-	curl -fsSL \
+	curl -fsSL --proto '=https' --tlsv1.2 \
 		-H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
 		"${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience_q}" |
 		jq -er '.value'
@@ -33,7 +40,7 @@ jwt="$(
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 
-curl -fsS \
+curl -fsS --proto '=https' --tlsv1.2 --max-redirs 0 \
 	-X POST \
 	-H "Authorization: Bearer ${jwt}" \
 	-H "Content-Type: application/octet-stream" \
@@ -44,6 +51,13 @@ curl -fsS \
 
 if [[ ! -s "$tmp" ]]; then
 	echo "sign-windows-artifact-oidc: remote signer returned an empty artifact for $artifact" >&2
+	exit 1
+fi
+
+# Authenticode signing only appends a signature to the same PE image: the response must
+# still be a PE file and may not be smaller than the payload we sent (N0076).
+if [[ "$(head -c 2 "$tmp")" != "MZ" ]] || (($(wc -c <"$tmp") < $(wc -c <"$artifact"))); then
+	echo "sign-windows-artifact-oidc: remote signer response is not a signed copy of $artifact" >&2
 	exit 1
 fi
 

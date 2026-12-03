@@ -17,7 +17,6 @@ isolated:
             - --kms-wrap-command=/usr/local/bin/trstctl-kms-wrap
             - --kms-timeout=10s
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
-            - --legacy-audit-key=/data/audit/audit-signing.key
         command:
             - /usr/local/bin/trstctl-signer-hsm
         env:
@@ -80,7 +79,6 @@ sidecar:
             - --kms-wrap-command=/usr/local/bin/trstctl-kms-wrap
             - --kms-timeout=10s
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
-            - --legacy-audit-key=/data/audit/audit-signing.key
         command:
             - /usr/local/bin/trstctl-signer-hsm
         env:

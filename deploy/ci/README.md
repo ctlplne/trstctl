@@ -7,15 +7,19 @@ crypto changes.
 
 - `github/trstctl-cbom.yml` is a reusable GitHub Actions workflow
   (`on: workflow_call`). Copy it into `.github/workflows/` and call it with
-  `trstctl-version`, `server` and the `TRSTCTL_TOKEN` secret; `source` defaults to
+  `trstctl-version`, `trstctl-cli-sha256`, `server` and the `TRSTCTL_TOKEN` secret; `source` defaults to
   `source:<owner>/<repo>`.
 - `gitlab/trstctl-cbom.gitlab-ci.yml` is a GitLab CI job. Include it and set the
-  `TRSTCTL_RELEASE_VERSION`, `TRSTCTL_SERVER` and `TRSTCTL_TOKEN` CI/CD variables;
+  `TRSTCTL_RELEASE_VERSION`, `TRSTCTL_CLI_SHA256`, `TRSTCTL_SERVER` and `TRSTCTL_TOKEN` CI/CD variables;
   `CBOM_SOURCE` defaults to `source:<group>/<project>`.
 
 Both install `trstctl-cli` from a published release the way the install guide does:
-the archive and manifest are checked against the release's checksums, and the binary
-must report the manifest's source commit.
+the archive must match the SHA-256 you supply from your own records (a trust anchor
+outside the release, so a substituted release asset is refused), the archive and
+manifest are checked against the release's checksums, and the binary must report the
+manifest's source commit. To verify the published SLSA provenance too, run
+`slsa-verifier verify-artifact --provenance-path trstctl-cli.intoto.jsonl
+--source-uri github.com/ctlplne/trstctl --source-tag v<version>` on the archive.
 
 The token needs only `discovery:write`. Mint it for the pipeline, with an expiry:
 

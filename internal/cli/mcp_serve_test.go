@@ -52,7 +52,7 @@ func TestMCPServeSpeaksTheStdioTransportOverTheServedToolRoutes(t *testing.T) {
 		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"../owners"}}`,
 	}, "\n") + "\n"
 	var out, errOut bytes.Buffer
-	code := Run(context.Background(), []string{"--server", ts.URL, "--token", "trst_test_token", "mcp", "serve"}, Env{}, strings.NewReader(in), &out, &errOut)
+	code := Run(context.Background(), []string{"--server", ts.URL, "mcp", "serve"}, Env{Token: "trst_test_token"}, strings.NewReader(in), &out, &errOut)
 	if code != 0 {
 		t.Fatalf("mcp serve exit %d, stderr %s", code, errOut.String())
 	}
@@ -128,7 +128,7 @@ func TestMCPServeLetsAProposedWriteBeRepeatedWithItsKey(t *testing.T) {
 		t.Helper()
 		in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issue_certificate","arguments":` + arguments + `}}` + "\n"
 		var out, errOut bytes.Buffer
-		if code := Run(context.Background(), []string{"--server", ts.URL, "--token", "trst_test_token", "mcp", "serve"}, Env{}, strings.NewReader(in), &out, &errOut); code != 0 {
+		if code := Run(context.Background(), []string{"--server", ts.URL, "mcp", "serve"}, Env{Token: "trst_test_token"}, strings.NewReader(in), &out, &errOut); code != 0 {
 			t.Fatalf("mcp serve exit %d, stderr %s", code, errOut.String())
 		}
 		var resp struct {

@@ -4,10 +4,13 @@ metadata:
   name: trstctl-resources
   namespace: argocd
 spec:
+  # Use a dedicated, restricted AppProject for this application, not default (N0088).
   project: default
   source:
-    repoURL: https://github.com/ctlplne/trstctl.git
-    targetRevision: main
+    # Point at YOUR fork or mirror and pin a reviewed commit SHA or tag. Never track an
+    # upstream branch: this application prunes and self-heals whatever that revision holds.
+    repoURL: https://github.com/<your-org>/<your-repo>.git
+    targetRevision: <reviewed-commit-sha>
     path: deploy/iac/gitops/base
   destination:
     server: https://kubernetes.default.svc

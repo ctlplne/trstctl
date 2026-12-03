@@ -538,6 +538,20 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 	}
 
 	issuer, client := start(t, "trstctl-provider-console")
+	// C0538: a provider-plane request addressed to any other Host is refused.
+	badHost, err := http.NewRequest(http.MethodGet, issuer+"/provider/sign-in", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badHost.Host = "demo-oidc:19081"
+	badResp, err := client.Do(badHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusMisdirectedRequest {
+		t.Fatalf("C0538: provider sign-in with a foreign Host = %d, want 421", badResp.StatusCode)
+	}
 	page, err := client.Get(issuer + "/provider/sign-in")
 	if err != nil {
 		t.Fatal(err)

@@ -17,9 +17,19 @@ import (
 // even when an older sealed file does not carry the new flag. The sealed flag
 // covers new custody keys regardless of the handle chosen by the minter.
 func isCustodyHandleNamespace(handle string) bool {
-	return strings.HasPrefix(handle, "agid-issuing-ca-") ||
+	if strings.HasPrefix(handle, "agid-issuing-ca-") ||
 		strings.HasPrefix(handle, "agid-agent:") ||
-		(strings.HasPrefix(handle, "pcas:") && !isGenericPCASBootstrapHandle(handle))
+		(strings.HasPrefix(handle, "pcas:") && !isGenericPCASBootstrapHandle(handle)) {
+		return true
+	}
+	// The key store folds every byte outside [A-Za-z0-9_-] to '_' when it names a
+	// sealed file, so "pcas_v2_<hex>_3" opens the key sealed as "pcas:v2:<hex>:3".
+	// A handle spelled that way is the same reserved namespace (C0178).
+	if strings.HasPrefix(handle, "pcas:") || strings.HasPrefix(handle, "agid-agent:") {
+		return false
+	}
+	folded := sanitizeHandle(handle)
+	return strings.HasPrefix(folded, "agid-agent_") || strings.HasPrefix(folded, "pcas_")
 }
 
 // PCAS bootstrap predates the typed custody minter: its tenant trust root,

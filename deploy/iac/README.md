@@ -15,3 +15,10 @@ resources from infrastructure pipelines:
 All examples expect `TRSTCTL_ENDPOINT` and `TRSTCTL_TOKEN` from your CI or
 cluster Secret. Mutations use idempotency keys so retries do not create
 duplicate resources.
+
+Before you copy the GitOps examples: the ArgoCD and Flux manifests carry placeholder
+`<your-org>/<your-repo>` and `<reviewed-commit-sha>` values. Point them at your own fork
+or mirror and pin a reviewed commit, because both prune and self-heal whatever that
+revision contains, and the Job hands your trstctl token to the Terraform provider. Pin
+the provider to an exact version, commit its `.terraform.lock.hcl` hashes (or use a
+provider mirror), and give ArgoCD a dedicated restricted AppProject.

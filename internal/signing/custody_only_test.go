@@ -212,3 +212,39 @@ func TestCR188PCASPairedSuccessorRefusesAttackerDigestAcrossRestart(t *testing.T
 		t.Errorf("paired successor signed attacker digest after restart: %v", err)
 	}
 }
+
+// TestC0178FoldedAliasOfCustodyHandleRefusesGenericSign: the key store folds ':' to '_'
+// in file stems, so an alias spelled with underscores must hit the same reserved-namespace
+// refusal as the colon spelling.
+func TestC0178FoldedAliasOfCustodyHandleRefusesGenericSign(t *testing.T) {
+	dir := t.TempDir()
+	wrapper, err := kek.LoadOrCreate(filepath.Join(dir, "kek.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrapper.Destroy()
+	s, err := NewPersistentServer(NewKeyStore(filepath.Join(dir, "keys"), wrapper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown()
+	const sealed = "pcas:v2:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:3"
+	key, err := s.keyspec.GenerateSigningKeyFromProto(signerpb.Algorithm_ALGORITHM_ECDSA_P256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.mintHeldKey(sealed, &heldKey{signer: key}); err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{
+		"pcas_v2_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef_3",
+	} {
+		_, err := s.Sign(context.Background(), &signerpb.SignRequest{
+			Handle: &signerpb.KeyHandle{Id: alias}, Digest: crypto.SHA256Sum([]byte("alias")),
+			Hash: signerpb.Hash_HASH_SHA256, Purpose: signerpb.KeyPurpose_KEY_PURPOSE_CA_SIGN,
+		})
+		if status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("alias %q generic Sign = %v, want FailedPrecondition", alias, err)
+		}
+	}
+}

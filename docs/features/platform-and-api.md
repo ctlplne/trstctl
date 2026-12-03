@@ -577,6 +577,8 @@ configured; tenant SCIM additionally requires Enterprise SSO. See
 [Policy & governance](policy-and-governance.md) (RBAC + audit) ·
 [Install](../install.md) · [Configuration](../configuration.md) ·
 [Signing-service design](../design/signing-service.md) ·
+Deployment and CLI hardening: the Helm chart can give the signer its own KEK Secret and only imports a legacy audit key when asked, the agent-port NetworkPolicy rule is omitted unless a source is configured, the CLI takes `--token-file` and warns on `--token`, and offline attestation and OCSP checks report only what they verified.
+
 [Current limitations](../limitations.md) ·
 glossary: [idempotency](../glossary.md), [mTLS](../glossary.md),
 [RLS](../glossary.md), [multi-tenancy](../glossary.md)

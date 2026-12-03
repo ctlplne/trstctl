@@ -49,17 +49,20 @@ diagnostic, and timestamp references.
 ## Global flags
 
 Commands use these global flags and `TRSTCTL_*` environment fallbacks. `run`,
-`access run`, and `access agent` require the environment form of `TRSTCTL_TOKEN`:
+`access run`, `access agent`, `access sessions watch`, and `mcp serve` require the
+environment form of `TRSTCTL_TOKEN` (or `--token-file`):
 
 | Flag                | Env                       | Meaning                                                   |
 | ------------------- | ------------------------- | --------------------------------------------------------- |
 | `--server`          | `TRSTCTL_SERVER`          | Base URL of the control plane.                            |
 | `--token`           | `TRSTCTL_TOKEN`           | API token, sent as `Authorization: Bearer`.               |
+| `--token-file`      |                           | File holding the API token. Prefer it to `--token`.       |
 | `--tenant`          | `TRSTCTL_TENANT`          | Tenant id (`X-Tenant-ID`) for header/dev auth.            |
 | `--ca-file`         | `TRSTCTL_CA_FILE`         | PEM CA bundle used to verify the control plane.           |
 | `--idempotency-key` | `TRSTCTL_IDEMPOTENCY_KEY` | Stable key for safe retries; generated per call if unset. |
 
-A trstctl API token carries its own tenant and scopes, so with `--token` you
+`--token` puts the token in process arguments, where other local users can read it,
+so the CLI prints a warning when it is used. A trstctl API token carries its own tenant and scopes, so with a token you
 usually need nothing else. Mutations always send an `Idempotency-Key` so a
 retried command can never execute twice.
 

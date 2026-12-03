@@ -282,3 +282,44 @@ func read(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// TestN0088GitOpsExamplesDoNotTrackUpstreamMain: the copyable GitOps manifests use a
+// placeholder fork and pinned revision, an exact provider version, and a hardened Job.
+func TestN0088GitOpsExamplesDoNotTrackUpstreamMain(t *testing.T) {
+	read := func(p string) string {
+		b, err := os.ReadFile(p) // #nosec G304 -- test reads its own shipped example (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	argo := read("gitops/argocd/application.yaml")
+	flux := read("gitops/flux/kustomization.yaml")
+	for name, doc := range map[string]string{"argocd": argo, "flux": flux} {
+		if strings.Contains(doc, "github.com/ctlplne/") || strings.Contains(doc, "branch: main") || strings.Contains(doc, "targetRevision: main") {
+			t.Errorf("%s example tracks the upstream repository or a mutable branch", name)
+		}
+	}
+	if strings.Contains(read("gitops/base/trstctl-terraform-config.yaml"), "          version = \">=") {
+		t.Error("terraform provider version is a floating range")
+	}
+	job := read("gitops/base/trstctl-terraform-apply-job.yaml")
+	for _, want := range []string{"automountServiceAccountToken: false", "allowPrivilegeEscalation: false", "resources:", `drop: ["ALL"]`} {
+		if !strings.Contains(job, want) {
+			t.Errorf("apply Job lacks %s", want)
+		}
+	}
+}
+
+// TestN0089PulumiExampleKeepsKeyMaterialOutOfState: the Pulumi example strips private
+// key fields from the persisted outs and marks the result secret.
+func TestN0089PulumiExampleKeepsKeyMaterialOutOfState(t *testing.T) {
+	b, err := os.ReadFile("pulumi/trstctl-resources/index.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	if strings.Contains(doc, "result: out ") || !strings.Contains(doc, "result: stateSafe(out)") || !strings.Contains(doc, `additionalSecretOutputs: ["result"]`) {
+		t.Fatal("Pulumi example persists the raw server response (including any private key) in state")
+	}
+}

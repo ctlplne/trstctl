@@ -207,6 +207,8 @@ agentChannel:
   # Extra CIDR blocks allowed to reach the agent port (:9443) through the NetworkPolicy,
   # for agents connecting from OUTSIDE the cluster. In-cluster peers admitted to the API
   # port are also admitted to the agent port. mTLS (not this rule) controls identity.
+  # With no CIDR and no in-cluster peer enabled, the agent-port rule is omitted (default
+  # deny) rather than rendered with an empty source list, which would admit every source.
   allowedCIDRs: []
 
 # TLS for the served API (R1.3):
@@ -396,6 +398,22 @@ signer:
   # requires the mTLS material below.
   mode: sidecar
   replicas: 1
+  # One-time upgrade input (C0204): import a pre-migration (version-1) audit PEM from
+  # /data/audit/audit-signing.key into the sealed audit-export handle. Leave it off on
+  # every normal install; the control plane can write that volume, so a permanent flag
+  # would let a planted file block signer restarts. Enable for one rollout, then disable.
+  legacyAuditKeyMigration:
+    enabled: false
+  # The signer's OWN key-encryption Secret (C0032). Empty keeps the legacy shared
+  # deployment KEK (kek.existingSecret), which the control-plane container also mounts:
+  # control-plane code execution plus a copy of the sealed keystore could then unseal it
+  # offline. Set existingSecret to a Secret mounted ONLY into the signer (sidecar: only
+  # the signer container; isolated: only the signer pod). Changing it on a populated
+  # keystore requires re-sealing that keystore under the new KEK first (the signer cannot
+  # open keys sealed under the old one). externalKMS.enabled supersedes both.
+  kek:
+    existingSecret: ""
+    existingSecretKey: kek.bin
   # The isolated signer pod's own Kubernetes service account (A200-L1). With
   # create=false and no name it runs under the namespace's default account.
   # Create one with annotations to give the signer, and only the signer, a

@@ -347,6 +347,9 @@ func connectorCLIConfigFromEnv(getenv func(string) string) (connectorCLIConfig, 
 	if baseURL == "" || token == "" || tenant == "" {
 		return connectorCLIConfig{}, errors.New("connector CLI requires TRSTCTL_URL, TRSTCTL_TOKEN, and TRSTCTL_TENANT")
 	}
+	if err := validateControlPlaneOrigin(baseURL); err != nil {
+		return connectorCLIConfig{}, fmt.Errorf("TRSTCTL_URL: %w", err)
+	}
 	httpClient, err := connectorCLIHTTPClient(baseURL, caFile, privateCIDRs)
 	if err != nil {
 		return connectorCLIConfig{}, fmt.Errorf("TRSTCTL_CA_FILE: %w", err)
@@ -359,7 +362,10 @@ func connectorCLIConfigFromEnv(getenv func(string) string) (connectorCLIConfig, 
 
 func connectorCLIHTTPClient(baseURL, caFile, privateCIDRs string) (*http.Client, error) {
 	if caFile == "" {
-		return connectorHTTPClient, nil
+		// A copy that never follows a redirect: the bearer token goes to the named origin only.
+		client := *connectorHTTPClient
+		client.CheckRedirect = refuseControlPlaneRedirect
+		return &client, nil
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Hostname() == "" {
@@ -401,7 +407,27 @@ func connectorCLIHTTPClient(baseURL, caFile, privateCIDRs string) (*http.Client,
 		return nil, err
 	}
 	client.Transport = bound
+	client.CheckRedirect = refuseControlPlaneRedirect
 	return client, nil
+}
+
+func refuseControlPlaneRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// validateControlPlaneOrigin accepts only an absolute origin (no userinfo, query,
+// fragment, or path) that is https, or http on a loopback host, because the CLI sends
+// the bearer token there (C0194).
+func validateControlPlaneOrigin(raw string) error {
+	base, err := url.Parse(raw)
+	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") ||
+		base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Path != "" && base.Path != "/") {
+		return errors.New("must be an HTTP(S) origin without credentials, query, or path")
+	}
+	if base.Scheme == "http" && !netsec.IsLoopbackHost(base.Hostname()) {
+		return errors.New("requires HTTPS except for a loopback development origin")
+	}
+	return nil
 }
 
 func firstEnv(getenv func(string) string, keys ...string) string {
