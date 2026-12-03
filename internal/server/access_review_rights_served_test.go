@@ -30,6 +30,7 @@ func TestServedReviewOfReachersCarriesRightsInsideTheTargetQ1L8(t *testing.T) {
 			TenantID: servedTestTenant, ID: "q1l8-pg", Type: "postgresql",
 			AdminDSNRef: adminRef, Database: "postgres", Schema: "public",
 			UsernamePrefix: "trstctl", AllowedRoles: []string{"readonly"}, MaxTTL: time.Hour.String(),
+			DatabaseCAFileRoot: pamPostgresCARoot(t, pgDSN),
 		}
 		d.TenantDynamicSecretProviders = DynamicSecretProviderRegistry{servedTestTenant: {
 			newConfiguredDynamicProvider(pg, map[string]bool{"readonly": true}, time.Hour, resolver, nil),
