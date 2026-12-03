@@ -206,6 +206,14 @@ func (op *IssuanceKeyOp) MintApprovedCredential(_ context.Context, req signing.I
 	if err != nil {
 		return signing.IssuedCredential{}, err
 	}
+	// Key preparation may take time, especially with external signer custody.
+	// Size the certificate lifetime from a fresh clock sample immediately before
+	// signing while keeping the final signed-expiry check below.
+	issuedAt = op.cfg.Clock()
+	ttlSeconds = issuanceTTLSeconds(req, issuedAt)
+	if ttlSeconds <= 0 {
+		return signing.IssuedCredential{}, fmt.Errorf("delegation: requested credential lifetime is expired or exceeds its chain ceiling")
+	}
 	credDER, err := MintCredential(caDER, caSigner, agentDigestSigner, subjectCN, ttlSeconds, bm)
 	if err != nil {
 		return signing.IssuedCredential{}, fmt.Errorf("delegation: certify agent credential: %w", err)
@@ -356,7 +364,7 @@ func digestSignerOf(s crypto.Signer) (crypto.DigestSigner, error) {
 }
 
 // issuanceTTLSeconds gives the key op a conservative lifetime. A chain-bound
-// certificate loses one second to signing latency, then the key op checks the
+// certificate reserves five seconds for signing latency, then the key op checks the
 // final signed expiry before the result leaves the signer.
 // Zero means refusal, never the 24-hour MintCredential fallback.
 func issuanceTTLSeconds(req signing.IssuancePreconditions, now time.Time) int64 {
@@ -381,7 +389,7 @@ func issuanceTTLSeconds(req signing.IssuancePreconditions, now time.Time) int64 
 	if err != nil {
 		return 0
 	}
-	seconds := int64(ceiling/time.Second) - 1
+	seconds := int64(ceiling/time.Second) - 5
 	if seconds <= 0 {
 		return 0
 	}

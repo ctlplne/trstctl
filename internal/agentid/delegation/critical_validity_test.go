@@ -145,3 +145,48 @@ func TestCR292SignerKeyOpSignsWithinConferredAuthority(t *testing.T) {
 		t.Fatalf("signed certificate expires at %s after conferred authority at %s", notAfter, bound)
 	}
 }
+
+func TestSignerKeyOpRefreshesLifetimeAfterKeyPreparation(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	bound := now.Add(20 * time.Minute)
+	chain, _ := criticalValidityChain(t, Window{
+		NotBefore: now.Add(-time.Minute).Unix(), NotAfter: bound.Unix(),
+	})
+	pre, err := encodePreconditionsForTest(PreconditionsBody{Chain: chain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := NewBindingMaterial([]byte("chain-head-digest"), nil, "", nil, "fido2:root", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := binding.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clockCalls := 0
+	op := NewIssuanceKeyOp(IssuanceKeyOpConfig{Clock: func() time.Time {
+		clockCalls++
+		if clockCalls == 1 {
+			return now.Add(-10 * time.Second)
+		}
+		return time.Now().UTC()
+	}})
+	_ = signing.NewServer(signing.WithIssuanceKeyOp(op))
+	issued, err := op.MintApprovedCredential(context.Background(), signing.IssuancePreconditions{
+		TenantID: "t1", TrustAnchorRef: "leaf", Preconditions: pre, NotAfter: bound.Unix(),
+	}, signing.IssuanceDecision{Approved: true, BindingMaterial: encoded}, crypto.ECDSAP256)
+	if err != nil {
+		t.Fatalf("issue within the absolute delegation bound after key preparation: %v", err)
+	}
+	if clockCalls < 3 {
+		t.Fatalf("signer sampled its clock %d times, want a fresh pre-signing sample", clockCalls)
+	}
+	_, notAfter, err := crypto.CertValidity(issued.EncodedRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notAfter.After(bound) {
+		t.Fatalf("signed certificate expires at %s after conferred authority at %s", notAfter, bound)
+	}
+}
