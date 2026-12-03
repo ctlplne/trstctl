@@ -450,6 +450,21 @@ Confirm the effective read shows the configured IDs and clears
 `immutable_pin_required`. Key or JWKS rollover within one issuer uses
 `rotate` and preserves the pins.
 
+A cloud source (`aws_iid`, `azure_imds` or `gcp_iit`) that lists
+`account_binding_required: true` is remediated the same way: add
+`allowed_accounts` with your AWS account IDs, Azure subscription IDs or Google
+Cloud project IDs to the update body.
+
+```sh
+jq --arg account "$aws_account_id" '
+  {name, method, issuer, audience, jwks, root_certs_pem, enabled}
+  | with_entries(select(.value != null))
+  | .allowed_accounts = [$account]
+' cloud-trust-current.json > cloud-trust-update.json
+trstctl-cli --idempotency-key cloud-account-update-1 \
+  workloads attester-trust-sources update "$source_id" --file cloud-trust-update.json
+```
+
 Review a notification route before saving it:
 
 ```bash

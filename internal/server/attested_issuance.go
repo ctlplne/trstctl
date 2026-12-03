@@ -243,7 +243,7 @@ func availableWorkloadAttestationMethods(ctx context.Context, st *store.Store, p
 		return nil, err
 	}
 	for _, source := range sources {
-		if !source.Enabled || source.RevokedAt != nil || source.RequiresImmutableGitHubPin() {
+		if !source.Enabled || source.RevokedAt != nil || source.RequiresImmutableGitHubPin() || source.RequiresAccountBinding() {
 			continue
 		}
 		if _, err := attestorFromTrustSource(source); err != nil {
@@ -334,7 +334,7 @@ func resolveWorkloadAttestors(ctx context.Context, st *store.Store, processAttes
 			return nil, err
 		}
 		for _, source := range sources {
-			if source.RequiresImmutableGitHubPin() {
+			if source.RequiresImmutableGitHubPin() || source.RequiresAccountBinding() {
 				continue
 			}
 			a, err := attestorFromTrustSource(source)
@@ -386,7 +386,11 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if err != nil {
 			return nil, fmt.Errorf("trust source %s jwks: %w", source.ID, err)
 		}
-		return &gcpmeta.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience}, nil
+		if source.RequiresAccountBinding() {
+			return nil, fmt.Errorf("trust source %s requires allowed_accounts, issuer and audience", source.ID)
+		}
+		return &gcpmeta.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience,
+			AllowedProjects: trustSourceAccountSet(source)}, nil
 	case "github_oidc":
 		if source.RequiresImmutableGitHubPin() {
 			return nil, fmt.Errorf("trust source %s requires an immutable GitHub pin", source.ID)
@@ -405,13 +409,19 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if err != nil {
 			return nil, err
 		}
-		return &awsiid.Attestor{Roots: roots}, nil
+		if source.RequiresAccountBinding() {
+			return nil, fmt.Errorf("trust source %s requires allowed_accounts", source.ID)
+		}
+		return &awsiid.Attestor{Roots: roots, AllowedAccounts: trustSourceAccountSet(source)}, nil
 	case "azure_imds":
 		roots, err := trustSourceRootCertDER(source)
 		if err != nil {
 			return nil, err
 		}
-		return &azureimds.Attestor{Roots: roots}, nil
+		if source.RequiresAccountBinding() {
+			return nil, fmt.Errorf("trust source %s requires allowed_accounts", source.ID)
+		}
+		return &azureimds.Attestor{Roots: roots, AllowedSubscriptions: trustSourceAccountSet(source)}, nil
 	case "tpm":
 		roots, err := trustSourceRootCertDER(source)
 		if err != nil {
@@ -425,6 +435,14 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 	default:
 		return nil, fmt.Errorf("trust source %s has unsupported method %q", source.ID, source.Method)
 	}
+}
+
+func trustSourceAccountSet(source store.WorkloadAttesterTrustSource) map[string]bool {
+	out := make(map[string]bool, len(source.AllowedAccounts))
+	for _, account := range source.AllowedAccounts {
+		out[account] = true
+	}
+	return out
 }
 
 func trustSourceRootCertDER(source store.WorkloadAttesterTrustSource) ([][]byte, error) {

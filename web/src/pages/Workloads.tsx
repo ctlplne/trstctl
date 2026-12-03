@@ -44,7 +44,16 @@ import type { MessageKey } from "@/i18n/messages";
 type SafeAttestation = Pick<Attestation, "id" | "method" | "selectors" | "subject" | "verified_at">;
 type AttestedSVIDRow = Pick<AttestedSVID, "credential_id" | "not_after" | "subject"> & { attestation: SafeAttestation };
 type TrustSourceMethod = WorkloadAttesterTrustSourceRequest["method"];
-type TrustSourceStatusLabels = { pending: string; review: string; revoked: string; disabled: string; enabled: string; pinRequired: string };
+type TrustSourceStatusLabels = {
+  pending: string;
+  review: string;
+  revoked: string;
+  disabled: string;
+  enabled: string;
+  pinRequired: string;
+  accountsRequired: string;
+};
+const cloudAccountMethods: readonly string[] = ["aws_iid", "azure_imds", "gcp_iit"];
 
 const githubPinFields = ["allowed_owner_ids", "allowed_repository_ids"] as const;
 const githubPinID = z.string().refine((id) => /^[1-9][0-9]{0,19}$/.test(id) && (id.length < 20 || id <= "18446744073709551615"));
@@ -435,6 +444,7 @@ export function Workloads() {
         allowed_owners: source.allowed_owners,
         allowed_owner_ids: source.allowed_owner_ids ?? [],
         allowed_repository_ids: source.allowed_repository_ids ?? [],
+        ...(cloudAccountMethods.includes(source.method) ? { allowed_accounts: source.allowed_accounts ?? [] } : {}),
       });
       upsertTrustSource(reviewed);
       setReviewTrustSource(null);
@@ -1214,6 +1224,13 @@ export function Workloads() {
                 placeholder={translateNow("source.begin.certificate.ddddb6cbd3")}
               />
             </label>
+            {cloudAccountMethods.includes(trustSourceMethod) ? (
+              <label className="grid gap-1 text-sm font-medium">
+                {t("workloads.attestation.allowedAccounts")}
+                <input className="ui-input font-mono text-xs" name="allowed_accounts" required />
+                <span className="text-xs font-normal text-muted-foreground">{t("workloads.attestation.allowedAccountsHelp")}</span>
+              </label>
+            ) : null}
             {trustSourceMethod === "github_oidc" ? (
               <div className="grid gap-3 md:grid-cols-2">
                 <Field label={t("workloads.attestation.allowedOwnerIDs")} error={githubPinErrors.allowed_owner_ids}>
@@ -1355,12 +1372,16 @@ export function Workloads() {
                           disabled: t("workloads.attestation.statusDisabled"),
                           enabled: t("workloads.attestation.statusEnabled"),
                           pinRequired: t("workloads.attestation.githubIDPinRequired"),
+                          accountsRequired: t("workloads.attestation.accountsRequired"),
                         })}
                         {source.admin_review_required ? (
                           <span className="text-xs text-muted-foreground">{t("workloads.attestation.reviewRemediation")}</span>
                         ) : null}
                         {source.immutable_pin_required && !source.revoked_at && !source.authority_pending ? (
                           <span className="text-xs text-muted-foreground">{t("workloads.attestation.githubIDPinRemediation")}</span>
+                        ) : null}
+                        {source.account_binding_required && !source.revoked_at && !source.authority_pending ? (
+                          <span className="text-xs text-muted-foreground">{t("workloads.attestation.accountsRemediation")}</span>
                         ) : null}
                         <span className="text-xs text-muted-foreground">
                           {t("workloads.attestation.versionColumn")} {source.rotation_version} · {t("workloads.attestation.lastRotatedColumn")}{" "}
@@ -1371,7 +1392,7 @@ export function Workloads() {
                     <td>
                       {canManageTrust ? (
                         <div className="flex flex-wrap gap-2">
-                          {source.admin_review_required && !source.immutable_pin_required && !source.revoked_at ? (
+                          {source.admin_review_required && !source.immutable_pin_required && !source.account_binding_required && !source.revoked_at ? (
                             <Button
                               type="button"
                               size="sm"
@@ -1447,6 +1468,7 @@ export function Workloads() {
                   allowed_owners: reviewTrustSource.allowed_owners,
                   allowed_owner_ids: reviewTrustSource.allowed_owner_ids,
                   allowed_repository_ids: reviewTrustSource.allowed_repository_ids,
+                  allowed_accounts: reviewTrustSource.allowed_accounts,
                   configured_enabled: reviewTrustSource.configured_enabled,
                 },
                 null,
@@ -1562,6 +1584,7 @@ function trustSourceStatusBadge(source: WorkloadAttesterTrustSource, labels: Tru
   if (source.admin_review_required) return <StatusBadge value="review" label={labels.review} tone="warning" />;
   if (!source.enabled) return <StatusBadge value="disabled" label={labels.disabled} tone="neutral" />;
   if (source.immutable_pin_required) return <StatusBadge value="pin-required" label={labels.pinRequired} tone="warning" />;
+  if (source.account_binding_required) return <StatusBadge value="accounts-required" label={labels.accountsRequired} tone="warning" />;
   return <StatusBadge value="active" label={labels.enabled} tone="success" />;
 }
 
@@ -1586,6 +1609,7 @@ function trustSourceRequestFromForm(data: FormData, method: TrustSourceMethod): 
     if (owners.length > 0) input.allowed_owners = owners;
     if (data.get("self_authenticating") === "on") input.self_authenticating = true;
   }
+  if (cloudAccountMethods.includes(method)) input.allowed_accounts = splitFormList(data, "allowed_accounts");
   return input;
 }
 

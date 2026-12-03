@@ -64935,9 +64935,20 @@
       },
       "WorkloadAttesterTrustSource": {
         "properties": {
+          "account_binding_required": {
+            "description": "This cloud source verifies no proof until an update names allowed_accounts (and, for gcp_iit, issuer and audience). Present in current reads; older replayed responses may omit it.",
+            "type": "boolean"
+          },
           "admin_review_required": {
             "description": "This historical trust source is denied until an issuers:write administrator reviews and replaces its configuration.",
             "type": "boolean"
+          },
+          "allowed_accounts": {
+            "description": "The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "allowed_owner_ids": {
             "description": "The GitHub owner ID pins configured for this issuer. Present in current reads; older replayed responses may omit it.",
@@ -65080,6 +65091,13 @@
       },
       "WorkloadAttesterTrustSourceRequest": {
         "properties": {
+          "allowed_accounts": {
+            "description": "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "allowed_owner_ids": {
             "description": "Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source.",
             "items": {
@@ -65137,7 +65155,7 @@
             "type": "array"
           },
           "self_authenticating": {
-            "description": "For github_oidc, the verified token can authenticate attested issuance for this tenant. Requires an owner ID or repository ID pin.",
+            "description": "For github_oidc, the verified token can authenticate attested issuance for this tenant.",
             "type": "boolean"
           }
         },

@@ -13645,7 +13645,9 @@ export interface VerificationSuggestions {
 }
 
 export interface WorkloadAttesterTrustSource {
+  account_binding_required?: boolean;
   admin_review_required: boolean;
+  allowed_accounts?: string[];
   allowed_owner_ids?: string[];
   allowed_owners: string[];
   allowed_repository_ids?: string[];
@@ -13677,6 +13679,7 @@ export interface WorkloadAttesterTrustSourceList {
 }
 
 export interface WorkloadAttesterTrustSourceRequest {
+  allowed_accounts?: string[];
   allowed_owner_ids?: string[];
   allowed_owners?: string[];
   allowed_repository_ids?: string[];

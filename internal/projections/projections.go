@@ -3447,6 +3447,10 @@ type WorkloadAttesterTrustSourceUpserted struct {
 	AllowedOwners        []string `json:"allowed_owners,omitempty"`
 	AllowedOwnerIDs      []string `json:"allowed_owner_ids,omitempty"`
 	AllowedRepositoryIDs []string `json:"allowed_repository_ids,omitempty"`
+	// AllowedAccounts names the AWS accounts, Google Cloud projects or Azure
+	// subscriptions a cloud source serves. Historical events without it remain
+	// replayable; their source verifies no proof until it is updated.
+	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 }
 
 // WorkloadAttesterTrustSourceRotated is the payload of
@@ -8783,6 +8787,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RotationVersion: pl.RotationVersion, CreatedAt: e.Time, UpdatedAt: e.Time,
 			SelfAuthenticating: pl.SelfAuthenticating, AllowedOwners: pl.AllowedOwners,
 			AllowedOwnerIDs: pl.AllowedOwnerIDs, AllowedRepositoryIDs: pl.AllowedRepositoryIDs,
+			AllowedAccounts: pl.AllowedAccounts,
 		}); err != nil {
 			return err
 		}

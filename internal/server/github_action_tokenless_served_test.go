@@ -105,8 +105,8 @@ func TestServedGitHubActionIssuesOnTheAttestationAloneA84(t *testing.T) {
 
 	// A self-authenticating source without an owner pin would let every
 	// repository on GitHub mint under this tenant: refused at creation.
-	if status, body := servedSelfAuthenticatingGitHubSource(t, h, admin, "a84-unpinned", jwk, map[string]any{"self_authenticating": true}); status != http.StatusBadRequest || !strings.Contains(string(body), "allowed_owners") {
-		t.Fatalf("unpinned self-authenticating source = %d %s, want 400 naming allowed_owners", status, body)
+	if status, body := servedSelfAuthenticatingGitHubSource(t, h, admin, "a84-unpinned", jwk, map[string]any{"self_authenticating": true}); status != http.StatusBadRequest || !strings.Contains(string(body), "allowed_owner_ids") {
+		t.Fatalf("unpinned self-authenticating source = %d %s, want 400 naming allowed_owner_ids", status, body)
 	}
 	// Only GitHub OIDC tokens can stand in for an API token.
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/workloads/attester-trust-sources", admin, "a84-create-k8s", map[string]any{

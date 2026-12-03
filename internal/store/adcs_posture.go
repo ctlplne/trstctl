@@ -251,6 +251,20 @@ func (s *Store) ListADCSEnrollmentServicePosture(ctx context.Context, tenantID s
 	return out, err
 }
 
+// ADCSEnrollmentServiceObservedTx reports whether a directory read in this
+// tenant published the certification authority host\\name. host may be the
+// service's DNS name or that name's first label; Windows compares both without
+// regard to case. tenant_id is explicit even though RLS is the floor (AN-1).
+func (s *Store) ADCSEnrollmentServiceObservedTx(ctx context.Context, tx pgx.Tx, tenantID, host, name string) (bool, error) {
+	var known bool
+	err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM adcs_enrollment_service_posture
+		                 WHERE tenant_id = $1 AND lower(service) = lower($3) AND dns_name <> ''
+		                   AND (lower(dns_name) = lower($2) OR lower(split_part(dns_name, '.', 1)) = lower($2)))`,
+		tenantID, host, name).Scan(&known)
+	return known, err
+}
+
 // ApplyADCSTemplateDriftObservedTx projects one immutable semantic-drift
 // finding and, only for a worsening record, its notification intent in the same
 // tenant transaction (AN-2/AN-6). The existing discovery_findings table is the

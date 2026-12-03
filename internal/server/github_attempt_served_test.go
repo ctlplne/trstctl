@@ -45,11 +45,18 @@ func TestGitHubImmutablePinUpgradeRecoversLegacyAttempts(t *testing.T) {
 	trust := map[string]any{
 		"name": "upgrade-fixture", "method": "github_oidc", "audience": "trstctl", "jwks": crypto.JWKS{Keys: []crypto.JWK{jwk}},
 	}
-	status, body := secretsReqKey(t, h, http.MethodPost, trustPath, apiToken, "legacy-ordinary-source", trust)
-	var source servedWorkloadTrustSourceResponse
-	if status != http.StatusCreated || json.Unmarshal(body, &source) != nil || source.ID == "" {
-		t.Fatalf("create ordinary trust: %d", status)
+	// Releases before the immutable-pin rule verified GitHub proofs without IDs.
+	// An unpinned verifier reproduces the attempts those releases left behind;
+	// the API no longer saves such a source.
+	if status, _ := secretsReqKey(t, h, http.MethodPost, trustPath, apiToken, "unpinned-ordinary-source", trust); status != http.StatusBadRequest {
+		t.Fatalf("create GitHub trust without an immutable pin: %d, want 400", status)
 	}
+	legacyVerifier := &githuboidc.Attestor{JWKS: crypto.JWKS{Keys: []crypto.JWK{jwk}}, Audience: "trstctl"}
+	h.srv.attestedIssuance.attestors = []attest.Attestor{legacyVerifier}
+	h.srv.attestedIssuance.methods = map[string]struct{}{"github_oidc": {}}
+	var status int
+	var body []byte
+	var source servedWorkloadTrustSourceResponse
 	proof := func(runID string, withIDs bool) []byte {
 		t.Helper()
 		if withIDs {
@@ -86,11 +93,13 @@ func TestGitHubImmutablePinUpgradeRecoversLegacyAttempts(t *testing.T) {
 	}
 	probe.paused = false
 
+	// The upgrade: the unpinned verifier is gone and the tenant's source has pins.
+	h.srv.attestedIssuance.attestors, service.attestors = nil, nil
 	trust["allowed_owner_ids"] = []string{servedGitHubOwnerID}
 	trust["allowed_repository_ids"] = []string{"456"}
-	status, _ = secretsReqKey(t, h, http.MethodPut, trustPath+"/"+source.ID, apiToken, "add-immutable-pins", trust)
-	if status != http.StatusOK {
-		t.Fatalf("replace GitHub trust with pins: %d", status)
+	status, body = secretsReqKey(t, h, http.MethodPost, trustPath, apiToken, "add-immutable-pins", trust)
+	if status != http.StatusCreated || json.Unmarshal(body, &source) != nil || source.ID == "" {
+		t.Fatalf("create GitHub trust with pins: %d", status)
 	}
 	exactStatus, exactResponse := secretsReqKey(t, h, http.MethodPost, issuePath, apiToken, oldCallerKey, oldBody)
 	if exactStatus != http.StatusCreated || !bytes.Equal(exactResponse, oldResponse) {
@@ -166,7 +175,7 @@ func TestGitHubImmutablePinUpgradeRecoversLegacyAttempts(t *testing.T) {
 		t.Fatal("an exact material rotation retry lost the first result")
 	}
 	trust["allowed_repository_ids"] = []string{"789"}
-	status, _ = secretsReqKey(t, h, http.MethodPut, sourcePath, apiToken, "add-immutable-pins", trust)
+	status, _ = secretsReqKey(t, h, http.MethodPost, trustPath, apiToken, "add-immutable-pins", trust)
 	if status != http.StatusConflict {
 		t.Fatalf("changed pin policy reused an earlier request key: %d", status)
 	}

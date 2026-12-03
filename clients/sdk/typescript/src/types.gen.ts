@@ -30071,8 +30071,12 @@ export interface components {
             verify_server_name?: string;
         };
         WorkloadAttesterTrustSource: {
+            /** @description This cloud source verifies no proof until an update names allowed_accounts (and, for gcp_iit, issuer and audience). Present in current reads; older replayed responses may omit it. */
+            account_binding_required?: boolean;
             /** @description This historical trust source is denied until an issuers:write administrator reviews and replaces its configuration. */
             admin_review_required: boolean;
+            /** @description The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it. */
+            allowed_accounts?: string[];
             /** @description The GitHub owner ID pins configured for this issuer. Present in current reads; older replayed responses may omit it. */
             allowed_owner_ids?: string[];
             /** @description Lower-cased GitHub repository owner names checked alongside immutable pins. */
@@ -30117,6 +30121,8 @@ export interface components {
             next_cursor?: string;
         };
         WorkloadAttesterTrustSourceRequest: {
+            /** @description Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused. */
+            allowed_accounts?: string[];
             /** @description Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source. */
             allowed_owner_ids?: string[];
             /** @description Optional case-insensitive owner names for github_oidc. Requires an owner ID or repository ID pin. */
@@ -30132,7 +30138,7 @@ export interface components {
             method: "aws_iid" | "azure_imds" | "gcp_iit" | "github_oidc" | "k8s_sat" | "tpm";
             name: string;
             root_certs_pem?: string[];
-            /** @description For github_oidc, the verified token can authenticate attested issuance for this tenant. Requires an owner ID or repository ID pin. */
+            /** @description For github_oidc, the verified token can authenticate attested issuance for this tenant. */
             self_authenticating?: boolean;
         };
         WorkloadAttesterTrustSourceRevokeRequest: {

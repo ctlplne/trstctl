@@ -1782,6 +1782,13 @@ another path) and enable `adcs.ca_database` in
 (`discovery:write`) or `trstctl adcs ca-database collect -f read.json`, and
 `GET /api/v1/adcs/ca-database` for the counts and reads.
 
+certutil signs in to the CA as the relay's own domain identity, so a caller
+cannot choose where it connects. `ca_config` must name a CA this tenant already
+knows: an enrollment service an AD CS discovery run read from the directory
+(by its DNS name or short host name), or the CA of a configured AD CS issuer.
+Any other CA is refused with `409` and nothing is queued. The host is a name,
+never an IP address; the relay refuses an address too.
+
 ### Modernize an AD CS template
 
 Each row of the AD CS template grid has a **Modernize** action. Its effect-free

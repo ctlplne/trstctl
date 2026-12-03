@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,6 +40,9 @@ type workloadAttesterTrustSourceRequest struct {
 	AllowedOwners        []string              `json:"allowed_owners,omitempty"`
 	AllowedOwnerIDs      githubidentity.PinIDs `json:"allowed_owner_ids,omitempty"`
 	AllowedRepositoryIDs githubidentity.PinIDs `json:"allowed_repository_ids,omitempty"`
+	// AllowedAccounts binds a cloud source to the tenant's own AWS accounts,
+	// Google Cloud projects or Azure subscriptions.
+	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 }
 
 type workloadAttesterTrustSourceRotateRequest struct {
@@ -55,30 +59,32 @@ type workloadAttesterTrustSourceRevokeRequest struct {
 }
 
 type workloadAttesterTrustSourceResponse struct {
-	ID                   string          `json:"id"`
-	TenantID             string          `json:"tenant_id"`
-	Name                 string          `json:"name"`
-	Method               string          `json:"method"`
-	Issuer               string          `json:"issuer,omitempty"`
-	Audience             string          `json:"audience,omitempty"`
-	JWKS                 json.RawMessage `json:"jwks"`
-	RootCertsPEM         []string        `json:"root_certs_pem"`
-	ExpectedNonceBase64  string          `json:"expected_nonce_base64,omitempty"`
-	SelfAuthenticating   bool            `json:"self_authenticating"`
-	AllowedOwners        []string        `json:"allowed_owners"`
-	AllowedOwnerIDs      []string        `json:"allowed_owner_ids"`
-	AllowedRepositoryIDs []string        `json:"allowed_repository_ids"`
-	ImmutablePinRequired bool            `json:"immutable_pin_required"`
-	Enabled              bool            `json:"enabled"`
-	ConfiguredEnabled    bool            `json:"configured_enabled"`
-	AuthorityPending     bool            `json:"authority_pending"`
-	AdminReviewRequired  bool            `json:"admin_review_required"`
-	RevokedAt            string          `json:"revoked_at,omitempty"`
-	RevokedReason        string          `json:"revoked_reason,omitempty"`
-	RotationVersion      int             `json:"rotation_version"`
-	LastRotatedAt        string          `json:"last_rotated_at,omitempty"`
-	CreatedAt            string          `json:"created_at"`
-	UpdatedAt            string          `json:"updated_at"`
+	ID                     string          `json:"id"`
+	TenantID               string          `json:"tenant_id"`
+	Name                   string          `json:"name"`
+	Method                 string          `json:"method"`
+	Issuer                 string          `json:"issuer,omitempty"`
+	Audience               string          `json:"audience,omitempty"`
+	JWKS                   json.RawMessage `json:"jwks"`
+	RootCertsPEM           []string        `json:"root_certs_pem"`
+	ExpectedNonceBase64    string          `json:"expected_nonce_base64,omitempty"`
+	SelfAuthenticating     bool            `json:"self_authenticating"`
+	AllowedOwners          []string        `json:"allowed_owners"`
+	AllowedOwnerIDs        []string        `json:"allowed_owner_ids"`
+	AllowedRepositoryIDs   []string        `json:"allowed_repository_ids"`
+	ImmutablePinRequired   bool            `json:"immutable_pin_required"`
+	AllowedAccounts        []string        `json:"allowed_accounts"`
+	AccountBindingRequired bool            `json:"account_binding_required"`
+	Enabled                bool            `json:"enabled"`
+	ConfiguredEnabled      bool            `json:"configured_enabled"`
+	AuthorityPending       bool            `json:"authority_pending"`
+	AdminReviewRequired    bool            `json:"admin_review_required"`
+	RevokedAt              string          `json:"revoked_at,omitempty"`
+	RevokedReason          string          `json:"revoked_reason,omitempty"`
+	RotationVersion        int             `json:"rotation_version"`
+	LastRotatedAt          string          `json:"last_rotated_at,omitempty"`
+	CreatedAt              string          `json:"created_at"`
+	UpdatedAt              string          `json:"updated_at"`
 }
 
 type workloadAttesterTrustSourceListResponse struct {
@@ -440,6 +446,7 @@ func (a *API) emitWorkloadAttesterTrustSource(ctx context.Context, tenantID, id,
 		Enabled: *req.Enabled, IssuerAdminApproved: true, RotationVersion: rotationVersion,
 		SelfAuthenticating: req.SelfAuthenticating, AllowedOwners: req.AllowedOwners,
 		AllowedOwnerIDs: req.AllowedOwnerIDs, AllowedRepositoryIDs: req.AllowedRepositoryIDs,
+		AllowedAccounts: req.AllowedAccounts,
 	})
 	if err != nil {
 		return err
@@ -562,9 +569,69 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 	if err := validateWorkloadAttesterGitHubPins(req); err != nil {
 		return workloadAttesterTrustSourceRequest{}, err
 	}
+	accounts, err := normalizeWorkloadAttesterAccounts(req)
+	if err != nil {
+		return workloadAttesterTrustSourceRequest{}, err
+	}
+	req.AllowedAccounts = accounts
 	req.JWKS = normalizeJWKSForMethod(req.Method, req.JWKS)
 	req.RootCertsPEM = normalizePEMList(req.RootCertsPEM)
 	return req, nil
+}
+
+const maxWorkloadAttesterAccounts = 256
+
+var (
+	awsAccountIDPattern        = regexp.MustCompile(`^[0-9]{12}$`)
+	gcpProjectIDPattern        = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	azureSubscriptionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
+
+// normalizeWorkloadAttesterAccounts requires a cloud source to name the
+// accounts it serves. The provider signs every customer's machines with the
+// same keys, so without this list a proof from anyone's account would verify.
+func normalizeWorkloadAttesterAccounts(req workloadAttesterTrustSourceRequest) ([]string, error) {
+	if !store.WorkloadAttesterMethodNeedsAccountBinding(req.Method) {
+		if req.AllowedAccounts != nil {
+			return nil, errStatus(http.StatusBadRequest, "allowed_accounts applies to aws_iid, azure_imds and gcp_iit sources only")
+		}
+		return nil, nil
+	}
+	var pattern *regexp.Regexp
+	var want string
+	switch req.Method {
+	case "aws_iid":
+		pattern, want = awsAccountIDPattern, "12-digit AWS account IDs"
+	case "gcp_iit":
+		pattern, want = gcpProjectIDPattern, "Google Cloud project IDs"
+		if req.Issuer == "" || req.Audience == "" {
+			return nil, errStatus(http.StatusBadRequest, "issuer and audience are required for gcp_iit")
+		}
+	default:
+		pattern, want = azureSubscriptionIDPattern, "Azure subscription IDs (lower-case UUIDs)"
+	}
+	if len(req.AllowedAccounts) > maxWorkloadAttesterAccounts {
+		return nil, errStatus(http.StatusBadRequest, "allowed_accounts accepts at most 256 entries")
+	}
+	out := make([]string, 0, len(req.AllowedAccounts))
+	seen := map[string]bool{}
+	for _, value := range req.AllowedAccounts {
+		value = strings.TrimSpace(value)
+		if req.Method == "azure_imds" {
+			value = strings.ToLower(value)
+		}
+		if !pattern.MatchString(value) {
+			return nil, errStatus(http.StatusBadRequest, "allowed_accounts must contain "+want)
+		}
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errStatus(http.StatusBadRequest, "allowed_accounts is required for "+req.Method+": name at least one of your "+want)
+	}
+	return out, nil
 }
 
 // normalizeAllowedOwners lower-cases and de-duplicates GitHub owner pins:
@@ -593,8 +660,8 @@ func validateWorkloadAttesterGitHubPins(req workloadAttesterTrustSourceRequest) 
 			return errStatus(http.StatusBadRequest, "self_authenticating is available for github_oidc sources only")
 		}
 	}
-	if (req.SelfAuthenticating || hasOwnerNames) && len(req.AllowedOwnerIDs) == 0 && len(req.AllowedRepositoryIDs) == 0 {
-		return errStatus(http.StatusBadRequest, "self_authenticating and allowed_owners require an immutable pin in allowed_owner_ids or allowed_repository_ids")
+	if req.Method == "github_oidc" && len(req.AllowedOwnerIDs) == 0 && len(req.AllowedRepositoryIDs) == 0 {
+		return errStatus(http.StatusBadRequest, "github_oidc requires an immutable pin in allowed_owner_ids or allowed_repository_ids")
 	}
 	return nil
 }
@@ -749,6 +816,10 @@ func toWorkloadAttesterTrustSourceResponse(rec store.WorkloadAttesterTrustSource
 	if repositoryIDs == nil {
 		repositoryIDs = []string{}
 	}
+	accounts := rec.AllowedAccounts
+	if accounts == nil {
+		accounts = []string{}
+	}
 	out := workloadAttesterTrustSourceResponse{
 		ID: rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
 		Issuer: rec.Issuer, Audience: rec.Audience, JWKS: jwks, RootCertsPEM: roots,
@@ -757,9 +828,10 @@ func toWorkloadAttesterTrustSourceResponse(rec store.WorkloadAttesterTrustSource
 		SelfAuthenticating: rec.SelfAuthenticating, AllowedOwners: owners,
 		AllowedOwnerIDs: ownerIDs, AllowedRepositoryIDs: repositoryIDs,
 		ImmutablePinRequired: rec.RequiresImmutableGitHubPin(),
-		AuthorityPending:     rec.AuthorityPending,
-		AdminReviewRequired:  rec.AdminReviewRequired,
-		RevokedReason:        rec.RevokedReason, RotationVersion: rec.RotationVersion,
+		AllowedAccounts:      accounts, AccountBindingRequired: rec.RequiresAccountBinding(),
+		AuthorityPending:    rec.AuthorityPending,
+		AdminReviewRequired: rec.AdminReviewRequired,
+		RevokedReason:       rec.RevokedReason, RotationVersion: rec.RotationVersion,
 		CreatedAt: rec.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		UpdatedAt: rec.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 	}

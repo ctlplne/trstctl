@@ -3745,6 +3745,23 @@
   `appliance_key_generation`).
 
 ### Security
+- A CA database read reaches only a CA the tenant already knows.
+  `POST /api/v1/adcs/ca-database/collect` now refuses a `ca_config` unless an AD CS
+  discovery run read that enrollment service from the directory or a configured
+  AD CS issuer names it, and both the control plane and the relay refuse an IP
+  address as the CA host for every certutil job. certutil signs in to its target as
+  the relay's domain identity, so a `discovery:write` caller could previously point
+  that sign-in at a host of their choice. **Action on upgrade:** write
+  an `adcs` issuer's `ca_config` and collection requests with the CA's host name.
+- A cloud workload-attestation trust source is bound to the accounts it serves.
+  `aws_iid`, `azure_imds` and `gcp_iit` sources now require `allowed_accounts` (AWS
+  account IDs, Azure subscription IDs or Google Cloud project IDs), and `gcp_iit`
+  also requires `issuer` and `audience`; a proof from any other account is refused.
+  Every `github_oidc` source now requires an owner ID or repository ID pin. A source
+  saved without its binding reads back with `account_binding_required` or
+  `immutable_pin_required` and verifies no proof until an issuer administrator
+  replaces it. **Action on upgrade:** replace each cloud trust source with `PUT` and
+  an `allowed_accounts` list, and each unpinned GitHub source with its ID pins.
 - Fresh Compose socket volumes now inherit the SPIFFE directory's `0700` mode.
   Copying the runtime directory's parent preserves its child permissions; an
   empty child copied by itself became `0755` and stopped the eval control plane

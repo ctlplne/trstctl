@@ -164,15 +164,58 @@ func ValidateADCSDatabaseReport(intent ADCSDatabaseIntent, r ADCSDatabaseReport)
 }
 
 // ValidCAConfig reports whether s is a certsrv CA identifier certutil can be
-// given as one argument: HOST\CA-Name, printable, not option-shaped.
+// given as one argument: HOST\CA-Name, printable, not option-shaped. The host
+// is a DNS or NetBIOS name. An address literal is refused: certutil would open
+// an authenticated RPC connection to it as the relay's domain identity, and a
+// CA is always published under a name.
 func ValidCAConfig(s string) bool {
-	if s == "" || len(s) > 256 || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "/") || !strings.Contains(s, `\`) {
+	if s == "" || len(s) > 256 || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "/") {
 		return false
 	}
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || r == '"' {
 			return false
 		}
+	}
+	host, name, ok := SplitCAConfig(s)
+	return ok && validCAHost(host) && strings.TrimSpace(name) != ""
+}
+
+// SplitCAConfig splits HOST\CA-Name at its first backslash.
+func SplitCAConfig(s string) (host, name string, ok bool) {
+	host, name, ok = strings.Cut(s, `\`)
+	return host, name, ok && host != "" && name != ""
+}
+
+// validCAHost accepts host names only: labels of letters, digits, hyphens and
+// underscores, with at least one letter overall so no dotted or bare integer
+// form of an IPv4 address passes, and no colon or bracket so no IPv6 form does.
+func validCAHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	letter := false
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+				letter = true
+			case r >= '0' && r <= '9', r == '-', r == '_':
+			default:
+				return false
+			}
+		}
+	}
+	if !letter {
+		return false
+	}
+	// 0x7f000001 and similar are integer spellings of an address.
+	lower := strings.ToLower(host)
+	if strings.HasPrefix(lower, "0x") && !strings.Contains(lower, ".") && strings.Trim(lower[2:], "0123456789abcdef") == "" {
+		return false
 	}
 	return true
 }

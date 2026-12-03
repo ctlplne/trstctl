@@ -1027,7 +1027,25 @@ before that mapped subject, as described above. Trust
 material rotates, revokes, and offboards via `.../rotate`, `.../revoke`, and
 `DELETE .../{id}`, each idempotent and recorded as an immutable event.
 
+### Cloud account binding
+
+AWS, Azure and Google Cloud each sign every customer's machines with the same
+keys, so a proof alone says only "a machine in that cloud". An `aws_iid`,
+`azure_imds` or `gcp_iit` trust source therefore names the accounts it serves in
+`allowed_accounts`: 12-digit AWS account IDs, Azure subscription IDs or Google
+Cloud project IDs, at most 256. A proof from any other account is refused. A
+`gcp_iit` source also needs `issuer` and `audience`. Create and replace refuse a
+cloud source without the list.
+
+A cloud source saved before this rule has no list. It reads back with
+`account_binding_required: true` and verifies no proof until an issuer
+administrator replaces it with `PUT` and an `allowed_accounts` list.
+
 ### GitHub OIDC trust pins
+
+Every `github_oidc` source needs an immutable pin: at least one owner ID or
+repository ID. A source saved without one reads back with
+`immutable_pin_required: true` and verifies no proof until it is updated.
 
 Set `allowed_owner_ids` to match the signed `repository_owner_id` or
 `allowed_repository_ids` to match the signed `repository_id`. Use positive

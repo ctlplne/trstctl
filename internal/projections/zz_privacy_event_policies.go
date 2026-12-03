@@ -2429,6 +2429,7 @@ func projectorRejectPrivacyRules() map[string][]events.PrivacyFieldRule {
 			privacyRule("/allowed_owners/*", opaque),
 			privacyRule("/allowed_owner_ids/*", opaque),
 			privacyRule("/allowed_repository_ids/*", opaque),
+			privacyRule("/allowed_accounts/*", opaque),
 		},
 		EventWorkloadAttesterTrustSourceRotated: {
 			privacyRule("/jwks", opaque),

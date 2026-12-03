@@ -441,7 +441,8 @@ issuer's certificates through trstctl, set `revocation_relay` to the enrolled
 common name of a domain-joined network relay (with `tenant_id`, because the relay
 is one tenant's agent): trstctl hands each revocation to that relay, which runs
 `certutil -config <ca_config> -revoke`, publishes a new CRL with `certutil -CRL`
-and reads the row back. The relay's account needs the CA's Issue and Manage
+and reads the row back. `ca_config` names the CA by host name (`HOST\CA-Name`); an IP
+address is refused. The relay's account needs the CA's Issue and Manage
 Certificates and Manage CA rights, and `adcs.revoke` must be claimable. Until the
 relay reports, the certificate stays active and the revocation waits; the
 Revocation center (and `GET /api/v1/revocation/relay-waits`) shows each waiting

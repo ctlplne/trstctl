@@ -334,11 +334,16 @@ func TestRelayADCSDatabaseReadsALargeDatabaseInPagesA162L1(t *testing.T) {
 
 // A229-L1: certutil reaches the CA outside the Go egress guard, so a CA
 // database read checks the CA host against this agent's egress policy before
-// it runs certutil. A cloud metadata host is refused always; with an
-// allowlist, a CA outside it is refused and one inside it is read.
+// it runs certutil. With an allowlist, a CA outside it is refused and one
+// inside it is read. C0082: an address literal is never a CA, whatever the
+// allowlist says, so a caller cannot aim the relay's domain identity at one.
 func TestRelayADCSDatabaseReadChecksTheEgressPolicyA229L1(t *testing.T) {
 	t.Cleanup(func() { relay.SetEgressPolicy(nil) })
-	allowlist, err := netsec.ParseRelayEgress([]string{"10.20.0.0/16"})
+	elsewhere, err := netsec.ParseRelayEgress([]string{"10.20.0.0/16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopback, err := netsec.ParseRelayEgress([]string{"127.0.0.0/8", "::1/128"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,10 +351,14 @@ func TestRelayADCSDatabaseReadChecksTheEgressPolicyA229L1(t *testing.T) {
 		policy *netsec.RelayEgress
 		ca     string
 		ran    bool
+		detail string
 	}{
-		"metadata host":         {nil, `169.254.169.254\CORP-CA`, false},
-		"outside the allowlist": {allowlist, `10.30.0.5\CORP-CA`, false},
-		"inside the allowlist":  {allowlist, `10.20.0.5\CORP-CA`, true},
+		"metadata address":           {nil, `169.254.169.254\CORP-CA`, false, "not a CA database read"},
+		"address in the allowlist":   {elsewhere, `10.20.0.5\CORP-CA`, false, "not a CA database read"},
+		"integer address":            {nil, `2130706433\CORP-CA`, false, "not a CA database read"},
+		"bracketed IPv6 address":     {loopback, `[::1]\CORP-CA`, false, "not a CA database read"},
+		"name outside the allowlist": {elsewhere, `localhost\CORP-CA`, false, "outside this relay's egress policy"},
+		"name inside the allowlist":  {loopback, `localhost\CORP-CA`, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script, argsFile := certutilStandIn(t, certutilCSV, 0)
@@ -364,7 +373,7 @@ func TestRelayADCSDatabaseReadChecksTheEgressPolicyA229L1(t *testing.T) {
 				t.Fatalf("certutil ran = %t, want %t (reports %+v)", ran, tc.ran, ch.reports)
 			}
 			if !tc.ran && (len(ch.reports) != 1 || ch.reports[0].outcome != transport.JobOutcomeFailed ||
-				!strings.Contains(ch.reports[0].detail, "outside this relay's egress policy")) {
+				!strings.Contains(ch.reports[0].detail, tc.detail)) {
 				t.Fatalf("reports = %+v", ch.reports)
 			}
 		})

@@ -92,6 +92,36 @@ describe("JOURNEY-001 workload owner attested onboarding", () => {
     });
   });
 
+  it("flags an unbound cloud source and submits the accounts a new one serves", async () => {
+    const user = userEvent.setup();
+    apiMock.workloadAttesterTrustSources.mockResolvedValue({
+      items: [trustSourceFixture({ name: "legacy-aws", method: "aws_iid", account_binding_required: true })],
+    });
+    renderWorkloads();
+
+    const legacy = await screen.findByRole("row", { name: /legacy-aws/ });
+    expect(within(legacy).getByText("Account list required")).toBeInTheDocument();
+    expect(within(legacy).getByText(/name the accounts, projects or subscriptions/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Set up workload identity" }));
+    expect(screen.queryByLabelText(/Allowed accounts, projects or subscriptions/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Trust source name"), "prod-aws");
+    await user.selectOptions(screen.getByLabelText("Trust source method"), "aws_iid");
+    fireEvent.change(screen.getByLabelText("Trust source root certificate PEM"), {
+      target: { value: "-----BEGIN CERTIFICATE-----\nAWS\n-----END CERTIFICATE-----" },
+    });
+    await user.type(screen.getByLabelText(/Allowed accounts, projects or subscriptions/), "111122223333, 444455556666");
+    await user.click(screen.getByRole("button", { name: "Create trust source" }));
+
+    expect(apiMock.createWorkloadAttesterTrustSource).toHaveBeenCalledWith({
+      name: "prod-aws",
+      method: "aws_iid",
+      enabled: true,
+      root_certs_pem: ["-----BEGIN CERTIFICATE-----\nAWS\n-----END CERTIFICATE-----"],
+      allowed_accounts: ["111122223333", "444455556666"],
+    });
+  });
+
   it("self-serves trust-source lifecycle before issuing and renewing an attested SVID", async () => {
     const user = userEvent.setup();
     renderWorkloads();

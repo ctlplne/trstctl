@@ -56,7 +56,15 @@ type ADCSDatabaseCollectionRequest struct {
 	CAConfig        string
 	RequiredAgentID string
 	IdempotencyKey  string
+	// ConfiguredCAs are the certsrv identifiers the deployment operator bound
+	// to this tenant's AD CS issuers. They are trusted without a directory read.
+	ConfiguredCAs []string
 }
+
+// ErrADCSDatabaseCAUnknown refuses a CA no verified source names. certutil
+// authenticates to its target as the relay's domain identity, so a caller must
+// not be able to choose that target.
+var ErrADCSDatabaseCAUnknown = errors.New("orchestrator: the CA is not one a directory read or an AD CS issuer names")
 
 // RequestADCSDatabaseCollection appends the request and queues the relay read
 // in one tenant transaction. The relay must be ready for the kind: enrolled
@@ -102,6 +110,19 @@ func (o *Orchestrator) RequestADCSDatabaseCollection(ctx context.Context, tenant
 			}
 			return nil
 		}
+		known := false
+		for _, configured := range in.ConfiguredCAs {
+			known = known || strings.EqualFold(strings.TrimSpace(configured), caConfig)
+		}
+		if !known {
+			host, name, _ := relay.SplitCAConfig(caConfig)
+			if known, err = o.store.ADCSEnrollmentServiceObservedTx(ctx, tx, tenantID, host, name); err != nil {
+				return err
+			}
+		}
+		if !known {
+			return ErrADCSDatabaseCAUnknown
+		}
 		pending, err := o.store.LockPendingADCSDatabaseCollectionTx(ctx, tx, tenantID, caConfig)
 		if err != nil {
 			return err
@@ -130,7 +151,7 @@ func (o *Orchestrator) RequestADCSDatabaseCollection(ctx context.Context, tenant
 		return err
 	})
 	if err != nil {
-		if errors.Is(err, ErrADCSDatabaseCollectionPending) {
+		if errors.Is(err, ErrADCSDatabaseCollectionPending) || errors.Is(err, ErrADCSDatabaseCAUnknown) {
 			return empty, err
 		}
 		return empty, fmt.Errorf("orchestrator: queue CA database read: %w", err)

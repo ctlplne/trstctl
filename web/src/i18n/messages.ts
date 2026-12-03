@@ -28832,7 +28832,7 @@ export const messages = {
     description: "Placeholder example for the allowed GitHub owners input.",
   },
   "workloads.attestation.allowedOwnersHelp": {
-    defaultMessage: "Optional owner names, separated by commas. Owner names require an owner ID or repository ID pin.",
+    defaultMessage: "Optional owner names, separated by commas.",
     description: "Help text under the allowed GitHub owners input.",
   },
   "workloads.attestation.allowedOwnerIDs": {
@@ -28844,7 +28844,7 @@ export const messages = {
     description: "Label for the signed repository_id values allowed by the source.",
   },
   "workloads.attestation.githubIDPinHelp": {
-    defaultMessage: "Enter IDs from your GitHub administration records, separated by commas. When you fill both lists, the workflow must match an ID in each.",
+    defaultMessage: "Enter IDs from your GitHub administration records, separated by commas. At least one ID is required. When you fill both lists, the workflow must match an ID in each.",
     description: "Instructions for configuring immutable GitHub trust pins.",
   },
   "workloads.attestation.invalidGitHubID": {
@@ -28859,12 +28859,28 @@ export const messages = {
     defaultMessage: "Update this trust source with the CLI to add an owner ID or repository ID and resume verification.",
     description: "Remediation for an enabled GitHub trust source that needs a pin.",
   },
+  "workloads.attestation.allowedAccounts": {
+    defaultMessage: "Allowed accounts, projects or subscriptions",
+    description: "Label for the cloud account list a cloud attestation trust source serves.",
+  },
+  "workloads.attestation.allowedAccountsHelp": {
+    defaultMessage: "Your AWS account IDs, Google Cloud project IDs or Azure subscription IDs, separated by commas. Machines in any other account are refused.",
+    description: "Help text under the allowed cloud accounts input.",
+  },
+  "workloads.attestation.accountsRequired": {
+    defaultMessage: "Account list required",
+    description: "Status for a cloud trust source that names no account, project or subscription.",
+  },
+  "workloads.attestation.accountsRemediation": {
+    defaultMessage: "Update this trust source with the CLI to name the accounts, projects or subscriptions it serves and resume verification.",
+    description: "Remediation for a cloud trust source that needs an account list.",
+  },
   "workloads.attestation.selfAuthenticating": {
     defaultMessage: "Issue on the OIDC token alone",
     description: "Checkbox label that lets the verified GitHub OIDC token be the credential for attested issuance, with no API token.",
   },
   "workloads.attestation.selfAuthenticatingHelp": {
-    defaultMessage: "The workflow names this tenant and uses its OIDC token as the bearer credential. Requires an owner ID or repository ID pin.",
+    defaultMessage: "The workflow names this tenant and uses its OIDC token as the bearer credential.",
     description: "Help text under the self-authenticating checkbox.",
   },
   "workloads.attestation.createTrustSource": {

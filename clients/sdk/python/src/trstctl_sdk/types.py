@@ -19001,7 +19001,9 @@ VerificationSuggestions = TypedDict(
 WorkloadAttesterTrustSource = TypedDict(
     'WorkloadAttesterTrustSource',
     {
+        'account_binding_required': bool,
         'admin_review_required': bool,
+        'allowed_accounts': list[str],
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
@@ -19041,6 +19043,7 @@ WorkloadAttesterTrustSourceList = TypedDict(
 WorkloadAttesterTrustSourceRequest = TypedDict(
     'WorkloadAttesterTrustSourceRequest',
     {
+        'allowed_accounts': list[str],
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],

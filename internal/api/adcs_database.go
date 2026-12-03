@@ -101,15 +101,30 @@ func (a *API) collectADCSDatabase(w http.ResponseWriter, r *http.Request) {
 		}
 		caConfig := strings.TrimSpace(body.CAConfig)
 		if !relay.ValidCAConfig(caConfig) {
-			return 0, nil, errStatus(http.StatusBadRequest, "ca_config must be certsrv's own HOST\\CA-Name identifier: printable, without quotes, and not option-shaped")
+			return 0, nil, errStatus(http.StatusBadRequest, "ca_config must be certsrv's own HOST\\CA-Name identifier: a host name (not an address), printable, without quotes, and not option-shaped")
 		}
 		relayID := strings.TrimSpace(body.RelayAgentID)
 		if parsed, err := googleuuid.Parse(relayID); err != nil || parsed.String() != relayID {
 			return 0, nil, errStatus(http.StatusBadRequest, "relay_agent_id must name the domain-joined network relay that runs certutil, by its agent id")
 		}
+		var configured []string
+		if a.externalCAs != nil {
+			cas, err := a.externalCAs.ListExternalCAs(ctx, tenantID)
+			if err != nil {
+				return 0, nil, err
+			}
+			for _, authority := range cas {
+				if authority.RevocationCAConfig != "" {
+					configured = append(configured, authority.RevocationCAConfig)
+				}
+			}
+		}
 		requested, err := a.orch.RequestADCSDatabaseCollection(ctx, tenantID, orchestrator.ADCSDatabaseCollectionRequest{
-			CAConfig: caConfig, RequiredAgentID: relayID, IdempotencyKey: idempotencyKey,
+			CAConfig: caConfig, RequiredAgentID: relayID, IdempotencyKey: idempotencyKey, ConfiguredCAs: configured,
 		})
+		if errors.Is(err, orchestrator.ErrADCSDatabaseCAUnknown) {
+			return 0, nil, errStatus(http.StatusConflict, "This CA is not known to this tenant. Run AD CS discovery so a directory read names it, or use the CA of a configured AD CS issuer.")
+		}
 		if errors.Is(err, orchestrator.ErrDiscoveryRelayUnavailable) {
 			return 0, nil, errStatus(http.StatusConflict, discoveryRelayUnavailableDetail(err, false))
 		}

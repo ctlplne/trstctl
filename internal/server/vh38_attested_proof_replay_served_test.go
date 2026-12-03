@@ -87,7 +87,7 @@ func TestVH38AttestedProofReplayMintsForAttackerKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	azureDoc := []byte(`{"vmId":"vh38-vm","subscriptionId":"sub-vh38","resourceGroupName":"rg","location":"eastus","name":"web"}`)
+	azureDoc := []byte(`{"vmId":"vh38-vm","subscriptionId":"0a1b2c3d-0000-4000-8000-000000000038","resourceGroupName":"rg","location":"eastus","name":"web"}`)
 	azureIMDS, azureRoot, err := crypto.SignCMS(azureDoc)
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +109,10 @@ func TestVH38AttestedProofReplayMintsForAttackerKey(t *testing.T) {
 	for _, src := range []map[string]any{
 		{"name": "vh38-tpm", "method": "tpm", "root_certs_pem": []string{certPEM(manuCert)},
 			"expected_nonce_base64": base64.StdEncoding.EncodeToString(nonce)},
-		{"name": "vh38-aws", "method": "aws_iid", "root_certs_pem": []string{certPEM(awsRoot)}},
-		{"name": "vh38-azure", "method": "azure_imds", "root_certs_pem": []string{certPEM(azureRoot), certPEM(azureRoot2)}},
+		{"name": "vh38-aws", "method": "aws_iid", "root_certs_pem": []string{certPEM(awsRoot)},
+			"allowed_accounts": []string{"111122223333"}},
+		{"name": "vh38-azure", "method": "azure_imds", "root_certs_pem": []string{certPEM(azureRoot), certPEM(azureRoot2)},
+			"allowed_accounts": []string{"0a1b2c3d-0000-4000-8000-000000000038"}},
 		{"name": "vh38-k8s", "method": "k8s_sat", "issuer": "https://kubernetes.default.svc",
 			"audience": "trstctl", "jwks": k8s.JWKS},
 	} {

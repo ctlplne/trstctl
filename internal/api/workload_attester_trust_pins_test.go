@@ -22,7 +22,8 @@ func TestWorkloadAttesterTrustValidatesGitHubPinDeclarations(t *testing.T) {
 		extra map[string]any
 		valid bool
 	}{
-		{"ordinary source without pins", nil, true},
+		{"ordinary source without pins", nil, false},
+		{"ordinary source with a repository pin", map[string]any{"allowed_repository_ids": []string{"456"}}, true},
 		{"name-only condition", map[string]any{"allowed_owners": []string{"acme"}}, false},
 		{"self-authenticating owner pin", map[string]any{"self_authenticating": true, "allowed_owner_ids": []string{"123"}}, true},
 		{"self-authenticating repository pin", map[string]any{"self_authenticating": true, "allowed_repository_ids": []string{"456"}}, true},

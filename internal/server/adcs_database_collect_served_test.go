@@ -10,10 +10,14 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const adcsCertutilViewCSV = `"Issued Request ID","Request Disposition","Serial Number","Certificate Effective Date","Certificate Expiration Date","Issued Common Name","Certificate Template","Requester Name","Revocation Date"
@@ -121,10 +125,43 @@ func TestServedRelayReadsAnADCSCADatabaseWithCertutil(t *testing.T) {
 		"option-shaped CA": {"ca_config": "-delete", "relay_agent_id": relayID},
 		"CA without host":  {"ca_config": "CORP-CA", "relay_agent_id": relayID},
 		"no relay":         {"ca_config": caConfig, "relay_agent_id": ""},
+		// C0082: certutil authenticates to its target as the relay's domain
+		// identity, so the target is never an address a caller picks.
+		"IPv4 target":    {"ca_config": `10.20.30.40\CORP-CA`, "relay_agent_id": relayID},
+		"integer target": {"ca_config": `0x0a141e28\CORP-CA`, "relay_agent_id": relayID},
+		"IPv6 target":    {"ca_config": `[fe80::1]\CORP-CA`, "relay_agent_id": relayID},
+		"URL target":     {"ca_config": `http://attacker.example\CORP-CA`, "relay_agent_id": relayID},
 	} {
 		if code, body := secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/adcs/ca-database/collect", token, bad); code != http.StatusBadRequest {
 			t.Errorf("%s = %d %s; want 400", name, code, body)
 		}
+	}
+
+	// C0082: a well-formed name is still refused until a directory read in this
+	// tenant has published that CA. Nothing is queued for the relay.
+	for name, unknown := range map[string]string{
+		"host no directory read names": `attacker.corp.example\CORP-CA`,
+		"CA before any directory read": caConfig,
+	} {
+		code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/adcs/ca-database/collect", token, "c0082-"+name,
+			map[string]any{"ca_config": unknown, "relay_agent_id": relayID})
+		if code != http.StatusConflict || !strings.Contains(string(body), "not known to this tenant") {
+			t.Fatalf("%s = %d %s; want 409 naming the unknown CA", name, code, body)
+		}
+	}
+	if got := readADCSDatabases(t, h, token, caConfig); len(got.Collections) != 0 {
+		t.Fatalf("an unknown CA queued a relay read: %+v", got.Collections)
+	}
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		return h.store.ApplyADCSPostureObservedTx(ctx, tx, h.tenant, "corp.example", relayID, nil,
+			[]store.ADCSEnrollmentServicePosture{{Domain: "corp.example", Service: "CORP-CA", DNSName: "CA01.corp.example",
+				AgentRestrictionState: "unobserved", AgentRestrictionSource: "none", ObservedBy: relayID}}, time.Now().UTC())
+	}); err != nil {
+		t.Fatalf("record the directory's enrollment service: %v", err)
+	}
+	if code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/adcs/ca-database/collect", token, "c0082-other-ca-on-known-host",
+		map[string]any{"ca_config": `ca01.corp.example\Other-CA`, "relay_agent_id": relayID}); code != http.StatusConflict {
+		t.Fatalf("a CA name the directory does not publish on a known host = %d %s; want 409", code, body)
 	}
 
 	previous := relay.CertutilPath

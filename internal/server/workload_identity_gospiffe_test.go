@@ -110,7 +110,7 @@ func TestServedWorkloadIdentitiesVerifyWithStockSPIFFE(t *testing.T) {
 	}
 	status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/workloads/attester-trust-sources", owner, "identity-gh-trust", map[string]any{
 		"name": "identity-gh-trust", "method": "github_oidc", "issuer": "https://token.actions.githubusercontent.com", "audience": "trstctl",
-		"jwks": crypto.JWKS{Keys: []crypto.JWK{githubJWK}},
+		"jwks": crypto.JWKS{Keys: []crypto.JWK{githubJWK}}, "allowed_repository_ids": []string{"47002"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("register GitHub proof trust: HTTP %d", status)
@@ -118,7 +118,7 @@ func TestServedWorkloadIdentitiesVerifyWithStockSPIFFE(t *testing.T) {
 	const githubSubject = "repo:org/project:ref:refs/heads/main"
 	proof, err := crypto.SignJWT(githubKey, "identity-gh", map[string]any{
 		"iss": "https://token.actions.githubusercontent.com", "aud": "trstctl", "sub": githubSubject,
-		"repository": "org/project", "repository_owner": "org", "run_id": "47001", "run_attempt": "1", "exp": time.Now().Add(10 * time.Minute).Unix(),
+		"repository": "org/project", "repository_owner": "org", "repository_id": "47002", "repository_owner_id": "47003", "run_id": "47001", "run_attempt": "1", "exp": time.Now().Add(10 * time.Minute).Unix(),
 	})
 	if err != nil {
 		t.Fatal(err)
