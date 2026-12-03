@@ -83,11 +83,11 @@ func TestCertificatesVerifyKeyAttestationRechecksTheClaimOffline(t *testing.T) {
 
 	// N0125: a fingerprint in the evidence that is not the checked certificate's is refused.
 	forged := filepath.Join(dir, "forged.json")
-	rawGood, err := os.ReadFile(good)
+	rawGood, err := os.ReadFile(good) // #nosec G304 -- test reads its own fixture under t.TempDir (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(forged, bytes.Replace(rawGood, []byte(issuedInfo.SHA256Fingerprint), []byte(strings.Repeat("ab", 32)), 1), 0o600); err != nil {
+	if err := os.WriteFile(forged, bytes.Replace(rawGood, []byte(issuedInfo.SHA256Fingerprint), []byte(strings.Repeat("ab", 32)), 1), 0o600); err != nil { // #nosec G703 -- test writes under t.TempDir (CWE-22)
 		t.Fatal(err)
 	}
 	stderr.Reset()

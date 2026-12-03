@@ -16,7 +16,7 @@ func TestC0466BackupFilesAreOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	created := filepath.Join(dir, "events.jsonl")
 	withPrivateUmask(func() {
-		f, err := os.Create(created)
+		f, err := os.Create(created) // #nosec G304 -- test creates a file under t.TempDir (CWE-22)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -26,10 +26,10 @@ func TestC0466BackupFilesAreOwnerOnly(t *testing.T) {
 		t.Fatalf("created mode = %v err=%v, want 0600", info.Mode().Perm(), err)
 	}
 	loose := filepath.Join(dir, "old.jsonl")
-	if err := os.WriteFile(loose, nil, 0o644); err != nil {
+	if err := os.WriteFile(loose, nil, 0o644); err != nil { // #nosec G306 -- intentionally loose old file proves the tightening (CWE-276)
 		t.Fatal(err)
 	}
-	if err := os.Chmod(loose, 0o644); err != nil {
+	if err := os.Chmod(loose, 0o644); err != nil { // #nosec G302 -- intentionally loose old file proves the tightening (CWE-276)
 		t.Fatal(err)
 	}
 	tightenBackupMode(loose, 0o600)

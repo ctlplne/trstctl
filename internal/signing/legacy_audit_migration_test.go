@@ -168,7 +168,7 @@ func TestC0204LegacyKeyFileRefusedWhenWritableOrSymlink(t *testing.T) {
 	if err := os.WriteFile(open, pemBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(open, 0o666); err != nil {
+	if err := os.Chmod(open, 0o666); err != nil { // #nosec G302 -- intentionally writable file proves the refusal (CWE-732)
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link.pem")

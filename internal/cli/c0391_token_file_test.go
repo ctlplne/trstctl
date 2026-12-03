@@ -11,7 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/cli"
 )
 
-const c0391FileToken = "file-token-value"
+const c0391FileToken = "file-token-value" // #nosec G101 -- fixed test value, not a credential (CWE-798)
 const c0391ArgToken = "arg-token-value"
 
 // TestC0391TokenFileAvoidsProcessArguments: --token-file supplies the bearer without the

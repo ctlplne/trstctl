@@ -299,7 +299,7 @@ func TestC0032SignerKekSecretIsNotMountedIntoControlPlane(t *testing.T) {
 		signer = map[string]any{}
 		v["signer"] = signer
 	}
-	signer["kek"] = map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin"}
+	signer["kek"] = map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin"} // #nosec G101 -- Kubernetes Secret object and key names, not credentials (CWE-798)
 	out := renderChartFile(t, "deployment.yaml", v)
 	if !strings.Contains(out, "secretName: signer-only-kek") {
 		t.Fatalf("signer-only KEK Secret not rendered:\n%s", out)
