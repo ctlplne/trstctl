@@ -28,6 +28,7 @@ type pcasOfflineOptions struct {
 	PrivateOut          string
 	PublicOut           string
 	PolicyFile          string
+	CurrentPolicyFile   string
 	ChainFile           string
 	SuccessorFile       string
 	PinnedRootFile      string
@@ -72,12 +73,14 @@ func runOfflinePCASRecovery(o pcasOfflineOptions) error {
 		return pcasOfflineStatement(o)
 	case "roster":
 		return pcasOfflineRoster(o)
+	case "replace":
+		return pcasOfflineReplace(o)
 	case "approve":
 		return pcasOfflineApprove(o)
 	case "assemble":
 		return pcasOfflineAssemble(o)
 	default:
-		return errors.New("PCAS recovery mode must be keygen, statement, roster, approve, or assemble")
+		return errors.New("PCAS recovery mode must be keygen, statement, roster, replace, approve, or assemble")
 	}
 }
 
@@ -256,6 +259,51 @@ func pcasOfflineRoster(o pcasOfflineOptions) error {
 		return err
 	}
 	encoded, err := json.MarshalIndent(pcasRosterSignature{Threshold: policy.Threshold, Roster: policy.Roster, RosterSig: sig}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeOfflineOutput(o.Output, encoded)
+}
+
+// pcasPolicyReplacement is the body field that authorizes replacing an
+// identity's recovery policy.
+type pcasPolicyReplacement struct {
+	ReplacementSignature []byte `json:"replacement_signature"`
+}
+
+// pcasOfflineReplace signs, with the current policy's trust root, the change
+// from the current recovery policy to the next one. The control plane accepts
+// a different policy for an identity only with this signature.
+func pcasOfflineReplace(o pcasOfflineOptions) error {
+	if o.PrivateKey == "" || o.Output == "" || o.CurrentPolicyFile == "" {
+		return errors.New("PCAS policy replacement requires the current policy, the next policy, the current root private key and output")
+	}
+	current, err := readPCASPolicy(o.CurrentPolicyFile)
+	if err != nil {
+		return err
+	}
+	next, err := readPCASPolicy(o.PolicyFile)
+	if err != nil {
+		return err
+	}
+	if current.IdentityID != next.IdentityID {
+		return errors.New("PCAS policy replacement must name one identity")
+	}
+	root, err := loadPCASOfflineKey(o.PrivateKey)
+	if err != nil {
+		return err
+	}
+	defer root.Destroy()
+	if !bytes.Equal(root.Public().DER, current.TrustRootDER) {
+		return errors.New("PCAS policy replacement signer does not match the current recovery root")
+	}
+	sig, err := recovery.SignPolicyReplacement(pcasOfflineSigner{root}, next.IdentityID,
+		recovery.Policy{TrustRootDER: current.TrustRootDER, Threshold: current.Threshold, Roster: current.Roster},
+		recovery.Policy{TrustRootDER: next.TrustRootDER, Threshold: next.Threshold, Roster: next.Roster})
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(pcasPolicyReplacement{ReplacementSignature: sig}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -394,6 +394,9 @@ func (s *service) ConfigureRecoveryPolicy(ctx context.Context, tenantID string, 
 	if s.repo == nil || s.log == nil {
 		return RecoveryPolicyResponse{}, api.ErrStatus(http.StatusServiceUnavailable, "PCAS recovery policy event log or store unavailable")
 	}
+	if err := s.authorizeRecoveryPolicyChange(ctx, tenantID, req); err != nil {
+		return RecoveryPolicyResponse{}, err
+	}
 	encoded, err := succession.Encode(succession.RecoveryPolicyConfiguredV1{
 		TenantID: tenantID, IdentityID: req.IdentityID, Threshold: req.Threshold,
 		Roster: req.Roster, TrustRootDER: req.TrustRootDER,
@@ -428,6 +431,35 @@ func (s *service) ConfigureRecoveryPolicy(ctx context.Context, tenantID string, 
 		return RecoveryPolicyResponse{}, err
 	}
 	return RecoveryPolicyResponse{IdentityID: req.IdentityID, Status: "configured", UpdatedAt: recorded.Time}, nil
+}
+
+// authorizeRecoveryPolicyChange lets a first policy, or the configured one
+// again, through. Any other policy for an identity that already has one must
+// carry the current trust root's signature over the exact change: the policy
+// decides whose signatures authorize a recovery mint, so the permission to
+// write it must not be enough to swap the custodians (C0185).
+func (s *service) authorizeRecoveryPolicyChange(ctx context.Context, tenantID string, req RecoveryPolicyRequest) error {
+	stored, found, err := s.repo.GetRecoveryPolicy(ctx, tenantID, req.IdentityID)
+	if err != nil || !found {
+		return err
+	}
+	var current, next pcasrecovery.Policy
+	current.TrustRootDER, current.Threshold = stored.TrustRootDER, stored.Threshold
+	if err := json.Unmarshal(stored.RosterJSON, &current.Roster); err != nil {
+		return fmt.Errorf("pcas recovery: decode configured roster: %w", err)
+	}
+	next.TrustRootDER, next.Threshold = req.TrustRootDER, req.Threshold
+	if err := json.Unmarshal(req.Roster, &next.Roster); err != nil {
+		return api.ErrStatus(http.StatusBadRequest, "roster must be a nonempty array of approvers")
+	}
+	if pcasrecovery.SamePolicy(current, next) {
+		return nil
+	}
+	if err := pcasrecovery.VerifyPolicyReplacement(req.IdentityID, current, next, req.ReplacementSignature); err != nil {
+		return api.ErrStatus(http.StatusForbidden,
+			"replacing a recovery policy requires replacement_signature from the current trust root over this exact change")
+	}
+	return nil
 }
 
 func (s *service) RecoveryPolicy(ctx context.Context, tenantID, identityID string) (RecoveryPolicyState, bool, error) {

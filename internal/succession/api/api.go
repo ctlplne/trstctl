@@ -145,6 +145,10 @@ type RecoveryPolicyRequest struct {
 	Threshold    int             `json:"threshold"`
 	Roster       json.RawMessage `json:"roster"`
 	TrustRootDER []byte          `json:"trust_root_der,omitempty"`
+	// ReplacementSignature is the current trust root's signature over the
+	// change from the configured policy to this one. It is required to replace
+	// an existing policy with a different one (C0185).
+	ReplacementSignature []byte `json:"replacement_signature,omitempty"`
 	// OperationID is set from the HTTP Idempotency-Key by the handler. It is
 	// never accepted from the JSON body or exposed in OpenAPI.
 	OperationID string `json:"-"`
@@ -546,21 +550,21 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:       "Configure a signer-enforced PCAS delegation scope",
 			Handler:       func(a *api.API) http.HandlerFunc { return delegationScopeHandler(a, svc) },
 			RequestSchema: "PCASDelegationScopeRequest", ResponseSchema: "PCASDelegationScope",
-			SuccessCode: "202", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "202", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "POST", Path: "/api/v1/pcas/delegation/floors", OperationID: "raisePCASDelegationFloor",
 			Summary:       "Raise a signer-enforced PCAS delegation epoch floor",
 			Handler:       func(a *api.API) http.HandlerFunc { return delegationFloorHandler(a, svc) },
 			RequestSchema: "PCASDelegationFloorRequest", ResponseSchema: "PCASDelegationScope",
-			SuccessCode: "202", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "202", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "POST", Path: "/api/v1/pcas/recovery/policies", OperationID: "configurePCASRecoveryPolicy",
 			Summary:       "Configure a threshold recovery policy for an identity",
 			Handler:       func(a *api.API) http.HandlerFunc { return recoveryPolicyHandler(a, svc) },
 			RequestSchema: "PCASRecoveryPolicyRequest", ResponseSchema: "PCASRecoveryPolicy",
-			SuccessCode: "200", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "200", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "GET", Path: "/api/v1/pcas/recovery/policies", OperationID: "getPCASRecoveryPolicy",
@@ -574,7 +578,7 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:       "Prepare a tenant-bound signer-held successor key before custodian approval",
 			Handler:       func(a *api.API) http.HandlerFunc { return recoverySuccessorPrepareHandler(a, svc) },
 			RequestSchema: "PCASRecoverySuccessorPrepareRequest", ResponseSchema: "PCASAsyncRequest",
-			SuccessCode: "202", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "202", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "GET", Path: "/api/v1/pcas/recovery/successors", OperationID: "getPCASRecoverySuccessor",
@@ -601,7 +605,7 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:       "Queue a PCAS federation bridge import",
 			Handler:       func(a *api.API) http.HandlerFunc { return federationImportHandler(a, svc) },
 			RequestSchema: "PCASFederationImportRequest", ResponseSchema: "PCASAsyncRequest",
-			SuccessCode: "202", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "202", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "POST", Path: "/api/v1/pcas/kem/rewraps", OperationID: "requestPCASKEMRewrap",
@@ -643,7 +647,7 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:       "Register an issuer authority's current PCAS epoch",
 			Handler:       func(a *api.API) http.HandlerFunc { return issuerAuthorityHandler(a, svc) },
 			RequestSchema: "PCASIssuerAuthorityRequest", ResponseSchema: "PCASIssuerAuthority",
-			SuccessCode: "200", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "200", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "POST", Path: "/api/v1/pcas/issuers/leaf", OperationID: "issuePCASIssuerLeaf",
@@ -674,7 +678,7 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:       "Configure the RP acknowledgment quorum for PCAS retirement",
 			Handler:       func(a *api.API) http.HandlerFunc { return retirementPolicyHandler(a, svc) },
 			RequestSchema: "PCASRetirementPolicyRequest", ResponseSchema: "PCASRetirementPolicy",
-			SuccessCode: "200", Mutation: true, Permission: authz.CertsWrite,
+			SuccessCode: "200", Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
 			Method: "GET", Path: "/api/v1/pcas/retirement", OperationID: "getPCASRetirementStatus",
@@ -1498,6 +1502,9 @@ func schemas() map[string]*api.Schema {
 			"threshold":      api.IntegerSchema(),
 			"roster":         api.ArraySchema(api.SchemaRef("PCASRecoveryApprover")),
 			"trust_root_der": api.StringSchema(),
+			// Required to replace an existing policy with a different one:
+			// the current trust root's signature over the exact change.
+			"replacement_signature": api.StringSchema(),
 		}, "identity_id", "threshold", "roster", "trust_root_der"),
 		"PCASRecoveryPolicy": api.ObjectSchema(map[string]*api.Schema{
 			"identity_id": api.StringSchema(),

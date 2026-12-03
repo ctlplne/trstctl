@@ -159,7 +159,7 @@ export const pcasApi = {
     mutate<PCASDelegationAccepted>("POST", "/api/v1/pcas/delegation/scopes", body),
   raiseDelegationFloor: (body: { scope_id: string; epoch_floor: number }) => mutate<PCASDelegationAccepted>("POST", "/api/v1/pcas/delegation/floors", body),
   recoveryPolicy: (identityId: string) => req<PCASRecoveryPolicy>("/api/v1/pcas/recovery/policies?identity_id=" + encodeURIComponent(identityId)),
-  configureRecoveryPolicy: (body: Pick<PCASRecoveryPolicy, "identity_id" | "threshold" | "roster" | "trust_root_der">) =>
+  configureRecoveryPolicy: (body: Pick<PCASRecoveryPolicy, "identity_id" | "threshold" | "roster" | "trust_root_der"> & { replacement_signature?: string }) =>
     mutate<{ identity_id: string; status: string; updated_at: string }>("POST", "/api/v1/pcas/recovery/policies", body),
   prepareRecoverySuccessor: (body: { identity_id: string; deployment_scope: string; epoch: number; algorithm: string }) =>
     mutate<PCASAcceptedRequest>("POST", "/api/v1/pcas/recovery/successors/prepare", body),

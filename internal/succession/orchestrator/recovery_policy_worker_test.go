@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	"trstctl.com/trstctl/internal/succession/orchestrator"
+	"trstctl.com/trstctl/internal/succession/recovery"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
 
@@ -77,8 +78,15 @@ func TestRecoveryWorkerRefusesMissingOrChangedPolicyBeforeSigner(t *testing.T) {
 	}
 	// The queued request still names root A; the operator changed the policy to
 	// root B before delivery. The worker must reject the stale payload.
+	members := []recovery.Approver{{ID: "custodian-1", PubDER: approver.Public().DER}}
+	replacement, err := recovery.SignPolicyReplacement(root, id,
+		recovery.Policy{TrustRootDER: root.Public().DER, Threshold: 1, Roster: members},
+		recovery.Policy{TrustRootDER: otherRoot.Public().DER, Threshold: 1, Roster: members})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.ConfigureRecoveryPolicy(ctx, tenantA, succapi.RecoveryPolicyRequest{
-		IdentityID: id, Threshold: 1, Roster: roster, TrustRootDER: otherRoot.Public().DER,
+		IdentityID: id, Threshold: 1, Roster: roster, TrustRootDER: otherRoot.Public().DER, ReplacementSignature: replacement,
 	}); err != nil {
 		t.Fatal(err)
 	}

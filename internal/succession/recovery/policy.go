@@ -82,3 +82,52 @@ func VerifyConfiguredPolicy(policy Policy, requestRootDER []byte, auth RecoveryA
 	}
 	return VerifyAuthorization(auth, policy.TrustRootDER, expected)
 }
+
+// replacementDomain separates a policy replacement from every other message
+// the trust root signs.
+const replacementDomain = "trstctl/pcas/recovery/policy-replacement/v1"
+
+// ErrReplacementUnauthorized means a policy replacement does not carry the
+// current trust root's signature over this exact change.
+var ErrReplacementUnauthorized = errors.New("recovery: policy replacement is not signed by the current trust root")
+
+// encodeReplacement binds one identity's change from its current policy to the
+// next one. Naming the current policy stops an old replacement from being
+// replayed later to roll a newer policy back.
+func encodeReplacement(identityID string, current, next Policy) []byte {
+	var b bytes.Buffer
+	writeField(&b, []byte(replacementDomain))
+	writeField(&b, []byte(identityID))
+	for _, policy := range []Policy{current, next} {
+		writeField(&b, policy.TrustRootDER)
+		writeField(&b, encodeRoster(policy.Threshold, policy.Roster))
+	}
+	return b.Bytes()
+}
+
+// SamePolicy reports whether two policies name the same trust root, threshold
+// and ordered roster.
+func SamePolicy(a, b Policy) bool {
+	return bytes.Equal(a.TrustRootDER, b.TrustRootDER) &&
+		bytes.Equal(encodeRoster(a.Threshold, a.Roster), encodeRoster(b.Threshold, b.Roster))
+}
+
+// SignPolicyReplacement produces the current trust root's signature that
+// authorizes replacing an identity's recovery policy. Offline ceremony tooling
+// calls it; the control plane never holds the root key.
+func SignPolicyReplacement(currentRoot crypto.Signer, identityID string, current, next Policy) ([]byte, error) {
+	return currentRoot.Sign(encodeReplacement(identityID, current, next), crypto.SignOptions{Hash: crypto.SHA256})
+}
+
+// VerifyPolicyReplacement checks that the current policy's trust root signed
+// the change to next. Without it a caller able to write policies could install
+// its own quorum and authorize a recovery by itself (C0185).
+func VerifyPolicyReplacement(identityID string, current, next Policy, signature []byte) error {
+	if len(signature) == 0 {
+		return ErrReplacementUnauthorized
+	}
+	if err := crypto.VerifyMessage(current.TrustRootDER, encodeReplacement(identityID, current, next), signature); err != nil {
+		return fmt.Errorf("%w: %v", ErrReplacementUnauthorized, err)
+	}
+	return nil
+}

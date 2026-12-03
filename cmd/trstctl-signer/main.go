@@ -69,12 +69,13 @@ func main() {
 	offlinePrepareReason := flag.String("offline-prepare-reason", "", "incident reason bound to the offline request")
 	offlinePrepareTTL := flag.Duration("offline-prepare-ttl", 10*time.Minute, "requested offline emergency certificate lifetime")
 	offlineOutput := flag.String("offline-output", "", "0600 output path for an offline bundle or approval")
-	pcasRecoveryMode := flag.String("pcas-recovery-mode", "", "one-shot PCAS recovery ceremony: keygen|statement|roster|approve|assemble")
+	pcasRecoveryMode := flag.String("pcas-recovery-mode", "", "one-shot PCAS recovery ceremony: keygen|statement|roster|replace|approve|assemble")
 	pcasRecoveryID := flag.String("pcas-recovery-id", "", "custodian ID for keygen or approve")
 	pcasRecoveryKey := flag.String("pcas-recovery-key", "", "owner-only PKCS#8 private key for roster or approve")
 	pcasRecoveryPrivateOut := flag.String("pcas-recovery-private-out", "", "new owner-only PKCS#8 private-key output for keygen")
 	pcasRecoveryPublicOut := flag.String("pcas-recovery-public-out", "", "new public roster-entry output for keygen")
 	pcasRecoveryPolicy := flag.String("pcas-recovery-policy", "", "public exact recovery policy JSON from the tenant readback")
+	pcasRecoveryCurrentPolicy := flag.String("pcas-recovery-current-policy", "", "public recovery policy JSON now configured, for replace")
 	pcasRecoveryChain := flag.String("pcas-recovery-chain", "", "public current PCAS chain JSON")
 	pcasRecoverySuccessor := flag.String("pcas-recovery-successor", "", "public signer-prepared successor JSON")
 	pcasRecoveryPinnedRoot := flag.String("pcas-recovery-pinned-root", "", "independently pinned genesis trust-root public entry")
@@ -190,7 +191,7 @@ func main() {
 			}
 			if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: *pcasRecoveryMode, ID: *pcasRecoveryID,
 				PrivateKey: *pcasRecoveryKey, PrivateOut: *pcasRecoveryPrivateOut, PublicOut: *pcasRecoveryPublicOut,
-				PolicyFile: *pcasRecoveryPolicy, ChainFile: *pcasRecoveryChain, SuccessorFile: *pcasRecoverySuccessor,
+				PolicyFile: *pcasRecoveryPolicy, CurrentPolicyFile: *pcasRecoveryCurrentPolicy, ChainFile: *pcasRecoveryChain, SuccessorFile: *pcasRecoverySuccessor,
 				PinnedRootFile: *pcasRecoveryPinnedRoot, StatementFile: *pcasRecoveryStatement,
 				RosterSignatureFile: *pcasRecoveryRosterSignature, ApprovalsFile: *pcasRecoveryApprovals,
 				Nonce: *pcasRecoveryNonce, Output: *pcasRecoveryOutput}); err != nil {

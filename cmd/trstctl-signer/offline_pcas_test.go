@@ -102,6 +102,30 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "roster", PolicyFile: policyPath, PrivateKey: rootKey, Output: rosterPath}); err != nil {
 		t.Fatal(err)
 	}
+	// C0185: only the current trust root can authorize a different policy.
+	nextPolicy := policy
+	nextPolicy.Threshold = 1
+	nextPath := filepath.Join(dir, "next-policy.json")
+	writeTestJSON(t, nextPath, nextPolicy)
+	replacementPath := filepath.Join(dir, "replacement.json")
+	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "replace", CurrentPolicyFile: policyPath, PolicyFile: nextPath,
+		PrivateKey: aKey, Output: filepath.Join(dir, "refused.json")}); err == nil {
+		t.Fatal("a custodian key signed a policy replacement; only the current root may")
+	}
+	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "replace", CurrentPolicyFile: policyPath, PolicyFile: nextPath,
+		PrivateKey: rootKey, Output: replacementPath}); err != nil {
+		t.Fatal(err)
+	}
+	var replacement pcasPolicyReplacement
+	readTestJSON(t, replacementPath, &replacement)
+	currentPolicy := recovery.Policy{TrustRootDER: policy.TrustRootDER, Threshold: policy.Threshold, Roster: policy.Roster}
+	changedPolicy := recovery.Policy{TrustRootDER: nextPolicy.TrustRootDER, Threshold: nextPolicy.Threshold, Roster: nextPolicy.Roster}
+	if err := recovery.VerifyPolicyReplacement(policy.IdentityID, currentPolicy, changedPolicy, replacement.ReplacementSignature); err != nil {
+		t.Fatalf("root-signed replacement did not verify: %v", err)
+	}
+	if err := recovery.VerifyPolicyReplacement(policy.IdentityID, changedPolicy, currentPolicy, replacement.ReplacementSignature); err == nil {
+		t.Fatal("a replacement signature verified for the reverse change")
+	}
 	aApproval := filepath.Join(dir, "a-approval.json")
 	bApproval := filepath.Join(dir, "b-approval.json")
 	for _, tc := range []struct{ key, id, out string }{{aKey, a.ID, aApproval}, {bKey, b.ID, bApproval}} {

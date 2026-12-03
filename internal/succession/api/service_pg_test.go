@@ -657,8 +657,38 @@ func TestService_RecoveryPolicyAppendsPublicEventBeforeServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// C0185: the permission to write policies is not enough to swap an
+	// identity's custodians. A different policy needs the current trust root's
+	// signature over the exact change; a signature by the new root, or one for
+	// another change, is refused and appends nothing.
+	members := []recovery.Approver{{ID: "custodian-1", PubDER: member.Public().DER}}
+	current := recovery.Policy{TrustRootDER: root.Public().DER, Threshold: 1, Roster: members}
+	next := recovery.Policy{TrustRootDER: newRoot.Public().DER, Threshold: 1, Roster: members}
+	selfSigned, err := recovery.SignPolicyReplacement(newRoot, id, current, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherChange, err := recovery.SignPolicyReplacement(root, id, next, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, signature := range map[string][]byte{"unsigned": nil, "signed by the new root": selfSigned, "signed for another change": otherChange} {
+		_, err := svc.ConfigureRecoveryPolicy(ctx, tenantA, succapi.RecoveryPolicyRequest{
+			IdentityID: id, Threshold: 1, Roster: roster, TrustRootDER: newRoot.Public().DER, ReplacementSignature: signature,
+		})
+		if err == nil || !strings.Contains(err.Error(), "replacement_signature") {
+			t.Fatalf("%s policy replacement: err=%v, want refusal", name, err)
+		}
+	}
+	if kept, found, err := pcasstore.New(cs).GetRecoveryPolicy(ctx, tenantA, id); err != nil || !found || !bytes.Equal(kept.TrustRootDER, root.Public().DER) {
+		t.Fatalf("policy after refused replacements: found=%t err=%v", found, err)
+	}
+	authorized, err := recovery.SignPolicyReplacement(root, id, current, next)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.ConfigureRecoveryPolicy(ctx, tenantA, succapi.RecoveryPolicyRequest{
-		IdentityID: id, Threshold: 1, Roster: roster, TrustRootDER: newRoot.Public().DER,
+		IdentityID: id, Threshold: 1, Roster: roster, TrustRootDER: newRoot.Public().DER, ReplacementSignature: authorized,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -145,7 +145,7 @@ A delegation scope limits which algorithm epoch the signer may mint. Configure
 it before requesting a succession with `delegation_scope`. The isolated signer
 must have its persistent keystore mounted; the control plane does not write the
 signer's scope file. A scope belongs to one tenant. Its parent cannot change,
-and its floor can only rise. Create a root before its children. Use `certs:write`
+and its floor can only rise. Create a root before its children. Use `keys:write`
 for commands and `certs:read` for readback.
 `epoch_floor` must be an integer from 0 through 9,223,372,036,854,775,807:
 the upper bound is the largest value the event projection's PostgreSQL `bigint`
@@ -251,6 +251,23 @@ uses the JSON fields `ID` and `PubDER`; the latter is a base64-encoded public-ke
 DER value. The server refuses duplicate IDs or public keys, unusable keys and a
 threshold greater than the distinct roster size. Keep the trust-root private key
 and every approver private key outside the policy document.
+Setting a recovery or retirement policy, preparing a recovery successor,
+importing a federation trust root, and registering an issuer authority require
+`keys:write`: these decide who may authorize a key change, so `certs:write`
+alone cannot set them.
+Replacing an identity's recovery policy with a different one also requires
+`replacement_signature`: the current trust root's signature over the exact
+change from the configured policy to the new one. Produce it offline with the
+current root key, then add the field to the new policy body:
+
+```sh
+trstctl-signer --pcas-recovery-mode replace \
+  --pcas-recovery-current-policy policy.json --pcas-recovery-policy new-policy.json \
+  --pcas-recovery-key root.key --pcas-recovery-output replacement.json
+```
+
+Sending the configured policy again needs no signature. A signature made for
+another change, or by the new root, is refused with 403.
 The accepted public policy is appended as a tenant-bound event before its serving
 copy is updated. If the control plane stops between those steps, event replay
 restores the serving policy. Policies written by an older build without a source

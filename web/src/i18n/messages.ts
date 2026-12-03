@@ -4774,6 +4774,14 @@ export const messages = {
   "pcas.recovery.enforcedPolicy": { defaultMessage: "Enforced public recovery policy", description: "Current PCAS recovery quorum." },
   "pcas.recovery.quorum": { defaultMessage: "{threshold} of {count} distinct custodians", description: "PCAS recovery threshold summary." },
   "pcas.recovery.trustRoot": { defaultMessage: "Recovery trust-root public key (base64 DER)", description: "PCAS public recovery root label." },
+  "pcas.recovery.replacementSignature": {
+    defaultMessage: "Replacement signature (base64)",
+    description: "PCAS recovery policy replacement signature field label",
+  },
+  "pcas.recovery.replacementSignatureHint": {
+    defaultMessage: "Needed only to change an existing policy: the current trust root signs the change offline.",
+    description: "PCAS recovery policy replacement signature field hint",
+  },
   "pcas.recovery.updated": { defaultMessage: "Updated", description: "PCAS recovery policy update time." },
   "pcas.recovery.noPolicy": { defaultMessage: "No recovery policy is configured for this identity.", description: "PCAS recovery expected absence." },
   "pcas.recovery.configure": { defaultMessage: "Configure custodian quorum", description: "PCAS recovery policy form heading." },

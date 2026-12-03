@@ -866,6 +866,9 @@
           "identity_id": {
             "type": "string"
           },
+          "replacement_signature": {
+            "type": "string"
+          },
           "roster": {
             "type": "array",
             "items": {

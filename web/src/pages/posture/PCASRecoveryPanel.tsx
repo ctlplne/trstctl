@@ -28,6 +28,7 @@ const policySchema = z
   .object({
     threshold: z.number().int().positive(),
     trustRootDER: publicDER,
+    replacementSignature: z.string().trim().optional(),
     roster: z.array(approverSchema).min(1),
   })
   .superRefine((value, issue) => {
@@ -179,6 +180,7 @@ export function PCASRecoveryPanel({ identityID }: { identityID: string }) {
     defaultValues: {
       threshold: 2,
       trustRootDER: "",
+      replacementSignature: "",
       roster: [
         { ID: "", PubDER: "" },
         { ID: "", PubDER: "" },
@@ -214,6 +216,7 @@ export function PCASRecoveryPanel({ identityID }: { identityID: string }) {
         threshold: values.threshold,
         roster: values.roster,
         trust_root_der: values.trustRootDER,
+        ...(values.replacementSignature ? { replacement_signature: values.replacementSignature } : {}),
       });
       queryClient.setQueryData(["pcas-recovery-policy", identityID], {
         identity_id: identityID,
@@ -373,6 +376,9 @@ export function PCASRecoveryPanel({ identityID }: { identityID: string }) {
         </Field>
         <Field label={t("pcas.recovery.trustRoot")} error={policyForm.formState.errors.trustRootDER ? t("pcas.recovery.invalidDER") : undefined} required>
           {(control) => <Input {...control} {...policyForm.register("trustRootDER")} />}
+        </Field>
+        <Field label={t("pcas.recovery.replacementSignature")} description={t("pcas.recovery.replacementSignatureHint")}>
+          {(control) => <Input {...control} {...policyForm.register("replacementSignature")} />}
         </Field>
         {members.fields.map((member, index) => (
           <div key={member.id} className="grid gap-2 rounded-panel border border-border p-3 md:grid-cols-[1fr_2fr_auto]">
