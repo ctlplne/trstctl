@@ -121,9 +121,7 @@ func eventProtectionErasedWarmRecovery(t *testing.T, mode string) {
 	}
 	// A retained historical same-lifetime name refresh is a source fixture.
 	// Current registration commands deliberately refuse changing a live identity.
-	if _, err := log.Append(t.Context(), events.Event{Type: projections.EventTenantRegistered, TenantID: tenant, Data: []byte(`{"name":"Historical name refresh"}`)}); err != nil {
-		t.Fatal(err)
-	}
+	appendRetainedHistoricalRegistration(t, cfg.NATS, tenant)
 	// Typed private lifecycle source fixtures exercise both preflight decoders;
 	// no external credential issuance or secret delivery is claimed here.
 	pendingWire, err := json.Marshal(projections.DynamicSecretLeasePending{ID: "erased-rebuild-lease", Provider: "postgres", Role: "reader", IdempotencyKey: "erased-rebuild-lease-command", ExpiresAt: time.Now().UTC().Add(time.Minute), HardExpiresAt: time.Now().UTC().Add(time.Hour)})
@@ -139,7 +137,10 @@ func eventProtectionErasedWarmRecovery(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []events.Event{{Type: projections.EventDynamicSecretLeasePending, Data: pendingWire}, {Type: projections.EventSecretSyncQueued, Data: syncWire}} {
+	for _, event := range []events.Event{
+		{Type: projections.EventDynamicSecretLeasePending, Data: pendingWire},
+		{ID: store.SecretSyncQueuedEventID(tenant, "erased-rebuild-sync"), Type: projections.EventSecretSyncQueued, Data: syncWire},
+	} {
 		event.TenantID = tenant
 		if stored, err := log.Append(t.Context(), event); err != nil || stored.Protection == nil {
 			t.Fatalf("private preflight source fixture not protected: %v", err)
