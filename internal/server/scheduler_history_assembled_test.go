@@ -43,7 +43,7 @@ func TestSchedulerHistorySanitationClosesAssembledSurfacesAcrossRestoreRetention
 		t.Fatal(err)
 	}
 	sourceCfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
-	source, err := openHistoryAwareEventLog(ctx, sourceCfg, st, auditKey)
+	source, err := openHistoryAwareEventLog(ctx, sourceCfg, st, auditKey, events.WithFixtureAppendAdmission())
 	if err != nil {
 		t.Fatal(err)
 	}

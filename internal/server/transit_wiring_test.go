@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/transit"
@@ -136,7 +137,20 @@ func buildTransitTestServer(t *testing.T, ctx context.Context, cfg *config.Confi
 	if err != nil {
 		t.Fatalf("generate audit key: %v", err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: natsDir}, st, auditKey)
+	secrets, err := loadRunSecrets(cfg)
+	if err != nil {
+		t.Fatalf("load run secrets: %v", err)
+	}
+	t.Cleanup(secrets.Close)
+	if err := st.BootstrapRestoreAdmission(ctx); err != nil {
+		t.Fatalf("bootstrap restore admission: %v", err)
+	}
+	custody, err := newRunTenantCustodyCore(cfg, st, secrets.kek, nil)
+	if err != nil {
+		t.Fatalf("create tenant custody: %v", err)
+	}
+	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: natsDir}, st, auditKey,
+		events.WithRequiredAppendAdmission(), CustodyValidatedEventIngressOption(st, custody.access))
 	if err != nil {
 		t.Fatalf("open embedded event log: %v", err)
 	}
@@ -145,13 +159,8 @@ func buildTransitTestServer(t *testing.T, ctx context.Context, cfg *config.Confi
 		_ = log.Close()
 		t.Fatalf("build egress guard: %v", err)
 	}
-	secrets, err := loadRunSecrets(cfg)
-	if err != nil {
-		_ = log.Close()
-		t.Fatalf("load run secrets: %v", err)
-	}
-	t.Cleanup(secrets.Close)
-	deps, err := buildRunDeps(ctx, cfg, st, log, runSigner{}, secrets, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, auditKey)
+	deps, err := buildRunDepsWithCustody(ctx, cfg, st, log, runSigner{}, secrets,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), guard, custody, auditKey)
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("production buildRunDeps: %v", err)

@@ -142,7 +142,8 @@ func TestServedDiscoveryDiagnosticsUseBoundedRequestPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, key)
+	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()}, st, key,
+		events.WithFixtureAppendAdmission())
 	if err != nil {
 		t.Fatal(err)
 	}
