@@ -48,12 +48,12 @@ fetch_runs_json() {
 		echo "GITHUB_REPOSITORY or TRSTCTL_SCHEDULED_GATES_REPO is required" >&2
 		exit 2
 	fi
-	local scheduled dispatched
-	scheduled="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=10")"
-	dispatched="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&per_page=10")"
-	jq -cn --argjson scheduled "$scheduled" --argjson dispatched "$dispatched" '
-		if ($scheduled.workflow_runs | type) == "array" and ($dispatched.workflow_runs | type) == "array" then
-			{workflow_runs: ($scheduled.workflow_runs + $dispatched.workflow_runs)}
+	{
+		gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=10"
+		gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&per_page=10"
+	} | jq -sc '
+		if length == 2 and all(.[]; (.workflow_runs | type) == "array") then
+			{workflow_runs: [.[].workflow_runs[]]}
 		else error("CI runs response has no workflow_runs array") end'
 }
 

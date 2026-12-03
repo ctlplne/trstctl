@@ -178,4 +178,36 @@ if TRSTCTL_SCHEDULED_GATES_LIVE_SCHEDULED_JSON="$tmp/scheduled.json" \
 	echo "FAIL: malformed CI runs response was accepted" >&2; exit 1
 fi
 
+# Live run metadata can be larger than one process argument. The verifier must
+# still check the completed run and every promoted job through the JSON stream.
+padding="$(head -c 150000 /dev/zero | tr '\000' x)"
+printf '{"workflow_runs":[{"id":4242,"event":"schedule","status":"completed","conclusion":"success","updated_at":"%s"}],"padding":"%s"}\n' \
+	"$fresh" "$padding" > "$tmp/scheduled.json"
+printf '{"workflow_runs":[]}\n' > "$tmp/dispatched.json"
+jobs_all_green
+cat > "$tmp/bin/jq" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+	if (( ${#arg} > 100000 )); then
+		echo 'process argument exceeds the CI runner budget' >&2
+		exit 126
+	fi
+done
+exec "$TRSTCTL_SCHEDULED_GATES_TEST_JQ" "$@"
+EOF
+chmod 700 "$tmp/bin/jq"
+TRSTCTL_SCHEDULED_GATES_LIVE_SCHEDULED_JSON="$tmp/scheduled.json" \
+	TRSTCTL_SCHEDULED_GATES_LIVE_DISPATCHED_JSON="$tmp/dispatched.json" \
+	TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON="$tmp/jobs.json" \
+	TRSTCTL_SCHEDULED_GATES_TEST_JQ="$(command -v jq)" \
+	TRSTCTL_SCHEDULED_GATES_REPO=example/repo \
+	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
+	TRSTCTL_SCHEDULED_GATES_RECEIPT="$tmp/receipt.json" \
+	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null || {
+	echo "FAIL: large live CI response was rejected" >&2; exit 1;
+}
+jq -e '.run_id == 4242 and .failures == 0' "$tmp/receipt.json" >/dev/null \
+	|| { echo "FAIL: large live response receipt is wrong" >&2; exit 1; }
+
 echo ">> verify-scheduled-gates selftest: fail-closed in all directions"
