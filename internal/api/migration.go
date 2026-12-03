@@ -485,9 +485,15 @@ func (a *API) buildExternalMigrationRun(ctx context.Context, tenantID, idempoten
 	if !known {
 		return migration.Run{}, nil, errors.New("new_external_ca_id must name an available external CA in this tenant")
 	}
-	anchorPEM := []byte(strings.TrimSpace(req.NewTrustAnchorPEM))
-	if len(anchorPEM) == 0 || len(anchorPEM) > 64<<10 {
+	if raw := strings.TrimSpace(req.NewTrustAnchorPEM); raw == "" || len(raw) > 64<<10 {
 		return migration.Run{}, nil, errors.New("new_trust_anchor_pem must be the external CA's root certificate (at most 64 KiB)")
+	}
+	// Hosts write this anchor to a file. Only the certificate goes on: text
+	// around the PEM block, PEM headers and further blocks are refused, and the
+	// run carries the re-encoded certificate, not the request's bytes.
+	anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM([]byte(req.NewTrustAnchorPEM))
+	if canonicalErr != nil {
+		return migration.Run{}, nil, errors.New("new_trust_anchor_pem must be exactly one CA certificate PEM block, with no other text, headers or blocks")
 	}
 	anchor, err := certinfo.Inspect(anchorPEM)
 	if err != nil || !anchor.IsCA {

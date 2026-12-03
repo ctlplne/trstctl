@@ -80,15 +80,22 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 
 	switch intent.Operation {
 	case TrustInstall:
-		info, inspectErr := certinfo.Inspect(intent.AnchorPEM)
+		// The file gets the certificate and nothing else: the intent's bytes
+		// must be one certificate PEM block with no text, headers or blocks
+		// around it, and what is written is that certificate re-encoded.
+		anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM(intent.AnchorPEM)
+		if canonicalErr != nil {
+			return report, errors.New("relay: trust anchor is not exactly one certificate PEM block")
+		}
+		info, inspectErr := certinfo.Inspect(anchorPEM)
 		if inspectErr != nil || !info.IsCA || normalizeTrustFingerprint(info.SHA256Fingerprint) != intent.AnchorFingerprint {
 			return report, errors.New("relay: trust anchor is not the named CA certificate")
 		}
 		if current, readErr := reader.ReadFile(intent.AnchorPath); readErr == nil {
-			if !bytes.Equal(current, intent.AnchorPEM) {
+			if !bytes.Equal(current, anchorPEM) && !bytes.Equal(current, intent.AnchorPEM) {
 				return report, errors.New("relay: trust path contains a different anchor")
 			}
-		} else if err := ops.WriteFile(intent.AnchorPath, intent.AnchorPEM); err != nil {
+		} else if err := ops.WriteFile(intent.AnchorPath, anchorPEM); err != nil {
 			return report, fmt.Errorf("relay: install trust anchor: %w", err)
 		}
 		observed, readErr := reader.ReadFile(intent.AnchorPath)
@@ -104,15 +111,26 @@ func ExecuteTrustDistribution(ctx context.Context, profile connector.LocalOpsCon
 		return report, nil
 
 	case TrustRemove:
-		info, inspectErr := certinfo.Inspect(intent.AnchorPEM)
+		anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM(intent.AnchorPEM)
+		if canonicalErr != nil {
+			return report, errors.New("relay: trust removal does not carry exactly one certificate PEM block")
+		}
+		info, inspectErr := certinfo.Inspect(anchorPEM)
 		if inspectErr != nil || !info.IsCA || normalizeTrustFingerprint(info.SHA256Fingerprint) != intent.AnchorFingerprint {
 			return report, errors.New("relay: trust removal does not carry the named public CA certificate")
 		}
 		// RemoveLocalFile accepts only absence or an exact byte match. An
 		// unreadable/mutated path therefore cannot be mistaken for absence and
-		// deleted as though this run still owned it.
-		if err := connector.RemoveLocalFile(profile, intent.AnchorPath, intent.AnchorPEM); err != nil {
-			return report, fmt.Errorf("relay: remove trust anchor: %w", err)
+		// deleted as though this run still owned it. The file holds the
+		// re-encoded certificate; one an earlier agent installed holds the
+		// intent's own bytes, which differ only in line layout.
+		if err := connector.RemoveLocalFile(profile, intent.AnchorPath, anchorPEM); err != nil {
+			if bytes.Equal(anchorPEM, intent.AnchorPEM) {
+				return report, fmt.Errorf("relay: remove trust anchor: %w", err)
+			}
+			if legacyErr := connector.RemoveLocalFile(profile, intent.AnchorPath, intent.AnchorPEM); legacyErr != nil {
+				return report, fmt.Errorf("relay: remove trust anchor: %w", err)
+			}
 		}
 		if _, readErr := reader.ReadFile(intent.AnchorPath); readErr == nil {
 			return report, errors.New("relay: trust anchor remained after removal")

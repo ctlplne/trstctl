@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -146,5 +147,11 @@ func (d *issuanceDispatcher) issueEndpointCSRExternal(
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, nil, "", "", errors.New("server: selected external CA returned no leaf certificate")
 	}
-	return pem.EncodeToMemory(block), append([]byte(nil), rest...), "", "issued", nil
+	// The leaf and chain go to hosts as files. Only certificates go on: PEM
+	// headers and any text the CA's response carried around the blocks do not.
+	chain, chainErr := certinfo.CanonicalCertificateChainPEM(rest)
+	if chainErr != nil {
+		return nil, nil, "", "", errors.New("server: selected external CA returned a chain that is not certificates")
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes}), chain, "", "issued", nil
 }

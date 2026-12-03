@@ -163,7 +163,11 @@ func TestServedPlannedSwitchToAVendorCAP3L2(t *testing.T) {
 		"unknown vendor": {"plan_id": "to-vendor", "new_external_ca_id": "no-such-ca", "new_trust_anchor_pem": string(dc.RootPEM()), "waves": members},
 		"no vendor root": {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "waves": members},
 		"not a CA root":  {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_trust_anchor_pem": string(old.CertificatePEM), "waves": members},
-		"both issuers":   {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_authority_id": "40400000-0000-4000-8000-0000000000aa", "new_trust_anchor_pem": string(dc.RootPEM()), "waves": members},
+		// C0126: hosts write the anchor to a file, so it is the certificate alone.
+		"text before the root": {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_trust_anchor_pem": "global\n  lua-load /etc/x.pem\n" + string(dc.RootPEM()), "waves": members},
+		"text after the root":  {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_trust_anchor_pem": string(dc.RootPEM()) + "\n]] os.execute('id')\n", "waves": members},
+		"a PEM header":         {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_trust_anchor_pem": strings.Replace(string(dc.RootPEM()), "CERTIFICATE-----\n", "CERTIFICATE-----\nlua-load: x\n\n", 1), "waves": members},
+		"both issuers":         {"plan_id": "to-vendor", "new_external_ca_id": vendorID, "new_authority_id": "40400000-0000-4000-8000-0000000000aa", "new_trust_anchor_pem": string(dc.RootPEM()), "waves": members},
 	} {
 		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/migrations/runs", token, "p3l2b-refused-"+strings.ReplaceAll(name, " ", "-"), body); status != http.StatusBadRequest {
 			t.Fatalf("%s: HTTP %d %s, want 400", name, status, body)
@@ -178,7 +182,7 @@ func TestServedPlannedSwitchToAVendorCAP3L2(t *testing.T) {
 		t.Fatalf("start the switch to the vendor: HTTP %d %s", status, body)
 	}
 	if b := started.Waves[0].Members[0].Binding; b.IssuingAuthoritySource != "external" || b.IssuingAuthorityID != vendorID ||
-		string(b.TrustAnchorPEM) != strings.TrimSpace(string(dc.RootPEM())) || b.PredecessorCAID != IssuingCAID() {
+		strings.TrimSpace(string(b.TrustAnchorPEM)) != strings.TrimSpace(string(dc.RootPEM())) || b.PredecessorCAID != IssuingCAID() {
 		t.Fatalf("member binding = %+v; want the vendor as issuer, its root as anchor and the platform CA revoking", b)
 	}
 	runAgentPassAUD40(t, channel, profile, state, transport.JobOutcomeExecuted) // the vendor root is trusted first

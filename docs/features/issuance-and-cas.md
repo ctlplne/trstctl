@@ -606,7 +606,10 @@ would revoke each predecessor (`external_ca_id`, `ca_name`), and the cohort plan
 `issuer_ca_id` selects by an external CA too. A switch can also move to a vendor CA
 (P3-L2): start it with `new_external_ca_id` (an available CA from the external CA
 registry) and `new_trust_anchor_pem` (that vendor's root) instead of `new_authority_id`,
-or choose it under **Vendor CAs** on the Migration page with its root pasted. Every host
+or choose it under **Vendor CAs** on the Migration page with its root pasted. The root is
+exactly one CA certificate PEM block: text around the block, PEM headers and further
+blocks are refused (HTTP 400), and each host writes the certificate re-encoded, so the
+file holds nothing but the certificate. Every host
 member trusts and reads back the vendor root first; then the host generates its key and
 the vendor signs its certificate request, the endpoint is verified serving the vendor's
 chain, and the predecessor is revoked as for any switch. Only host members can move to
