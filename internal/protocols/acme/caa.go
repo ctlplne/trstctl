@@ -97,6 +97,13 @@ func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) 
 			issue = append(issue, r)
 		case "issuewild":
 			issuewild = append(issuewild, r)
+		case "iodef":
+		default:
+			// RFC 8659 section 4.1: an unknown property with the issuer-critical
+			// flag set forbids issuance (C0084).
+			if r.Flag&0x80 != 0 {
+				return inspection, fmt.Errorf("acme: CAA at %s has an unrecognized critical property %q", inspection.GoverningName, r.Tag)
+			}
 		}
 	}
 	relevant := issue

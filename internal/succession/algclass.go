@@ -53,3 +53,17 @@ func IsStrengthDowngrade(pred, succ crypto.Algorithm) bool {
 	}
 	return sc < pc
 }
+
+// PostureClassOf is the event-class hint (ClassClassical, ClassHybrid or
+// ClassPurePQ) for an algorithm, derived from its registry strength class. An
+// unknown algorithm is classical, never pure-PQC (N0270).
+func PostureClassOf(alg crypto.Algorithm) string {
+	switch classByAlg[alg] {
+	case StrengthPurePQ:
+		return ClassPurePQ
+	case StrengthHybrid:
+		return ClassHybrid
+	default:
+		return ClassClassical
+	}
+}

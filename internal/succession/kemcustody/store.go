@@ -50,7 +50,7 @@ func (s *Store) GenerateSuccessorKEM(_ context.Context, handle string, protoAlg 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if existing, ok := s.keys[handle]; ok {
+	if existing, ok := s.keys[cacheKey(handle)]; ok {
 		return existingKEMResult(handle, protoAlg, alg, existing)
 	}
 	if s.dir != "" {
@@ -64,7 +64,7 @@ func (s *Store) GenerateSuccessorKEM(_ context.Context, handle string, protoAlg 
 			if existing == nil {
 				return signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, fmt.Errorf("kem custody: handle %q vanished during replay", handle)
 			}
-			s.keys[handle] = existing
+			s.keys[cacheKey(handle)] = existing
 			return existingKEMResult(handle, protoAlg, alg, existing)
 		}
 	}
@@ -78,7 +78,7 @@ func (s *Store) GenerateSuccessorKEM(_ context.Context, handle string, protoAlg 
 			return signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, err
 		}
 	}
-	s.keys[handle] = key
+	s.keys[cacheKey(handle)] = key
 	return protoAlg, append([]byte(nil), key.Public().DER...), nil
 }
 
@@ -183,9 +183,9 @@ func (s *Store) ZeroizeKey(_ context.Context, handle string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if key, ok := s.keys[handle]; ok {
+	if key, ok := s.keys[cacheKey(handle)]; ok {
 		key.Destroy()
-		delete(s.keys, handle)
+		delete(s.keys, cacheKey(handle))
 	}
 	if s.dir == "" {
 		return nil
@@ -207,7 +207,16 @@ func (s *Store) DestroyAll() {
 }
 
 func (s *Store) lookupLocked(handle string) (*pqc.KEMPrivateKey, error) {
-	if key, ok := s.keys[handle]; ok {
+	if key, ok := s.keys[cacheKey(handle)]; ok {
+		if s.dir != "" {
+			// A key another replica zeroized (its file is gone) must not stay
+			// usable from this replica's memory (N0280).
+			if exists, err := s.fileExists(handle); err == nil && !exists {
+				key.Destroy()
+				delete(s.keys, cacheKey(handle))
+				return nil, fmt.Errorf("kem custody: unknown handle %q", handle)
+			}
+		}
 		return key, nil
 	}
 	if s.dir == "" {
@@ -220,7 +229,7 @@ func (s *Store) lookupLocked(handle string) (*pqc.KEMPrivateKey, error) {
 	if key == nil {
 		return nil, fmt.Errorf("kem custody: unknown handle %q", handle)
 	}
-	s.keys[handle] = key
+	s.keys[cacheKey(handle)] = key
 	return key, nil
 }
 
@@ -348,3 +357,8 @@ func sanitizeHandle(h string) string {
 	}
 	return b.String()
 }
+
+// cacheKey is the in-memory key for a handle: the same name the file gets, so a
+// handle spelled differently but stored in the same file shares one entry and a
+// zeroize clears every alias (N0280).
+func cacheKey(handle string) string { return sanitizeHandle(handle) }

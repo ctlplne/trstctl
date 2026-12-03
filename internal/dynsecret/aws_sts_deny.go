@@ -139,7 +139,7 @@ func (b *AWSSTSBackend) RevokeMethod(ctx context.Context, ref string) (string, e
 	}); err != nil {
 		if b.cutoffWhenFull && errors.Is(err, errAWSIAMLimitExceeded) {
 			// N3-L2: the role's inline policies are full.
-			if err := b.denyBeforeCutoff(ctx, roleName, issued.RoleARN, now); err != nil {
+			if err := b.denyBeforeCutoff(ctx, roleName, issued.RoleARN, awsSTSCutoffFor(issued, now)); err != nil {
 				return "", fmt.Errorf("dynsecret aws-sts: role %s's inline policies are full, and the cutoff fallback failed: %w", roleName, err)
 			}
 			return RevocationMethodDenyPolicy, nil
@@ -366,4 +366,21 @@ func (b *AWSSTSBackend) denyIdentity() *AWSIAMBackend {
 		return b.denySTS
 	}
 	return b.query
+}
+
+// awsSTSCutoffSkew keeps the cutoff clear of clock skew between the control
+// plane and AWS (N0176).
+const awsSTSCutoffSkew = 30 * time.Second
+
+// awsSTSCutoffFor is the aws:TokenIssueTime cutoff that must cover the revoked
+// session: later than both the local clock and the session's AWS-side issue
+// time (Expiration minus the requested duration), plus a skew margin.
+func awsSTSCutoffFor(ref awsSTSRef, now time.Time) time.Time {
+	cutoff := now
+	if ref.DurationSeconds > 0 {
+		if issue := ref.Expiration.Add(-time.Duration(ref.DurationSeconds) * time.Second); issue.After(cutoff) {
+			cutoff = issue
+		}
+	}
+	return cutoff.Add(awsSTSCutoffSkew)
 }

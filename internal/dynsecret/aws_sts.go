@@ -113,6 +113,9 @@ type awsSTSRef struct {
 	// RoleChaining records that the session was issued able to assume other
 	// roles (N3-L3), so its revocation waits for a chained session too.
 	RoleChaining bool `json:"role_chaining,omitempty"`
+	// DurationSeconds is the requested session length, so the AWS-side issue
+	// time is Expiration minus it (N0176).
+	DurationSeconds int `json:"duration_seconds,omitempty"`
 }
 
 // NewAWSSTSBackend builds a bounded AssumeRole issuer. It does not create IAM
@@ -255,7 +258,7 @@ func (b *AWSSTSBackend) CreateCredential(ctx context.Context, req GenerateReques
 	}
 	refBytes, err := json.Marshal(awsSTSRef{
 		RoleARN: roleARN, SessionName: session, AssumedRoleID: response.Result.AssumedRoleUser.ID,
-		AccessKeyID: issued.AccessKeyID, Expiration: expiration, RoleChaining: b.roleChaining,
+		AccessKeyID: issued.AccessKeyID, Expiration: expiration, RoleChaining: b.roleChaining, DurationSeconds: seconds,
 	})
 	if err != nil {
 		return "", nil, err

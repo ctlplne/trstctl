@@ -869,3 +869,5 @@ glossary: [ACME](../glossary.md), [certificate](../glossary.md), [CSR](../glossa
 [CA](../glossary.md)
 
 **Covers:** F5, F69, F70, F71, F72, F73, F74
+
+Order identifiers must be hostnames (an optional leading `*.` for wildcards, which are validated only through DNS challenges), and a JWS with both `kid` and `jwk` is refused.

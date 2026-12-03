@@ -19,6 +19,7 @@ var (
 	ErrEpochNotIncrement      = errors.New("succession: epoch must equal predecessor_epoch + 1")
 	ErrEpochNotMonotonic      = errors.New("succession: epoch not strictly increasing along chain")
 	ErrChainAnchor            = errors.New("succession: chain does not anchor to genesis / linkage broken")
+	ErrChainRevoked           = errors.New("succession: a record follows a revocation tombstone")
 	ErrDowngrade              = errors.New("succession: chain head epoch <= last-accepted (downgrade)")
 	ErrGenesisAttestation     = errors.New("succession: genesis trust-root attestation invalid or missing")
 	ErrRecordFieldMismatch    = errors.New("succession: v2 record field does not match its committed value")
@@ -103,7 +104,18 @@ func VerifyChain(genesis GenesisRecord, chain []SuccessionRecord, lastAccepted u
 	prevEpoch := genesis.Epoch
 	prevPub := genesis.PublicKey
 	prevAlg := genesis.Algorithm
+	revoked := false
 	for i, rec := range chain {
+		// A revocation tombstone is terminal: nothing may extend it, or the
+		// revoked key could clear its own revocation (N0067).
+		if revoked {
+			return fmt.Errorf("record %d: %w", i, ErrChainRevoked)
+		}
+		// Every record names the anchored identity; a validly signed record for
+		// another identity, tenant or scope is not part of this chain (N0266).
+		if rec.Fields.IdentityID != genesis.IdentityID || rec.Fields.TenantID != genesis.TenantID || rec.Fields.DeploymentScope != genesis.DeploymentScope {
+			return fmt.Errorf("record %d: %w (identity, tenant or deployment scope differs from genesis)", i, ErrChainAnchor)
+		}
 		// Structural chain checks run BEFORE signature verification so that an
 		// inconsistent-but-validly-signed record yields a specific epoch/anchor
 		// error rather than being masked by a commitment/signature mismatch (the
@@ -130,6 +142,7 @@ func VerifyChain(genesis GenesisRecord, chain []SuccessionRecord, lastAccepted u
 		prevEpoch = rec.Fields.Epoch
 		prevPub = rec.Fields.SuccessorPub
 		prevAlg = rec.Fields.SuccessorAlg
+		revoked = rec.Fields.RecordType == RecRevocation
 	}
 	// The downgrade check must NOT be skipped for an empty chain. That exemption
 	// was the whole attack: a relying party that has durably accepted epoch 5

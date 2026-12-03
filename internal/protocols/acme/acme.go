@@ -688,6 +688,24 @@ func defaultChallengeTypes() []string {
 }
 
 func (s *Server) challengeTypesForDomain(ctx context.Context, domain, profileName string) ([]string, error) {
+	challengeTypes, err := s.challengeTypesForDomainUnfiltered(ctx, domain, profileName)
+	if err != nil || !strings.HasPrefix(domain, "*.") {
+		return challengeTypes, err
+	}
+	// C0452: a wildcard name is provable only through DNS (RFC 8555 section 8.3).
+	filtered := challengeTypes[:0:0]
+	for _, t := range challengeTypes {
+		if t == ChallengeDNS01 || t == ChallengeDNSPersist01 {
+			filtered = append(filtered, t)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("%w for %q", errDVMethodNotAllowed, domain)
+	}
+	return filtered, nil
+}
+
+func (s *Server) challengeTypesForDomainUnfiltered(ctx context.Context, domain, profileName string) ([]string, error) {
 	var challengeTypes []string
 	if s.dvPolicy == nil {
 		challengeTypes = s.offeredChallengeTypes()
@@ -1005,6 +1023,13 @@ func (s *Server) jwsWithAccountLock(h jwsHandler, exclusive bool) http.HandlerFu
 		msg, err := jose.ParseACMEJWS(body)
 		if err != nil {
 			s.problem(w, r, http.StatusBadRequest, "malformed", err.Error())
+			return
+		}
+		// RFC 8555 section 6.2: "jwk" and "kid" are mutually exclusive. A header
+		// carrying both would be verified with the kid account's key while a
+		// handler reads the unverified jwk member (C0451).
+		if msg.Protected.Kid != "" && len(msg.Protected.JWK) > 0 {
+			s.problem(w, r, http.StatusBadRequest, "malformed", "JWS protected header must not carry both jwk and kid")
 			return
 		}
 		// RFC 8555 §6.4/6.4.1 binds the signed protected "url" string to
@@ -1507,6 +1532,11 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	if owner := s.accounts[o.accountURL]; owner != nil {
 		owner.ordered = true
 	}
+	// Count the order against the credential only once it exists (B4), and while
+	// s.mu is still held so a concurrent newOrder sees it (M0053).
+	if eabCred != nil {
+		eabCred.recordOrder(time.Now())
+	}
 	orderURL := base + "/acme/order/" + o.id
 	s.mu.Unlock()
 
@@ -1517,12 +1547,6 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the challenge mail could not be queued", err)
 			return
 		}
-	}
-
-	// Count the order against the credential only once it exists, so a rejected
-	// or failed order does not consume quota an operator granted (B4).
-	if eabCred != nil {
-		eabCred.recordOrder(time.Now())
 	}
 
 	w.Header().Set("Location", orderURL)
@@ -1639,7 +1663,12 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			_ = cleanup(context.WithoutCancel(r.Context()))
 		}
 		if validateErr != nil {
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+validateErr.Error())
+			// C0450: the cause (resolver or SSRF-guard text) stays server-side.
+			detail := "challenge validation failed"
+			if ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01 {
+				detail += ": " + validateErr.Error()
+			}
+			s.problem(w, r, http.StatusBadRequest, "unauthorized", detail)
 			return
 		}
 	}
@@ -2633,7 +2662,7 @@ func csrIdentifiersMatchOrder(csrDER []byte, authorized []string) error {
 		requested[normalizeACMEIdentifier(cn)] = true
 	}
 	// Any non-DNS SAN is outside what an ACME dns identifier can authorize.
-	if len(ids.IPAddresses) > 0 || len(ids.EmailAddresses) > 0 || len(ids.URIs) > 0 {
+	if len(ids.IPAddresses) > 0 || len(ids.EmailAddresses) > 0 || len(ids.SmtpUTF8Mailboxes) > 0 || len(ids.URIs) > 0 {
 		return errors.New("acme: finalize CSR requests identifiers the order did not authorize")
 	}
 	allowed := map[string]bool{}

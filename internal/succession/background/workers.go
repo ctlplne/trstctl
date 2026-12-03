@@ -503,7 +503,7 @@ func (w *retirementWorker) evaluatePolicy(ctx context.Context, client *signing.C
 		Successor: retirement.Successor{
 			Epoch:        successorRec.Epoch,
 			Algorithm:    successorRec.SuccessorAlg,
-			Class:        succession.ClassPurePQ,
+			Class:        succession.PostureClassOf(crypto.Algorithm(successorRec.SuccessorAlg)),
 			PublicKeyDER: successorRec.SuccessorPub,
 		},
 		RetiredAlg:    successorRec.PredecessorAlg,

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -152,6 +153,9 @@ func ParseOrderRequest(payload []byte) (OrderRequest, error) {
 				return OrderRequest{}, fmt.Errorf("acme: identifier %d is too long", i)
 			}
 			canonical = strings.ToLower(strings.TrimSuffix(id.Value, "."))
+			if !validDNSIdentifier(canonical) {
+				return OrderRequest{}, fmt.Errorf("acme: identifier %d is not a valid DNS name", i)
+			}
 		} else {
 			var err error
 			canonical, err = NormalizeEmailIdentifier(id.Value)
@@ -170,6 +174,37 @@ func ParseOrderRequest(payload []byte) (OrderRequest, error) {
 		return OrderRequest{}, fmt.Errorf("acme: replaces is not a valid certificate identifier")
 	}
 	return out, nil
+}
+
+// validDNSIdentifier reports whether name is a hostname with an optional single
+// leading "*." label: dot-separated labels of 1-63 letters, digits, hyphens or
+// underscores (no leading or trailing hyphen), at most 253 octets, and not an
+// IP literal. It refuses the port, path, query, fragment, userinfo and
+// whitespace characters that would otherwise reach the HTTP-01 fetch URL and
+// the EAB suffix match (C0450).
+func validDNSIdentifier(name string) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	host := strings.TrimPrefix(name, "*.")
+	if host == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Domains returns the identifier values in order.

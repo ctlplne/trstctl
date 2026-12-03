@@ -3,6 +3,7 @@
 package dynsecret
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,8 +127,11 @@ func keepProgress(found []DecoyFailedLogin, cursor DecoyLogCursor, err error) ([
 // the refusals on its complete lines, the cursor after them, and whether the
 // read reached the end of the file.
 func readDecoyAuthLog(ctx context.Context, conn decoyLogQueryer, cursor DecoyLogCursor, roles map[string]bool) ([]DecoyFailedLogin, DecoyLogCursor, bool, error) {
-	var chunk *string
-	if err := conn.QueryRow(ctx, `SELECT pg_read_file($1, $2, $3, true)`, cursor.File, cursor.Offset, int64(decoyAuthLogChunk)).Scan(&chunk); err != nil {
+	// The binary variant: the text one raises an error for a chunk that is not
+	// valid in the database encoding or ends inside a multibyte character, which
+	// stalled the cursor forever (N0183).
+	var chunk *[]byte
+	if err := conn.QueryRow(ctx, `SELECT pg_read_binary_file($1, $2, $3, true)`, cursor.File, cursor.Offset, int64(decoyAuthLogChunk)).Scan(&chunk); err != nil {
 		return nil, cursor, false, fmt.Errorf("dynsecret postgres: read the server log: %w", err)
 	}
 	if chunk == nil {
@@ -135,7 +139,7 @@ func readDecoyAuthLog(ctx context.Context, conn decoyLogQueryer, cursor DecoyLog
 		return nil, cursor, true, nil
 	}
 	data := *chunk
-	end := strings.LastIndexByte(data, '\n')
+	end := bytes.LastIndexByte(data, '\n')
 	if end < 0 {
 		if len(data) >= decoyAuthLogChunk {
 			// One line longer than the bound: skip it rather than stall.
@@ -144,7 +148,7 @@ func readDecoyAuthLog(ctx context.Context, conn decoyLogQueryer, cursor DecoyLog
 		}
 		return nil, cursor, true, nil
 	}
-	found := parseDecoyAuthLog(data[:end], roles)
+	found := parseDecoyAuthLog(string(data[:end]), roles)
 	cursor.Offset += int64(end + 1)
 	return found, cursor, len(data) < decoyAuthLogChunk, nil
 }

@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -475,6 +476,12 @@ type MySQLBackend struct {
 	accountHost    string
 	usernamePrefix string
 	access         DatabaseRoleAccess
+
+	// lastSignInRead is when the previous successful sign-in collection ended;
+	// a connection seen now cannot have started before it unless an earlier read
+	// already reported it (N0064).
+	signInMu       sync.Mutex
+	lastSignInRead time.Time
 }
 
 // NewMySQLBackend builds a MySQL dynamic-secret backend.

@@ -48,9 +48,22 @@ func (r DNSCAAResolver) LookupCAA(ctx context.Context, name string) ([]CAARecord
 	msg := new(dns.Msg)
 	msg.SetQuestion(dns.Fqdn(name), dns.TypeCAA)
 	msg.RecursionDesired = true
+	msg.SetEdns0(1232, true)
 	resp, _, err := client.ExchangeContext(ctx, msg, server)
 	if err != nil {
 		return nil, err
+	}
+	if resp != nil && resp.Truncated {
+		// C0084: a truncated answer is partial; retry over TCP and fail closed
+		// if even that is truncated.
+		tcp := &dns.Client{Net: "tcp", Timeout: client.Timeout}
+		resp, _, err = tcp.ExchangeContext(ctx, msg, server)
+		if err != nil {
+			return nil, err
+		}
+		if resp != nil && resp.Truncated {
+			return nil, fmt.Errorf("acme: CAA response for %s is truncated over TCP", name)
+		}
 	}
 	if resp == nil {
 		return nil, fmt.Errorf("acme: empty CAA response for %s", name)

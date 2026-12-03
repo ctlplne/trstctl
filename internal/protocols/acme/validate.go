@@ -4,6 +4,7 @@ package acme
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,6 +57,9 @@ type HTTP01Validator struct {
 func (v HTTP01Validator) Validate(ctx context.Context, challengeType, domain, token, keyAuth string) error {
 	if challengeType != ChallengeHTTP01 {
 		return fmt.Errorf("acme: HTTP01Validator cannot validate %q", challengeType)
+	}
+	if strings.HasPrefix(domain, "*.") {
+		return errors.New("acme: http-01 cannot validate a wildcard identifier")
 	}
 	client := v.Client
 	if client == nil {

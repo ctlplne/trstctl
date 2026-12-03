@@ -133,6 +133,9 @@ func (b *MySQLBackend) ReadSignIns(ctx context.Context, accounts []string, since
 	}
 	defer func() { _ = rows.Close() }()
 	now := time.Now().UTC()
+	b.signInMu.Lock()
+	earliest := mysqlSignInEarliest(since.UTC(), b.lastSignInRead)
+	b.signInMu.Unlock()
 	var out []pamsignin.SignIn
 	for rows.Next() {
 		var user, host, id, booted string
@@ -148,13 +151,25 @@ func (b *MySQLBackend) ReadSignIns(ctx context.Context, accounts []string, since
 		// The connection id is unique for one server start: the reference
 		// names both, so a later collection seeing it again is the same
 		// sign-in.
-		out = append(out, pamsignin.SignIn{Account: user, At: now, Earliest: since.UTC(), Source: host, Method: "database",
+		out = append(out, pamsignin.SignIn{Account: user, At: now, Earliest: earliest, Source: host, Method: "database",
 			Ref: "connection " + id + " since " + booted})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
+	b.signInMu.Lock()
+	b.lastSignInRead = now
+	b.signInMu.Unlock()
 	return out, CollectorMySQLThreads, nil
+}
+
+// mysqlSignInEarliest narrows a connection's possible start to the end of the
+// previous collection when there was one, instead of the whole lookback (N0064).
+func mysqlSignInEarliest(since, lastRead time.Time) time.Time {
+	if lastRead.After(since) {
+		return lastRead
+	}
+	return since
 }
 
 // mssqlSignIns are the user sessions of the named logins a SQL Server holds

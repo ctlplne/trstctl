@@ -197,7 +197,7 @@ func TestAWSSTSDenyBeforeCutoffWhenTheQuotaIsFullN3L2(t *testing.T) {
 		t.Fatalf("the revocation past the quota = %q %v; want the cutoff fallback", method, err)
 	}
 	inline, managed, attached := d.snapshot()
-	cutoff := now.Add(time.Second)
+	cutoff := now.Add(awsSTSCutoffSkew + time.Second) // N0176: a skew margin past now
 	if len(attached) != 1 || !awsSTSCutoffHolds(managed[attached[0]], cutoff) || !strings.Contains(attached[0], ":policy/trstctl/"+awsSTSCutoffPolicyName("trstctl-reader", cutoff)) {
 		t.Fatalf("attached %v managed %v; want one cutoff policy at %s", attached, managed, cutoff)
 	}
@@ -215,7 +215,7 @@ func TestAWSSTSDenyBeforeCutoffWhenTheQuotaIsFullN3L2(t *testing.T) {
 		t.Fatalf("the later revocation = %q %v", method, err)
 	}
 	inline, managed, attached = d.snapshot()
-	if len(attached) != 1 || len(managed) != 1 || !awsSTSCutoffHolds(managed[attached[0]], later.Add(time.Second)) {
+	if len(attached) != 1 || len(managed) != 1 || !awsSTSCutoffHolds(managed[attached[0]], later.Add(awsSTSCutoffSkew+time.Second)) {
 		t.Fatalf("after the later cutoff: attached %v managed %v; want only the later cutoff", attached, managed)
 	}
 	if len(inline) != 2 {

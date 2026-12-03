@@ -283,7 +283,16 @@ func (s *Server) runBounded(ctx context.Context, fn func(context.Context) ([]byt
 		err error
 	}
 	done := make(chan res, 1)
-	if err := s.pool.Submit(func() { d, e := fn(ctx); done <- res{d, e} }); err != nil {
+	if err := s.pool.Submit(func() {
+		// C0149: always deliver, so a panicking task cannot pin the waiter.
+		defer func() {
+			if rec := recover(); rec != nil {
+				done <- res{nil, fmt.Errorf("protocol task panicked: %v", rec)}
+			}
+		}()
+		d, e := fn(ctx)
+		done <- res{d, e}
+	}); err != nil {
 		return nil, bulkhead.ErrRejected
 	}
 	r := <-done

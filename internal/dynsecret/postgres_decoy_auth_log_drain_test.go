@@ -15,17 +15,19 @@ import (
 type fakeDecoyLog struct {
 	files map[string]string
 	reads int
+	sql   string
 }
 
-type fakeDecoyRow struct{ chunk *string }
+type fakeDecoyRow struct{ chunk *[]byte }
 
 func (r fakeDecoyRow) Scan(dest ...any) error {
-	*(dest[0].(**string)) = r.chunk
+	*(dest[0].(**[]byte)) = r.chunk
 	return nil
 }
 
-func (f *fakeDecoyLog) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+func (f *fakeDecoyLog) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	f.reads++
+	f.sql = sql
 	file, offset, length := args[0].(string), args[1].(int64), args[2].(int64)
 	data, ok := f.files[file]
 	if !ok {
@@ -35,7 +37,7 @@ func (f *fakeDecoyLog) QueryRow(_ context.Context, _ string, args ...any) pgx.Ro
 		offset = int64(len(data))
 	}
 	end := min(offset+length, int64(len(data)))
-	chunk := data[offset:end]
+	chunk := []byte(data[offset:end])
 	return fakeDecoyRow{&chunk}
 }
 
@@ -91,5 +93,19 @@ func TestDecoyAuthLogReadIsBoundedPerCall(t *testing.T) {
 	}
 	if fake.reads != decoyAuthLogMaxChunks || cursor.Offset >= int64(len(big)) {
 		t.Fatalf("reads=%d offset=%d of %d; want the budget to stop the call before the end", fake.reads, cursor.Offset, len(big))
+	}
+}
+
+// N0183: a chunk with bytes that are not valid text is read through the binary
+// function and does not stall the cursor.
+func TestN0183InvalidEncodingChunkDoesNotStallTheWatcher(t *testing.T) {
+	log := "{\"message\":\"bad \xff\xfe bytes\"}\n" + decoyRefusalLine("decoy_admin")
+	fake := &fakeDecoyLog{files: map[string]string{"log/pg.json": log}}
+	found, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/pg.json", DecoyLogCursor{}, map[string]bool{"decoy_admin": true})
+	if err != nil || len(found) != 1 || cursor.Offset != int64(len(log)) {
+		t.Fatalf("found %d, offset %d, err %v", len(found), cursor.Offset, err)
+	}
+	if !strings.Contains(fake.sql, "pg_read_binary_file") {
+		t.Fatalf("query %q does not use the binary read", fake.sql)
 	}
 }

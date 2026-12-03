@@ -5,8 +5,10 @@ package acme
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
@@ -32,6 +34,9 @@ type TLSALPN01Validator struct {
 func (v TLSALPN01Validator) Validate(ctx context.Context, challengeType, domain, token, keyAuth string) error {
 	if challengeType != ChallengeTLSALPN01 {
 		return fmt.Errorf("acme: TLSALPN01Validator cannot validate %q", challengeType)
+	}
+	if strings.HasPrefix(domain, "*.") {
+		return errors.New("acme: tls-alpn-01 cannot validate a wildcard identifier")
 	}
 	prober := v.Prober
 	if prober == nil {
