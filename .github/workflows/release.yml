@@ -56,6 +56,7 @@ jobs:
       - name: Verify required CI/security checks are green for this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          TRSTCTL_REQUIRED_CHECKS_PROFILE: release
           TRSTCTL_REQUIRED_CHECKS_ATTEMPTS: "240"
           TRSTCTL_REQUIRED_CHECKS_SLEEP_SECONDS: "20"
         run: scripts/ci/verify-required-checks.sh

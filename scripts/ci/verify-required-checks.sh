@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="${TRSTCTL_REQUIRED_CHECKS_ROOT:-.}"
 policy="${TRSTCTL_REQUIRED_CHECKS_POLICY:-${root}/.github/branch-protection.json}"
+profile="${TRSTCTL_REQUIRED_CHECKS_PROFILE:-main}"
 attempts="${TRSTCTL_REQUIRED_CHECKS_ATTEMPTS:-1}"
 sleep_seconds="${TRSTCTL_REQUIRED_CHECKS_SLEEP_SECONDS:-10}"
 
@@ -56,7 +57,23 @@ fetch_check_runs_json() {
 			end'
 }
 
-required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
+case "$profile" in
+	main)
+		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
+		;;
+	release)
+		required="$(jq -r '
+			.required_status_checks.contexts
+			| if type == "array" and index("scheduled gates / nightly freshness") != null then
+				.[] | select(. != "scheduled gates / nightly freshness")
+			else error("release policy requires the main nightly freshness context") end
+		' "$policy")"
+		;;
+	*)
+		echo "unknown required-checks profile: ${profile}" >&2
+		exit 2
+		;;
+esac
 if [ -z "$required" ]; then
 	echo "no required checks in ${policy}" >&2
 	exit 2

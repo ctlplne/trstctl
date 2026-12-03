@@ -92,6 +92,11 @@ needs it, always runs and fails unless it succeeded.
 | `secret scan (gitleaks)` | `security.yml` | No committed secrets |
 | `container image scan (Trivy)` | `security.yml` | Image vulnerability scan |
 
+The release preflight uses the `release` check profile from the same required
+context list. That profile excludes only `scheduled gates / nightly freshness`:
+scheduled evidence remains visible and required for changes to `main`, while a
+release waits for every other listed CI and security check on its exact commit.
+
 CodeQL (`codeql.yml`) also runs on every PR. Its check name is a build-matrix
 template (`analyze (<language>)`), so it's recommended as required but set in the
 GitHub UI, not pinned here by literal name — the sync-test omits matrix-expanded

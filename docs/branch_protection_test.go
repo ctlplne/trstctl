@@ -446,6 +446,7 @@ func TestReleaseRequiresRequiredCheckPreflight(t *testing.T) {
 		"name: required checks / live CI preflight",
 		"checks: read",
 		"statuses: read",
+		"TRSTCTL_REQUIRED_CHECKS_PROFILE: release",
 		"TRSTCTL_REQUIRED_CHECKS_ATTEMPTS",
 		"run: scripts/ci/verify-required-checks.sh",
 	} {
