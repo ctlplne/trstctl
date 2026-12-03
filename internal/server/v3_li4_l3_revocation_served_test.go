@@ -208,6 +208,9 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 		}
 		d.TenantCrypto = access
 		d.TenantKeyDomains = lifecycle
+		// The served-test database holds many tenants; the operator grant a
+		// shared deployment needs is given to all of them here.
+		d.TenantKeyDomainTenants = []string{"*"}
 		d.IdempotencyResultProtector = protector
 	})
 	registerServedTenant(t, h, "V3 LI-4-L3 tenant A")

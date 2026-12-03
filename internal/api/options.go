@@ -218,6 +218,12 @@ func WithTenantKeyDomainLifecycle(service TenantKeyDomainLifecycle) Option {
 	return func(c *config) { c.tenantKeyDomains = service }
 }
 
+// WithTenantKeyDomainPolicy sets who may migrate or rotate a tenant key domain
+// and how often.
+func WithTenantKeyDomainPolicy(policy TenantKeyDomainPolicy) Option {
+	return func(c *config) { c.tenantKeyDomainPolicy = policy }
+}
+
 // WithCommandMAC wires the deployment-wide, crypto-boundary keyed digest used
 // to bind an effect-free review to one authenticated command. It is independent
 // of the optional native secret store and never exposes the underlying key.

@@ -50,6 +50,10 @@ func TestServedDeploymentKEKUnderACloudKMSKeyOD10(t *testing.T) {
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "sign-auth.bin")
 	cfg.Signer.KeyStoreDir = filepath.Join(root, "signer-keys")
 	cfg.CA.CertFile = filepath.Join(root, "issuing-ca.crt")
+	// The served-test database holds many tenants: give the operator grant
+	// a shared deployment needs, and no wait between rotations.
+	cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+	cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 	cfg.Secrets.TenantSealKMSWrappers = []config.TenantSealKMSWrapper{{ID: "kms-a"}}
 
 	adapter, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{Provider: "awskms",

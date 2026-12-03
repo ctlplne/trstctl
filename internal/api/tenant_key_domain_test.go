@@ -156,7 +156,7 @@ func TestTenantKeyDomainMigrateAndUnsealAreTenantScopedAndIdempotent(t *testing.
 		LastTransitionAt:      now, LastTransitionEvidenceRefs: []string{"tenant-history://receipt"},
 	}}
 	handler := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
-		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service))
+		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service), anyTenantMayRewriteItsKeyDomain())
 
 	body := []byte(`{"wrapper_kind":"local_file","wrapper_id":"tenant-a-wrapper"}`)
 	for range 2 {
@@ -199,7 +199,7 @@ func TestTenantKeyDomainMigrateAndUnsealAreTenantScopedAndIdempotent(t *testing.
 func TestTenantKeyDomainMutationsRequireIdempotencyAndExactLocalWrapper(t *testing.T) {
 	service := &fakeTenantKeyDomainLifecycle{}
 	handler := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
-		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service))
+		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service), anyTenantMayRewriteItsKeyDomain())
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, tenantDomainRequest(
@@ -293,7 +293,7 @@ func TestTenantKeyDomainMigratesToASignerHeldHSMWrapper(t *testing.T) {
 		LegacyHistoryExposure: store.TenantKeyLegacyNone,
 	}}
 	handler := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
-		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service))
+		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service), anyTenantMayRewriteItsKeyDomain())
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, tenantDomainRequest(
 		http.MethodPost, "/api/v1/platform/tenant-key-domain/migrate",
@@ -342,7 +342,7 @@ func TestTenantKeyDomainRotateKeepsOrMovesTheWrapperAndReplaysOnce(t *testing.T)
 		LegacyHistoryExposure: store.TenantKeyLegacyExternalArchivesPossible,
 	}}
 	handler := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
-		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service))
+		api.WithInsecureHeaderResolver(), api.WithTenantKeyDomainLifecycle(service), anyTenantMayRewriteItsKeyDomain())
 
 	for range 2 {
 		rec := httptest.NewRecorder()
@@ -393,4 +393,10 @@ func TestTenantKeyDomainRotateKeepsOrMovesTheWrapperAndReplaysOnce(t *testing.T)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("rotate in a conflicting state = %d body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+// anyTenantMayRewriteItsKeyDomain is the operator grant a shared deployment
+// gives a tenant before it may migrate or rotate its key domain.
+func anyTenantMayRewriteItsKeyDomain() api.Option {
+	return api.WithTenantKeyDomainPolicy(api.TenantKeyDomainPolicy{Tenants: []string{"*"}})
 }

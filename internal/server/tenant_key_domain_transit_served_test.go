@@ -46,6 +46,10 @@ func TestServedTenantKeyDomainMigrationAndRotationRewrapTransitKeyrings(t *testi
 	if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x6c}, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The served-test database holds many tenants: give the operator grant
+	// a shared deployment needs, and no wait between rotations.
+	cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+	cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 	cfg.Secrets.TenantSealLocalWrappers = []config.TenantSealLocalWrapper{{ID: "transit-domain-wrapper", File: wrapperPath}}
 	auditKey, err := jose.GenerateRSASigningKey("audit-export")
 	if err != nil {

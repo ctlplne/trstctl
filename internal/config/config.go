@@ -1135,10 +1135,17 @@ type Protocols struct {
 	// authenticated protection identity, so a stolen device credential can
 	// renew only itself. On, an authenticated client may enroll on behalf of
 	// third parties.
-	CMPAllowRAEnrollment bool           `json:"cmp_allow_ra_enrollment,omitempty"`
-	TSACertFile          string         `json:"tsa_cert_file,omitempty"`
-	SPIFFE               SPIFFEProtocol `json:"spiffe"`
-	SSH                  ProtocolToggle `json:"ssh"`
+	CMPAllowRAEnrollment bool `json:"cmp_allow_ra_enrollment,omitempty"`
+	// CMPRenewalEnrollmentProtocols names the enrollment paths whose
+	// certificates from trstctl's own CA may protect a CMP request (C0127).
+	// Unset means ["cmp"]: only a certificate CMP itself issued renews here,
+	// so a short-lived or single-purpose certificate another path issued
+	// cannot be exchanged for a renewable CMP certificate. "est" and "scep"
+	// may be added for devices that move to CMP from those protocols.
+	CMPRenewalEnrollmentProtocols []string       `json:"cmp_renewal_enrollment_protocols,omitempty"`
+	TSACertFile                   string         `json:"tsa_cert_file,omitempty"`
+	SPIFFE                        SPIFFEProtocol `json:"spiffe"`
+	SSH                           ProtocolToggle `json:"ssh"`
 	// SSHUserPrincipals lists the only login names a direct (non-attested) SSH
 	// user certificate may carry (F259). A certificate's principals are the
 	// accounts sshd accepts it for, so without a list any certs:issue caller
@@ -3111,6 +3118,23 @@ type Migrate struct {
 	Auto bool `json:"auto"`
 }
 
+// defaultTenantKeyDomainMinRotationInterval spaces one tenant's key-domain
+// rotations.
+const defaultTenantKeyDomainMinRotationInterval = time.Hour
+
+// TenantKeyDomainMinRotationIntervalDuration parses
+// secrets.tenant_key_domain_min_rotation_interval.
+func (s Secrets) TenantKeyDomainMinRotationIntervalDuration() (time.Duration, error) {
+	if strings.TrimSpace(s.TenantKeyDomainMinRotationInterval) == "" {
+		return defaultTenantKeyDomainMinRotationInterval, nil
+	}
+	d, err := time.ParseDuration(s.TenantKeyDomainMinRotationInterval)
+	if err != nil || d < 0 || d > 720*time.Hour {
+		return 0, errors.New("secrets.tenant_key_domain_min_rotation_interval must be a duration from 0s to 720h")
+	}
+	return d, nil
+}
+
 // defaultKEKRotationSettle is the deployment KEK rotation's default wait.
 const defaultKEKRotationSettle = 2 * time.Minute
 
@@ -3171,6 +3195,17 @@ type Secrets struct {
 	// request and delivery that sealed under the previous generation first
 	// finishes (default 2m; at most 24h).
 	KEKRotationSettle string `json:"kek_rotation_settle,omitempty"`
+	// TenantKeyDomainTenants names the tenants whose keys:write principals
+	// may migrate or rotate their own tenant key domain. Those operations hold
+	// a deployment-wide lock while the shared event history is copied, so every
+	// other tenant waits for them. Unset, the KEK operator tenant may always
+	// run them and any other tenant only while it is the deployment's one
+	// tenant. "*" allows every tenant.
+	TenantKeyDomainTenants []string `json:"tenant_key_domain_tenants,omitempty"`
+	// TenantKeyDomainMinRotationInterval is the shortest time between two
+	// completed migrate or rotate operations of one tenant's key domain
+	// (default 1h; 0s turns the wait off; at most 720h).
+	TenantKeyDomainMinRotationInterval string `json:"tenant_key_domain_min_rotation_interval,omitempty"`
 	// DeletedRetention is how long a deleted application secret is kept,
 	// sealed with its version history, so it can be restored (A236-L4;
 	// default 720h, at most 8760h). 0s keeps none.
@@ -4090,6 +4125,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	}
 	setString(getenv, "TRSTCTL_SECRETS_KEK_OPERATOR_TENANT_ID", &c.Secrets.KEKOperatorTenantID)
 	setString(getenv, "TRSTCTL_SECRETS_KEK_ROTATION_SETTLE", &c.Secrets.KEKRotationSettle)
+	setCSV(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS", &c.Secrets.TenantKeyDomainTenants)
+	setString(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_MIN_ROTATION_INTERVAL", &c.Secrets.TenantKeyDomainMinRotationInterval)
 	setString(getenv, "TRSTCTL_SECRETS_DELETED_RETENTION", &c.Secrets.DeletedRetention)
 	setBool(getenv, "TRSTCTL_SECRETS_ENABLE_API", &c.Secrets.EnableAPI)
 	setString(getenv, "TRSTCTL_SECRETS_AUTH_SECRET_FILE", &c.Secrets.AuthSecretFile)
@@ -4583,6 +4620,7 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setString(getenv, "TRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE", &p.CMPClientTrustAnchorFile)
 	setString(getenv, "TRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE", &p.CMPClientCRLFile)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_CMP_ALLOW_RA_ENROLLMENT", &p.CMPAllowRAEnrollment)
+	setCSV(getenv, "TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS", &p.CMPRenewalEnrollmentProtocols)
 	setString(getenv, "TRSTCTL_PROTOCOLS_TSA_CERT_FILE", &p.TSACertFile)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_ENABLED", &p.SPIFFE.Enabled)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_TENANT_ID", &p.SPIFFE.TenantID)
@@ -5847,6 +5885,22 @@ func validateServedSurfaces(c *Config) []error {
 	}
 	if _, err := c.Secrets.KEKRotationSettleDuration(); err != nil {
 		errs = append(errs, err)
+	}
+	if _, err := c.Secrets.TenantKeyDomainMinRotationIntervalDuration(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, protocol := range c.Protocols.CMPRenewalEnrollmentProtocols {
+		switch protocol {
+		case "cmp", "est", "scep":
+		default:
+			errs = append(errs, fmt.Errorf("protocols.cmp_renewal_enrollment_protocols names %q; it accepts cmp, est and scep", protocol))
+		}
+	}
+	for _, tenant := range c.Secrets.TenantKeyDomainTenants {
+		if tenant != "*" && uuid.Validate(tenant) != nil {
+			errs = append(errs, errors.New(`secrets.tenant_key_domain_tenants entries must be tenant UUIDs or "*"`))
+			break
+		}
 	}
 	if _, err := c.Secrets.DeletedRetentionDuration(); err != nil {
 		errs = append(errs, err)

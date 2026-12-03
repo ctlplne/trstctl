@@ -217,7 +217,12 @@ transaction ID and CSR through the isolated cryptography path, and returns a sig
 signing service. The certificate that protects a client PKIMessage must chain to
 `protocols.cmp_client_trust_anchor_file`. A certificate issued by trstctl's own
 CA must still be in good standing in the tenant's issuance and revocation ledger;
-a revoked or pending certificate cannot renew through CMP. For a certificate
+a revoked or pending certificate cannot renew through CMP. It must also have been
+issued by an enrollment path allowed to renew here: CMP itself unless
+`protocols.cmp_renewal_enrollment_protocols` adds `est` or `scep`. A certificate
+any other path issued (just-in-time, broker, attested, ACME, API) is refused, so a
+short-lived or single-purpose certificate cannot be exchanged for a CMP certificate
+that renews itself. For a certificate
 under an external CA, set `protocols.cmp_client_crl_file` to a local PEM bundle
 of complete, issuer-signed CRLs covering every certificate below the trust
 anchor. The mount rereads this file on each request and refuses enrollment if

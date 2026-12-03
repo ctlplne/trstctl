@@ -216,6 +216,7 @@ type API struct {
 	systemReadout                      SystemReadoutProvider
 	idemProtection                     IdempotencyResultProtectionProvider
 	tenantKeyDomains                   TenantKeyDomainLifecycle
+	tenantKeyDomainPolicy              TenantKeyDomainPolicy
 	deploymentKEK                      DeploymentKEKService
 	tenantCrypto                       tenantseal.Access
 	connectorRegistry                  *connector.Registry
@@ -406,6 +407,7 @@ type config struct {
 	systemReadout              SystemReadoutProvider
 	idemProtection             IdempotencyResultProtectionProvider
 	tenantKeyDomains           TenantKeyDomainLifecycle
+	tenantKeyDomainPolicy      TenantKeyDomainPolicy
 	deploymentKEK              DeploymentKEKService
 	tenantCrypto               tenantseal.Access
 	connectorRegistry          *connector.Registry
@@ -754,6 +756,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		systemReadout:               cfg.systemReadout,
 		idemProtection:              cfg.idemProtection,
 		tenantKeyDomains:            cfg.tenantKeyDomains,
+		tenantKeyDomainPolicy:       cfg.tenantKeyDomainPolicy,
 		deploymentKEK:               cfg.deploymentKEK,
 		tenantCrypto:                cfg.tenantCrypto,
 		connectorRegistry:           cfg.connectorRegistry,

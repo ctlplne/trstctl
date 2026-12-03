@@ -77,6 +77,10 @@ func TestServedDeploymentKEKRotationRewrapsEveryDataKeyWhileServing(t *testing.T
 			t.Fatal(err)
 		}
 		wrappers[id] = path
+		// The served-test database holds many tenants: give the operator grant
+		// a shared deployment needs, and no wait between rotations.
+		cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+		cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 		cfg.Secrets.TenantSealLocalWrappers = append(cfg.Secrets.TenantSealLocalWrappers, config.TenantSealLocalWrapper{ID: id, File: path})
 	}
 	auditKey, err := jose.GenerateRSASigningKey("audit-export")

@@ -110,11 +110,11 @@ func (s *Server) estMTLSClientCertificate(tenantID string) func(context.Context,
 		case "est":
 			return nil
 		case "":
-			minted, err := s.estLedgerMintIsEST(ctx, tenantID, caID, info)
+			minted, err := s.ledgerMintProtocol(ctx, tenantID, caID, info)
 			if err != nil {
 				return fmt.Errorf("server: read the EST client certificate's issuance record: %w", err)
 			}
-			if minted {
+			if minted == "est" {
 				return nil
 			}
 		}
@@ -122,14 +122,15 @@ func (s *Server) estMTLSClientCertificate(tenantID string) func(context.Context,
 	}
 }
 
-// estLedgerMintIsEST reports whether a certificate's CA ledger row was minted by
-// EST enrollment. The inventory row's source is current observation provenance
-// that a later import may relabel, so it proves nothing; the ledger instead binds
+// ledgerMintProtocol names the enrollment protocol that minted a certificate's
+// CA ledger row ("est", "cmp", ...), or "" when no protocol's issuance record
+// proves it. The inventory row's source is current observation provenance that
+// a later import may relabel, so it proves nothing; the ledger instead binds
 // the serial to the event that first created it, never backfilled or replaced,
 // and that event, read back from the log, must be this tenant's issuance record
-// of this certificate from the EST path. A ledger row an older writer recorded
-// without its mint proves nothing either.
-func (s *Server) estLedgerMintIsEST(ctx context.Context, tenantID, caID string, info certinfo.Info) (bool, error) {
+// of this certificate. A ledger row an older writer recorded without its mint
+// proves nothing either.
+func (s *Server) ledgerMintProtocol(ctx context.Context, tenantID, caID string, info certinfo.Info) (string, error) {
 	var mint store.IssuedCertMint
 	var found bool
 	if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -137,25 +138,29 @@ func (s *Server) estLedgerMintIsEST(ctx context.Context, tenantID, caID string, 
 		mint, found, err = s.store.IssuedCertEventTx(ctx, tx, tenantID, caID, info.SerialNumber)
 		return err
 	}); err != nil {
-		return false, err
+		return "", err
 	}
 	if !found || mint.EventID == "" || mint.EventType != projections.EventCertificateRecorded || s.log == nil {
-		return false, nil
+		return "", nil
 	}
 	event, found, err := s.log.EventByID(ctx, mint.EventID)
 	if err != nil || !found {
-		return false, err
+		return "", err
 	}
 	if event.TenantID != tenantID || event.Type != projections.EventCertificateRecorded {
-		return false, nil
+		return "", nil
 	}
 	var recorded projections.CertificateRecorded
 	if err := json.Unmarshal(event.Data, &recorded); err != nil {
-		return false, err
+		return "", err
 	}
-	return recorded.Source == "protocol:est" && strings.EqualFold(recorded.CAID, caID) &&
-		strings.EqualFold(recorded.Serial, info.SerialNumber) &&
-		strings.EqualFold(recorded.Fingerprint, info.SHA256Fingerprint), nil
+	protocol, isProtocol := strings.CutPrefix(recorded.Source, "protocol:")
+	if !isProtocol || !strings.EqualFold(recorded.CAID, caID) ||
+		!strings.EqualFold(recorded.Serial, info.SerialNumber) ||
+		!strings.EqualFold(recorded.Fingerprint, info.SHA256Fingerprint) {
+		return "", nil
+	}
+	return protocol, nil
 }
 
 func (s *Server) serveESTMTLS(ctx context.Context, ln net.Listener, sc *mtls.ServerCert) {

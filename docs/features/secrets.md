@@ -62,6 +62,9 @@ stored DEK and the tenant's event history re-wrapped and both generations
 readable until the switch). Rotation re-wraps DEKs, not payloads, so backups,
 archives, and exports taken before it still open with the previous generation
 through its wrapper. See [configuration](../configuration.md#rotating-a-tenant-domain-key).
+In a deployment with more than one tenant, migrate and rotate need an operator
+grant (`secrets.tenant_key_domain_tenants`) because other tenants wait while
+they run, and one tenant's rotations are spaced an hour apart by default.
 
 The hot-state pass also re-wraps pending provider-revocation credentials, Slack
 bot tokens, and staged recording chunks before the old key can retire.

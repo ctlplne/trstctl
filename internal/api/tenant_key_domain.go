@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -30,6 +31,76 @@ type TenantKeyDomainLifecycle interface {
 	FailSeal(context.Context, string, string) (store.TenantKeyDomain, error)
 	Unseal(context.Context, string) (store.TenantKeyDomain, error)
 	Rotate(context.Context, string, tenantseal.WrapperRef) (store.TenantKeyDomain, error)
+}
+
+// TenantKeyDomainPolicy decides who may migrate or rotate a tenant key domain
+// and how often. Both operations hold a deployment-wide lock while the shared
+// event history is copied, so every other tenant's commands wait for them: a
+// tenant-scoped permission alone must not reach them in a shared deployment.
+type TenantKeyDomainPolicy struct {
+	// OperatorTenantID (secrets.kek_operator_tenant_id) may always run them.
+	OperatorTenantID string
+	// Tenants (secrets.tenant_key_domain_tenants) may run them for their own
+	// domain; "*" allows every tenant.
+	Tenants []string
+	// MinRotationInterval is the shortest time between two completed
+	// operations of one tenant's domain. Zero turns the wait off.
+	MinRotationInterval time.Duration
+	// TenantCountUpToTwo reports whether the deployment has one tenant. With
+	// no operator grant, a tenant may run the operations only while it is the
+	// deployment's one tenant.
+	TenantCountUpToTwo func(context.Context) (int, error)
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+// authorizeTenantKeyDomainRewrite refuses a migrate or rotate the caller's
+// tenant may not run, before any lock is taken.
+func (a *API) authorizeTenantKeyDomainRewrite(ctx context.Context, tenantID string) error {
+	policy := a.tenantKeyDomainPolicy
+	if policy.OperatorTenantID != "" && policy.OperatorTenantID == tenantID {
+		return nil
+	}
+	for _, allowed := range policy.Tenants {
+		if allowed == "*" || allowed == tenantID {
+			return nil
+		}
+	}
+	if len(policy.Tenants) == 0 && policy.OperatorTenantID == "" && policy.TenantCountUpToTwo != nil {
+		count, err := policy.TenantCountUpToTwo(ctx)
+		if err != nil {
+			return errStatus(http.StatusServiceUnavailable, "the deployment's tenants could not be counted")
+		}
+		if count <= 1 {
+			return nil
+		}
+	}
+	return errStatus(http.StatusForbidden, "migrating or rotating a tenant key domain stops other tenants' work while it runs; the operator must name this tenant in secrets.tenant_key_domain_tenants")
+}
+
+// tenantKeyDomainRewriteSpacing refuses a rotation that follows the tenant's
+// last completed one too closely. An operation still in progress is resumed,
+// never refused.
+func (a *API) tenantKeyDomainRewriteSpacing(domain store.TenantKeyDomain) error {
+	interval := a.tenantKeyDomainPolicy.MinRotationInterval
+	if interval <= 0 || domain.OperationStatus != store.TenantKeyOperationCompleted {
+		return nil
+	}
+	last := domain.MigrationCompletedAt
+	if domain.RotatedAt != nil && (last == nil || domain.RotatedAt.After(*last)) {
+		last = domain.RotatedAt
+	}
+	if last == nil {
+		return nil
+	}
+	now := time.Now
+	if a.tenantKeyDomainPolicy.Now != nil {
+		now = a.tenantKeyDomainPolicy.Now
+	}
+	if next := last.Add(interval); now().Before(next) {
+		return errStatus(http.StatusTooManyRequests, "this tenant key domain was rotated recently; the next rotation is allowed after "+next.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 type tenantKeyDomainMigrateRequest struct {
@@ -135,6 +206,9 @@ func (a *API) migrateTenantKeyDomain(w http.ResponseWriter, r *http.Request) {
 		if !knownWrapperKind(req.WrapperKind) || req.WrapperID == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "wrapper_kind must be local_file, pkcs11 or kms and wrapper_id is required")
 		}
+		if err := a.authorizeTenantKeyDomainRewrite(ctx, tenantID); err != nil {
+			return 0, nil, err
+		}
 		domain, err := a.tenantKeyDomains.Migrate(ctx, tenantID, tenantseal.WrapperRef{
 			Kind: req.WrapperKind, ID: req.WrapperID,
 		})
@@ -161,6 +235,22 @@ func (a *API) rotateTenantKeyDomain(w http.ResponseWriter, r *http.Request) {
 		}
 		if ref.Kind != "" && (!knownWrapperKind(ref.Kind) || ref.ID == "") {
 			return 0, nil, errStatus(http.StatusBadRequest, "wrapper_kind must be local_file, pkcs11 or kms with a wrapper_id, or omit both to keep the current wrapper")
+		}
+		if err := a.authorizeTenantKeyDomainRewrite(ctx, tenantID); err != nil {
+			return 0, nil, err
+		}
+		// A tenant with no key domain has nothing to rotate. Answer from the
+		// tenant's own record instead of taking the deployment-wide lock to
+		// find that out.
+		current, err := a.tenantKeyDomains.Status(ctx, tenantID)
+		if errors.Is(err, store.ErrTenantKeyDomainNotFound) {
+			return 0, nil, mapTenantKeyDomainError(tenantseal.ErrLifecycleConflict)
+		}
+		if err != nil {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, "the tenant key-domain status could not be read")
+		}
+		if err := a.tenantKeyDomainRewriteSpacing(current); err != nil {
+			return 0, nil, err
 		}
 		domain, err := a.tenantKeyDomains.Rotate(ctx, tenantID, ref)
 		if err != nil {
@@ -448,6 +538,8 @@ func mapTenantKeyDomainError(err error) error {
 			return errStatus(http.StatusConflict, "tenant cryptographic access failed closed: "+string(status))
 		}
 	}
+	// The caller gets a fixed sentence; the operator needs the cause.
+	slog.Error("api: tenant key-domain lifecycle operation failed", slog.String("error", err.Error()))
 	return errStatus(http.StatusInternalServerError, "tenant key-domain lifecycle operation failed")
 }
 

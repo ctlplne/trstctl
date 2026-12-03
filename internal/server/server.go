@@ -636,6 +636,12 @@ type Deps struct {
 	// lifecycle. Production Run wires it from the same wrapper registry and
 	// result-protection resolver used by every cached mutation response.
 	TenantKeyDomains api.TenantKeyDomainLifecycle
+	// TenantKeyDomainTenants (secrets.tenant_key_domain_tenants) and
+	// TenantKeyDomainMinRotationInterval bound who may migrate or rotate a
+	// tenant key domain and how often; both operations make every other
+	// tenant wait. Production Run sets both from configuration.
+	TenantKeyDomainTenants             []string
+	TenantKeyDomainMinRotationInterval time.Duration
 	// DeploymentKEK is the deployment KEK's served rotation (A198): nil in a
 	// composition without a database and event log. Only principals of
 	// DeploymentKEKOperatorTenantID (secrets.kek_operator_tenant_id) may rotate.
@@ -2164,6 +2170,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithOperationsHealth(s),
 		api.WithValidityReadiness(s),
 		api.WithTenantKeyDomainLifecycle(d.TenantKeyDomains),
+		api.WithTenantKeyDomainPolicy(s.tenantKeyDomainPolicy(d)),
 		api.WithDeploymentKEK(s.deploymentKEKAPI(d)),
 		api.WithTenantCrypto(d.TenantCrypto),
 		api.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence),
@@ -5469,4 +5476,16 @@ func (s *Server) attachSCIMWriteback(d Deps, scimConfig *api.SCIMConfig) {
 	}
 	s.orch.EnableSCIMWriteback(tenants)
 	s.scimWriteback = scimConfig.NewWriteback(api.SCIMWritebackDeps{Store: d.Store, Orchestrator: s.orch, HTTPClient: d.AuthHTTPClient})
+}
+
+// tenantKeyDomainPolicy is who may migrate or rotate a tenant key domain.
+func (s *Server) tenantKeyDomainPolicy(d Deps) api.TenantKeyDomainPolicy {
+	policy := api.TenantKeyDomainPolicy{
+		OperatorTenantID: d.DeploymentKEKOperatorTenantID, Tenants: d.TenantKeyDomainTenants,
+		MinRotationInterval: d.TenantKeyDomainMinRotationInterval,
+	}
+	if s.store != nil {
+		policy.TenantCountUpToTwo = s.store.TenantCountUpToTwo
+	}
+	return policy
 }

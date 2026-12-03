@@ -170,6 +170,10 @@ func runVH85FullRestoreAfterTenantDomainRewrapCR045(t *testing.T, embedded bool)
 		if err := os.WriteFile(wrapperPath, bytes.Repeat([]byte{0x73}, 32), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// The served-test database holds many tenants: give the operator grant
+		// a shared deployment needs, and no wait between rotations.
+		cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+		cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 		cfg.Secrets.TenantSealLocalWrappers = []config.TenantSealLocalWrapper{{ID: wrapperID, File: wrapperPath}}
 	}
 	t.Cleanup(func() { vh85PrepareHook = nil })

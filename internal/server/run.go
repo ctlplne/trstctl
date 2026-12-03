@@ -875,7 +875,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		TrustedProxies:  trustedProxies,
 		Protocols:       protocols, Plugins: pluginCfg,
 		OIDC: cfg.Auth.OIDC, SAML: cfg.Auth.SAML, LDAP: cfg.Auth.LDAP, Kerberos: cfg.Auth.Kerberos, NTLM: cfg.Auth.NTLM, SCIM: cfg.Auth.SCIM,
-		EnableSecretsAPI: vaultCompatRuntimeFromConfig(cfg), KEK: sec.kek, DeploymentKEK: deploymentKEK.rotation, DeploymentKEKOperatorTenantID: cfg.Secrets.KEKOperatorTenantID,
+		EnableSecretsAPI: vaultCompatRuntimeFromConfig(cfg), KEK: sec.kek, DeploymentKEK: deploymentKEK.rotation, DeploymentKEKOperatorTenantID: cfg.Secrets.KEKOperatorTenantID, TenantKeyDomainTenants: cfg.Secrets.TenantKeyDomainTenants, TenantKeyDomainMinRotationInterval: tenantKeyDomainMinRotationInterval(cfg),
 		// A1/V2: without this assignment the sealed keyring never ran in production.
 		TransitKeyringDir:           cfg.Transit.KeyringDir,
 		TenantCrypto:                tenantCrypto,
@@ -2034,4 +2034,13 @@ func secretValidityChecker(cfg config.SecretValidityChecks) *validity.Checker {
 	}
 	return validity.New(validity.Config{Providers: cfg.Providers, Endpoints: cfg.Endpoints, Allowlist: cfg.Allowlist, Rates: cfg.Rates,
 		Client: netsec.SafeClient(10 * time.Second)})
+}
+
+// tenantKeyDomainMinRotationInterval reads the validated setting.
+func tenantKeyDomainMinRotationInterval(cfg *config.Config) time.Duration {
+	interval, err := cfg.Secrets.TenantKeyDomainMinRotationIntervalDuration()
+	if err != nil {
+		return time.Hour
+	}
+	return interval
 }

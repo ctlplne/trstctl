@@ -180,7 +180,7 @@ func TestServedTenantKeyDomainLivesInTheSignerUnderACloudKMSKeyOD10(t *testing.T
 	ctx := context.Background()
 	root := t.TempDir()
 	command, logFile, disabled := servedKMSAdapter(t, root)
-	st := newServerTestStore(t)
+	st := newServedDeploymentKEKCutoverStore(t)
 	const kmsTenant = "66666666-6666-4666-8666-666666666666"
 	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: kmsTenant, Name: "tenant-kms-served", EventSeq: 1}); err != nil {
 		t.Fatal(err)
@@ -194,6 +194,10 @@ func TestServedTenantKeyDomainLivesInTheSignerUnderACloudKMSKeyOD10(t *testing.T
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "sign-auth.bin")
 	cfg.Signer.KeyStoreDir = filepath.Join(root, "signer-keys")
 	cfg.CA.CertFile = filepath.Join(root, "issuing-ca.crt")
+	// The served-test database holds many tenants: give the operator grant
+	// a shared deployment needs, and no wait between rotations.
+	cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+	cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 	cfg.Secrets.TenantSealKMSWrappers = []config.TenantSealKMSWrapper{{ID: "kms-uncached"}, {ID: "kms-cached"}}
 
 	adapter, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{Provider: "awskms",
@@ -252,27 +256,36 @@ func TestServedTenantKeyDomainLivesInTheSignerUnderACloudKMSKeyOD10(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := openHistoryAwareEventLog(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}, st, auditKey)
+	// The event source is opened as production opens it: with the tenant
+	// custody that admits each append.
+	cfg.NATS = config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}
+	signer := runSigner{signer: signing.StaticProvider{C: client}, tokenProvider: authz, topology: config.SignerExternal}
+	secrets, err := loadRunSecrets(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(secrets.Close)
+	custodyCore, err := newRunTenantCustodyCore(cfg, st, secrets.kek, signer.signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, protection, err := openConfiguredEventSourceWithCustody(ctx, cfg, st, auditKey, false, nil, custodyCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = protection.Close() })
 	guard, err := egressGuardFromConfig(cfg.AirGap)
 	if err != nil {
 		_ = log.Close()
 		t.Fatal(err)
 	}
-	secrets, err := loadRunSecrets(cfg)
-	if err != nil {
-		_ = log.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(secrets.Close)
-	signer := runSigner{signer: signing.StaticProvider{C: client}, tokenProvider: authz, topology: config.SignerExternal}
-	deps, err := buildRunDeps(ctx, cfg, st, log, signer, secrets, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, auditKey)
+	deps, err := buildRunDepsWithCustody(ctx, cfg, st, log, signer, secrets,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), guard, custodyCore, auditKey)
 	if err != nil {
 		_ = log.Close()
 		t.Fatalf("production buildRunDeps: %v", err)
 	}
+	deps.eventProtection = protection
 	srv, err := Build(ctx, deps)
 	if err != nil {
 		_ = log.Close()

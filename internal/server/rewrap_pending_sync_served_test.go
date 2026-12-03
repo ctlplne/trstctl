@@ -70,6 +70,9 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 			return tenantseal.NewAccess(reader, d.KEK, registry)
 		}
 		d.TenantKeyDomains = lifecycle
+		// The served-test database holds many tenants; the operator grant a
+		// shared deployment needs is given to all of them here.
+		d.TenantKeyDomainTenants = []string{"*"}
 		d.IdempotencyResultProtector = protector
 		d.TenantSecretSyncTargets = SecretSyncTargetRegistry{servedTestTenant: {
 			"durable-target": secretsync.NewTarget("durable-target", pusher),

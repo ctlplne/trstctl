@@ -47,6 +47,10 @@ func TestServedDeploymentKEKUnderASignerHSMKey(t *testing.T) {
 	cfg.Signer.AuthSecretFile = filepath.Join(root, "sign-auth.bin")
 	cfg.Signer.KeyStoreDir = filepath.Join(root, "signer-keys")
 	cfg.CA.CertFile = filepath.Join(root, "issuing-ca.crt")
+	// The served-test database holds many tenants: give the operator grant
+	// a shared deployment needs, and no wait between rotations.
+	cfg.Secrets.TenantKeyDomainTenants = []string{"*"}
+	cfg.Secrets.TenantKeyDomainMinRotationInterval = "0s"
 	cfg.Secrets.TenantSealPKCS11Wrappers = []config.TenantSealPKCS11Wrapper{{ID: "hsm-a"}}
 
 	hsmKey, err := crypto.RandomBytes(32)

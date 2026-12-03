@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 		CSRVerifier:  issuer.verifyCSR,
 		CSRInspector: issuer.inspectCSRInfo,
 		CheckProtectionCertificate: func(ctx context.Context, req *crypto.CMPRequest) error {
-			return s.checkCMPProtectionCertificate(ctx, sp.cmpTenant, req, cfg.CMPClientCRLFile)
+			return s.checkCMPProtectionCertificate(ctx, sp.cmpTenant, req, cfg.CMPClientCRLFile, cfg.CMPRenewalEnrollmentProtocols)
 		},
 		FailureDiagnosis: func(requestCtx context.Context, diagnosis enrollmentdiag.Diagnosis) {
 			if s.api == nil {
@@ -94,7 +95,13 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 // signed by our CA cannot authenticate CMP once its serial is revoked, pending
 // revocation, or unknown to this tenant. Other trust anchors need their own
 // revocation authority; this check never mistakes them for a platform leaf.
-func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID string, req *crypto.CMPRequest, externalCRLFile string) error {
+//
+// A platform leaf also has to come from an enrollment path the operator allows
+// to renew through CMP (C0127), CMP alone unless configured: its inventory row
+// must match and name that path, as the EST mutual-TLS gate requires. So a
+// just-in-time, broker, attested, ACME or REST-issued certificate cannot be
+// exchanged for a CMP certificate that then renews itself.
+func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID string, req *crypto.CMPRequest, externalCRLFile string, renewalProtocols []string) error {
 	if tenantID == "" || req == nil || len(req.ProtectionCertificateDER) == 0 || s.store == nil {
 		return errors.New("server: CMP protection identity has no tenant, certificate, or standing store")
 	}
@@ -109,6 +116,25 @@ func (s *Server) checkCMPProtectionCertificate(ctx context.Context, tenantID str
 		}
 		if standing != issuedCertGood {
 			return errors.New("server: CMP protection identity is not in good standing")
+		}
+		row, err := s.store.GetCertificateByFingerprint(ctx, tenantID, info.SHA256Fingerprint)
+		if err != nil {
+			return fmt.Errorf("server: CMP protection identity is not in the mount's inventory: %w", err)
+		}
+		if !strings.EqualFold(row.Serial, info.SerialNumber) || row.Status == "revoked" {
+			return errors.New("server: CMP protection identity's inventory row does not match or is revoked")
+		}
+		issuedBy := row.EnrollmentProtocol
+		if issuedBy == "" {
+			if issuedBy, err = s.ledgerMintProtocol(ctx, tenantID, IssuingCAID(), info); err != nil {
+				return fmt.Errorf("server: read CMP protection identity's issuance record: %w", err)
+			}
+		}
+		if len(renewalProtocols) == 0 {
+			renewalProtocols = []string{"cmp"}
+		}
+		if issuedBy == "" || !slices.Contains(renewalProtocols, issuedBy) {
+			return errors.New("server: CMP protection identity was not issued by an enrollment path allowed to renew through CMP")
 		}
 		return nil
 	}

@@ -2823,6 +2823,8 @@ cryptography lives behind the platform's single crypto boundary.
 | --- | --- | --- |
 | `TRSTCTL_SECRETS_KEK_FILE` | `data/secrets/kek.bin` | Path to the 256-bit KEK that wraps every stored credential. It is **created `0600` on first boot** if absent, and is the root of trust for credentials at rest until a rotation moves the deployment KEK to a key under an operator wrapper (see [Rotating the deployment KEK](#rotating-the-deployment-kek)). |
 | `TRSTCTL_SECRETS_KEK_OPERATOR_TENANT_ID` | unset | The one tenant whose `keys:write` principals may rotate the deployment KEK. A rotation re-wraps every tenant's data, so no tenant holds that authority by default; unset, the status stays readable and a rotation is refused (`403`). |
+| `TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS` | unset | Comma-separated tenant IDs (or `*`) whose `keys:write` principals may migrate or rotate their own tenant key domain. Those operations make every other tenant wait, so in a deployment with more than one tenant only these tenants and the KEK operator tenant may run them. |
+| `TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_MIN_ROTATION_INTERVAL` | `1h` | Shortest time between two completed migrate or rotate operations of one tenant's key domain (`0s` to `720h`). |
 | `TRSTCTL_SECRETS_DELETED_RETENTION` | `720h` | How long a deleted application secret is kept, sealed with its version history, so it can be restored (`secrets.deleted_retention`, `0s` to `8760h`). `0s` keeps none: a deletion removes the value and its history at once. |
 | `TRSTCTL_SECRETS_KEK_ROTATION_SETTLE` | `2m` | How long a deployment KEK rotation waits after recording its next generation before it re-wraps anything, so requests and deliveries that sealed under the previous generation finish first (`0s` to `24h`). |
 | `TRSTCTL_TENANT_SEAL_LOCAL_WRAPPER_ID` | unset | Stable non-secret ID for one operator-provisioned local tenant-domain wrapper. Both this variable and the file variable below are required together. The database stores this ID, never the path or wrapper key. |
@@ -3029,6 +3031,17 @@ under the new generation and both generations stay readable; a failure leaves
 the tenant `rotating` with the error shown, and a retry resumes with the same
 target wrapper. Keep both wrappers configured until the rotation completes. A
 seal cannot start during a rotation.
+
+A migration or rotation copies the shared event history under a lock every
+tenant's commands also need, so other tenants wait while it runs. In a
+deployment with more than one tenant, a tenant may therefore migrate or rotate
+only when the operator names it in `secrets.tenant_key_domain_tenants`
+(`TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS`, tenant IDs or `*` for every
+tenant) or it is the `secrets.kek_operator_tenant_id` tenant; any other tenant
+gets `403`. A deployment with one tenant needs no setting. Completed rotations
+of one tenant are also spaced by `secrets.tenant_key_domain_min_rotation_interval`
+(default `1h`): an earlier request gets `429` with the time the next one is
+allowed, and a rotation that was interrupted can always be resumed.
 
 A rotation re-wraps data keys; it does not re-encrypt payloads. Backups,
 archives, and exports taken before the rotation still open with the previous
