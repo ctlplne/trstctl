@@ -293,6 +293,18 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			allowed, governed, err = a.vaultACLDecision(r.Context(), principal.TenantID, principalRoles(principal), requestPath, vaultRequestCapability(r))
 		}
 		if err != nil {
+			if status, ok := tenantseal.StatusOf(err); ok {
+				writeVaultError(w, http.StatusLocked, "tenant cryptographic access is unavailable: "+string(status))
+				return
+			}
+			if a.secrets != nil && a.secrets.be.TenantCrypto != nil {
+				custodyErr := a.secrets.withTenantCipher(r.Context(), principal.TenantID,
+					func(tenantseal.Cipher) error { return nil })
+				if status, ok := tenantseal.StatusOf(custodyErr); ok {
+					writeVaultError(w, http.StatusLocked, "tenant cryptographic access is unavailable: "+string(status))
+					return
+				}
+			}
 			writeVaultError(w, http.StatusInternalServerError, "ACL policy projection unavailable")
 			return
 		}

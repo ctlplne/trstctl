@@ -318,7 +318,7 @@ func servedAssertRestoreOwnerBeforeKeyState(t *testing.T, st *store.Store,
 // independent RLS/cipher path throughout the transition.
 func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailable(t *testing.T) {
 	ctx := context.Background()
-	st := newServerTestStore(t)
+	st := newServerRewrapStore(t)
 	const sealedTenant = "33333333-3333-3333-3333-333333333333"
 	const neighborTenant = "44444444-4444-4444-4444-444444444444"
 	for _, tenant := range []store.Tenant{
@@ -355,11 +355,13 @@ func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailabl
 	if err != nil {
 		t.Fatal(err)
 	}
+	var ingressAccess tenantseal.Access
 	log, err := openHistoryAwareEventLog(
 		ctx,
 		config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")},
 		st,
 		auditKey,
+		restoreEventIngressOptionWithCustody(st, func() tenantseal.Access { return ingressAccess }),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -395,6 +397,7 @@ func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailabl
 		_ = log.Close()
 		t.Fatal(err)
 	}
+	ingressAccess = deps.TenantCrypto
 	srv, err := Build(ctx, deps)
 	if err != nil {
 		_ = log.Close()
