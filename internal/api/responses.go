@@ -47,6 +47,18 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		// status: wrapping it as 400 told the caller to change a request that
 		// was fine (the restore rehearsal's owner create, CI 41548425634).
 		writeDatastoreBusy(a, w)
+	case errors.Is(err, store.ErrPrivacyHistoryOperationActive):
+		// A history rewrite (a subject erasure, in any tenant) holds the
+		// event log. The request gave up its worker instead of waiting it out.
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"an event history rewrite is in progress; retry the same request shortly").
+			WithExtension("code", "history_rewrite_in_progress"))
+	case errors.Is(err, errPrivacyErasureBusy):
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusTooManyRequests,
+			"a subject erasure is already running or waiting; retry after it completes").
+			WithExtension("code", "erasure_in_progress"))
 	case store.IsApplicationSecretRewrapBusy(err):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,

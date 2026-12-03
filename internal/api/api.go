@@ -216,27 +216,29 @@ type API struct {
 	systemReadout                      SystemReadoutProvider
 	idemProtection                     IdempotencyResultProtectionProvider
 	tenantKeyDomains                   TenantKeyDomainLifecycle
-	tenantKeyDomainPolicy              TenantKeyDomainPolicy
-	deploymentKEK                      DeploymentKEKService
-	tenantCrypto                       tenantseal.Access
-	connectorRegistry                  *connector.Registry
-	connectorGrantCensus               func(name string) []string
-	caLeafValidity                     time.Duration
-	sshFleet                           SSHFleetProvider
-	sshHostTrust                       SSHHostTrustProvider
-	codeSigningIdentities              CodeSigningIdentityProvider
-	codeSigningRekorBundles            CodeSigningRekorBundleProvider
-	serviceNowBindings                 []ServiceNowBinding
-	outboundCredentials                *outboundcred.Bindings
-	acmeDNS01Providers                 []ACMEDNS01ProviderCatalogItem
-	acmeDNS01Qualification             ACMEDNS01QualificationService
-	acmeCAAResolver                    acmesrv.CAAResolver
-	acmeTXTResolver                    acmesrv.Resolver
-	acmeARIPosture                     ACMEARIPostureProvider
-	acmeEAB                            ACMEEABProvider
-	acmeOperatorPlan                   ACMEOperatorPlanProvider
-	lifecycleAutomationPlan            LifecycleAutomationPlanProvider
-	platformIssuingCAID                string
+	// privacyErasures bounds concurrent subject erasures (C0140).
+	privacyErasures         privacyErasureAdmission
+	tenantKeyDomainPolicy   TenantKeyDomainPolicy
+	deploymentKEK           DeploymentKEKService
+	tenantCrypto            tenantseal.Access
+	connectorRegistry       *connector.Registry
+	connectorGrantCensus    func(name string) []string
+	caLeafValidity          time.Duration
+	sshFleet                SSHFleetProvider
+	sshHostTrust            SSHHostTrustProvider
+	codeSigningIdentities   CodeSigningIdentityProvider
+	codeSigningRekorBundles CodeSigningRekorBundleProvider
+	serviceNowBindings      []ServiceNowBinding
+	outboundCredentials     *outboundcred.Bindings
+	acmeDNS01Providers      []ACMEDNS01ProviderCatalogItem
+	acmeDNS01Qualification  ACMEDNS01QualificationService
+	acmeCAAResolver         acmesrv.CAAResolver
+	acmeTXTResolver         acmesrv.Resolver
+	acmeARIPosture          ACMEARIPostureProvider
+	acmeEAB                 ACMEEABProvider
+	acmeOperatorPlan        ACMEOperatorPlanProvider
+	lifecycleAutomationPlan LifecycleAutomationPlanProvider
+	platformIssuingCAID     string
 	// externalOCSPClient asks external CAs' own OCSP responders (A245-L3).
 	externalOCSPClient      *http.Client
 	operationsHealth        OperationsHealthProvider

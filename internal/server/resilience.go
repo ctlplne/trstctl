@@ -6,11 +6,17 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/store"
 )
+
+// requestHistoryOperationWaitLimit is how long a served request waits for a
+// running event-history rewrite before it answers 503 with Retry-After.
+const requestHistoryOperationWaitLimit = 15 * time.Second
 
 // bulkheadHandler runs next on the named subsystem's bounded worker pool (AN-7 in
 // the live path). When the pool is saturated it sheds fast — 503 with a
@@ -20,6 +26,9 @@ import (
 func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done := make(chan struct{})
+		// A request never waits out another tenant's history rewrite on its
+		// worker: past this limit it answers 503 and is retried (C0140).
+		r = r.WithContext(store.WithHistoryOperationWaitLimit(r.Context(), requestHistoryOperationWaitLimit))
 		err := set.Submit(subsystem, func() {
 			defer close(done)
 			next.ServeHTTP(w, r)

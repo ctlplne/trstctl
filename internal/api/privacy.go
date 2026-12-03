@@ -430,6 +430,11 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
+		release, admitted := a.privacyErasures.admit(tenantID, idempotencyKey)
+		if !admitted {
+			return 0, nil, errPrivacyErasureBusy
+		}
+		defer release()
 		erasure, err := a.orch.ErasePrivacySubjectBound(
 			ctx, tenantID, req.Subject, req.Reason, idempotencyKey, binding,
 		)

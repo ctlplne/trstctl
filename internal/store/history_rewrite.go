@@ -30,6 +30,29 @@ const HistoryRewriteBarrierAdvisoryLockKey int64 = 0x63746C687262 // "ctlhrb"
 
 const historyRewriteLockPollInterval = 25 * time.Millisecond
 
+// historyRewriteYield is how long a finished rewrite keeps this process's next
+// rewrite waiting. Commands that share the operation lock poll for it; without
+// the pause a queued rewrite takes the lock back the instant it is released,
+// and one tenant's stream of erasures holds every other tenant's commands off.
+var historyRewriteYield = 10 * historyRewriteLockPollInterval
+
+type historyOperationWaitLimitContextKey struct{}
+
+// WithHistoryOperationWaitLimit bounds how long a command under ctx waits for
+// a running history rewrite (a subject erasure copies the whole event log)
+// before it gives up with ErrPrivacyHistoryOperationActive. A request handler
+// sets it so a rewrite another tenant started cannot hold the request's worker
+// and connection for the caller's lifetime; background work, which sets
+// nothing, keeps waiting.
+func WithHistoryOperationWaitLimit(ctx context.Context, limit time.Duration) context.Context {
+	if limit <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, historyOperationWaitLimitContextKey{}, limit)
+}
+
+var errHistoryRewriteLockWaitExceeded = errors.New("store: history rewrite lock wait limit reached")
+
 // PostgresHistoryRewriteCoordinator implements events.HistoryRewriteCoordinator
 // with PostgreSQL session advisory locks. Each lock owns one dedicated pooled
 // connection for the full callback. That makes the grant deployment-wide and
@@ -119,7 +142,13 @@ func (c *PostgresHistoryRewriteCoordinator) WithRewriteOperation(
 	// callback when it needs a second session for cutover/projection.
 	select {
 	case c.store.historyRewriteOperationGate <- struct{}{}:
-		defer func() { <-c.store.historyRewriteOperationGate }()
+		// Leave the gate only after shared waiters have had a turn at the
+		// lock this operation just released.
+		defer func() {
+			timer := time.NewTimer(historyRewriteYield)
+			<-timer.C
+			<-c.store.historyRewriteOperationGate
+		}()
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
@@ -299,7 +328,15 @@ func (c *PostgresHistoryRewriteCoordinator) withLock(
 		conn.Release()
 	}()
 
-	if err := acquireHistoryRewriteLock(ctx, conn, key, shared); err != nil {
+	var waitLimit time.Duration
+	if shared && key == HistoryRewriteOperationAdvisoryLockKey {
+		waitLimit, _ = ctx.Value(historyOperationWaitLimitContextKey{}).(time.Duration)
+	}
+	if err := acquireHistoryRewriteLockWithin(ctx, conn, key, shared, waitLimit); err != nil {
+		if errors.Is(err, errHistoryRewriteLockWaitExceeded) {
+			// The last try answered false: this session holds nothing.
+			return fmt.Errorf("store: %s: %w", label, ErrPrivacyHistoryOperationActive)
+		}
 		acquireUncertain = true
 		return fmt.Errorf("store: acquire %s: %w", label, err)
 	}
@@ -323,6 +360,20 @@ func acquireHistoryRewriteLock(
 	key int64,
 	shared bool,
 ) error {
+	return acquireHistoryRewriteLockWithin(ctx, conn, key, shared, 0)
+}
+
+// acquireHistoryRewriteLockWithin polls for the lock. With a positive limit it
+// stops after a try that was refused once the limit has passed, so the session
+// is known to hold nothing.
+func acquireHistoryRewriteLockWithin(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	key int64,
+	shared bool,
+	limit time.Duration,
+) error {
+	started := time.Now()
 	query := "SELECT pg_try_advisory_lock($1)"
 	if shared {
 		query = "SELECT pg_try_advisory_lock_shared($1)"
@@ -343,6 +394,9 @@ func acquireHistoryRewriteLock(
 		}
 		if acquired {
 			return nil
+		}
+		if limit > 0 && time.Since(started) >= limit {
+			return errHistoryRewriteLockWaitExceeded
 		}
 		timer.Reset(historyRewriteLockPollInterval)
 	}

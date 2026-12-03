@@ -1191,6 +1191,15 @@ event, projects a row, reserves an idempotency key, or calls an outside system.
 `privacy.subject.erased`, and projects pseudonymized or cleared personal data while
 keeping audit evidence verifiable.
 
+An erasure rewrites the event log that every tenant shares, so erasures run one at a
+time. A tenant runs one erasure at once and a control plane carries at most three,
+the running one included; a further request is answered HTTP 429 with `Retry-After`
+and the code `erasure_in_progress`, and the same request succeeds when retried. While
+an erasure runs, a request in any tenant that must wait for it (a bulk revocation, a
+token revocation, an offboard) waits at most fifteen seconds and is then answered HTTP
+503 with `Retry-After` and the code `history_rewrite_in_progress` instead of holding
+its worker; between two erasures the waiting requests go first.
+
 The durable erasure preparation also closes the subject's sign-in authority
 before the history rewrite and final event projection finish. Every replica
 checks that PostgreSQL preparation when accepting an API token, creating a
