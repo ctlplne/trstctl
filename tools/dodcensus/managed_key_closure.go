@@ -1061,8 +1061,8 @@ func requirePinnedAptSnapshot(source string) error {
 		}
 		aptRuns++
 		for _, required := range []string{
-			"snapshot.debian.org/archive/debian/20260701T000000Z",
-			"snapshot.debian.org/archive/debian-security/20260701T000000Z",
+			"snapshot.debian.org/archive/debian/20261201T000000Z",
+			"snapshot.debian.org/archive/debian-security/20261201T000000Z",
 			"check-valid-until=no",
 			"rm -f /etc/apt/sources.list.d/debian.sources",
 		} {

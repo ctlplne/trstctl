@@ -1,0 +1,18 @@
+# Packages the apt step of deploy/docker/Dockerfile.agent-pkcs11 adds to the pinned
+# debian:bookworm-slim base, with exact versions, from the Debian snapshot
+# named in that Dockerfile. The build fails if the installed set differs, so
+# an older signed package index replayed on the build path cannot change what
+# ships (N0086). Regenerate when the snapshot timestamp or the base digest
+# moves: the failing build prints the list it installed.
+libglib2.0-0=2.74.6-2+deb12u9
+libreadline8=8.2-1.3
+libsofthsm2=2.6.1-2.1
+libsqlite3-0=3.40.1-2+deb12u2
+libssl3=3.0.22-1~deb12u2
+opensc-pkcs11=0.23.0-0.3+deb12u2
+opensc=0.23.0-0.3+deb12u2
+readline-common=8.2-1.3
+sensible-utils=0.0.17+nmu1
+softhsm2-common=2.6.1-2.1
+softhsm2=2.6.1-2.1
+ucf=3.0043+nmu1+deb12u1

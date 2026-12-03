@@ -181,7 +181,7 @@ func TestManagedKeyClosureRejectsRehashedMutableBuildInputs(t *testing.T) {
 	}{
 		{"default builder tag", "deploy/docker/Dockerfile.signer-hsm", "ARG BUILD_IMAGE\n", "ARG BUILD_IMAGE=golang:latest\n"},
 		{"default signer parent tag", "tools/dodcensus/Dockerfile.managed-key-runtime", "ARG SIGNER_IMAGE\n", "ARG SIGNER_IMAGE=trstctl-signer-hsm:dod\n"},
-		{"moving apt repository", "deploy/docker/Dockerfile.signer-hsm", "http://snapshot.debian.org/archive/debian/20260701T000000Z", "http://deb.debian.org/debian"},
+		{"moving apt repository", "deploy/docker/Dockerfile.signer-hsm", "http://snapshot.debian.org/archive/debian/20261201T000000Z", "http://deb.debian.org/debian"},
 		{"release drops pinned builder", ".github/workflows/release.yml", "BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}", "BUILD_IMAGE=golang:latest"},
 		{"runtime uses signer tag", "internal/server/dod_managed_key_runtime_test.go", `"SIGNER_IMAGE="+signerImage`, `"SIGNER_IMAGE=trstctl-signer-hsm:dod"`},
 		{"runtime changes shipped platform", "internal/server/dod_managed_key_runtime_test.go", `"linux/amd64"`, `"linux/arm64"`},

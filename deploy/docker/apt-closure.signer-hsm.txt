@@ -1,0 +1,11 @@
+# Packages the apt step of deploy/docker/Dockerfile.signer-hsm adds to the pinned
+# debian:bookworm-slim base, with exact versions, from the Debian snapshot
+# named in that Dockerfile. The build fails if the installed set differs, so
+# an older signed package index replayed on the build path cannot change what
+# ships (N0086). Regenerate when the snapshot timestamp or the base digest
+# moves: the failing build prints the list it installed.
+libsofthsm2=2.6.1-2.1
+libssl3=3.0.22-1~deb12u2
+sensible-utils=0.0.17+nmu1
+softhsm2-common=2.6.1-2.1
+ucf=3.0043+nmu1+deb12u1

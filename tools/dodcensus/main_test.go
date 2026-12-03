@@ -1430,7 +1430,7 @@ ENTRYPOINT ["/usr/local/bin/trstctl"]
 func runtimeRunnerFixture() string {
 	return `ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
-RUN printf '%s\n' 'snapshot.debian.org/archive/debian/20260701T000000Z' 'snapshot.debian.org/archive/debian-security/20260701T000000Z' 'check-valid-until=no' \
+RUN printf '%s\n' 'snapshot.debian.org/archive/debian/20261201T000000Z' 'snapshot.debian.org/archive/debian-security/20261201T000000Z' 'check-valid-until=no' \
  && rm -f /etc/apt/sources.list.d/debian.sources \
  && apt-get -o Acquire::Retries=8 update \
  && apt-get -o Acquire::Retries=8 install -y ca-certificates docker.io git openssl python3
