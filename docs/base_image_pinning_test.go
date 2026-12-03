@@ -152,3 +152,30 @@ func TestEveryRequiredBaseImagePinIsPresent(t *testing.T) {
 		}
 	}
 }
+
+// TestDockerfileDefaultsCarryTheCommittedDigests is N0087: a local or compose
+// build uses the ARG defaults, so they must be the digests the release compares
+// against, not mutable tags.
+func TestDockerfileDefaultsCarryTheCommittedDigests(t *testing.T) {
+	pins := map[string]string{}
+	for _, line := range strings.Split(read(t, "../.github/base-image-digests.env"), "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(key, "#") {
+			pins[key] = value
+		}
+	}
+	for _, want := range []struct{ file, arg, ref, key string }{
+		{"../deploy/docker/Dockerfile", "WEB_BUILD_IMAGE", "node:22-bookworm-slim", "NODE_22_BOOKWORM_SLIM"},
+		{"../deploy/docker/Dockerfile", "BUILD_IMAGE", "golang:1.26.11-bookworm", "GOLANG_1_26_11_BOOKWORM"},
+		{"../deploy/docker/Dockerfile", "BASE_IMAGE", "gcr.io/distroless/static-debian12:nonroot", "DISTROLESS_STATIC_DEBIAN12_NONROOT"},
+		{"../deploy/demo/Dockerfile.seed", "BUILD_IMAGE", "golang:1.26.11-bookworm", "GOLANG_1_26_11_BOOKWORM"},
+		{"../deploy/demo/Dockerfile.seed", "WEB_BUILD_IMAGE", "node:22-bookworm-slim", "NODE_22_BOOKWORM_SLIM"},
+	} {
+		if pins[want.key] == "" {
+			t.Fatalf("no committed digest for %s", want.key)
+		}
+		line := "ARG " + want.arg + "=" + want.ref + "@" + pins[want.key] + "\n"
+		if !strings.Contains(read(t, want.file), line) {
+			t.Errorf("%s: ARG %s default must be %s@%s", want.file, want.arg, want.ref, pins[want.key])
+		}
+	}
+}

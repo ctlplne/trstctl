@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1.7
 
 ARG GO_VERSION=1.26.11
-ARG BUILD_IMAGE=golang:${GO_VERSION}-bookworm
-ARG WEB_BUILD_IMAGE=node:22-bookworm-slim
+# Digests from .github/base-image-digests.env; a test keeps them equal.
+ARG BUILD_IMAGE=golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG WEB_BUILD_IMAGE=node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
 
 FROM --platform=$BUILDPLATFORM ${WEB_BUILD_IMAGE} AS web-build
 WORKDIR /src

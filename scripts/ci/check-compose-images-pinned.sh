@@ -48,10 +48,23 @@ ref_is_pinned() {
 # Prints `<file>:<lineno>: <ref>` for every FROM that names a mutable tag. A FROM
 # whose ref matches a stage declared by an EARLIER `AS <name>` in the same file
 # (or the reserved `scratch`) is an intra-file reference, not a registry pull.
+#
+# A `FROM ${VAR}` is resolved against the ARG defaults declared before it: the
+# default is what a plain `docker build` or a compose build pulls, so a default
+# that names a mutable tag is an offender too. An ARG with no default must be
+# supplied by the caller and is out of scope here.
 scan_dockerfile() {
-	local df="$1" lineno=0 line ref stage stages=" scratch "
+	local df="$1" lineno=0 line ref stage stages=" scratch " defaults="" var def
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		lineno=$((lineno + 1))
+		if [[ "$line" =~ ^[[:space:]]*[Aa][Rr][Gg][[:space:]]+([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+			def="${BASH_REMATCH[2]}"
+			def="${def%%[[:space:]]#*}"
+			def="${def%\"}"
+			def="${def#\"}"
+			defaults+="${BASH_REMATCH[1]}=${def}"$'\n'
+			continue
+		fi
 		[[ "$line" =~ ^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+ ]] || continue
 		# Drop the FROM keyword, any `--platform=` flags, and a trailing comment.
 		ref="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+//; s/--[a-zA-Z-]+=[^[:space:]]+[[:space:]]+//g; s/[[:space:]]*#.*$//')"
@@ -59,6 +72,14 @@ scan_dockerfile() {
 		ref="${ref%%[[:space:]]*}"
 		if [[ "$stages" != *" $ref "* ]] && ! ref_is_pinned "$ref"; then
 			printf '%s:%s: %s\n' "$df" "$lineno" "$ref"
+		fi
+		if [[ "$ref" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$ ]]; then
+			var="${BASH_REMATCH[1]}"
+			# The last default declared before this FROM wins.
+			def="$(printf '%s' "$defaults" | sed -n "s/^${var}=//p" | tail -1)"
+			if [[ -n "$def" && "$def" != *'@sha256:'* && "$def" != *':local' ]]; then
+				printf '%s:%s: %s (ARG %s default %s)\n' "$df" "$lineno" "$ref" "$var" "$def"
+			fi
 		fi
 		[[ -z "$stage" ]] || stages+="$stage "
 	done <"$df"

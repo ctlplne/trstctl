@@ -29,9 +29,11 @@ services:
     image: trstctl-demo:local
 EOF
 cat >"$tmp/good/deploy/demo/Dockerfile.seed" <<EOF
-ARG BASE_IMAGE=node:22-alpine
+ARG BASE_IMAGE=node:22-alpine@${dig}
+ARG CALLER_IMAGE
 FROM \${BASE_IMAGE} AS build
 RUN true
+FROM \${CALLER_IMAGE} AS supplied
 FROM build AS package
 FROM node:22-alpine@${dig}
 EOF
@@ -78,6 +80,15 @@ spec:
     - image: "hashicorp/terraform:1.9.8"   # floating
 EOF
 
+# --- BAD fixture G: a FROM \${ARG} whose default is a floating tag -----------
+# The default is what a plain or compose build pulls (N0087).
+mkdir -p "$tmp/bad7/deploy/docker"
+cat >"$tmp/bad7/deploy/docker/Dockerfile" <<'EOF'
+ARG GO_VERSION=1.26
+ARG BUILD_IMAGE=golang:${GO_VERSION}-bookworm
+FROM ${BUILD_IMAGE} AS build
+EOF
+
 # --- BAD fixture E: a deploy tree with nothing to inspect -------------------
 # A rename or move that empties the scan set must be loud, not a silent pass.
 mkdir -p "$tmp/bad5/deploy/notes"
@@ -93,6 +104,7 @@ main "$tmp/bad1" >/dev/null; check "rejects a floating compose image tag" 1 $?
 main "$tmp/bad2" >/dev/null; check "rejects a floating final-stage Dockerfile FROM" 1 $?
 main "$tmp/bad3" >/dev/null; check "rejects a stage-shaped ref no earlier AS declares" 1 $?
 main "$tmp/bad4" >/dev/null; check "rejects a quoted floating tag in a k8s manifest" 1 $?
+main "$tmp/bad7" >/dev/null; check "rejects a FROM \${ARG} whose default is a floating tag" 1 $?
 main "$tmp/bad5" >/dev/null; check "fails loudly when there is nothing to inspect" 1 $?
 main "$tmp/bad6" >/dev/null; check "fails loudly when deploy/ is missing" 1 $?
 set -e
