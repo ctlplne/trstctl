@@ -1139,6 +1139,7 @@ public final class OpenApiSchemas {
       "SPIFFEUpstreamJWTKey",
       "SPIFFEUpstreamJWTKeyList",
       "SPIFFEUpstreamJWTKeyRequest",
+      "SPIFFEUpstreamJWTKeyRevokeRequest",
       "SSHAttestedUserCert",
       "SSHAttestedUserCertPreview",
       "SSHAttestedUserCertRequest",

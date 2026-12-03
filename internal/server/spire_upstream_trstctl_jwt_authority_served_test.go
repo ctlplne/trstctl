@@ -72,6 +72,9 @@ func TestServedSPIREUpstreamKeysCarryTrstctlsJWTAuthorityA205L2(t *testing.T) {
 	trstctlKey := published[0]
 
 	pluginToken := seedScopedToken(t, h.store, tenant, "issuers:read", "issuers:write")
+	// N0025: the plugin publishes under its upstream standing approval.
+	authorityID := uuid.NewString()
+	seedJWTKeyStandingApproval(t, h, tenant, "secrets-test", authorityID, "a205l2.test", 24*time.Hour)
 	tokenFile := filepath.Join(t.TempDir(), "plugin-token")
 	if err := os.WriteFile(tokenFile, []byte(pluginToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,7 +82,7 @@ func TestServedSPIREUpstreamKeysCarryTrstctlsJWTAuthorityA205L2(t *testing.T) {
 	plugin := spireupstream.New()
 	if _, err := plugin.Configure(ctx, &configv1.ConfigureRequest{HclConfiguration: `
 endpoint = "` + h.ts.URL + `"
-ca_authority_id = "` + uuid.NewString() + `"
+ca_authority_id = "` + authorityID + `"
 token_file = "` + tokenFile + `"
 jwt_key_refresh_seconds = 1
 `}); err != nil {

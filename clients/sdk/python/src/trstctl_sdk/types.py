@@ -15975,12 +15975,14 @@ SPIFFEQualificationCheck = TypedDict(
 SPIFFEUpstreamJWTKey = TypedDict(
     'SPIFFEUpstreamJWTKey',
     {
+        'approval_id': str,
         'expires_at': str,
         'key_id': str,
         'public_key': str,
         'published_at': str,
         'published_by': str,
         'tainted': bool,
+        'trust_domain': str,
     },
     total=False,
 )
@@ -15996,10 +15998,20 @@ SPIFFEUpstreamJWTKeyList = TypedDict(
 SPIFFEUpstreamJWTKeyRequest = TypedDict(
     'SPIFFEUpstreamJWTKeyRequest',
     {
+        'ca_authority_id': str,
         'expires_at': str,
         'key_id': str,
         'public_key': str,
         'tainted': bool,
+    },
+    total=False,
+)
+
+SPIFFEUpstreamJWTKeyRevokeRequest = TypedDict(
+    'SPIFFEUpstreamJWTKeyRevokeRequest',
+    {
+        'key_id': str,
+        'reason': str,
     },
     total=False,
 )

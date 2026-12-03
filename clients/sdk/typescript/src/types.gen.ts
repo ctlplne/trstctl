@@ -11564,11 +11564,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the unexpired JWT signing keys the tenant's SPIRE servers have published */
+        /** List the unexpired JWT signing keys of the caller's trust domain (every trust domain for an operator holding no standing approval) */
         get: operations["listSPIFFEUpstreamJWTKeys"];
         put?: never;
         /** Publish a SPIRE server's JWT signing key and get every unexpired key the tenant's SPIRE servers have published */
         post: operations["publishSPIFFEUpstreamJWTKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spiffe/upstream-jwt-keys/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a published JWT signing key so no SPIRE server is served it again */
+        post: operations["revokeSPIFFEUpstreamJWTKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27241,9 +27258,11 @@ export interface components {
             recovery?: string;
         };
         SPIFFEUpstreamJWTKey: {
+            /** @description the upstream standing approval the key was published under */
+            approval_id?: string;
             /**
              * Format: date-time
-             * @description when the key expires; null for a key without an expiry
+             * @description when the key expires; every published key has one
              */
             expires_at: string;
             key_id: string;
@@ -27261,16 +27280,23 @@ export interface components {
             published_by: string;
             /** @description the publishing server no longer considers the key safe to use */
             tainted: boolean;
+            /** @description the SPIFFE trust domain of the standing approval the key was published under; absent for trstctl's own workload JWT keys */
+            trust_domain?: string;
         };
         SPIFFEUpstreamJWTKeyList: {
             items: components["schemas"]["SPIFFEUpstreamJWTKey"][];
         };
         SPIFFEUpstreamJWTKeyRequest: {
             /**
-             * Format: date-time
-             * @description when the key expires; omit for a key without an expiry
+             * Format: uuid
+             * @description the CA authority the caller's upstream standing approval is at; the key takes that approval's trust domain
              */
-            expires_at?: string;
+            ca_authority_id: string;
+            /**
+             * Format: date-time
+             * @description when the key expires: in the future, at most 30 days ahead and no later than the approval expires
+             */
+            expires_at: string;
             /** @description the key ID SPIRE signs JWT-SVIDs with (the JWT kid) */
             key_id: string;
             /**
@@ -27280,6 +27306,12 @@ export interface components {
             public_key: string;
             /** @description mark an already published key as no longer safe to use */
             tainted?: boolean;
+        };
+        SPIFFEUpstreamJWTKeyRevokeRequest: {
+            /** @description the published key to remove from the served set */
+            key_id: string;
+            /** @description why the key is revoked (at most 1024 characters) */
+            reason: string;
         };
         SSHAttestedUserCert: {
             /** @description Authenticated issuer subject recorded for this certificate, not an independently approved identity. */
@@ -64184,7 +64216,10 @@ export interface operations {
     };
     listSPIFFEUpstreamJWTKeys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description the CA authority the SPIRE server's upstream standing approval is at; scopes the list to that approval's trust domain */
+                ca_authority_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -64243,6 +64278,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SPIFFEUpstreamJWTKeyList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeSPIFFEUpstreamJWTKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SPIFFEUpstreamJWTKeyRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SPIFFEUpstreamJWTKey"];
                 };
             };
             /** @description client error */

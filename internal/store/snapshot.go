@@ -404,7 +404,10 @@ import (
 // Version 143 carries exact read-model projection receipts for ordered source replay.
 // Version 144 carries the Kubernetes cluster-to-controller-agent bindings; an
 // older snapshot would restore clusters unbound and let any agent re-claim them.
-const SnapshotFormatVersion = 144
+// Version 145 carries the trust domain, authority, approval and revocation of
+// SPIRE upstream JWT keys; an older payload would restore them unattributed and
+// serve nothing, or skip the revocation events its covered offset hides.
+const SnapshotFormatVersion = 145
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

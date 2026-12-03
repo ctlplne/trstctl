@@ -67,6 +67,10 @@ func TestTwoSPIREServersVerifyEachOthersJWTSVIDsThroughTrstctl(t *testing.T) {
 	approveCACeremony(t, h, approverOne, ceremony.ID, 1, "a205-root-approval")
 	root := createRootCA(t, h, operator, ceremony.ID, rootSpec, "a205-root")
 
+	// N0025: both servers publish their JWT keys under the standing approval
+	// their token holds, which names the trust domain they share.
+	seedJWTKeyStandingApproval(t, h, h.tenant, "spire-upstream", root.ID, "example.org", 24*time.Hour)
+
 	desk := &spireCeremonyDesk{
 		base: h.ts.URL, client: h.ts.Client(), next: h.ts.Config.Handler, rootID: root.ID,
 		operator: operator, approvers: [2]string{approverOne, approverTwo},

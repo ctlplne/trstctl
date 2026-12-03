@@ -555,16 +555,46 @@ for another trust domain, with a longer lifetime or from another token are
 refused and not counted; the audit trail names the approval and the serial; and
 after revocation the plugin's next CA is refused until a ceremony approves it.
 
-SPIRE's JWT signing keys go through trstctl too. The plugin publishes each SPIRE
-server's JWT key to `POST /api/v1/spiffe/upstream-jwt-keys` and answers SPIRE with
-every unexpired key the tenant's SPIRE servers have published, then keeps the
-subscription open and sends the set again when another server publishes
+SPIRE's JWT signing keys go through trstctl too, under the same standing approval.
+The plugin publishes each SPIRE server's JWT key to `POST /api/v1/spiffe/upstream-jwt-keys`
+with the `ca_authority_id` it is configured with, and answers SPIRE with every
+unexpired key of that approval's trust domain, then keeps the subscription open and
+sends the set again when another server of that trust domain publishes
 (`jwt_key_refresh_seconds`, default 30). SPIRE adds those keys to its bundle, so
 servers that share a trust domain through trstctl verify each other's JWT-SVIDs:
 in containers, two SPIRE servers mint JWT-SVIDs that verify with the other
-server's bundle. trstctl keeps public keys only (`GET /api/v1/spiffe/upstream-jwt-keys`,
+server's bundle.
+
+A published key is bound, not just stored:
+
+- The caller needs an unrevoked, unexpired standing approval at `ca_authority_id`.
+  A token without one gets 403, so `issuers:write` alone can no longer add a JWT
+  authority to a SPIRE bundle. The key takes its trust domain, approval and publisher
+  from that approval and the token, never from the request body.
+- `expires_at` is required, must be in the future, at most 30 days ahead and no
+  later than the approval expires. SPIRE republishes its key at each rotation, so
+  a key that outlives its approval is refused rather than kept. A publisher may
+  hold 16 live keys, and a trust domain 64; more is refused with 422 until keys
+  expire or are revoked.
+- A SPIRE server reads only the keys of its own trust domain (the plugin passes
+  `ca_authority_id` on the list too). An operator whose token holds no standing
+  approval and `issuers:read` sees every trust domain's keys, each with its
+  `trust_domain`, `approval_id` and `published_by`. trstctl's own SPIFFE JWT
+  authority is added to each list as before.
+- `POST /api/v1/spiffe/upstream-jwt-keys/revoke` (`key_id` and a `reason`;
+  `trstctl-cli spiffe upstream-jwt-keys revoke`) removes a key from the served set
+  at once. It needs `issuers:write`, the same as publishing and as revoking the
+  standing approval; a token that holds a standing approval can revoke only its own
+  trust domain's keys. A revoked key ID cannot be published again, and revoking
+  twice changes nothing.
+- Keys published before this change have no trust domain and are not served. Each
+  SPIRE server publishes its key again at its next JWT key rotation (or when the
+  plugin restarts its subscription) once its standing approval is in place, and
+  the key is adopted then.
+
+trstctl keeps public keys only (`GET /api/v1/spiffe/upstream-jwt-keys`,
 `trstctl-cli spiffe upstream-jwt-keys list`); a key ID published again with a
-different key is refused. A SPIRE server pointed at a trstctl that does not serve
+different key, expiry or publisher is refused. A SPIRE server pointed at a trstctl that does not serve
 JWT key publication (an older trstctl answers the route with 404) still starts:
 the plugin tells SPIRE it does not publish JWT keys, SPIRE logs
 `UpstreamAuthority plugin does not support JWT-SVIDs` once and keeps its JWT key

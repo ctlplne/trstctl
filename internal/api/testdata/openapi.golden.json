@@ -54574,8 +54574,12 @@
       },
       "SPIFFEUpstreamJWTKey": {
         "properties": {
+          "approval_id": {
+            "description": "the upstream standing approval the key was published under",
+            "type": "string"
+          },
           "expires_at": {
-            "description": "when the key expires; null for a key without an expiry",
+            "description": "when the key expires; every published key has one",
             "format": "date-time",
             "type": "string"
           },
@@ -54599,6 +54603,10 @@
           "tainted": {
             "description": "the publishing server no longer considers the key safe to use",
             "type": "boolean"
+          },
+          "trust_domain": {
+            "description": "the SPIFFE trust domain of the standing approval the key was published under; absent for trstctl's own workload JWT keys",
+            "type": "string"
           }
         },
         "required": [
@@ -54626,8 +54634,13 @@
       },
       "SPIFFEUpstreamJWTKeyRequest": {
         "properties": {
+          "ca_authority_id": {
+            "description": "the CA authority the caller's upstream standing approval is at; the key takes that approval's trust domain",
+            "format": "uuid",
+            "type": "string"
+          },
           "expires_at": {
-            "description": "when the key expires; omit for a key without an expiry",
+            "description": "when the key expires: in the future, at most 30 days ahead and no later than the approval expires",
             "format": "date-time",
             "type": "string"
           },
@@ -54646,8 +54659,27 @@
           }
         },
         "required": [
+          "ca_authority_id",
           "key_id",
-          "public_key"
+          "public_key",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "SPIFFEUpstreamJWTKeyRevokeRequest": {
+        "properties": {
+          "key_id": {
+            "description": "the published key to remove from the served set",
+            "type": "string"
+          },
+          "reason": {
+            "description": "why the key is revoked (at most 1024 characters)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "reason"
         ],
         "type": "object"
       },
@@ -115902,6 +115934,16 @@
     "/api/v1/spiffe/upstream-jwt-keys": {
       "get": {
         "operationId": "listSPIFFEUpstreamJWTKeys",
+        "parameters": [
+          {
+            "description": "the CA authority the SPIRE server's upstream standing approval is at; scopes the list to that approval's trust domain",
+            "in": "query",
+            "name": "ca_authority_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -115942,7 +115984,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "List the unexpired JWT signing keys the tenant's SPIRE servers have published",
+        "summary": "List the unexpired JWT signing keys of the caller's trust domain (every trust domain for an operator holding no standing approval)",
         "x-trstctl-permission": "issuers:read"
       },
       "post": {
@@ -116009,6 +116051,74 @@
           }
         ],
         "summary": "Publish a SPIRE server's JWT signing key and get every unexpired key the tenant's SPIRE servers have published",
+        "x-trstctl-permission": "issuers:write"
+      }
+    },
+    "/api/v1/spiffe/upstream-jwt-keys/revoke": {
+      "post": {
+        "operationId": "revokeSPIFFEUpstreamJWTKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SPIFFEUpstreamJWTKeyRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SPIFFEUpstreamJWTKey"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke a published JWT signing key so no SPIRE server is served it again",
         "x-trstctl-permission": "issuers:write"
       }
     },

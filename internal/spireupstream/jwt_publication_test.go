@@ -55,9 +55,19 @@ func (s *jwtKeyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// N0025: the publication names the authority its standing approval
+		// is at; trstctl takes the trust domain from that approval.
+		if key.CAAuthorityID != "root-1" {
+			http.Error(w, "ca_authority_id is required", http.StatusBadRequest)
+			return
+		}
 		s.posts++
 		s.idemKeys = append(s.idemKeys, r.Header.Get("Idempotency-Key"))
 		s.keys = append(s.keys, key)
+	}
+	if r.Method == http.MethodGet && r.URL.Query().Get("ca_authority_id") != "root-1" {
+		http.Error(w, "the list must be scoped to the approval's authority", http.StatusBadRequest)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": s.keys})

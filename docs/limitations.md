@@ -7171,7 +7171,8 @@ This is a deliberate, documented trust boundary, not an accident.
   own host filesystem (`plugin_cmd`), so it ships as a standalone binary and
   is **not** part of the trstctl container image. The plugin also publishes
   each SPIRE server's JWT signing key to `/api/v1/spiffe/upstream-jwt-keys`
-  and returns every unexpired key the tenant's SPIRE servers published, with
+  under the server's standing approval and returns every unexpired key of that
+  approval's trust domain, with
   updates on the open subscription, so SPIRE servers sharing a trust domain
   through trstctl verify each other's JWT-SVIDs (two SPIRE server containers,
   each verifying the other's JWT-SVID with its own bundle). trstctl keeps the

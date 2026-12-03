@@ -1138,6 +1138,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	544: true, // TestMigrationDataContentBackfills/0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved
 	543: true, // TestMigrationDataContentBackfills/0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings
 	539: true, // TestMigrationDataContentBackfills/0539_discovery_sources_start_without_preparation_authority
 	527: true, // TestMigrationDataContentBackfills/0527_member_recovery_state_starts_clear
@@ -2448,6 +2449,41 @@ func testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBinding
 	}
 }
 
+// 0544 binds SPIRE upstream JWT keys to a trust domain. Keys published before
+// it cannot be attributed to one, so they keep an empty trust domain, stay
+// unrevoked, and every other column is unchanged; the store serves none of
+// them until they are published again under an approval.
+func testMigration0544SPIFFEUpstreamJWTKeysStartUnattributedAndUnserved(t *testing.T) {
+	const stable = `SELECT tenant_id::text, key_id, encode(public_key_der,'hex'), COALESCE(expires_at::text,''),
+		tainted::text, published_by, published_at::text, updated_at::text, event_sequence::text
+		FROM spiffe_upstream_jwt_keys ORDER BY tenant_id, key_id`
+	runPopulatedDefaultMigrationHarness(t, 544, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for index, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO spiffe_upstream_jwt_keys
+					(tenant_id, key_id, public_key_der, expires_at, published_by, published_at, updated_at, event_sequence)
+					VALUES ($1, $2, $3, NULL, 'dev-spire', '2026-11-01T00:00:00Z'::timestamptz,
+					        '2026-11-01T00:00:00Z'::timestamptz, $4)`,
+					tenantID, fmt.Sprintf("pre-0544-key-%d", index), []byte{0x30, byte(index + 1)}, index+1); err != nil {
+					t.Fatalf("seed pre-0544 JWT key: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var unbound, unrevoked bool
+			if err := pool.QueryRow(ctx, `SELECT count(*),
+				bool_and(trust_domain = '' AND ca_id = '' AND approval_id = ''),
+				bool_and(revoked_at IS NULL AND revoked_by = '' AND revoke_reason = '')
+				FROM spiffe_upstream_jwt_keys`).Scan(&rows, &unbound, &unrevoked); err != nil {
+				t.Fatalf("inspect 0544 defaults: %v", err)
+			}
+			if rows != want || !unbound || !unrevoked {
+				t.Fatalf("0544 defaults: rows=%d/%d unattributed=%t unrevoked=%t", rows, want, unbound, unrevoked)
+			}
+		})
+}
+
 func testMigration0539DiscoverySourcesStartWithoutPreparationAuthority(t *testing.T) {
 	const stable = `SELECT id::text, tenant_id::text, kind, name, config::text, created_at::text, updated_at::text
 		FROM discovery_sources ORDER BY tenant_id, id`
@@ -2540,6 +2576,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved", testMigration0544SPIFFEUpstreamJWTKeysStartUnattributedAndUnserved)
 	t.Run("0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings", testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBindings)
 	t.Run("0539_discovery_sources_start_without_preparation_authority", testMigration0539DiscoverySourcesStartWithoutPreparationAuthority)
 	t.Run("0527_member_recovery_state_starts_clear", testMigration0527MemberRecoveryStateStartsClear)

@@ -74,6 +74,8 @@ func TestServedSPIRELocalBundleA205L3(t *testing.T) {
 	}
 
 	pluginToken := seedScopedToken(t, h.store, tenant, "issuers:read", "issuers:write")
+	// N0025: the plugin publishes and lists under its upstream standing approval.
+	seedJWTKeyStandingApproval(t, h, tenant, "secrets-test", intermediate.ID, "a205l3.test", 24*time.Hour)
 	tokenFile := filepath.Join(t.TempDir(), "plugin-token")
 	if err := os.WriteFile(tokenFile, []byte(pluginToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)

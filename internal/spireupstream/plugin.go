@@ -177,14 +177,17 @@ func (p *Plugin) PublishJWTKeyAndSubscribe(req *upstreamauthorityv1.PublishJWTKe
 
 // trstctlJWTKey is one key as /api/v1/spiffe/upstream-jwt-keys carries it.
 type trstctlJWTKey struct {
-	KeyID     string     `json:"key_id"`
-	PublicKey []byte     `json:"public_key"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	Tainted   bool       `json:"tainted"`
+	// CAAuthorityID names the authority the server's upstream standing
+	// approval is at; trstctl takes the key's trust domain from that approval.
+	CAAuthorityID string     `json:"ca_authority_id,omitempty"`
+	KeyID         string     `json:"key_id"`
+	PublicKey     []byte     `json:"public_key"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	Tainted       bool       `json:"tainted"`
 }
 
 func publishJWTKey(ctx context.Context, cfg *Config, client *http.Client, key *typesv1.JWTKey) ([]*typesv1.JWTKey, error) {
-	body := trstctlJWTKey{KeyID: key.GetKeyId(), PublicKey: key.GetPublicKey(), Tainted: key.GetTainted()}
+	body := trstctlJWTKey{CAAuthorityID: cfg.CAAuthorityID, KeyID: key.GetKeyId(), PublicKey: key.GetPublicKey(), Tainted: key.GetTainted()}
 	if key.GetExpiresAt() > 0 {
 		expires := time.Unix(key.GetExpiresAt(), 0).UTC()
 		body.ExpiresAt = &expires
@@ -210,7 +213,13 @@ func jwtKeysCall(ctx context.Context, cfg *Config, client *http.Client, method s
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, method, cfg.Endpoint+"/api/v1/spiffe/upstream-jwt-keys", reader)
+	// N0025: both calls name the authority the standing approval is at, so
+	// trstctl serves this server only the keys of that approval's trust domain.
+	endpoint := cfg.Endpoint + "/api/v1/spiffe/upstream-jwt-keys"
+	if method == http.MethodGet {
+		endpoint += "?ca_authority_id=" + url.QueryEscape(cfg.CAAuthorityID)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "build trstctl request: %v", err)
 	}

@@ -2095,6 +2095,8 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 		// A205: a SPIRE server's JWT signing key: a key ID, a public key and
 		// an expiry, no personal data.
 		{EventSPIFFEUpstreamJWTKeyPublished, 1}: privacyPayloadShape[SPIFFEUpstreamJWTKeyPublished](),
+		// N0025: a revocation names a key ID and the administrator's reason.
+		{EventSPIFFEUpstreamJWTKeyRevoked, 1}: privacyPayloadShape[SPIFFEUpstreamJWTKeyRevoked](),
 		// OD-8: a SPIRE server's standing approval: the authority, the
 		// plugin's token subject, a trust domain, a CA spec and identifiers;
 		// a revocation reason is the administrator's own words.

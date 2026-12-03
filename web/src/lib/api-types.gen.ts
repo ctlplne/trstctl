@@ -11487,12 +11487,14 @@ export interface SPIFFEQualificationCheck {
 }
 
 export interface SPIFFEUpstreamJWTKey {
+  approval_id?: string;
   expires_at: string;
   key_id: string;
   public_key: string;
   published_at?: string;
   published_by: string;
   tainted: boolean;
+  trust_domain?: string;
 }
 
 export interface SPIFFEUpstreamJWTKeyList {
@@ -11500,10 +11502,16 @@ export interface SPIFFEUpstreamJWTKeyList {
 }
 
 export interface SPIFFEUpstreamJWTKeyRequest {
-  expires_at?: string;
+  ca_authority_id: string;
+  expires_at: string;
   key_id: string;
   public_key: string;
   tainted?: boolean;
+}
+
+export interface SPIFFEUpstreamJWTKeyRevokeRequest {
+  key_id: string;
+  reason: string;
 }
 
 export interface SSHAttestedUserCert {

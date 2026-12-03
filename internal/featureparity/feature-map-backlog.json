@@ -9126,13 +9126,15 @@
             "api_surface": [
                 "qualifySPIFFE",
                 "publishSPIFFEUpstreamJWTKey",
-                "listSPIFFEUpstreamJWTKeys"
+                "listSPIFFEUpstreamJWTKeys",
+                "revokeSPIFFEUpstreamJWTKey"
             ],
             "api_na": "",
             "cli_surface": [
                 "protocols spiffe qualify",
                 "spiffe upstream-jwt-keys publish",
-                "spiffe upstream-jwt-keys list"
+                "spiffe upstream-jwt-keys list",
+                "spiffe upstream-jwt-keys revoke"
             ],
             "cli_na": "",
             "facet_evidence": {

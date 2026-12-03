@@ -3752,6 +3752,21 @@
   `appliance_key_generation`).
 
 ### Security
+- **One `issuers:write` token can no longer plant a JWT authority in every SPIRE
+  bundle of a tenant.** A key published to `POST /api/v1/spiffe/upstream-jwt-keys`
+  was not tied to a trust domain or a publisher, had an optional expiry, could not
+  be removed, and went to every SPIRE upstream-authority plugin in the tenant.
+  Publication now needs an unrevoked, unexpired upstream standing approval at the
+  `ca_authority_id` it names, and the key takes its trust domain, approval and
+  publisher from that approval and the token. `expires_at` is required, in the
+  future, at most 30 days ahead and no later than the approval; a publisher may
+  hold 16 live keys and a trust domain 64. Each plugin is served only its own trust
+  domain's keys (an operator without an approval sees all, with the trust domain
+  shown), and the new `POST /api/v1/spiffe/upstream-jwt-keys/revoke` (`trstctl-cli
+  spiffe upstream-jwt-keys revoke`) removes a key for good. Migration 0544 adds the
+  columns: keys published before it have no trust domain and are not served until
+  their SPIRE server publishes them again under its standing approval; snapshot
+  format 145. (N0025)
 - **Images take Alpine's OpenSSL 3.5.10-r0.** Alpine replaced the pinned
   3.5.9-r1 packages and removed them from its CDN, so image builds failed their
   checksum. The PostgreSQL, NATS, Node and demo seed images and the front-door

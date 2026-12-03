@@ -60,6 +60,11 @@ func (s *bundleServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		// N0025: the key list is scoped to the approval's authority.
+		if r.URL.Query().Get("ca_authority_id") == "" {
+			http.Error(w, "the list must be scoped to the approval's authority", http.StatusBadRequest)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": s.keys})
 	default:
 		http.NotFound(w, r)

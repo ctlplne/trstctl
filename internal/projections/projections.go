@@ -5957,6 +5957,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventObserverUpdated:                          {1: true},
 	EventObservationRecorded:                      {1: true},
 	EventSPIFFEUpstreamJWTKeyPublished:            {1: true},
+	EventSPIFFEUpstreamJWTKeyRevoked:              {1: true},
 	EventCAUpstreamStandingApprovalGranted:        {1: true},
 	EventCAUpstreamStandingApprovalRevoked:        {1: true},
 	EventCAUpstreamStandingApprovalSigned:         {1: true},

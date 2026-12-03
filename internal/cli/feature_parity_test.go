@@ -453,8 +453,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// application view and project member access brought the set to 908;
 	// CR-332 adds offline PCAS approval prepare/assemble (910).
 	// CR-126 publishes the AGID revocation evidence pin (911).
-	if len(out) != 911 {
-		t.Fatalf("CLI commands = %d, want 911", len(out))
+	// N0025 adds `spiffe upstream-jwt-keys revoke` (912).
+	if len(out) != 912 {
+		t.Fatalf("CLI commands = %d, want 912", len(out))
 	}
 	return out
 }
