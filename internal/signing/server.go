@@ -345,7 +345,9 @@ func (s *Server) mintHeldKeyUnchecked(id string, held *heldKey) error {
 		return errKeyHandleExists
 	}
 	if staged != nil {
-		if err := staged.commit(); err != nil {
+		// Never replace a key file another signer process on this store has
+		// already published at the handle (C0031).
+		if err := staged.commitNew(); err != nil {
 			return err
 		}
 	}

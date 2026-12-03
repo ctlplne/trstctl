@@ -3767,6 +3767,7 @@
   `appliance_key_generation`).
 
 ### Security
+- **Two signers on one key store can no longer each mint a different key at one handle.** With a sidecar signer per control-plane replica on a shared key store, each signer checked only its own memory before generating a key and published it with a replacing rename, so two replicas that provisioned the same handle at once (the audit-export key at first start, later OCSP, TSA, ACME-account and code-signing keys) could hold different keys, and the loser's was gone after a restart. A new key is now published only if no key file is at the handle; the second signer gets `AlreadyExists` and serves the first key. (C0031)
 - **MySQL command rules read a statement under `ANSI_QUOTES` too.** A statement is now read under all four lexing modes (backslash escapes and `ANSI_QUOTES`, each on or off) and the operations and risk categories of every reading are used, so a statement only an `ANSI_QUOTES` target reads as a `DELETE` or `GRANT` no longer matches no rule (C0041).
 - **MariaDB executable comments are inspected.** `/*M! ... */` and `/*M!NNNNNN ... */` bodies are classified like `/*! ... */` by the MySQL command rules (C0043).
 - **Net-device typed lines refuse non-ASCII bytes.** The guard withholds every byte of 0x80 or above and marks the line unreadable, so a C1 control or combining mark cannot make a device read a different line than the one judged (C0134).

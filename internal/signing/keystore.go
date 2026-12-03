@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"sync"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -397,6 +398,66 @@ func (st *stagedSave) commit() error {
 	if destroyed {
 		st.discard()
 		return ErrDestroyedKeyHandle
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil { // #nosec G703 -- both absolute paths passed the explicit signer-keystore confinement check above (CWE-22)
+		st.discard()
+		return err
+	}
+	return nil
+}
+
+// commitNew publishes a staged key only if no key file is at the handle yet
+// (C0031). Two signer processes that share one key store (a sidecar signer per
+// control-plane replica) each check only their own memory before a mint, so
+// the store is where the loser must be told. A hard link is atomic and never
+// replaces: the loser gets errKeyHandleExists and loads the winner's key on
+// its next lookup. A file system without hard links falls back to a check and
+// a rename under the store's custody lock where the platform has one.
+func (st *stagedSave) commitNew() error {
+	tmpPath, err := confinedKeystorePath(st.ks.dir, st.tmpPath)
+	if err != nil {
+		return fmt.Errorf("signing: staged key path: %w", err)
+	}
+	finalPath, err := confinedKeystorePath(st.ks.dir, st.finalPath)
+	if err != nil {
+		st.discard()
+		return fmt.Errorf("signing: final key path: %w", err)
+	}
+	destroyed, err := st.ks.IsDestroyed(st.handle)
+	if err != nil {
+		st.discard()
+		return err
+	}
+	if destroyed {
+		st.discard()
+		return ErrDestroyedKeyHandle
+	}
+	linkErr := os.Link(tmpPath, finalPath) // #nosec G703 -- both absolute paths passed the explicit signer-keystore confinement check above (CWE-22)
+	if linkErr == nil {
+		st.discard()
+		return nil
+	}
+	if errors.Is(linkErr, os.ErrExist) {
+		st.discard()
+		return errKeyHandleExists
+	}
+	for attempt := 0; attempt < 50; attempt++ {
+		unlock, lockErr := st.ks.lockCustodyFile("mint.lock")
+		if errors.Is(lockErr, errKeyStoreLockBusy) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if lockErr == nil {
+			defer unlock()
+		}
+		break
+	}
+	if _, statErr := os.Lstat(finalPath); statErr == nil { // #nosec G703 -- finalPath passed the explicit signer-keystore confinement check above (CWE-22)
+		st.discard()
+		return errKeyHandleExists
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		st.discard()
+		return statErr
 	}
 	if err := os.Rename(tmpPath, finalPath); err != nil { // #nosec G703 -- both absolute paths passed the explicit signer-keystore confinement check above (CWE-22)
 		st.discard()
