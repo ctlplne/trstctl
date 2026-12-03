@@ -13,12 +13,9 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// DP2-059: identical in-flight approval decisions (same reviewer, same request,
-// same Idempotency-Key, all at once) execute the decision once and every caller
-// receives the canonical 200, or the documented in-progress 409 followed by the
-// replay. On the starting candidate the decision route ran on the durable path,
-// which let every identical caller execute concurrently against the same locked
-// request row; under a burst one of them answered 500 (cmd-0106 on g307).
+// Identical in-flight approval decisions execute once. Requests refused by the
+// in-progress gate or bounded client admission replay to one canonical result
+// with the same Idempotency-Key after the burst settles.
 func TestServedIdenticalApprovalDecisionsCoalesce(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.RequireApproval = true
@@ -96,6 +93,7 @@ func TestServedIdenticalApprovalDecisionsCoalesce(t *testing.T) {
 	close(start)
 	wg.Wait()
 	ok := 0
+	var retry []int
 	for i, st := range statuses {
 		switch st {
 		case http.StatusOK:
@@ -104,12 +102,25 @@ func TestServedIdenticalApprovalDecisionsCoalesce(t *testing.T) {
 			if !strings.Contains(string(bodies[i]), "still in progress") {
 				t.Fatalf("caller %d: 409 that is not the documented in-progress answer: %s", i, bodies[i])
 			}
+			retry = append(retry, i)
+		case http.StatusTooManyRequests:
+			if !strings.Contains(string(bodies[i]), "too many in-flight requests from this client") {
+				t.Fatalf("caller %d: 429 that is not the bounded client admission answer: %s", i, bodies[i])
+			}
+			retry = append(retry, i)
 		default:
-			t.Fatalf("caller %d: status %d (want 200 or the documented in-progress 409): %s", i, st, bodies[i])
+			t.Fatalf("caller %d: status %d (want 200, in-progress 409, or bounded 429): %s", i, st, bodies[i])
 		}
 	}
 	if ok == 0 {
 		t.Fatalf("no identical decision answered 200: %v", statuses)
+	}
+	for _, i := range retry {
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+requestID+"/approvals", reviewer,
+			"identical-decision", map[string]any{"intent_digest": digest, "reason": "looks right"})
+		if status != http.StatusOK {
+			t.Fatalf("caller %d replay after admission cleared: HTTP %d %s", i, status, body)
+		}
 	}
 	// The served surface lists requests (there is no get-by-id route).
 	st, body = secretsReq(t, h, http.MethodGet, "/api/v1/approval-requests", reviewer, nil)

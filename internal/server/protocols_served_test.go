@@ -2177,7 +2177,7 @@ func TestACMEProtocolQuotaIsIndependentFromAPIRateLimit(t *testing.T) {
 			ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
 			ACMEQuota: config.ACMEQuota{
 				MaxNonces:             1,
-				MaxNewNoncesPerSource: 10,
+				MaxNewNoncesPerSource: 1,
 			},
 		},
 	)

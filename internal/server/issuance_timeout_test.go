@@ -50,7 +50,10 @@ func TestIssueLeafSlowSignerFailsClosedWithinTimeout(t *testing.T) {
 	}
 
 	// A signer that takes far longer than the per-issuance deadline.
+	st, log := notificationOwnershipTestStack(t)
+	registerServerTestTenant(t, st, log, "f41e87b8-a377-447a-a333-2a6ae3f810c1", "signer-timeout")
 	s := &Server{
+		store:     st,
 		caSigner:  slowSigner{inner: caKey, delay: 5 * time.Second},
 		caCertDER: caDER,
 		signTO:    50 * time.Millisecond,
