@@ -247,8 +247,10 @@ func (e *Enumerator) getSecretValue(ctx context.Context, name string) ([]byte, e
 		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(resp.SecretBinary)))
 		n, err := base64.StdEncoding.Decode(decoded, resp.SecretBinary)
 		if err != nil {
+			// Undecodable content is a per-secret condition: the metadata
+			// row stays and the rest of the run continues (N0162).
 			secret.Wipe(decoded)
-			return nil, fmt.Errorf("awssm: decode SecretBinary: %w", err)
+			return nil, nil
 		}
 		return decoded[:n], nil
 	}

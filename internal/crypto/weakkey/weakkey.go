@@ -354,6 +354,11 @@ func (c *Checker) checkPublic(pub any) []Finding {
 }
 
 func (c *Checker) checkRSA(n *big.Int, e int) []Finding {
+	// The structural tests do full-size Sqrt and division work, so a modulus
+	// over the inventory bound is refused before any of it runs (M0038).
+	if bits := n.BitLen(); bits > MaxRSAModulusBits {
+		return []Finding{{Check: CheckKeySize, Reason: fmt.Sprintf("RSA-%d exceeds the %d-bit maximum the structural checks accept", bits, MaxRSAModulusBits)}}
+	}
 	var findings []Finding
 	switch {
 	case e < 3:

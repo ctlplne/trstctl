@@ -330,3 +330,17 @@ func TestTwoTenantsGetDistinctAttribution(t *testing.T) {
 		}
 	}
 }
+
+// C0416, N0196: bootstrap enrollment refuses a ':' in the agent's name, so no
+// new agent can be a separator-prefix of another's inventory keys.
+func TestBootstrapEnrollmentRefusesColonInAgentName(t *testing.T) {
+	a, err := enroll.NewAuthority("cp", enroll.NewMemoryTokenStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tok, _ := a.IssueBootstrapToken(ctx, tenantA, "")
+	if _, err := a.EnrollBootstrap(ctx, tok, newCSR(t, "web:01")); !errors.Is(err, enroll.ErrInvalidAgentIdentity) {
+		t.Fatalf("enrolling %q = %v, want ErrInvalidAgentIdentity", "web:01", err)
+	}
+}

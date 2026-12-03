@@ -182,8 +182,10 @@ func (e *Enumerator) inspectSecret(ctx context.Context, s secretSummary) ([]clou
 		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(value.Value)))
 		n, err := base64.StdEncoding.Decode(decoded, value.Value)
 		if err != nil {
+			// Undecodable content is a per-secret condition: the metadata
+			// row stays and the rest of the run continues (N0162).
 			secret.Wipe(decoded)
-			return nil, fmt.Errorf("azurekv: decode base64 secret value: %w", err)
+			return nil, nil
 		}
 		defer secret.Wipe(decoded)
 		candidate = decoded[:n]

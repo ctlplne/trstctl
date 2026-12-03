@@ -93,3 +93,17 @@ func TestPreviouslyIssuedRolePathCertificateIsRejected(t *testing.T) {
 		t.Fatal("role reader accepted a previously issued agent certificate with forged role segments")
 	}
 }
+
+// C0416, N0196: a new agent identity may not contain ':', the separator
+// inventory keys use. An already enrolled name still validates for renewal.
+func TestNewAgentCommonNameRefusesTheKeySeparator(t *testing.T) {
+	if err := ValidateNewAgentCommonName("web:01"); err == nil {
+		t.Fatal("a new agent name containing ':' was accepted")
+	}
+	if err := ValidateNewAgentCommonName("web-01"); err != nil {
+		t.Fatalf("a plain name was refused: %v", err)
+	}
+	if err := ValidateAgentCommonName("web:01"); err != nil {
+		t.Fatalf("an already enrolled name must keep validating: %v", err)
+	}
+}

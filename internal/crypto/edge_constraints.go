@@ -100,7 +100,8 @@ func checkEdgeDNS(c EdgeConstraints, name string) error {
 		return edgeError{fmt.Sprintf("crypto: %q is not a usable DNS name", name)}
 	}
 	for _, excluded := range c.ExcludedDNSDomains {
-		if edgeDNSMatches(n, normalizeEdgeName(excluded)) {
+		ex := normalizeEdgeName(excluded)
+		if edgeDNSMatches(n, ex) || edgeWildcardCoversConstraint(n, ex) {
 			return edgeError{fmt.Sprintf(
 				"crypto: %q is excluded by the delegated CA's constraints. An exclusion always "+
 					"wins over a permission: an operator who excluded a name meant it, and a "+
@@ -135,14 +136,33 @@ func checkEdgeIP(c EdgeConstraints, ip net.IP) error {
 // must NOT permit "evilcorp.example". That suffix-without-label-boundary
 // mistake is the classic name-constraint bypass, and it is the reason this is a
 // function with a test rather than a strings.HasSuffix at a call site.
+//
+// A constraint with a leading dot (".corp.example") is the RFC 5280 form that
+// matches subdomains only, not the domain itself.
 func edgeDNSMatches(name, constraint string) bool {
-	if constraint == "" {
+	if constraint == "" || constraint == "." {
 		return false
+	}
+	if strings.HasPrefix(constraint, ".") {
+		return strings.HasSuffix(name, constraint)
 	}
 	if name == constraint {
 		return true
 	}
 	return strings.HasSuffix(name, "."+constraint)
+}
+
+// edgeWildcardCoversConstraint reports whether name is a wildcard ("*.base")
+// whose expansion would include names an exclusion removes: the exclusion sits
+// at or under the wildcard's base, so the wildcard would admit it. The excluded
+// subtree already catches a wildcard whose base is under the exclusion.
+func edgeWildcardCoversConstraint(name, excluded string) bool {
+	base, ok := strings.CutPrefix(name, "*.")
+	if !ok || base == "" || excluded == "" {
+		return false
+	}
+	excluded = strings.TrimPrefix(excluded, ".")
+	return excluded == base || strings.HasSuffix(excluded, "."+base)
 }
 
 // normalizeEdgeName lowercases and strips a trailing dot so that "Host.Corp." and

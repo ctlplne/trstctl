@@ -191,14 +191,33 @@ func VerifyHostname(raw []byte, hostname string) error {
 // blocks and returns only public certificate metadata. Non-PEM input is tried as
 // DER, then as base64-encoded DER. No secret value is returned.
 func InspectAll(raw []byte) ([]Info, error) {
+	return inspectAll(raw, false)
+}
+
+// InspectAllLenient is InspectAll for scanning content someone else wrote: a
+// CERTIFICATE PEM block that does not parse is skipped, not fatal, so one bad
+// block cannot hide the rest of the value from discovery (N0162). The count of
+// skipped blocks is returned. Deployment paths keep using the strict InspectAll.
+func InspectAllLenient(raw []byte) ([]Info, int) {
+	infos, skipped, _ := inspectAllCounting(raw, true)
+	return infos, skipped
+}
+
+func inspectAll(raw []byte, lenient bool) ([]Info, error) {
+	infos, _, err := inspectAllCounting(raw, lenient)
+	return infos, err
+}
+
+func inspectAllCounting(raw []byte, lenient bool) ([]Info, int, error) {
+	skipped := 0
 	// DER is binary: a signature byte can look like textual whitespace.
 	// Parse the exact bytes before trimming PEM or base64 envelopes.
 	if info, err := InspectDER(raw); err == nil {
-		return []Info{info}, nil
+		return []Info{info}, skipped, nil
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, nil
+		return nil, skipped, nil
 	}
 	var out []Info
 	rest := trimmed
@@ -212,30 +231,35 @@ func InspectAll(raw []byte) ([]Info, error) {
 		if block.Type == "CERTIFICATE" {
 			info, err := InspectDER(block.Bytes)
 			if err != nil {
-				return nil, err
+				if lenient {
+					skipped++
+					rest = next
+					continue
+				}
+				return nil, skipped, err
 			}
 			out = append(out, info)
 		}
 		rest = next
 	}
 	if sawPEM {
-		return out, nil
+		return out, skipped, nil
 	}
 	if info, err := InspectDER(trimmed); err == nil {
-		return []Info{info}, nil
+		return []Info{info}, skipped, nil
 	}
 	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(trimmed)))
 	n, err := base64.StdEncoding.Decode(decoded, trimmed)
 	if err != nil {
-		return nil, nil
+		return nil, skipped, nil
 	}
 	decoded = decoded[:n]
 	defer secret.Wipe(decoded)
 	info, err := InspectDER(decoded)
 	if err != nil {
-		return nil, nil
+		return nil, skipped, nil
 	}
-	return []Info{info}, nil
+	return []Info{info}, skipped, nil
 }
 
 // InspectDER reads one exact DER certificate, without interpreting text envelopes.

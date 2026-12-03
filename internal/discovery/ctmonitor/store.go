@@ -27,7 +27,21 @@ func NewStoreKnownGood(s *store.Store) *StoreKnownGood { return &StoreKnownGood{
 
 // IsKnown reports whether the certificate is already inventoried.
 func (k *StoreKnownGood) IsKnown(ctx context.Context, tenantID string, e ctlog.Entry) (bool, error) {
-	return k.store.CertificateExists(ctx, tenantID, e.FingerprintSHA256, e.Issuer, e.SerialHex)
+	fp, issuer, serial := knownGoodKeys(e)
+	return k.store.CertificateExists(ctx, tenantID, fp, issuer, serial)
+}
+
+// knownGoodKeys picks what an inventory match may rest on. A final certificate
+// is known only by its fingerprint: issuer text plus serial is something a
+// mis-issuing CA can copy from a certificate already in the inventory, so
+// matching on it would let such a certificate pass unalerted (N0165). Only a
+// precertificate, whose fingerprint differs from the certificate issued later,
+// falls back to issuer and serial. The store treats empty values as no match.
+func knownGoodKeys(e ctlog.Entry) (fingerprint, issuer, serial string) {
+	if !e.Precert {
+		return e.FingerprintSHA256, "", ""
+	}
+	return e.FingerprintSHA256, e.Issuer, e.SerialHex
 }
 
 // StoreAlerter raises CT findings onto the shared notification surface through

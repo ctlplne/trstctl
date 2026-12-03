@@ -130,11 +130,19 @@ func normalizeAnchorIdentity(value string) string {
 // host's OS store into one node, which is precisely the collapse that makes the
 // count meaningless: "trusted by 1 store" when a thousand machines carry it.
 func trustStoreNodeID(host, kind, profile string) string {
-	parts := []string{"ts", host, kind}
+	// Each component is escaped so a ':' inside an agent-chosen host, kind or
+	// profile cannot move a boundary and collide with another store (N0196).
+	// Components without ':' or a backslash keep their old spelling.
+	parts := []string{"ts", escapeNodeIDPart(host), escapeNodeIDPart(kind)}
 	if profile != "" {
-		parts = append(parts, profile)
+		parts = append(parts, escapeNodeIDPart(profile))
 	}
 	return strings.Join(parts, ":")
+}
+
+func escapeNodeIDPart(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, ":", `\:`)
 }
 
 // TrustStoreNodeID is the graph node ID of the trust store kind (and browser

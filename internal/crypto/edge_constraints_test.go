@@ -146,3 +146,38 @@ func TestALeafNeverOutlivesItsDelegatedCA(t *testing.T) {
 		t.Fatalf("a shorter requested lifetime was extended to %v", got)
 	}
 }
+
+// M0036: a wildcard must not slip past an exclusion that sits inside its
+// expansion, and a leading-dot (RFC 5280) exclusion must still exclude.
+func TestM0036WildcardAndLeadingDotExclusions(t *testing.T) {
+	t.Parallel()
+	c := edgeCA("corp.example")
+	c.ExcludedDNSDomains = []string{"secret.corp.example"}
+	if err := CheckEdgeIssuance(c, []string{"*.corp.example"}, nil, edgeNow); err == nil {
+		t.Fatal("*.corp.example was issued although secret.corp.example is excluded")
+	}
+	if err := CheckEdgeIssuance(c, []string{"*.secret.corp.example"}, nil, edgeNow); err == nil {
+		t.Fatal("a wildcard under an excluded subtree was issued")
+	}
+	if err := CheckEdgeIssuance(c, []string{"*.ok.corp.example", "www.corp.example"}, nil, edgeNow); err != nil {
+		t.Fatalf("a wildcard outside the exclusion was refused: %v", err)
+	}
+	d := edgeCA("corp.example")
+	d.ExcludedDNSDomains = []string{".secret.corp.example"}
+	if err := CheckEdgeIssuance(d, []string{"host.secret.corp.example"}, nil, edgeNow); err == nil {
+		t.Fatal("a name under a leading-dot exclusion was issued")
+	}
+	if err := CheckEdgeIssuance(d, []string{"*.corp.example"}, nil, edgeNow); err == nil {
+		t.Fatal("a wildcard covering a leading-dot exclusion was issued")
+	}
+	if err := CheckEdgeIssuance(d, []string{"other.corp.example"}, nil, edgeNow); err != nil {
+		t.Fatalf("an unrelated name was refused: %v", err)
+	}
+	e := edgeCA(".corp.example")
+	if err := CheckEdgeIssuance(e, []string{"host.corp.example"}, nil, edgeNow); err != nil {
+		t.Fatalf("a subdomain of a leading-dot permission was refused: %v", err)
+	}
+	if err := CheckEdgeIssuance(e, []string{"corp.example"}, nil, edgeNow); err == nil {
+		t.Fatal("a leading-dot permission admitted the bare domain")
+	}
+}

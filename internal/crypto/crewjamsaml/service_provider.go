@@ -1166,7 +1166,17 @@ func (sp *ServiceProvider) validateAssertion(assertion *Assertion, possibleReque
 	if assertion.Conditions == nil {
 		return errors.New("assertion has no Conditions")
 	}
+	// A Web SSO assertion must carry a bearer SubjectConfirmation: it is what
+	// binds the assertion to this SP's ACS URL, to the request it answers and
+	// to a short window. An assertion without one, or with only other
+	// confirmation methods, is not accepted (C0409).
+	const bearerMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer"
+	bearers := 0
 	for _, subjectConfirmation := range assertion.Subject.SubjectConfirmations {
+		if subjectConfirmation.Method != bearerMethod {
+			continue
+		}
+		bearers++
 		if subjectConfirmation.SubjectConfirmationData == nil {
 			return errors.New("assertion SubjectConfirmation has no SubjectConfirmationData")
 		}
@@ -1207,6 +1217,9 @@ func (sp *ServiceProvider) validateAssertion(assertion *Assertion, possibleReque
 			return fmt.Errorf("assertion SubjectConfirmationData is expired")
 		}
 	}
+	if bearers == 0 {
+		return errors.New("assertion has no bearer SubjectConfirmation")
+	}
 	if assertion.Conditions.NotBefore.Add(-MaxClockSkew).After(now) {
 		return fmt.Errorf("assertion Conditions is not yet valid")
 	}
@@ -1228,15 +1241,17 @@ func (sp *ServiceProvider) validateAudienceRestriction(assertion *Assertion) err
 		return nil
 	}
 
-	audienceRestrictionsValid := len(assertion.Conditions.AudienceRestrictions) == 0
+	// SAML core: an assertion is valid for this SP only when every
+	// AudienceRestriction names it, and an assertion that restricts no
+	// audience is addressed to no one in particular, so it is refused (C0409).
 	audience := firstSet(sp.EntityID, sp.MetadataURL.String())
-	for _, audienceRestriction := range assertion.Conditions.AudienceRestrictions {
-		if audienceRestriction.Audience.Value == audience {
-			audienceRestrictionsValid = true
-		}
+	if len(assertion.Conditions.AudienceRestrictions) == 0 {
+		return fmt.Errorf("assertion Conditions has no AudienceRestriction naming %q", audience)
 	}
-	if !audienceRestrictionsValid {
-		return fmt.Errorf("assertion Conditions AudienceRestriction does not contain %q", audience)
+	for _, audienceRestriction := range assertion.Conditions.AudienceRestrictions {
+		if audienceRestriction.Audience.Value != audience {
+			return fmt.Errorf("assertion Conditions AudienceRestriction does not contain %q", audience)
+		}
 	}
 	return nil
 }

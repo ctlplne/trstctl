@@ -1043,6 +1043,22 @@ func AgentRolesBeyond(requested, signed []string) []string {
 	return beyond
 }
 
+// ValidateNewAgentCommonName is ValidateAgentCommonName for an identity being
+// created. It also refuses ':', the separator inventory keys join an agent name
+// to a path or store kind with ("<agent>:<ref>"): a name containing it could
+// be a prefix of, or collide with, another agent's keys (C0416, N0196). Agents
+// already enrolled under such a name keep authenticating and renewing through
+// ValidateAgentCommonName.
+func ValidateNewAgentCommonName(cn string) error {
+	if err := ValidateAgentCommonName(cn); err != nil {
+		return err
+	}
+	if strings.Contains(cn, ":") {
+		return fmt.Errorf("mtls: agent common name %q contains ':', which inventory keys use as a separator", cn)
+	}
+	return nil
+}
+
 // ValidateAgentCommonName rejects an agent subject that would change the STRUCTURE
 // of the SPIFFE ID built from it, rather than merely naming the agent.
 //

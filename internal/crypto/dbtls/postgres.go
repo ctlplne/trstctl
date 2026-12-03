@@ -20,7 +20,12 @@ import (
 // same endpoint in libpq's order. A nil configuration selects plaintext.
 func Postgres(mode, negotiation, host, serverName string, ca []byte, systemRoots bool) ([]*tls.Config, error) {
 	if mode == "" {
-		mode = "prefer"
+		// No sslmode written: verified TLS, so an on-path peer that answers the
+		// SSL request with 'N' cannot move the session to plaintext and ask for
+		// the administrator password (C0410). Only a loopback endpoint keeps
+		// libpq's opportunistic default; any other plaintext path needs an
+		// explicit sslmode from the operator.
+		mode = PostgresDefaultMode(host)
 	}
 	if negotiation == "direct" {
 		if mode == "disable" || mode == "allow" {
@@ -60,6 +65,25 @@ func Postgres(mode, negotiation, host, serverName string, ca []byte, systemRoots
 	default:
 		return nil, errors.New("unsupported PostgreSQL TLS mode")
 	}
+}
+
+// PostgresDefaultMode is the sslmode applied when a DSN writes none: verified
+// TLS, except for a loopback endpoint, which keeps libpq's opportunistic
+// default. Callers that compare two DSNs' effective modes use it so they agree
+// with the dialer.
+func PostgresDefaultMode(host string) string {
+	if postgresLoopbackHost(host) {
+		return "prefer"
+	}
+	return "verify-full"
+}
+
+func postgresLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // PostgresPreferDial confines a native driver's plaintext fallback to a

@@ -316,7 +316,7 @@ func (a *Authority) EnrollBootstrap(ctx context.Context, token []byte, csrDER []
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidAgentIdentity, err)
 	}
-	if err := mtls.ValidateAgentCommonName(name); err != nil {
+	if err := mtls.ValidateNewAgentCommonName(name); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidAgentIdentity, err)
 	}
 	hash := bootstrapLookupHash(token)

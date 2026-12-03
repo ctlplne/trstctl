@@ -2,7 +2,6 @@
 package windependents
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -49,10 +48,10 @@ func (b *poolHashBuffer) field(value []byte) error {
 }
 
 func (b *poolHashBuffer) digest() string {
-	var sum [sha256.Size]byte
+	mac := configMAC()
 	_ = b.held.Use(func(raw []byte) error {
-		sum = sha256.Sum256(raw[:b.used])
+		_, _ = mac.Write(raw[:b.used])
 		return nil
 	})
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(mac.Sum(nil))
 }

@@ -213,7 +213,7 @@ func nativePoolConfigurationHash(pool Pool, element *automationObject) (string, 
 		return "", err
 	}
 	defer buffer.destroy()
-	for _, value := range []string{"trstctl/windows-iis-pool/config/v2", pool.Name, pool.AccountSID, pool.EncryptionProvider} {
+	for _, value := range []string{"trstctl/windows-iis-pool/config/v3", pool.Name, pool.AccountSID, pool.EncryptionProvider} {
 		if err := buffer.field([]byte(value)); err != nil {
 			return "", err
 		}

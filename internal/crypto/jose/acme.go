@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"hash"
 	"math/big"
+	"strings"
 )
 
 // This file adds the JOSE primitives the built-in ACME server (RFC 8555) needs:
@@ -129,15 +130,25 @@ func ACMEKeyFromJWK(jwk json.RawMessage) (*ACMEKey, error) {
 	}
 }
 
+// decodeJWKMember decodes one base64url JWK member strictly: no line breaks
+// (which the standard decoder silently skips) and no non-zero trailing bits, so
+// one value has exactly one spelling.
+func decodeJWKMember(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("jose: jwk member contains a line break")
+	}
+	return b64.Strict().DecodeString(s)
+}
+
 func rsaACMEKey(n, e string) (*ACMEKey, error) {
 	if n == "" || e == "" {
 		return nil, errors.New("jose: RSA jwk missing n or e")
 	}
-	nb, err := b64.DecodeString(n)
+	nb, err := decodeJWKMember(n)
 	if err != nil {
 		return nil, fmt.Errorf("jose: jwk modulus: %w", err)
 	}
-	eb, err := b64.DecodeString(e)
+	eb, err := decodeJWKMember(e)
 	if err != nil {
 		return nil, fmt.Errorf("jose: jwk exponent: %w", err)
 	}
@@ -152,7 +163,8 @@ func rsaACMEKey(n, e string) (*ACMEKey, error) {
 		kind:   keyRSA,
 		rsaPub: pub,
 		// RFC 7638 §3.2: RSA required members are e, kty, n (lexicographic order).
-		thumbInput: fmt.Sprintf(`{"e":%q,"kty":"RSA","n":%q}`, e, n),
+		thumbInput: fmt.Sprintf(`{"e":%q,"kty":"RSA","n":%q}`,
+			b64.EncodeToString(new(big.Int).SetBytes(eb).Bytes()), b64.EncodeToString(new(big.Int).SetBytes(nb).Bytes())),
 	}, nil
 }
 
@@ -164,13 +176,19 @@ func ecACMEKey(crv, x, y string) (*ACMEKey, error) {
 	if x == "" || y == "" {
 		return nil, errors.New("jose: EC jwk missing x or y")
 	}
-	xb, err := b64.DecodeString(x)
+	xb, err := decodeJWKMember(x)
 	if err != nil {
 		return nil, fmt.Errorf("jose: jwk EC x: %w", err)
 	}
-	yb, err := b64.DecodeString(y)
+	yb, err := decodeJWKMember(y)
 	if err != nil {
 		return nil, fmt.Errorf("jose: jwk EC y: %w", err)
+	}
+	// The thumbprint is computed over fixed-width coordinates, whatever width
+	// or leading zeros the client sent, so one key has one thumbprint.
+	size := (curve.Params().BitSize + 7) / 8
+	if len(xb) > size || len(yb) > size {
+		return nil, errors.New("jose: EC jwk coordinate is longer than the curve size")
 	}
 	pub := &ecdsa.PublicKey{Curve: curve, X: new(big.Int).SetBytes(xb), Y: new(big.Int).SetBytes(yb)}
 	//nolint:staticcheck // ACME JWK parsing receives legacy ECDSA affine coordinates on the wire.
@@ -181,7 +199,8 @@ func ecACMEKey(crv, x, y string) (*ACMEKey, error) {
 		kind:  keyECDSA,
 		ecPub: pub,
 		// RFC 7638 §3.2: EC required members are crv, kty, x, y (lexicographic order).
-		thumbInput: fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, crv, x, y),
+		thumbInput: fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, crv,
+			b64.EncodeToString(pub.X.FillBytes(make([]byte, size))), b64.EncodeToString(pub.Y.FillBytes(make([]byte, size)))),
 	}, nil
 }
 
@@ -192,7 +211,7 @@ func okpACMEKey(crv, x string) (*ACMEKey, error) {
 	if x == "" {
 		return nil, errors.New("jose: OKP jwk missing x")
 	}
-	xb, err := b64.DecodeString(x)
+	xb, err := decodeJWKMember(x)
 	if err != nil {
 		return nil, fmt.Errorf("jose: jwk OKP x: %w", err)
 	}
@@ -203,7 +222,7 @@ func okpACMEKey(crv, x string) (*ACMEKey, error) {
 		kind:  keyEd25519,
 		edPub: ed25519.PublicKey(xb),
 		// RFC 8037 §2: OKP thumbprint required members are crv, kty, x.
-		thumbInput: fmt.Sprintf(`{"crv":%q,"kty":"OKP","x":%q}`, crv, x),
+		thumbInput: fmt.Sprintf(`{"crv":%q,"kty":"OKP","x":%q}`, crv, b64.EncodeToString(xb)),
 	}, nil
 }
 

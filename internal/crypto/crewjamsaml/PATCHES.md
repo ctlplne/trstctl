@@ -13,6 +13,9 @@ Parser changes touch five upstream Go files:
 - `service_provider.go` requires one assertion before key use and rejects missing
   subject, conditions, confirmation data, signed XML root, and logout response
   issuer before reading them.
+- `service_provider.go` also requires a bearer SubjectConfirmation and an
+  AudienceRestriction on every assertion, and every restriction must name the SP
+  (C0409).
 - `xmlenc/gcm.go` refuses ciphertext shorter than the nonce.
 - `xmlenc/cbc.go` refuses a missing or partial encrypted block.
 - `xmlenc/pubkey.go` registers only the advertised RSA-OAEP decrypter.

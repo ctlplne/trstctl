@@ -1676,7 +1676,10 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 				break
 			}
 		}
-		if ready {
+		// An order only moves forward: a late sibling challenge on an order
+		// that is already processing, valid or invalid must not send it back
+		// to ready (C0412).
+		if ready && o.status == statusPending {
 			orderStatus = statusReady
 		}
 	}
@@ -1703,7 +1706,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 		if event.FactoryBirth != nil {
 			o.factoryBirth = event.FactoryBirth
 		}
-		if s.allAuthzValid(o) {
+		if s.allAuthzValid(o) && o.status == statusPending {
 			o.status = statusReady
 		}
 	}

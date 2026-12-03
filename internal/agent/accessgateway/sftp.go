@@ -16,12 +16,14 @@ const (
 	sftpRead     = 5
 	sftpWrite    = 6
 	sftpSetstat  = 9
+	sftpFsetstat = 10
 	sftpOpendir  = 11
 	sftpRemove   = 13
 	sftpMkdir    = 14
 	sftpRmdir    = 15
 	sftpRename   = 18
 	sftpSymlink  = 20
+	sftpExtended = 200
 	sftpStatus   = 101
 	sftpHandle   = 102
 	sftpData     = 103
@@ -136,6 +138,16 @@ func (t *sftpTracker) request(kind byte, body []byte) {
 		if path, _, ok := sftpString(rest); ok {
 			t.pending[id] = sftpOp{Op: map[byte]string{sftpRemove: "remove", sftpMkdir: "mkdir", sftpRmdir: "rmdir", sftpSetstat: "setstat"}[kind], Path: path}
 		}
+	case sftpFsetstat:
+		// Attributes changed through an open handle: record it under the path
+		// the handle was opened for.
+		if handle, _, ok := sftpString(rest); ok {
+			if h := t.handles[handle]; h != nil {
+				t.pending[id] = sftpOp{Op: "fsetstat", Path: h.path}
+			}
+		}
+	case sftpExtended:
+		t.extended(id, rest)
 	case sftpRename, sftpSymlink:
 		from, rest, ok := sftpString(rest)
 		to, _, ok2 := sftpString(rest)
@@ -146,6 +158,56 @@ func (t *sftpTracker) request(kind byte, body []byte) {
 			}
 			t.pending[id] = sftpOp{Op: op, Path: from, To: to}
 		}
+	}
+}
+
+// extended records an SSH_FXP_EXTENDED request. OpenSSH's posix-rename (what
+// the stock client's rename uses), hardlink, copy-data and fsync are named;
+// any other extension is recorded under its name, so no mutation passes
+// through an extension unrecorded.
+func (t *sftpTracker) extended(id uint32, rest []byte) {
+	name, rest, ok := sftpString(rest)
+	if !ok {
+		return
+	}
+	switch name {
+	case "posix-rename@openssh.com", "hardlink@openssh.com":
+		from, rest, ok := sftpString(rest)
+		to, _, ok2 := sftpString(rest)
+		if ok && ok2 {
+			op := "posix-rename"
+			if name == "hardlink@openssh.com" {
+				op = "hardlink"
+			}
+			t.pending[id] = sftpOp{Op: op, Path: from, To: to}
+		}
+	case "copy-data":
+		// read handle, read offset, length, write handle, write offset.
+		from, rest, ok := sftpString(rest)
+		if !ok || len(rest) < 16 {
+			return
+		}
+		length := binary.BigEndian.Uint64(rest[8:16])
+		to, _, ok2 := sftpString(rest[16:])
+		if !ok2 {
+			return
+		}
+		op := sftpOp{Op: "copy-data", Bytes: length}
+		if h := t.handles[from]; h != nil {
+			op.Path = h.path
+		}
+		if h := t.handles[to]; h != nil {
+			op.To = h.path
+		}
+		t.pending[id] = op
+	case "fsync@openssh.com":
+		if handle, _, ok := sftpString(rest); ok {
+			if h := t.handles[handle]; h != nil {
+				t.pending[id] = sftpOp{Op: "fsync", Path: h.path}
+			}
+		}
+	default:
+		t.pending[id] = sftpOp{Op: "extended", Path: name}
 	}
 }
 

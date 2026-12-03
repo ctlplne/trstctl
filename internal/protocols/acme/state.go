@@ -542,7 +542,13 @@ func (s *Server) applyChallengeValidatedEventLocked(payload acmeChallengeValidat
 	}
 	if payload.OrderID != "" && payload.OrderStatus != "" {
 		if o := s.orders[payload.OrderID]; o != nil {
-			o.status = payload.OrderStatus
+			// Never move an order backward: events written before the guard in
+			// acceptChallenge may carry a regression to ready (C0412).
+			regress := payload.OrderStatus == statusReady &&
+				(o.status == statusProcessing || o.status == statusValid || o.status == statusInvalid)
+			if !regress {
+				o.status = payload.OrderStatus
+			}
 			if payload.AttestedKeySHA256 != "" {
 				o.attestedKeySHA256 = payload.AttestedKeySHA256
 			}

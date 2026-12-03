@@ -83,3 +83,38 @@ func FuzzSFTPTrackerBoundsPartialFrames(f *testing.F) {
 		}
 	})
 }
+
+// C0245: extended requests (posix-rename, hardlink, copy-data, fsync, any
+// other extension) and FSETSTAT are recorded like the plain operations.
+func TestC0245SFTPTrackerRecordsExtendedRequestsAndFsetstat(t *testing.T) {
+	var ops []sftpOp
+	tr := newSFTPTracker(func(op sftpOp) { ops = append(ops, op) })
+	ok := func(id uint32) { tr.Target(sftpPacket(sftpStatus, id, u32(0))) }
+	tr.Client(sftpPacket(sftpExtended, 1, sftpStr("posix-rename@openssh.com"), sftpStr("/tmp/a"), sftpStr("/etc/b")))
+	ok(1)
+	tr.Client(sftpPacket(sftpExtended, 2, sftpStr("hardlink@openssh.com"), sftpStr("/etc/shadow"), sftpStr("/tmp/s")))
+	ok(2)
+	tr.Client(sftpPacket(sftpOpen, 3, sftpStr("/srv/src"), u32(1), u32(0)))
+	tr.Target(sftpPacket(sftpHandle, 3, sftpStr("hs")))
+	tr.Client(sftpPacket(sftpOpen, 4, sftpStr("/srv/dst"), u32(0x1a), u32(0)))
+	tr.Target(sftpPacket(sftpHandle, 4, sftpStr("hd")))
+	tr.Client(sftpPacket(sftpExtended, 5, sftpStr("copy-data"), sftpStr("hs"), u64(0), u64(4096), sftpStr("hd"), u64(0)))
+	ok(5)
+	tr.Client(sftpPacket(sftpFsetstat, 6, sftpStr("hd"), u32(4), u32(0o777)))
+	ok(6)
+	tr.Client(sftpPacket(sftpExtended, 7, sftpStr("fsync@openssh.com"), sftpStr("hd")))
+	ok(7)
+	tr.Client(sftpPacket(sftpExtended, 8, sftpStr("vendor-op@example.test")))
+	ok(8)
+	want := []sftpOp{
+		{Op: "posix-rename", Path: "/tmp/a", To: "/etc/b", Status: "ok"},
+		{Op: "hardlink", Path: "/etc/shadow", To: "/tmp/s", Status: "ok"},
+		{Op: "copy-data", Path: "/srv/src", To: "/srv/dst", Bytes: 4096, Status: "ok"},
+		{Op: "fsetstat", Path: "/srv/dst", Status: "ok"},
+		{Op: "fsync", Path: "/srv/dst", Status: "ok"},
+		{Op: "extended", Path: "vendor-op@example.test", Status: "ok"},
+	}
+	if !reflect.DeepEqual(ops, want) {
+		t.Fatalf("ops = %+v\nwant %+v", ops, want)
+	}
+}

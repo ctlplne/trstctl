@@ -3752,6 +3752,62 @@
   `appliance_key_generation`).
 
 ### Security
+- **The SFTP recording now names OpenSSH extension requests and FSETSTAT.** The
+  stock client's `rename` is `posix-rename@openssh.com`, and `hardlink`,
+  `copy-data`, `fsync` and attribute changes through an open handle changed files
+  with no operation in the session recording. Each is now recorded with its path
+  (and target), and an unknown extension is recorded under its name. (C0245)
+- **A reused or missing CMP transactionID no longer returns another client's
+  certificate.** Issuance was deduplicated on the client-chosen, optional
+  transactionID alone; the key now also covers the authenticated protection
+  certificate and the exact CSR, so only a true retry of the same request
+  collapses. (C0403)
+- **SAML assertions must carry a bearer SubjectConfirmation and an
+  AudienceRestriction that names this service provider.** An IdP-signed assertion
+  that left either out was accepted, and a second restriction naming another
+  audience was ignored. Both are now required, and every restriction must match.
+  (C0409)
+- **PostgreSQL dynamic-secret and credential-proof connections default to
+  verified TLS.** With no `sslmode`, an on-path peer could refuse TLS and receive
+  the administrator password in cleartext. An unwritten `sslmode` is now
+  `verify-full` (system roots without a CA) except for a loopback host; `prefer`,
+  `allow` and `disable` still work when written. (C0410)
+- **ACME account keys have one thumbprint and an issued order never moves back to
+  ready.** JWK members are decoded strictly and the thumbprint is computed over
+  canonical key bytes, so a re-encoded key no longer registers a second account;
+  a late sibling-challenge validation no longer returns a processing or valid
+  order to ready, and replay ignores such an event already written. Existing
+  accounts whose key was registered in a non-canonical spelling are matched by
+  their new thumbprint. (C0412)
+- **The MongoDB dynamic-secret connection keeps the distrust-list check.** Its
+  status-endpoint bound replaced the check instead of running after it, so a
+  server certificate under a distrusted root was accepted. (C0415)
+- **A host agent can no longer be enrolled under a name with a colon.** CBOM
+  reconciliation and graph node keys join the agent name to a path with `:`, so a
+  name such as `web` could retire or overwrite the assets of `web:01`. New
+  enrollments refuse `:` (agents already enrolled keep working), and trust-store
+  graph node IDs now escape it. (C0416, N0196)
+- **Windows dependent configuration digests are keyed to the host.** The reported
+  `config_sha256` was a plain SHA-256 over service command lines, pool settings
+  and task XML, so a reader could confirm or brute-force a short secret offline.
+  The digest is now an HMAC under a key derived from the machine GUID and held in
+  a locked buffer; digests change once, so dependents need a rediscovery before
+  rotation plans bind. (C0422)
+- **One unreadable certificate in a secret store no longer blanks the provider's
+  discovery.** A malformed CERTIFICATE block, or undecodable base64 content in
+  AWS Secrets Manager and Azure Key Vault, aborted the provider's whole run;
+  that secret is now skipped (its metadata row and other findings stay). (N0162)
+- **A certificate in a CT log is known only by its fingerprint.** A final
+  certificate matching an inventoried issuer name and serial was treated as known
+  and raised no alert; only a precertificate still falls back to issuer and
+  serial. (N0165)
+- **Edge name-constraint checks refuse a wildcard that covers an excluded name
+  and honor leading-dot constraints.** `*.corp.example` was issued while
+  `secret.corp.example` was excluded, and `.secret.corp.example` excluded
+  nothing. (M0036)
+- **Oversized RSA moduli are refused before the structural key checks run.** The
+  Fermat, small-factor and ROCA tests did full-size work on a modulus of any
+  size; a modulus over 16384 bits is now a `key_size` finding up front. (M0038)
 - **KMIP writes no longer fail because of unrelated traffic.** A KMIP state
   write was fenced on the whole shared event stream and never retried, so an
   event from any tenant landing in a few milliseconds failed it, and a lost

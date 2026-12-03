@@ -130,3 +130,16 @@ type fuzzFixtureTB interface {
 	Fatal(args ...any)
 	Fatalf(format string, args ...any)
 }
+
+// N0162: the lenient reader skips an unparseable CERTIFICATE block; the strict
+// one (used on deployment paths) still reports it.
+func TestN0162InspectAllLenientSkipsUnparseableBlocks(t *testing.T) {
+	bad := []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+	if _, err := InspectAll(bad); err == nil {
+		t.Fatal("strict InspectAll accepted a bad certificate block")
+	}
+	infos, skipped := InspectAllLenient(bad)
+	if len(infos) != 0 || skipped != 1 {
+		t.Fatalf("lenient = %d infos, %d skipped, want 0 and 1", len(infos), skipped)
+	}
+}

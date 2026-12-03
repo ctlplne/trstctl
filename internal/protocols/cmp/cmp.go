@@ -204,7 +204,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 				return nil, fmt.Errorf("%w: %w", errCMPProtectionNotStanding, err)
 			}
 		}
-		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, s.profile, "cmp", "cmp:"+txid)
+		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, s.profile, "cmp", cmpIdempotencyKey(req, txid))
 		if err != nil {
 			return nil, err
 		}
@@ -321,4 +321,15 @@ func tenantFromCtx(ctx context.Context) string {
 // WithTenant tags ctx with the tenant a CMP request serves (used by the live mount).
 func WithTenant(ctx context.Context, tenant string) context.Context {
 	return context.WithValue(ctx, tenantKey{}, tenant)
+}
+
+// cmpIdempotencyKey is the issuance dedup key. The transactionID is chosen by
+// the client and optional, so it cannot be the key alone: two devices (or one
+// device with a new key) that reuse or omit it would be answered with the
+// certificate first issued under that ID. The key therefore also binds the
+// authenticated protection certificate and the exact CSR, so a retry of the
+// same request still collapses while any other requester or key gets its own
+// issuance (C0403).
+func cmpIdempotencyKey(req *crypto.CMPRequest, txid string) string {
+	return "cmp:" + txid + ":" + crypto.SHA256Hex(req.ProtectionCertificateDER) + ":" + crypto.SHA256Hex(req.CSRDER)
 }

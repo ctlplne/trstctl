@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/dbdsn"
+	"trstctl.com/trstctl/internal/crypto/dbtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/netsec"
@@ -148,7 +149,22 @@ func effectivePostgresMode(t dbdsn.Target) string {
 	if mode := t.Options["sslmode"]; mode != "" {
 		return mode
 	}
-	return "prefer"
+	// Mirrors dbtls.Postgres: an unwritten sslmode is verified TLS, except on
+	// loopback (C0410). One non-loopback host makes the whole target strict.
+	mode := "prefer"
+	for _, address := range t.Hosts {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			host = address
+		}
+		if dbtls.PostgresDefaultMode(host) != "prefer" {
+			mode = "verify-full"
+		}
+	}
+	if len(t.Hosts) == 0 {
+		mode = "verify-full"
+	}
+	return mode
 }
 
 func postgresTLSNegotiation(t dbdsn.Target) string {

@@ -2,7 +2,6 @@
 package windependents
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -53,10 +52,10 @@ func publicNativeText(raw []byte) (string, error) {
 	return string(utf16.Decode(units)), nil
 }
 func serviceConfigurationHash(name, sid string, numbers []uint32, fields [][]byte) string {
-	return nativeConfigurationHash("trstctl/windows-service/config/v1", name, sid, numbers, fields)
+	return nativeConfigurationHash("trstctl/windows-service/config/v2", name, sid, numbers, fields)
 }
 func nativeConfigurationHash(domain, name, sid string, numbers []uint32, fields [][]byte) string {
-	h := sha256.New()
+	h := configMAC()
 	// Length framing prevents a field boundary from changing the frozen meaning.
 	write := func(raw []byte) {
 		var size [8]byte

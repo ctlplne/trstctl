@@ -100,10 +100,9 @@ func MetadataFound(provider, resourceID, name, location, provenance string, meta
 // keys, tokens, private keys; A172) from one secret value. A value holding
 // neither returns no findings and no error.
 func InspectSecret(provider string, secret Secret) ([]Found, error) {
-	infos, err := certinfo.InspectAll(secret.Value)
-	if err != nil {
-		return nil, err
-	}
+	// An unparseable certificate block is skipped: one bad value must not drop
+	// the secret's other findings or the provider's whole run (N0162).
+	infos, _ := certinfo.InspectAllLenient(secret.Value)
 	out := make([]Found, 0, len(infos))
 	for i, info := range infos {
 		meta := cloneMap(secret.Metadata)
