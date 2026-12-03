@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3741 annotated sites across 35 rules. Each row is
+3744 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1153,7 +1153,7 @@ not this file.
 | `internal/server/dod_parent_substrate_bridge_runtime_test.go:183` | local test listener owned and torn down by the test (CWE-400) |
 | `internal/server/endpoint_traffic_served_test.go:74` | loopback fixture closed below (CWE-400) |
 | `internal/server/evaluate_incident_served_test.go:62` | loopback fixture is closed below (CWE-400) |
-| `internal/server/evaluate_served_test.go:66` | loopback fixture is closed below (CWE-400) |
+| `internal/server/evaluate_served_test.go:69` | loopback fixture is closed below (CWE-400) |
 | `internal/server/host_agent_remote_served_test.go:310` | loopback fixture is closed below (CWE-400) |
 | `internal/server/host_agent_remote_served_test.go:548` | loopback fixture closed below (CWE-400) |
 | `internal/server/host_renewal_heal_served_test.go:107` | loopback fixture is closed below (CWE-400) |
@@ -1186,8 +1186,8 @@ not this file.
 | `ee/managedkeys/provider_dates_e2e_test.go:270` | port is checked to be 1..65535 above (CWE-190) |
 | `ee/silo/lanedrill_test.go:97` | bounds-checked to [1, MaxUint16] above (CWE-190) |
 | `internal/agent/accessgateway/cr004_pg_encoding_test.go:84` | fixed test packet is well below the PostgreSQL wire length limit |
-| `internal/agent/accessgateway/kubernetes.go:233` | bounded by len(p) (CWE-190) |
-| `internal/agent/accessgateway/kubernetes.go:241` | take is non-negative (CWE-190) |
+| `internal/agent/accessgateway/kubernetes.go:254` | bounded by len(p) (CWE-190) |
+| `internal/agent/accessgateway/kubernetes.go:262` | take is non-negative (CWE-190) |
 | `internal/agent/accessgateway/kubernetes_test.go:24` | a 7-bit length below 126 (CWE-190) |
 | `internal/agent/accessgateway/kubernetes_test.go:27` | under 1<<16 (CWE-190) |
 | `internal/agent/accessgateway/kubernetes_test.go:30` | a payload length, never negative (CWE-190) |
@@ -1203,9 +1203,9 @@ not this file.
 | `internal/agent/accessgateway/mysql_test.go:74` | one short ERR packet (CWE-190) |
 | `internal/agent/accessgateway/mysqlcommand.go:185` | bounded 24-bit packet length (CWE-190) |
 | `internal/agent/accessgateway/mysqlcommand.go:186` | high byte of bounded 24-bit packet length (CWE-190) |
-| `internal/agent/accessgateway/pgrecord.go:183` | the wire field is a signed length (-1 is NULL) (CWE-190) |
-| `internal/agent/accessgateway/pgrecord_test.go:21` | test rows are small (CWE-190) |
-| `internal/agent/accessgateway/pgrecord_test.go:23` | test values are small (CWE-190) |
+| `internal/agent/accessgateway/pgrecord.go:230` | the wire field is a signed length (-1 is NULL) (CWE-190) |
+| `internal/agent/accessgateway/pgrecord_test.go:22` | test rows are small (CWE-190) |
+| `internal/agent/accessgateway/pgrecord_test.go:24` | test values are small (CWE-190) |
 | `internal/agent/accessgateway/postgres.go:163` | gateway-built messages are small (CWE-190) |
 | `internal/agent/accessgateway/sftp_test.go:17` | test packets are small (CWE-190) |
 | `internal/agent/accessgateway/sftp_test.go:21` | test strings are small (CWE-190) |
@@ -1526,11 +1526,11 @@ not this file.
 | `internal/server/secrets_rotation_served_test.go:2589` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/test_postgres_test.go:110` | test port is bounded by TCP listener |
 | `internal/server/totp_seed_replace_served_test.go:76` | a positive clock step in a test (CWE-190) |
-| `internal/signing/keystore.go:136` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
-| `internal/signing/keystore.go:138` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
-| `internal/signing/keystore.go:140` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
-| `internal/signing/keystore.go:142` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
-| `internal/signing/keystore.go:161` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
+| `internal/signing/keystore.go:137` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
+| `internal/signing/keystore.go:139` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
+| `internal/signing/keystore.go:141` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
+| `internal/signing/keystore.go:143` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
+| `internal/signing/keystore.go:162` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
 | `internal/slackapp/socket.go:207` | bounded by maxSocketMessage above (CWE-190) |
 | `internal/slackapp/socket.go:231` | n <= 0xFFFF here (CWE-190) |
 | `internal/slackapp/socket.go:234` | a length is non-negative (CWE-190) |
@@ -1883,7 +1883,7 @@ not this file.
 | `ee/provider/saml_authenticator.go:349` | short-lived HttpOnly state/request correlation; None is paired with Secure for the required cross-site SAML POST. |
 | `ee/provider/saml_authenticator.go:356` | expiry retains HttpOnly/Lax and uses insecure transport only in explicit loopback development mode (CWE-614). |
 | `internal/agent/accessgateway/browser_tunnel.go:144` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
-| `internal/agent/accessgateway/webconsole.go:974` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
+| `internal/agent/accessgateway/webconsole.go:1035` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
 | `internal/agent/accessgateway/webconsole_test.go:77` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
 | `internal/api/auth.go:1298` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
 | `internal/api/auth.go:1309` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
@@ -2032,8 +2032,8 @@ not this file.
 | `internal/agent/discovery/pkcs11_softhsm_container_test.go:189` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/agent/discovery/pkcs11_softhsm_real_test.go:41` | fixed test-harness invocation of the OpenSC tool; the module path, token label and PIN come from the container harness environment, not from a request (CWE-78) |
 | `internal/agent/relay/adcs_restrictions_windows.go:46` | CWE-78: the Windows SDK supplies System32, certutil.exe and command switches are fixed, and the bounded validated CA selector is one argv value; no shell or credentials are used. |
-| `internal/agent/relay/adcsdatabase.go:357` | reviewed SEC-005 argv: fixed action flags built here; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
-| `internal/agent/relay/adcsdatabase.go:365` | reviewed SEC-005 argv: fixed flags built by this package; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
+| `internal/agent/relay/adcsdatabase.go:364` | reviewed SEC-005 argv: fixed action flags built here; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
+| `internal/agent/relay/adcsdatabase.go:372` | reviewed SEC-005 argv: fixed flags built by this package; the binary is operator-configured and every value is validated as one non-option argument (CWE-78) |
 | `internal/agent/relay/hostexec_haproxy_guard_test.go:153` | fixed Go builder and test-owned paths produce a self-contained fixture executable (CWE-78). |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
 | `internal/agent/relay/native_probe_host_test.go:34` | local stock test executable, fixed arguments. |
@@ -3306,7 +3306,7 @@ not this file.
 | `internal/signing/design_test.go:137` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/gated_destruction_journal.go:258` | exact signer-owned journal path. |
 | `internal/signing/hardening_contract_test.go:55` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/signing/keystore.go:571` | path joins a sanitized handle to the signer-owned 0700 keystore (CWE-22). |
+| `internal/signing/keystore.go:632` | path joins a sanitized handle to the signer-owned 0700 keystore (CWE-22). |
 | `internal/signing/keystore_test.go:139` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/keystore_test.go:229` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/legacy_migration.go:38` | signer operator supplies the one legacy migration path |
@@ -3833,7 +3833,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1439` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:978` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (184 sites)
+### G703 — CWE-22 Path traversal (taint) (187 sites)
 
 | Location | Reason |
 |---|---|
@@ -3986,9 +3986,12 @@ not this file.
 | `internal/server/ssh_trust_fleet_openssh_test.go:215` | retain the owned generated public certificate beside its fixture key; no external path input (CWE-22). |
 | `internal/server/vault_compat_served_test.go:195` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:156` | test reads the cluster CA its runner wrote (CWE-22) |
-| `internal/signing/keystore.go:401` | both absolute paths passed the explicit signer-keystore confinement check above (CWE-22) |
-| `internal/signing/keystore.go:412` | tmpPath passed the explicit signer-keystore confinement check above (CWE-22) |
-| `internal/signing/keystore.go:597` | path passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:402` | both absolute paths passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:435` | both absolute paths passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:455` | finalPath passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:462` | both absolute paths passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:473` | tmpPath passed the explicit signer-keystore confinement check above (CWE-22) |
+| `internal/signing/keystore.go:658` | path passed the explicit signer-keystore confinement check above (CWE-22) |
 | `internal/signing/keystore_test.go:233` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/signing/revocation.go:148` | path passed the explicit signer-keystore confinement check above (CWE-22) |
 | `internal/succession/delegation/durable_test.go:230` | the test's own temp directory (CWE-22) |
@@ -4064,8 +4067,8 @@ not this file.
 | `internal/scanannotate/registry_stock_test.go:43` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:66` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:68` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
-| `internal/server/access_admin_served_test.go:344` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
-| `internal/server/access_admin_served_test.go:355` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
+| `internal/server/access_admin_served_test.go:347` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
+| `internal/server/access_admin_served_test.go:358` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
 | `internal/server/agent_upgrade_campaign_conflict_served_test.go:67` | the test sends to its own loopback server |
 | `internal/server/audit_feed_index_template_lab_test.go:33` | the runner's own lab search engine (CWE-918) |
 | `internal/server/audit_feed_index_template_lab_test.go:38` | the runner's own lab search engine (CWE-918) |
