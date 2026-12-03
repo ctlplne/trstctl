@@ -384,7 +384,21 @@ func (s *servedCodeSigningService) submitAndWaitFenced(ctx context.Context, tena
 				RequestHash: requestHash, SealedCommand: sealed, Approval: approval,
 			}
 			if err := s.appendCodeSigningCommand(ctx, tenantID, operationID, eventTime, commanded); err != nil {
-				return api.CodeSigningResponse{}, err
+				if !errors.Is(err, events.ErrConflictingEventIdentity) {
+					return api.CodeSigningResponse{}, err
+				}
+				// A concurrent request may have published the same command with its
+				// own sealing nonce. Reuse only the validated canonical envelope.
+				recovered, recoverErr := s.projectRetainedCodeSigningCommand(
+					ctx, tenantID, operationID, legacyOperationID,
+					idempotencyKey, command.Mode, requestHash,
+				)
+				if recoverErr != nil {
+					return api.CodeSigningResponse{}, recoverErr
+				}
+				if !recovered {
+					return api.CodeSigningResponse{}, err
+				}
 			}
 		default:
 			return api.CodeSigningResponse{}, fenceErr

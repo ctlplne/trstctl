@@ -214,6 +214,20 @@ func TestDurableCodeSigningConcurrentIdenticalBindingSignsOnce(t *testing.T) {
 	if calls := signer.calls.Load(); calls != 1 {
 		t.Fatalf("concurrent identical replay invoked signer %d times, want exactly one", calls)
 	}
+	commandEvents := 0
+	commandID := codeSigningEventID(h.tenant, projections.EventCodeSigningCommanded,
+		codeSigningOperationID(h.tenant, "codesign-concurrent-bound"))
+	if err := h.log.Replay(t.Context(), 0, func(event events.Event) error {
+		if event.ID == commandID {
+			commandEvents++
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read code-signing history: %v", err)
+	}
+	if commandEvents != 1 {
+		t.Fatalf("concurrent identical requests published %d commands, want one", commandEvents)
+	}
 }
 
 func TestCodeSigningRequestDoesNotDispatchSignerOrUnrelatedRows(t *testing.T) {
