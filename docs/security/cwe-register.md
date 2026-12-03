@@ -1166,7 +1166,7 @@ not this file.
 | `clients/signing/ksp/module.go:631` | RSA sizes fit 32 bits |
 | `clients/signing/ksp/module.go:722` | a signature length fits 32 bits |
 | `cmd/trstctl-agent/main.go:641` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
-| `cmd/trstctl-signer/offline_pcas.go:158` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
+| `cmd/trstctl-signer/offline_pcas.go:161` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `deploy/helm/helm_test.go:1805` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `ee/auditcompliance/retention.go:281` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
 | `ee/governance/misuse/incident.go:100` | bounded by MaxInt64 above. |
@@ -2629,7 +2629,7 @@ not this file.
 | `cmd/trstctl-signer/offline.go:185` | operator-selected create-new offline output file (CWE-22) |
 | `cmd/trstctl-signer/offline.go:214` | operator-selected public CSR input file (CWE-22) |
 | `cmd/trstctl-signer/offline_pcas_test.go:45` | path is under t.TempDir from this test's keygen (CWE-22) |
-| `cmd/trstctl-signer/offline_pcas_test.go:177` | test helper reads only t.TempDir fixture paths (CWE-22) |
+| `cmd/trstctl-signer/offline_pcas_test.go:201` | test helper reads only t.TempDir fixture paths (CWE-22) |
 | `cmd/trstctl-trustbundle/main.go:69` | build-time input named by the image build (CWE-22) |
 | `cmd/trstctl-trustbundle/main.go:164` | audit input named by the operator (CWE-22) |
 | `cmd/trstctl/backup_cmd_test.go:46` | test reads its own fixture/tempdir path (CWE-22) |
