@@ -53,6 +53,7 @@ func TestSwtpmContainerHostKeyJourneyTPMO1(t *testing.T) {
 		"export PATH=/usr/local/go/bin:$PATH",
 		"mkdir -p /tmp/swtpm-state /tmp/gocache",
 		"dpkg-query -W -f '${Package} ${Version}\\n' swtpm tpm2-tools tpm2-openssl libtss2-tcti-swtpm0 libtss2-tcti-tabrmd0 tpm2-abrmd dbus nginx openssl",
+		"dpkg --compare-versions \"$(dpkg-query -W -f='${Version}' nginx)\" ge 1.22.1-9+deb12u12",
 		"swtpm socket --tpm2 --tpmstate dir=/tmp/swtpm-state --server type=unixio,path=/tmp/swtpm.sock --ctrl type=unixio,path=/tmp/swtpm.sock.ctrl --flags not-need-init,startup-clear --daemon",
 		"for attempt in $(seq 1 50); do test -S /tmp/swtpm.sock && break; sleep 0.1; done",
 		"test -S /tmp/swtpm.sock",
