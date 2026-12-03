@@ -26,7 +26,10 @@ func TestServedHostSigningStageSurvivesCredentialRedemption(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := json.RawMessage(`{"executor":"agent","required_agent_id":"` + agentID + `","keystore_password_ref":"secret://signing-stage-password"}`)
-	target, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{Name: "signing-stage-java", Type: "java-keystore", Config: config, Enabled: true})
+	const configuredBy = "host-stage-configurer"
+	_ = seedScopedTokenSubject(t, h.store, h.tenant, configuredBy, "secrets:read")
+	target, err := h.srv.orch.UpsertDeploymentTarget(events.ContextWithActor(ctx, events.Actor{Subject: configuredBy}), h.tenant,
+		store.DeploymentTarget{Name: "signing-stage-java", Type: "java-keystore", Config: config, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +132,10 @@ func TestServedHostValidityStageSurvivesCredentialRedemption(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := json.RawMessage(`{"executor":"agent","required_agent_id":"` + agentID + `","keystore_password_ref":"secret://signing-stage-password"}`)
-	target, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{Name: "signing-stage-java", Type: "java-keystore", Config: config, Enabled: true})
+	const configuredBy = "host-stage-configurer"
+	_ = seedScopedTokenSubject(t, h.store, h.tenant, configuredBy, "secrets:read")
+	target, err := h.srv.orch.UpsertDeploymentTarget(events.ContextWithActor(ctx, events.Actor{Subject: configuredBy}), h.tenant,
+		store.DeploymentTarget{Name: "signing-stage-java", Type: "java-keystore", Config: config, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

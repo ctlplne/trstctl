@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -23,7 +24,10 @@ func TestHostManagementReferencesRequireReviewedTargetAuthority(t *testing.T) {
 	ctx := t.Context()
 	agentID := registeredRoleAgentID(t, h)
 	config := json.RawMessage(`{"executor":"agent","required_agent_id":"` + agentID + `","keystore_password_ref":"secret://reviewed-password"}`)
-	target, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{Name: "reviewed-java", Type: "java-keystore", Config: config, Enabled: true})
+	const configuredBy = "host-management-configurer"
+	_ = seedScopedTokenSubject(t, h.store, h.tenant, configuredBy, "secrets:read")
+	target, err := h.srv.orch.UpsertDeploymentTarget(events.ContextWithActor(ctx, events.Actor{Subject: configuredBy}), h.tenant,
+		store.DeploymentTarget{Name: "reviewed-java", Type: "java-keystore", Config: config, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +119,10 @@ func TestServedHostManagementResolutionFailureDoesNotConsumeAttempt(t *testing.T
 	ctx := t.Context()
 	agentID := registeredRoleAgentID(t, h)
 	config := json.RawMessage(`{"executor":"agent","required_agent_id":"` + agentID + `","keystore_password_ref":"secret://initially-unavailable"}`)
-	target, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{Name: "java", Type: "java-keystore", Config: config, Enabled: true})
+	const configuredBy = "host-management-configurer"
+	_ = seedScopedTokenSubject(t, h.store, h.tenant, configuredBy, "secrets:read")
+	target, err := h.srv.orch.UpsertDeploymentTarget(events.ContextWithActor(ctx, events.Actor{Subject: configuredBy}), h.tenant,
+		store.DeploymentTarget{Name: "java", Type: "java-keystore", Config: config, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // Exercise product-generated host work: API preview and authorization, actual
@@ -61,7 +62,9 @@ func TestServedRevokedIdentityStopsPendingHostIssuance(t *testing.T) {
 
 func servedHostRevocationFixture(t *testing.T, prepare ...func(*roleHarness)) (*roleHarness, string, string) {
 	t.Helper()
-	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, agentJobKindEndpointRenew)
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, func(d *Deps) {
+		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"revocation.test"}}
+	})
 	ctx := t.Context()
 	for _, step := range prepare {
 		step(h)
