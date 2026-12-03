@@ -187,14 +187,14 @@ func TestN0068NoOpFloorRefusedAndNotJournaled(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "pcas-delegation-scopes-v2.json")
-	before, err := os.ReadFile(path)
+	before, err := os.ReadFile(path) // #nosec G304 -- the test's own temp directory (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "noop", Kind: "floor", ScopeID: "root", EpochFloor: 2}, sign); err == nil {
 		t.Fatal("no-op floor command accepted")
 	}
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(path) // #nosec G304 -- the test's own temp directory (CWE-22)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("refused no-op floor changed the journal: err=%v", err)
 	}
@@ -211,7 +211,7 @@ func TestN0068MintPathUsesMemoryIndexAndRestartRebuilds(t *testing.T) {
 	// Corrupt the file on disk. A store that already loaded must keep answering
 	// from memory (no per-mint file read); a restarted store must fail closed.
 	path := filepath.Join(dir, "pcas-delegation-scopes-v2.json")
-	good, err := os.ReadFile(path)
+	good, err := os.ReadFile(path) // #nosec G304 -- the test's own temp directory (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestN0068MintPathUsesMemoryIndexAndRestartRebuilds(t *testing.T) {
 	if _, err := delegation.NewDurableScopeStore(dir).CheckAndBind(tenant, "root", 1); err == nil {
 		t.Fatal("restart accepted a corrupt state file")
 	}
-	if err := os.WriteFile(path, good, 0o600); err != nil {
+	if err := os.WriteFile(path, good, 0o600); err != nil { // #nosec G703 -- the test's own temp directory (CWE-22)
 		t.Fatal(err)
 	}
 	// A write is visible to the mint path immediately and after restart.

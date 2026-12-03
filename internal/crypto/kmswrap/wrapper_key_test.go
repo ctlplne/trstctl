@@ -203,7 +203,7 @@ func (b *blockingKMS) UnwrapDEKContext(ctx context.Context, wrapped []byte) ([]b
 	b.entered <- struct{}{}
 	select {
 	case <-b.release:
-		return b.fakeKMS.UnwrapDEK(wrapped)
+		return b.UnwrapDEK(wrapped)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

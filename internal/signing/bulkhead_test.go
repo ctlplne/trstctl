@@ -180,7 +180,7 @@ func TestCustodyPoolIsSeparateFromSigning(t *testing.T) {
 	interceptor := bulkheadInterceptorWithCustody(newLimiter(2), custody)
 	// Fill the whole custody pool from four bindings (two slots each).
 	release := holdSlots(t, interceptor, signerpb.SignerService_OpenTenantDomainKEK_FullMethodName,
-		func(i int) any { return custodyReq(string(rune('a' + i/2))) }, 8)
+		func(i int) any { return custodyReq([]string{"a", "b", "c", "d"}[i/2]) }, 8)
 	defer release()
 
 	_, err := interceptor(context.Background(), custodyReq("e"),

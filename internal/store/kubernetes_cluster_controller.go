@@ -54,18 +54,18 @@ func (s *Store) BindKubernetesClusterControllerTx(ctx context.Context, tx pgx.Tx
 			`UPDATE kubernetes_cluster_controllers
 			    SET last_event_sequence = GREATEST(last_event_sequence, $4)
 			  WHERE tenant_id = $1 AND cluster_id = $2 AND agent_id = $3`,
-			tenantID, clusterID, agentID, int64(seq))
+			tenantID, clusterID, agentID, int64(seq)) // #nosec G115 -- an event sequence, bounded above (CWE-190)
 	case bindingTakeover:
 		_, err = tx.Exec(ctx,
 			`UPDATE kubernetes_cluster_controllers
 			    SET agent_id = $3, bound_at = $4, last_event_sequence = $5
 			  WHERE tenant_id = $1 AND cluster_id = $2`,
-			tenantID, clusterID, agentID, at, int64(seq))
+			tenantID, clusterID, agentID, at, int64(seq)) // #nosec G115 -- an event sequence, bounded above (CWE-190)
 	default:
 		_, err = tx.Exec(ctx,
 			`INSERT INTO kubernetes_cluster_controllers (tenant_id, cluster_id, agent_id, bound_at, last_event_sequence)
 			 VALUES ($1, $2, $3, $4, $5)`,
-			tenantID, clusterID, agentID, at, int64(seq))
+			tenantID, clusterID, agentID, at, int64(seq)) // #nosec G115 -- an event sequence, bounded above (CWE-190)
 	}
 	return err == nil, err
 }
@@ -152,7 +152,7 @@ func (s *Store) GetKubernetesClusterController(ctx context.Context, tenantID, cl
 		if err != nil {
 			return err
 		}
-		out.LastEventSequence = uint64(seq)
+		out.LastEventSequence = uint64(seq) // #nosec G115 -- stored from a non-negative event sequence (CWE-190)
 		found = true
 		return nil
 	})
