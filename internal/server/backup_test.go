@@ -1006,11 +1006,19 @@ func TestScheduledRestoreDrillRestoresFullDeliveredSetAndRecoveredRuntime(t *tes
 		}
 	}
 	manifest.Artifacts = kept
-	if err := backup.WriteFullManifest(filepath.Join(backupDir, backup.FullManifestName), manifest); err != nil {
+	// The drill verifies the manifest under the deployment key before it trusts
+	// any hash, so the incomplete manifest must be re-authenticated; an unsigned
+	// rewrite is refused earlier with the generic "did not verify" verdict.
+	integrityKey, err := backupIntegrityKey(cfg)
+	if err != nil {
+		t.Fatalf("derive backup integrity key: %v", err)
+	}
+	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(backupDir, backup.FullManifestName), manifest, integrityKey); err != nil {
 		t.Fatalf("write incomplete manifest: %v", err)
 	}
+	secret.Wipe(integrityKey)
 	missing, err := RunRestoreDrill(ctx, cfg, backupDir)
-	if err == nil || !strings.Contains(err.Error(), "manifest missing artifact signer-keystore") {
+	if err == nil || !strings.Contains(err.Error(), "manifest missing captured artifact signer-keystore") {
 		t.Fatalf("failed drill must attest and return its private diagnostic: %v", err)
 	}
 	if missing.Outcome != backup.DrillFailed || missing.FullSetRestored {

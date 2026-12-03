@@ -4,9 +4,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/observ"
 )
 
 // Real source/runtime, no new goroutine or test key material. This exercises the
@@ -38,9 +41,18 @@ func TestEventProtectionProbeRejectsBusyAndCanceledChecksWithoutLeakingCustody(t
 	if canceled == nil {
 		t.Fatal("canceled custody verification reported ready")
 	}
+	// A busy probe is shed as a degraded verdict (it never queues and never
+	// fails readiness); a canceled verification is the closed unavailable text.
+	var shed observ.DegradedError
+	if !errors.As(busy, &shed) || busy.Error() != "degraded: event-key custody check is already running" {
+		t.Fatalf("busy custody probe was not shed as the closed degraded verdict: %v", busy)
+	}
+	if canceled.Error() != "event-key custody cannot be verified yet" {
+		t.Fatal("canceled custody probe leaked private cause")
+	}
 	for _, failure := range []error{busy, canceled} {
-		if failure.Error() != "event-key custody cannot be verified yet" || strings.Contains(failure.Error(), cfg.Privacy.EventProtection.KeyDirectory) {
-			t.Fatal("public probe result leaked private cause or location")
+		if strings.Contains(failure.Error(), cfg.Privacy.EventProtection.KeyDirectory) {
+			t.Fatal("public probe result leaked private location")
 		}
 	}
 	if err := protection.probeCurrentCustody(t.Context()); err != nil {

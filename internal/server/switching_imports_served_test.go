@@ -4,7 +4,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -19,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/switchkit"
@@ -182,9 +185,7 @@ func TestServedSwitchingImportA265(t *testing.T) {
 	applyStart := time.Now()
 	deadline := applyStart.Add(5 * time.Minute)
 	for {
-		if _, err := h.srv.ApplySwitchingImportsOnce(ctx); err != nil {
-			t.Fatal(err)
-		}
+		applySwitchingImportsPass(t, h, ctx)
 		got, err := h.store.GetSwitchingImport(ctx, h.tenant, imp.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -364,9 +365,7 @@ func TestServedSwitchingImportA265(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; ; i++ {
-		if _, err := h.srv.ApplySwitchingImportsOnce(ctx); err != nil {
-			t.Fatal(err)
-		}
+		applySwitchingImportsPass(t, h, ctx)
 		if got, err := h.store.GetSwitchingImport(ctx, h.tenant, jsonImport.ID); err != nil {
 			t.Fatal(err)
 		} else if got.Status == "completed" {
@@ -549,9 +548,7 @@ func TestServedSwitchingImportAppliesAnExportOverOneMiB(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
-		if _, err := h.srv.ApplySwitchingImportsOnce(ctx); err != nil {
-			t.Fatal(err)
-		}
+		applySwitchingImportsPass(t, h, ctx)
 		got, err := h.store.GetSwitchingImport(ctx, h.tenant, imp.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -565,5 +562,16 @@ func TestServedSwitchingImportAppliesAnExportOverOneMiB(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("import still %s after 5 minutes: %d of %d applied", got.Status, got.RowsApplied, got.RowsTotal)
 		}
+	}
+}
+
+// applySwitchingImportsPass runs one leader pass. A pass that stops because the
+// event identity index has not yet caught up with a long history is the
+// documented bounded catch-up: the next pass resumes at the durable cursor, so
+// the polling loops treat it as "not yet" and every other error as fatal.
+func applySwitchingImportsPass(t *testing.T, h *servedHarness, ctx context.Context) {
+	t.Helper()
+	if _, err := h.srv.ApplySwitchingImportsOnce(ctx); err != nil && !errors.Is(err, events.ErrEventIDIndexBehind) {
+		t.Fatal(err)
 	}
 }

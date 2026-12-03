@@ -70,7 +70,9 @@ func TestServedOTLPExporterStreamsTracesAndAuditEvents(t *testing.T) {
 	collector.WaitTrace(t, func(req *coltracepb.ExportTraceServiceRequest) bool {
 		for _, span := range otlpSpans(req) {
 			if span.GetName() == "http.request" &&
-				otlpAttr(span.GetAttributes(), "http.route") == "/api/v1/owners" &&
+				// Spans carry the registered mux pattern, never the raw path
+				// (bounded label cardinality), so the API subtree is "/api/".
+				otlpAttr(span.GetAttributes(), "http.route") == "/api/" &&
 				otlpAttr(span.GetAttributes(), "http.status_code") == "201" {
 				return true
 			}

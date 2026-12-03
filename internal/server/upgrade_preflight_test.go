@@ -16,6 +16,8 @@ import (
 
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -87,6 +89,32 @@ func writeVerifiedBackup(t *testing.T, takenAt time.Time) string {
 		Format: "trstctl-full-backup", Version: 1, CreatedAt: takenAt,
 		Artifacts: []backup.Artifact{{Name: "events", Role: "event-log", Path: "events.bin", SHA256: sum, Bytes: n, Exists: true, Captured: true, Required: true}},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// writeAuthenticatedBackup is writeVerifiedBackup with the manifest's HMAC
+// under the deployment key cfg names, as the configured-backup verifier requires.
+func writeAuthenticatedBackup(t *testing.T, cfg *config.Config, takenAt time.Time) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "events.bin"), []byte("event log"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, n, err := backup.HashFile(filepath.Join(dir, "events.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := backupIntegrityKey(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(key)
+	if err := backup.WriteAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), backup.FullManifest{
+		Format: "trstctl-full-backup", Version: 1, CreatedAt: takenAt,
+		Artifacts: []backup.Artifact{{Name: "events", Role: "event-log", Path: "events.bin", SHA256: sum, Bytes: n, Exists: true, Captured: true, Required: true}},
+	}, key); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -179,7 +207,13 @@ func TestUpgradePreflightAgainstADatabaseChangesNothing(t *testing.T) {
 	if strings.Contains(text.String(), dsn) || strings.Contains(text.String(), "DROP TABLE") {
 		t.Fatalf("the report carries the connection string or a migration's SQL:\n%s", text.String())
 	}
-	cfg.Backup.Directory = writeVerifiedBackup(t, time.Now().Add(-time.Hour))
+	// Readiness trusts only a manifest authenticated under the deployment key
+	// (backup readiness hardening), so the fresh backup is written under one.
+	cfg.Secrets.KEKFile = filepath.Join(t.TempDir(), "deployment-kek")
+	if err := secretfile.Create(cfg.Secrets.KEKFile, bytes.Repeat([]byte{0x43}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Backup.Directory = writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
 	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || !verdict.Ready || verdict.Rollback.Method != "restore_backup" {
 		t.Fatalf("a destructive upgrade with a fresh backup: %+v (%v)", verdict, err)
 	}

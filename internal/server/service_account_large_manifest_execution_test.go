@@ -90,6 +90,13 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 			break
 		}
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			// The agent channel meters every RPC per agent certificate (32 burst,
+			// 4 a second). This fixture drives thousands of native effects through
+			// two signed hosts, so each pass starts with fresh buckets; pacing is
+			// not what this test proves.
+			if _, err := tx.Exec(ctx, `DELETE FROM rate_limits WHERE tenant_id=$1 AND bucket LIKE 'agent:rpc:%'`, h.tenant); err != nil {
+				return err
+			}
 			_, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at=now() WHERE tenant_id=$1 AND id=$2 AND status='pending'`, h.tenant, command.OutboxID)
 			return err
 		}); err != nil {

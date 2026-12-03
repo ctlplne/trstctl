@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/observ"
 )
 
@@ -19,6 +20,7 @@ func TestLicensedBackgroundWorkerFeatureMetrics(t *testing.T) {
 	reg := observ.NewRegistry()
 	worker := &telemetryWorker{name: "pcas.retirement", calls: make(chan struct{}, 1)}
 	srv := &Server{
+		metricsTokenDigest:        crypto.SHA256Sum([]byte(licensedMetricsScrapeToken)),
 		registry:                  reg,
 		featureMetrics:            observ.NewFeatureMetrics(reg),
 		licensedBackgroundWorkers: []BackgroundWorker{worker},
@@ -87,13 +89,19 @@ func (w *telemetryWorker) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// licensedMetricsScrapeToken is the fixed-width scrape credential /metrics
+// requires; the server keeps only its digest.
+const licensedMetricsScrapeToken = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+
 func waitForMetric(t *testing.T, srv *Server, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	var out string
 	for time.Now().Before(deadline) {
 		rec := httptest.NewRecorder()
-		srv.metricsHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req.Header.Set("Authorization", "Bearer "+licensedMetricsScrapeToken)
+		srv.metricsHandler().ServeHTTP(rec, req)
 		out = rec.Body.String()
 		if strings.Contains(out, want) {
 			return out

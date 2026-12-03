@@ -22,11 +22,15 @@ func TestEventProtectionFullRestoreContinuesBeyondOriginalOffboardPosition(t *te
 		t.Fatal(err)
 	}
 	defer signer.Close()
-	log, runtime, err := openConfiguredEventSource(t.Context(), target, restored, key, true, nil)
+	log, runtime, err := openConfiguredEventSourceFixture(t, target, restored, key, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = runtime.Close(); _ = log.Close() }()
+	// Ordinary extension events are admitted only through an attached projector
+	// (a served Build attaches one after catch-up); attach the restored read
+	// model's, as the served process would, before appending beyond the cut.
+	runtime.attachAdmissionProjector(projections.New(restored, runtime.projectionOptions()...))
 	oldHead, err := log.LastSequence(t.Context())
 	if err != nil || oldHead >= claims.Request.OffboardSequence {
 		t.Fatalf("fixture is not a pre-offboard cut: %d %v", oldHead, err)

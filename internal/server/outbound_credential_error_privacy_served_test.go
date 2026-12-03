@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/netscan"
+	"trstctl.com/trstctl/internal/discovery/oauthgrant"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
@@ -395,7 +396,7 @@ func TestServedLegacyOutboundReferencesOmitTheRefFromFailures(t *testing.T) {
 			secretscan.ThirdPartyScanConfig{Annotation: &secretscan.AnnotationConfig{BaseURL: endpoint, TokenRef: marker}}},
 		{"scan-username", "secret_third_party", "leaked_secret", orchestrator.DestinationScanAnnotation, "annotation username reference",
 			secretscan.ThirdPartyScanConfig{Annotation: &secretscan.AnnotationConfig{BaseURL: endpoint, TokenRef: "env:" + envName, UsernameRef: marker}}},
-		{"oauth-admin", "manual", "oauth_grant", orchestrator.DestinationOAuthProviderAction, "admin token reference",
+		{"oauth-admin", oauthgrant.SourceKind, "oauth_grant", orchestrator.DestinationOAuthProviderAction, "admin token reference",
 			map[string]any{"providers": []map[string]string{{"provider": "okta", "base_url": endpoint, "token_ref": marker}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

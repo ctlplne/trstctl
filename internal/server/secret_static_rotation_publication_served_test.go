@@ -252,8 +252,14 @@ FOR EACH ROW EXECUTE FUNCTION block_fixture_rotation_phase('rolled_back')`
 						t.Fatal("fixture expected to commit cutover before attempting rollback")
 					}
 				}
-				trigger = `CREATE TRIGGER block_fixture_rotation_phase BEFORE UPDATE ON secret_store
-FOR EACH ROW EXECUTE FUNCTION block_fixture_rotation_phase('publication')`
+				// Ingress admission now stages the SQL projection in the same
+				// transaction that publishes the event, so a failing row trigger
+				// would stop the append itself. A deferred constraint trigger
+				// fails the commit instead: the event is already in the log
+				// while SQL stays unprojected, the state a crash between the
+				// publish and the commit leaves behind.
+				trigger = `CREATE CONSTRAINT TRIGGER block_fixture_rotation_phase AFTER UPDATE ON secret_store
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION block_fixture_rotation_phase('publication')`
 				publishedVersion--
 			}
 			if _, err := h.store.SystemPool().Exec(ctx, trigger); err != nil {
@@ -277,6 +283,10 @@ FOR EACH ROW EXECUTE FUNCTION block_fixture_rotation_phase('publication')`
 					t.Fatalf("pending cutover did not hold successor cleanup: deferred=%t retirements=%d", err != nil, len(revoked))
 				}
 			}
+			// The rollback worker retires the successor after publishing the restore
+			// and before it projects its phase, so an interrupted phase write can
+			// leave one retirement behind that the retry repeats.
+			_, retiredBeforeRetry, _ := provider.snapshot()
 			if _, err := h.store.SystemPool().Exec(ctx, clearFault); err != nil {
 				t.Fatal(err)
 			}
@@ -311,8 +321,23 @@ FOR EACH ROW EXECUTE FUNCTION block_fixture_rotation_phase('publication')`
 				}
 				return
 			}
-			if len(minted) != 1 || len(revoked) != 1 || revoked[0] != wantRevoked {
-				t.Fatalf("recovery chose the wrong effect: mints=%d retirements=%d", len(minted), len(revoked))
+			// One mint, and every retirement names the one credential the committed
+			// publication leaves unused. A retirement the interrupted attempt
+			// already made may be repeated by the retry (the provider call is
+			// idempotent); the other credential is never retired.
+			wantRetirements := func() bool {
+				if len(revoked) == 0 || len(revoked) > len(retiredBeforeRetry)+1 {
+					return false
+				}
+				for _, ref := range revoked {
+					if ref != wantRevoked {
+						return false
+					}
+				}
+				return true
+			}()
+			if len(minted) != 1 || !wantRetirements {
+				t.Fatalf("recovery chose the wrong effect: mints=%d retirements=%d (%d before the retry)", len(minted), len(revoked), len(retiredBeforeRetry))
 			}
 		})
 	}

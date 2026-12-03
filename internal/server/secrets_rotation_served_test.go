@@ -2353,7 +2353,9 @@ func TestServedScheduledConnectorRotationOutboxSurvivesRestart(t *testing.T) {
 	restarted, err := Build(context.Background(), Deps{
 		Store: h.store, Log: h.log, Signer: h.signer, SignAuthorizer: h.authz,
 		CACertFile: h.caFile, KEK: secretKEK, EnableSecretsAPI: true,
-		TenantSecretSyncTargets: registry,
+		// The restarted process opens sealed sync values through the same tenant
+		// custody the first one used (the harness derives it after its options).
+		TenantCrypto: h.srv.tenantCrypto, TenantSecretSyncTargets: registry,
 	})
 	if err != nil {
 		t.Fatalf("restart with pending scheduled connector outbox: %v", err)
