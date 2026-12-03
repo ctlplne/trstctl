@@ -221,7 +221,9 @@ func parseClientHello(body []byte, obs *Observation) {
 		case 0: // server_name
 			list := reader{b: data.bytes(int(data.u16()))}
 			if list.u8() == 0 {
-				obs.ServerName = string(list.bytes(int(list.u16())))
+				if name := string(list.bytes(int(list.u16()))); validServerName(name) {
+					obs.ServerName = name
+				}
 			}
 		case 10: // supported_groups
 			groups := reader{b: data.bytes(int(data.u16()))}
@@ -355,6 +357,57 @@ func parseSSH(client, server []byte) (Observation, bool, bool) {
 	return obs, true, true
 }
 
+// validServerName reports whether a ClientHello's host_name is a DNS name:
+// at most 253 bytes of letter, digit, hyphen and underscore labels. The wire
+// is the network party's, so anything else is not kept.
+func validServerName(name string) bool {
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	label := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+			label++
+			if label > 63 {
+				return false
+			}
+		case c == '.' && label > 0:
+			label = 0
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// printableASCII keeps a network party's text to printable ASCII, replacing
+// any other byte with '?', so a NUL or control byte cannot ride a report.
+func printableASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	return string(b)
+}
+
+// validAlgorithmName reports whether an SSH algorithm name is printable ASCII
+// without spaces or commas, at most 64 bytes (RFC 4251 names are short).
+func validAlgorithmName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] <= 0x20 || name[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // sshBanner returns the identification string and the bytes after it; a
 // server may send other lines first (RFC 4253, section 4.2).
 func sshBanner(b []byte) (string, []byte, bool) {
@@ -368,7 +421,7 @@ func sshBanner(b []byte) (string, []byte, bool) {
 			if len(line) > 255 {
 				line = line[:255]
 			}
-			return string(line), rest, true
+			return printableASCII(string(line)), rest, true
 		}
 		b = rest
 	}
@@ -408,7 +461,7 @@ func firstCommon(client, server []string) string {
 		if strings.HasPrefix(c, "ext-info-") || strings.HasPrefix(c, "kex-strict-") {
 			continue
 		}
-		if offered[c] {
+		if offered[c] && validAlgorithmName(c) {
 			return c
 		}
 	}

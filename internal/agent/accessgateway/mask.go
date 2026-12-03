@@ -29,7 +29,10 @@ var maskRules = []maskRule{
 	{"private-key", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)},
 }
 
-var privateKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+var (
+	privateKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	privateKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+)
 
 // tokenStarts are how the token shapes above begin. A write holds back
 // from a start that may still be completing, never ordinary output.
@@ -44,6 +47,9 @@ const (
 	// maskKeyHold bounds an unterminated private-key block kept back waiting
 	// for its END line; past it the block is masked to the end of the write.
 	maskKeyHold = 16 << 10
+	// maskKeyEndTail is what is kept while swallowing a key's body, so an END
+	// line split across two writes is still found.
+	maskKeyEndTail = 80
 )
 
 // masker masks one recorded stream: the session's own injected credential
@@ -52,6 +58,9 @@ const (
 type masker struct {
 	literals [][]byte
 	pending  []byte
+	// inToken and inKey: a token or key block longer than its hold was masked
+	// and is still running; its remaining bytes are dropped.
+	inToken, inKey bool
 }
 
 // newMasker copies the literal secrets it must mask; Close wipes them.
@@ -66,19 +75,71 @@ func newMasker(literals ...[]byte) *masker {
 }
 
 // Write masks p together with what an earlier write held back and returns
-// the bytes safe to record now. Only a tail that may still become a secret
-// is held for the next write: a token start still running to the end, the
-// start of the session's credential, an unterminated private-key block.
+// the bytes safe to record now. What to hold back is decided on the raw
+// bytes, before masking: masking first would end the buffer in a placeholder
+// and hide that a token is still arriving. Only a tail that may still become a
+// secret is held for the next write: a token start still running to the end,
+// the start of the session's credential, an unterminated private-key block.
+// A token or key longer than its hold is masked where it stands and the
+// stream then swallows the rest of it, so its tail is never recorded.
 func (m *masker) Write(p []byte) []byte {
-	m.pending = append(m.pending, p...)
-	masked := m.mask(m.pending)
-	if begin := privateKeyBegin.FindIndex(masked); begin != nil && len(masked)-begin[0] > maskKeyHold {
-		masked = append(masked[:begin[0]:begin[0]], []byte("[masked:private-key]")...)
+	raw := append(append([]byte(nil), m.pending...), p...)
+	secret.Wipe(m.pending)
+	m.pending = nil
+	defer func() { secret.Wipe(raw) }()
+	if m.inKey {
+		end := privateKeyEnd.FindIndex(raw)
+		if end == nil {
+			// The END line may be split across writes: keep only its possible start.
+			m.keep(raw[max(0, len(raw)-maskKeyEndTail):])
+			return nil
+		}
+		raw = raw[end[1]:]
+		m.inKey = false
 	}
-	cut := m.holdFrom(masked)
-	out := append([]byte(nil), masked[:cut]...)
-	m.keep(masked[cut:])
+	if m.inToken {
+		i := 0
+		for i < len(raw) && tokenChar(raw[i]) {
+			i++
+		}
+		m.inToken = i == len(raw)
+		raw = raw[i:]
+	}
+	var tail []byte
+	if begin := privateKeyBegin.FindIndex(raw); begin != nil && len(raw)-begin[0] > maskKeyHold && privateKeyEnd.Find(raw[begin[0]:]) == nil {
+		out := m.mask(raw[:begin[0]])
+		out = append(out, []byte("[masked:private-key]")...)
+		m.inKey = true
+		m.keep(raw[max(begin[0], len(raw)-maskKeyEndTail):])
+		return out
+	}
+	cut := m.holdFrom(raw)
+	if cut == len(raw) && m.tokenOverran(raw) {
+		m.inToken = true
+	}
+	tail = raw[cut:]
+	out := m.mask(raw[:cut])
+	m.keep(tail)
 	return out
+}
+
+// tokenOverran reports whether the write ends inside a token-shaped run that
+// is longer than the hold and began at a known token start: it was masked
+// where it stands, and the rest of it must not be recorded.
+func (m *masker) tokenOverran(b []byte) bool {
+	run := len(b)
+	for run > 0 && tokenChar(b[run-1]) {
+		run--
+	}
+	if len(b)-run < maskTokenHold {
+		return false
+	}
+	for _, start := range tokenStarts {
+		if bytes.Contains(b[run:], start) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdFrom is where the tail that may still become a secret begins.
@@ -131,6 +192,11 @@ func partialSuffix(b, s []byte) int {
 
 // Flush returns everything still held back, masked.
 func (m *masker) Flush() []byte {
+	if m.inKey {
+		// What is held is the tail of a key body that never ended.
+		m.keep(nil)
+		return nil
+	}
 	out := m.mask(m.pending)
 	if begin := privateKeyBegin.FindIndex(out); begin != nil {
 		out = append(out[:begin[0]:begin[0]], []byte("[masked:private-key]")...)

@@ -3755,6 +3755,17 @@
   `appliance_key_generation`).
 
 ### Security
+- **MySQL command rules read a statement under `ANSI_QUOTES` too.** A statement is now read under all four lexing modes (backslash escapes and `ANSI_QUOTES`, each on or off) and the operations and risk categories of every reading are used, so a statement only an `ANSI_QUOTES` target reads as a `DELETE` or `GRANT` no longer matches no rule (C0041).
+- **MariaDB executable comments are inspected.** `/*M! ... */` and `/*M!NNNNNN ... */` bodies are classified like `/*! ... */` by the MySQL command rules (C0043).
+- **Net-device typed lines refuse non-ASCII bytes.** The guard withholds every byte of 0x80 or above and marks the line unreadable, so a C1 control or combining mark cannot make a device read a different line than the one judged (C0134).
+- **One session can no longer fill the gateway's command-review budget.** A session holds at most two commands waiting for review, and a held command takes a shared call slot only while its review read is in flight (C0236).
+- **A token split across writes is no longer recorded in clear.** The recording masker decides what to hold on the raw bytes, and a token or key longer than its hold is masked where it stands and its tail dropped (C0240).
+- **Recorded Kubernetes sessions refuse SPDY exec and attach.** `exec` and `attach` need the WebSocket protocol, and a stream the recording cannot decode is closed, so a client cannot choose a protocol that leaves the content out of the recording (C0241).
+- **Oversized PostgreSQL statements and function calls are recorded.** An unruled recorded session keeps the first 64 KiB of a query or parse message over 1 MiB with its total size, and a fast-path function call by its OID (C0243).
+- **The web-console gateway refuses TRACE and CONNECT and masks held cookies in response headers.** Only GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS are relayed, and the held console and identity-provider cookie values are replaced in response headers (C0244).
+- **A native Kubernetes CSR can no longer pick a looser lifetime cap.** The smallest `ttlSeconds` across the ClusterIssuer and every Issuer of the signer's name applies (C0255).
+- **One hostile handshake string no longer discards an observer report.** Host names must be DNS names, SSH banners printable ASCII and algorithm names short printable ASCII; the agent sends findings in batches of 500 and sends those of a failed batch again with the next report (C0258).
+- **AD CS revoke and request-decision jobs check the relay egress policy.** The CA host of `adcs.revoke` and `adcs.request.decide` is checked before certutil runs, as for a CA database read (C0260).
 - **A FIFO or endless link in a scanned directory can no longer stall the agent.** Certificate, trust-store and private-key inventory read links and special files with an unbounded read. They now read only regular files through a bounded open, and one file contributes at most 128 certificates (C0025).
 - **Trust-store inventory skips FIFOs and endless links too.** The OS, NSS, browser and Java trust-store readers use the same bounded regular-file read (C0197).
 - **One file can no longer cost quadratic memory in certificate inventory.** A file holds at most 128 certificates and a scan at most 65,536 findings (C0249).

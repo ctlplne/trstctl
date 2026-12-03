@@ -130,3 +130,33 @@ func FuzzMySQLOperationMetadata(f *testing.F) {
 		}
 	})
 }
+
+// C0041: on an ANSI_QUOTES target a double quote opens an identifier with no
+// backslash escape, so this statement runs a DELETE the two older readings hid.
+func TestC0041MySQLAnsiQuotesReadingShowsHiddenDelete(t *testing.T) {
+	sql := []byte("WITH c AS (SELECT 1 AS \"\\\" , '\\'' AS b) DELETE FROM t -- ' \"\n")
+	ops, err := MySQLOperations(sql)
+	if err != nil || !slices.Contains(ops, "DELETE") {
+		t.Fatalf("operations = %v, %v; want DELETE", ops, err)
+	}
+	risky := []byte("SELECT 1 AS \"\\\" , '\\'' AS b; GRANT ALL ON *.* TO x -- ' \"\n")
+	if cats := MySQLRiskCategories(risky); !slices.Contains(cats, RiskPrivilegeChange) {
+		t.Fatalf("risk categories = %v; want %s", cats, RiskPrivilegeChange)
+	}
+}
+
+// C0043: MariaDB runs /*M! ... */ and /*M!NNNNNN ... */ bodies.
+func TestC0043MySQLMariaDBExecutableComments(t *testing.T) {
+	for _, sql := range []string{"/*M! DELETE FROM t */", "/*M!100100 DELETE FROM t */"} {
+		ops, err := MySQLOperations([]byte(sql))
+		if err != nil || !slices.Contains(ops, "DELETE") {
+			t.Fatalf("%q operations = %v, %v", sql, ops, err)
+		}
+	}
+	if cats := MySQLRiskCategories([]byte("/*M!100100 GRANT ALL ON *.* TO x */")); !slices.Contains(cats, RiskPrivilegeChange) {
+		t.Fatalf("risk categories = %v", cats)
+	}
+	if ops, _ := MySQLOperations([]byte("/*Mx DELETE FROM t */")); slices.Contains(ops, "DELETE") {
+		t.Fatalf("plain comment must stay inert: %v", ops)
+	}
+}

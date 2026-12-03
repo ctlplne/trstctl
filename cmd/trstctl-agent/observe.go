@@ -160,14 +160,26 @@ func reportObservations(ctx context.Context, a *agent.Agent, ch agent.ChannelCli
 		return nil
 	}
 	cpu, heap := observe.Footprint()
-	findings := observationFindings(iface, items, stats, dropped, footprint{cpuSeconds: cpu, heapBytes: heap})
-	resp, err := a.ReportInventory(ctx, ch, observerSourceKind, findings)
-	if err != nil {
-		return err
+	// The control plane takes at most observerReportBatch findings in one
+	// report and refuses a whole report for one bad value, so items go in
+	// batches, and the items of a batch that failed are marked changed again
+	// to be sent with the next report rather than lost.
+	for start := 0; start < len(items); start += observerReportBatch {
+		batch := items[start:min(len(items), start+observerReportBatch)]
+		findings := observationFindings(iface, batch, stats, dropped, footprint{cpuSeconds: cpu, heapBytes: heap})
+		resp, err := a.ReportInventory(ctx, ch, observerSourceKind, findings)
+		if err != nil {
+			agg.Requeue(items[start:])
+			return err
+		}
+		fmt.Printf("trstctl-agent: reported %d observations (run %s, rejected %d)\n", resp.Recorded, resp.RunID, resp.Rejected)
 	}
-	fmt.Printf("trstctl-agent: reported %d observations (run %s, rejected %d)\n", resp.Recorded, resp.RunID, resp.Rejected)
 	return nil
 }
+
+// observerReportBatch is how many items go in one report; the control plane's
+// limit is 1000 findings.
+const observerReportBatch = 500
 
 // footprint is the observer process's own cost, reported with every batch so
 // the budget is visible next to what was observed.

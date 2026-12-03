@@ -115,14 +115,14 @@ func (c *IssuerController) csrIssuerConfig(csr map[string]any, issuers, clusterI
 		switch kind {
 		case "", "ClusterIssuer":
 			config, ok := clusterIssuers[issuerName]
-			return config, ok, ""
+			return strictestTTLCap(config, issuerName, issuers, clusterIssuers), ok, ""
 		case "Issuer":
 			issuerNamespace, _ := annotations[kubernetesCSRAnnotationIssuerNamespace].(string)
 			if issuerNamespace == "" {
 				return issuerConfig{}, false, "issuer_binding_mismatch"
 			}
 			config, ok := issuers[issuerNamespace+"/"+issuerName]
-			return config, ok, ""
+			return strictestTTLCap(config, issuerName, issuers, clusterIssuers), ok, ""
 		default:
 			return issuerConfig{}, false, "issuer_binding_mismatch"
 		}
@@ -131,7 +131,27 @@ func (c *IssuerController) csrIssuerConfig(csr map[string]any, issuers, clusterI
 	// A Kubernetes CSR has no namespace of its own. Without an explicit
 	// annotation, only a cluster-scoped issuer is unambiguous.
 	config, ok := clusterIssuers[issuerName]
-	return config, ok, ""
+	return strictestTTLCap(config, issuerName, issuers, clusterIssuers), ok, ""
+}
+
+// strictestTTLCap returns config with the smallest ttlSeconds cap set by the
+// ClusterIssuer or any Issuer of that name. A native CSR is cluster-scoped and
+// its annotations are the requester's, so the requester must not choose which
+// same-named issuer supplies the lifetime cap; none of them may be looser
+// than the strictest.
+func strictestTTLCap(config issuerConfig, name string, issuers, clusterIssuers map[string]issuerConfig) issuerConfig {
+	tighten := func(c issuerConfig) {
+		if c.ttlCap > 0 && (config.ttlCap == 0 || c.ttlCap < config.ttlCap) {
+			config.ttlCap = c.ttlCap
+		}
+	}
+	tighten(clusterIssuers[name])
+	for key, c := range issuers {
+		if strings.HasSuffix(key, "/"+name) {
+			tighten(c)
+		}
+	}
+	return config
 }
 
 func signerNameIssuer(signerName, group string) string {

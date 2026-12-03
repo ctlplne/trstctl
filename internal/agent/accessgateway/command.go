@@ -28,6 +28,11 @@ const (
 	// held command must leave room for the claims, extensions and reports of
 	// every other session.
 	commandReviewThrottleRetries = 8
+	// commandSessionPending is how many held commands one session may have
+	// waiting for a review at once. A held command waits without a call slot
+	// (only the review read takes one), so this cap, not the shared call
+	// budget, is what one session can spend of the gateway on waiting.
+	commandSessionPending = 2
 )
 
 var commandReviewPoll = time.Second
@@ -44,6 +49,30 @@ type commandBudget struct {
 	targetBytes map[[2]string]int
 	calls       map[string]int
 	targetCalls map[[2]string]int
+	pending     map[string]int
+}
+
+// reservePending counts one held command against its session.
+func (b *commandBudget) reservePending(sessionID string) (func(), bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pending == nil {
+		b.pending = map[string]int{}
+	}
+	if b.pending[sessionID] >= commandSessionPending {
+		return nil, false
+	}
+	b.pending[sessionID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.pending[sessionID]--; b.pending[sessionID] <= 0 {
+				delete(b.pending, sessionID)
+			}
+		})
+	}, true
 }
 
 func (b *commandBudget) reserve(protocol, target string, size int, call bool) (func(), bool) {
@@ -142,11 +171,14 @@ func (c *commandConnection) evaluate(ctx context.Context, phase string, operatio
 		MessageDigest: crypto.SHA256Hex([]byte("trstctl:gateway-action:v1\x00" + phase + "\x00" + parentDigest + "\x00" + crypto.SHA256Hex(message)))}
 	id := accessrules.ActionID(c.sessionID, c.connectionID, c.job.JobID, c.job.Attempt, c.ordinal)
 	result := commandCheck{decision: accessrules.Decision{ID: id, Observation: observation}}
-	release, ok := c.gateway.commands.reserve(c.protocol, c.target, 0, true)
+	// One session holds at most commandSessionPending commands for review; a
+	// held command takes a shared call slot only while its review read is in
+	// flight, so a session waiting on reviewers cannot starve the others.
+	releasePending, ok := c.gateway.commands.reservePending(c.sessionID)
 	if !ok {
 		return result, errCommandBusy
 	}
-	defer release()
+	defer releasePending()
 	wait := func(d time.Duration) bool {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
@@ -158,10 +190,25 @@ func (c *commandConnection) evaluate(ctx context.Context, phase string, operatio
 		}
 	}
 	throttled := 0
+	held := false
 	for {
+		release, ok := c.gateway.commands.reserve(c.protocol, c.target, 0, true)
+		if !ok {
+			if held && throttled < commandReviewThrottleRetries {
+				throttled++
+				if wait(commandReviewPoll) {
+					continue
+				}
+				c.cancelAction(id, observation)
+				return result, ctx.Err()
+			}
+			return result, errCommandBusy
+		}
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		decision, err := c.reviewer.ReviewGatewayAction(work, c.job.JobID, c.job.Attempt, id, observation, false)
 		cancel()
+		release()
+		held = true
 		if err != nil && ctx.Err() == nil && status.Code(err) == codes.ResourceExhausted && throttled < commandReviewThrottleRetries {
 			// The control plane meters every call this gateway makes. A metered
 			// read is not a decision: the command stays held and is asked about

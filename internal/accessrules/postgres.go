@@ -190,7 +190,7 @@ func UnsupportedPostgresControlStatement(sql []byte, operations []string) bool {
 	}
 	for _, backslash := range []bool{false, true} {
 		var tokens []sqlToken
-		if err := sqlRiskTokens(sql, false, backslash, 0, &tokens); err != nil {
+		if err := sqlRiskTokens(sql, false, backslash, false, 0, &tokens); err != nil {
 			return true
 		}
 		firstWord := ""
@@ -224,7 +224,7 @@ func PostgresAuditedLogSetting(sql []byte, operations []string) bool {
 	}
 	for _, backslash := range []bool{false, true} {
 		var tokens []sqlToken
-		if err := sqlRiskTokens(sql, false, backslash, 0, &tokens); err != nil {
+		if err := sqlRiskTokens(sql, false, backslash, false, 0, &tokens); err != nil {
 			return false
 		}
 		if n := len(tokens); n > 0 && tokens[n-1].kind == 'p' && tokens[n-1].text == ";" {

@@ -627,9 +627,11 @@ short review deadlines are the same as the PostgreSQL and SSH guards.
 
 The gateway classifies complete post-authentication `COM_QUERY` statements.
 Ordinary comments and quoted values/identifiers are excluded; executable
-`/*!...*/` version comments are inspected conservatively, regardless of the
-server's version. Line comments end only at LF; a CR remains inside the
-comment. The lexer considers both backslash string-escape modes. Guarded
+`/*!...*/` and MariaDB `/*M!...*/` version comments are inspected conservatively,
+regardless of the server's version. Line comments end only at LF; a CR remains
+inside the comment. The lexer reads each statement under all four server lexing
+modes (backslash escapes on or off, `ANSI_QUOTES` on or off) and unions what they
+show, since the gateway cannot see the target's `sql_mode`. Guarded
 connections admit supported UTF-8 collations and the stock client's single-byte
 latin1 collation (ID 8); the classifier refuses non-UTF-8 SQL bytes. Other
 handshake charsets and SQL `SET` are refused so the client cannot switch to a
@@ -654,7 +656,10 @@ a command body. It detects client disconnect while an action waits. Refused
 request/response commands are replaced with fixed invalid SQL in the upstream
 wire order, so a local error cannot jump ahead of an earlier pipeline response.
 The refused original is never forwarded. Review authorizes that occurrence only;
-a repeated text query needs a new review. An authorization record does not prove
+a repeated text query needs a new review. A session may hold at most two
+commands waiting for review at once (a further one is refused as busy); a held
+command takes a shared call slot only while its review read is in flight, so one
+session waiting on reviewers cannot starve the others on the same target. An authorization record does not prove
 target completion. Closing after forwarding cannot undo an already executed query.
 
 Stored program bodies remain a bypass: `CALL app.a262_delete_guardrail()` can
@@ -1546,3 +1551,22 @@ template's `web_sign_in` like a command policy: it is part of the request digest
 reviewers approve (with `pam-web-sign-in:<mode>` in the evidence), is stored on the session
 (`pam_sessions.web_sign_in`, migration 0428) and is what the job's intent carries; a request
 whose template sets none is refused, as is a check-out of the account.
+
+## Recording and web-console limits (C0134, C0240, C0241, C0243, C0244)
+
+- Network-device sessions: the typed-line guard withholds every byte of 0x80 or
+  above and marks the line unreadable, so a line with non-ASCII text is refused
+  on submission. Device command languages are ASCII.
+- Recording masks decide what to hold back on the raw bytes. A token or key block
+  longer than the hold is masked where it stands and the rest of it is dropped.
+- Recorded Kubernetes sessions refuse `exec` and `attach` over anything but
+  WebSocket (SPDY is answered 403, so kubectl falls back to WebSocket), and close
+  an exec or attach stream whose content the recording cannot decode.
+- Unruled, recorded PostgreSQL sessions record the first 64 KiB of a query or
+  parse message over 1 MiB with its total size, and a fast-path function call by
+  its OID.
+- Web-console sessions relay GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS only,
+  and mask held console and identity-provider cookie values out of response
+  headers. Bodies are not masked for them (a console prints its own anti-forgery
+  token, a held cookie value, into its forms); the console's sessions are not
+  signed out when a session ends.

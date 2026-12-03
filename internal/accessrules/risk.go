@@ -107,9 +107,15 @@ func sqlRiskCategories(sql []byte, mysql bool) []string {
 		return nil
 	}
 	found := map[string]bool{}
-	for _, backslash := range []bool{false, true} {
+	// MySQL is read under every server lexing mode (backslash escapes on or off,
+	// ANSI_QUOTES on or off); PostgreSQL has the two escape readings only.
+	modes := []struct{ backslash, ansi bool }{{false, false}, {true, false}}
+	if mysql {
+		modes = mysqlLexModes[:]
+	}
+	for _, mode := range modes {
 		var tokens []sqlToken
-		if sqlRiskTokens(sql, mysql, backslash, 0, &tokens) != nil {
+		if sqlRiskTokens(sql, mysql, mode.backslash, mode.ansi, 0, &tokens) != nil {
 			continue
 		}
 		start := 0
@@ -129,7 +135,7 @@ func sqlRiskCategories(sql []byte, mysql bool) []string {
 	return out
 }
 
-func sqlRiskTokens(raw []byte, mysql, backslash bool, depth int, out *[]sqlToken) error {
+func sqlRiskTokens(raw []byte, mysql, backslash, ansi bool, depth int, out *[]sqlToken) error {
 	if depth > 8 {
 		return ErrUninspectable
 	}
@@ -150,12 +156,8 @@ func sqlRiskTokens(raw []byte, mysql, backslash bool, depth int, out *[]sqlToken
 					return ErrUninspectable
 				}
 				end += start
-				if start < end && raw[start] == '!' {
-					start++
-					for start < end && raw[start] >= '0' && raw[start] <= '9' {
-						start++
-					}
-					if err := sqlRiskTokens(raw[start:end], mysql, backslash, depth+1, out); err != nil {
+				if body, ok := mysqlExecutableComment(raw, start, end); ok {
+					if err := sqlRiskTokens(raw[body:end], mysql, backslash, ansi, depth+1, out); err != nil {
 						return err
 					}
 				}
@@ -182,6 +184,15 @@ func sqlRiskTokens(raw []byte, mysql, backslash bool, depth int, out *[]sqlToken
 			if nested != 0 {
 				return ErrUninspectable
 			}
+		case mysql && ansi && c == '"':
+			// ANSI_QUOTES: a double quote opens an identifier, doubled to embed
+			// itself and never backslash-escaped.
+			text, next, ok := sqlQuoted(raw, i+1, c, false)
+			if !ok {
+				return ErrUninspectable
+			}
+			*out = append(*out, sqlToken{kind: 'i', text: text})
+			i = next
 		case c == '\'' || mysql && c == '"':
 			escaped := backslash
 			if !mysql && c == '\'' && i > 0 && (raw[i-1] == 'e' || raw[i-1] == 'E') && (i == 1 || !pgWord(raw[i-2])) {

@@ -97,6 +97,12 @@ func runADCSRevoke(ctx context.Context, ch Channel, job Job) bool {
 		report(ctx, ch, job, OutcomeFailed, "this relay has no certutil; AD CS revocation needs a domain-joined Windows relay")
 		return false
 	}
+	// certutil reaches the CA outside the Go egress guard, so the CA host is
+	// checked against this agent's egress policy first, as a database read's is.
+	if !certutilCAEgressAllowed(ctx, intent.CAConfig) {
+		report(ctx, ch, job, OutcomeFailed, "the CA host is outside this relay's egress policy; certutil was not run")
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, certutilRevokeTimeout)
 	defer cancel()
 	serial := strings.ToLower(intent.Serial)

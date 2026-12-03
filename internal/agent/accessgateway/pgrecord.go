@@ -3,6 +3,7 @@
 package accessgateway
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"strconv"
@@ -18,6 +19,10 @@ const (
 	// bigger one (a bulk COPY row, a huge result value) is relayed as it
 	// streams and recorded by its size.
 	pgParsedMessage = 1 << 20
+	// pgStatementHead is how much of an oversized query or parse message is
+	// read ahead and recorded, so padding a statement past the limit does not
+	// leave its text out of the recording.
+	pgStatementHead = 64 << 10
 )
 
 // pgRecorder reads a relayed PostgreSQL session as statements and results.
@@ -43,11 +48,23 @@ func relayPostgres(dst io.Writer, src io.Reader, record func(kind byte, body []b
 		}
 		size := int(length - 4)
 		if size > pgParsedMessage {
-			record(header[0], nil, size)
+			var head []byte
+			if header[0] == 'Q' || header[0] == 'P' {
+				head = make([]byte, pgStatementHead)
+				if _, err := io.ReadFull(src, head); err != nil {
+					return err
+				}
+			}
+			record(header[0], head, size)
 			if _, err := dst.Write(header); err != nil {
 				return err
 			}
-			if _, err := io.CopyN(dst, src, int64(size)); err != nil {
+			if head != nil {
+				if _, err := dst.Write(head); err != nil {
+					return err
+				}
+			}
+			if _, err := io.CopyN(dst, src, int64(size-len(head))); err != nil {
 				return err
 			}
 			continue
@@ -69,10 +86,18 @@ func relayPostgres(dst io.Writer, src io.Reader, record func(kind byte, body []b
 func (p *pgRecorder) client(kind byte, body []byte, size int) {
 	switch kind {
 	case 'Q':
-		if q, _, ok := cutPGString(body); ok {
+		if size > len(body) && size > pgParsedMessage {
+			p.conn.event("sql", "query truncated, "+strconv.Itoa(size)+" bytes in all", pgHeadText(body), 0)
+		} else if q, _, ok := cutPGString(body); ok {
 			p.conn.event("sql", "query", q, 0)
 		}
+	case 'F':
+		p.conn.event("sql", "function call", pgFunctionCallText(body, size), 0)
 	case 'P':
+		if size > len(body) && size > pgParsedMessage {
+			p.conn.event("sql", "prepare truncated, "+strconv.Itoa(size)+" bytes in all", pgHeadText(body), 0)
+			return
+		}
 		name, rest, ok := cutPGString(body)
 		query, _, ok2 := cutPGString(rest)
 		if ok && ok2 {
@@ -83,12 +108,34 @@ func (p *pgRecorder) client(kind byte, body []byte, size int) {
 			p.conn.event("sql", kind, query, 0)
 		}
 	case 'B':
+		if body == nil {
+			p.conn.event("sql", "bind", "("+strconv.Itoa(size)+" bytes, not recorded)", 0)
+			break
+		}
 		p.conn.event("sql", "bind", pgBindText(body), 0)
 	case 'd':
 		p.conn.event("sql", "copy data", strconv.Itoa(size)+" bytes", 0)
 	case 'X':
 		p.conn.event("sql", "terminate", "", 0)
 	}
+}
+
+// pgHeadText is the readable head of an oversized statement, up to its first
+// NUL.
+func pgHeadText(head []byte) string {
+	if i := bytes.IndexByte(head, 0); i >= 0 {
+		head = head[:i]
+	}
+	return string(head)
+}
+
+// pgFunctionCallText names a fast-path function call by its OID; its
+// arguments are not recorded.
+func pgFunctionCallText(body []byte, size int) string {
+	if len(body) < 4 {
+		return "(" + strconv.Itoa(size) + " bytes)"
+	}
+	return "oid " + strconv.FormatUint(uint64(binary.BigEndian.Uint32(body)), 10) + ", " + strconv.Itoa(size) + " bytes"
 }
 
 // server records what the database answered: column names, the first rows

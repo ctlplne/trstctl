@@ -64,7 +64,7 @@ func TestTypedLinesFollowTheDevicesEditingKeys(t *testing.T) {
 		{"erase word", "show write\x17version\r", "show version", false},
 		{"erase word over trailing spaces", "write me  \x17\x17show run\r", "show run", false},
 		{"help is not part of the line", "wr?\r", "wr", false},
-		{"a multi-byte rune erases whole", "show caf\xc3\xa9\x7fe\r", "show cafe", false},
+		{"a multi-byte rune is withheld and unreadable (C0134)", "show caf\xc3\xa9\r", "show caf", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, judged, _ := pumpFor(t, tc.input)
@@ -83,10 +83,16 @@ func TestTypedLinesTheGatewayCannotFollowAreRefused(t *testing.T) {
 		{"history recall", "\x1b[A\r"},
 		{"completion", "wri\tmem\r"},
 		{"cursor movement", "show version\x01wr \r"},
+		{"a C1 control smuggling a line kill", "z\u0095reload\r"},
+		{"a base character and a combining mark", "wr\u0301ite\r"},
+		{"a raw high byte", "show\xc2\r"},
 		{"a line longer than a command", strings.Repeat("a", MaxExecCommandBytes+1) + "\r"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			device, _, judged, refused := pumpFor(t, tc.input)
+			if strings.ContainsAny(device, "\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xc2\xcc") {
+				t.Fatalf("a non-ASCII byte reached the device: %q", device)
+			}
 			if len(judged) != 1 || judged[0].readable || refused != 1 || !strings.HasSuffix(device, "\x15\r") {
 				t.Fatalf("judged %+v, refused %d, device ends %q", judged, refused, device[max(0, len(device)-8):])
 			}

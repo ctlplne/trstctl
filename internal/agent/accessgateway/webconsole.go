@@ -860,6 +860,14 @@ func serveWebConsole(ctx context.Context, client net.Conn, raw []byte, intent Se
 		if refuseUntrustedTunnelRequest(w, r, intent.localCapability, tunnelBrowser) {
 			return
 		}
+		if !webMethodAllowed(r.Method) {
+			// TRACE and CONNECT have no place in a console session; a console
+			// that reflects request headers would hand back the held cookies.
+			c.event("web", "refused", r.Method+" "+r.URL.Path+": this method is not relayed")
+			w.Header().Set("Allow", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+			webGatewayPage(w, http.StatusMethodNotAllowed, "The access gateway does not relay this method.")
+			return
+		}
 		if !reviewed.WithinURL(r.URL) {
 			// The tunnel's root leads to the console's path; any other path
 			// on the console's host is not the reviewed console.
@@ -906,6 +914,59 @@ func serveWebConsole(ctx context.Context, client net.Conn, raw []byte, intent Se
 		return err
 	}
 	return nil
+}
+
+// webMethodAllowed is the allow-list of request methods a console session
+// relays.
+func webMethodAllowed(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// cookieMasks are the held console and identity-provider cookie values, in
+// the forms a console would reflect them (raw, HTML-escaped, form-encoded),
+// for masking out of what the browser receives. The caller wipes them.
+func (s *webConsoleState) cookieMasks() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][]byte
+	for _, jar := range []map[string]*secret.Buffer{s.cookies, s.idpCookies} {
+		for _, b := range jar {
+			v := b.Bytes()
+			if len(v) < webMaskMin {
+				continue
+			}
+			out = append(out, append([]byte(nil), v...))
+			if escaped := appendHTMLEscaped(make([]byte, 0, 6*len(v)), v); !bytes.Equal(escaped, v) {
+				out = append(out, escaped)
+			}
+			if encoded := appendFormEscaped(make([]byte, 0, 3*len(v)), v); !bytes.Equal(encoded, v) {
+				out = append(out, encoded)
+			}
+		}
+	}
+	return out
+}
+
+// maskWebHeaders replaces the literals in every response header value except
+// the cookies the gateway itself sets for the browser.
+func maskWebHeaders(h http.Header, literals [][]byte) {
+	for name, values := range h {
+		if name == "Set-Cookie" {
+			continue
+		}
+		for i, v := range values {
+			for _, l := range literals {
+				if strings.Contains(v, string(l)) {
+					v = strings.ReplaceAll(v, string(l), strings.Repeat("*", len(l)))
+				}
+			}
+			values[i] = v
+		}
+	}
 }
 
 // rewrite sends the browser's request to the console: the console's own
@@ -1011,6 +1072,13 @@ func (c *webConsoleClient) response(resp *http.Response, state *webConsoleState,
 		}
 	}
 	c.rewriteHeaderURLs(resp)
+	// The console's own session cookies are held here and never sent to the
+	// browser: a console that reflects them in a response header is masked.
+	// Bodies are not: a console legitimately prints its anti-forgery token,
+	// which is also a held cookie value, into its forms.
+	own := state.cookieMasks()
+	maskWebHeaders(resp.Header, append(slices.Clone(masks), own...))
+	wipeAll(own)
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		c.event("result", "response", status+" stream "+strings.ToLower(resp.Header.Get("Upgrade")))
 		return nil

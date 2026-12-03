@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,5 +89,43 @@ func TestPostgresRecordingKeepsStatementsAndBoundedResultsA255(t *testing.T) {
 	}
 	if strings.Contains(all, "row-k") || strings.Contains(all, "Pa55word") || strings.Contains(all, "aaaaaaaa") {
 		t.Fatalf("recording kept more than it should:\n%s", all)
+	}
+}
+
+// C0243: a query padded past the whole-message limit still records its head,
+// the full size, and is relayed byte for byte; a fast-path function call is
+// recorded by its OID.
+func TestC0243OversizedPostgresQueryAndFunctionCallAreRecorded(t *testing.T) {
+	up := &fakeUploader{}
+	rec := newSessionRecorder(context.Background(), up, relay.Job{JobID: 1, Attempt: 1}, time.Now, []byte("injected-Pa55word"))
+	conn := rec.connection()
+	p := &pgRecorder{conn: conn}
+	query := "DELETE FROM accounts /*" + strings.Repeat("x", pgParsedMessage) + "*/\x00"
+	var client bytes.Buffer
+	client.Write(pgMsg('Q', []byte(query)))
+	client.Write(pgMsg('F', append(binary.BigEndian.AppendUint32(nil, 1234), 0, 0, 0, 0, 0, 0)))
+	var relayed bytes.Buffer
+	if err := relayPostgres(&relayed, bytes.NewReader(client.Bytes()), p.client); err == nil || !bytes.Equal(relayed.Bytes(), client.Bytes()) {
+		t.Fatalf("client messages were not relayed byte for byte (err %v)", err)
+	}
+	conn.close()
+	rec.close()
+	var events []string
+	lines := bufio.NewScanner(bytes.NewReader(bytes.Join(up.chunks, nil)))
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		var f frame
+		if err := json.Unmarshal(lines.Bytes(), &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Event == "sql" {
+			events = append(events, f.Kind+": "+f.Text)
+		}
+	}
+	all := strings.Join(events, "\n")
+	for _, want := range []string{"query truncated, " + strconv.Itoa(len(query)) + " bytes in all: DELETE FROM accounts", "function call: oid 1234"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("recording lacks %q:\n%.300s", want, all)
+		}
 	}
 }

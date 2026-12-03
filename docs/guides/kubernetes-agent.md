@@ -94,7 +94,9 @@ issuance endpoint in the operator-owned `Secret/trstctl-cert-manager-issuer`'s
 `ttlSeconds`, or a `caAuthorityID` that differs from the URL leaves the Issuer
 `Ready=False`; it never silently selects the configured CA. `ttlSeconds` caps
 the requested lifetime for cert-manager, native Kubernetes CSRs, and trstctl
-Certificates. The CA's own profile can restrict it further. The earlier
+Certificates. For a native CSR the requester's annotations can name a namespaced
+Issuer, so the smallest `ttlSeconds` across the ClusterIssuer and every Issuer of
+that name applies. The CA's own profile can restrict it further. The earlier
 `profileName` field is unsupported by this endpoint and is no longer offered by
 the CRD; an old stored object that still sets it is NotReady. This deployment
 configures one CA endpoint for its issuer controller.

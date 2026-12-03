@@ -137,6 +137,18 @@ func (g *Aggregate) evictReportedLocked() {
 	}
 }
 
+// Requeue marks items changed again, so a report that failed is sent with the
+// next one. An item evicted meanwhile is not restored.
+func (g *Aggregate) Requeue(items []Item) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, it := range items {
+		if held := g.items[it.Ref]; held != nil {
+			held.dirty = true
+		}
+	}
+}
+
 // Changed returns a copy of every item seen since the last call, oldest
 // reference first, and how many distinct items were refused for room.
 func (g *Aggregate) Changed() ([]Item, uint64) {

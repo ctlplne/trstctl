@@ -16,20 +16,58 @@ func MySQLOperations(raw []byte) ([]string, error) {
 	if len(raw) > MaxStatementBytes || !utf8.Valid(raw) || mysqlHasUnsupportedControl(raw) {
 		return nil, ErrUninspectable
 	}
-	var a, b [64]bool
-	ea := mysqlOperations(raw, false, 0, &a)
-	eb := mysqlOperations(raw, true, 0, &b)
-	if ea != nil && eb != nil {
+	// One reading per server lexing mode: backslash escapes on or off
+	// (NO_BACKSLASH_ESCAPES) crossed with ANSI_QUOTES, where a double quote opens
+	// an identifier that takes no backslash escape. A statement is read as every
+	// mode would read it, so a payload that only one mode can lex still shows the
+	// operations that mode executes.
+	var seen [64]bool
+	lexed := false
+	for _, mode := range mysqlLexModes {
+		var s [64]bool
+		if mysqlOperations(raw, mode.backslash, mode.ansi, 0, &s) != nil {
+			continue
+		}
+		lexed = true
+		for i := range s {
+			seen[i] = seen[i] || s[i]
+		}
+	}
+	if !lexed {
 		return nil, ErrUninspectable
 	}
 	out := []string{}
 	for i, name := range mysqlClassifierNames {
-		if ea == nil && a[i] || eb == nil && b[i] {
+		if seen[i] {
 			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// mysqlLexModes are the server lexing modes a MySQL-wire statement is read
+// under. The gateway cannot see the target's sql_mode, so it reads all four.
+var mysqlLexModes = [...]struct{ backslash, ansi bool }{
+	{false, false}, {true, false}, {false, true}, {true, true},
+}
+
+// mysqlExecutableComment returns the offset past the executable-comment marker
+// ("!" for MySQL, "M!" for MariaDB) that opens a comment body, and whether the
+// body is executable. Digits that follow are a version gate, skipped.
+func mysqlExecutableComment(raw []byte, start, end int) (int, bool) {
+	switch {
+	case start < end && raw[start] == '!':
+		start++
+	case start+1 < end && raw[start] == 'M' && raw[start+1] == '!':
+		start += 2
+	default:
+		return start, false
+	}
+	for start < end && raw[start] >= '0' && raw[start] <= '9' {
+		start++
+	}
+	return start, true
 }
 
 // mysqlHasUnsupportedControl keeps operation and risk classification on the
@@ -43,7 +81,7 @@ func mysqlHasUnsupportedControl(raw []byte) bool {
 	return false
 }
 
-func mysqlOperations(raw []byte, backslash bool, depth int, seen *[64]bool) error {
+func mysqlOperations(raw []byte, backslash, ansi bool, depth int, seen *[64]bool) error {
 	if depth > 8 {
 		return ErrUninspectable
 	}
@@ -60,12 +98,8 @@ func mysqlOperations(raw []byte, backslash bool, depth int, seen *[64]bool) erro
 				return ErrUninspectable
 			}
 			end += start
-			if start < end && raw[start] == '!' {
-				start++
-				for start < end && raw[start] >= '0' && raw[start] <= '9' {
-					start++
-				}
-				if err := mysqlOperations(raw[start:end], backslash, depth+1, seen); err != nil {
+			if body, ok := mysqlExecutableComment(raw, start, end); ok {
+				if err := mysqlOperations(raw[body:end], backslash, ansi, depth+1, seen); err != nil {
 					return err
 				}
 			}
@@ -84,7 +118,7 @@ func mysqlOperations(raw []byte, backslash bool, depth int, seen *[64]bool) erro
 					closed = true
 					break
 				}
-				if backslash && quote != '`' && raw[i] == '\\' {
+				if backslash && quote != '`' && !(ansi && quote == '"') && raw[i] == '\\' {
 					i++
 					if i >= len(raw) {
 						return ErrUninspectable

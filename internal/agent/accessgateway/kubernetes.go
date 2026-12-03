@@ -82,8 +82,15 @@ func serveKubernetes(ctx context.Context, client net.Conn, token []byte, upstrea
 				}
 				protocol := resp.Header.Get("Sec-WebSocket-Protocol")
 				upgrade := strings.ToLower(resp.Header.Get("Upgrade"))
+				decode := upgrade == "websocket" && kubernetesStreamProtocols[protocol]
+				if !decode && resp.Request != nil && kubernetesContentPath(resp.Request.URL.Path) {
+					// The negotiation is the session user's: a stream whose
+					// content the recording cannot decode does not open.
+					_ = rwc.Close()
+					return errors.New("accessgateway: an exec or attach stream the recording cannot decode is refused")
+				}
 				rec.event("result", "response", status+" stream "+upgrade+" "+protocol, 0)
-				resp.Body = newStreamTap(rwc, rec, int(streams.Add(1)), upgrade == "websocket" && kubernetesStreamProtocols[protocol], protocol == "base64.channel.k8s.io")
+				resp.Body = newStreamTap(rwc, rec, int(streams.Add(1)), decode, protocol == "base64.channel.k8s.io")
 				return nil
 			}
 			resp.Body = &recordedBody{ReadCloser: resp.Body, done: func(head []byte, size int) {
@@ -98,6 +105,14 @@ func serveKubernetes(ctx context.Context, client net.Conn, token []byte, upstrea
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if refuseUntrustedTunnelRequest(w, r, upstream.TunnelCapability, tunnelKubernetes) {
+			return
+		}
+		if rec != nil && kubernetesContentPath(r.URL.Path) && r.Header.Get("Upgrade") != "" && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			// Only the WebSocket remote-command protocols are decoded into the
+			// recording; a client that insists on SPDY is refused, and kubectl
+			// falls back to WebSocket.
+			rec.event("kubernetes", "request", r.Method+" "+r.URL.RequestURI()+" refused: content not recordable over "+boundedHTTPText([]byte(r.Header.Get("Upgrade")), len(r.Header.Get("Upgrade"))), 0)
+			http.Error(w, "the access gateway records this session: exec and attach need the WebSocket protocol", http.StatusForbidden)
 			return
 		}
 		if rec != nil {
@@ -128,6 +143,12 @@ func serveKubernetes(ctx context.Context, client net.Conn, token []byte, upstrea
 		return err
 	}
 	return nil
+}
+
+// kubernetesContentPath reports whether a request path is a pod exec or
+// attach: the streams whose content a recorded session must capture.
+func kubernetesContentPath(p string) bool {
+	return strings.Contains(p, "/pods/") && (strings.HasSuffix(p, "/exec") || strings.HasSuffix(p, "/attach"))
 }
 
 // streamTap passes an upgraded stream through unchanged and records it: a

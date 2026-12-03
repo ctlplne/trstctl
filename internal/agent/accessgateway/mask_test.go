@@ -74,3 +74,53 @@ func TestMaskerBoundsAnUnterminatedPrivateKeyA255(t *testing.T) {
 		t.Fatalf("an unterminated key released %q", got)
 	}
 }
+
+// C0240: the hold is decided on the raw bytes, so the rest of an open-ended
+// token that arrives after its minimum length was already seen is never
+// recorded, however the stream is split.
+func TestC0240MaskerHoldsAnOpenEndedTokenUntilItEnds(t *testing.T) {
+	slack := "xoxb-" + "1234567890-abcdefghijklmnop-QRSTUVWXYZ0123"
+	pat := "github_pat_" + strings.Repeat("A1b2C3d4E5", 6)
+	stripe := "sk_live_" + "0123456789abcdefABCDEF"
+	for name, token := range map[string]string{"slack": slack, "github fine-grained": pat, "stripe": stripe} {
+		t.Run(name, func(t *testing.T) {
+			// One byte per write, and one split just past the minimum length.
+			var each []string
+			for _, c := range "key=" + token + "\n" {
+				each = append(each, string(c))
+			}
+			for _, writes := range [][]string{each, {"key=" + token[:14], token[14:] + "\n"}} {
+				m := newMasker()
+				got := record(m, writes...)
+				m.Close()
+				if strings.Contains(got, token[len(token)-6:]) || !strings.HasPrefix(got, "key=[masked:") || !strings.HasSuffix(got, "\n") {
+					t.Fatalf("recorded %q", got)
+				}
+			}
+		})
+	}
+}
+
+// A token or key longer than its hold is masked where it stands and the rest
+// of it is dropped, not recorded in clear by the next write.
+func TestC0240MaskerSwallowsTheTailOfAnOverlongTokenAndKey(t *testing.T) {
+	m := newMasker()
+	defer m.Close()
+	var out strings.Builder
+	out.Write(m.Write([]byte("t=xoxb-" + strings.Repeat("a", maskTokenHold+100))))
+	out.Write(m.Write([]byte(strings.Repeat("TAILSECRET", 20) + " done\n")))
+	out.Write(m.Flush())
+	if got := out.String(); strings.Contains(got, "TAILSECRET") || !strings.HasSuffix(got, " done\n") {
+		t.Fatalf("recorded %q", got[:min(len(got), 120)])
+	}
+	m = newMasker()
+	defer m.Close()
+	out.Reset()
+	out.Write(m.Write([]byte("-----BEGIN RSA PRIVATE" + " KEY-----\n" + strings.Repeat("A", maskKeyHold+10))))
+	out.Write(m.Write([]byte("KEYBODYSECRET\n")))
+	out.Write(m.Write([]byte("-----END RSA PRIVATE" + " KEY-----\n$ ")))
+	out.Write(m.Flush())
+	if got := out.String(); got != "[masked:private-key]\n$ " {
+		t.Fatalf("recorded %q", got)
+	}
+}

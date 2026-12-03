@@ -24,7 +24,8 @@ import (
 // editor behavior, including erase, word erase and help, can differ by device;
 // these keys reach the device but leave the line unreadable. Other control
 // keys and escape sequences (history recall, completion, cursor movement) are
-// withheld. An unreadable line is refused on submission.
+// withheld, as is every byte of 0x80 or above (C1 controls, combining marks
+// and any other non-ASCII text). An unreadable line is refused on submission.
 
 const (
 	keyCtrlC     = 0x03
@@ -167,7 +168,11 @@ func pumpTypedLines(ctx context.Context, from io.Reader, to, client io.Writer, c
 			case b == 0x1b:
 				line.readable = false
 				escape = 1
-			case b < 0x20:
+			case b < 0x20 || b >= 0x80:
+				// Device command languages are ASCII. A device that strips the
+				// eighth bit, honors 8-bit C1 controls or erases by grapheme
+				// would read these bytes as something the gateway's copy does
+				// not, so they never reach it and the line cannot be judged.
 				line.readable = false
 			default:
 				line.add(b)

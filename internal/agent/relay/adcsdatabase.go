@@ -163,6 +163,13 @@ func ValidateADCSDatabaseReport(intent ADCSDatabaseIntent, r ADCSDatabaseReport)
 	return nil
 }
 
+// certutilCAEgressAllowed checks the host of a HOST\CA-Name config against this
+// agent's egress policy. Every certutil -config call goes through it.
+func certutilCAEgressAllowed(ctx context.Context, caConfig string) bool {
+	host, _, _ := strings.Cut(caConfig, `\`)
+	return externalToolEgress(ctx, host, certutilRPCPort) == nil
+}
+
 // ValidCAConfig reports whether s is a certsrv CA identifier certutil can be
 // given as one argument: HOST\CA-Name, printable, not option-shaped. The host
 // is a DNS or NetBIOS name. An address literal is refused: certutil would open
@@ -232,7 +239,7 @@ func runADCSDatabase(ctx context.Context, ch Channel, job Job) bool {
 	}
 	// A229-L1: certutil reaches the CA outside the Go egress guard, so the CA
 	// host is checked against this agent's egress policy first.
-	if host, _, _ := strings.Cut(intent.CAConfig, `\`); externalToolEgress(ctx, host, certutilRPCPort) != nil {
+	if !certutilCAEgressAllowed(ctx, intent.CAConfig) {
 		report(ctx, ch, job, OutcomeFailed, "the CA host is outside this relay's egress policy; certutil was not run")
 		return false
 	}
