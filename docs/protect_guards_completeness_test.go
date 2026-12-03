@@ -82,10 +82,16 @@ func TestSupply101VulnScansStayRequired(t *testing.T) {
 	verifyMaven := read(t, "../scripts/supply-chain/fetch-maven-central-jar.sh")
 	requireAllContained(t, "AUD-80", "fetch-maven-central-jar.sh", verifyMaven,
 		`https://repo1.maven.org/maven2/*`,
-		`curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors`,
-		`--retry-delay 10 --connect-timeout 30 --max-time 300 "$1" -o "$output"`,
+		`curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 "$1" -o "$output"`,
 		`mirror="https://repo.maven.apache.org/maven2/${url#https://repo1.maven.org/maven2/}"`,
-		`download "$mirror"`,
+		`for delay in 0 15 30 60 120 240; do`,
+		`for source in "$url" "$mirror"; do`,
+		`if download "$source"; then`,
+		`rm -f "$output"`,
+		`exit 1`,
+	)
+	requireAllContained(t, "AUD-80", "Makefile", mk,
+		"bash scripts/supply-chain/fetch-maven-central-jar_selftest.sh",
 	)
 	reducer := read(t, "../scripts/supply-chain/embedded-postgres-scan-receipt.sh")
 	requireAllContained(t, "AUD-80", "embedded-postgres-scan-receipt.sh", reducer,

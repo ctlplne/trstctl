@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3692 annotated sites across 35 rules. Each row is
+3693 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1157,7 +1157,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (565 sites)
+### G115 — CWE-190 Integer overflow or wraparound (566 sites)
 
 | Location | Reason |
 |---|---|
@@ -1509,6 +1509,7 @@ not this file.
 | `internal/server/secret_sync_source_sequence_test.go:80` | this fixture appends exactly two events. |
 | `internal/server/secret_sync_source_sequence_test.go:85` | this fixture appends exactly two events. |
 | `internal/server/secrets_rotation_served_test.go:2589` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `internal/server/test_postgres_test.go:110` | test port is bounded by TCP listener |
 | `internal/server/totp_seed_replace_served_test.go:76` | a positive clock step in a test (CWE-190) |
 | `internal/signing/keystore.go:136` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
 | `internal/signing/keystore.go:138` | enum values and set sizes documented bounded <256 in the framing header (CWE-190) |
@@ -1825,7 +1826,7 @@ not this file.
 | `docs/docs_test.go:2628` | test walks the repo's own checkout; no hostile symlink exposure (CWE-367) |
 | `docs/embedded_postgres_teardown_test.go:46` | walks this repository's own test sources (CWE-22) |
 | `docs/est_differential_test.go:190` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_completeness_test.go:286` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -2707,7 +2708,7 @@ not this file.
 | `docs/fuzz_shim_guard_test.go:369` | this repository's own test sources (CWE-22) |
 | `docs/nolint_gosec_guard_test.go:90` | test reads a path listed by this repository's own git index (CWE-22) |
 | `docs/operational_transfer_test.go:64` | test reads its own fixture/tempdir path (CWE-22) |
-| `docs/protect_guards_completeness_test.go:286` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_completeness_test.go:292` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:948` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1014` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:4786` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
@@ -3929,7 +3930,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/protocols_served_tsa_test.go:201` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
 | `internal/server/run.go:1262` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/secret_dynamic_lease_rotation_served_test.go:58` | test path inside its own tempdir/checkout (CWE-22) |
+| `internal/server/secret_dynamic_lease_rotation_served_test.go:59` | test path inside its own tempdir/checkout (CWE-22) |
 | `internal/server/secret_render_served_test.go:69` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:146` | the test's own temp file or the lab directory the runner created (CWE-22) |
 | `internal/server/secret_render_served_test.go:222` | the test's own temp file or the lab directory the runner created (CWE-22) |
