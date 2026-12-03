@@ -653,6 +653,9 @@
       "PCASKEMRewrapRequest": {
         "type": "object",
         "properties": {
+          "authorization": {
+            "type": "object"
+          },
           "empty_inventory_attested": {
             "type": "boolean"
           },

@@ -50,6 +50,7 @@ func TestKEMRequestStatusResolvesConfiguredOutboxTopic(t *testing.T) {
 	t.Cleanup(func() { _ = log.Close() })
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs),
 		succapi.WithOutboxTopics("", "", "qa.pcas.kem-rewrap"))
+	seedKEMIdentity(t, cs, "spiffe://qa.local/kem-status", 0)
 	queued, err := svc.RequestKEMRewrap(ctx, tenantA, succapi.KEMRewrapRequest{
 		IdentityID:       "spiffe://qa.local/kem-status",
 		SigningAlgorithm: string(crypto.ECDSAP384), KEMAlgorithm: "ML-KEM-768",
@@ -75,6 +76,7 @@ func TestKEMRequestRecoversLostResponseAndProjection(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = log.Close() })
 	svc := succapi.NewService(cs, log, orchestrator.NewOutbox(cs))
+	seedKEMIdentity(t, cs, "spiffe://qa.local/kem-retry", 0)
 	req := succapi.KEMRewrapRequest{
 		IdentityID:       "spiffe://qa.local/kem-retry",
 		SigningAlgorithm: string(crypto.ECDSAP384), KEMAlgorithm: "ML-KEM-768",

@@ -206,6 +206,7 @@ func (c *Client) MintPairedKEM(ctx context.Context, req PairedKEMMintRequest) ([
 	resp, err := c.svc.MintPairedKEM(ctx, &signerpb.MintPairedKEMRequest{
 		TenantId: req.TenantID, IdentityId: req.IdentityID, RequestId: req.RequestID,
 		PredecessorEpoch: req.PredecessorEpoch, SigningAlgorithm: alg, KemAlgorithm: req.KEMAlgorithm,
+		Authorization: req.Authorization,
 	})
 	if err != nil {
 		return nil, err

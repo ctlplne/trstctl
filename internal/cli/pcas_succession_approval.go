@@ -32,6 +32,16 @@ type pcasApprovalIntent struct {
 	PolicyRef          string  `json:"policy_ref"`
 	DelegationScope    string  `json:"delegation_scope,omitempty"`
 	PredecessorCustody string  `json:"predecessor_custody,omitempty"`
+	// KEMRewrap makes this an approval for a paired KEM rewrap instead of an
+	// ordinary succession: target_algorithm is the successor signing
+	// algorithm, and the token is bound to the KEM algorithm and to the
+	// Idempotency-Key the rewrap request will be sent with.
+	KEMRewrap *pcasKEMRewrapIntent `json:"kem_rewrap,omitempty"`
+}
+
+type pcasKEMRewrapIntent struct {
+	KEMAlgorithm   string `json:"kem_algorithm"`
+	IdempotencyKey string `json:"idempotency_key"`
 }
 
 func pcasSuccessionApprovalUsage(w io.Writer) {
@@ -142,6 +152,9 @@ func readPCASApprovalIntent(path, tenant string) (pcasApprovalIntent, signing.Mi
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return intent, signing.MintRequest{}, errors.New("intent contains trailing JSON")
 	}
+	if intent.KEMRewrap != nil {
+		return readPCASKEMRewrapApprovalIntent(intent, tenant)
+	}
 	if intent.TenantID == "" || intent.IdentityID == "" || intent.DeploymentScope == "" ||
 		intent.TargetAlgorithm == "" || intent.PolicyRef == "" || intent.PredecessorEpoch == nil ||
 		!map[string]bool{"x509": true, "ssh": true, "workload-svid": true, "api-token": true, "secret": true}[intent.CredentialType] {
@@ -166,6 +179,29 @@ func readPCASApprovalIntent(path, tenant string) (pcasApprovalIntent, signing.Mi
 		DelegationScope: intent.DelegationScope,
 	}
 	return intent, req, nil
+}
+
+// readPCASKEMRewrapApprovalIntent builds the request a paired KEM mint is
+// approved as. The signer derives the same request from the rewrap it is asked
+// to perform, so the approval holds for that one rewrap only.
+func readPCASKEMRewrapApprovalIntent(intent pcasApprovalIntent, tenant string) (pcasApprovalIntent, signing.MintRequest, error) {
+	k := intent.KEMRewrap
+	if intent.TenantID == "" || intent.IdentityID == "" || intent.TargetAlgorithm == "" || intent.PredecessorEpoch == nil ||
+		k.KEMAlgorithm == "" || k.IdempotencyKey == "" {
+		return intent, signing.MintRequest{}, errors.New("a kem_rewrap intent requires tenant_id, identity_id, predecessor_epoch, target_algorithm, kem_rewrap.kem_algorithm and kem_rewrap.idempotency_key")
+	}
+	if intent.CredentialType != "" || intent.DeploymentScope != "" || intent.PolicyRef != "" || intent.DelegationScope != "" {
+		return intent, signing.MintRequest{}, errors.New("a kem_rewrap intent takes no credential_type, deployment_scope, policy_ref or delegation_scope")
+	}
+	if tenant != "" && tenant != intent.TenantID {
+		return intent, signing.MintRequest{}, errors.New("intent tenant_id differs from CLI tenant")
+	}
+	if strings.TrimSpace(intent.PredecessorCustody) != succession.PredecessorCustodySigner {
+		return intent, signing.MintRequest{}, errors.New("a kem_rewrap intent must explicitly confirm predecessor_custody=signer")
+	}
+	requestID := succession.KEMRewrapOperationRequestID(intent.TenantID, k.IdempotencyKey)
+	return intent, minter.PairedKEMGateRequest(intent.TenantID, intent.IdentityID, requestID, *intent.PredecessorEpoch,
+		crypto.Algorithm(intent.TargetAlgorithm), k.KEMAlgorithm), nil
 }
 
 func assemblePCASSuccessionRequest(intent pcasApprovalIntent, req signing.MintRequest, payloadPath, signaturePath, publicPath string) ([]byte, error) {
@@ -200,6 +236,23 @@ func assemblePCASSuccessionRequest(intent pcasApprovalIntent, req signing.MintRe
 	}
 	if err := crypto.VerifyEd25519(publicDER, payload, signature); err != nil {
 		return nil, fmt.Errorf("approval signature: %w", err)
+	}
+	if intent.KEMRewrap != nil {
+		// The body for 'pcas kem rewrap request -f', to be sent with the
+		// Idempotency-Key the approval names.
+		rewrap := struct {
+			IdentityID       string `json:"identity_id"`
+			PredecessorEpoch uint64 `json:"predecessor_epoch"`
+			SigningAlgorithm string `json:"signing_algorithm"`
+			KEMAlgorithm     string `json:"kem_algorithm"`
+			Authorization    struct {
+				Payload json.RawMessage `json:"payload"`
+				Sig     []byte          `json:"sig"`
+			} `json:"authorization"`
+		}{IdentityID: intent.IdentityID, PredecessorEpoch: *intent.PredecessorEpoch,
+			SigningAlgorithm: intent.TargetAlgorithm, KEMAlgorithm: intent.KEMRewrap.KEMAlgorithm}
+		rewrap.Authorization.Payload, rewrap.Authorization.Sig = payload, signature
+		return json.Marshal(rewrap)
 	}
 	body := struct {
 		IdentityID         string `json:"identity_id"`

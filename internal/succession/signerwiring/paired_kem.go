@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/kem"
+	"trstctl.com/trstctl/internal/succession/minter"
 )
 
 // MintPairedKEM forms the entire Variant-B record inside the isolated signer.
@@ -50,25 +51,35 @@ func (p *ProductionMinter) MintPairedKEM(ctx context.Context, req signing.Paired
 	if succession.IsStrengthDowngrade(predecessor.Algorithm(), req.SigningAlgorithm) {
 		return nil, errors.New("paired KEM signing algorithm weakens its predecessor")
 	}
-	now := time.Now().UTC()
-	fields := succession.CommitmentFields{
-		DeploymentScope: "pcas-kem-rewrap", IdentityID: req.IdentityID, TenantID: req.TenantID,
-		PredecessorEpoch: req.PredecessorEpoch, Epoch: req.PredecessorEpoch + 1,
-		PredecessorAlg: predecessor.Algorithm(), PredecessorPub: predecessor.Public().DER,
-		PolicyRef: "pcas:kem-rewrap:" + req.RequestID, HashAlg: succession.HashAlgSHA256,
-		NotBefore: now.Unix(), NotAfter: now.Add(365 * 24 * time.Hour).Unix(), CommitmentVersion: 2,
-	}
-	record, err := kem.MintPairedThroughSigner(fields, predecessor, pairedKEMCustody{
-		ctx: ctx, signer: p.custody, kem: p.kem, signingAlg: req.SigningAlgorithm,
-		kemAlg: req.KEMAlgorithm,
-	}, successorHandle, kemHandle, string(kemAlg))
-	if err != nil {
-		return nil, err
-	}
-	if err := kem.VerifyPaired(record); err != nil {
-		return nil, fmt.Errorf("verify signer-local paired KEM record: %w", err)
-	}
-	return json.Marshal(record)
+	// The paired mint advances the identity one epoch, so it passes the same
+	// signer-held gates as an ordinary succession: sealed epoch floor,
+	// dual-control token where the signer requires one, journal, floor advance.
+	// The gate request names everything the mint will commit to, so a token or
+	// a journal entry for one request cannot serve another.
+	gate := minter.PairedKEMGateRequest(req.TenantID, req.IdentityID, req.RequestID, req.PredecessorEpoch,
+		req.SigningAlgorithm, string(kemAlg))
+	gate.Authorization = req.Authorization
+	return p.GuardPairedSuccession(gate, func() ([]byte, error) {
+		now := time.Now().UTC()
+		fields := succession.CommitmentFields{
+			DeploymentScope: minter.PairedKEMDeploymentScope, IdentityID: req.IdentityID, TenantID: req.TenantID,
+			PredecessorEpoch: req.PredecessorEpoch, Epoch: req.PredecessorEpoch + 1,
+			PredecessorAlg: predecessor.Algorithm(), PredecessorPub: predecessor.Public().DER,
+			PolicyRef: "pcas:kem-rewrap:" + req.RequestID, HashAlg: succession.HashAlgSHA256,
+			NotBefore: now.Unix(), NotAfter: now.Add(365 * 24 * time.Hour).Unix(), CommitmentVersion: 2,
+		}
+		record, err := kem.MintPairedThroughSigner(fields, predecessor, pairedKEMCustody{
+			ctx: ctx, signer: p.custody, kem: p.kem, signingAlg: req.SigningAlgorithm,
+			kemAlg: req.KEMAlgorithm,
+		}, successorHandle, kemHandle, string(kemAlg))
+		if err != nil {
+			return nil, err
+		}
+		if err := kem.VerifyPaired(record); err != nil {
+			return nil, fmt.Errorf("verify signer-local paired KEM record: %w", err)
+		}
+		return json.Marshal(record)
+	})
 }
 
 // canonicalTenantUUID validates the lowercase wire form without importing a

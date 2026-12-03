@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/kem"
 	"trstctl.com/trstctl/internal/succession/kemcustody"
+	"trstctl.com/trstctl/internal/succession/minter"
 	"trstctl.com/trstctl/internal/succession/signerwiring"
 )
 
@@ -40,10 +41,17 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 		PredecessorEpoch: 0, SigningAlgorithm: crypto.ECDSAP256,
 		KEMAlgorithm: pqc.KEMAlgorithmToProto(pqc.MLKEM768),
 	}
+	// N0012: the paired mint needs the same approval as an ordinary succession.
+	authority := approvalAuthority(t)
+	approve := func(r signing.PairedKEMMintRequest, nonce string) []byte {
+		return approveMint(t, authority, minter.PairedKEMGateRequest(r.TenantID, r.IdentityID, r.RequestID,
+			r.PredecessorEpoch, r.SigningAlgorithm, string(pqc.MLKEM768)), nonce)
+	}
 	newSigner := func() (*signing.Server, *signing.Client) {
 		t.Helper()
 		m, err := signerwiring.NewProductionMinter(signerwiring.Config{
 			FloorDir: filepath.Join(dir, "keys"), JournalWrapper: wrapper,
+			DualControlAuthorityPubDER: authority.Public().DER,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -66,9 +74,39 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No approval, an approval for another request, and an epoch that is not
+	// the identity's current one are all refused before any key is made.
+	if _, err := client.MintPairedKEM(context.Background(), request); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a paired mint with no approval = %v, want a refusal", err)
+	}
+	other := request
+	other.RequestID = uuid.NewString()
+	request.Authorization = approve(other, "n-other")
+	if _, err := client.MintPairedKEM(context.Background(), request); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a paired mint with another request's approval = %v, want a refusal", err)
+	}
+	ahead := request
+	ahead.PredecessorEpoch = 1
+	ahead.Authorization = approve(ahead, "n-ahead")
+	if _, err := client.MintPairedKEM(context.Background(), ahead); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a paired mint from an epoch that is not current = %v, want a refusal", err)
+	}
+	if _, err := first.ResolvePredecessor(succession.TenantKeyHandle(tenant, identity, 1)); status.Code(err) != codes.NotFound {
+		t.Fatalf("a refused paired mint left a successor key behind: %v", err)
+	}
+	request.Authorization = approve(request, "n-1")
 	encoded, err := client.MintPairedKEM(context.Background(), request)
 	if err != nil {
 		t.Fatalf("typed mint over signer socket: %v", err)
+	}
+	// The epoch is taken: a second, separately approved rewrap of the same
+	// epoch is refused, and so is replaying the first one's spent approval
+	// under a new request.
+	second0 := request
+	second0.RequestID = uuid.NewString()
+	second0.Authorization = approve(second0, "n-2")
+	if _, err := client.MintPairedKEM(context.Background(), second0); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a second paired mint of the same epoch = %v, want a refusal", err)
 	}
 	var record kem.PairedRecord
 	if err := json.Unmarshal(encoded, &record); err != nil {
@@ -97,6 +135,23 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 	}
 	if !bytes.Equal(replay.Base.Fields.SuccessorPub, record.Base.Fields.SuccessorPub) || !bytes.Equal(replay.KEMPub, record.KEMPub) {
 		t.Fatal("retry replaced a signer-held paired key")
+	}
+	if !bytes.Equal(retried, encoded) {
+		t.Fatal("the retry was not answered with the journaled record")
+	}
+	// The sealed floor moved with the paired mint, so the next paired mint
+	// starts from epoch 1 and the old epoch stays closed after the restart.
+	next := request
+	next.RequestID, next.PredecessorEpoch = uuid.NewString(), 1
+	next.Authorization = approve(next, "n-3")
+	if _, err := restarted.MintPairedKEM(context.Background(), next); err != nil {
+		t.Fatalf("paired mint from the advanced epoch: %v", err)
+	}
+	stale := request
+	stale.RequestID = uuid.NewString()
+	stale.Authorization = approve(stale, "n-4")
+	if _, err := restarted.MintPairedKEM(context.Background(), stale); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a paired mint from a passed epoch = %v, want a refusal", err)
 	}
 	remote, err := restarted.SignerForHandle(context.Background(), succession.TenantKeyHandle(tenant, identity, 1))
 	if err != nil {

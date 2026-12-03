@@ -574,6 +574,115 @@ type paramsForDigest struct {
 	AttestationDigest        []byte
 }
 
+// PairedKEMDeploymentScope is the scope every paired KEM record commits to.
+const PairedKEMDeploymentScope = "pcas-kem-rewrap"
+
+// PairedKEMGateRequest is the request a paired KEM mint is gated, journaled
+// and approved as. It names everything the mint commits to: the policy
+// reference carries the request ID and the KEM algorithm, which the ordinary
+// token fields (tenant, identity, epoch, signing algorithm) do not. The signer
+// and whoever prepares an approval build it the same way, so a token for one
+// rewrap request cannot serve another.
+func PairedKEMGateRequest(tenantID, identityID, requestID string, predecessorEpoch uint64,
+	signingAlgorithm crypto.Algorithm, kemAlgorithm string) signing.MintRequest {
+	return signing.MintRequest{
+		IdentityID: identityID, TenantID: tenantID, DeploymentScope: PairedKEMDeploymentScope,
+		PredecessorHandle:        succession.TenantKeyHandle(tenantID, identityID, predecessorEpoch),
+		AssertedPredecessorEpoch: predecessorEpoch,
+		TargetAlgorithm:          signingAlgorithm,
+		PolicyRef:                "pcas:kem-rewrap:" + requestID + ":" + kemAlgorithm,
+	}
+}
+
+var errPairedMintBinding = errors.New("minter: epoch already bound to a different mint request")
+
+// GuardPairedSuccession runs mint, which forms a successor record for req's
+// identity at the next epoch by another ceremony (the paired KEM mint), under
+// the gates an ordinary succession passes and under the same lock: the
+// asserted predecessor epoch must be the sealed floor, a dual-control signer
+// needs a single-use authority token bound to req, the intent is journaled
+// before any key is made, and the floor advances once the record exists
+// (N0012). Without this a paired mint moved an identity to a new key with no
+// approval and left the floor behind, so the approved succession that followed
+// was refused. A finished mint is answered from the journal for the same
+// request; the epoch cannot be taken twice by different requests.
+func (m *Minter) GuardPairedSuccession(req signing.MintRequest, mint func() ([]byte, error)) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if req.AssertedPredecessorEpoch == math.MaxUint64 {
+		return nil, m.refuse(succession.RefusalEpoch, req, ErrEpochNotCurrent)
+	}
+	epoch := req.AssertedPredecessorEpoch + 1
+	floorKey := succession.TenantIdentityKey(req.TenantID, req.IdentityID)
+	journalKey := succession.TenantKeyHandle(req.TenantID, req.IdentityID, epoch)
+	var entry MintJournalEntry
+	resume := false
+	if m.journal != nil {
+		requestHash, err := MintRequestHash(req)
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		if entry, found, err = m.journal.Load(journalKey); err != nil {
+			return nil, err
+		}
+		switch {
+		case found && entry.RequestHash != requestHash:
+			return nil, errPairedMintBinding
+		case found && entry.State == "completed":
+			if entry.Result.Epoch != epoch || len(entry.Result.EncodedRecord) == 0 {
+				return nil, errors.New("minter: completed paired mint result binding mismatch")
+			}
+			if m.floor[floorKey] < epoch {
+				if err := m.floors.Advance(floorKey, epoch); err != nil {
+					return nil, fmt.Errorf("%w: %v", ErrFloorPersist, err)
+				}
+				m.floor[floorKey] = epoch
+			}
+			return append([]byte(nil), entry.Result.EncodedRecord...), nil
+		case found:
+			resume = true
+		default:
+			entry.RequestHash = requestHash
+		}
+	}
+	if req.AssertedPredecessorEpoch != m.floor[floorKey] {
+		return nil, m.refuse(succession.RefusalEpoch, req, ErrEpochNotCurrent)
+	}
+	if !resume {
+		// An executing intent was journaled only after the token was spent, so
+		// a resumed mint does not ask for it again.
+		if m.requireAuth {
+			if len(req.Authorization) == 0 {
+				return nil, m.refuse(succession.RefusalDualControl, req, ErrAuthorizationRequired)
+			}
+			if err := m.auth.VerifyAndConsume(req.Authorization, req, RequestParamsDigest(req)); err != nil {
+				return nil, m.refuse(succession.RefusalDualControl, req, ErrAuthorizationInvalid)
+			}
+		}
+		if m.journal != nil {
+			if err := m.journal.Begin(journalKey, entry); err != nil {
+				return nil, err
+			}
+		}
+	}
+	encoded, err := mint()
+	if err != nil {
+		return nil, err
+	}
+	if m.journal != nil {
+		entry.Result = signing.MintResult{Epoch: epoch, SuccessorAlgorithm: req.TargetAlgorithm, EncodedRecord: encoded}
+		if err := m.journal.Complete(journalKey, entry); err != nil {
+			return nil, fmt.Errorf("minter: persist completed paired mint: %w", err)
+		}
+	}
+	if err := m.floors.Advance(floorKey, epoch); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFloorPersist, err)
+	}
+	m.floor[floorKey] = epoch
+	return encoded, nil
+}
+
 // RequestParamsDigest is the digest of the committed request parameters that
 // exist before successor-key generation (PCAS-claim-5). An approval authority binds a
 // dual-control token to this value; the minter recomputes and compares it.

@@ -20,6 +20,10 @@ type PairedKEMMintRequest struct {
 	PredecessorEpoch                uint64
 	SigningAlgorithm                crypto.Algorithm
 	KEMAlgorithm                    KEMAlgorithm
+	// Authorization is the single-use dual-control token a signer that
+	// requires approval for succession also requires here. It is public,
+	// authority-signed material, never a key.
+	Authorization []byte
 }
 
 // PairedKEMMinter is an optional signer-local PCAS ceremony. It returns a
@@ -33,7 +37,8 @@ type PairedKEMMinter interface {
 // the commitment inside signer custody; callers cannot submit a digest.
 func (s *Server) MintPairedKEM(ctx context.Context, req *signerpb.MintPairedKEMRequest) (*signerpb.MintPairedKEMResponse, error) {
 	if req == nil || req.GetTenantId() == "" || req.GetIdentityId() == "" || req.GetRequestId() == "" ||
-		len(req.GetTenantId()) > 64 || len(req.GetIdentityId()) > 2048 || len(req.GetRequestId()) > 128 {
+		len(req.GetTenantId()) > 64 || len(req.GetIdentityId()) > 2048 || len(req.GetRequestId()) > 128 ||
+		len(req.GetAuthorization()) > 64<<10 {
 		return nil, status.Error(codes.InvalidArgument, "incomplete or oversized paired KEM request")
 	}
 	algorithm, err := algorithmFromProto(req.GetSigningAlgorithm())
@@ -52,7 +57,7 @@ func (s *Server) MintPairedKEM(ctx context.Context, req *signerpb.MintPairedKEMR
 	record, err := minter.MintPairedKEM(ctx, PairedKEMMintRequest{
 		TenantID: req.GetTenantId(), IdentityID: req.GetIdentityId(), RequestID: req.GetRequestId(),
 		PredecessorEpoch: req.GetPredecessorEpoch(), SigningAlgorithm: algorithm,
-		KEMAlgorithm: req.GetKemAlgorithm(),
+		KEMAlgorithm: req.GetKemAlgorithm(), Authorization: req.GetAuthorization(),
 	})
 	if err != nil {
 		if errors.Is(err, ErrNoKEMCustody) {

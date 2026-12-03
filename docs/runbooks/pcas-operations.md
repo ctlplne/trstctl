@@ -109,6 +109,31 @@ trstctl pcas requests status REQUEST_ID
 trstctl pcas chain get --identity_id spiffe://example.test/workload/api
 ```
 
+A paired KEM rewrap is approved the same way, because it also mints a successor
+key. Its intent names the rewrap instead of a credential: `target_algorithm` is
+the successor signing algorithm, and the approval is bound to the KEM algorithm
+and to the `Idempotency-Key` the request will be sent with, so it holds for that
+one rewrap only.
+
+```bash
+cat > /secure/kem-rewrap-intent.json <<'JSON'
+{"tenant_id":"TENANT_UUID","identity_id":"spiffe://example.test/workload/api","predecessor_custody":"signer","predecessor_epoch":0,"target_algorithm":"ML-DSA-65","kem_rewrap":{"kem_algorithm":"ML-KEM-768","idempotency_key":"REWRAP_IDEMPOTENCY_KEY"}}
+JSON
+trstctl pcas succession approval prepare -f /secure/kem-rewrap-intent.json --out /secure/kem-approval-payload.json
+trstctl pcas succession approval assemble \
+  -f /secure/kem-rewrap-intent.json \
+  --payload /secure/kem-approval-payload.json \
+  --signature /secure/kem-approval-signature.bin \
+  --public-key /secure/pcas-dual-control-authority.pem \
+  --out /secure/kem-rewrap.json
+trstctl --idempotency-key REWRAP_IDEMPOTENCY_KEY pcas kem rewrap request -f /secure/kem-rewrap.json
+```
+
+The signer refuses a rewrap without this approval, and it applies the same
+replay, algorithm-floor and epoch-freshness checks as an ordinary succession.
+The control plane accepts a rewrap only for an identity with a registered
+genesis, and only at the chain's current epoch or the one before it.
+
 For a workload-held first succession, set `predecessor_custody` to `workload`
 in the reviewed intent and omit `delegation_scope`. The agent verifies the
 approval against identity, tenant, deployment, predecessor epoch, target

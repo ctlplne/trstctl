@@ -27,10 +27,10 @@ func TestKEMOperatorJourneyThroughServiceAndWorker(t *testing.T) {
 	}
 	st.dispatchAll(t)
 
-	if _, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, succapi.KEMRewrapRequest{
+	if _, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, st.approvedKEMRewrap(t, succapi.KEMRewrapRequest{
 		IdentityID: id, PredecessorEpoch: 0, SigningAlgorithm: string(crypto.ECDSAP256),
 		KEMAlgorithm: "ML-KEM-768", EmptyInventoryAttested: true,
-	}); err != nil {
+	})); err != nil {
 		t.Fatalf("request first re-wrap: %v", err)
 	}
 	st.dispatchAll(t)
@@ -58,9 +58,9 @@ func TestKEMOperatorJourneyThroughServiceAndWorker(t *testing.T) {
 		t.Fatalf("register envelope: %v", err)
 	}
 
-	if _, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, succapi.KEMRewrapRequest{
+	if _, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, st.approvedKEMRewrap(t, succapi.KEMRewrapRequest{
 		IdentityID: id, PredecessorEpoch: 1, SigningAlgorithm: string(crypto.ECDSAP256), KEMAlgorithm: "ML-KEM-768",
-	}); err != nil {
+	})); err != nil {
 		t.Fatalf("request second re-wrap: %v", err)
 	}
 	st.dispatchAll(t)

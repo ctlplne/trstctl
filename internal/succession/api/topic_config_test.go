@@ -75,6 +75,7 @@ func TestKEMRewrap_ConfiguredOutboxTopicBinds(t *testing.T) {
 		api.WithPrincipalResolver(func(*http.Request) (authz.Principal, error) { return principal, nil }),
 	}, licensed...)...)
 
+	seedKEMIdentity(t, cs, "spiffe://d/id", 0)
 	body := `{"identity_id":"spiffe://d/id","signing_algorithm":"ML-DSA-65","kem_algorithm":"ML-KEM-768"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/pcas/kem/rewraps", bytes.NewBufferString(body))
 	req.Header.Set("Idempotency-Key", "kem-topic-1")

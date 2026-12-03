@@ -2355,8 +2355,11 @@ type MintPairedKEMRequest struct {
 	SigningAlgorithm Algorithm              `protobuf:"varint,4,opt,name=signing_algorithm,json=signingAlgorithm,proto3,enum=trstctl.signing.v1.Algorithm" json:"signing_algorithm,omitempty"`
 	KemAlgorithm     Algorithm              `protobuf:"varint,5,opt,name=kem_algorithm,json=kemAlgorithm,proto3,enum=trstctl.signing.v1.Algorithm" json:"kem_algorithm,omitempty"`
 	RequestId        string                 `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Single-use dual-control authorization, required when the signer requires
+	// one for succession. Bound to every field above.
+	Authorization []byte `protobuf:"bytes,7,opt,name=authorization,proto3" json:"authorization,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MintPairedKEMRequest) Reset() {
@@ -2429,6 +2432,13 @@ func (x *MintPairedKEMRequest) GetRequestId() string {
 		return x.RequestId
 	}
 	return ""
+}
+
+func (x *MintPairedKEMRequest) GetAuthorization() []byte {
+	if x != nil {
+		return x.Authorization
+	}
+	return nil
 }
 
 type MintPairedKEMResponse struct {
@@ -5672,7 +5682,7 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12N\n" +
 	"\x13successor_algorithm\x18\x02 \x01(\x0e2\x1d.trstctl.signing.v1.AlgorithmR\x12successorAlgorithm\x120\n" +
 	"\x14successor_public_key\x18\x03 \x01(\fR\x12successorPublicKey\x12%\n" +
-	"\x0eencoded_record\x18\x04 \x01(\fR\rencodedRecord\"\xb0\x02\n" +
+	"\x0eencoded_record\x18\x04 \x01(\fR\rencodedRecord\"\xd6\x02\n" +
 	"\x14MintPairedKEMRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
 	"\videntity_id\x18\x02 \x01(\tR\n" +
@@ -5681,7 +5691,8 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x11signing_algorithm\x18\x04 \x01(\x0e2\x1d.trstctl.signing.v1.AlgorithmR\x10signingAlgorithm\x12B\n" +
 	"\rkem_algorithm\x18\x05 \x01(\x0e2\x1d.trstctl.signing.v1.AlgorithmR\fkemAlgorithm\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x06 \x01(\tR\trequestId\">\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\x12$\n" +
+	"\rauthorization\x18\a \x01(\fR\rauthorization\">\n" +
 	"\x15MintPairedKEMResponse\x12%\n" +
 	"\x0eencoded_record\x18\x01 \x01(\fR\rencodedRecord\"\xfc\x01\n" +
 	"\x1fPrepareRecoverySuccessorRequest\x12\x1b\n" +

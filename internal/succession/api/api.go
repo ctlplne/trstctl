@@ -297,6 +297,11 @@ type KEMRewrapRequest struct {
 	SigningAlgorithm    string   `json:"signing_algorithm"`
 	KEMAlgorithm        string   `json:"kem_algorithm"`
 	Stages              []string `json:"stages,omitempty"`
+	// Authorization is the authority-signed, single-use dual-control token a
+	// signer that requires approval for succession also requires for the
+	// paired mint. It is bound to the tenant, identity, predecessor epoch,
+	// signing algorithm, KEM algorithm and this request's ID.
+	Authorization json.RawMessage `json:"authorization,omitempty"`
 	// EmptyInventoryAttested is the operator's statement that the predecessor
 	// epoch holds no KEM-wrapped data keys to move; without it a stage with no
 	// registered envelopes stays key_ready instead of completing.
@@ -1606,6 +1611,7 @@ func schemas() map[string]*api.Schema {
 			"signing_algorithm":        api.StringSchema(),
 			"kem_algorithm":            api.StringSchema(),
 			"stages":                   api.ArraySchema(api.StringSchema()),
+			"authorization":            api.ObjectSchema(map[string]*api.Schema{}),
 		}, "identity_id", "signing_algorithm", "kem_algorithm"),
 		"PCASIssuerAuthorityRequest": api.ObjectSchema(map[string]*api.Schema{
 			"issuer_id":     api.StringSchema(),

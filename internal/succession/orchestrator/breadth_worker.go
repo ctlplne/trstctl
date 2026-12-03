@@ -103,6 +103,8 @@ type kemRewrapPayload struct {
 	SigningAlgorithm    string   `json:"signing_algorithm"`
 	KEMAlgorithm        string   `json:"kem_algorithm"`
 	Stages              []string `json:"stages,omitempty"`
+	// Authorization is the dual-control token for the signer's paired mint.
+	Authorization json.RawMessage `json:"authorization,omitempty"`
 	// Inventory snapshot and attestation carried from the accepted request.
 	EmptyInventoryAttested bool   `json:"empty_inventory_attested,omitempty"`
 	InventorySequence      uint64 `json:"inventory_sequence,omitempty"`
@@ -291,7 +293,8 @@ func (w *BreadthWorker) handleKEMRewrap(ctx context.Context, tenantID string, pa
 	encoded, err := w.kem.MintPairedKEM(ctx, signing.PairedKEMMintRequest{
 		TenantID: tenantID, IdentityID: p.IdentityID, RequestID: env.RequestID,
 		PredecessorEpoch: p.PredecessorEpoch, SigningAlgorithm: crypto.Algorithm(p.SigningAlgorithm),
-		KEMAlgorithm: eepqc.KEMAlgorithmToProto(crypto.Algorithm(p.KEMAlgorithm)),
+		KEMAlgorithm:  eepqc.KEMAlgorithmToProto(crypto.Algorithm(p.KEMAlgorithm)),
+		Authorization: append([]byte(nil), p.Authorization...),
 	})
 	if err != nil {
 		return fmt.Errorf("pcas KEM rewrap: mint paired successor: %w", err)

@@ -866,6 +866,32 @@ func (s *service) RequestKEMRewrap(ctx context.Context, tenantID string, req KEM
 	if s.repo == nil || s.log == nil {
 		return AsyncRequestResponse{}, api.ErrStatus(http.StatusServiceUnavailable, "PCAS KEM event log or projection store is unavailable")
 	}
+	if len(req.Authorization) > 64<<10 || len(req.Authorization) != 0 && !jsonObject(req.Authorization) {
+		return AsyncRequestResponse{}, api.ErrStatus(http.StatusBadRequest, "authorization must be a signed token object of at most 64 KiB")
+	}
+	// A paired mint moves the identity one epoch, so it is accepted only for an
+	// identity with a verified genesis and only from the identity's current
+	// epoch (N0012). One epoch behind is a retry of a rewrap already recorded;
+	// the signer holds the floor either way.
+	anchor, found, err := s.repo.GetGenesis(ctx, tenantID, req.IdentityID)
+	if err != nil {
+		return AsyncRequestResponse{}, err
+	}
+	if !found || anchor.Genesis.TenantID != tenantID || anchor.Genesis.IdentityID != req.IdentityID {
+		return AsyncRequestResponse{}, api.ErrStatus(http.StatusConflict,
+			"PCAS identity has no registered genesis; register it at POST /api/v1/pcas/genesis and wait for delivery before a KEM rewrap")
+	}
+	if err := succession.VerifyGenesis(anchor.TrustRootPublicDER, anchor.Genesis); err != nil {
+		return AsyncRequestResponse{}, fmt.Errorf("pcas api: stored genesis verification failed: %w", err)
+	}
+	head, _, err := s.repo.GetHighWater(ctx, tenantID, req.IdentityID)
+	if err != nil {
+		return AsyncRequestResponse{}, err
+	}
+	if req.PredecessorEpoch != head && req.PredecessorEpoch+1 != head {
+		return AsyncRequestResponse{}, api.ErrStatus(http.StatusConflict,
+			fmt.Sprintf("predecessor_epoch %d is not this identity's current epoch %d", req.PredecessorEpoch, head))
+	}
 	// The request moves exactly the envelopes registered so far: snapshot the
 	// predecessor epoch's inventory into the request before it is digested.
 	inventory, err := s.repo.KEMDataKeyInventorySequence(ctx, tenantID, req.IdentityID, req.PredecessorEpoch)

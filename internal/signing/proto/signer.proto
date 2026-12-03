@@ -557,6 +557,9 @@ message MintPairedKEMRequest {
   Algorithm signing_algorithm = 4;
   Algorithm kem_algorithm = 5;
   string request_id = 6;
+  // Single-use dual-control authorization, required when the signer requires
+  // one for succession. Bound to every field above.
+  bytes authorization = 7;
 }
 
 message MintPairedKEMResponse {

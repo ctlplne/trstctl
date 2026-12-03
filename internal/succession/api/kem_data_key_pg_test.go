@@ -101,6 +101,7 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 
 	// An accepted re-wrap request snapshots the epoch's inventory: a later
 	// registration is accepted but belongs to the next request.
+	seedKEMIdentity(t, cs, identity, 1)
 	if _, err := svc.RequestKEMRewrap(ctx, tenantA, succapi.KEMRewrapRequest{
 		IdentityID: identity, PredecessorEpoch: 1, SigningAlgorithm: string(crypto.ECDSAP384), KEMAlgorithm: "ML-KEM-768",
 	}); err != nil {

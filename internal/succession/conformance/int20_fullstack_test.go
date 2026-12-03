@@ -72,6 +72,19 @@ type int20Stack struct {
 	closeSign       func()
 }
 
+// approvedKEMRewrap gives req the Idempotency-Key and the dual-control token
+// the signer's paired mint needs (N0012). The token is bound to that key.
+func (st *int20Stack) approvedKEMRewrap(t *testing.T, req succapi.KEMRewrapRequest) succapi.KEMRewrapRequest {
+	t.Helper()
+	if req.OperationID == "" {
+		req.OperationID = events.NewID()
+	}
+	requestID := succession.KEMRewrapOperationRequestID(st.tenantID, req.OperationID)
+	req.Authorization = st.approveMint(t, minter.PairedKEMGateRequest(st.tenantID, req.IdentityID, requestID,
+		req.PredecessorEpoch, crypto.Algorithm(req.SigningAlgorithm), req.KEMAlgorithm))
+	return req
+}
+
 func (st *int20Stack) approveMint(t *testing.T, req signing.MintRequest) []byte {
 	t.Helper()
 	nonce, err := crypto.RandomBytes(16)
@@ -447,9 +460,14 @@ func (st *int20Stack) kemRewrapAndRetirement(t *testing.T) string {
 	t.Helper()
 	const id = "spiffe://int20.example/workload/kem"
 	predHandle := succession.TenantKeyHandle(st.tenantID, id, 0)
-	if _, err := st.signer.GenerateKeyHandle(st.ctx, crypto.ECDSAP256, predHandle); err != nil {
-		t.Fatalf("KEM predecessor: %v", err)
+	// A KEM rewrap is taken only for an identity with a registered genesis
+	// (N0012); registration makes the epoch-0 key in the signer.
+	if _, err := st.svc.RegisterGenesis(st.ctx, st.tenantID, succapi.GenesisRegistrationRequest{
+		IdentityID: id, Algorithm: string(crypto.ECDSAP256), DeploymentScope: "spiffe://int20.example",
+	}); err != nil {
+		t.Fatalf("KEM identity genesis: %v", err)
 	}
+	st.dispatchAll(t)
 	// A pre-migration direct-write row is not immutable completion evidence and
 	// must never authorize predecessor retirement after an event-only restore.
 	if err := st.store.WithTenant(st.ctx, st.tenantID, func(tx pgx.Tx) error {
@@ -485,12 +503,12 @@ func (st *int20Stack) kemRewrapAndRetirement(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("pre-mint KEM key: %v", err)
 	}
-	resp, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, succapi.KEMRewrapRequest{
+	resp, err := st.svc.RequestKEMRewrap(st.ctx, st.tenantID, st.approvedKEMRewrap(t, succapi.KEMRewrapRequest{
 		IdentityID: id, PredecessorHandle: predHandle, PredecessorEpoch: 0,
 		SuccessorSignHandle: succession.TenantKeyHandle(st.tenantID, id, 1), SuccessorKEMHandle: succession.TenantKEMKeyHandle(st.tenantID, id, 1),
 		SigningAlgorithm: string(crypto.ECDSAP384), KEMAlgorithm: string(eepqc.MLKEM768),
 		Stages: []string{"stage-a", "stage-b"},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("request KEM rewrap: %v", err)
 	}
