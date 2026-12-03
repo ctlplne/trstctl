@@ -53,7 +53,12 @@ in-cluster CA — no `client-go` dependency.
 - `manifests.go` / `manifests_test.go` — `//go:embed` these manifests into the
   agent binary (`kubernetes.Manifests`) and test them.
 - `sigstore-policy.yaml` — a Sigstore policy-controller example that admits
-  only release images signed by this repository's GitHub Actions workflow.
+  only release images signed by this repository's GitHub Actions workflow. It
+  is enforced only in namespaces labeled `policy.sigstore.dev/include=true`:
+  `namespace.yaml` carries the label, and a namespace created by
+  `helm --create-namespace` needs
+  `kubectl label namespace trstctl policy.sigstore.dev/include=true`. Set the
+  controller's `no-match-policy` to `deny`.
 
 ## Deploy
 

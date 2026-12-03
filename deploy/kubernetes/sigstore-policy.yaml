@@ -4,6 +4,18 @@
 # image digest placeholders in the trstctl manifests with verified release
 # digests. The policy admits only trstctl images signed keylessly by this
 # repository's release workflow through GitHub OIDC.
+#
+# policy-controller enforces policies only in namespaces that opt in. Label
+# every namespace that runs trstctl images, or this policy enforces nothing:
+#
+#   kubectl label namespace trstctl policy.sigstore.dev/include=true
+#   kubectl label namespace trstctl-agents policy.sigstore.dev/include=true
+#   kubectl label namespace trstctl-operator policy.sigstore.dev/include=true
+#
+# namespace.yaml carries the label for trstctl-agents; a namespace made by
+# `helm --create-namespace` does not. Also set the controller's
+# no-match-policy to "deny", so an image no policy matches (for example a tag
+# reference instead of a digest) is refused instead of admitted.
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
 metadata:

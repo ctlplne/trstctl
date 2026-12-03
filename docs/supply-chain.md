@@ -58,7 +58,9 @@ signature.
 For Kubernetes production admission, use digest-pinned image references plus the
 Sigstore policy-controller example in `deploy/kubernetes/sigstore-policy.yaml`. It
 admits only `ghcr.io/ctlplne/trstctl@sha256:*` images signed by this
-repository's release workflow identity.
+repository's release workflow identity. policy-controller enforces it only in
+namespaces labeled `policy.sigstore.dev/include=true`; label every namespace
+that runs trstctl images and set `no-match-policy` to `deny`.
 
 ## Software-composition analysis (every dependency surface)
 

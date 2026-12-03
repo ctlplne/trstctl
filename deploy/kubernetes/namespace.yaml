@@ -5,3 +5,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trstctl-agent
     app.kubernetes.io/part-of: trstctl
+    # Opts this namespace in to Sigstore policy-controller, so
+    # sigstore-policy.yaml is enforced here. Without the label the controller
+    # admits every image in the namespace.
+    policy.sigstore.dev/include: "true"

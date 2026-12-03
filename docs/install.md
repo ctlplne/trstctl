@@ -68,7 +68,10 @@ dependency-scanning story. Each tagged release also includes SLSA provenance nam
 container digest and rendered Kubernetes agent manifest when you mirror artifacts
 into your own registry. For Kubernetes admission-time enforcement, start from
 `deploy/kubernetes/sigstore-policy.yaml`; it admits only digest-pinned trstctl images
-signed by this repository's release workflow identity.
+signed by this repository's release workflow identity. The policy applies only in
+namespaces labeled `policy.sigstore.dev/include=true`, so label each namespace
+that runs trstctl (`kubectl label namespace trstctl policy.sigstore.dev/include=true`)
+and set the controller's `no-match-policy` to `deny`.
 
 For disconnected networks, use the [air-gapped install](airgap.md) path. It builds
 a transfer bundle with the release image, Helm chart, `values-airgap.yaml`,

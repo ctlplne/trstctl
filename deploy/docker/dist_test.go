@@ -1050,7 +1050,13 @@ func TestProductionInstallPathsAvoidMutableLatest(t *testing.T) {
 		"ClusterImagePolicy",
 		"ghcr.io/ctlplne/trstctl@sha256:*",
 		"https://token.actions.githubusercontent.com",
-		"release\\.yml")
+		"release\\.yml",
+		// The policy enforces nothing in a namespace that has not opted in
+		// (N0090): the example says so and the shipped namespace opts in.
+		"policy.sigstore.dev/include=true",
+		"no-match-policy")
+	mustContainAll(t, "agent namespace opts in to the admission policy", repoFile(t, "deploy", "kubernetes", "namespace.yaml"),
+		`policy.sigstore.dev/include: "true"`)
 }
 
 // TestSupplyChainIsScannedPinnedAndRecorded encodes the R3.5 acceptance: the
