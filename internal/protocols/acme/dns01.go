@@ -88,8 +88,13 @@ func (v DNS01Validator) Validate(ctx context.Context, challengeType, domain, tok
 			return nil
 		}
 	}
-	return fmt.Errorf("acme: dns-01 TXT for %s did not contain the expected authorization", name)
+	return fmt.Errorf("%w: acme: dns-01 TXT for %s did not contain the expected authorization", errDNS01Mismatch, name)
 }
+
+// errDNS01Mismatch marks the one dns-01 failure whose text is safe for the
+// client: the record was read and did not carry the authorization. It names only
+// the record the client itself must publish.
+var errDNS01Mismatch = errors.New("dns-01 TXT record mismatch")
 
 // DNS01RecordName returns the validation record name for a domain
 // (`_acme-challenge.<base>`), stripping a leading wildcard label so that

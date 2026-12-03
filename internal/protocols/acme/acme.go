@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -1664,8 +1663,10 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 		}
 		if validateErr != nil {
 			// C0450: the cause (resolver or SSRF-guard text) stays server-side.
+			// A dns-01 record that was read and did not match is the client's
+			// own record, so that one message is passed on.
 			detail := "challenge validation failed"
-			if ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01 {
+			if (ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01) || errors.Is(validateErr, errDNS01Mismatch) {
 				detail += ": " + validateErr.Error()
 			}
 			s.problem(w, r, http.StatusBadRequest, "unauthorized", detail)
@@ -2255,16 +2256,8 @@ func (s *Server) MarkEarlyRenewalContext(ctx context.Context, certID string) err
 // peer, or behind a load balancer in server.trusted_proxies the address it
 // forwarded (M1-L1).
 func sourceKey(r *http.Request) string {
-	if ip := netsec.ClientIP(r); ip != "" {
-		addr, err := netip.ParseAddr(ip)
-		if err != nil {
-			return ip
-		}
-		addr = addr.Unmap()
-		if addr.Is6() {
-			return netip.PrefixFrom(addr, 64).Masked().String()
-		}
-		return addr.String()
+	if key := netsec.ClientLimiterKey(r); key != "" {
+		return key
 	}
 	return "unknown"
 }

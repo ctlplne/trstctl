@@ -531,8 +531,8 @@ func (a *API) machineLoginIdempotencyBinding(tenantID, method string, credential
 
 // machineLoginStoredKey is the idempotency key a machine login stores: the
 // caller's header key, hashed into a namespace only this route writes (C0297).
-func machineLoginStoredKey(headerKey string) string {
-	return "machine-login:" + crypto.SHA256Hex([]byte(headerKey))
+func machineLoginStoredKey(idempotencyKey string) string {
+	return "machine-login:" + crypto.SHA256Hex([]byte(idempotencyKey))
 }
 
 // machineLogin authenticates a workload credential via the authmethod framework (F58)

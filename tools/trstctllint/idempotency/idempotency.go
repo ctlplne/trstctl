@@ -296,7 +296,11 @@ func approvedIdempotencyHelperProvenance(pass *analysis.Pass, call *ast.CallExpr
 		// opens a new lease per creds read, renew sets an absolute expiry and
 		// revoke is a state transition. SCIM retains its derivation.
 		return true
-	case "secretRotationScheduleTickAuthority":
+	case "secretRotationScheduleTickAuthority", "machineLoginStoredKey":
+		// machineLoginStoredKey hashes the public login's header key into a
+		// namespace only that route writes, so a public caller cannot occupy an
+		// internal receiver's key (C0297); the same provenance rule applies.
+		//
 		// This helper derives a lifecycle-bound receiver key from the raw header.
 		// Unlike Vault/SCIM compatibility helpers, it may not manufacture a key:
 		// its idempotency-named input must already have approved provenance. The
