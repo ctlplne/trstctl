@@ -33,7 +33,7 @@ func networkPQCIntent(t *testing.T, endpoint, verify string) PQCPostureIntent {
 // must match the executor the target declares, and host intents keep the
 // loopback rule.
 func TestNetworkPQCPostureIntentAcceptsARemoteEnvoyOnly(t *testing.T) {
-	remote := networkPQCIntent(t, "http://192.0.2.10:19080", "192.0.2.10:11444")
+	remote := networkPQCIntent(t, "https://192.0.2.10:19080", "192.0.2.10:11444")
 	if err := ValidatePQCPostureIntent(remote); err != nil {
 		t.Fatalf("remote Envoy network intent refused: %v", err)
 	}
@@ -43,12 +43,14 @@ func TestNetworkPQCPostureIntentAcceptsARemoteEnvoyOnly(t *testing.T) {
 	for _, endpoint := range []string{
 		"http://user:pass@192.0.2.10:19080", "http://192.0.2.10:19080/other", "http://192.0.2.10:19080?next=evil",
 		"http://192.0.2.10:19080#fragment", "http://192.0.2.10", "ftp://192.0.2.10:19080", "http://192.0.2.10:0",
+		// N0027: plain http is only for loopback, never a remote management origin.
+		"http://192.0.2.10:19080", "http://envoy-mgmt.example.test:9080",
 	} {
 		if err := ValidatePQCPostureIntent(networkPQCIntent(t, endpoint, "192.0.2.10:11444")); err == nil {
 			t.Errorf("network intent accepted management origin %q", endpoint)
 		}
 	}
-	if err := ValidatePQCPostureIntent(networkPQCIntent(t, "http://192.0.2.10:19080", "192.0.2.10")); err == nil {
+	if err := ValidatePQCPostureIntent(networkPQCIntent(t, "https://192.0.2.10:19080", "192.0.2.10")); err == nil {
 		t.Error("network intent accepted a listener without a port")
 	}
 	noSNI := remote

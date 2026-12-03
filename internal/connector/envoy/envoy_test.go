@@ -5,9 +5,12 @@ package envoy_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -70,7 +73,10 @@ func TestDeployPushesSDSSecretIdempotentlyThroughRegistry(t *testing.T) {
 	}
 }
 
-func TestDeployRollsBackWhenSDSUpdateFailsAfterRemoteApply(t *testing.T) {
+// The connector never reads the serving private key back, so it holds no
+// predecessor key to push on a failed update. It reports that plainly, and a
+// retry converges the endpoint on the new certificate.
+func TestDeployFailureAfterRemoteApplyDoesNotNeedThePredecessorKey(t *testing.T) {
 	stub := envoytest.New()
 	defer stub.Close()
 	stub.Seed("server_cert", connector.NewDeployment("edge/envoy", oldCert, oldKey))
@@ -79,15 +85,121 @@ func TestDeployRollsBackWhenSDSUpdateFailsAfterRemoteApply(t *testing.T) {
 	dep := connector.NewDeployment("edge/envoy", envoyCert, envoyKey)
 
 	_, err := connector.Run(context.Background(), conn, connector.NewHTTPOps(stub.Client()), dep)
-	if err == nil {
-		t.Fatal("expected failed SDS update, got nil")
+	if err == nil || !strings.Contains(err.Error(), "not restored") {
+		t.Fatalf("error = %v, want a failed update that says the previous secret is not restored", err)
 	}
-	if !strings.Contains(err.Error(), "rollback") {
-		t.Fatalf("error = %q, want rollback context", err)
+	if got := stub.Puts(); got != 1 {
+		t.Fatalf("PUT count = %d, want only the failed update (no key-bearing rollback)", got)
 	}
-	assertCurrent(t, stub, "server_cert", connector.NewDeployment("edge/envoy", oldCert, oldKey))
-	if got := stub.Puts(); got != 2 {
-		t.Fatalf("PUT count = %d, want failed update plus rollback", got)
+	if _, err := connector.Run(context.Background(), conn, connector.NewHTTPOps(stub.Client()), dep); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+// N0027: every SDS and TLS-posture call carries the bearer credential.
+func TestEveryCallSendsTheBearerToken(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]string{}
+	posture := `{"minimum_version":"TLSv1.2","cipher_suites":["TLS_AES_128_GCM_SHA256"],"key_exchange_groups":["X25519"]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sds/"):
+			http.NotFound(w, r)
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(posture))
+		case strings.HasPrefix(r.URL.Path, "/v1/tls-posture/"):
+			body, _ := io.ReadAll(r.Body)
+			posture = string(body)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+	conn := envoy.New(srv.URL, "server_cert", envoy.WithBearerToken([]byte("sds-token-1")))
+	defer conn.Close()
+	ops := connector.NewHTTPOps(srv.Client())
+	if _, err := connector.Run(context.Background(), conn, ops, connector.NewDeployment("edge/envoy", envoyCert, envoyKey)); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	registry := connector.NewRegistry(func(string) connector.Ops { return ops })
+	registry.Register(conn)
+	if err := registry.MarkTLSPostureCapable("envoy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.ApplyTLSPosture(context.Background(), connector.TLSPostureMutation{
+		RunID: "r", FindingID: "f", FindingKind: "protocol", TargetID: "t", TargetRevision: "1", Connector: "envoy",
+		Target: "edge", TenantID: "tenant-1", Desired: connector.TLSPosture{MinimumVersion: connector.TLSVersion13, CipherSuites: []string{"TLS_AES_256_GCM_SHA384"}, KeyExchangeGroups: []string{"X25519MLKEM768", "X25519"}},
+	}); err != nil {
+		t.Fatalf("apply posture: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, call := range []string{"GET /v1/sds/secrets/server_cert", "PUT /v1/sds/secrets/server_cert", "GET /v1/tls-posture/edge", "PUT /v1/tls-posture/edge"} {
+		if seen[call] != "Bearer sds-token-1" {
+			t.Errorf("%s sent Authorization %q, want the bearer token", call, seen[call])
+		}
+	}
+}
+
+// N0027: verification compares the certificate only. An endpoint that never
+// returns key material, or returns a different key, still verifies as a no-op,
+// and the connector never fails because the key is absent.
+func TestVerificationComparesCertificateOnlyAndToleratesNoKey(t *testing.T) {
+	dep := connector.NewDeployment("edge/envoy", envoyCert, envoyKey)
+	for name, keyField := range map[string]string{
+		"no key field":      ``,
+		"empty key":         `,"private_key":{"inline_bytes":""}`,
+		"different key too": `,"private_key":{"inline_bytes":"` + base64.StdEncoding.EncodeToString(oldKey) + `"}`,
+	} {
+		puts := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				puts++
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			_, _ = w.Write([]byte(`{"resources":[{"@type":"type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret","name":"server_cert","fingerprint":"` +
+				dep.Fingerprint + `","tls_certificate":{"certificate_chain":{"inline_bytes":"` + base64.StdEncoding.EncodeToString(envoyCert) + `"}` + keyField + `}}]}`))
+		}))
+		conn := envoy.New(srv.URL, "server_cert")
+		if _, err := connector.Run(context.Background(), conn, connector.NewHTTPOps(srv.Client()), dep); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if puts != 0 {
+			t.Errorf("%s: %d PUTs, want a no-op for the same certificate", name, puts)
+		}
+		srv.Close()
+	}
+	// A different certificate is pushed.
+	stub := envoytest.New()
+	defer stub.Close()
+	stub.Seed("server_cert", connector.NewDeployment("edge/envoy", oldCert, oldKey))
+	if _, err := connector.Run(context.Background(), envoy.New(stub.URL(), "server_cert"), connector.NewHTTPOps(stub.Client()), dep); err != nil {
+		t.Fatal(err)
+	}
+	assertCurrent(t, stub, "server_cert", dep)
+}
+
+// N0027: plain http is allowed only for loopback.
+func TestPlainHTTPIsRefusedForNonLoopbackEndpoints(t *testing.T) {
+	for _, endpoint := range []string{"http://192.0.2.10:9000", "http://sds.example.com", "http://[2001:db8::1]:9000", "ftp://127.0.0.1:1"} {
+		if err := envoy.ValidateEndpointScheme(endpoint); err == nil {
+			t.Errorf("%s accepted", endpoint)
+		}
+		conn := envoy.New(endpoint, "server_cert")
+		_, err := connector.Run(context.Background(), conn, connector.NewHTTPOps(http.DefaultClient), connector.NewDeployment("t", envoyCert, envoyKey))
+		if err == nil || !strings.Contains(err.Error(), "https") {
+			t.Errorf("%s deploy = %v, want an https refusal before any request", endpoint, err)
+		}
+	}
+	for _, endpoint := range []string{"https://sds.example.com", "http://127.0.0.1:9000", "http://127.9.9.9:1", "http://[::1]:9000", "http://localhost:9000"} {
+		if err := envoy.ValidateEndpointScheme(endpoint); err != nil {
+			t.Errorf("%s refused: %v", endpoint, err)
+		}
 	}
 }
 

@@ -44,7 +44,7 @@ func TestBuildEveryShippedFamily(t *testing.T) {
 		"haproxy":                 `{"profile":"p","crt_path":"/c.pem","config_path":"/h.cfg"}`,
 		"postfix":                 `{"profile":"p","postfix_cert_path":"/pc","postfix_key_path":"/pk","dovecot_cert_path":"/dc","dovecot_key_path":"/dk"}`,
 		"java-keystore":           `{"profile":"p","keystore_path":"/ks.jks","keystore_password_ref":"secret://ks","alias":"tls"}`,
-		"envoy":                   `{"endpoint":"https://sds.example.com","secret_name":"tls"}`,
+		"envoy":                   `{"endpoint":"https://sds.example.com","secret_name":"tls","token_ref":"secret://envoy"}`,
 		"a10":                     `{"endpoint":"https://a10.example.com","username":"admin","password_ref":"secret://a10"}`,
 		"f5":                      `{"endpoint":"https://f5.example.com","client_ssl_profile":"cs","username":"admin","password_ref":"secret://f5"}`,
 		"netscaler":               `{"endpoint":"https://ns.example.com","username":"admin","password_ref":"secret://ns"}`,
@@ -117,5 +117,38 @@ func TestNginxTargetReexecutesOnlyWhenTheAgentAsksTPMO1L3(t *testing.T) {
 	}
 	if _, err := native.DecodeTarget("nginx", json.RawMessage(`{"profile":"p","cert_path":"/c","key_path":"/k","reload_action":"nginx-upgrade"}`)); err == nil {
 		t.Fatal("a tenant's nginx target_config named a reload_action")
+	}
+}
+
+// N0027: the envoy target carries an enforced credential and an https rule.
+func TestEnvoyTargetRequiresTokenAndHTTPSForRemoteEndpoints(t *testing.T) {
+	for _, raw := range []string{
+		`{"endpoint":"https://sds.example.com","secret_name":"tls"}`,
+		`{"endpoint":"http://sds.example.com","secret_name":"tls","token_ref":"secret://e"}`,
+		`{"endpoint":"http://192.0.2.10:9000","secret_name":"tls","token_ref":"secret://e","vantage":"network"}`,
+		`{"endpoint":"https://sds.example.com","secret_name":"tls","token":"inline"}`,
+	} {
+		if _, err := native.DecodeTarget("envoy", json.RawMessage(raw)); err == nil {
+			t.Errorf("DecodeTarget accepted %s", raw)
+		}
+		// Build enforces the same rule for targets that never passed DecodeTarget.
+	}
+	for _, target := range []native.Target{
+		{Endpoint: "https://sds.example.com", SecretName: "tls"},
+		{Endpoint: "http://sds.example.com", SecretName: "tls", TokenRef: "secret://e"},
+	} {
+		if _, _, err := native.Build("envoy", target, func(string, string) ([]byte, error) { return []byte("t"), nil }); err == nil {
+			t.Errorf("Build accepted %+v", target)
+		}
+	}
+	for _, raw := range []string{
+		`{"endpoint":"https://sds.example.com","secret_name":"tls","token_ref":"secret://e"}`,
+		`{"endpoint":"http://127.0.0.1:9000","secret_name":"tls"}`,
+		`{"endpoint":"http://[::1]:9000","secret_name":"tls","vantage":"network"}`,
+		`{"endpoint":"http://localhost:9000","secret_name":"tls","token_ref":"secret://e"}`,
+	} {
+		if _, err := native.DecodeTarget("envoy", json.RawMessage(raw)); err != nil {
+			t.Errorf("DecodeTarget refused %s: %v", raw, err)
+		}
 	}
 }

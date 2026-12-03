@@ -58,7 +58,7 @@ func TestServedRemoteEnvoyPostureRunsOnTheRelayTheTargetNames(t *testing.T) {
 	}
 	upsertTarget := func(assign bool) {
 		t.Helper()
-		config := map[string]any{"vantage": "network", "endpoint": "http://192.0.2.10:19080", "secret_name": "edge",
+		config := map[string]any{"vantage": "network", "endpoint": "https://192.0.2.10:19080", "secret_name": "edge",
 			"verify_address": listener, "verify_server_name": "edge.example.test"}
 		if assign {
 			config["required_agent_id"] = relayID

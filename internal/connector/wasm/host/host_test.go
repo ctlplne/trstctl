@@ -77,7 +77,7 @@ var familyTargets = map[string]string{
 	"haproxy":                 `{"profile":"p","crt_path":"/etc/haproxy/tls.pem","config_path":"/etc/haproxy/haproxy.cfg"}`,
 	"postfix":                 `{"profile":"p","postfix_cert_path":"/etc/postfix/c","postfix_key_path":"/etc/postfix/k","dovecot_cert_path":"/etc/dovecot/c","dovecot_key_path":"/etc/dovecot/k"}`,
 	"java-keystore":           `{"profile":"p","keystore_path":"/opt/app/ks.p12","keystore_password_ref":"secret://ks","alias":"tls","format":"pkcs12"}`,
-	"envoy":                   `{"endpoint":"https://sds.example.com","secret_name":"tls"}`,
+	"envoy":                   `{"endpoint":"https://sds.example.com","secret_name":"tls","token_ref":"secret://envoy"}`,
 	"a10":                     `{"endpoint":"https://a10.example.com","username":"admin","password_ref":"secret://a10"}`,
 	"f5":                      `{"endpoint":"https://f5.example.com","client_ssl_profile":"cs","username":"admin","password_ref":"secret://f5"}`,
 	"netscaler":               `{"endpoint":"https://ns.example.com","username":"admin","password_ref":"secret://ns"}`,

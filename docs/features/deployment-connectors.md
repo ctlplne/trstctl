@@ -750,6 +750,21 @@ dialing a loopback Envoy endpoint on its own machine. The host executor accepts 
 `localhost` or a literal loopback IP, so an Envoy target cannot become arbitrary
 network egress from the agent host.
 
+Envoy SDS endpoint security. Any endpoint that is not loopback (127.0.0.0/8, `::1`
+or `localhost`) must use `https`, on the control plane and on a network-vantage
+relay alike; plain `http` is accepted only for loopback. A non-loopback target must
+also name a `token_ref`, a `secret://` reference to a bearer token that trstctl
+sends as `Authorization: Bearer` on every SDS and TLS-posture request. A target
+that omits either is refused when you create it. Loopback targets may leave
+`token_ref` out. After a push, trstctl verifies by comparing the certificate (its
+fingerprint and chain) only. It never reads the private key back, so your SDS
+management service does not need to return key material and is not asked to. If an
+endpoint returns key bytes anyway, trstctl ignores them and does not keep or log
+them. Because no predecessor key is read back, a failed update is not rolled back by
+trstctl; the failure is reported, and a retry converges the endpoint on the new
+certificate. Remote PQC posture jobs on a network relay also require `https` for a
+non-loopback management URL; they do not yet send the bearer token.
+
 A tenant with `connectors:write` then creates the target with the connector's strict
 schema and drives its lifecycle. Replace the paths and listener address with the
 service's actual values; the verification name must match the requested identity's
@@ -1004,7 +1019,7 @@ instead of being ignored:
 | `iis` | `profile`, `binding`, `import_dir`; optional `store`, `app_id` |
 | `postfix` | `profile`, `postfix_cert_path`, `postfix_key_path`, `dovecot_cert_path`, `dovecot_key_path` |
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
-| `envoy` | `endpoint`, `secret_name`; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
+| `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
 | `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`; optional `object_name` |
 | `netscaler` | `endpoint`, `username`, `password_ref`; optional `file_location` |
 | `a10` | `endpoint`, `username`, `password_ref` |

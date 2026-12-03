@@ -204,6 +204,9 @@ func validateNetworkPQCEnvoyEndpoint(raw string) error {
 	if strings.TrimSpace(u.Hostname()) == "" || err != nil || port < 1 || port > 65535 {
 		return errors.New("relay: a network PQC Envoy management URL needs a host and an explicit port")
 	}
+	if u.Scheme != "https" && !envoy.IsLoopbackHost(u.Hostname()) {
+		return errors.New("relay: a network PQC Envoy management URL must use https unless it is loopback")
+	}
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -139,7 +140,7 @@ var targetFields = map[string]map[string]bool{
 	"rabbitmq":                fields("profile", "cert_path", "key_path"),
 	"elasticsearch":           fields("profile", "cert_path", "key_path"),
 	"tomcat":                  fields("profile", "cert_path", "key_path"),
-	"envoy":                   fields("endpoint", "secret_name", "vantage"),
+	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
 	"a10":                     fields("endpoint", "username", "password_ref"),
 	"f5":                      fields("endpoint", "client_ssl_profile", "object_name", "username", "password_ref"),
 	"netscaler":               fields("endpoint", "username", "password_ref", "file_location"),
@@ -175,6 +176,23 @@ func DecodeTarget(family string, raw json.RawMessage) (Target, error) {
 		return Target{}, err
 	}
 	return target, nil
+}
+
+// validateEnvoyAuth enforces the envoy endpoint rule: https for anything that
+// is not loopback, and a token_ref for the same set. Loopback (127.0.0.0/8,
+// ::1, localhost) may use http and may omit the token.
+func validateEnvoyAuth(target Target) error {
+	if err := envoy.ValidateEndpointScheme(target.Endpoint); err != nil {
+		return err
+	}
+	u, err := url.Parse(strings.TrimSpace(target.Endpoint))
+	if err != nil {
+		return fmt.Errorf("connector: envoy endpoint is not a valid URL")
+	}
+	if !envoy.IsLoopbackHost(u.Hostname()) && strings.TrimSpace(target.TokenRef) == "" {
+		return fmt.Errorf("connector: envoy requires token_ref for a non-loopback endpoint")
+	}
+	return nil
 }
 
 func validateTarget(name string, target Target) error {
@@ -216,6 +234,9 @@ func validateTarget(name string, target Target) error {
 		}
 		if v := strings.ToLower(strings.TrimSpace(target.Vantage)); v != "" && v != connector.VantageNetworkDeclaration {
 			return fmt.Errorf("connector: envoy vantage must be empty (co-resident host agent) or %q", connector.VantageNetworkDeclaration)
+		}
+		if err := validateEnvoyAuth(target); err != nil {
+			return err
 		}
 	case "a10", "cisco", "netscaler":
 		if !require(target.Endpoint, target.Username, target.PasswordRef) {
@@ -372,7 +393,17 @@ func credential(require Require, ref, label string) ([]byte, error) {
 func buildAppliance(family string, target Target, require Require) (connector.Connector, error) {
 	switch family {
 	case "envoy":
-		return envoy.New(target.Endpoint, target.SecretName), nil
+		if err := validateEnvoyAuth(target); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(target.TokenRef) == "" {
+			return envoy.New(target.Endpoint, target.SecretName), nil
+		}
+		token, err := credential(require, target.TokenRef, "envoy token")
+		if err != nil {
+			return nil, err
+		}
+		return envoy.New(target.Endpoint, target.SecretName, envoy.WithBearerToken(token)), nil
 	case "a10":
 		password, err := credential(require, target.PasswordRef, "a10 password")
 		if err != nil {

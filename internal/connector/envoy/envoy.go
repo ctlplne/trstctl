@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/observ"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/secretjson"
+	"trstctl.com/trstctl/internal/secrettext"
 )
 
 const (
@@ -35,6 +37,7 @@ type Connector struct {
 	baseURL    string
 	host       string
 	secretName string
+	token      []byte
 	metrics    *observ.CounterVec
 }
 
@@ -51,6 +54,22 @@ func WithMetrics(reg *observ.Registry) Option {
 			c.metrics = reg.CounterVec(metricName, "Envoy SDS connector deployments by target and result.", []string{"target", "result"})
 		}
 	}
+}
+
+// WithBearerToken sends token as "Authorization: Bearer" on every SDS and
+// TLS-posture call. The connector keeps its own copy as wipeable bytes (AN-8);
+// Close zeroizes it.
+func WithBearerToken(token []byte) Option {
+	return func(c *Connector) {
+		secret.Wipe(c.token)
+		c.token = append([]byte(nil), token...)
+	}
+}
+
+// Close zeroizes the bearer token.
+func (c *Connector) Close() {
+	secret.Wipe(c.token)
+	c.token = nil
 }
 
 // New returns an Envoy SDS push connector for baseURL and secretName.
@@ -88,23 +107,17 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		c.observe(dep.Target, "error")
 		return fmt.Errorf("envoy: read current SDS secret: %w", err)
 	}
-	defer wipeResource(&current)
 	desired := resourceFromDeployment(c.secretName, dep)
-	if hadCurrent && sameSecret(current, desired) {
+	if hadCurrent && sameCertificate(current, desired) {
 		c.observe(dep.Target, "noop")
 		return nil
 	}
 	if err := c.put(ctx, sb, desired); err != nil {
-		if hadCurrent {
-			rbErr := c.put(ctx, sb, current)
-			c.observe(dep.Target, "rollback")
-			if rbErr != nil {
-				return fmt.Errorf("envoy: SDS update failed and rollback failed: update=%w rollback=%v", err, rbErr)
-			}
-			return fmt.Errorf("envoy: SDS update failed; rollback complete: %w", err)
-		}
+		// The connector never reads the serving private key back, so it holds no
+		// predecessor key to push on a failed update. The deploy is replay-safe:
+		// a retry converges the endpoint on this certificate.
 		c.observe(dep.Target, "error")
-		return fmt.Errorf("envoy: SDS update failed: %w", err)
+		return fmt.Errorf("envoy: SDS update failed (the previous secret is not restored because its key is never read back; retry converges the endpoint): %w", err)
 	}
 	c.observe(dep.Target, "deployed")
 	return nil
@@ -124,6 +137,7 @@ func (c *Connector) ReadTLSPosture(ctx context.Context, sb connector.Sandbox, ta
 	if err != nil {
 		return connector.TLSPosture{}, err
 	}
+	c.authorize(req)
 	resp, err := sb.Request(req)
 	if err != nil {
 		return connector.TLSPosture{}, err
@@ -170,6 +184,7 @@ func (c *Connector) ApplyTLSPosture(ctx context.Context, sb connector.Sandbox, t
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	c.authorize(req)
 	resp, err := sb.Request(req)
 	if err != nil {
 		return err
@@ -189,6 +204,9 @@ func (c *Connector) validate() error {
 	if c.host == "" {
 		return fmt.Errorf("envoy: SDS endpoint URL must include a host")
 	}
+	if err := ValidateEndpointScheme(c.baseURL); err != nil {
+		return err
+	}
 	if c.secretName == "" {
 		return fmt.Errorf("envoy: SDS secret name is required")
 	}
@@ -198,34 +216,69 @@ func (c *Connector) validate() error {
 	return nil
 }
 
-func (c *Connector) current(ctx context.Context, sb connector.Sandbox) (sdsResource, bool, error) {
+// current fetches the endpoint's certificate for the secret. It decodes only the
+// fingerprint and certificate chain: the response type has no private-key
+// field, so key bytes an endpoint volunteers are never decoded, kept or logged,
+// and an endpoint that declines to return key material is not an error.
+func (c *Connector) current(ctx context.Context, sb connector.Sandbox) (sdsVerifyResource, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.secretURL(), nil)
 	if err != nil {
-		return sdsResource{}, false, err
+		return sdsVerifyResource{}, false, err
 	}
+	c.authorize(req)
 	resp, err := sb.Request(req)
 	if err != nil {
-		return sdsResource{}, false, err
+		return sdsVerifyResource{}, false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		_ = secret.DrainBounded(resp.Body, 4<<10)
-		return sdsResource{}, false, nil
+		return sdsVerifyResource{}, false, nil
 	}
 	if resp.StatusCode/100 != 2 {
-		return sdsResource{}, false, responseError(resp)
+		return sdsVerifyResource{}, false, responseError(resp)
 	}
 	data, err := secret.ReadBounded(resp.Body, 1<<20)
 	if err != nil {
-		return sdsResource{}, false, fmt.Errorf("read SDS secret (details redacted)")
+		return sdsVerifyResource{}, false, fmt.Errorf("read SDS secret (details redacted)")
 	}
 	defer secret.Wipe(data)
-	var res sdsResource
+	var res sdsVerifyResource
 	if err := json.Unmarshal(data, &res); err != nil {
-		wipeResource(&res)
-		return sdsResource{}, false, fmt.Errorf("decode SDS secret failed (details redacted)")
+		return sdsVerifyResource{}, false, fmt.Errorf("decode SDS secret failed (details redacted)")
 	}
 	return res, true, nil
+}
+
+// authorize sends the bearer credential, when one is configured.
+func (c *Connector) authorize(req *http.Request) {
+	if len(c.token) > 0 {
+		req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", c.token))
+	}
+}
+
+// ValidateEndpointScheme requires https for any non-loopback SDS-management
+// endpoint. Plain http is allowed only for loopback (127.0.0.0/8, ::1,
+// localhost), the co-resident emulator case.
+func ValidateEndpointScheme(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil {
+		return fmt.Errorf("envoy: SDS endpoint must be an absolute URL without userinfo")
+	}
+	if strings.EqualFold(u.Scheme, "https") || (strings.EqualFold(u.Scheme, "http") && IsLoopbackHost(u.Hostname())) {
+		return nil
+	}
+	return fmt.Errorf("envoy: SDS endpoint must use https (plain http is allowed only for a loopback endpoint)")
+}
+
+// IsLoopbackHost reports whether host is localhost or a loopback address.
+func IsLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (c *Connector) put(ctx context.Context, sb connector.Sandbox, res sdsResource) error {
@@ -239,6 +292,7 @@ func (c *Connector) put(ctx context.Context, sb connector.Sandbox, res sdsResour
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	c.authorize(req)
 	resp, err := sb.Request(req)
 	if err != nil {
 		return err
@@ -264,17 +318,20 @@ func responseError(resp *http.Response) error {
 	return fmt.Errorf("status %d (response body redacted)", resp.StatusCode)
 }
 
-func sameSecret(a, b sdsResource) bool {
+// sameCertificate compares certificates only: type, name, fingerprint and, when
+// the endpoint returns one, the certificate chain. Private keys are never
+// compared.
+func sameCertificate(a sdsVerifyResource, b sdsResource) bool {
 	if len(a.Resources) != 1 || len(b.Resources) != 1 {
 		return false
 	}
 	as := a.Resources[0]
 	bs := b.Resources[0]
-	return as.Type == bs.Type &&
-		as.Name == bs.Name &&
-		as.Fingerprint == bs.Fingerprint &&
-		bytes.Equal(as.TLSCertificate.CertificateChain.InlineBytes, bs.TLSCertificate.CertificateChain.InlineBytes) &&
-		bytes.Equal(as.TLSCertificate.PrivateKey.InlineBytes, bs.TLSCertificate.PrivateKey.InlineBytes)
+	if as.Type != bs.Type || as.Name != bs.Name || as.Fingerprint == "" || as.Fingerprint != bs.Fingerprint {
+		return false
+	}
+	chain := as.TLSCertificate.CertificateChain.InlineBytes
+	return len(chain) == 0 || bytes.Equal(chain, bs.TLSCertificate.CertificateChain.InlineBytes)
 }
 
 func (c *Connector) observe(target, result string) {
@@ -295,21 +352,6 @@ func resourceFromDeployment(name string, dep connector.Deployment) sdsResource {
 	}}}
 }
 
-// wipeResource destroys key-bearing byte slices decoded from the remote SDS
-// endpoint. Desired resources alias the caller-owned deployment and therefore
-// are never passed here; this helper owns only response-decoder allocations.
-func wipeResource(res *sdsResource) {
-	if res == nil {
-		return
-	}
-	for i := range res.Resources {
-		secret.Wipe(res.Resources[i].TLSCertificate.CertificateChain.InlineBytes)
-		secret.Wipe(res.Resources[i].TLSCertificate.PrivateKey.InlineBytes)
-		res.Resources[i].TLSCertificate.CertificateChain.InlineBytes = nil
-		res.Resources[i].TLSCertificate.PrivateKey.InlineBytes = nil
-	}
-}
-
 type sdsResource struct {
 	Resources []sdsSecret `json:"resources"`
 }
@@ -328,4 +370,20 @@ type tlsCertificate struct {
 
 type dataSource struct {
 	InlineBytes secretjson.Base64Bytes `json:"inline_bytes"`
+}
+
+// sdsVerifyResource is what the connector decodes from a GET: no private key.
+type sdsVerifyResource struct {
+	Resources []sdsVerifySecret `json:"resources"`
+}
+
+type sdsVerifySecret struct {
+	Type           string  `json:"@type"`
+	Name           string  `json:"name"`
+	Fingerprint    string  `json:"fingerprint"`
+	TLSCertificate verifyC `json:"tls_certificate"`
+}
+
+type verifyC struct {
+	CertificateChain dataSource `json:"certificate_chain"`
 }
