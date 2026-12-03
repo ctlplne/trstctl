@@ -24,3 +24,14 @@ func TestC0307MemberUpsertKeepsSCIMSource(t *testing.T) {
 		}
 	}
 }
+
+// A member source is the operator's short label; the baseline's own label and
+// anything that is not a lowercase token is refused.
+func TestC0307MemberSourceLabel(t *testing.T) {
+	for label, want := range map[string]bool{"": true, "manual": true, "scim": true, "ldap": true, "local": true,
+		"baseline": false, "LDAP": false, "a b": false, "x\ny": false, "0123456789012345678901234567890123": false} {
+		if validMemberSourceLabel(label) != want {
+			t.Errorf("validMemberSourceLabel(%q) = %v, want %v", label, !want, want)
+		}
+	}
+}

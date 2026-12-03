@@ -259,8 +259,8 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		if err := a.authorizeRoleAssignment(ctx, tenantID, subject, req.Roles, req.Roles != nil); err != nil {
 			return 0, nil, err
 		}
-		if req.Source != "" && req.Source != "manual" && req.Source != "scim" {
-			return 0, nil, errStatus(http.StatusBadRequest, `source must be "manual" or "scim"`)
+		if !validMemberSourceLabel(req.Source) {
+			return 0, nil, errStatus(http.StatusBadRequest, "source must be a short lowercase label and not a reserved one")
 		}
 		source := req.Source
 		if source == "" {
@@ -312,6 +312,22 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, toMemberResponse(member), nil
 	})
+}
+
+// validMemberSourceLabel accepts the operator's label for where a member came
+// from ("manual", "ldap", "scim", ...): empty, or up to 32 lowercase letters,
+// digits, "_" or "-". "baseline" is written only by a tenant baseline, so a
+// caller may not claim it (C0307).
+func validMemberSourceLabel(source string) bool {
+	if source == "baseline" || len(source) > 32 {
+		return false
+	}
+	for _, c := range []byte(source) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // memberKeepsSCIMSource reports whether an upsert must leave a directory-owned
