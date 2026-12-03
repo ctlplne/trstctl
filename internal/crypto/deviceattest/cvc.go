@@ -149,6 +149,40 @@ type cvCertificate struct {
 	effective []byte
 	expires   []byte
 	signature []byte
+	// hasRole and role carry the holder authorization template's role, the
+	// top two bits of its first authorization byte: 0 is an end holder, any
+	// other value a certification authority. A certificate may carry none.
+	hasRole bool
+	role    byte
+}
+
+// cvcTagAuthorization is the discretionary data inside a holder authorization
+// template (7F4C): an object identifier followed by this element.
+const cvcTagAuthorization = 0x53
+
+// cvcHolderRole reads the role from a holder authorization template's value.
+func cvcHolderRole(chat []byte) (byte, error) {
+	parts, err := readCVCElements(chat)
+	if err != nil || len(parts) != 2 || parts[0].tag != cvcTagOID || parts[1].tag != cvcTagAuthorization || len(parts[1].value) == 0 {
+		return 0, errors.New("a holder authorization template is an object identifier and an authorization")
+	}
+	return parts[1].value[0] >> 6, nil
+}
+
+// checkCVCRoles holds a two-level chain to its roles where the certificates
+// state them (C0479): the middle certificate is a certification authority and
+// the last one an end holder, and no certificate certifies itself.
+func checkCVCRoles(root, dica, device cvCertificate) error {
+	if dica.hasRole && dica.role == 0 {
+		return errors.New("the device issuer CA certificate is an end-holder certificate")
+	}
+	if device.hasRole && device.role != 0 {
+		return errors.New("the device certificate is a certification authority certificate")
+	}
+	if dica.chr == root.chr || device.chr == dica.chr || device.chr == root.chr {
+		return errors.New("a certificate in the chain names an issuer as its holder")
+	}
+	return nil
 }
 
 // parseCVCertificate decodes a 7F21 CV certificate (or request).
@@ -189,7 +223,15 @@ func parseCVCertificate(b []byte) (cvCertificate, error) {
 			c.effective = f.value
 		case cvcTagExpiration:
 			c.expires = f.value
-		case cvcTagCHAT, cvcTagExtensions:
+		case cvcTagCHAT:
+			if c.hasRole {
+				return cvCertificate{}, errors.New("a CV certificate carries one holder authorization template")
+			}
+			if c.role, err = cvcHolderRole(f.value); err != nil {
+				return cvCertificate{}, err
+			}
+			c.hasRole = true
+		case cvcTagExtensions:
 		default:
 			return cvCertificate{}, fmt.Errorf("unexpected CV certificate field %X", f.tag)
 		}
@@ -481,6 +523,9 @@ func VerifySmartCardHSMKeyAttestation(ev SmartCardHSMAttestation, rootsPEM [][]b
 		return refuse("the device certificate: %v", err)
 	}
 	device.key = device.key.inherit(dica.key)
+	if err := checkCVCRoles(root, dica, device); err != nil {
+		return refuse("%v", err)
+	}
 	for name, c := range map[string]cvCertificate{"root": root, "device issuer CA": dica, "device": device} {
 		if !cvcDateValid(c.effective, c.expires, now) {
 			return refuse("the %s certificate is not valid now", name)
