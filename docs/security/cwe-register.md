@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3725 annotated sites across 35 rules. Each row is
+3741 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (940 sites)
+### G101 — CWE-798 Use of hardcoded credentials (941 sites)
 
 | Location | Reason |
 |---|---|
@@ -325,6 +325,7 @@ not this file.
 | `internal/config/oidc_test.go:13` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/oidc_test.go:114` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/outbound_env_credential_bindings_test.go:32` | reference names only; no credential value (CWE-798) |
+| `internal/config/postgres_transport_test.go:47` | fixture DSN, not a credential (CWE-798) |
 | `internal/config/provider_identity_aud58_test.go:43` | values are configuration names and file paths, never secret bytes (CWE-798). |
 | `internal/config/ratelimit_test.go:30` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/ratelimit_test.go:58` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -1162,7 +1163,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (578 sites)
+### G115 — CWE-190 Integer overflow or wraparound (581 sites)
 
 | Location | Reason |
 |---|---|
@@ -1217,6 +1218,7 @@ not this file.
 | `internal/agent/desktop/server.go:591` | the target's text is bounded by rdp.MaxClipboard (CWE-190) |
 | `internal/agent/listenersessions/proc.go:123` | parsed with a 16-bit bound |
 | `internal/agent/listenersessions/proc.go:201` | parsed with a 63-bit bound |
+| `internal/agent/observe/aggregate_eviction_test.go:13` | test index stays below 65536 (CWE-190) |
 | `internal/agent/observe/capture_linux.go:34` | snaplen is a small configured frame size |
 | `internal/agent/observe/capture_linux.go:39` | bounded by the check above; MaxWatchedPorts keeps it to tens (CWE-190) |
 | `internal/agent/observe/closed_flow_test.go:100` | the test's client index fits three bytes (CWE-190) |
@@ -1323,6 +1325,8 @@ not this file.
 | `internal/crypto/deviceattesttest/smartcardhsm.go:173` | a CV tag is at most two bytes (CWE-190) |
 | `internal/crypto/deviceattesttest/smartcardhsm.go:175` | a one-byte tag (CWE-190) |
 | `internal/crypto/deviceattesttest/smartcardhsm.go:183` | a stand-in element is under 64 KiB (CWE-190) |
+| `internal/crypto/jks/bounds.go:48` | clamped to the file length plus one (CWE-190) |
+| `internal/crypto/jks/bounds.go:82` | clamped to the file length plus one (CWE-190) |
 | `internal/crypto/mongosignin/bson.go:53` | command strings are short (CWE-190) |
 | `internal/crypto/mongosignin/bson.go:63` | SASL payloads are short (CWE-190) |
 | `internal/crypto/mongosignin/bson.go:74` | a BSON int32 is its two's-complement bits (CWE-190) |
@@ -2260,7 +2264,7 @@ not this file.
 | `internal/server/pam_gateway_azure_served_test.go:89` | stock curl uses only the test-owned credential-free gateway tunnel (CWE-78) |
 | `internal/server/pam_gateway_clickhouse_served_test.go:39` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_gateway_clickhouse_served_test.go:143` | the stock curl against the test's own tunnel (CWE-78) |
-| `internal/server/pam_gateway_fixture_test.go:408` | the stock ssh client against the test's own tunnel (CWE-78) |
+| `internal/server/pam_gateway_fixture_test.go:441` | the stock ssh client against the test's own tunnel (CWE-78) |
 | `internal/server/pam_gateway_gcp_served_test.go:88` | stock curl uses only the test-owned credential-free gateway tunnel (CWE-78) |
 | `internal/server/pam_gateway_kubernetes_kind_test.go:175` | the stock kubectl against the test's own tunnel (CWE-78) |
 | `internal/server/pam_gateway_kubernetes_kind_test.go:198` | the stock kubectl against the test's own tunnel (CWE-78) |
@@ -2421,7 +2425,7 @@ not this file.
 | `tools/trstctllint/repo_selftest_test.go:111` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/trstctllint/repo_selftest_test.go:177` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 
-### G301 — CWE-276 Incorrect default permissions (directory) (62 sites)
+### G301 — CWE-276 Incorrect default permissions (directory) (65 sites)
 
 | Location | Reason |
 |---|---|
@@ -2437,8 +2441,11 @@ not this file.
 | `internal/agent/discovery/discovery_test.go:270` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/discovery/privatekey_test.go:28` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:114` | the container's D-Bus runtime directory (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:57` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/agent/sshdiscovery/sshdiscovery_test.go:26` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/sshkrl/install_test.go:117` | intentionally unsafe rollback-directory fixture must be rejected |
+| `internal/agent/workloadapi/c0274_prepare_test.go:36` | the test sets a loose mode to prove the refusal (CWE-276) |
+| `internal/agent/workloadapi/c0274_prepare_test.go:85` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/api/machine_sessions_served_test.go:58` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/api/openapi_golden_test.go:59` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/api/vault_compat_contract_test.go:246` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -2488,7 +2495,7 @@ not this file.
 | `tools/trstctllint/eventsource/eventsource_test.go:98` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/trstctllint/idempotency/idempotency_test.go:238` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G302 — CWE-276 Incorrect default permissions (chmod) (69 sites)
+### G302 — CWE-276 Incorrect default permissions (chmod) (74 sites)
 
 | Location | Reason |
 |---|---|
@@ -2506,10 +2513,15 @@ not this file.
 | `internal/agent/listenersessions/listenersessions_test.go:77` | a test directory restored so TempDir can remove it |
 | `internal/agent/relay/selfupgrade.go:223` | the file IS the executable being installed; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:96` | the tpm2 provider config is not secret (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:28` | the test sets a loose mode to prove the refusal (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:61` | the test sets a loose mode to prove the refusal (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:67` | the test sets a loose mode to prove the refusal (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:73` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/agent/secretrender/replace_windows_test.go:41` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/workloadapi/prepare_unix.go:50` | a DIRECTORY the agent owns: 0700 is the tightest mode that |
 | `internal/cloudentitlements/awsiam/session_file_posix_test.go:21` | deliberate shared-file negative fixture; SessionFile must reject it (CWE-276) |
 | `internal/cloudentitlements/bearerhttp/client_test.go:108` | negative fixture proves a public token file is refused (CWE-732) |
+| `internal/crypto/mtls/c0539_identity_key_unix_test.go:61` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/crypto/mtls/custody_other_test.go:36` | deliberate over-permissive negative fixture (CWE-276) |
 | `internal/crypto/samltest/material_test.go:61` | deliberately unsafe test fixture must be refused |
 | `internal/crypto/secretfile/custody_unix.go:16` | this is a directory; owner execute is required to traverse it, and 0700 grants nothing to group/other (CWE-276) |
@@ -2562,7 +2574,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (870 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (871 sites)
 
 | Location | Reason |
 |---|---|
@@ -2995,6 +3007,7 @@ not this file.
 | `internal/crypto/kerberos/lab_kdc_test.go:30` | lab password file named by the test environment, never by a request (CWE-22) |
 | `internal/crypto/mtls/agent.go:294` | operator-configured certificate/key path from deployment config (CWE-22) |
 | `internal/crypto/mtls/agent.go:312` | operator-configured certificate/key path from deployment config (CWE-22) |
+| `internal/crypto/mtls/c0539_identity_key_unix_test.go:49` | the test's own temp directory (CWE-22) |
 | `internal/crypto/mtls/server.go:240` | operator-selected public certificate path, validated as a regular file (CWE-22) |
 | `internal/crypto/mtls/server.go:336` | operator-selected internal TLS state path, validated as a private regular file (CWE-22) |
 | `internal/crypto/mtls/server.go:385` | operator-configured certificate/key path from deployment config (CWE-22) |
@@ -3437,7 +3450,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (151 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (154 sites)
 
 | Location | Reason |
 |---|---|
@@ -3485,6 +3498,7 @@ not this file.
 | `internal/agent/relay/swtpm_host_key_journey_test.go:502` | the container's stock nginx defaults file (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:100` | the tpm2 provider config is not secret (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:464` | the container's stock dovecot config path (CWE-276) |
+| `internal/agent/secretrender/c0266_c0267_harden_test.go:18` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/agent/secretrender/replace_windows_test.go:26` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/sshdiscovery/sshdiscovery_test.go:29` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/sshkrl/install_test.go:61` | public KRL fixture checks that mode is preserved |
@@ -3506,6 +3520,8 @@ not this file.
 | `internal/connector/wasm/host/gen/main.go:56` | a public digest at a fixed repository path (CWE-276, CWE-22). |
 | `internal/crypto/external_kms_test.go:90` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/crypto/mtls/agent.go:208` | certificate chain PEM is public material; the key is written 0600 separately (CWE-276) |
+| `internal/crypto/mtls/c0539_identity_key_unix_test.go:25` | the test sets a loose mode to prove the refusal (CWE-276) |
+| `internal/crypto/mtls/c0539_identity_key_unix_test.go:37` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/crypto/mtls/signer.go:209` | writes the PUBLIC CA trust anchor bundle; world-readable is intended, no key material (CWE-276) |
 | `internal/crypto/mtls/signer.go:322` | writes the PUBLIC leaf certificate chain; the private key beside it is written 0600 (CWE-276) |
 | `internal/crypto/secretfile/custody_windows_test.go:36` | public fixture contents (CWE-276) |
