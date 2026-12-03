@@ -51,8 +51,9 @@ const (
 	// PurgeRemoved: the installed leaf matched, its files were overwritten and
 	// removed, and every ledger snapshot with that fingerprint was wiped.
 	PurgeRemoved = "removed"
-	// PurgeDifferentLeaf: the files hold another certificate; nothing was
-	// touched. The compromised material is not at this target's paths.
+	// PurgeDifferentLeaf: the files hold another certificate; the installed
+	// files were not touched. Any ledger snapshot carrying the expected
+	// fingerprint (the replaced predecessor) is wiped; ledger_wiped says so.
 	PurgeDifferentLeaf = "different_leaf"
 	// PurgeAbsent: the target's files do not exist; only the ledger was wiped.
 	PurgeAbsent = "absent"
@@ -202,6 +203,14 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		report.State = PurgeAbsent
+		// C0264: a key file left beside a missing certificate is orphaned
+		// compromised-key material; scrub it. A key whose certificate is
+		// still present is never touched here, because that certificate has
+		// not been proven to be the compromised one.
+		if scrubErr := scrubOrphanedKeys(profile, layout); scrubErr != nil {
+			report.State, report.Failure = PurgeFailed, "could not scrub an orphaned key file: "+scrubErr.Error()
+			return report
+		}
 		report.LedgerWiped = wipeLedgerFingerprint(ledger, intent, &report)
 		return report
 	case err != nil:
@@ -217,6 +226,12 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 	report.ObservedFingerprint = strings.ToLower(info.SHA256Fingerprint)
 	if !sameHostRollbackFingerprint(info.SHA256Fingerprint, intent.ExpectedFingerprint) {
 		report.State = PurgeDifferentLeaf
+		// C0264: the usual incident order is contain, replace, purge, so the
+		// compromised leaf is now the ledger's retained predecessor. The
+		// installed files are left alone, but every ledger snapshot that
+		// carries the expected fingerprint is wiped; PurgeFingerprint selects
+		// slots by fingerprint, so the installed successor stays restorable.
+		report.LedgerWiped = wipeLedgerFingerprint(ledger, intent, &report)
 		return report
 	}
 	// The leaf is the compromised one. Overwrite every file the layout names
@@ -245,6 +260,29 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 		}
 	}
 	return report
+}
+
+// scrubOrphanedKeys scrubs and removes a layout key file only when the
+// certificate it pairs with is missing.
+func scrubOrphanedKeys(profile connector.LocalOpsConfig, layout hostPredecessorFiles) error {
+	for _, pair := range [][2]string{{layout.keyPath, layout.certPath}, {layout.mirrorKeyPath, layout.mirrorCertPath}} {
+		keyPath, certPath := pair[0], pair[1]
+		if keyPath == "" || certPath == "" {
+			continue
+		}
+		cert, err := connector.ReadLocalFile(profile, certPath)
+		if err == nil {
+			secret.Wipe(cert)
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := scrubAndRemoveLocalFile(profile, keyPath); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // paths lists every file the layout names, in removal order (keys first).

@@ -364,6 +364,14 @@ func cleanSSHDPath(p string) string {
 }
 
 func sshdConfigFields(line string) []string {
+	// C0273: sshd accepts "Keyword=value" and "Keyword = value". Turn that one
+	// separator into whitespace so the keyword is seen on its own.
+	line = strings.TrimSpace(line)
+	if end := strings.IndexAny(line, " \t="); end >= 0 {
+		if rest := strings.TrimLeft(line[end:], " \t"); strings.HasPrefix(rest, "=") {
+			line = line[:end] + " " + rest[1:]
+		}
+	}
 	var fields []string
 	var b strings.Builder
 	var quote rune

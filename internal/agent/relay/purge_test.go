@@ -161,7 +161,7 @@ func TestPurgeLeavesADifferentLeafAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := executePurge(f.profile, f.intent, f.ledger, func() error { t.Fatal("no stop for a different leaf"); return nil })
-	if got.State != PurgeDifferentLeaf || got.LedgerWiped || len(got.RemovedFiles) != 0 ||
+	if got.State != PurgeDifferentLeaf || len(got.RemovedFiles) != 0 ||
 		got.ObservedFingerprint != fingerprintOf(t, f.safe.LeafPEM) {
 		t.Fatalf("report=%+v", got)
 	}
@@ -170,11 +170,16 @@ func TestPurgeLeavesADifferentLeafAlone(t *testing.T) {
 			t.Fatalf("%s must remain: %v", path, err)
 		}
 	}
-	// The ledger keeps the compromised snapshot: the operator's leaf is not
-	// what this target serves, so this target's purge is not the place to
-	// decide about it.
-	if err := f.ledger.Restore("apache", "target-1", f.intent.ExpectedFingerprint, func([]byte, []byte) (bool, error) { return false, nil }); err != nil {
-		t.Fatalf("ledger changed on a different-leaf purge: %v", err)
+	// C0264: the installed files are not the compromised ones, but the ledger
+	// snapshot that carries the compromised fingerprint is still wiped.
+	if !got.LedgerWiped {
+		t.Fatalf("different-leaf purge did not report the ledger wipe: %+v", got)
+	}
+	if err := f.ledger.Restore("apache", "target-1", f.intent.ExpectedFingerprint, func([]byte, []byte) (bool, error) {
+		t.Fatal("purged material must never be handed back")
+		return false, nil
+	}); !errors.Is(err, ErrHostRollbackPredecessorMissing) {
+		t.Fatalf("restore of purged fingerprint = %v, want predecessor missing", err)
 	}
 	if err := ValidatePurgeReport(f.intent, got, got.Digest()); err != nil {
 		t.Fatal(err)

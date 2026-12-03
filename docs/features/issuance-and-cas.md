@@ -1132,7 +1132,9 @@ real Windows AD CS lab run remains external infrastructure evidence.
 Dark-segment serving is a separate local-cache path. A network-role agent can load a
 bounded `--revocation-cache-config` with multiple issuers and explicit local CRL and
 OCSP routes. It verifies CRL issuer signature, number, and signed time window before
-caching. For OCSP it also binds the request to the configured issuer and validates
+caching, and refuses a list with no `nextUpdate`, a `nextUpdate` not after its `thisUpdate`,
+or a `thisUpdate` before 1970, so a malformed list can never be cached or crash the
+agent's heartbeat (C0265). For OCSP it also binds the request to the configured issuer and validates
 the responder signature, requested serial, nonce, `thisUpdate`, and `nextUpdate`.
 An embedded signer must be a non-CA certificate issued directly by that issuer,
 with OCSPSigning EKU, ocsp-nocheck, digital-signature key usage, and validity

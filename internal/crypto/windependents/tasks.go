@@ -86,6 +86,21 @@ func validTaskPath(path string) bool {
 	}
 	return true
 }
+
+// taskPathAuthority decides what an unrepresentable task path means for one
+// census entry (C0423). A task whose path fails validTaskPath must not abort
+// the census of every other account: it is skipped only when its principal is
+// provably a different SID. The selected account's own task, an unselected
+// (exact-path) read, and an unread principal still fail closed.
+func taskPathAuthority(pathValid bool, accountSID, selectedSID string) (skip bool, err error) {
+	if pathValid {
+		return false, nil
+	}
+	if selectedSID != "" && accountSID != "" && accountSID != selectedSID {
+		return true, nil
+	}
+	return false, errors.New("windows task: invalid native task path")
+}
 func validateTask(task Task) error {
 	hash, err := hex.DecodeString(task.ConfigSHA256)
 	if !validTaskPath(task.Path) || !validAccountSID(task.AccountSID) || err != nil || len(hash) != 32 || task.ConfigSHA256 != strings.ToLower(task.ConfigSHA256) || (task.LogonType < 1 || task.LogonType > 6) || task.ActionCount == 0 || task.ActionCount > 32 {

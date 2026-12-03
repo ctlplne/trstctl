@@ -52,7 +52,7 @@ func TestSSHCommandPositionsPreserveRedirectionsAndShellClauses(t *testing.T) {
 		command string
 		want    []string
 	}{
-		{"2>&1 sudo rm -rf /srv", []string{"sudo"}},
+		{"2>&1 sudo rm -rf /srv", []string{"rm", "sudo"}},
 		{">&2 reboot", []string{"reboot"}},
 		{"<&0 rm /owned/file", []string{"rm"}},
 		{"2>&- systemctl stop example", []string{"systemctl"}},
@@ -68,7 +68,7 @@ func TestSSHCommandPositionsPreserveRedirectionsAndShellClauses(t *testing.T) {
 		}
 	}
 	ops, err := SSHRuleOperations([]byte("2>&1 sudo rm -rf /srv"))
-	if err != nil || !slices.Equal(ops, []string{SSHRiskBulkDelete, "sudo"}) {
+	if err != nil || !slices.Equal(ops, []string{SSHRiskBulkDelete, "rm", "sudo"}) {
 		t.Errorf("rule facts after descriptor redirection: %v, %v", ops, err)
 	}
 	const ruleID = "11111111-1111-4111-8111-111111111111"

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -437,11 +438,27 @@ func (r *PluginRuntime) Census() []plugincensus.Entry {
 			health = m.health.snapshot()
 		}
 		entry.Module = censusModule(st, health)
-		out = append(out, entry)
+		// C0442: a validly signed manifest can carry metadata the census
+		// refuses (33 actions, a long description, a header token outside the
+		// census charset). That must never take the agent down on a
+		// heartbeat; the module is reported as incompatible without its
+		// metadata instead.
+		one, err := plugincensus.Normalize([]plugincensus.Entry{entry})
+		if err != nil {
+			log.Printf("trstctl-agent: connector module %s manifest is outside the census limits and is reported as incompatible: %v", name, err)
+			entry.Module = outOfLimitsCensusModule(entry.Module)
+			entry.Grants = []plugincensus.Grant{}
+			if one, err = plugincensus.Normalize([]plugincensus.Entry{entry}); err != nil {
+				log.Printf("trstctl-agent: connector module %s is omitted from the census: %v", name, err)
+				continue
+			}
+		}
+		out = append(out, one[0])
 	}
 	normalized, err := plugincensus.Normalize(out)
 	if err != nil {
-		panic("relay: stored plugin census is not normalized: " + err.Error())
+		log.Printf("trstctl-agent: connector module census is omitted from this heartbeat: %v", err)
+		return []plugincensus.Entry{}
 	}
 	return normalized
 }
@@ -611,6 +628,24 @@ func (r *PluginRuntime) Close(ctx context.Context) error {
 		delete(r.census, name)
 	}
 	return nil
+}
+
+var censusVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
+
+// outOfLimitsCensusModule keeps only what is safe to report for a module whose
+// manifest metadata the census refuses: its version when well formed, an
+// incompatible state and a fixed reason.
+func outOfLimitsCensusModule(m *plugincensus.Module) *plugincensus.Module {
+	version := "0.0.0"
+	if m != nil && censusVersionPattern.MatchString(m.Version) {
+		version = m.Version
+	}
+	return &plugincensus.Module{
+		Version: version, State: plugincensus.ModuleStateIncompatible, HostAPIMin: 1, HostAPIMax: 1,
+		Actions: []string{}, Idempotency: "create-new", Revocation: "none", Credentials: []string{},
+		Inputs: []plugincensus.ModuleInput{}, PendingPermissions: []string{},
+		StateReason: "manifest metadata is outside the limits the census can report",
+	}
 }
 
 // censusModule is a module's census metadata: its manifest's declarations,

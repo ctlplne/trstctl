@@ -148,6 +148,9 @@ prints the version, digest, publisher, permissions and what they add over the cu
 approval, and records the approval beside the agent's key (`--connector-plugin-approvals`).
 A later version that asks for no more runs under the same approval; one that asks for
 more, is older or comes from another publisher is `awaiting-approval` until reviewed.
+A signed manifest whose metadata the heartbeat census cannot carry (more than 32 actions,
+a control character in a description, an unsupported header token) is reported as
+`incompatible` with a fixed reason instead of stopping the agent (C0442).
 `--check-connector-modules` with the same flags is the conformance kit: signatures,
 manifest, host ABI, grant fit, limits, every declared action exported, and the
 module's test run read-only against a stand-in target. A module that is not yet
@@ -538,6 +541,12 @@ and its signed report names the removed paths and whether the listener was
 stopped. Families whose material is not an addressable file (java-keystore,
 iis, envoy) are refused at the preview. After a purge the target has no
 certificate until a fresh issuance is deployed. CA revocation is separate.
+If the target already serves a different certificate (the usual order is contain,
+replace, purge), the files are left alone, but the ledger snapshot carrying the
+reviewed fingerprint is still wiped and `purge_different_leaf` reports `ledger_wiped`
+accordingly. When the certificate file is missing but a key file remains beside it,
+`purge_absent` scrubs that orphaned key file too (a key whose certificate exists is
+never touched) (C0264).
 When the host refuses the action, the exact receipt moves to
 `containment_failed` and the job dead-letters instead of repeating an
 ambiguous stop. A signed execution can also report `containment_failed`,

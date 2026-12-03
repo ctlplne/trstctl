@@ -138,9 +138,9 @@ func TestSSHRiskCategoriesA275(t *testing.T) {
 		}
 	}
 	ops, err := SSHRuleOperations([]byte("sudo rm -rf /srv"))
-	// The program lexer names only the direct program (sudo); the category
-	// reads through the wrapper.
-	if err != nil || !slices.Equal(ops, []string{SSHRiskBulkDelete, "sudo"}) {
+	// The program lexer names the wrapper and the program it runs (M0020);
+	// the category reads through the wrapper too.
+	if err != nil || !slices.Equal(ops, []string{SSHRiskBulkDelete, "rm", "sudo"}) {
 		t.Fatalf("a command offers its programs and categories together: %v %v", ops, err)
 	}
 	if _, err := SSHRiskCategories([]byte("cat <<EOF")); err == nil {

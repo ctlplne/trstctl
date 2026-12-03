@@ -497,9 +497,9 @@ func (m *Manager) Statuses() []revcacheposture.Entry {
 			Fresh: st.Fresh, SignatureVerified: st.Cached, ServedRequests: c.served.Load(), RefusedRequests: c.refused.Load()}
 		if st.Cached {
 			row.CachedResponses = 1
-			row.ThisUpdateUnix = st.ThisUpdate.UTC().Unix()
-			row.NextUpdateUnix = st.NextUpdate.UTC().Unix()
-			row.LastValidatedAtUnix = st.FetchedAt.UTC().Unix()
+			row.ThisUpdateUnix = postureUnix(st.ThisUpdate)
+			row.NextUpdateUnix = postureUnix(st.NextUpdate)
+			row.LastValidatedAtUnix = postureUnix(st.FetchedAt)
 		}
 		rows = append(rows, row)
 	}
@@ -533,21 +533,34 @@ func (m *Manager) Statuses() []revcacheposture.Entry {
 			CachedResponses: cachedCount, Fresh: fresh, SignatureVerified: cachedCount > 0 || o.lastSignatureVerified,
 			ServedRequests: o.served.Load(), RefusedRequests: o.refused.Load()}
 		if !newestCached.validatedAt.IsZero() {
-			row.ThisUpdateUnix = newestCached.thisUpdate.UTC().Unix()
-			row.NextUpdateUnix = newestCached.nextUpdate.UTC().Unix()
-			row.LastValidatedAtUnix = newestCached.validatedAt.UTC().Unix()
+			row.ThisUpdateUnix = postureUnix(newestCached.thisUpdate)
+			row.NextUpdateUnix = postureUnix(newestCached.nextUpdate)
+			row.LastValidatedAtUnix = postureUnix(newestCached.validatedAt)
 		} else if !o.lastThisUpdate.IsZero() {
-			row.ThisUpdateUnix = o.lastThisUpdate.UTC().Unix()
-			row.NextUpdateUnix = o.lastNextUpdate.UTC().Unix()
-			row.LastValidatedAtUnix = o.lastValidatedAt.UTC().Unix()
+			row.ThisUpdateUnix = postureUnix(o.lastThisUpdate)
+			row.NextUpdateUnix = postureUnix(o.lastNextUpdate)
+			row.LastValidatedAtUnix = postureUnix(o.lastValidatedAt)
 		}
 		o.mu.Unlock()
 		rows = append(rows, row)
 	}
 	normalized, err := revcacheposture.Normalize(rows)
 	if err != nil {
-		panic("revcache: internal posture is not normalizable: " + err.Error())
+		// C0265: never take the agent process down over a posture row. The
+		// timestamps are clamped above, so this is unreachable for upstream
+		// data; an empty report is the safe degradation.
+		return []revcacheposture.Entry{}
 	}
 	sort.SliceStable(normalized, func(i, j int) bool { return normalized[i].CacheID < normalized[j].CacheID })
 	return normalized
+}
+
+// postureUnix converts a validated time to the posture's unsigned Unix
+// seconds. A zero or pre-1970 time becomes 0 (unknown) instead of the negative
+// value the posture normalizer rejects (C0265).
+func postureUnix(t time.Time) int64 {
+	if t.IsZero() || t.Unix() < 0 {
+		return 0
+	}
+	return t.UTC().Unix()
 }

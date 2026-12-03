@@ -221,6 +221,9 @@ func authenticate(conn net.Conn, target *Target) error {
 		return fmt.Errorf("mongosignin: %w", err)
 	}
 	id := conversationID(conversation)
+	// C0413: SCRAM is mutual. Only a verified server-final signature proves the
+	// server knows the password, so "done" alone never signs the session in.
+	verified := false
 	for range 3 {
 		reply, err = command(conn, []E{{"saslContinue", int32(1)}, {"conversationId", id}, {"payload", final}, {"$db", target.AuthSource}})
 		if err != nil {
@@ -230,8 +233,12 @@ func authenticate(conn net.Conn, target *Target) error {
 			if err := client.Verify(serverFinal); err != nil {
 				return fmt.Errorf("mongosignin: %w", err)
 			}
+			verified = true
 		}
 		if done, ok := Lookup(reply, "done"); ok && done.Bool() {
+			if !verified {
+				return errors.New("mongosignin: the server finished the SASL conversation without proving it knows the password")
+			}
 			return nil
 		}
 		final = []byte{}

@@ -221,7 +221,9 @@ and the authorization it requires:
 
 - `auth: none` — the server answered without any credential (risk 80);
 - `auth: oauth` — it requires OAuth and named its protected resource metadata
-  (RFC 9728), recorded with the authorization servers and scopes it lists (risk 30);
+  (RFC 9728), recorded with the authorization servers and scopes it lists (risk 30).
+  The relay requests that metadata only from the origin it probed (same scheme, host
+  and port); a metadata URL on another port or address is recorded but never fetched (N0169);
 - `auth: other` — it refused the request without naming OAuth metadata (risk 40).
 
 The probe connects only to the run's own target addresses, checked again when each
@@ -679,6 +681,8 @@ host's OpenSSL 3 libraries (`libssl.so.3` and `libcrypto.so.3`, found in the usu
 directories or named with `--observe-tls-libraries LIBSSL,LIBCRYPTO`). It needs Linux 5.17
 or later on x86-64 or arm64, `CAP_BPF` and `CAP_PERFMON` (or `CAP_SYS_ADMIN`) and the
 host PID namespace; other platforms report an error, never an empty observation set.
+When the probes lose events and no session completes in a reporting interval, the
+agent logs the drop counters on its own output instead of staying silent (C0271).
 
 For each TLS handshake a process on the host makes or accepts, the agent reports the
 process and its executable, which side it was on, the negotiated version, cipher suite

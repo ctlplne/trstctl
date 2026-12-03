@@ -4,6 +4,7 @@ package accessrules
 import (
 	"bytes"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -18,6 +19,9 @@ func SSHOperations(raw []byte) ([]string, error) {
 	}
 	out := []string{}
 	command, redirect := true, false
+	// wrap names the wrapper (sudo, nice, timeout, ...) whose own options are
+	// being skipped to reach the program it runs (M0020).
+	wrap, skipValue, durationPending := "", false, false
 	for i := 0; i < len(raw); {
 		c := raw[i]
 		if c == ' ' || c == '\t' || c == '\r' {
@@ -35,11 +39,13 @@ func SSHOperations(raw []byte) ([]string, error) {
 		if c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == '{' {
 			command = true
 			redirect = false
+			wrap, skipValue = "", false
 			i++
 			continue
 		}
 		if c == ')' || c == '}' {
 			command = c == ')'
+			wrap, skipValue = "", false
 			i++
 			continue
 		}
@@ -67,7 +73,7 @@ func SSHOperations(raw []byte) ([]string, error) {
 			}
 		}
 		capture := command && !redirect
-		word, next, dynamic, quoted, err := sshCommandWord(raw, i, capture)
+		word, next, dynamic, quoted, glob, err := sshCommandWord(raw, i, capture)
 		if err != nil {
 			return nil, err
 		}
@@ -89,6 +95,40 @@ func SSHOperations(raw []byte) ([]string, error) {
 			clear(word)
 			continue
 		}
+		if wrap != "" {
+			w := string(word)
+			switch {
+			case skipValue:
+				skipValue = false
+				clear(word)
+				continue
+			case len(w) > 1 && w[0] == '-':
+				if wrap == "env" && (w == "--split-string" || strings.HasPrefix(w, "--split-string=") || sshEnvSplitOption(w)) {
+					// env -S runs a program named inside one quoted string.
+					clear(word)
+					return nil, ErrUninspectable
+				}
+				if sshWrapperOptionTakesValue(wrap, w) {
+					skipValue = true
+				}
+				if wrap == "command" && sshCommandLookupOption(w) {
+					wrap, command = "", false
+				}
+				clear(word)
+				continue
+			case wrap == "timeout" && durationPending:
+				durationPending = false
+				clear(word)
+				continue
+			}
+			wrap, skipValue, durationPending = "", false, false
+		}
+		// C0423-class bypass (M0020): an unquoted glob in command position can
+		// name any program, so it cannot be matched by name.
+		if glob && string(word) != "[" && string(word) != "[[" {
+			clear(word)
+			return nil, ErrUninspectable
+		}
 		if dynamic {
 			clear(word)
 			return nil, ErrUninspectable
@@ -103,6 +143,12 @@ func SSHOperations(raw []byte) ([]string, error) {
 				out = append(out, name)
 				break
 			}
+		}
+		if sshWrappers[string(base)] {
+			// The wrapper runs the next program: keep reading in command
+			// position so that program is examined too.
+			wrap, command, skipValue = string(base), true, false
+			durationPending = wrap == "timeout"
 		}
 		clear(word)
 	}
@@ -145,9 +191,9 @@ func sshRedirection(raw []byte, start int) (int, bool, bool, error) {
 	return i, true, true, nil
 }
 
-func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, bool, error) {
+func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, bool, bool, error) {
 	word := []byte{}
-	dynamic, quoted := false, false
+	dynamic, quoted, glob := false, false, false
 	overflow := false
 	add := func(c byte) {
 		if capture && len(word) < 4096 {
@@ -168,7 +214,7 @@ func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, boo
 				c = raw[i]
 				if c == '\'' || c == '"' || c == '`' {
 					clear(word)
-					return nil, 0, false, false, ErrUninspectable
+					return nil, 0, false, false, false, ErrUninspectable
 				}
 				if c == '\\' && i+1 < len(raw) {
 					add(c)
@@ -191,7 +237,7 @@ func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, boo
 			}
 			if depth != 0 {
 				clear(word)
-				return nil, 0, false, false, ErrUninspectable
+				return nil, 0, false, false, false, ErrUninspectable
 			}
 			continue
 		}
@@ -201,7 +247,7 @@ func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, boo
 		if c == '\\' {
 			if i+1 >= len(raw) {
 				clear(word)
-				return nil, 0, false, false, ErrUninspectable
+				return nil, 0, false, false, false, ErrUninspectable
 			}
 			i++
 			if raw[i] != '\n' {
@@ -237,25 +283,28 @@ func sshCommandWord(raw []byte, start int, capture bool) ([]byte, int, bool, boo
 			}
 			if !closed {
 				clear(word)
-				return nil, 0, false, false, ErrUninspectable
+				return nil, 0, false, false, false, ErrUninspectable
 			}
 			continue
 		}
 		if c == '$' || c == '`' {
 			dynamic = true
 		}
+		if c == '*' || c == '?' || c == '[' {
+			glob = true
+		}
 		add(c)
 		i++
 	}
 	if i == start {
 		clear(word)
-		return nil, 0, false, false, ErrUninspectable
+		return nil, 0, false, false, false, ErrUninspectable
 	}
 	if overflow {
 		clear(word)
-		return nil, 0, false, false, ErrUninspectable
+		return nil, 0, false, false, false, ErrUninspectable
 	}
-	return word, i, dynamic, quoted, nil
+	return word, i, dynamic, quoted, glob, nil
 }
 func sshAssignment(word []byte) bool {
 	n := bytes.IndexByte(word, '=')
@@ -269,4 +318,56 @@ func sshAssignment(word []byte) bool {
 		}
 	}
 	return true
+}
+
+// sshWrappers run the program named after them (and their own options).
+var sshWrappers = map[string]bool{"sudo": true, "doas": true, "env": true, "nohup": true, "nice": true, "ionice": true, "time": true,
+	"timeout": true, "command": true, "exec": true, "builtin": true, "xargs": true, "stdbuf": true}
+
+// sshWrapperShortValues are, per wrapper, the short options that take a value.
+var sshWrapperShortValues = map[string]string{
+	"sudo": "CDghprRtTuU", "doas": "uC", "env": "uCS", "nice": "n", "ionice": "cnpPt", "timeout": "sk",
+	"xargs": "adEIiLlnPs", "stdbuf": "ioe", "time": "fo", "exec": "a",
+}
+
+// sshWrapperLongValues are the long options that take a separate value.
+var sshWrapperLongValues = map[string][]string{
+	"sudo":    {"--user", "--group", "--host", "--prompt", "--close-from", "--role", "--type", "--command-timeout", "--chdir", "--chroot", "--other-user"},
+	"env":     {"--unset", "--chdir"},
+	"nice":    {"--adjustment"},
+	"ionice":  {"--class", "--classdata", "--pid", "--pgid"},
+	"timeout": {"--signal", "--kill-after"},
+	"xargs":   {"--arg-file", "--delimiter", "--eof", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--replace"},
+	"stdbuf":  {"--input", "--output", "--error"},
+	"time":    {"--format", "--output"},
+}
+
+// sshWrapperOptionTakesValue reports whether option consumes the following
+// word as its value. A value attached to the option itself (-uroot,
+// --user=root) consumes nothing more.
+func sshWrapperOptionTakesValue(wrap, option string) bool {
+	if strings.HasPrefix(option, "--") {
+		if strings.Contains(option, "=") {
+			return false
+		}
+		return slices.Contains(sshWrapperLongValues[wrap], option)
+	}
+	letters := sshWrapperShortValues[wrap]
+	for i := 1; i < len(option); i++ {
+		if strings.IndexByte(letters, option[i]) >= 0 {
+			return i == len(option)-1
+		}
+	}
+	return false
+}
+
+// sshEnvSplitOption reports whether a short env option cluster contains -S.
+func sshEnvSplitOption(option string) bool {
+	return !strings.HasPrefix(option, "--") && strings.Contains(option[1:], "S")
+}
+
+// sshCommandLookupOption reports command -v / -V, which describe a program
+// instead of running it.
+func sshCommandLookupOption(option string) bool {
+	return !strings.HasPrefix(option, "--") && strings.ContainsAny(option[1:], "vV")
 }

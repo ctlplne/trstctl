@@ -120,6 +120,7 @@ func runSessionObserver(ctx context.Context, roles func() []string, open func(*s
 		defer reports.Stop()
 		checks := time.NewTicker(roleCheck)
 		defer checks.Stop()
+		var loggedDrops uint64
 		for {
 			select {
 			case <-ctx.Done():
@@ -133,11 +134,18 @@ func runSessionObserver(ctx context.Context, roles func() []string, open func(*s
 					return
 				}
 				items, dropped := agg.Changed()
-				if len(items) == 0 {
-					continue
-				}
 				stats := asm.Stats()
 				stats.RingDrops = obs.RingDrops()
+				if len(items) == 0 {
+					// C0271: drop counters otherwise ride only on a changed
+					// item, so a blackout would be silent. Say it on the agent.
+					if total := stats.RingDrops + stats.Gaps + stats.TableFull + stats.OutOfStep + dropped; total > loggedDrops {
+						loggedDrops = total
+						say(fmt.Sprintf("trstctl-agent: TLS session observer is losing events and reported no sessions this interval (ring drops %d, gaps %d, table full %d, out of step %d, refused items %d)",
+							stats.RingDrops, stats.Gaps, stats.TableFull, stats.OutOfStep, dropped))
+					}
+					continue
+				}
 				if err := report(ctx, sessionFindings(items, stats, dropped)); err != nil {
 					say("trstctl-agent: TLS session report failed:", err)
 				}

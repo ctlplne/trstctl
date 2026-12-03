@@ -118,7 +118,10 @@ are not provided by this one-shot command.
 
 The one-shot requires `--ssh-trust-ca-key` and `--ssh-trust-tenant`; enrollment
 flags do not enroll this operation. Set `--ssh-trust-keys-file` to the first
-global `TrustedUserCAKeys` path, including directives loaded through `Include`.
+global `TrustedUserCAKeys` path, including directives loaded through `Include`. The
+applier reads `Keyword=value` and `Keyword = value` as sshd does, so an existing
+`TrustedUserCAKeys=/other` or `Include=...` line is refused or followed like its
+whitespace form (C0273).
 A conflicting path or a `Match` block before global CA trust is refused before
 any file changes. See the [complete rollout example](../journeys/ssh-at-scale.md).
 

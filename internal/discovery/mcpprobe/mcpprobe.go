@@ -302,14 +302,39 @@ func (p *Prober) probeEndpoint(ctx context.Context, endpoint string) (Observatio
 			return Observation{}, false, nil
 		}
 		obs.Auth, obs.ResourceMetadataURL = AuthOAuth, metadataURL
-		if md, ok := p.fetchMetadata(ctx, metadataURL); ok {
-			obs.Resource, obs.AuthorizationServers, obs.ScopesSupported = md.Resource, capped(md.AuthorizationServers), capped(md.ScopesSupported)
+		// N0169: the metadata URL comes from the probed server. It is fetched
+		// only from the origin that was probed (same scheme, host and port), so
+		// a hostile target cannot aim the relay at another port, path or address
+		// of the sweep. A foreign URL is recorded but not requested.
+		if sameOrigin(endpoint, metadataURL) {
+			if md, ok := p.fetchMetadata(ctx, metadataURL); ok {
+				obs.Resource, obs.AuthorizationServers, obs.ScopesSupported = md.Resource, capped(md.AuthorizationServers), capped(md.ScopesSupported)
+			}
 		}
 		return obs, true, nil
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, p.maxBody()))
 		return Observation{}, false, nil
 	}
+}
+
+// sameOrigin reports whether two URLs share scheme, host and effective port.
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil || ua.Scheme == "" || !strings.EqualFold(ua.Scheme, ub.Scheme) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
 }
 
 func capped(in []string) []string {

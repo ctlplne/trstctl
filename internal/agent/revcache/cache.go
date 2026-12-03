@@ -148,6 +148,15 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	if info.HasDeltaCRLIndicator {
 		return errors.New("revcache: delta CRL cannot replace a complete CRL")
 	}
+	// C0265: nextUpdate is syntactically optional, but a list without a
+	// usable freshness window can never be served and cannot be reported in
+	// the signed posture, so it is not cached.
+	if info.ThisUpdate.IsZero() || info.ThisUpdate.Unix() < 0 {
+		return errors.New("revcache: CRL has no usable thisUpdate")
+	}
+	if info.NextUpdate.IsZero() || !info.NextUpdate.After(info.ThisUpdate) {
+		return errors.New("revcache: CRL has no nextUpdate after its thisUpdate")
+	}
 	if c.requireScope && len(info.IssuingDistributionPointURLs) == 0 {
 		return errors.New("revcache: tenant CRL route returned a list without a signed distribution-point scope")
 	}

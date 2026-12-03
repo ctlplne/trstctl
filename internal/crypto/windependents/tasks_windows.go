@@ -62,10 +62,15 @@ func snapshotNativeTask(object *automationObject, selectedSID string) (nativeTas
 		}
 	}()
 	path, err := object.publicText("Path")
-	if err != nil || !validTaskPath(path) {
+	if err != nil {
 		return nativeTaskSnapshot{}, errors.New("windows task: invalid native task path")
 	}
-	snapshot.Path = path
+	// C0423: judge an unrepresentable path only after the principal is known,
+	// so another account's odd task name cannot abort this account's census.
+	pathValid := validTaskPath(path)
+	if pathValid {
+		snapshot.Path = path
+	}
 	snapshot.definition, err = object.object("Definition", 2)
 	if err != nil {
 		return nativeTaskSnapshot{}, err
@@ -101,6 +106,13 @@ func snapshotNativeTask(object *automationObject, selectedSID string) (nativeTas
 		return nativeTaskSnapshot{}, err
 	}
 	snapshot.AccountSID = sid
+	if skip, err := taskPathAuthority(pathValid, sid, selectedSID); err != nil {
+		return nativeTaskSnapshot{}, err
+	} else if skip {
+		snapshot.Path = ""
+		success = true
+		return snapshot, nil
+	}
 	if selectedSID != "" && sid != selectedSID {
 		success = true
 		return snapshot, nil

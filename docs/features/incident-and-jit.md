@@ -555,6 +555,9 @@ trstctl-cli access sessions connect <session-id> --ticket-file ticket.txt --list
 kubectl --kubeconfig ticket.txt.kubeconfig get pods
 ```
 
+The MongoDB sign-in is mutual: the gateway refuses a server that ends the SCRAM exchange
+without a verified server signature (C0413).
+
 Through the gateway, a PostgreSQL, Redis, MongoDB or MySQL target's TLS is verified against the CA
 its provider trusts, which the control plane carries with each session: for Redis the
 provider's `redis_tls_ca_ref` under its `redis_tls_server_name`, for PostgreSQL and MongoDB
@@ -785,8 +788,14 @@ name — only the category's name leaves the gateway:
 | Bulk deletes | `TRUNCATE`, `DROP TABLE`/`SCHEMA`/`DATABASE`, `DELETE` without `WHERE` | recursive `rm`, `find -delete`, writes to block devices, `mkfs`/`wipefs` |
 | Privilege changes | `GRANT`/`REVOKE`, roles and users, `OWNER TO`, `SET ROLE` | `passwd`, `usermod`, user and group tools, `visudo`, set-user-ID `chmod`, writes to sudoers or `authorized_keys` |
 
-They read through `sudo`-style wrappers but not through stored programs, dynamic SQL
-or nested interpreters; like the operation rules, they are guardrails.
+They read through `sudo`-style wrappers (and their option values, as in `sudo -u root cat
+/etc/shadow`), clean path spellings such as `/etc//shadow` and read a `DELETE` whose
+`WHERE` is constant true as a bulk delete, but not through stored programs, dynamic SQL
+or nested interpreters; like the operation rules, they are guardrails (N0095). SSH
+operation rules also see the program a wrapper (`nice`, `nohup`, `time`, `timeout`,
+`xargs`, `doas`, `stdbuf`, `ionice`, `sudo`) runs, and a glob in command position is
+uninspectable (M0020). The wrapper list is not exhaustive: renamed binaries and programs
+that run others (`find -exec`, `busybox`) still bypass a program-name rule.
 
 #### Owners of brokered accounts (A276)
 
@@ -1019,7 +1028,8 @@ the gateway's final chunk returns `verified:false` with a final-chunk problem;
 the seal event retains `final_received:false`, a risk alert links the session,
 and the console marks the recording incomplete. Desktop replay refuses it.
 With `recordings:read`, play a complete recording back
-or watch a live session (`trstctl access sessions watch <id>`); with `recordings:export`,
+or watch a live session (`trstctl access sessions watch <id>`, which neutralizes terminal
+control sequences in the replayed bytes and event text; `--raw` replays them untouched) (C0392); with `recordings:export`,
 export it with its signed manifest and place a legal hold. With `access:terminate`, end a
 live session (`trstctl access sessions terminate <id> -f reason.json`); until the gateway
 reports the end, the session reads `uncertain_until` its deadline. Recording uploads go
@@ -1569,6 +1579,9 @@ JSON file containing the exact account SID:
 This grant permits local read-only inventory for that SID. It grants no credential
 redemption, password write, task start, shell command or filesystem deployment.
 An existing host profile can add this property alongside its existing settings.
+A scheduled task whose name the census cannot represent no longer blocks the task census
+when it provably belongs to another account; the selected account's own unrepresentable
+task, and the host-wide bounds (8192 tasks, 512 folders), still fail closed (C0423).
 
 Choose **Scan host**. The server queues an intent for the exact enrolled host.
 Each later scan of the AD source queues the same read on every enabled host of each

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -330,7 +331,12 @@ func classifySQLRisk(st []sqlToken, mysql bool, found map[string]bool) {
 			}
 			continue
 		}
-		switch t.text {
+		name := t.text
+		if t.kind == 'i' && i >= 2 && st[i-1].kind == 'p' && st[i-1].text == "&" && st[i-2].kind == 'w' && st[i-2].text == "u" {
+			// N0095: U&"pg\0061uthid" is an escaped spelling of pg_authid.
+			name = pgUnicodeEscapes(name)
+		}
+		switch name {
 		case "pg_authid", "pg_shadow", "pg_user_mapping", "pg_user_mappings":
 			found[RiskCredentialRead] = true
 		}
@@ -371,10 +377,18 @@ func classifySQLRisk(st []sqlToken, mysql bool, found map[string]bool) {
 			}
 		case (w0 == "drop" || w0 == "alter") && w1 == "extension" && slices.Contains(words[2:], "pgaudit"):
 			found[RiskAuditTampering] = true
+		case w0 == "update" && has("pg_settings"):
+			// pg_settings is writable: UPDATE pg_settings is a SET.
+			found[RiskAuditTampering] = true
 		}
 		for i := 0; i+2 < len(st); i++ {
-			if st[i].kind == 'w' && st[i].text == "set_config" && st[i+1].kind == 'p' && st[i+1].text == "(" && st[i+2].kind == 's' && param(st[i+2].text) {
-				found[RiskAuditTampering] = true
+			if (st[i].kind == 'w' || st[i].kind == 'i') && st[i].text == "set_config" && st[i+1].kind == 'p' && st[i+1].text == "(" {
+				// N0095: a first argument that is not a plain literal cannot be
+				// read, so it is treated as a possible audit setting.
+				literal := st[i+2].kind == 's' && (i+3 >= len(st) || st[i+3].kind == 'p' && st[i+3].text == ",")
+				if !literal || param(st[i+2].text) {
+					found[RiskAuditTampering] = true
+				}
 			}
 		}
 	}
@@ -387,6 +401,8 @@ func classifySQLRisk(st []sqlToken, mysql bool, found map[string]bool) {
 	case w0 == "drop" && (w1 == "table" || w1 == "schema" || w1 == "database" || w1 == "owned"):
 		found[RiskBulkDelete] = true
 	case has("delete") && !has("where") && (sqlSequence(words, "delete", "from") || w0 == "delete"):
+		found[RiskBulkDelete] = true
+	case w0 == "delete" && sqlWhereMatchesEverything(st):
 		found[RiskBulkDelete] = true
 	}
 }
@@ -455,7 +471,7 @@ func SSHRiskCategories(raw []byte) ([]string, error) {
 			}
 			continue
 		}
-		word, next, _, _, err := sshCommandWord(raw, i, true)
+		word, next, _, _, _, err := sshCommandWord(raw, i, true)
 		if err != nil {
 			return nil, err
 		}
@@ -491,10 +507,6 @@ func SSHRiskCategories(raw []byte) ([]string, error) {
 	return out, nil
 }
 
-// sshWrappers run the program named after them (and their own options).
-var sshWrappers = map[string]bool{"sudo": true, "doas": true, "env": true, "nohup": true, "nice": true, "ionice": true, "time": true,
-	"timeout": true, "command": true, "exec": true, "builtin": true, "xargs": true, "stdbuf": true}
-
 var sshFileReaders = map[string]bool{"cat": true, "tac": true, "nl": true, "less": true, "more": true, "head": true, "tail": true,
 	"strings": true, "xxd": true, "od": true, "hexdump": true, "base64": true, "base32": true, "cp": true, "scp": true, "rsync": true,
 	"dd": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "zcat": true, "awk": true, "gawk": true, "sed": true,
@@ -503,10 +515,27 @@ var sshFileReaders = map[string]bool{"cat": true, "tac": true, "nl": true, "less
 
 var sshLogUnits = map[string]bool{"auditd": true, "rsyslog": true, "syslog": true, "syslog-ng": true, "systemd-journald": true, "journald": true}
 
+// sshGlobProbePaths are well-known stored credentials and records a glob
+// operand is tried against.
+var sshGlobProbePaths = []string{"/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/master.passwd",
+	"/etc/security/opasswd", "/etc/kubernetes/admin.conf", "/var/log/auth.log", "/var/log/secure", "/var/log/audit/audit.log",
+	"/var/log/syslog", "/var/log/messages", "/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog"}
+
 // sshCredentialPath reports whether a path names a stored credential.
 func sshCredentialPath(p string) bool {
 	if p == "" || strings.HasPrefix(p, "-") {
 		return false
+	}
+	// N0095: read the path the way the kernel does, so /etc//shadow and
+	// /etc/./shadow name /etc/shadow, and a glob that can expand to a stored
+	// credential counts as one.
+	p = path.Clean(p)
+	if strings.ContainsAny(p, "*?[") {
+		for _, known := range sshGlobProbePaths {
+			if ok, err := path.Match(p, known); err == nil && ok {
+				return true
+			}
+		}
 	}
 	switch p {
 	case "/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/master.passwd", "/etc/security/opasswd", "/etc/kubernetes/admin.conf":
@@ -531,6 +560,17 @@ func sshCredentialPath(p string) bool {
 // sshAuditPath reports whether a path is the system's own record: its logs,
 // audit trail, login records or a shell history.
 func sshAuditPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	p = path.Clean(p)
+	if strings.ContainsAny(p, "*?[") {
+		for _, known := range sshGlobProbePaths {
+			if ok, err := path.Match(p, known); err == nil && ok {
+				return true
+			}
+		}
+	}
 	if strings.HasPrefix(p, "/var/log/") || p == "/var/log" {
 		return true
 	}
@@ -568,9 +608,25 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 	argv := cmd.argv
 	// Skip wrappers and their options to the program they run.
 	for len(argv) > 0 && sshWrappers[path.Base(argv[0])] {
+		wrap := path.Base(argv[0])
 		argv = argv[1:]
-		for len(argv) > 0 && (strings.HasPrefix(argv[0], "-") || sshAssignment([]byte(argv[0]))) {
-			argv = argv[1:]
+		for len(argv) > 0 {
+			switch {
+			case strings.HasPrefix(argv[0], "-") && len(argv[0]) > 1:
+				takes := sshWrapperOptionTakesValue(wrap, argv[0])
+				argv = argv[1:]
+				if takes && len(argv) > 0 {
+					argv = argv[1:]
+				}
+				continue
+			case sshAssignment([]byte(argv[0])):
+				argv = argv[1:]
+				continue
+			case wrap == "timeout" && len(argv) > 1 && argv[0] != "" && argv[0][0] >= '0' && argv[0][0] <= '9':
+				argv = argv[1:]
+				continue
+			}
+			break
 		}
 	}
 	if len(argv) == 0 {
@@ -637,7 +693,10 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 	}
 	switch program {
 	case "rm":
-		if shortFlag("rR") || hasArg(func(a string) bool { return a == "--recursive" }) {
+		if shortFlag("rR") || hasArg(func(a string) bool {
+			// GNU getopt accepts any unambiguous prefix; "--r" is unique to rm.
+			return len(a) >= 3 && strings.HasPrefix("--recursive", a)
+		}) {
 			found[SSHRiskBulkDelete] = true
 		}
 	case "find":
@@ -673,4 +732,61 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 			found[SSHRiskPrivilegeChange] = true
 		}
 	}
+}
+
+// sqlWhereMatchesEverything reports whether a statement's WHERE clause names no
+// column at all (WHERE true, WHERE 1 = 1) or ORs in a constant true, so it
+// selects every row (N0095).
+func sqlWhereMatchesEverything(st []sqlToken) bool {
+	where := -1
+	for i, t := range st {
+		if t.kind == 'w' && t.text == "where" {
+			where = i
+			break
+		}
+	}
+	if where < 0 {
+		return false
+	}
+	named, hasOr, hasTrue := false, false, false
+	for _, t := range st[where+1:] {
+		switch {
+		case t.kind == 'w' && t.text == "or":
+			hasOr = true
+		case t.kind == 'w' && t.text == "true":
+			hasTrue = true
+		case t.kind == 'w' && (t.text == "and" || t.text == "not"):
+		case t.kind == 'w' || t.kind == 'i' || t.kind == 's':
+			named = true
+		}
+	}
+	return !named || hasOr && hasTrue
+}
+
+// pgUnicodeEscapes decodes the default \XXXX and \+XXXXXX escapes of a
+// PostgreSQL U&"..." identifier. Text it cannot decode is returned as is.
+func pgUnicodeEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		digits := 4
+		start := i + 1
+		if start < len(s) && s[start] == '+' {
+			digits, start = 6, start+1
+		}
+		if start+digits > len(s) {
+			return s
+		}
+		v, err := strconv.ParseUint(s[start:start+digits], 16, 32)
+		if err != nil {
+			return s
+		}
+		b.WriteRune(rune(v))
+		i = start + digits
+	}
+	return strings.ToLower(b.String())
 }
