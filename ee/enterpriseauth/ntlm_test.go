@@ -40,7 +40,7 @@ func ntlmMessage(kind uint32, marker string) string {
 func ntlmAuthenticate(marker, target string, mic bool, channelBinding []byte) string {
 	attribute := func(id uint16, value []byte) []byte {
 		out := binary.LittleEndian.AppendUint16(nil, id)
-		out = binary.LittleEndian.AppendUint16(out, uint16(len(value)))
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(value))) // #nosec G115 -- test fixture values are a few bytes long (CWE-190)
 		return append(out, value...)
 	}
 	response := make([]byte, 24) // NTLMv1: a bare 24-byte response
@@ -64,8 +64,8 @@ func ntlmAuthenticate(marker, target string, mic bool, channelBinding []byte) st
 	binary.LittleEndian.PutUint32(raw[8:], 3)
 	raw = append(raw, make([]byte, 16)...) // LM and NT response fields
 	const offset = 28
-	binary.LittleEndian.PutUint16(raw[20:], uint16(len(response)))
-	binary.LittleEndian.PutUint16(raw[22:], uint16(len(response)))
+	binary.LittleEndian.PutUint16(raw[20:], uint16(len(response))) // #nosec G115 -- the test response is far below 64 KiB (CWE-190)
+	binary.LittleEndian.PutUint16(raw[22:], uint16(len(response))) // #nosec G115 -- the test response is far below 64 KiB (CWE-190)
 	binary.LittleEndian.PutUint32(raw[24:], offset)
 	raw = append(raw, response...)
 	raw = append(raw, []byte(marker)...)
