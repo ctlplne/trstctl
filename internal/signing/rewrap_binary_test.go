@@ -57,7 +57,7 @@ func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.
 	if err != nil {
 		t.Fatalf("--rewrap-keystore: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "(2 signer keys open under it)") || !strings.Contains(string(out), "kept at "+keystore+".pre-rewrap-") {
+	if !strings.Contains(string(out), "(3 signer keys open under it)") || !strings.Contains(string(out), "kept at "+keystore+".pre-rewrap-") {
 		t.Fatalf("--rewrap-keystore output = %s", out)
 	}
 	backups, err := filepath.Glob(keystore + ".pre-rewrap-*")
@@ -65,7 +65,9 @@ func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.
 		t.Fatalf("rollback copies = %v, %v; want one", backups, err)
 	}
 	sealedKeys, err := filepath.Glob(filepath.Join(keystore, "*.key"))
-	if err != nil || len(sealedKeys) != len(handles) {
+	// The two generated keys and the signer's own recovery receipt attestation
+	// key, which it creates at startup and which is re-wrapped with them.
+	if err != nil || len(sealedKeys) != len(handles)+1 {
 		t.Fatalf("re-wrapped key files = %v, %v", sealedKeys, err)
 	}
 	for _, path := range sealedKeys {

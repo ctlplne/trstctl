@@ -64,10 +64,63 @@ func (p *ProductionMinter) PrepareRecoverySuccessor(_ context.Context, req signi
 	if err != nil {
 		return nil, err
 	}
-	if err := succession.VerifyRecoverySuccessorPrepared(receipt); err != nil {
+	attestor, err := p.recoveryAttestationKey()
+	if err != nil {
+		return nil, err
+	}
+	attested, err := succession.RecoverySuccessorAttestationMessage(receipt)
+	if err != nil {
+		return nil, err
+	}
+	receipt.AttestationAlgorithm = string(attestor.Algorithm())
+	receipt.AttestationPublicKeyDER = attestor.Public().DER
+	receipt.AttestationSignature, err = attestor.Sign(attested, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		return nil, err
+	}
+	if err := succession.VerifyRecoverySuccessorAttestation(receipt, attestor.Public().DER); err != nil {
 		return nil, err
 	}
 	return json.Marshal(receipt)
+}
+
+// recoveryAttestationKey reads the signer's receipt attestation key, creating
+// it on first use. The key is custody-only: no RPC signs a caller's bytes with
+// it. The caller holds pairedMu or runs before the signer serves.
+func (p *ProductionMinter) recoveryAttestationKey() (crypto.Signer, error) {
+	if p.custody == nil {
+		return nil, errors.New("recovery signer custody unavailable")
+	}
+	key, err := p.custody.ResolvePredecessor(succession.RecoveryAttestationHandle)
+	if status.Code(err) == codes.NotFound {
+		key, err = p.custody.GenerateSuccessorKey(succession.RecoveryAttestationHandle, succession.RecoveryAttestationAlgorithm)
+		if err != nil {
+			if existing, readErr := p.custody.ResolvePredecessor(succession.RecoveryAttestationHandle); readErr == nil {
+				key, err = existing, nil
+			}
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("recovery attestation key: %w", err)
+	}
+	if key.Algorithm() != succession.RecoveryAttestationAlgorithm {
+		return nil, errors.New("recovery attestation key has an unexpected algorithm")
+	}
+	return key, nil
+}
+
+// RecoveryAttestationPublicKey returns the public half of the receipt
+// attestation key, creating the key when the signer does not hold one yet.
+// The signer prints it at startup so custodians can pin it from the signer
+// host instead of from the control plane.
+func (p *ProductionMinter) RecoveryAttestationPublicKey() (crypto.PublicKey, error) {
+	p.pairedMu.Lock()
+	defer p.pairedMu.Unlock()
+	key, err := p.recoveryAttestationKey()
+	if err != nil {
+		return crypto.PublicKey{}, err
+	}
+	return key.Public(), nil
 }
 
 // MintRecovery verifies the trust-root-rooted approver authorization before

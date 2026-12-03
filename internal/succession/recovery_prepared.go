@@ -3,6 +3,7 @@
 package succession
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 )
 
 const recoverySuccessorDomain = "trstctl/pcas/recovery-successor/v1\x00"
+const recoverySuccessorAttestationDomain = "trstctl/pcas/recovery-successor-attestation/v1\x00"
 const recoveryRecordDomain = "trstctl/pcas/recovery-record/v1\x00"
 const recoveryProofDomain = "trstctl/pcas/recovery-proof/v1\x00"
 const kemRewrapRecordDomain = "trstctl/pcas/kem-rewrap-record/v1\x00"
@@ -189,6 +191,64 @@ func VerifyRecoverySuccessorPrepared(p RecoverySuccessorPreparedV1) error {
 		Algorithm: crypto.Algorithm(p.Algorithm), DER: p.PublicKeyDER,
 	}, message, p.SignerSignature); err != nil {
 		return fmt.Errorf("pcas recovery: prepared successor signature: %w", err)
+	}
+	return nil
+}
+
+// RecoveryAttestationHandle names the isolated signer's one receipt
+// attestation key. The handle sits in the signer's custody-only namespace, so
+// the generic Sign RPC refuses it: only PrepareRecoverySuccessor signs with it,
+// and only over a key it generated or read back from its own custody.
+const RecoveryAttestationHandle = "pcas:recovery-attest:v1"
+
+// RecoveryAttestationAlgorithm is the attestation key's algorithm.
+const RecoveryAttestationAlgorithm = crypto.ECDSAP256
+
+// RecoverySuccessorAttestationMessage is what the signer's attestation key
+// signs: every public field of the receipt, under its own domain.
+func RecoverySuccessorAttestationMessage(p RecoverySuccessorPreparedV1) ([]byte, error) {
+	bound, err := json.Marshal(struct {
+		TenantID        string `json:"tenant_id"`
+		IdentityID      string `json:"identity_id"`
+		Epoch           uint64 `json:"epoch"`
+		Algorithm       string `json:"algorithm"`
+		Handle          string `json:"handle"`
+		PublicKeyDER    []byte `json:"public_key_der"`
+		DeploymentScope string `json:"deployment_scope"`
+		RequestID       string `json:"request_id"`
+	}{p.TenantID, p.IdentityID, p.Epoch, p.Algorithm, p.Handle,
+		p.PublicKeyDER, p.DeploymentScope, p.RequestID})
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(recoverySuccessorAttestationDomain), bound...), nil
+}
+
+// VerifyRecoverySuccessorAttestation proves that the signer whose attestation
+// key the caller pinned generated and holds the receipt's key. The pinned key
+// must come from the signer host, not from the party that served the receipt.
+func VerifyRecoverySuccessorAttestation(p RecoverySuccessorPreparedV1, pinnedPublicKeyDER []byte) error {
+	if err := VerifyRecoverySuccessorPrepared(p); err != nil {
+		return err
+	}
+	if len(pinnedPublicKeyDER) == 0 {
+		return errors.New("pcas recovery: no pinned signer attestation key")
+	}
+	if len(p.AttestationSignature) == 0 || len(p.AttestationPublicKeyDER) == 0 {
+		return errors.New("pcas recovery: prepared successor carries no signer attestation")
+	}
+	if !bytes.Equal(p.AttestationPublicKeyDER, pinnedPublicKeyDER) ||
+		p.AttestationAlgorithm != string(RecoveryAttestationAlgorithm) {
+		return errors.New("pcas recovery: prepared successor is attested by a key other than the pinned signer key")
+	}
+	message, err := RecoverySuccessorAttestationMessage(p)
+	if err != nil {
+		return err
+	}
+	if err := crypto.VerifyAlgorithmMessage(crypto.PublicKey{
+		Algorithm: RecoveryAttestationAlgorithm, DER: pinnedPublicKeyDER,
+	}, message, p.AttestationSignature); err != nil {
+		return fmt.Errorf("pcas recovery: signer attestation: %w", err)
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -22,21 +23,28 @@ import (
 // runs as a one-shot signer process: no control-plane HTTP/SQL dependency and no
 // custodian key passes through the browser or the serving signer process.
 type pcasOfflineOptions struct {
-	Mode                string
-	ID                  string
-	PrivateKey          string
-	PrivateOut          string
-	PublicOut           string
-	PolicyFile          string
-	CurrentPolicyFile   string
-	ChainFile           string
-	SuccessorFile       string
-	PinnedRootFile      string
-	StatementFile       string
-	RosterSignatureFile string
-	ApprovalsFile       string
-	Nonce               string
-	Output              string
+	Mode              string
+	ID                string
+	PrivateKey        string
+	PrivateOut        string
+	PublicOut         string
+	PolicyFile        string
+	CurrentPolicyFile string
+	ChainFile         string
+	SuccessorFile     string
+	PinnedRootFile    string
+	// PinnedAttestationFile is the signer's receipt attestation key, copied
+	// from the signer host's own startup log.
+	PinnedAttestationFile string
+	// PinnedRecoveryRootFiles lists, comma-separated, the recovery trust roots
+	// the custodian recorded at enrollment. They are needed only when the
+	// chain already holds a recovery record.
+	PinnedRecoveryRootFiles string
+	StatementFile           string
+	RosterSignatureFile     string
+	ApprovalsFile           string
+	Nonce                   string
+	Output                  string
 }
 
 type pcasOfflinePolicy struct {
@@ -118,8 +126,8 @@ func pcasOfflineKeygen(o pcasOfflineOptions) error {
 }
 
 func pcasOfflineStatement(o pcasOfflineOptions) error {
-	if o.ChainFile == "" || o.SuccessorFile == "" || o.PinnedRootFile == "" || o.Output == "" {
-		return errors.New("PCAS statement requires chain, prepared successor, independently pinned genesis root and output")
+	if o.ChainFile == "" || o.SuccessorFile == "" || o.PinnedRootFile == "" || o.PinnedAttestationFile == "" || o.Output == "" {
+		return errors.New("PCAS statement requires chain, prepared successor, independently pinned genesis root, pinned signer attestation key and output")
 	}
 	statement, err := buildPCASOfflineStatement(o)
 	if err != nil {
@@ -133,8 +141,15 @@ func pcasOfflineStatement(o pcasOfflineOptions) error {
 }
 
 func buildPCASOfflineStatement(o pcasOfflineOptions) (recovery.RecoveryStatement, error) {
-	if o.ChainFile == "" || o.SuccessorFile == "" || o.PinnedRootFile == "" {
-		return recovery.RecoveryStatement{}, errors.New("PCAS statement requires chain, prepared successor and independently pinned genesis root")
+	if o.ChainFile == "" || o.SuccessorFile == "" || o.PinnedRootFile == "" || o.PinnedAttestationFile == "" {
+		return recovery.RecoveryStatement{}, errors.New("PCAS statement requires chain, prepared successor, independently pinned genesis root and pinned signer attestation key")
+	}
+	var attestor recovery.Approver
+	if err := readOfflineJSON(o.PinnedAttestationFile, &attestor); err != nil {
+		return recovery.RecoveryStatement{}, err
+	}
+	if len(attestor.PubDER) == 0 {
+		return recovery.RecoveryStatement{}, errors.New("PCAS pinned signer attestation key is empty")
 	}
 	var pinned recovery.Approver
 	if err := readOfflineJSON(o.PinnedRootFile, &pinned); err != nil {
@@ -158,6 +173,9 @@ func buildPCASOfflineStatement(o pcasOfflineOptions) (recovery.RecoveryStatement
 	if err := succession.VerifyGenesis(pinned.PubDER, *chain.Genesis); err != nil {
 		return recovery.RecoveryStatement{}, fmt.Errorf("PCAS genesis verification: %w", err)
 	}
+	if err := verifyPCASOfflineChain(*chain.Genesis, chain.Records, o.PinnedRecoveryRootFiles); err != nil {
+		return recovery.RecoveryStatement{}, err
+	}
 	// #nosec G115 -- Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190).
 	nextEpoch := uint64(chain.Count) + 1
 	var prepared struct {
@@ -171,6 +189,10 @@ func buildPCASOfflineStatement(o pcasOfflineOptions) (recovery.RecoveryStatement
 		RequestID       string `json:"request_id"`
 		SignerSignature []byte `json:"signer_signature"`
 		EventID         string `json:"event_id"`
+
+		AttestationAlgorithm    string `json:"attestation_algorithm"`
+		AttestationPublicKeyDER []byte `json:"attestation_public_key_der"`
+		AttestationSignature    []byte `json:"attestation_signature"`
 	}
 	if err := readOfflineJSON(o.SuccessorFile, &prepared); err != nil {
 		return recovery.RecoveryStatement{}, err
@@ -183,21 +205,16 @@ func buildPCASOfflineStatement(o pcasOfflineOptions) (recovery.RecoveryStatement
 	if prepared.EventID != succession.RecoverySuccessorEventID(prepared.TenantID, prepared.IdentityID, prepared.Epoch) {
 		return recovery.RecoveryStatement{}, errors.New("PCAS prepared successor event ID differs from the tenant identity epoch fence")
 	}
-	if err := succession.VerifyRecoverySuccessorPrepared(succession.RecoverySuccessorPreparedV1{
+	// The successor's own signature proves only that somebody holds the key.
+	// The attestation under the pinned key proves the signer generated it.
+	if err := succession.VerifyRecoverySuccessorAttestation(succession.RecoverySuccessorPreparedV1{
 		TenantID: prepared.TenantID, IdentityID: prepared.IdentityID, Epoch: prepared.Epoch,
 		Algorithm: prepared.Algorithm, Handle: prepared.Handle, PublicKeyDER: prepared.PublicKeyDER,
 		DeploymentScope: prepared.DeploymentScope, RequestID: prepared.RequestID,
-		SignerSignature: prepared.SignerSignature,
-	}); err != nil {
-		return recovery.RecoveryStatement{}, fmt.Errorf("PCAS prepared successor signature: %w", err)
-	}
-	if chain.Count > 0 {
-		var last struct{ Fields succession.CommitmentFields }
-		if err := json.Unmarshal(chain.Records[chain.Count-1], &last); err != nil ||
-			last.Fields.Epoch != uint64(chain.Count) || last.Fields.IdentityID != chain.IdentityID ||
-			last.Fields.TenantID != chain.Genesis.TenantID || last.Fields.DeploymentScope != chain.Genesis.DeploymentScope {
-			return recovery.RecoveryStatement{}, errors.New("PCAS chain head is malformed or does not bind this tenant and identity")
-		}
+		SignerSignature: prepared.SignerSignature, AttestationAlgorithm: prepared.AttestationAlgorithm,
+		AttestationPublicKeyDER: prepared.AttestationPublicKeyDER, AttestationSignature: prepared.AttestationSignature,
+	}, attestor.PubDER); err != nil {
+		return recovery.RecoveryStatement{}, fmt.Errorf("PCAS prepared successor: %w", err)
 	}
 	nonce := o.Nonce
 	if nonce == "" {
@@ -215,6 +232,72 @@ func buildPCASOfflineStatement(o pcasOfflineOptions) (recovery.RecoveryStatement
 		IdentityID: prepared.IdentityID, TenantID: chain.Genesis.TenantID, Epoch: prepared.Epoch,
 		SuccessorAlg: prepared.Algorithm, SuccessorPub: prepared.PublicKeyDER, Nonce: nonce}
 	return statement, nil
+}
+
+// verifyPCASOfflineChain walks every record from the pinned genesis to the
+// head. A rotation record must carry both signatures and link to the key
+// before it. A recovery record must link the same way, prove possession of its
+// successor, and carry a quorum authorization under a recovery root the
+// custodian pinned. The length of an unverified list says nothing about the
+// current epoch.
+func verifyPCASOfflineChain(genesis succession.GenesisRecord, records [][]byte, pinnedRecoveryRoots string) error {
+	var roots [][]byte
+	for _, path := range strings.Split(pinnedRecoveryRoots, ",") {
+		if path = strings.TrimSpace(path); path == "" {
+			continue
+		}
+		var root recovery.Approver
+		if err := readOfflineJSON(path, &root); err != nil {
+			return err
+		}
+		if len(root.PubDER) == 0 {
+			return errors.New("PCAS pinned recovery root is empty")
+		}
+		roots = append(roots, root.PubDER)
+	}
+	previous := genesis
+	for i, raw := range records {
+		var head struct{ Fields succession.CommitmentFields }
+		if err := json.Unmarshal(raw, &head); err != nil {
+			return fmt.Errorf("PCAS chain record %d is malformed", i+1)
+		}
+		f := head.Fields
+		// #nosec G115 -- i is a slice index bounded by the 4 MiB input (CWE-190).
+		if f.Epoch != uint64(i)+1 || f.PredecessorEpoch != previous.Epoch || f.IdentityID != genesis.IdentityID ||
+			f.TenantID != genesis.TenantID || f.DeploymentScope != genesis.DeploymentScope ||
+			!bytes.Equal(f.PredecessorPub, previous.PublicKey) || f.PredecessorAlg != previous.Algorithm {
+			return fmt.Errorf("PCAS chain record %d does not follow the record before it for this tenant and identity", i+1)
+		}
+		if f.RecordType == succession.RecordType("recovery") {
+			var rec recovery.RecoveryRecord
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				return fmt.Errorf("PCAS chain record %d is malformed", i+1)
+			}
+			if len(roots) == 0 {
+				return errors.New("PCAS chain holds a recovery record: name the recovery root pinned at enrollment")
+			}
+			verified := false
+			for _, root := range roots {
+				if recovery.VerifyRecord(rec, root) == nil {
+					verified = true
+					break
+				}
+			}
+			if !verified {
+				return fmt.Errorf("PCAS chain record %d is a recovery no pinned recovery root authorized", i+1)
+			}
+		} else {
+			var rec succession.SuccessionRecord
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				return fmt.Errorf("PCAS chain record %d is malformed", i+1)
+			}
+			if err := succession.VerifyRecord(rec); err != nil {
+				return fmt.Errorf("PCAS chain record %d: %w", i+1, err)
+			}
+		}
+		previous = succession.GenesisRecord{Epoch: f.Epoch, PublicKey: f.SuccessorPub, Algorithm: f.SuccessorAlg}
+	}
+	return nil
 }
 
 func readPCASPolicy(path string) (pcasOfflinePolicy, error) {

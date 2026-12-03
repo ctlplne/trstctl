@@ -130,6 +130,9 @@ export interface PCASRecoverySuccessor {
   request_id: string;
   signer_signature: string;
   event_id: string;
+  attestation_algorithm?: string;
+  attestation_public_key_der?: string;
+  attestation_signature?: string;
 }
 
 export interface PCASRecoveryRequest {

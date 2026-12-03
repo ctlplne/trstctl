@@ -164,6 +164,13 @@ type RecoverySuccessorPreparedV1 struct {
 	DeploymentScope string `json:"deployment_scope"`
 	RequestID       string `json:"request_id"`
 	SignerSignature []byte `json:"signer_signature"`
+	// The attestation is the signer's own statement that it generated and
+	// holds this key. SignerSignature alone proves only that somebody holds
+	// the key; a custodian checks the attestation against a key pinned from
+	// the signer host.
+	AttestationAlgorithm    string `json:"attestation_algorithm,omitempty"`
+	AttestationPublicKeyDER []byte `json:"attestation_public_key_der,omitempty"`
+	AttestationSignature    []byte `json:"attestation_signature,omitempty"`
 }
 
 func (RecoverySuccessorPreparedV1) isSuccessionPayload() {}

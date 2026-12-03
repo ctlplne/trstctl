@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -172,6 +173,7 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 	m, err := signerwiring.NewProductionMinter(signerwiring.Config{
 		SignerID: "trstctl-signer", FloorDir: floorDir, JournalWrapper: wrapper, Delegation: delegationConstraint,
 		BreakGlassAuthorityPubDER: breakGlassPub, DualControlAuthorityPubDER: dualControlPub,
+		OnRecoveryAttestationKey: printRecoveryAttestationKey,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trstctl-signer: build PCAS minter: %v\n", err)
@@ -207,4 +209,19 @@ func (c chainedArtifactSigners) Destroy() {
 			destroyer.Destroy()
 		}
 	}
+}
+
+// printRecoveryAttestationKey writes the signer's recovery receipt attestation
+// key to the signer's own log, in the form the offline ceremony reads as
+// --pcas-recovery-pinned-attestation. Custodians copy it from the signer host:
+// a key served by the control plane would prove nothing about the signer.
+func printRecoveryAttestationKey(pub crypto.PublicKey) {
+	entry, err := json.Marshal(struct {
+		ID     string `json:"ID"`
+		PubDER []byte `json:"PubDER"`
+	}{"signer-recovery-attestation", pub.DER})
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "trstctl-signer: PCAS recovery attestation key (pin with the genesis root): %s\n", entry)
 }

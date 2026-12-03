@@ -203,6 +203,11 @@ type RecoverySuccessorResponse struct {
 	RequestID       string `json:"request_id"`
 	SignerSignature []byte `json:"signer_signature"`
 	EventID         string `json:"event_id"`
+	// The signer's attestation over this receipt. A custodian checks it
+	// against the key pinned from the signer host.
+	AttestationAlgorithm    string `json:"attestation_algorithm,omitempty"`
+	AttestationPublicKeyDER []byte `json:"attestation_public_key_der,omitempty"`
+	AttestationSignature    []byte `json:"attestation_signature,omitempty"`
 }
 
 type AsyncRequestResponse struct {
@@ -1544,16 +1549,19 @@ func schemas() map[string]*api.Schema {
 			"algorithm":        api.StringSchema(),
 		}, "identity_id", "deployment_scope", "epoch", "algorithm"),
 		"PCASRecoverySuccessor": api.ObjectSchema(map[string]*api.Schema{
-			"tenant_id":        api.StringSchema(),
-			"identity_id":      api.StringSchema(),
-			"deployment_scope": api.StringSchema(),
-			"epoch":            api.IntegerSchema(),
-			"algorithm":        api.StringSchema(),
-			"handle":           api.StringSchema(),
-			"public_key_der":   api.StringSchema(),
-			"request_id":       api.StringSchema(),
-			"signer_signature": api.StringSchema(),
-			"event_id":         api.StringSchema(),
+			"tenant_id":                  api.StringSchema(),
+			"identity_id":                api.StringSchema(),
+			"deployment_scope":           api.StringSchema(),
+			"epoch":                      api.IntegerSchema(),
+			"algorithm":                  api.StringSchema(),
+			"handle":                     api.StringSchema(),
+			"public_key_der":             api.StringSchema(),
+			"request_id":                 api.StringSchema(),
+			"signer_signature":           api.StringSchema(),
+			"event_id":                   api.StringSchema(),
+			"attestation_algorithm":      api.StringSchema(),
+			"attestation_public_key_der": api.StringSchema(),
+			"attestation_signature":      api.StringSchema(),
 		}, "tenant_id", "identity_id", "deployment_scope", "epoch", "algorithm", "handle",
 			"public_key_der", "request_id", "signer_signature", "event_id"),
 		"PCASRecoveryRequest": api.ObjectSchema(map[string]*api.Schema{

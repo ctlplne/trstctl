@@ -17,6 +17,10 @@ import (
 // Tests may omit FloorDir for an interim in-memory floor and spent-token store;
 // the served signer supplies FloorDir so both survive restart.
 type Config struct {
+	// OnRecoveryAttestationKey receives the public half of the signer's
+	// recovery receipt attestation key once custody is bound. The signer binary
+	// prints it so custodians pin it from the signer host.
+	OnRecoveryAttestationKey func(crypto.PublicKey)
 	// SignerID identifies this signer; bound into signer attestations when an
 	// AttestSigner is set.
 	SignerID string
@@ -138,7 +142,7 @@ func NewProductionMinter(cfg Config) (*ProductionMinter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ProductionMinter{Minter: m}, nil
+	return &ProductionMinter{Minter: m, onRecoveryAttestationKey: cfg.OnRecoveryAttestationKey}, nil
 }
 
 // ProductionMinter is a succession minter for attachment to the isolated signer. It
@@ -150,7 +154,10 @@ type ProductionMinter struct {
 	*minter.Minter
 	pairedMu sync.Mutex
 	custody  signing.SignerCustody
-	kem      signing.KEMCustody
+	// onRecoveryAttestationKey receives the receipt attestation key once the
+	// signer's custody is bound.
+	onRecoveryAttestationKey func(crypto.PublicKey)
+	kem                      signing.KEMCustody
 }
 
 // UseSignerCustody binds the signer's key custody into this minter: predecessor
@@ -161,6 +168,11 @@ func (p *ProductionMinter) UseSignerCustody(c signing.SignerCustody) {
 	p.custody = c
 	p.SetPredecessorResolver(predecessorResolverAdapter{r: c})
 	p.SetSuccessorKeyStore(c)
+	if p.onRecoveryAttestationKey != nil {
+		if pub, err := p.RecoveryAttestationPublicKey(); err == nil {
+			p.onRecoveryAttestationKey(pub)
+		}
+	}
 }
 
 func (p *ProductionMinter) UseKEMCustody(c signing.KEMCustody) { p.kem = c }

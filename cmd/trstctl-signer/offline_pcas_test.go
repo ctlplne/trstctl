@@ -81,16 +81,36 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The signer's receipt attestation key, pinned by custodians from the
+	// signer host. The test stands in for the signer.
+	attestKey, err := crypto.NewSoftwareBackend().GenerateKey(succession.RecoveryAttestationAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestPath := filepath.Join(dir, "signer-attestation.json")
+	writeTestJSON(t, attestPath, recovery.Approver{ID: "signer-recovery-attestation", PubDER: attestKey.Public().DER})
+	attested, err := succession.RecoverySuccessorAttestationMessage(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.AttestationAlgorithm = string(succession.RecoveryAttestationAlgorithm)
+	prepared.AttestationPublicKeyDER = attestKey.Public().DER
+	prepared.AttestationSignature, err = attestKey.Sign(attested, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeTestJSON(t, successorPath, map[string]any{
 		"tenant_id": prepared.TenantID, "identity_id": prepared.IdentityID,
 		"deployment_scope": prepared.DeploymentScope, "epoch": prepared.Epoch,
 		"algorithm": prepared.Algorithm, "public_key_der": prepared.PublicKeyDER, "handle": prepared.Handle,
 		"request_id": prepared.RequestID, "signer_signature": prepared.SignerSignature,
-		"event_id": succession.RecoverySuccessorEventID("tenant-1", "identity-1", 1),
+		"event_id":              succession.RecoverySuccessorEventID("tenant-1", "identity-1", 1),
+		"attestation_algorithm": prepared.AttestationAlgorithm, "attestation_public_key_der": prepared.AttestationPublicKeyDER,
+		"attestation_signature": prepared.AttestationSignature,
 	})
 	statementPath := filepath.Join(dir, "statement.json")
 	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: chainPath, SuccessorFile: successorPath,
-		PinnedRootFile: filepath.Join(dir, "root.json"), Nonce: "incident-unique-1", Output: statementPath}); err != nil {
+		PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Nonce: "incident-unique-1", Output: statementPath}); err != nil {
 		t.Fatal(err)
 	}
 	var statement recovery.RecoveryStatement
@@ -131,7 +151,7 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 	for _, tc := range []struct{ key, id, out string }{{aKey, a.ID, aApproval}, {bKey, b.ID, bApproval}} {
 		if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "approve", StatementFile: statementPath, PrivateKey: tc.key,
 			ID: tc.id, PolicyFile: policyPath, ChainFile: chainPath, SuccessorFile: successorPath,
-			PinnedRootFile: filepath.Join(dir, "root.json"), Output: tc.out}); err != nil {
+			PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Output: tc.out}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -161,7 +181,7 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 	}
 	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "approve", StatementFile: statementPath, PrivateKey: rootKey,
 		ID: a.ID, PolicyFile: policyPath, ChainFile: chainPath, SuccessorFile: successorPath,
-		PinnedRootFile: filepath.Join(dir, "root.json"), Output: filepath.Join(dir, "wrong-key.json")}); err == nil {
+		PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Output: filepath.Join(dir, "wrong-key.json")}); err == nil {
 		t.Fatal("root key cannot impersonate a rostered custodian")
 	}
 	writeTestJSON(t, successorPath+".wrong", map[string]any{
@@ -169,7 +189,7 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 		"algorithm": "ECDSA-P384", "public_key_der": root.PubDER, "signer_signature": []byte("signed-receipt"), "event_id": "prepared-event",
 	})
 	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: chainPath, SuccessorFile: successorPath + ".wrong",
-		PinnedRootFile: filepath.Join(dir, "root.json"), Nonce: "x", Output: filepath.Join(dir, "wrong-statement.json")}); err == nil {
+		PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Nonce: "x", Output: filepath.Join(dir, "wrong-statement.json")}); err == nil {
 		t.Fatal("statement must reject another deployment scope")
 	}
 	writeTestJSON(t, successorPath+".forged", map[string]any{
@@ -180,8 +200,117 @@ func TestOfflinePCASRecoveryDistinctCustodiansAndExactSuccessor(t *testing.T) {
 		"event_id": succession.RecoverySuccessorEventID("tenant-1", "identity-1", 1),
 	})
 	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: chainPath, SuccessorFile: successorPath + ".forged",
-		PinnedRootFile: filepath.Join(dir, "root.json"), Nonce: "incident-unique-1", Output: filepath.Join(dir, "forged-statement.json")}); err == nil {
+		PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Nonce: "incident-unique-1", Output: filepath.Join(dir, "forged-statement.json")}); err == nil {
 		t.Fatal("statement must verify the prepared successor's signer signature")
+	}
+
+	// C0030: a key made outside the signer signs its own receipt. Without the
+	// pinned signer's attestation the custodians' tool refuses it.
+	outside, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsideReceipt := succession.RecoverySuccessorPreparedV1{TenantID: "tenant-1", IdentityID: "identity-1",
+		DeploymentScope: "qa-scope", Epoch: 1, Algorithm: string(crypto.ECDSAP256), PublicKeyDER: outside.Public().DER,
+		Handle: succession.TenantKeyHandle("tenant-1", "identity-1", 1), RequestID: "prepare-1"}
+	outsideMessage, err := succession.RecoverySuccessorSigningMessage(outsideReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outsideReceipt.SignerSignature, err = outside.Sign(outsideMessage, crypto.SignOptions{Hash: crypto.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	writeOutside := func(name string, algorithm string, publicDER, signature []byte) string {
+		path := filepath.Join(dir, name)
+		writeTestJSON(t, path, map[string]any{
+			"tenant_id": outsideReceipt.TenantID, "identity_id": outsideReceipt.IdentityID,
+			"deployment_scope": outsideReceipt.DeploymentScope, "epoch": outsideReceipt.Epoch,
+			"algorithm": outsideReceipt.Algorithm, "public_key_der": outsideReceipt.PublicKeyDER, "handle": outsideReceipt.Handle,
+			"request_id": outsideReceipt.RequestID, "signer_signature": outsideReceipt.SignerSignature,
+			"event_id":              succession.RecoverySuccessorEventID("tenant-1", "identity-1", 1),
+			"attestation_algorithm": algorithm, "attestation_public_key_der": publicDER, "attestation_signature": signature,
+		})
+		return path
+	}
+	outsideAttested, err := succession.RecoverySuccessorAttestationMessage(outsideReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfAttestation, err := outside.Sign(outsideAttested, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"no attestation":                writeOutside("outside-bare.json", "", nil, nil),
+		"attested by its own key":       writeOutside("outside-self.json", string(crypto.ECDSAP256), outside.Public().DER, selfAttestation),
+		"another receipt's attestation": writeOutside("outside-borrowed.json", prepared.AttestationAlgorithm, prepared.AttestationPublicKeyDER, prepared.AttestationSignature),
+	} {
+		if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: chainPath, SuccessorFile: path,
+			PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, Nonce: "incident-unique-1",
+			Output: filepath.Join(dir, "outside-statement.json")}); err == nil {
+			t.Fatalf("statement accepted a successor the pinned signer did not attest (%s)", name)
+		}
+	}
+	if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: chainPath, SuccessorFile: successorPath,
+		PinnedRootFile: filepath.Join(dir, "root.json"), Nonce: "incident-unique-1",
+		Output: filepath.Join(dir, "unpinned-statement.json")}); err == nil {
+		t.Fatal("statement ran without a pinned signer attestation key")
+	}
+
+	// A padded chain: unverified records after the genesis used to set the
+	// epoch by their count alone.
+	padded := func(name string, fields succession.CommitmentFields) string {
+		record, err := json.Marshal(succession.SuccessionRecord{Fields: fields, PredecessorAtt: []byte("unsigned"),
+			Possession: succession.PossessionProof{Kind: succession.ProofSuccessorSignature, Signature: []byte("unsigned")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		writeTestJSON(t, path, map[string]any{"identity_id": "identity-1", "genesis": genesis,
+			"trust_root_public_der": root.PubDER, "records": [][]byte{record}, "count": 1})
+		return path
+	}
+	base := succession.CommitmentFields{TenantID: "tenant-1", IdentityID: "identity-1", DeploymentScope: "qa-scope",
+		Epoch: 1, PredecessorEpoch: 0, PredecessorAlg: genesis.Algorithm, PredecessorPub: genesis.PublicKey,
+		SuccessorAlg: crypto.ECDSAP256, SuccessorPub: outside.Public().DER, HashAlg: succession.HashAlgSHA256}
+	recoveryFields := base
+	recoveryFields.RecordType = succession.RecordType("recovery")
+	laterPrepared := prepared
+	laterPrepared.Epoch, laterPrepared.Handle = 2, succession.TenantKeyHandle("tenant-1", "identity-1", 2)
+	laterMessage, err := succession.RecoverySuccessorSigningMessage(laterPrepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laterPrepared.SignerSignature, err = crypto.SignMessage(rootSigner, laterMessage); err != nil {
+		t.Fatal(err)
+	}
+	laterAttested, err := succession.RecoverySuccessorAttestationMessage(laterPrepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laterPrepared.AttestationSignature, err = attestKey.Sign(laterAttested, crypto.SignOptions{Hash: crypto.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	laterPath := filepath.Join(dir, "successor-epoch-2.json")
+	writeTestJSON(t, laterPath, map[string]any{
+		"tenant_id": laterPrepared.TenantID, "identity_id": laterPrepared.IdentityID,
+		"deployment_scope": laterPrepared.DeploymentScope, "epoch": laterPrepared.Epoch,
+		"algorithm": laterPrepared.Algorithm, "public_key_der": laterPrepared.PublicKeyDER, "handle": laterPrepared.Handle,
+		"request_id": laterPrepared.RequestID, "signer_signature": laterPrepared.SignerSignature,
+		"event_id":              succession.RecoverySuccessorEventID("tenant-1", "identity-1", 2),
+		"attestation_algorithm": laterPrepared.AttestationAlgorithm, "attestation_public_key_der": laterPrepared.AttestationPublicKeyDER,
+		"attestation_signature": laterPrepared.AttestationSignature,
+	})
+	for name, tc := range map[string]struct{ chain, roots string }{
+		"unsigned rotation record":                {padded("padded-rotation.json", base), ""},
+		"recovery record with no pinned root":     {padded("padded-recovery.json", recoveryFields), ""},
+		"recovery record the pinned root refused": {padded("padded-recovery-2.json", recoveryFields), filepath.Join(dir, "root.json")},
+	} {
+		if err := runOfflinePCASRecovery(pcasOfflineOptions{Mode: "statement", ChainFile: tc.chain, SuccessorFile: laterPath,
+			PinnedRootFile: filepath.Join(dir, "root.json"), PinnedAttestationFile: attestPath, PinnedRecoveryRootFiles: tc.roots,
+			Nonce: "incident-unique-1", Output: filepath.Join(dir, "padded-statement.json")}); err == nil {
+			t.Fatalf("statement accepted an inflated epoch from an unverified chain (%s)", name)
+		}
 	}
 }
 

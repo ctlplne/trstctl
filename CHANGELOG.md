@@ -3745,6 +3745,17 @@
   `appliance_key_generation`).
 
 ### Security
+- A recovery ceremony can now tell a key the signer holds from any other key. The
+  isolated signer attests every prepared recovery successor with its own
+  custody-only key and prints that key's public half at startup. The offline
+  `trstctl-signer --pcas-recovery-mode statement` and `approve` steps need it as
+  `--pcas-recovery-pinned-attestation` and refuse a successor it did not attest.
+  They also verify every chain record from the pinned genesis to the head instead
+  of counting them, and need `--pcas-recovery-pinned-recovery-roots` when the
+  chain already holds a recovery. Before, a compromised control plane could hand
+  custodians its own key at a chosen epoch and collect a valid quorum for it.
+  **Upgrade note:** custodians must pin the signer attestation key from the signer
+  host before the next ceremony; the two steps fail without it.
 - One tenant can no longer fill a shared key device. A tenant may hold a limited
   number of managed keys under each provider: 4 on `tpm2`, 16 on `yubihsm2`, 32 on
   `pkcs11` and 100 on a cloud provider, or the value in

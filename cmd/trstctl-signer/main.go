@@ -79,6 +79,8 @@ func main() {
 	pcasRecoveryChain := flag.String("pcas-recovery-chain", "", "public current PCAS chain JSON")
 	pcasRecoverySuccessor := flag.String("pcas-recovery-successor", "", "public signer-prepared successor JSON")
 	pcasRecoveryPinnedRoot := flag.String("pcas-recovery-pinned-root", "", "independently pinned genesis trust-root public entry")
+	pcasRecoveryPinnedAttestation := flag.String("pcas-recovery-pinned-attestation", "", "signer recovery attestation key entry copied from the signer host's startup log")
+	pcasRecoveryPinnedRecoveryRoots := flag.String("pcas-recovery-pinned-recovery-roots", "", "comma-separated recovery trust-root entries pinned at enrollment; needed when the chain holds a recovery record")
 	pcasRecoveryStatement := flag.String("pcas-recovery-statement", "", "public statement JSON for approve or assemble")
 	pcasRecoveryRosterSignature := flag.String("pcas-recovery-roster-signature", "", "root-signed roster JSON for assemble")
 	pcasRecoveryApprovals := flag.String("pcas-recovery-approvals", "", "JSON array of separately produced custodian approvals")
@@ -193,6 +195,7 @@ func main() {
 				PrivateKey: *pcasRecoveryKey, PrivateOut: *pcasRecoveryPrivateOut, PublicOut: *pcasRecoveryPublicOut,
 				PolicyFile: *pcasRecoveryPolicy, CurrentPolicyFile: *pcasRecoveryCurrentPolicy, ChainFile: *pcasRecoveryChain, SuccessorFile: *pcasRecoverySuccessor,
 				PinnedRootFile: *pcasRecoveryPinnedRoot, StatementFile: *pcasRecoveryStatement,
+				PinnedAttestationFile: *pcasRecoveryPinnedAttestation, PinnedRecoveryRootFiles: *pcasRecoveryPinnedRecoveryRoots,
 				RosterSignatureFile: *pcasRecoveryRosterSignature, ApprovalsFile: *pcasRecoveryApprovals,
 				Nonce: *pcasRecoveryNonce, Output: *pcasRecoveryOutput}); err != nil {
 				fmt.Fprintf(os.Stderr, "trstctl-signer: PCAS recovery ceremony: %v\n", err)

@@ -167,7 +167,7 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "nhi.recovery.policy.configured":
 		return shape(`{"tenant_id":"","identity_id":"","threshold":1,"roster":[{"ID":"","PubDER":""}],"trust_root_der":""}`), true
 	case "nhi.recovery.successor.prepared":
-		return shape(`{"tenant_id":"","identity_id":"","epoch":1,"algorithm":"","handle":"","public_key_der":"","deployment_scope":"","request_id":"","signer_signature":""}`), true
+		return shape(`{"tenant_id":"","identity_id":"","epoch":1,"algorithm":"","handle":"","public_key_der":"","deployment_scope":"","request_id":"","signer_signature":"","attestation_algorithm":"","attestation_public_key_der":"","attestation_signature":""}`), true
 	case "nhi.recovery.recorded":
 		return shape(`{"tenant_id":"","identity_id":"","epoch":1,"request_id":"","request_digest":"","trust_root_der":"","record_json":""}`), true
 	case "nhi.recovery.proof.issued":

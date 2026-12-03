@@ -628,11 +628,35 @@ func (s *service) GetRecoverySuccessor(ctx context.Context, tenantID, identityID
 		return RecoverySuccessorResponse{}, api.ErrStatus(http.StatusConflict,
 			"isolated signer key differs from prepared recovery receipt")
 	}
+	if len(prepared.AttestationSignature) == 0 {
+		// A receipt recorded before the signer attested its receipts. The
+		// signer reads the same key back and attests it now; the recorded
+		// event is unchanged.
+		encoded, err := s.kem.PrepareRecoverySuccessor(ctx, signing.RecoveryPrepareRequest{
+			TenantID: tenantID, IdentityID: identityID, Epoch: epoch,
+			Algorithm: crypto.Algorithm(prepared.Algorithm), DeploymentScope: prepared.DeploymentScope,
+			RequestID: prepared.RequestID,
+		})
+		if err != nil {
+			return RecoverySuccessorResponse{}, api.ErrStatus(http.StatusServiceUnavailable,
+				"isolated recovery signer could not attest the prepared successor")
+		}
+		var attested succession.RecoverySuccessorPreparedV1
+		if err := json.Unmarshal(encoded, &attested); err != nil || attested.Handle != prepared.Handle ||
+			!bytes.Equal(attested.PublicKeyDER, prepared.PublicKeyDER) || attested.Algorithm != prepared.Algorithm {
+			return RecoverySuccessorResponse{}, api.ErrStatus(http.StatusConflict,
+				"isolated signer key differs from prepared recovery receipt")
+		}
+		prepared.AttestationAlgorithm, prepared.AttestationPublicKeyDER, prepared.AttestationSignature =
+			attested.AttestationAlgorithm, attested.AttestationPublicKeyDER, attested.AttestationSignature
+	}
 	return RecoverySuccessorResponse{
 		TenantID: prepared.TenantID, IdentityID: prepared.IdentityID, DeploymentScope: prepared.DeploymentScope,
 		Epoch: prepared.Epoch, Algorithm: prepared.Algorithm, Handle: prepared.Handle,
 		PublicKeyDER: prepared.PublicKeyDER, RequestID: prepared.RequestID,
 		SignerSignature: prepared.SignerSignature, EventID: eventID,
+		AttestationAlgorithm: prepared.AttestationAlgorithm, AttestationPublicKeyDER: prepared.AttestationPublicKeyDER,
+		AttestationSignature: prepared.AttestationSignature,
 	}, nil
 }
 

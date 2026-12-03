@@ -4816,6 +4816,10 @@ export const messages = {
   "pcas.recovery.tenant": { defaultMessage: "Signed tenant", description: "PCAS recovery prepared-key tenant binding." },
   "pcas.recovery.preparedKey": { defaultMessage: "Prepared public key (base64 DER)", description: "PCAS recovery prepared public key." },
   "pcas.recovery.signedReceipt": { defaultMessage: "Signed preparation event and signature", description: "PCAS recovery signer receipt." },
+  "pcas.recovery.signerAttestation": {
+    defaultMessage: "Attested by signer key (compare with the key pinned from the signer host)",
+    description: "PCAS recovery signer attestation public key.",
+  },
   "pcas.recovery.prepareError": { defaultMessage: "Could not prepare the successor key.", description: "PCAS recovery preparation error fallback." },
   "pcas.recovery.requestTitle": { defaultMessage: "Submit threshold recovery", description: "PCAS recovery request heading." },
   "pcas.recovery.authorizationHelp": {

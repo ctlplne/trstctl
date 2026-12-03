@@ -1008,6 +1008,15 @@
           "algorithm": {
             "type": "string"
           },
+          "attestation_algorithm": {
+            "type": "string"
+          },
+          "attestation_public_key_der": {
+            "type": "string"
+          },
+          "attestation_signature": {
+            "type": "string"
+          },
           "deployment_scope": {
             "type": "string"
           },

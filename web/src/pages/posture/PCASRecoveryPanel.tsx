@@ -515,6 +515,11 @@ export function PCASRecoveryPanel({ identityID }: { identityID: string }) {
                 {t("pcas.recovery.signedReceipt")}: <code className="break-all">{successor.data.event_id}</code> ·{" "}
                 <code className="break-all">{successor.data.signer_signature}</code>
               </p>
+              {successor.data.attestation_public_key_der ? (
+                <p>
+                  {t("pcas.recovery.signerAttestation")}: <code className="break-all">{successor.data.attestation_public_key_der}</code>
+                </p>
+              ) : null}
             </div>
           ) : null}
           {readPrepared && successor.errorValue instanceof ApiError && successor.errorValue.status === 404 ? (

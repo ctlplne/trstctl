@@ -120,6 +120,43 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 	if err := succession.VerifyRecoverySuccessorPrepared(receipt); err != nil {
 		t.Fatalf("typed recovery receipt: %v", err)
 	}
+	// C0030: the receipt carries the signer's own attestation, made with a
+	// custody-only key no request can sign with. A key made outside the signer
+	// can sign its own receipt but cannot obtain that attestation.
+	attestor, err := restarted.SignerForHandle(context.Background(), succession.RecoveryAttestationHandle)
+	if err != nil {
+		t.Fatalf("signer attestation key readback: %v", err)
+	}
+	if err := succession.VerifyRecoverySuccessorAttestation(receipt, attestor.Public().DER); err != nil {
+		t.Fatalf("signer attestation over its own receipt: %v", err)
+	}
+	_, err = attestor.SignDigest(crypto.SHA256Sum([]byte("attacker digest")), crypto.SignOptions{Hash: crypto.SHA256})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("attestation key generic Sign available: %v", err)
+	}
+	outside, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := receipt
+	forged.PublicKeyDER, forged.AttestationSignature = outside.Public().DER, nil
+	message, err := succession.RecoverySuccessorSigningMessage(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forged.SignerSignature, err = outside.Sign(message, crypto.SignOptions{Hash: crypto.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	if err := succession.VerifyRecoverySuccessorPrepared(forged); err != nil {
+		t.Fatalf("an outside key can still sign its own receipt: %v", err)
+	}
+	if err := succession.VerifyRecoverySuccessorAttestation(forged, attestor.Public().DER); err == nil {
+		t.Fatal("a self-signed receipt for an outside key passed as signer-attested")
+	}
+	forged.AttestationSignature = receipt.AttestationSignature
+	if err := succession.VerifyRecoverySuccessorAttestation(forged, attestor.Public().DER); err == nil {
+		t.Fatal("an attestation for the signer's key verified for an outside key")
+	}
 	recoveryKey, err := restarted.SignerForHandle(context.Background(), receipt.Handle)
 	if err != nil {
 		t.Fatal(err)

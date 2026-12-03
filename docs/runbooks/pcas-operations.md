@@ -321,6 +321,22 @@ from the original verified chain as a separate, independently pinned public
 entry; it may differ from the recovery root. Keep these roots distinct in the
 operator record.
 
+Every custodian also pins the **signer's recovery attestation key**. The
+isolated signer creates this key in its own custody and prints it each time it
+starts, on the signer host's own log:
+
+```text
+trstctl-signer: PCAS recovery attestation key (pin with the genesis root): {"ID":"signer-recovery-attestation","PubDER":"..."}
+```
+
+Save that JSON object as `pinned-signer-attestation.json` when the custodian is
+enrolled, and copy it from the signer host, not from the control plane or the
+console. The signer signs every prepared successor with this key, and no request
+can make it sign anything else. It is what tells a key the signer generated and
+holds apart from a key somebody else made. If the signer's key store is replaced
+the line shows a new key: pin it again only after confirming the change with the
+signer's operator.
+
 After reading the current policy, chain and prepared successor through the API
 or CLI into public JSON files, produce the exact statement:
 
@@ -329,13 +345,20 @@ trstctl-signer --pcas-recovery-mode statement \
   --pcas-recovery-chain chain.json \
   --pcas-recovery-successor successor.json \
   --pcas-recovery-pinned-root pinned-genesis-root.json \
+  --pcas-recovery-pinned-attestation pinned-signer-attestation.json \
   --pcas-recovery-output statement.json
 ```
 
 This refuses a chain whose genesis signature does not verify under the pinned
 root, a changed tenant, identity or scope, a successor that is not the next
-epoch, an altered first-writer event ID, or an invalid signature made with the
-prepared successor key. The public GET readback includes the tenant ID because
+epoch, an altered first-writer event ID, an invalid signature made with the
+prepared successor key, or a successor the pinned signer key did not attest. It
+also checks every record from the genesis to the head: each must follow the one
+before it and carry valid signatures, so a padded or shortened list cannot move
+the epoch. When the chain already holds a recovery record, add
+`--pcas-recovery-pinned-recovery-roots` with the recovery root entries recorded
+at enrollment (comma-separated when the root was replaced since); a recovery no
+pinned root authorized is refused. The public GET readback includes the tenant ID because
 it is part of the bytes the isolated signer signed.
 The statement contains a fresh nonce. The recovery root signs the exact ordered
 roster and threshold; each custodian then signs the same statement with their
@@ -350,13 +373,14 @@ trstctl-signer --pcas-recovery-mode approve \
   --pcas-recovery-chain chain.json \
   --pcas-recovery-successor successor.json \
   --pcas-recovery-pinned-root pinned-genesis-root.json \
+  --pcas-recovery-pinned-attestation pinned-signer-attestation.json \
   --pcas-recovery-id custodian-a --pcas-recovery-key custodian-a.key \
   --pcas-recovery-output custodian-a-approval.json
 ```
 
-Each custodian independently checks the pinned genesis and the prepared
-successor's signature, then derives the same statement before their own key
-signs.
+Each custodian independently checks the pinned genesis, every chain record, and
+the signer's attestation over the prepared successor, then derives the same
+statement before their own key signs.
 Repeat approval on another custodian's machine. Combine only the **public**
 approval documents into a JSON array, for example with `jq -s` over their
 paths, then assemble and verify the quorum before submitting:

@@ -338,8 +338,10 @@ func TestSignerBinaryBootsWithExternalKMSWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glob KMS-backed sealed keys: %v", err)
 	}
-	if len(sealedFiles) != 1 {
-		t.Fatalf("KMS-backed signer wrote %d sealed key files, want 1: %v", len(sealedFiles), sealedFiles)
+	// The requested key, and the signer's own recovery receipt attestation key
+	// that it creates at startup.
+	if len(sealedFiles) != 2 {
+		t.Fatalf("KMS-backed signer wrote %d sealed key files, want 2: %v", len(sealedFiles), sealedFiles)
 	}
 	sealed, err := os.ReadFile(sealedFiles[0])
 	if err != nil {
