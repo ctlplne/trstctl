@@ -4,7 +4,7 @@
 #
 # GitHub cannot require a schedule-only job as a pull-request status check, so
 # this script runs as the per-PR "scheduled gates / nightly freshness" job and
-# FAILS CLOSED unless the latest completed scheduled CI run:
+# FAILS CLOSED unless the latest completed scheduled or manually dispatched CI run:
 #   1. exists,
 #   2. is fresh (updated within TRSTCTL_SCHEDULED_GATES_MAX_AGE_HOURS, default 26),
 #   3. concluded success, and
@@ -48,7 +48,13 @@ fetch_runs_json() {
 		echo "GITHUB_REPOSITORY or TRSTCTL_SCHEDULED_GATES_REPO is required" >&2
 		exit 2
 	fi
-	gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=10"
+	local scheduled dispatched
+	scheduled="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=10")"
+	dispatched="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&per_page=10")"
+	jq -cn --argjson scheduled "$scheduled" --argjson dispatched "$dispatched" '
+		if ($scheduled.workflow_runs | type) == "array" and ($dispatched.workflow_runs | type) == "array" then
+			{workflow_runs: ($scheduled.workflow_runs + $dispatched.workflow_runs)}
+		else error("CI runs response has no workflow_runs array") end'
 }
 
 fetch_jobs_json() { # $1 = run id
@@ -61,9 +67,9 @@ fetch_jobs_json() { # $1 = run id
 }
 
 runs="$(fetch_runs_json)"
-latest="$(printf '%s' "$runs" | jq -c '[.workflow_runs[]? | select(.event == "schedule" and .status == "completed")] | sort_by(.updated_at) | last // empty')"
+latest="$(printf '%s' "$runs" | jq -c '[.workflow_runs[]? | select((.event == "schedule" or .event == "workflow_dispatch") and .status == "completed")] | sort_by(.updated_at) | last // empty')"
 if [ -z "$latest" ] || [ "$latest" = "null" ]; then
-	echo "FAIL: no completed scheduled CI run exists — run the nightly (or workflow_dispatch ci.yml) once before merging (OPS-CI-105/106/107)" >&2
+	echo "FAIL: no completed scheduled or dispatched CI run exists — run the nightly or dispatch ci.yml before merging (OPS-CI-105/106/107)" >&2
 	exit 1
 fi
 

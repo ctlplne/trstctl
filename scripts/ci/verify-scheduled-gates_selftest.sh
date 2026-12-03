@@ -66,6 +66,27 @@ run_verifier >/dev/null || { echo "FAIL: fresh green nightly was rejected" >&2; 
 jq -e '.failures == 0 and .run_id == 4242' "$tmp/receipt.json" >/dev/null \
 	|| { echo "FAIL: green receipt is wrong" >&2; exit 1; }
 
+# A manually dispatched full CI run executes the same promoted gates and can
+# refresh their evidence after a canceled nightly.
+printf '{"workflow_runs":[{"id":4243,"event":"workflow_dispatch","status":"completed","conclusion":"success","updated_at":"%s"}]}' "$fresh" > "$tmp/runs.json"
+jobs_all_green
+run_verifier >/dev/null || { echo "FAIL: fresh green dispatched gates were rejected" >&2; exit 1; }
+jq -e '.failures == 0 and .run_id == 4243' "$tmp/receipt.json" >/dev/null \
+	|| { echo "FAIL: dispatched gate receipt is wrong" >&2; exit 1; }
+jobs_missing_one
+if run_verifier >/dev/null 2>&1; then
+	echo "FAIL: dispatched run with a missing promoted gate was accepted" >&2; exit 1
+fi
+jobs_all_green
+printf '{"workflow_runs":[{"id":4243,"event":"workflow_dispatch","status":"in_progress","conclusion":null,"updated_at":"%s"}]}' "$fresh" > "$tmp/runs.json"
+if run_verifier >/dev/null 2>&1; then
+	echo "FAIL: incomplete dispatched run was accepted" >&2; exit 1
+fi
+printf '{"workflow_runs":[{"id":4243,"event":"workflow_dispatch","status":"completed","conclusion":"failure","updated_at":"%s"}]}' "$fresh" > "$tmp/runs.json"
+if run_verifier >/dev/null 2>&1; then
+	echo "FAIL: failed dispatched run was accepted" >&2; exit 1
+fi
+
 # 2. Stale nightly FAILS.
 runs "$stale" success; jobs_all_green
 if run_verifier >/dev/null 2>&1; then
@@ -101,8 +122,16 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$#" -eq 2 && "$1" == api ]]; then
+	case "$2" in
+		repos/example/repo/actions/workflows/ci.yml/runs\?event=schedule\&status=completed\&per_page=10)
+			cat "$TRSTCTL_SCHEDULED_GATES_LIVE_SCHEDULED_JSON"; exit 0 ;;
+		repos/example/repo/actions/workflows/ci.yml/runs\?event=workflow_dispatch\&status=completed\&per_page=10)
+			cat "$TRSTCTL_SCHEDULED_GATES_LIVE_DISPATCHED_JSON"; exit 0 ;;
+	esac
+fi
 [[ "$#" -eq 7 && "$1" == api && "$2" == --paginate &&
-   "$3" == repos/example/repo/actions/runs/4242/jobs && "$4" == -X &&
+   ("$3" == repos/example/repo/actions/runs/4242/jobs || "$3" == repos/example/repo/actions/runs/4243/jobs) && "$4" == -X &&
    "$5" == GET && "$6" == -f && "$7" == per_page=100 ]] || exit 2
 cat "$TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON"
 EOF
@@ -122,6 +151,31 @@ if TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON="$tmp/jobs.json" \
 	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
 	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null 2>&1; then
 	echo "FAIL: malformed jobs response was accepted" >&2; exit 1
+fi
+
+# The live lookup must fetch both event types and use the newest completed
+# full-gate run, including a dispatched run after a canceled schedule.
+printf '{"workflow_runs":[{"id":4242,"event":"schedule","status":"completed","conclusion":"cancelled","updated_at":"%s"}]}' "$stale" > "$tmp/scheduled.json"
+printf '{"workflow_runs":[{"id":4243,"event":"workflow_dispatch","status":"completed","conclusion":"success","updated_at":"%s"}]}' "$fresh" > "$tmp/dispatched.json"
+jobs_all_green
+TRSTCTL_SCHEDULED_GATES_LIVE_SCHEDULED_JSON="$tmp/scheduled.json" \
+	TRSTCTL_SCHEDULED_GATES_LIVE_DISPATCHED_JSON="$tmp/dispatched.json" \
+	TRSTCTL_SCHEDULED_GATES_LIVE_JOBS_JSON="$tmp/jobs.json" \
+	TRSTCTL_SCHEDULED_GATES_REPO=example/repo \
+	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
+	TRSTCTL_SCHEDULED_GATES_RECEIPT="$tmp/receipt.json" \
+	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null || {
+	echo "FAIL: live dispatched gate lookup rejected a complete green run" >&2; exit 1;
+}
+jq -e '.run_id == 4243 and .failures == 0' "$tmp/receipt.json" >/dev/null \
+	|| { echo "FAIL: live dispatched gate receipt is wrong" >&2; exit 1; }
+printf '{"message":"Not Found","status":"404"}\n' > "$tmp/dispatched.json"
+if TRSTCTL_SCHEDULED_GATES_LIVE_SCHEDULED_JSON="$tmp/scheduled.json" \
+	TRSTCTL_SCHEDULED_GATES_LIVE_DISPATCHED_JSON="$tmp/dispatched.json" \
+	TRSTCTL_SCHEDULED_GATES_REPO=example/repo \
+	TRSTCTL_SCHEDULED_GATES_NOW="$now" \
+	PATH="$tmp/bin:$PATH" bash "$verifier" >/dev/null 2>&1; then
+	echo "FAIL: malformed CI runs response was accepted" >&2; exit 1
 fi
 
 echo ">> verify-scheduled-gates selftest: fail-closed in all directions"
