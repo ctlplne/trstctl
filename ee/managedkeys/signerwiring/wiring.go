@@ -55,12 +55,15 @@ type managedKeyConfig struct {
 	// TenantProviders is control-plane policy. A shared configuration may
 	// carry it; the signer holds every listed provider regardless.
 	TenantProviders []tenantProviderPin `json:"tenant_providers,omitempty"`
-	AWS             awsConfig           `json:"aws,omitempty"`
-	Azure           cloudTokenConfig    `json:"azure,omitempty"`
-	GCP             gcpConfig           `json:"gcp,omitempty"`
-	PKCS11          pkcs11Config        `json:"pkcs11,omitempty"`
-	TPM2            tpm2Config          `json:"tpm2,omitempty"`
-	YubiHSM2        pkcs11Config        `json:"yubihsm2,omitempty"`
+	// TenantKeyLimits caps one tenant's keys under each provider. The signer
+	// enforces it against its own ownership records.
+	TenantKeyLimits map[string]int   `json:"tenant_key_limits,omitempty"`
+	AWS             awsConfig        `json:"aws,omitempty"`
+	Azure           cloudTokenConfig `json:"azure,omitempty"`
+	GCP             gcpConfig        `json:"gcp,omitempty"`
+	PKCS11          pkcs11Config     `json:"pkcs11,omitempty"`
+	TPM2            tpm2Config       `json:"tpm2,omitempty"`
+	YubiHSM2        pkcs11Config     `json:"yubihsm2,omitempty"`
 }
 
 type tenantProviderPin struct {
@@ -189,6 +192,7 @@ func ProviderOption(path, journalDir string) (signing.ServerOption, error) {
 	// A169-L2: each workload-identity provider exchanges its token as the
 	// signer starts, and Health reports whether it could.
 	return signing.CombineServerOptions(signing.WithManagedKeyProviders(journalDir, providers),
+		signing.WithManagedKeyTenantLimits(cfg.TenantKeyLimits),
 		signing.WithManagedKeyReadinessProbes(probes)), nil
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/managedkeystate"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -55,12 +56,16 @@ type ManagedKeys struct {
 	// TenantProviders pins a tenant's managed keys to one listed provider; an
 	// unpinned tenant chooses per key among the listed providers.
 	TenantProviders []ManagedKeyTenantProvider `json:"tenant_providers,omitempty"`
-	AWS             ManagedKeysAWSKMS          `json:"aws,omitempty"`
-	Azure           ManagedKeysAzureKV         `json:"azure,omitempty"`
-	GCP             ManagedKeysGCPKMS          `json:"gcp,omitempty"`
-	PKCS11          ManagedKeysPKCS11HSM       `json:"pkcs11,omitempty"`
-	TPM2            ManagedKeysTPM2            `json:"tpm2,omitempty"`
-	YubiHSM2        ManagedKeysPKCS11HSM       `json:"yubihsm2,omitempty"`
+	// TenantKeyLimits caps, per provider, the keys one tenant may hold there
+	// plus its generations in flight. A provider with no entry uses a default
+	// sized to the provider (managedkeystate.DefaultTenantKeyLimit).
+	TenantKeyLimits map[string]int       `json:"tenant_key_limits,omitempty"`
+	AWS             ManagedKeysAWSKMS    `json:"aws,omitempty"`
+	Azure           ManagedKeysAzureKV   `json:"azure,omitempty"`
+	GCP             ManagedKeysGCPKMS    `json:"gcp,omitempty"`
+	PKCS11          ManagedKeysPKCS11HSM `json:"pkcs11,omitempty"`
+	TPM2            ManagedKeysTPM2      `json:"tpm2,omitempty"`
+	YubiHSM2        ManagedKeysPKCS11HSM `json:"yubihsm2,omitempty"`
 }
 
 // ManagedKeyTenantProvider pins one tenant's managed keys to one provider.
@@ -299,6 +304,14 @@ func validateManagedKeys(m ManagedKeys) []error {
 	}
 	for _, provider := range providers {
 		errs = append(errs, validateManagedKeyProvider(m, provider)...)
+	}
+	for name, limit := range m.TenantKeyLimits {
+		if !slices.Contains(providers, normalizeManagedKeyProvider(name)) {
+			errs = append(errs, fmt.Errorf("managed_keys.tenant_key_limits names %q, which is not a configured provider", name))
+		}
+		if limit < 1 || limit > managedkeystate.MaxTenantKeyLimit {
+			errs = append(errs, fmt.Errorf("managed_keys.tenant_key_limits[%q] must be between 1 and %d", name, managedkeystate.MaxTenantKeyLimit))
+		}
 	}
 	pinned := map[string]bool{}
 	for i, pin := range m.TenantProviders {

@@ -4371,6 +4371,7 @@ func applyManagedKeysEnv(getenv func(string) string, m *ManagedKeys) {
 	setString(getenv, "TRSTCTL_MANAGED_KEYS_PROVIDER", &m.Provider)
 	setCSV(getenv, "TRSTCTL_MANAGED_KEYS_PROVIDERS", &m.Providers)
 	setManagedKeyTenantProviders(getenv, "TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS", &m.TenantProviders)
+	setManagedKeyTenantKeyLimits(getenv, "TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS", &m.TenantKeyLimits)
 	setString(getenv, "TRSTCTL_MANAGED_KEYS_AWS_REGION", &m.AWS.Region)
 	setString(getenv, "TRSTCTL_MANAGED_KEYS_AWS_ENDPOINT", &m.AWS.Endpoint)
 	setBool(getenv, "TRSTCTL_MANAGED_KEYS_AWS_ALLOW_INSECURE_LOOPBACK", &m.AWS.AllowInsecureLoopback)
@@ -4841,6 +4842,22 @@ func setManagedKeyTenantProviders(getenv func(string) string, key string, dst *[
 	for _, pair := range splitCSV(v) {
 		tenantID, provider, _ := strings.Cut(pair, ":")
 		out = append(out, ManagedKeyTenantProvider{TenantID: strings.TrimSpace(tenantID), Provider: strings.TrimSpace(provider)})
+	}
+	*dst = out
+}
+
+// setManagedKeyTenantKeyLimits reads comma-separated provider:limit pairs. A
+// malformed limit is kept as zero so validation names it.
+func setManagedKeyTenantKeyLimits(getenv func(string) string, key string, dst *map[string]int) {
+	v := getenv(key)
+	if v == "" {
+		return
+	}
+	out := map[string]int{}
+	for _, pair := range splitCSV(v) {
+		provider, limit, _ := strings.Cut(pair, ":")
+		n, _ := strconv.Atoi(strings.TrimSpace(limit))
+		out[strings.TrimSpace(provider)] = n
 	}
 	*dst = out
 }

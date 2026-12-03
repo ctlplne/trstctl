@@ -1253,7 +1253,10 @@ the control plane exposes:
   writing state or calling the signer/provider, then name the later execution effects
   and verification evidence;
 - `POST /api/v1/managed-keys` — create a non-extractable KMS/HSM-resident signing key
-  (`extractable: false`; no private material returned);
+  (`extractable: false`; no private material returned). One tenant may hold a
+  limited number of keys under each provider (4 on `tpm2`, 16 on `yubihsm2`, 32 on
+  `pkcs11`, 100 on a cloud provider, or `managed_keys.tenant_key_limits`); at the
+  limit the request answers `409` until a key is zeroized;
 - `GET /api/v1/managed-keys` — read the tenant's event-projected key inventory with
   bounded cursor pagination, including keys from providers used before a deployment
   configuration change. A cloud KMS key (AWS KMS, Azure Key Vault/Managed HSM, GCP

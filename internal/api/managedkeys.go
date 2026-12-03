@@ -104,6 +104,9 @@ var (
 	// ErrManagedKeyProviderNotAllowed means the deployment does not run the
 	// provider, or the tenant's keys are pinned to another one (A199).
 	ErrManagedKeyProviderNotAllowed = errors.New("managedkeys: provider is not available to this tenant")
+	// ErrManagedKeyLimitReached means the tenant already holds its share of
+	// the provider's key space.
+	ErrManagedKeyLimitReached = errors.New("managedkeys: the tenant's key limit for this provider is reached")
 	// ErrManagedKeyAmbiguous means a key handle exists under two providers and
 	// the request did not name which.
 	ErrManagedKeyAmbiguous = errors.New("managedkeys: key handle exists under several providers")
@@ -690,6 +693,8 @@ func mapManagedKeyError(err error) error {
 		return errStatus(http.StatusBadRequest, "key_id is required")
 	case errors.Is(err, ErrManagedKeyProviderNotAllowed):
 		return errStatus(http.StatusConflict, "this provider is not available to this tenant; review custody and preview again")
+	case errors.Is(err, ErrManagedKeyLimitReached):
+		return errStatus(http.StatusConflict, "This tenant holds as many managed keys under this provider as it is allowed, counting keys that are superseded, revoked or still being generated. Zeroize keys it no longer needs, or ask the deployment operator to raise managed_keys.tenant_key_limits.")
 	case errors.Is(err, ErrManagedKeyAmbiguous):
 		return errStatus(http.StatusConflict, "this key handle exists under more than one provider; name the provider")
 	default:

@@ -71,6 +71,40 @@ func WithManagedKeyProviders(journalDir string, providers map[string]crypto.Remo
 	}
 }
 
+// WithManagedKeyTenantLimits sets, per provider, how many keys one tenant may
+// hold there. The control plane enforces the same limit before it asks; the
+// signer holds it too, so a control plane that asks anyway cannot let one
+// tenant fill a provider every tenant shares. A provider with no entry uses
+// managedkeystate.DefaultTenantKeyLimit.
+func WithManagedKeyTenantLimits(limits map[string]int) ServerOption {
+	return func(s *Server) {
+		if s.managedKeys == nil {
+			return
+		}
+		s.managedKeys.mu.Lock()
+		defer s.managedKeys.mu.Unlock()
+		s.managedKeys.tenantLimits = make(map[string]int, len(limits))
+		for name, limit := range limits {
+			s.managedKeys.tenantLimits[name] = limit
+		}
+	}
+}
+
+// errManagedKeyTenantLimit refuses a generation past the tenant's share.
+var errManagedKeyTenantLimit = errors.New("the tenant holds as many keys under this provider as it is allowed")
+
+// tenantHoldsLimit reports whether tenantID already owns its share of
+// provider's key space. The caller holds r.mu.
+func (r *managedKeyRuntime) tenantHoldsLimit(tenantID, provider string) bool {
+	held := 0
+	for _, owner := range r.owners {
+		if owner.TenantID == tenantID && owner.Provider == provider && managedkeystate.HoldsProviderCapacity(owner.State) {
+			held++
+		}
+	}
+	return held >= managedkeystate.TenantKeyLimit(r.tenantLimits, provider)
+}
+
 type managedKeyRuntime struct {
 	mu        sync.Mutex
 	root      string
@@ -82,6 +116,7 @@ type managedKeyRuntime struct {
 	volatileSigns map[string]managedKeySignRecord
 	usedNonces    map[string]int64
 	loadErr       error
+	tenantLimits  map[string]int
 }
 
 type managedKeyOwner struct {
@@ -611,6 +646,9 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 		}
 		return managedKeyJournalResult{Provider: req.Provider, KeyID: req.KeyID, Algorithm: req.Algorithm, PublicDER: bytes.Clone(owner.PublicDER), State: "verified"}, nil
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE:
+		if req.TenantID != "" && r.tenantHoldsLimit(req.TenantID, req.Provider) {
+			return managedKeyJournalResult{}, errManagedKeyTenantLimit
+		}
 		var signer crypto.Signer
 		var next crypto.KeyRef
 		var err error

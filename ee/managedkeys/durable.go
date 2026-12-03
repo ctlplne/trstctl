@@ -70,11 +70,14 @@ type ProviderSelection struct {
 	Default string
 	Enabled []string
 	Tenants map[string]string
+	// KeyLimits caps, per provider, the keys one tenant may hold there.
+	KeyLimits map[string]int
 }
 
 // SelectionFromConfig is the deployment's managed_keys provider selection.
 func SelectionFromConfig(cfg config.ManagedKeys) ProviderSelection {
-	selection := ProviderSelection{Default: cfg.DefaultProvider(), Enabled: cfg.EnabledProviders(), Tenants: map[string]string{}}
+	selection := ProviderSelection{Default: cfg.DefaultProvider(), Enabled: cfg.EnabledProviders(), Tenants: map[string]string{},
+		KeyLimits: cfg.TenantKeyLimits}
 	for _, pin := range cfg.TenantProviders {
 		selection.Tenants[pin.TenantID] = pin.Provider
 	}
@@ -83,7 +86,7 @@ func SelectionFromConfig(cfg config.ManagedKeys) ProviderSelection {
 
 // normalized is the selection in durable provider names.
 func (p ProviderSelection) normalized() ProviderSelection {
-	out := ProviderSelection{Default: normalizeProvider(p.Default), Tenants: make(map[string]string, len(p.Tenants))}
+	out := ProviderSelection{Default: normalizeProvider(p.Default), Tenants: make(map[string]string, len(p.Tenants)), KeyLimits: p.KeyLimits}
 	for _, name := range p.Enabled {
 		if name = normalizeProvider(name); name != "" && !slices.Contains(out.Enabled, name) {
 			out.Enabled = append(out.Enabled, name)
@@ -366,6 +369,14 @@ func (s *durableService) submit(ctx context.Context, tenantID, requestedProvider
 				return store.ErrApprovalDrifted
 			}
 		}
+		if action == ActionGenerate {
+			// C0080: a provider's key space is shared by every tenant. Refuse
+			// before the event exists, so a refused request leaves no command.
+			if err := s.store.ReserveManagedKeySlotTx(ctx, tx, tenantID, command.Provider,
+				managedkeystate.TenantKeyLimit(s.selection.KeyLimits, command.Provider), eventTime); err != nil {
+				return err
+			}
+		}
 		event, err := s.log.Append(ctx, events.Event{
 			ID: eventID, Type: projections.EventManagedKeyCommandRequested,
 			TenantID: tenantID, Time: eventTime,
@@ -388,6 +399,9 @@ func (s *durableService) submit(ctx context.Context, tenantID, requestedProvider
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Result{}, fmt.Errorf("%w: managed-key operation already binds a different command", orchestrator.ErrIdempotencyConflict)
+		}
+		if errors.Is(err, store.ErrManagedKeyLimitReached) {
+			return Result{}, api.ErrManagedKeyLimitReached
 		}
 		if managedKeyApprovalFailure(err) {
 			return Result{}, fmt.Errorf("%w: %v", ErrNotApproved, err)

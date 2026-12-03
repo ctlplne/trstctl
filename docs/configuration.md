@@ -4690,6 +4690,25 @@ managed_keys:
   aws: {region: us-east-1, access_key_id: AKIA..., secret_access_key_file: /run/secrets/aws-kms-secret}
 ```
 
+### Keys per tenant
+
+A device holds few keys and every tenant on a shared deployment draws from the same
+device: a TPM offers a few dozen persistent handles and a YubiHSM 2 holds 256
+objects. So one tenant may hold a limited number of managed keys under each
+provider. Without a setting the limit is 4 on `tpm2`, 16 on `yubihsm2`, 32 on
+`pkcs11` and 100 on each cloud provider. `managed_keys.tenant_key_limits` changes it
+per provider (`TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS=tpm2:2,pkcs11:64`), from 1 to
+100000.
+
+A key counts from the moment its generation is accepted until it is zeroized. A
+generation that failed still counts for an hour, so repeated failed attempts cannot
+empty a device either. At the limit `POST /api/v1/managed-keys` answers
+`409`; zeroize a key the tenant no longer needs, or raise the limit. The isolated
+signer applies the same limit from its own journal before it asks the device for a
+key, so a control plane that skipped the check still cannot fill the device for one
+tenant. An external signer's `--managed-keys-config` carries the same
+`tenant_key_limits`.
+
 The providers are read at startup; adding or removing one needs a restart of the
 control plane and the signer. A key under a provider the deployment no longer runs
 stays in the inventory but cannot be changed until that provider returns.
@@ -4700,6 +4719,7 @@ stays in the inventory but cannot be changed until that provider returns.
 | `TRSTCTL_MANAGED_KEYS_PROVIDER` | `aws` | Default custody provider: `aws`, `azure-key-vault`, `gcp-kms`, `pkcs11`, `tpm2`, or `yubihsm2`; a key goes to it when the request does not name one. Selection is startup-static ordinary interface injection, not a runtime plugin engine. |
 | `TRSTCTL_MANAGED_KEYS_PROVIDERS` | the provider above | Comma-separated providers the deployment runs at once; each one's settings below are required. |
 | `TRSTCTL_MANAGED_KEYS_TENANT_PROVIDERS` | unset | Comma-separated `<tenant-id>:<provider>` pins; a pinned tenant's keys go only to its provider. |
+| `TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS` | `tpm2:4`, `yubihsm2:16`, `pkcs11:32`, cloud providers `100` | Comma-separated `<provider>:<limit>` pairs: how many managed keys one tenant may hold under that provider (1 to 100000). |
 | `TRSTCTL_MANAGED_KEYS_AWS_REGION` | unset | AWS region for KMS, for example `us-east-1`. Required when enabled. |
 | `TRSTCTL_MANAGED_KEYS_AWS_ENDPOINT` | unset | Optional absolute HTTPS endpoint override, used for VPC endpoints or partitions. Leave unset for regional AWS KMS. |
 | `TRSTCTL_MANAGED_KEYS_AWS_ALLOW_INSECURE_LOOPBACK` | `false` | Development-only plaintext opt-in. It is accepted only when the AWS endpoint is `http://localhost`, `http://127.0.0.0/8`, or `http://[::1]`; resolved non-loopback addresses still fail at dial time. |

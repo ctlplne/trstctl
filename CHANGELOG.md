@@ -3745,6 +3745,15 @@
   `appliance_key_generation`).
 
 ### Security
+- One tenant can no longer fill a shared key device. A tenant may hold a limited
+  number of managed keys under each provider: 4 on `tpm2`, 16 on `yubihsm2`, 32 on
+  `pkcs11` and 100 on a cloud provider, or the value in
+  `managed_keys.tenant_key_limits` (`TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS`). Keys
+  count until they are zeroized and a failed generation counts for an hour. At the
+  limit `POST /api/v1/managed-keys` answers `409`, and the isolated signer
+  applies the same limit from its own journal before it asks the device for a key.
+  **Upgrade note:** a tenant already over a limit keeps its keys and cannot generate
+  another until it zeroizes some or the limit is raised.
 - A CA database read reaches only a CA the tenant already knows.
   `POST /api/v1/adcs/ca-database/collect` now refuses a `ca_config` unless an AD CS
   discovery run read that enrollment service from the directory or a configured

@@ -432,6 +432,43 @@ func sameManagedKeyApprovalEvidence(left, right []string) bool {
 	return true
 }
 
+// ErrManagedKeyLimitReached refuses a generation that would take one tenant
+// past its share of a provider's key space.
+var ErrManagedKeyLimitReached = errors.New("store: the tenant holds as many managed keys under this provider as it is allowed")
+
+// ReserveManagedKeySlotTx admits one more generation for the tenant under
+// provider, or refuses it. It counts every key that still occupies the
+// provider (any state but zeroized), every generation still queued, and every
+// generation that failed in the last hour: a failed generation may have left a
+// key behind, and counting it for a while stops a failing loop from filling
+// the provider. The count and the caller's insert share one transaction and one
+// tenant/provider lock, so concurrent requests cannot pass the limit together.
+// tenant_id is explicit even though RLS is the floor (AN-1).
+func (s *Store) ReserveManagedKeySlotTx(ctx context.Context, tx pgx.Tx, tenantID, provider string, limit int, now time.Time) error {
+	if limit < 1 {
+		return ErrManagedKeyLimitReached
+	}
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"managed-key-limit\x1f"+tenantID+"\x1f"+provider); err != nil {
+		return fmt.Errorf("store: lock managed-key limit: %w", err)
+	}
+	var held int
+	if err := tx.QueryRow(ctx,
+		`SELECT (SELECT count(*) FROM managed_keys
+		          WHERE tenant_id = $1 AND provider = $2 AND state <> 'zeroized')
+		      + (SELECT count(*) FROM managed_key_operations
+		          WHERE tenant_id = $1 AND provider = $2 AND action = 'generate'
+		            AND (status = 'queued' OR (status = 'failed' AND updated_at > $3)))`,
+		tenantID, provider, now.Add(-time.Hour)).Scan(&held); err != nil {
+		return err
+	}
+	if held >= limit {
+		return ErrManagedKeyLimitReached
+	}
+	return nil
+}
+
 // ListUnfinishedManagedKeyOperations returns the tenant's generate and rotate
 // operations that never completed — still queued, or failed after the
 // provider may already have acted — most recently updated first, at most
