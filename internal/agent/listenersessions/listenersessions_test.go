@@ -3,6 +3,7 @@
 package listenersessions
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func TestObserveSplitsConnectionsByHolderAgeA245L2(t *testing.T) {
 	}
 
 	// Once the old worker has exited, nothing older holds a connection.
-	root = fakeProc(t, boot, []string{tcpRow("0100007F:01BB", "01", "202")}, nil,
+	root = fakeProc(t, boot, []string{tcpRow("00000000:01BB", "0A", "100"), tcpRow("0100007F:01BB", "01", "202")}, nil,
 		[]fakeProcess{{pid: 11, comm: "nginx", startS: 1500, inodes: []string{"202"}}})
 	if got, err := observeProc(root, 443, since, time.Unix(boot+2000, 0)); err != nil || got.Established != 1 || got.HeldByOlder != 0 || got.Unattributed != 0 {
 		t.Fatalf("after the old worker exited: %+v, %v", got, err)
@@ -157,5 +158,16 @@ func TestObservationValidA245L2(t *testing.T) {
 		if bad.Valid() {
 			t.Fatalf("%s: valid", name)
 		}
+	}
+}
+
+// TestC0049NoListeningSocketIsNotAZeroCount pins that a port with no LISTEN
+// socket in the agent's own network namespace is "not observed", never an
+// empty count a revocation report could read as "sessions gone".
+func TestC0049NoListeningSocketIsNotAZeroCount(t *testing.T) {
+	const boot = 1_700_000_000
+	root := fakeProc(t, boot, []string{tcpRow("0100007F:1F90", "01", "204")}, nil, nil)
+	if _, err := observeProc(root, 443, time.Unix(boot+1000, 0), time.Unix(boot+2000, 0)); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("observation without a local listener = %v; want ErrUnsupported", err)
 	}
 }

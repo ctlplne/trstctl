@@ -330,14 +330,49 @@ func (o *localOps) ReadFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(clean)
+	return o.readConfined(clean)
+}
+
+// openConfined opens the approved root that holds clean and returns it with
+// clean's path relative to it. Every later operation goes through the handle,
+// so a directory swapped for a symlink after allowedPath cannot steer it out
+// of the root (N0136).
+func (o *localOps) openConfined(clean string) (*os.Root, string, error) {
+	for _, root := range o.roots {
+		rel, err := filepath.Rel(root, clean)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		handle, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, "", err
+		}
+		return handle, rel, nil
+	}
+	return nil, "", refusedPath("connector: local path %q is outside operator-approved roots", clean)
+}
+
+// readConfined reads one regular file through the root handle: the descriptor
+// is opened first and checked with fstat, so the file read is the file checked.
+func (o *localOps) readConfined(clean string) ([]byte, error) {
+	handle, rel, err := o.openConfined(clean)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+	defer func() { _ = handle.Close() }()
+	f, err := handle.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
 		return nil, refusedPath("connector: local read %q is not a regular non-symlink file", clean)
 	}
-	return os.ReadFile(clean) // #nosec G304 -- operator-configured local-ops connector path; local file deploy is the feature (CWE-22)
+	return io.ReadAll(f)
 }
 
 // ReadLocalFile applies the same operator-owned path allowlist and symlink
@@ -356,18 +391,29 @@ func (o *localOps) WriteFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	parent := filepath.Dir(clean)
-	tmp, err := os.CreateTemp(parent, ".trstctl-credential-*")
+	return o.writeConfined(clean, data)
+}
+
+// writeConfined writes data to clean through the root handle: the temporary
+// file is created and renamed relative to the handle, never by path.
+func (o *localOps) writeConfined(clean string, data []byte) error {
+	handle, rel, err := o.openConfined(clean)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
+	defer func() { _ = handle.Close() }()
+	relParent := filepath.Dir(rel)
+	tmpRel := filepath.Join(relParent, ".trstctl-credential-"+uuid.NewString())
+	tmp, err := handle.OpenFile(tmpRel, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Remove(tmpRel) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
 	}
-	if err := secretfile.SecurePrivateFile(tmpName); err != nil {
+	if err := secretfile.SecurePrivateFile(tmp.Name()); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -382,10 +428,10 @@ func (o *localOps) WriteFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, clean); err != nil {
+	if err := handle.Rename(tmpRel, rel); err != nil {
 		return err
 	}
-	return syncLocalDirectory(parent)
+	return syncLocalDirectory(filepath.Dir(clean))
 }
 
 // ErrLocalPathRefused marks a path the operator's host profile does not let
@@ -418,26 +464,46 @@ func RemoveLocalFile(cfg LocalOpsConfig, path string, expected []byte) error {
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(clean)
+	return ops.removeConfined(clean, expected)
+}
+
+// removeConfined removes clean through the root handle after checking, on the
+// opened descriptor, that it is a regular file holding the expected bytes.
+func (o *localOps) removeConfined(clean string, expected []byte) error {
+	handle, rel, err := o.openConfined(clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	f, err := handle.Open(rel)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
 		return refusedPath("connector: local remove %q is not a regular non-symlink file", clean)
 	}
 	if len(expected) > 0 {
-		current, readErr := os.ReadFile(clean) // #nosec G304 -- clean is confined to operator-approved local roots above (CWE-22)
+		current, readErr := io.ReadAll(f)
 		if readErr != nil {
+			_ = f.Close()
 			return readErr
 		}
 		if !bytes.Equal(current, expected) {
+			_ = f.Close()
 			return fmt.Errorf("connector: local remove %q no longer matches the expected bytes", clean)
 		}
 	}
-	if err := os.Remove(clean); err != nil {
+	_ = f.Close()
+	if err := handle.Remove(rel); err != nil {
 		return err
 	}
 	return syncLocalDirectory(filepath.Dir(clean))

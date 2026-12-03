@@ -210,3 +210,5 @@ To build a CA or connector plugin, follow the
 glossary: [plugin / WASM sandbox](../glossary.md), [bulkhead](../glossary.md)
 
 **Covers:** F20
+
+A module's response never reaches it with the credential the relay sent: the relay removes the `Authorization` value it attached and the base64, URL, hex and JSON forms of every redeemed secret, refuses the `TRACE` and `CONNECT` methods, and holds a module whose manifest keeps an approved version number but names a different build until the operator approves that build.

@@ -314,6 +314,10 @@ func (v verifiedModule) status(grant pluginhost.Grant, approval ModuleApproval) 
 		st.Reason, st.Diff = "signed by a different publisher than the approved version", everything
 	case pluginhost.CompareVersions(v.manifest.Version, approval.Version) < 0:
 		st.Reason = "older than the approved version " + approval.Version
+	case approval.ModuleSHA256 != "" && v.manifest.Version == approval.Version && v.manifest.ModuleSHA256 != approval.ModuleSHA256:
+		// C0444: the approval named one build of this version; another module
+		// at the same version number has not been approved.
+		st.Reason = "a different module than the one approved at version " + approval.Version
 	case len(st.Diff) > 0:
 		st.Reason = "asks for more than the approved version " + approval.Version
 	default:

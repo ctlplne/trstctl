@@ -2275,3 +2275,5 @@ Native API references: [service principal](https://learn.microsoft.com/en-us/gra
 [subscription](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01),
 [RBAC assignments](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-list-rest),
 [beta workload sign-ins](https://learn.microsoft.com/en-us/graph/api/signin-list?view=graph-rest-beta).
+
+A private key found inside a secret is masked to its BEGIN line only, even when the key body starts on that same line, and a post-deploy session count is attached only when the agent's own network namespace holds the listening socket for the verified address.

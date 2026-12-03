@@ -183,6 +183,9 @@ func (s *stepCASource) connect(ctx context.Context) (*pgx.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("xrec stepca source %s: dsn_file does not hold a PostgreSQL connection string", s.cfg.AuthorityID)
 	}
+	if err := requireStepCATLS(cfg); err != nil {
+		return nil, fmt.Errorf("xrec stepca source %s: dsn_file: %w", s.cfg.AuthorityID, err)
+	}
 	opts := netsec.SafeClientOptions{AllowPrivateCIDRs: append([]netip.Prefix(nil), s.cfg.PrivateEndpointCIDRs...)}
 	if s.cfg.AllowLoopback {
 		opts.AllowPrivateCIDRs = append(opts.AllowPrivateCIDRs, netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
@@ -197,6 +200,28 @@ func (s *stepCASource) connect(ctx context.Context) (*pgx.Conn, error) {
 		return nil, fmt.Errorf("xrec stepca source %s: connect: %w", s.cfg.AuthorityID, err)
 	}
 	return conn, nil
+}
+
+// requireStepCATLS refuses a DSN that lets the connection fall back to
+// plaintext (sslmode disable, allow, or the default prefer): an on-path peer
+// that answers "N" to the TLS request would otherwise read the password and
+// forge the ledger rows (N0227). A loopback address is exempt: there is no
+// network path to sit on, and the SSRF dial guard decides whether loopback is
+// allowed at all.
+func requireStepCATLS(cfg *pgx.ConnConfig) error {
+	secure := cfg.TLSConfig != nil
+	for _, fb := range cfg.Fallbacks {
+		if fb.TLSConfig == nil {
+			secure = false
+		}
+	}
+	if secure {
+		return nil
+	}
+	if ip := net.ParseIP(cfg.Host); cfg.Host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+	return errors.New("sslmode must be require, verify-ca or verify-full")
 }
 
 func truncateKey(key []byte) string {

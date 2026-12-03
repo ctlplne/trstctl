@@ -23,6 +23,9 @@ const maxProcesses = 1 << 20
 // tcpEstablished is the ESTABLISHED state in /proc/net/tcp.
 const tcpEstablished = "01"
 
+// tcpListen is the LISTEN state in /proc/net/tcp.
+const tcpListen = "0A"
+
 // observeProc reads a proc file system at root: the TCP tables for the
 // established sockets on port, every process's descriptors for who holds
 // them, and each holder's start time.
@@ -32,13 +35,20 @@ func observeProc(root string, port int, since, now time.Time) (Observation, erro
 	}
 	out := Observation{Port: port, SinceUnix: since.Unix(), CheckedAtUnix: now.Unix()}
 	sockets := map[string]bool{}
+	listening := false
 	for _, table := range []string{"net/tcp", "net/tcp6"} {
-		if err := establishedOnPort(filepath.Join(root, table), port, sockets); err != nil {
+		if err := establishedOnPort(filepath.Join(root, table), port, sockets, &listening); err != nil {
 			if errors.Is(err, os.ErrNotExist) && table == "net/tcp6" {
 				continue // a kernel without IPv6
 			}
 			return Observation{}, err
 		}
+	}
+	// C0049: the count speaks for the listener only when this network
+	// namespace holds the listening socket. Without one, zero sessions here
+	// says nothing about a listener in another namespace or on another host.
+	if !listening {
+		return Observation{}, ErrUnsupported
 	}
 	out.Established = len(sockets)
 	if out.Established == 0 {
@@ -97,7 +107,7 @@ func observeProc(root string, port int, since, now time.Time) (Observation, erro
 
 // establishedOnPort adds the inode of every established socket in a
 // /proc/net/tcp table whose local port is port.
-func establishedOnPort(path string, port int, sockets map[string]bool) error {
+func establishedOnPort(path string, port int, sockets map[string]bool, listening *bool) error {
 	f, err := os.Open(path) // #nosec G304 -- a fixed proc table under the agent's proc root
 	if err != nil {
 		return err
@@ -112,11 +122,17 @@ func establishedOnPort(path string, port int, sockets map[string]bool) error {
 			continue
 		}
 		fields := strings.Fields(scanner.Text())
-		if len(fields) < 10 || fields[3] != tcpEstablished {
+		if len(fields) < 10 || (fields[3] != tcpEstablished && fields[3] != tcpListen) {
 			continue
 		}
 		_, hexPort, ok := strings.Cut(fields[1], ":")
 		if !ok {
+			continue
+		}
+		if fields[3] == tcpListen {
+			if lp, err := strconv.ParseUint(hexPort, 16, 16); err == nil && int(lp) == port { // #nosec G115 -- parsed with a 16-bit bound
+				*listening = true
+			}
 			continue
 		}
 		local, err := strconv.ParseUint(hexPort, 16, 16)

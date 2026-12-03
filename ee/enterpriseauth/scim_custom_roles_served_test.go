@@ -29,6 +29,7 @@ type a207Deployment struct {
 	tokenFile string
 	admin     string
 	sessions  *auth.SessionIssuer
+	st        *store.Store
 }
 
 func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]string, extraAdminScopes ...authz.Permission) *a207Deployment {
@@ -41,7 +42,7 @@ func newA207Deployment(t *testing.T, scimToken string, groupRoles map[string]str
 	if err := st.UpsertTenant(ctx, store.Tenant{TenantID: a207Tenant, Name: "payments"}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	d := &a207Deployment{tokenFile: t.TempDir() + "/scim.token"}
+	d := &a207Deployment{tokenFile: t.TempDir() + "/scim.token", st: st}
 	adminScopes := []string{
 		string(authz.AccessRead), string(authz.AccessWrite), string(authz.AccessRoleAssign),
 		string(authz.CertsRead), string(authz.CertsRequest),
@@ -196,8 +197,8 @@ func TestServedSCIMGroupMapGrantsTenantCustomRoles(t *testing.T) {
 }
 
 // A207: rotating a tenant SCIM token is writing its file. The old token stops
-// working and the new one works without a restart; a broken rewrite keeps
-// the last good token.
+// working and the new one works without a restart; an emptied file revokes
+// its token (C0213) and writing it again restores access.
 func TestServedSCIMTokenRotatesWithoutRestart(t *testing.T) {
 	saved := scimTokenRecheck
 	scimTokenRecheck = 0
@@ -219,7 +220,13 @@ func TestServedSCIMTokenRotatesWithoutRestart(t *testing.T) {
 	if err := writeSecretFile(d.tokenFile, []byte("  \n")); err != nil {
 		t.Fatal(err)
 	}
+	if code := read(second); code != http.StatusUnauthorized {
+		t.Fatalf("after an empty rewrite the token = %d; want 401 (revoked)", code)
+	}
+	if err := writeSecretFile(d.tokenFile, []byte(second)); err != nil {
+		t.Fatal(err)
+	}
 	if code := read(second); code != http.StatusOK {
-		t.Fatalf("after an empty rewrite the last good token = %d", code)
+		t.Fatalf("after the file was written again the token = %d; want 200", code)
 	}
 }

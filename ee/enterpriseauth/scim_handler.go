@@ -446,12 +446,21 @@ func (a *scimHandler) scimDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// addRoleToMember runs under the same projection lock as removeRoleFromMember,
+// so a concurrent removal for the same member cannot be undone by this
+// read-modify-write of the whole role list (C0212).
 func (a *scimHandler) addRoleToMember(ctx context.Context, tok scimToken, subject, roleName string) error {
-	tenantID := tok.TenantID
-	subject = strings.TrimSpace(subject)
-	if subject == "" {
+	if strings.TrimSpace(subject) == "" {
 		return nil
 	}
+	return a.store.WithProjectionLock(ctx, func(locked context.Context) error {
+		return a.addRoleToMemberLocked(locked, tok, subject, roleName)
+	})
+}
+
+func (a *scimHandler) addRoleToMemberLocked(ctx context.Context, tok scimToken, subject, roleName string) error {
+	tenantID := tok.TenantID
+	subject = strings.TrimSpace(subject)
 	member, err := a.store.GetTenantMember(ctx, tenantID, subject)
 	if err != nil {
 		if store.IsNotFound(err) {
@@ -1148,7 +1157,10 @@ func (a *scimHandler) requireTenantRole(ctx context.Context, tok scimToken, grou
 }
 
 func scimGroupPatchRename(group string, patch scim.PatchOp) error {
-	gp := scim.ParseGroupPatch(patch.Operations)
+	gp, err := scim.ParseGroupPatchStrict(patch.Operations)
+	if err != nil {
+		return scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "invalid group patch"}
+	}
 	if gp.DisplayName != nil && strings.TrimSpace(*gp.DisplayName) != group {
 		return scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "renaming SCIM groups is not supported; group id is its name"}
 	}
@@ -1187,7 +1199,10 @@ func (a *scimHandler) opPatchGroup(ctx context.Context, tok scimToken, base, gro
 	if err := a.requireTenantRole(ctx, tok, group, roleName); err != nil {
 		return 0, nil, err
 	}
-	gp := scim.ParseGroupPatch(patch.Operations)
+	gp, parseErr := scim.ParseGroupPatchStrict(patch.Operations)
+	if parseErr != nil {
+		return 0, nil, scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "invalid group patch"}
+	}
 	if gp.ReplaceAll != nil {
 		current, err := a.store.ListTenantMembersByRole(ctx, tok.TenantID, roleName)
 		if err != nil {

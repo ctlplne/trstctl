@@ -756,7 +756,9 @@ func (g *Gateway) servePending(ctx context.Context, conn net.Conn, release func(
 	case TargetAWSConsole:
 		credential := s.credential()
 		defer secret.Wipe(credential)
-		if err := serveAWSConsole(ctx, conn, credential, s.intent, s.console, g.cfg.Dial, rec); err != nil {
+		intent := s.intent
+		intent.localCapability = localCapability
+		if err := serveAWSConsole(ctx, conn, credential, intent, s.console, g.cfg.Dial, rec); err != nil {
 			g.cfg.Logf("accessgateway: session %s: console handoff setup failed: %v", s.intent.SessionID, err)
 		}
 	case TargetWeb:

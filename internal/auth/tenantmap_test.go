@@ -121,3 +121,21 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+// TestM0032ClaimIsTenantRefusesReservedPartitions pins that a tenant claim
+// naming an internal partition, in any spelling, never resolves to a tenant.
+func TestM0032ClaimIsTenantRefusesReservedPartitions(t *testing.T) {
+	m := TenantMapper{ClaimIsTenant: true, DefaultRoles: []string{"viewer"}}
+	for _, claim := range []string{
+		"00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000002",
+		"00000000-0000-0000-0000-000000000003", "00000000-0000-0000-0000-000000000004",
+		"00000000000000000000000000000004", "{00000000-0000-0000-0000-000000000004}", " 00000000-0000-0000-0000-000000000003 ",
+	} {
+		if _, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: claim}); !errors.Is(err, ErrNoTenant) {
+			t.Errorf("tenant claim %q resolved: %v", claim, err)
+		}
+	}
+	if gotT, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: "00000000-0000-0000-0000-000000000001"}); err != nil || gotT != "00000000-0000-0000-0000-000000000001" {
+		t.Fatalf("the default tenant was refused: %q %v", gotT, err)
+	}
+}

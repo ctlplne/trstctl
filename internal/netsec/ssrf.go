@@ -72,8 +72,19 @@ func BlockedIPWithOptions(ip net.IP, opts BlockedIPOptions) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
+	// C0434: an IPv4 address carried inside an IPv6 translation prefix is
+	// judged as the IPv4 address it reaches.
+	if embedded := embeddedIPv4(ip); len(embedded) > 0 {
+		for _, e := range embedded {
+			if BlockedIPWithOptions(e, opts) {
+				return true
+			}
+		}
+		return false
+	}
 	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
+		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() ||
+		reservedRange(ip) {
 		return true
 	}
 	if ip.IsPrivate() && (!opts.AllowRFC1918 || !isRFC1918(ip)) {
@@ -349,8 +360,17 @@ func hardBlockedIP(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
+	if embedded := embeddedIPv4(ip); len(embedded) > 0 {
+		for _, e := range embedded {
+			if hardBlockedIP(e) {
+				return true
+			}
+		}
+		return false
+	}
 	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
+		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() ||
+		reservedRange(ip) {
 		return true
 	}
 	if v4 := ip.To4(); v4 != nil {
@@ -359,4 +379,66 @@ func hardBlockedIP(ip net.IP) bool {
 		}
 	}
 	return ip.Equal(net.ParseIP("fd00:ec2::254"))
+}
+
+// embeddedIPv4 returns the IPv4 addresses a translation-prefix IPv6 address
+// reaches: NAT64 (64:ff9b::/96 and the local-use 64:ff9b:1::/48, where the
+// IPv4 sits in the last four bytes), 6to4 (2002::/16), Teredo (2001::/32: the
+// server and the obfuscated client address) and the deprecated IPv4-compatible
+// ::/96 form. It returns nil for every other address.
+func embeddedIPv4(ip net.IP) []net.IP {
+	if ip.To4() != nil {
+		return nil
+	}
+	b := ip.To16()
+	if b == nil {
+		return nil
+	}
+	v4 := func(o int) net.IP { return net.IPv4(b[o], b[o+1], b[o+2], b[o+3]).To4() }
+	switch {
+	case b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b:
+		if b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
+			return []net.IP{v4(12)}
+		}
+		if b[4] == 0 && b[5] == 1 {
+			return []net.IP{v4(12)}
+		}
+	case b[0] == 0x20 && b[1] == 0x02:
+		return []net.IP{v4(2)}
+	case b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0:
+		client := net.IPv4(^b[12], ^b[13], ^b[14], ^b[15]).To4()
+		return []net.IP{v4(4), client}
+	}
+	allZero := true
+	for i := 0; i < 12; i++ {
+		if b[i] != 0 {
+			allZero = false
+			break
+		}
+	}
+	if allZero && !(b[12] == 0 && b[13] == 0 && b[14] == 0 && (b[15] == 0 || b[15] == 1)) {
+		return []net.IP{v4(12)}
+	}
+	return nil
+}
+
+// reservedRange reports addresses that are never a legitimate public egress
+// destination: 0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4, the Azure
+// wire server, Alibaba's metadata address and deprecated site-local fec0::/10.
+func reservedRange(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil {
+		switch {
+		case v4[0] == 0, v4[0] >= 240:
+			return true
+		case v4[0] == 192 && v4[1] == 0 && v4[2] == 0:
+			return true
+		case v4[0] == 198 && v4[1]&0xfe == 18:
+			return true
+		case v4.Equal(net.IPv4(168, 63, 129, 16)), v4.Equal(net.IPv4(100, 100, 100, 200)):
+			return true
+		}
+		return false
+	}
+	b := ip.To16()
+	return b != nil && b[0] == 0xfe && b[1]&0xc0 == 0xc0
 }

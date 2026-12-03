@@ -154,6 +154,8 @@ of a change, so rotating a token is rewriting its file. The token chooses the te
 before any payload is read, so a SCIM request cannot smuggle a tenant id in its JSON
 body.
 
+Each token file reloads on its own: removing or emptying a file revokes that token at the next check without holding up any other tenant's rotation. A PATCH with an operation or value the server cannot apply is answered `400` instead of `200`, and a group add waits on the same lock as a role removal so neither undoes the other.
+
 Each token also selects the login-subject attribute: `userName` by default, or
 explicit `externalId` when the trusted IdP mapping supplies the exact login
 subject there. Both provisioning identifiers are retained. The selected value
@@ -578,6 +580,8 @@ configured; tenant SCIM additionally requires Enterprise SSO. See
 [Install](../install.md) · [Configuration](../configuration.md) ·
 [Signing-service design](../design/signing-service.md) ·
 Deployment and CLI hardening: the Helm chart can give the signer its own KEK Secret and only imports a legacy audit key when asked, the agent-port NetworkPolicy rule is omitted unless a source is configured, the CLI takes `--token-file` and warns on `--token`, and offline attestation and OCSP checks report only what they verified.
+
+When more than one browser login method is enabled, the server logs a startup warning that their subjects share one namespace per tenant.
 
 [Current limitations](../limitations.md) ·
 glossary: [idempotency](../glossary.md), [mTLS](../glossary.md),

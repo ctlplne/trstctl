@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +172,28 @@ func actorFields(r auditchain.Record) (subject, roles string) {
 	return r.Actor.Subject, strings.Join(r.Actor.Roles, " ")
 }
 
+// formulaLead matches a cell a spreadsheet would run as a formula, after the
+// optional quote prefix this export itself adds.
+var formulaLead = regexp.MustCompile(`^[\t\r\n ]*'*[=+\-@]`)
+
+// csvCell makes an identity-controlled cell inert in a spreadsheet (C0387): a
+// cell that could be read as a formula gets one leading quote. csvCellValue
+// strips exactly that quote on verification, so the hashed value is exact and
+// a value that already starts with a quote round-trips.
+func csvCell(value string) string {
+	if formulaLead.MatchString(value) {
+		return "'" + value
+	}
+	return value
+}
+
+func csvCellValue(cell string) string {
+	if rest, ok := strings.CutPrefix(cell, "'"); ok && formulaLead.MatchString(rest) {
+		return rest
+	}
+	return cell
+}
+
 func writeCSV(w io.Writer, recs []auditchain.Record, proof trailer) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write(csvColumns); err != nil {
@@ -186,9 +209,9 @@ func writeCSV(w io.Writer, recs []auditchain.Record, proof trailer) error {
 			data = string(compactJSON(r.Data))
 		}
 		if err := cw.Write([]string{
-			strconv.FormatUint(r.Sequence, 10), r.ID, r.Type, r.TenantID,
+			strconv.FormatUint(r.Sequence, 10), csvCell(r.ID), csvCell(r.Type), csvCell(r.TenantID),
 			r.Time.UTC().Format(time.RFC3339Nano),
-			subject, roles, r.Hash, data, "", "",
+			csvCell(subject), csvCell(roles), r.Hash, data, "", "",
 		}); err != nil {
 			return err
 		}
@@ -396,11 +419,11 @@ func VerifyCSVArtifact(raw []byte, tsaRootDER []byte, tolerance time.Duration) (
 			return nil, fmt.Errorf("auditanchor: CSV record row %d has invalid time: %w", rowIndex+1, err)
 		}
 		record := auditchain.Record{
-			Sequence: sequence, ID: row[1], Type: row[2], TenantID: row[3], Time: at.UTC(),
+			Sequence: sequence, ID: csvCellValue(row[1]), Type: csvCellValue(row[2]), TenantID: csvCellValue(row[3]), Time: at.UTC(),
 			Hash: row[7],
 		}
 		if row[5] != "" || row[6] != "" {
-			record.Actor = &eventspec.Actor{Subject: row[5], Roles: strings.Fields(row[6])}
+			record.Actor = &eventspec.Actor{Subject: csvCellValue(row[5]), Roles: strings.Fields(csvCellValue(row[6]))}
 		}
 		if row[8] != "" {
 			if !json.Valid([]byte(row[8])) {

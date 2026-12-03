@@ -12,7 +12,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,6 +199,33 @@ func validateEnvoyAuth(target Target) error {
 	return nil
 }
 
+var iisAppIDPattern = regexp.MustCompile(`^\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$`)
+
+// validateIISTarget enforces the shape of the three values that reach netsh
+// argv (N0140): binding is a literal IP and port, app_id a braced GUID, store
+// one of the machine stores IIS serves from.
+func validateIISTarget(target Target) error {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(target.Binding))
+	if err != nil {
+		return fmt.Errorf("connector: iis binding must be ip:port")
+	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		return fmt.Errorf("connector: iis binding must name a literal IP address")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return fmt.Errorf("connector: iis binding port must be 1-65535")
+	}
+	if id := strings.TrimSpace(target.AppID); id != "" && !iisAppIDPattern.MatchString(id) {
+		return fmt.Errorf("connector: iis app_id must be a braced GUID")
+	}
+	switch strings.TrimSpace(target.Store) {
+	case "", "MY", "WebHosting":
+	default:
+		return fmt.Errorf("connector: iis store must be MY or WebHosting")
+	}
+	return nil
+}
+
 func validateTarget(name string, target Target) error {
 	require := func(values ...string) bool {
 		for _, value := range values {
@@ -212,6 +243,9 @@ func validateTarget(name string, target Target) error {
 	case "iis":
 		if !require(target.Profile, target.Binding, target.ImportDir) {
 			return fmt.Errorf("connector: iis requires profile, binding, and import_dir")
+		}
+		if err := validateIISTarget(target); err != nil {
+			return err
 		}
 	case "haproxy":
 		if !require(target.Profile, target.CRTPath, target.ConfigPath) {

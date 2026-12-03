@@ -363,16 +363,20 @@ func credentialFingerprint(match []byte) string {
 	return crypto.SHA256Hex(buf)
 }
 
+var privateKeyHeaderOnly = regexp.MustCompile(`^-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----$`)
+
 // maskCredential shows only what is public about a credential: its
 // well-known prefix and its length, or a PEM block's BEGIN line.
 func maskCredential(rule string, prefixes []string, match []byte) string {
 	if rule == "private_key_pem" {
-		if i := bytes.IndexByte(match, '\n'); i > 0 {
-			return string(bytes.TrimSpace(match[:i]))
-		}
+		// N0161: the BEGIN header ends at the first "KEY-----"; a body that
+		// starts on the same line must never reach the masked text.
 		end := bytes.Index(match, []byte("KEY-----"))
 		if end > 0 {
-			return string(match[:end+len("KEY-----")])
+			header := string(match[:end+len("KEY-----")])
+			if privateKeyHeaderOnly.MatchString(header) {
+				return header
+			}
 		}
 		return "PEM private key"
 	}

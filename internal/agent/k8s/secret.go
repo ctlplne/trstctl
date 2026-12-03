@@ -23,6 +23,107 @@ type SecretDestination struct {
 	client    *Client
 	namespace string
 	name      string
+	// owner, when set, stamps the Secret with the Certificate that wrote it and
+	// refuses to write a Secret another owner (or no owner) holds (C0254).
+	owner string
+	adopt bool
+}
+
+// secretOwnerAnnotation names the trstctl Certificate (namespace/name/uid)
+// that wrote a Secret.
+const secretOwnerAnnotation = "trstctl.com/certificate-owner"
+
+// ErrSecretNotOwned reports a Secret the requesting Certificate does not own.
+var ErrSecretNotOwned = errors.New("k8s: Secret is not owned by this Certificate (SecretNotOwned)")
+
+// WithOwner makes the destination stamp and enforce ownership. adopt lets it
+// take over an existing Secret that carries no owner marker, for a Certificate
+// whose own status already names that Secret.
+func (d *SecretDestination) WithOwner(owner string, adopt bool) *SecretDestination {
+	d.owner, d.adopt = owner, adopt
+	return d
+}
+
+// existingOwner is the owner annotation of the Secret a GET read.
+func existingOwner(body []byte) string {
+	var obj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return ""
+	}
+	return obj.Metadata.Annotations[secretOwnerAnnotation]
+}
+
+// checkOwnership refuses a Secret this destination's owner may not write.
+func (d *SecretDestination) checkOwnership(body []byte) error {
+	if d.owner == "" {
+		return nil
+	}
+	switch existing := existingOwner(body); {
+	case existing == d.owner:
+		return nil
+	case existing == "" && d.adopt:
+		return nil
+	default:
+		return fmt.Errorf("%w: %s/%s", ErrSecretNotOwned, d.namespace, d.name)
+	}
+}
+
+// Preflight proves the Secret can be written by this owner before any key is
+// generated or any certificate is requested (C0253, C0254): an existing Secret
+// must belong to the owner, a Secret the agent cannot read is refused, and a
+// missing one needs create permission.
+func (d *SecretDestination) Preflight(ctx context.Context) error {
+	if err := d.validateCoordinates(); err != nil {
+		return err
+	}
+	status, body, err := d.client.request(ctx, http.MethodGet, d.itemPath(), nil)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(body)
+	switch {
+	case status == http.StatusOK:
+		return d.checkOwnership(body)
+	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+		return permanent(fmt.Errorf("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status))
+	case status == http.StatusNotFound:
+		allowed, known := d.canCreate(ctx)
+		if known && !allowed {
+			return permanent(fmt.Errorf("k8s: the agent may not create Secrets in namespace %s", d.namespace))
+		}
+		return nil
+	default:
+		return fmt.Errorf("k8s: read Secret %s/%s: status %d", d.namespace, d.name, status)
+	}
+}
+
+// canCreate asks the API server whether the agent may create Secrets in the
+// namespace. known is false when the review itself could not be made.
+func (d *SecretDestination) canCreate(ctx context.Context) (allowed, known bool) {
+	review := map[string]any{
+		"apiVersion": "authorization.k8s.io/v1",
+		"kind":       "SelfSubjectAccessReview",
+		"spec": map[string]any{"resourceAttributes": map[string]any{
+			"namespace": d.namespace, "verb": "create", "resource": "secrets",
+		}},
+	}
+	st, body, err := d.client.request(ctx, http.MethodPost, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", review)
+	if err != nil || st/100 != 2 {
+		return false, false
+	}
+	var out struct {
+		Status struct {
+			Allowed bool `json:"allowed"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(body, &out) != nil {
+		return false, false
+	}
+	return out.Status.Allowed, true
 }
 
 var _ destination.Destination = (*SecretDestination)(nil)
@@ -112,10 +213,16 @@ func (d *SecretDestination) write(ctx context.Context, cred destination.Credenti
 		return err
 	}
 	if status == http.StatusOK {
+		if err := d.checkOwnership(body); err != nil {
+			return permanent(err)
+		}
 		return d.patch(ctx, existingResourceVersion(body), data)
 	}
 	// Create; fall back to a patch if we raced another writer.
 	meta := map[string]any{"name": d.name, "namespace": d.namespace}
+	if d.owner != "" {
+		meta["annotations"] = map[string]any{secretOwnerAnnotation: d.owner}
+	}
 	st, rb, err := d.client.request(ctx, http.MethodPost, d.collectionPath(), secretObject(meta, data))
 	if err != nil {
 		return err
@@ -143,8 +250,15 @@ func (d *SecretDestination) write(ctx context.Context, cred destination.Credenti
 // refuses the write, as the replace did.
 func (d *SecretDestination) patch(ctx context.Context, resourceVersion string, data map[string]string) error {
 	obj := map[string]any{"type": "kubernetes.io/tls", "data": data}
+	meta := map[string]any{}
 	if resourceVersion != "" {
-		obj["metadata"] = map[string]any{"resourceVersion": resourceVersion}
+		meta["resourceVersion"] = resourceVersion
+	}
+	if d.owner != "" {
+		meta["annotations"] = map[string]any{secretOwnerAnnotation: d.owner}
+	}
+	if len(meta) > 0 {
+		obj["metadata"] = meta
 	}
 	st, rb, err := d.client.requestAs(ctx, http.MethodPatch, d.itemPath(), mergePatchContentType, obj)
 	if err != nil {

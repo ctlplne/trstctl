@@ -5,6 +5,7 @@ package witness
 import (
 	"bytes"
 	"fmt"
+	"sort"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/reconcile/digest"
@@ -76,7 +77,13 @@ func verifyDigestRefs(body Body, signed []digest.SignedDigest, trusted map[strin
 			return nil, fmt.Errorf("%w: digest ref mismatch for %s", ErrInvalidWitness, ref.AuthorityID)
 		}
 	}
-	return byAuthority, nil
+	// N0050: only digests the body references count; an unrelated trusted
+	// digest cannot satisfy an authority check.
+	referenced := make(map[string]digest.SignedDigest, len(body.DigestRefs))
+	for _, ref := range body.DigestRefs {
+		referenced[ref.AuthorityID] = byAuthority[ref.AuthorityID]
+	}
+	return referenced, nil
 }
 
 func verifyWitnessSignatures(payload []byte, sigs []WitnessSignature, trusted map[string]crypto.PublicKey) error {
@@ -103,14 +110,22 @@ func verifyEntry(entry Entry, digests map[string]digest.SignedDigest) error {
 		if entry.PresentAuthority == "" || entry.Absence == nil {
 			return ErrInvalidWitness
 		}
+		presentProven := false
 		for _, inc := range entry.Inclusions {
 			if err := verifyInclusionRef(inc, digests); err != nil {
 				return err
 			}
+			presentProven = presentProven || inc.AuthorityID == entry.PresentAuthority
+		}
+		if !presentProven {
+			return fmt.Errorf("%w: presence entry has no inclusion proof from %s", ErrInvalidWitness, entry.PresentAuthority)
 		}
 		absentAuthority, ok := otherAuthority(digests, entry.PresentAuthority)
 		if !ok {
 			return fmt.Errorf("%w: no absent authority for presence proof", ErrInvalidWitness)
+		}
+		if keyBytes, err := digest.RecordKeyBytes(entry.RecordKey); err != nil || !bytes.Equal(keyBytes, entry.Absence.TargetKeyBytes) {
+			return fmt.Errorf("%w: absence proof does not name the entry's record", ErrInvalidWitness)
 		}
 		if !entry.Absence.Verify(digests[absentAuthority].Body.MerkleRoot) {
 			return fmt.Errorf("%w: absence proof failed", ErrInvalidWitness)
@@ -149,10 +164,16 @@ func verifyInclusionRef(ref InclusionProofRef, digests map[string]digest.SignedD
 }
 
 func otherAuthority(digests map[string]digest.SignedDigest, present string) (string, bool) {
+	// Deterministic: the lexically first other authority, never map order.
+	var others []string
 	for authorityID := range digests {
 		if authorityID != present {
-			return authorityID, true
+			others = append(others, authorityID)
 		}
 	}
-	return "", false
+	if len(others) == 0 {
+		return "", false
+	}
+	sort.Strings(others)
+	return others[0], true
 }

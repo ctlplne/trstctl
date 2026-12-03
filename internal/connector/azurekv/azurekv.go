@@ -57,6 +57,8 @@ const (
 	// maxRollbackVersions bounds how far back a rollback looks for the
 	// predecessor's version.
 	maxRollbackVersions = 100
+	// maxRollbackPages bounds the version pages a rollback reads (N0138).
+	maxRollbackPages = 20
 )
 
 // Connector imports renewed certificates into Azure Key Vault.
@@ -226,7 +228,10 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 func (c *Connector) versionIDs(ctx context.Context, sb connector.Sandbox, token []byte, target string) ([]string, error) {
 	next := c.vaultURL + "/certificates/" + url.PathEscape(target) + "/versions?api-version=" + url.QueryEscape(c.apiVersion)
 	var out []string
-	for next != "" && len(out) < maxRollbackVersions {
+	// N0138: bound pages and refuse a repeated link, so empty pages carrying
+	// a nextLink cannot keep the loop alive.
+	seen := map[string]bool{}
+	for pages := 0; next != "" && len(out) < maxRollbackVersions && pages < maxRollbackPages; pages++ {
 		if !strings.HasPrefix(next, c.vaultURL+"/") {
 			return nil, errors.New("azurekv: a version page link left the vault")
 		}
@@ -244,8 +249,9 @@ func (c *Connector) versionIDs(ctx context.Context, sb connector.Sandbox, token 
 				out = append(out, item.ID[i+1:])
 			}
 		}
+		seen[next] = true
 		next = ""
-		if page.NextLink != nil {
+		if page.NextLink != nil && !seen[*page.NextLink] {
 			next = *page.NextLink
 		}
 	}

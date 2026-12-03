@@ -363,6 +363,9 @@ func reducerConfig(authorityID string, mode reducers.ObservationMode) reducers.R
 	}
 }
 
+// runtimeObservationBudget is the most one authority observation may take.
+const runtimeObservationBudget = 10 * time.Minute
+
 type runtimeDigestSource struct {
 	reducers *reducers.Registry
 	signer   server.SignerProvider
@@ -372,7 +375,11 @@ func (s *runtimeDigestSource) DigestForRound(ctx context.Context, req rounds.Dig
 	if s == nil || s.reducers == nil {
 		return rounds.PlaneObservation{}, fmt.Errorf("xrec runtime: reducer registry is not configured")
 	}
-	observation, err := s.reducers.Observe(ctx, req.AuthorityID, req.TenantID)
+	// N0229: one plane observation gets a bounded budget, so a hung or hostile
+	// authority cannot hold the serial rounds worker for every other schedule.
+	obsCtx, cancel := context.WithTimeout(ctx, runtimeObservationBudget)
+	defer cancel()
+	observation, err := s.reducers.Observe(obsCtx, req.AuthorityID, req.TenantID)
 	if err != nil {
 		return rounds.PlaneObservation{}, err
 	}

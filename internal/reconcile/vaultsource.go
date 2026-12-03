@@ -49,12 +49,14 @@ import (
 // in config) and wiped after the request headers are built.
 
 const (
-	vaultSourceTimeout      = 30 * time.Second
-	vaultSourceMaxBody      = 8 << 20
-	vaultSourceMaxSecrets   = 20000
-	vaultSourceMaxCerts     = 20000
-	vaultSourceMaxKeys      = 5000
-	vaultSourceMaxListDepth = 64
+	vaultSourceTimeout    = 30 * time.Second
+	vaultSourceMaxBody    = 8 << 20
+	vaultSourceMaxSecrets = 20000
+	// vaultSourceMaxListRequests bounds the LIST requests one KV mount may cost.
+	vaultSourceMaxListRequests = 4000
+	vaultSourceMaxCerts        = 20000
+	vaultSourceMaxKeys         = 5000
+	vaultSourceMaxListDepth    = 64
 )
 
 // VaultSourceConfig is the core-owned shape operator config maps onto. No XREC
@@ -159,7 +161,8 @@ type vaultKVMetadata struct {
 }
 
 func (v *vaultSource) kvSecrets(ctx context.Context, sb *reducers.ObservationSandbox, mount string) ([]reducers.VaultSecretRef, error) {
-	paths, err := v.kvListRecursive(ctx, sb, mount, "", 0, nil)
+	listBudget := vaultSourceMaxListRequests
+	paths, err := v.kvListRecursive(ctx, sb, mount, "", 0, nil, &listBudget)
 	if err != nil {
 		return nil, err
 	}
@@ -204,9 +207,14 @@ func (v *vaultSource) kvSecrets(ctx context.Context, sb *reducers.ObservationSan
 	return out, nil
 }
 
-func (v *vaultSource) kvListRecursive(ctx context.Context, sb *reducers.ObservationSandbox, mount, prefix string, depth int, acc []string) ([]string, error) {
+func (v *vaultSource) kvListRecursive(ctx context.Context, sb *reducers.ObservationSandbox, mount, prefix string, depth int, acc []string, budget *int) ([]string, error) {
 	if depth > vaultSourceMaxListDepth {
 		return nil, fmt.Errorf("xrec vault source: kv %s/%s: listing deeper than %d levels", mount, prefix, vaultSourceMaxListDepth)
+	}
+	// N0229: directory LISTs count against one budget per mount, so a server
+	// that answers every LIST with only directory names cannot fan out forever.
+	if *budget--; *budget < 0 {
+		return nil, fmt.Errorf("xrec vault source: kv %s needs more than %d list requests", mount, vaultSourceMaxListRequests)
 	}
 	if _, err := sb.List(ctx, v.resource("kv", mount, "metadata", prefix)); err != nil {
 		return nil, fmt.Errorf("xrec vault source: kv list %s/%s: %w", mount, prefix, err)
@@ -217,7 +225,7 @@ func (v *vaultSource) kvListRecursive(ctx context.Context, sb *reducers.Observat
 	}
 	for _, k := range keys {
 		if strings.HasSuffix(k, "/") {
-			acc, err = v.kvListRecursive(ctx, sb, mount, joinPath(prefix, strings.TrimSuffix(k, "/")), depth+1, acc)
+			acc, err = v.kvListRecursive(ctx, sb, mount, joinPath(prefix, strings.TrimSuffix(k, "/")), depth+1, acc, budget)
 			if err != nil {
 				return nil, err
 			}

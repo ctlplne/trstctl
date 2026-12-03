@@ -85,99 +85,107 @@ func Run(ctx context.Context, r *Reconciler, opts Options) error {
 				return
 			}
 		}
-		actions, err := r.ReconcileNamespace(ctx, opts.Namespace)
-		if err != nil {
-			// ctx cancellation surfaces here too; the select below exits cleanly.
-			if ctx.Err() != nil {
+		// N0212: each phase runs whatever an earlier phase returned, so one
+		// failing resource cannot starve the others in this namespace.
+		func() {
+			actions, err := r.ReconcileNamespace(ctx, opts.Namespace)
+			if err != nil {
+				// ctx cancellation surfaces here too; the select below exits cleanly.
+				if ctx.Err() != nil {
+					return
+				}
+				log.Error("reconcile failed", slog.String("error", err.Error()))
 				return
 			}
-			log.Error("reconcile failed", slog.String("error", err.Error()))
-			return
-		}
-		created, updated, noop := 0, 0, 0
-		for name, a := range actions {
-			switch a {
-			case ActionCreate:
-				created++
-			case ActionUpdate:
-				updated++
-			default:
-				noop++
+			created, updated, noop := 0, 0, 0
+			for name, a := range actions {
+				switch a {
+				case ActionCreate:
+					created++
+				case ActionUpdate:
+					updated++
+				default:
+					noop++
+				}
+				if a != ActionNone {
+					log.Info("converged control plane",
+						slog.String("resource", name),
+						slog.String("action", string(a)),
+					)
+				}
 			}
-			if a != ActionNone {
-				log.Info("converged control plane",
-					slog.String("resource", name),
-					slog.String("action", string(a)),
-				)
-			}
-		}
-		log.Debug("reconcile complete",
-			slog.Int("resources", len(actions)),
-			slog.Int("created", created),
-			slog.Int("updated", updated),
-			slog.Int("in_sync", noop),
-		)
+			log.Debug("reconcile complete",
+				slog.Int("resources", len(actions)),
+				slog.Int("created", created),
+				slog.Int("updated", updated),
+				slog.Int("in_sync", noop),
+			)
 
-		secretActions, err := r.ReconcileSecretSyncNamespace(ctx, opts.Namespace)
-		if err != nil {
-			if ctx.Err() != nil {
+		}()
+		func() {
+			secretActions, err := r.ReconcileSecretSyncNamespace(ctx, opts.Namespace)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				log.Error("secret sync reconcile failed", slog.String("error", err.Error()))
 				return
 			}
-			log.Error("secret sync reconcile failed", slog.String("error", err.Error()))
-			return
-		}
-		secretCreated, secretUpdated, secretNoop := 0, 0, 0
-		for name, a := range secretActions {
-			switch a {
-			case ActionCreate:
-				secretCreated++
-			case ActionUpdate:
-				secretUpdated++
-			default:
-				secretNoop++
+			secretCreated, secretUpdated, secretNoop := 0, 0, 0
+			for name, a := range secretActions {
+				switch a {
+				case ActionCreate:
+					secretCreated++
+				case ActionUpdate:
+					secretUpdated++
+				default:
+					secretNoop++
+				}
+				if a != ActionNone {
+					log.Info("converged secret sync",
+						slog.String("resource", name),
+						slog.String("action", string(a)),
+					)
+				}
 			}
-			if a != ActionNone {
-				log.Info("converged secret sync",
-					slog.String("resource", name),
-					slog.String("action", string(a)),
-				)
-			}
-		}
-		log.Debug("secret sync reconcile complete",
-			slog.Int("resources", len(secretActions)),
-			slog.Int("created", secretCreated),
-			slog.Int("updated", secretUpdated),
-			slog.Int("in_sync", secretNoop),
-		)
+			log.Debug("secret sync reconcile complete",
+				slog.Int("resources", len(secretActions)),
+				slog.Int("created", secretCreated),
+				slog.Int("updated", secretUpdated),
+				slog.Int("in_sync", secretNoop),
+			)
 
-		injectionActions, err := r.ReconcileSecretInjectionNamespace(ctx, opts.Namespace)
-		if err != nil {
-			if ctx.Err() != nil {
+		}()
+		func() {
+			injectionActions, err := r.ReconcileSecretInjectionNamespace(ctx, opts.Namespace)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				log.Error("secret injection reconcile failed", slog.String("error", err.Error()))
 				return
 			}
-			log.Error("secret injection reconcile failed", slog.String("error", err.Error()))
-			return
-		}
-		injectionUpdated, injectionNoop := 0, 0
-		for name, a := range injectionActions {
-			switch a {
-			case ActionUpdate:
-				injectionUpdated++
-			default:
-				injectionNoop++
+			injectionUpdated, injectionNoop := 0, 0
+			for name, a := range injectionActions {
+				switch a {
+				case ActionUpdate:
+					injectionUpdated++
+				default:
+					injectionNoop++
+				}
+				if a != ActionNone {
+					log.Info("converged secret injection",
+						slog.String("resource", name),
+						slog.String("action", string(a)),
+					)
+				}
 			}
-			if a != ActionNone {
-				log.Info("converged secret injection",
-					slog.String("resource", name),
-					slog.String("action", string(a)),
-				)
-			}
-		}
-		log.Debug("secret injection reconcile complete",
-			slog.Int("resources", len(injectionActions)),
-			slog.Int("updated", injectionUpdated),
-			slog.Int("in_sync", injectionNoop),
-		)
+			log.Debug("secret injection reconcile complete",
+				slog.Int("resources", len(injectionActions)),
+				slog.Int("updated", injectionUpdated),
+				slog.Int("in_sync", injectionNoop),
+			)
+		}()
 	}
 
 	tick()

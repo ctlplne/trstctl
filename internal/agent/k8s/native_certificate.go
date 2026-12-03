@@ -141,6 +141,13 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 		return time.Time{}, permanent(fmt.Errorf("k8s: trstctl Certificate %s: %w", name, err))
 	}
 
+	// C0253/C0254: prove the Secret is ours and writable before any key is
+	// generated or the CA is asked to sign.
+	dest := c.nativeSecretDestination(namespace, obj, secretName)
+	if err := dest.Preflight(ctx); err != nil {
+		return time.Time{}, err
+	}
+
 	leafSigner, err := crypto.GenerateLockedKey(alg)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("k8s: generate key for trstctl Certificate %s: %w", name, err)
@@ -178,12 +185,22 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 	if remaining <= 0 {
 		return time.Time{}, fmt.Errorf("k8s: trstctl Certificate %s was issued already expired (notAfter %s)", name, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
-	dest := NewSecretDestination(c.client, namespace, secretName)
 	if err := dest.Install(ctx, destination.Credential{CertPEM: chainPEM, KeyPEM: keyPEM}); err != nil {
 		return time.Time{}, fmt.Errorf("k8s: install trstctl Certificate %s into Secret %s/%s: %w", name, namespace, secretName, err)
 	}
 	renewAt := issuedAt.Add(remaining * 2 / 3)
 	return renewAt, c.markNativeCertificateReady(ctx, namespace, obj, secretName, leaf.NotBefore, leaf.NotAfter, renewAt)
+}
+
+// nativeSecretDestination is the Secret a Certificate writes, owned by that
+// Certificate. A Certificate whose status already names the Secret may adopt
+// an unmarked Secret it created before ownership was stamped.
+func (c *IssuerController) nativeSecretDestination(namespace string, obj map[string]any, secretName string) *SecretDestination {
+	meta, _ := obj["metadata"].(map[string]any)
+	status, _ := obj["status"].(map[string]any)
+	owner := namespace + "/" + objectName(obj) + "/" + stringField(meta, "uid")
+	adopt := stringField(status, "secretName") == secretName
+	return NewSecretDestination(c.client, namespace, secretName).WithOwner(owner, adopt)
 }
 
 func nativeCertificateTemplate(spec map[string]any) (crypto.CertificateRequestTemplate, error) {

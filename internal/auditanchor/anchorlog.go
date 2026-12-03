@@ -212,6 +212,12 @@ func VerifyAnchorLog(records []auditchain.Record, proof *AnchorLogProof, keys *j
 		}
 		inclusion, ok := bySequence[record.Sequence]
 		if !ok {
+			// N0113: only an anchor timestamped after the signed head was issued
+			// can be missing from the log. One that predates it must be in it,
+			// or the log proof says nothing about it.
+			if at, known := anchorTimestampTime(record); !known || !at.After(head.IssuedAt) {
+				return result, fmt.Errorf("auditanchor: anchor record %d predates the signed anchor log head but is not in the anchor log", record.Sequence)
+			}
 			unproven = true
 			result.UnloggedTail++
 			continue
@@ -272,6 +278,15 @@ func VerifyAnchorLog(records []auditchain.Record, proof *AnchorLogProof, keys *j
 	}
 	result.ConsistentWithPrevious = true
 	return result, nil
+}
+
+// anchorTimestampTime is the time the anchor record's RFC 3161 token attests.
+func anchorTimestampTime(record auditchain.Record) (time.Time, bool) {
+	var payload AnchoredEvent
+	if err := decodeExactJSON(record.Data, &payload); err != nil || payload.Anchor.Token == nil {
+		return time.Time{}, false
+	}
+	return payload.Anchor.Token.Info.GenTime.UTC(), true
 }
 
 func verifyAnchorLogHead(signed string, keys *jose.JWKSet) (AnchorLogHead, []byte, error) {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
@@ -79,6 +81,9 @@ func pluginInvocation(client *http.Client, intent DeployIntent, material Materia
 // pluginHTTPDoer makes a guest's request with the target's credential added.
 func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material) pluginhost.HTTPDoer {
 	return func(ctx context.Context, req pluginhost.HTTPRequest) (pluginhost.HTTPResponse, error) {
+		if m := strings.ToUpper(strings.TrimSpace(req.Method)); m == http.MethodTrace || m == http.MethodConnect {
+			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: a plugin may not use the %s method", m)
+		}
 		body, err := pluginRequestBody(req, material)
 		if err != nil {
 			return pluginhost.HTTPResponse{}, err
@@ -110,19 +115,86 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 		if err != nil {
 			return pluginhost.HTTPResponse{}, fmt.Errorf("relay: read plugin response: %w", err)
 		}
+		// C0261: redact the sent credential and every re-encoding of a redeemed
+		// value, and do it before the body is cut so a value straddling the
+		// limit is not left half-visible.
+		redaction := redactionMaterial(r, material)
+		defer redaction.wipe()
 		truncated := len(data) > maxPluginResponseBody
-		if truncated {
-			data = data[:maxPluginResponseBody]
+		scrubbed := redactReflectedCredentials(redactRedeemed(string(data), redaction.material))
+		if truncated && len(scrubbed) > maxPluginResponseBody {
+			scrubbed = scrubbed[:maxPluginResponseBody]
 		}
 		out := pluginhost.HTTPResponse{Status: resp.StatusCode, Truncated: truncated, Headers: map[string]string{}}
 		for _, name := range []string{"Content-Type", "Location", "Etag", "Retry-After"} {
 			if value := resp.Header.Get(name); value != "" {
-				out.Headers[name] = redactRedeemed(value, material)
+				out.Headers[name] = redactReflectedCredentials(redactRedeemed(value, redaction.material))
 			}
 		}
-		out.Body = redactRedeemed(string(data), material)
+		out.Body = scrubbed
 		return out, nil
 	}
+}
+
+// pluginRedaction is the redeemed material plus the derived forms a server can
+// reflect back: the credential headers actually sent and the base64, URL, hex
+// and JSON encodings of each redeemed value.
+type pluginRedaction struct {
+	material Material
+	derived  [][]byte
+}
+
+func (p pluginRedaction) wipe() {
+	for _, d := range p.derived {
+		secret.Wipe(d)
+	}
+}
+
+func redactionMaterial(r *http.Request, material Material) pluginRedaction {
+	out := pluginRedaction{material: Material{}}
+	add := func(key string, value []byte) {
+		out.material[key] = value
+		out.derived = append(out.derived, value)
+	}
+	for key, value := range material {
+		out.material[key] = value
+		trimmed := bytes.TrimSpace(value)
+		if len(trimmed) < 4 {
+			continue
+		}
+		add(key+"#b64", []byte(base64.StdEncoding.EncodeToString(trimmed)))
+		add(key+"#b64url", []byte(base64.URLEncoding.EncodeToString(trimmed)))
+		add(key+"#b64raw", []byte(base64.RawStdEncoding.EncodeToString(trimmed)))
+		add(key+"#hex", []byte(hex.EncodeToString(trimmed)))
+		add(key+"#url", []byte(url.QueryEscape(string(trimmed))))
+		if j, err := json.Marshal(string(trimmed)); err == nil && len(j) > 2 {
+			add(key+"#json", j[1:len(j)-1])
+		}
+	}
+	for name, values := range r.Header {
+		switch textproto.CanonicalMIMEHeaderKey(name) {
+		case "Content-Type", "Accept", "User-Agent", "Content-Length", "Accept-Encoding":
+			continue
+		}
+		for _, v := range values {
+			if len(strings.TrimSpace(v)) >= 4 {
+				add("header#"+name, []byte(strings.TrimSpace(v)))
+				// "Basic <base64>" and "Bearer <token>": the part after the scheme
+				// is what a server echoes.
+				if _, rest, ok := strings.Cut(strings.TrimSpace(v), " "); ok && len(rest) >= 4 {
+					add("header#"+name+"#value", []byte(rest))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// redactReflectedCredentials removes an authorization header or scheme token a
+// server echoed in a form no redeemed value matches byte for byte.
+func redactReflectedCredentials(text string) string {
+	text = authHeaderPattern.ReplaceAllString(text, "$1$2[redacted]")
+	return authSchemePattern.ReplaceAllString(text, "$1 [redacted]")
 }
 
 // checkCredentialedDestination keeps the target's credential and the

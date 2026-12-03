@@ -336,6 +336,11 @@ func serveAWSConsole(ctx context.Context, client net.Conn, raw []byte, intent Se
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+intent.Console.FederationEndpoint)
+		// C0395: the local tunnel capability gates the handoff like every other
+		// browser tunnel; the bootstrap URL sets the cookie and redirects.
+		if refuseUntrustedTunnelRequest(w, r, intent.localCapability, tunnelBrowser) {
+			return
+		}
 		if !consoleLocalHost(r.Host) || r.URL.RawQuery != "" || r.URL.RawPath != "" || r.Header.Get("Upgrade") != "" || !time.Now().Before(intent.ExpiresAt) {
 			http.Error(w, "console request is outside this session", http.StatusForbidden)
 			return

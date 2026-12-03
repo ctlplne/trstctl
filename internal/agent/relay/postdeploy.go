@@ -220,6 +220,31 @@ func DeploymentEvidenceDigest(result EndpointVerifyResult) string {
 		s.Port, s.Established, s.HeldByOlder, s.Unattributed, s.SinceUnix, s.CheckedAtUnix)))
 }
 
+// listenerIsLocal reports whether host names this machine: a loopback or
+// unspecified address, "localhost", or an address on one of its interfaces.
+func listenerIsLocal(host string) bool {
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // observeListenerSessions is the host's session count; tests replace it.
 var observeListenerSessions = listenersessions.Observe
 
@@ -229,8 +254,12 @@ var observeListenerSessions = listenersessions.Observe
 // began holds. A platform or listener it cannot count leaves the report as
 // it was — not observed, never an empty count.
 func withListenerSessions(intent DeployIntent, detail, evidence string, deployStarted time.Time) (string, string) {
-	_, portText, err := net.SplitHostPort(strings.TrimSpace(intent.VerifyAddress))
+	host, portText, err := net.SplitHostPort(strings.TrimSpace(intent.VerifyAddress))
 	if err != nil {
+		return detail, evidence
+	}
+	// C0049: the agent's own /proc speaks only for a listener on this host.
+	if intent.Connector == "k8s_secret" || !listenerIsLocal(host) {
 		return detail, evidence
 	}
 	port, err := strconv.Atoi(portText)

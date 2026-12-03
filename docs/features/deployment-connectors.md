@@ -1744,3 +1744,7 @@ glossary: [certificate](../glossary.md), [outbox](../glossary.md),
 [plugin / WASM sandbox](../glossary.md)
 
 **Covers:** F7, F27
+
+### Connector confinement and bounds
+
+A host agent reads, writes and removes connector files through a handle opened on the approved root, so a directory swapped for a symlink after the path check cannot steer an operation outside it. An IIS target must give `binding` as a literal IP address and port, `app_id` as a braced GUID and `store` as `MY` or `WebHosting`, and the ACM listener and Key Vault rollbacks read at most 50 and 20 version pages.

@@ -150,7 +150,7 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 var awsGatewayCLIRegion = regexp.MustCompile(`^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$`)
 
 func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHosts, kubeconfig string, scopes ...gatewayDelivery) (string, error) {
-	if targetType == "kubernetes" || targetType == "aws" || targetType == "webconsole" || targetType == "gcp" || targetType == "azure" || targetType == "snowflake" || targetType == "clickhouse" {
+	if targetType == "kubernetes" || targetType == "aws" || targetType == "aws-console" || targetType == "webconsole" || targetType == "gcp" || targetType == "azure" || targetType == "snowflake" || targetType == "clickhouse" {
 		if len(scopes) != 1 || len(scopes[0].localCapability) != 64 {
 			return "", errors.New("local HTTP tunnel capability is unavailable; reconnect the session")
 		}
@@ -209,7 +209,7 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		}
 		return fmt.Sprintf("vncviewer -SecurityTypes=None -SendClipboard=0 -AcceptClipboard=0 -RemoteResize=0 %s::%d", host, local.Port), nil
 	case "aws-console":
-		return fmt.Sprintf("Open http://%s/ in your browser", local.String()), nil
+		return fmt.Sprintf("Open http://%s/?trstctl_tunnel=%s in your browser", local.String(), scopes[0].localCapability), nil
 	case "webconsole":
 		// A273: the gateway signs in to the console; the browser holds only
 		// this tunnel's local cookie, not the console's session cookies.

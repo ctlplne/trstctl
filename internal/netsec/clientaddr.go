@@ -152,3 +152,22 @@ func ClientIP(r *http.Request) string {
 	}
 	return r.RemoteAddr
 }
+
+// ClientLimiterKey is the key a per-source rate budget or abuse limiter uses.
+// It is ClientIP for IPv4 and the enclosing /64 for IPv6, so one routed IPv6
+// prefix cannot spread across the budget one /128 at a time. Audit records
+// keep the full ClientIP.
+func ClientLimiterKey(r *http.Request) string {
+	raw := ClientIP(r)
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return raw
+	}
+	addr = addr.Unmap()
+	if addr.Is6() && !addr.Is4In6() {
+		if p, err := addr.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return addr.String()
+}

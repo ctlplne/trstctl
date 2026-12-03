@@ -83,7 +83,7 @@ func (a AWSIAMMethod) Authenticate(ctx context.Context, credential []byte) (stri
 	if len(a.AllowedARNs) > 0 && !a.AllowedARNs[id.ARN] {
 		return "", nil, fmt.Errorf("aws-iam: ARN is not allowed")
 	}
-	first, err := a.Guard.FirstUse(ctx, a.Name(), "sig:"+crypto.SHA256Hex([]byte(proof.signature)), proof.expires)
+	first, err := a.Guard.FirstUse(ctx, a.Name(), "sig:"+crypto.SHA256Hex([]byte(proof.signature)), proof.expires.Add(ReplayRecordMargin))
 	if err != nil {
 		return "", nil, fmt.Errorf("aws-iam: record single use: %w", err)
 	}

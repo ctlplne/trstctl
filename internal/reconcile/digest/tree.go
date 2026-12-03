@@ -285,13 +285,15 @@ func (p AbsenceProof) VerifyAbsence(root []byte) bool {
 	if p.Lower == nil && p.Upper == nil {
 		return bytes.Equal(root, EmptyRoot())
 	}
+	// N0050: the key compared with the target must be the key the inclusion
+	// proof commits to, or the compared key is free.
 	if p.Lower != nil {
-		if bytes.Compare(p.Lower.RecordKeyBytes, p.TargetKeyBytes) >= 0 || !p.Lower.Proof.VerifyInclusion(root) {
+		if !p.Lower.keysBound() || bytes.Compare(p.Lower.RecordKeyBytes, p.TargetKeyBytes) >= 0 || !p.Lower.Proof.VerifyInclusion(root) {
 			return false
 		}
 	}
 	if p.Upper != nil {
-		if bytes.Compare(p.TargetKeyBytes, p.Upper.RecordKeyBytes) >= 0 || !p.Upper.Proof.VerifyInclusion(root) {
+		if !p.Upper.keysBound() || bytes.Compare(p.TargetKeyBytes, p.Upper.RecordKeyBytes) >= 0 || !p.Upper.Proof.VerifyInclusion(root) {
 			return false
 		}
 	}
@@ -299,6 +301,13 @@ func (p AbsenceProof) VerifyAbsence(root []byte) bool {
 		return false
 	}
 	return true
+}
+
+// keysBound reports whether the leaf's compared key and record are the ones
+// its inclusion proof commits to.
+func (l *ProofLeaf) keysBound() bool {
+	return bytes.Equal(l.RecordKeyBytes, l.Proof.RecordKeyBytes) &&
+		bytes.Equal(l.CanonicalRecordBytes, l.Proof.CanonicalRecordBytes)
 }
 
 func (t *Tree) proofLeaf(idx int) *ProofLeaf {

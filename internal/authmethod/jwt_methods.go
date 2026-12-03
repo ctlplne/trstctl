@@ -496,6 +496,13 @@ func authenticateJWT(ctx context.Context, credential []byte, opts jwtMethodOptio
 	return verifiedJWT{raw: raw, claims: claims, principal: principal, scopes: scopes, useKey: useKey, exp: time.Unix(reg.Exp, 0)}, nil
 }
 
+// ReplayRecordMargin is added to a credential's own expiry before it is handed
+// to a durable single-use guard. The guard drops records on the database clock
+// while the credential's life is judged on each replica's clock, so without a
+// margin a captured proof could be reused in the last clock-skew window of its
+// life (M0035).
+const ReplayRecordMargin = 10 * time.Minute
+
 // UseKey is the single-use key and expiry of a JWT credential that a method has
 // already verified: the same key the methods' guards record, so a token used for
 // one purpose counts as used for every other. It reads the claims without
@@ -519,7 +526,7 @@ func UseKey(credential []byte) (string, time.Time, error) {
 	if reg.JTI != "" {
 		key = "jti:" + crypto.SHA256Hex([]byte(reg.Iss+"\x00"+reg.JTI))
 	}
-	return key, time.Unix(reg.Exp, 0), nil
+	return key, time.Unix(reg.Exp, 0).Add(ReplayRecordMargin), nil
 }
 
 func signedJWTUseKey(credential []byte) string {
@@ -534,7 +541,7 @@ func useOnce(ctx context.Context, guard ReplayGuard, method string, v verifiedJW
 	if guard == nil {
 		return nil
 	}
-	first, err := guard.FirstUse(ctx, method, v.useKey, v.exp)
+	first, err := guard.FirstUse(ctx, method, v.useKey, v.exp.Add(ReplayRecordMargin))
 	if err != nil {
 		return fmt.Errorf("%s: record single use: %w", method, err)
 	}

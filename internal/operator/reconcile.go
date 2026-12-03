@@ -250,6 +250,9 @@ type Reconciler struct {
 	deploymentSuffix     string
 	secretResolver       SecretResolver
 	secretInjectionImage string
+	// controlPlaneImage is the operator-approved digest-pinned image a
+	// TrstctlControlPlane that omits spec.image runs (N0211).
+	controlPlaneImage string
 }
 
 // NewReconciler returns a Reconciler using client for all API access.
@@ -269,6 +272,35 @@ func (r *Reconciler) ConfigureSecretSyncControlPlaneURL(raw string) error {
 		return fmt.Errorf("operator: HTTP secret resolver is not configured")
 	}
 	return resolver.ConfigureControlPlaneURL(raw)
+}
+
+// ConfigureControlPlaneImage selects the digest-pinned image a
+// TrstctlControlPlane that omits spec.image deploys, in place of the mutable
+// built-in default tag. An empty value keeps that default (N0211).
+func (r *Reconciler) ConfigureControlPlaneImage(image string) error {
+	r.controlPlaneImage = ""
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return nil
+	}
+	if err := requireDigestPinned(image); err != nil {
+		return fmt.Errorf("operator: control-plane default image: %w", err)
+	}
+	r.controlPlaneImage = image
+	return nil
+}
+
+func requireDigestPinned(image string) error {
+	parts := strings.Split(image, "@sha256:")
+	if len(parts) != 2 || parts[0] == "" || len(parts[1]) != 64 || strings.ContainsAny(parts[0], " \t\r\n") {
+		return fmt.Errorf("image must be pinned by sha256 digest")
+	}
+	for _, c := range parts[1] {
+		if c < '0' || c > '9' && c < 'a' || c > 'f' {
+			return fmt.Errorf("image must be pinned by sha256 digest")
+		}
+	}
+	return nil
 }
 
 // ConfigureSecretInjectionAgentImage selects the only sidecar image an
@@ -355,6 +387,9 @@ func (r *Reconciler) ReconcileNamespace(ctx context.Context, namespace string) (
 // returns the action it took.
 func (r *Reconciler) Reconcile(ctx context.Context, namespace string, cr controlPlaneObject) (Action, error) {
 	surfaces := map[string]Action{}
+	if r.controlPlaneImage != "" && strings.TrimSpace(cr.Spec.Image) == "" {
+		cr.Spec.Image = r.controlPlaneImage
+	}
 	if err := cr.Spec.signerAuthorizationError(); err != nil {
 		_ = r.updateStatus(ctx, namespace, cr.Metadata.Name, surfaces, err)
 		return ActionNone, err

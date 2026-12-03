@@ -172,6 +172,7 @@ cert-manager gets the normal `kubernetes.io/tls` Secret; a trstctl-native `Certi
 gets a locally generated workload key written to `Secret/<secretName>` (transient
 buffers wiped) and marked Ready; a native `CertificateSigningRequest` needs Kubernetes
 or a separate approver to set `Approved` — the agent never approves its own requests.
+A native `Certificate` is refused before any key is generated or any certificate requested when the agent cannot write its `Secret/<secretName>`, and it only ever writes a Secret it created or already named in its own status: a Secret stamped for another `Certificate`, or an unmarked one the `Certificate` never wrote, is left alone.
 cert-manager `CertificateRequest`s for this external issuer also need a separate
 approver on **every** renewal. Without one, a short-lived Secret can expire while
 the next request waits. The [cert-manager approval runbook](../runbooks/kubernetes-cert-manager-approval.md)
@@ -1467,6 +1468,8 @@ external CA registry API, each of which calls the one issuance path with an
 - **RFCs:** 5280 (X.509/CRL), 6960 (OCSP), 9773 (ARI).
 
 ## See also
+
+CRL generation is serialized per tenant within a control-plane process, the scheduler also regenerates a CRL whose revoked count differs from the revoked certificates, and a delta CRL is served only while it leads from its base to the newest full CRL and is unexpired. Managed-CA leaf issuance without a bound profile refuses RSA keys under 2048 bits and ECDSA keys under 256 bits.
 
 [ACME & DNS](acme-and-dns.md) · [Enrollment protocols](enrollment-protocols.md) ·
 [Certificate-profile guide](../guides/profile-authoring.md) ·

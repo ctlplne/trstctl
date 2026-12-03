@@ -71,6 +71,9 @@ const (
 	// maxRollbackCertificates bounds how many certificates a rollback reads
 	// while looking for the predecessor.
 	maxRollbackCertificates = 1000
+	// maxRollbackPages bounds the ListCertificates pages a rollback reads,
+	// empty or not (N0138).
+	maxRollbackPages = 50
 )
 
 // Credentials are the AWS access credentials used to sign requests. SessionToken
@@ -286,7 +289,10 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 		return connector.ErrNoPredecessorInstalled
 	}
 	var next string
-	for read := 0; read < maxRollbackCertificates; {
+	// N0138: bound pages as well as items, and stop on a repeated token, so a
+	// target that answers with empty pages cannot hold the rollback open.
+	seenTokens := map[string]bool{}
+	for pages, read := 0, 0; read < maxRollbackCertificates && pages < maxRollbackPages; pages++ {
 		var page struct {
 			CertificateSummaryList []struct {
 				CertificateArn string `json:"CertificateArn"`
@@ -327,9 +333,10 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 			}
 			return nil
 		}
-		if next = page.NextToken; next == "" {
+		if next = page.NextToken; next == "" || seenTokens[next] {
 			break
 		}
+		seenTokens[next] = true
 	}
 	return connector.ErrNoPredecessorInstalled
 }

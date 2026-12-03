@@ -140,7 +140,9 @@ func TestAnchorLogRefusesMissingForgedAndUnsignedProofs(t *testing.T) {
 
 	// The newest anchor not yet in the log is reported, not refused; an
 	// unproven anchor before a proven one is refused.
-	lagging, err := auditanchor.BuildAnchorLogProof("t1", entries[:2], recs, 0, issued, key)
+	// The head was signed between the second and third anchors, so the third
+	// is the unlogged tail (N0113: an anchor older than the head is refused).
+	lagging, err := auditanchor.BuildAnchorLogProof("t1", entries[:2], recs, 0, seriesStart.Add(150*time.Minute), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,5 +285,25 @@ func TestSavedExportsCarryAndVerifyTheAnchorLog(t *testing.T) {
 	withEarlier.PreviousAnchorLog = earlier
 	if result, err := auditanchor.VerifyArtifact([]byte(later.String()), withEarlier); err != nil || !result.AnchorLog.ConsistentWithPrevious || result.AnchorLog.TreeSize != 4 {
 		t.Fatalf("a later export against the earlier head = %+v, %v", result.AnchorLog, err)
+	}
+}
+
+// TestN0113AnchorOlderThanTheSignedHeadMustBeInTheLog pins that a replayed
+// earlier signed head with no inclusions cannot pass: an anchor record
+// timestamped before the head was issued has to be proven by it.
+func TestN0113AnchorOlderThanTheSignedHeadMustBeInTheLog(t *testing.T) {
+	t.Parallel()
+	c := hourly(t)
+	recs := c.records()
+	key := anchorLogKey(t)
+	entries := anchorLogEntries(t, recs)
+	replayed, err := auditanchor.BuildAnchorLogProof("t1", entries, recs, 0, seriesStart.Add(4*time.Hour), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed.Inclusions = nil
+	if _, err := auditanchor.VerifyAnchorLog(recs, replayed, key.JWKS(), replayed.SignedHead); err == nil ||
+		!strings.Contains(err.Error(), "predates the signed anchor log head") {
+		t.Fatalf("a head with no inclusions for older anchors = %v", err)
 	}
 }

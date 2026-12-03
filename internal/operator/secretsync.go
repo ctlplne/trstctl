@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -177,14 +178,22 @@ func (r *Reconciler) ReconcileSecretSyncNamespace(ctx context.Context, namespace
 	}
 	actions := make(map[string]Action, len(list.Items))
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Metadata.Name < list.Items[j].Metadata.Name })
+	// N0091/N0212: a failing resource records its error and the pass goes on,
+	// so one bad TrstctlSecretSync cannot starve the ones after it.
+	var errs []error
 	for _, cr := range list.Items {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
 		action, err := r.ReconcileSecretSync(ctx, namespace, cr)
 		if err != nil {
-			return actions, fmt.Errorf("operator: reconcile secret sync %s/%s: %w", namespace, cr.Metadata.Name, err)
+			errs = append(errs, fmt.Errorf("operator: reconcile secret sync %s/%s: %w", namespace, cr.Metadata.Name, err))
+			continue
 		}
 		actions[cr.Metadata.Name] = action
 	}
-	return actions, nil
+	return actions, errors.Join(errs...)
 }
 
 // ReconcileSecretSync converges one TrstctlSecretSync into a Kubernetes Secret and

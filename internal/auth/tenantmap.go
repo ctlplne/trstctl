@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // ErrNoTenant is returned by a TenantMapper when an authenticated user cannot be
@@ -80,6 +82,27 @@ type TenantMapper struct {
 	SubjectCaseInsensitive bool
 }
 
+// reservedTenantIDs are the platform's internal partitions: the legacy provider
+// authority, the OIDC browser-session partition, the CA signer claim and the
+// restore control. No identity provider may place a user in one.
+var reservedTenantIDs = map[uuid.UUID]struct{}{
+	uuid.MustParse("00000000-0000-0000-0000-000000000000"): {},
+	uuid.MustParse("00000000-0000-0000-0000-000000000002"): {},
+	uuid.MustParse("00000000-0000-0000-0000-000000000003"): {},
+	uuid.MustParse("00000000-0000-0000-0000-000000000004"): {},
+}
+
+// IsReservedTenantID reports whether id names a reserved internal partition, in
+// any spelling uuid.Parse accepts.
+func IsReservedTenantID(id string) bool {
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return false
+	}
+	_, reserved := reservedTenantIDs[parsed]
+	return reserved
+}
+
 // ResolveTenant maps a verified user's claims to (tenantID, roles), or returns
 // ErrNoTenant when the user maps to no tenant. The returned roles are never nil
 // when a tenant is resolved (they default to DefaultRoles), so a mapped user
@@ -100,6 +123,10 @@ func (m TenantMapper) ResolveTenant(c Claims) (tenantID string, roles []string, 
 			}
 		}
 		if m.ClaimIsTenant {
+			// M0032: a token must never name an internal partition as its tenant.
+			if IsReservedTenantID(c.Tenant) {
+				return "", nil, fmt.Errorf("%w (tenant claim names a reserved partition)", ErrNoTenant)
+			}
 			return c.Tenant, m.roles(nil), nil
 		}
 	}

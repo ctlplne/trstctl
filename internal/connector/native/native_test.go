@@ -40,7 +40,7 @@ func TestBuildEveryShippedFamily(t *testing.T) {
 		"postgresql": `{"profile":"p","cert_path":"/c","key_path":"/k"}`, "mysql": `{"profile":"p","cert_path":"/c","key_path":"/k"}`,
 		"rabbitmq": `{"profile":"p","cert_path":"/c","key_path":"/k"}`, "elasticsearch": `{"profile":"p","cert_path":"/c","key_path":"/k"}`,
 		"tomcat":                  `{"profile":"p","cert_path":"/c","key_path":"/k"}`,
-		"iis":                     `{"profile":"p","binding":"*:443:","import_dir":"C:/import"}`,
+		"iis":                     `{"profile":"p","binding":"0.0.0.0:443","import_dir":"C:/import"}`,
 		"haproxy":                 `{"profile":"p","crt_path":"/c.pem","config_path":"/h.cfg"}`,
 		"postfix":                 `{"profile":"p","postfix_cert_path":"/pc","postfix_key_path":"/pk","dovecot_cert_path":"/dc","dovecot_key_path":"/dk"}`,
 		"java-keystore":           `{"profile":"p","keystore_path":"/ks.jks","keystore_password_ref":"secret://ks","alias":"tls"}`,

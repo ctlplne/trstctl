@@ -20,8 +20,8 @@ import (
 // A207: tenant SCIM tokens reload without a restart. The set re-reads its
 // token files when one changes (size, modification time or file identity), at
 // most every scimTokenRecheck, so rotating a token is writing its file. A
-// reload that fails (an unreadable or empty file, a duplicate) keeps the last
-// good set. Tenants, names and group maps come from the configuration, so
+// reload is per entry: a missing, empty or unreadable file revokes that entry's
+// token and never blocks another entry's rotation (C0213). Tenants, names and group maps come from the configuration, so
 // adding a token is still a configuration change.
 
 // scimTokenRecheck is a variable so a test can check on every request.
@@ -34,6 +34,7 @@ type scimTokenSet struct {
 	mu      sync.Mutex
 	checked time.Time
 	stats   []os.FileInfo
+	byEntry []scimEntryToken
 	now     func() time.Time
 }
 
@@ -51,6 +52,14 @@ func newSCIMTokenSet(entries []config.SCIMToken) (*scimTokenSet, error) {
 	}
 	s.current.Store(&tokens)
 	s.stats, s.checked = stats, s.now()
+	s.byEntry = make([]scimEntryToken, len(entries))
+	for i, entry := range entries {
+		hash, tok, ok, err := loadSCIMToken(i, entry)
+		if err != nil {
+			return nil, err
+		}
+		s.byEntry[i] = scimEntryToken{hash: hash, tok: tok, ok: ok}
+	}
 	return s, nil
 }
 
@@ -67,6 +76,9 @@ func (s *scimTokenSet) lookup(hash string) (scimToken, bool) {
 }
 
 func (s *scimTokenSet) empty() bool {
+	if len(s.entries) > 0 {
+		s.refresh() // a set whose every token was revoked can be restored by writing a file
+	}
 	tokens := s.current.Load()
 	return tokens == nil || len(*tokens) == 0
 }
@@ -81,29 +93,75 @@ func (s *scimTokenSet) refresh() {
 		return
 	}
 	s.checked = now
-	stats, err := statSCIMTokenFiles(s.entries)
-	if err != nil {
-		slog.Default().Warn("scim token files unreadable; keeping the loaded tokens", slog.String("error", err.Error()))
-		return
-	}
+	// C0213: every entry reloads on its own. A file that is missing, empty or
+	// unreadable revokes that entry's token (fail closed) and never blocks the
+	// other entries; a rotation is a rewrite of the file, and revocation is
+	// removing or emptying it.
 	changed := false
-	for i := range stats {
-		if !sameSCIMTokenFile(s.stats[i], stats[i]) {
-			changed = true
-			break
+	for i, entry := range s.entries {
+		info, err := os.Stat(entry.TokenFile)
+		if err != nil {
+			if s.stats[i] != nil || s.byEntry[i].ok {
+				slog.Default().Warn("scim token file unreadable; revoking its token", slog.Int("entry", i), slog.String("error", err.Error()))
+				s.stats[i], s.byEntry[i] = nil, scimEntryToken{}
+				changed = true
+			}
+			continue
 		}
+		if sameSCIMTokenFile(s.stats[i], info) {
+			continue
+		}
+		hash, tok, ok, loadErr := loadSCIMToken(i, entry)
+		s.stats[i] = info
+		changed = true
+		if loadErr != nil {
+			slog.Default().Warn("scim token reload refused; revoking its token", slog.Int("entry", i), slog.String("error", loadErr.Error()))
+			s.byEntry[i] = scimEntryToken{}
+			continue
+		}
+		s.byEntry[i] = scimEntryToken{hash: hash, tok: tok, ok: ok}
 	}
 	if !changed {
 		return
 	}
-	tokens, err := loadSCIMTokens(s.entries)
-	if err != nil {
-		slog.Default().Warn("scim token reload refused; keeping the loaded tokens", slog.String("error", err.Error()))
-		return
+	tokens := make(map[string]scimToken, len(s.entries))
+	for i, e := range s.byEntry {
+		if !e.ok {
+			continue
+		}
+		if _, dup := tokens[e.hash]; dup {
+			slog.Default().Warn("scim token duplicates another entry; ignoring it", slog.Int("entry", i))
+			continue
+		}
+		tokens[e.hash] = e.tok
 	}
 	s.current.Store(&tokens)
-	s.stats = stats
 	slog.Default().Info("scim tokens reloaded", slog.Int("tokens", len(tokens)))
+}
+
+// scimEntryToken is what one configured token file currently holds.
+type scimEntryToken struct {
+	hash string
+	tok  scimToken
+	ok   bool
+}
+
+// loadSCIMToken reads one token file: its hash, the normalized token, and
+// whether the entry is usable.
+func loadSCIMToken(i int, tok config.SCIMToken) (string, scimToken, bool, error) {
+	raw, err := secretfile.Load(tok.TokenFile)
+	if err != nil {
+		return "", scimToken{}, false, fmt.Errorf("auth.scim.tokens[%d].token_file: %w", i, err)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		secret.Wipe(raw)
+		return "", scimToken{}, false, fmt.Errorf("auth.scim.tokens[%d].token_file is empty", i)
+	}
+	hash := crypto.SHA256Hex(trimmed)
+	secret.Wipe(raw)
+	normalized, ok := normalizeSCIMToken(tok.Name, tok.TenantID, hash, tok.SubjectAttribute, tok.GroupRoles)
+	return hash, normalized, ok, nil
 }
 
 func statSCIMTokenFiles(entries []config.SCIMToken) ([]os.FileInfo, error) {
