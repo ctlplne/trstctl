@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"trstctl.com/trstctl/internal/config"
@@ -120,4 +123,24 @@ func TestServedNTLMLoginCompletesTheHandshakeOverOneConnection(t *testing.T) {
 	}
 	assertAuthMeUnauthorized(t, baseURL, refused)
 
+	// C0130: the tenant offboarded this account under another spelling of its
+	// name. The directory still accepts the account, and every spelling of it
+	// is the offboarded member: the sign-in gets no working session.
+	now := time.Now().UTC()
+	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return st.ApplyTenantMemberOffboardedTx(ctx, tx, store.TenantMember{
+			TenantID: tenantA, Subject: "Alice@ADLAB", UpdatedAt: now, OffboardedBy: "admin", OffboardReason: "left", EventSequence: 1,
+		})
+	}); err != nil {
+		t.Fatalf("record the offboarded member: %v", err)
+	}
+	if recorded, found, err := st.TenantMemberSubjectSpelling(ctx, tenantA, "alice@ADLAB"); err != nil || !found || recorded != "Alice@ADLAB" {
+		t.Fatalf("recorded spelling = %q %v %v", recorded, found, err)
+	}
+	offboarded, _ := cookiejar.New(nil)
+	client = oneConn(offboarded)
+	step(client, "")
+	step(client, "NTLM "+ntlmMessage(1, "negotiate"))
+	step(client, "NTLM "+ntlmMessage(3, "good"))
+	assertAuthMeUnauthorized(t, baseURL, offboarded)
 }

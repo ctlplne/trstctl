@@ -73,6 +73,11 @@ type TenantMapper struct {
 	// AllowDefault permits the DefaultTenant fallback. When false (the multi-tenant
 	// posture) an unmapped user is rejected with ErrNoTenant.
 	AllowDefault bool
+	// SubjectCaseInsensitive matches a Subject mapping without regard to
+	// letter case. Set for directories whose account names are
+	// case-insensitive (Kerberos, NTLM), where the verifier hands over one
+	// canonical spelling and an operator may have written another.
+	SubjectCaseInsensitive bool
 }
 
 // ResolveTenant maps a verified user's claims to (tenantID, roles), or returns
@@ -82,7 +87,7 @@ type TenantMapper struct {
 func (m TenantMapper) ResolveTenant(c Claims) (tenantID string, roles []string, err error) {
 	// 1) Subject mapping (most specific).
 	for _, mp := range m.Mappings {
-		if mp.Subject != "" && mp.Subject == c.Subject {
+		if mp.Subject != "" && (mp.Subject == c.Subject || m.SubjectCaseInsensitive && strings.EqualFold(mp.Subject, c.Subject)) {
 			return m.bind(mp)
 		}
 	}

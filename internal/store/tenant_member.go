@@ -161,6 +161,31 @@ func (s *Store) GetTenantMember(ctx context.Context, tenantID, subject string) (
 	return m, err
 }
 
+// TenantMemberSubjectSpelling returns the recorded member subject that equals
+// subject when letter case is ignored, and whether one exists. A directory
+// account name is case-insensitive while a member's subject is matched byte
+// for byte, so a sign-in path whose directory may hand over any spelling
+// resolves to the recorded one. With several recorded spellings an offboarded
+// one wins, so the offboard still refuses the account; then the exact
+// spelling; then the first in subject order.
+func (s *Store) TenantMemberSubjectSpelling(ctx context.Context, tenantID, subject string) (string, bool, error) {
+	var recorded string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT subject FROM tenant_members
+			  WHERE tenant_id = $1 AND lower(subject) = lower($2)
+			  ORDER BY (status = 'offboarded') DESC, (subject = $2) DESC, subject
+			  LIMIT 1`, tenantID, subject).Scan(&recorded)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return recorded, true, nil
+}
+
 // ListTenantMembersPage returns tenant members in subject order.
 func (s *Store) ListTenantMembersPage(ctx context.Context, tenantID, afterSubject string, includeOffboarded bool, limit int) ([]TenantMember, error) {
 	var out []TenantMember

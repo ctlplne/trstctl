@@ -779,6 +779,10 @@ func (a *API) authKerberosLogin(w http.ResponseWriter, r *http.Request) {
 				a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
 				return
 			}
+			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
+				a.writeError(w, err)
+				return
+			}
 			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, safeLoginReturnPath(r.URL.Query().Get("return_to")), nil)
 		})
 	})
@@ -808,10 +812,34 @@ func (a *API) authNTLMLogin(w http.ResponseWriter, r *http.Request) {
 				a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
 				return
 			}
+			if claims, err = a.directoryAccountClaims(r.Context(), tenantID, claims); err != nil {
+				a.writeError(w, err)
+				return
+			}
 			a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, safeLoginReturnPath(r.URL.Query().Get("return_to")), nil)
 		})
 	})
 	a.ntlmHandler.ServeHTTP(w, r)
+}
+
+// directoryAccountClaims gives a Kerberos or NTLM sign-in the subject its
+// tenant already records for the account (C0130). The verifiers hand over one
+// canonical spelling, but a member recorded before they did, or added by hand,
+// may be spelled otherwise, and the offboard and role records match a subject
+// byte for byte. Signing in under the recorded spelling keeps those records in
+// force for every spelling the directory accepts.
+func (a *API) directoryAccountClaims(ctx context.Context, tenantID string, claims auth.Claims) (auth.Claims, error) {
+	if a.store == nil || tenantID == "" || claims.Subject == "" {
+		return claims, nil
+	}
+	recorded, found, err := a.store.TenantMemberSubjectSpelling(ctx, tenantID, claims.Subject)
+	if err != nil {
+		return auth.Claims{}, err
+	}
+	if found {
+		claims.Subject = recorded
+	}
+	return claims, nil
 }
 
 func (a *API) issueLoginSession(w http.ResponseWriter, r *http.Request, claims auth.Claims, tenantID string, roles []string, clearCookies ...string) {

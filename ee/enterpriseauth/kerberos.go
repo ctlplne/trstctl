@@ -100,5 +100,7 @@ func tenantMapperFromKerberosConfig(k config.Kerberos) auth.TenantMapper {
 		DefaultTenant: k.DefaultTenant,
 		DefaultRoles:  k.DefaultRoles,
 		AllowDefault:  k.AllowDefaultTenant,
+		// A Kerberos account name is case-insensitive (C0130).
+		SubjectCaseInsensitive: true,
 	}
 }

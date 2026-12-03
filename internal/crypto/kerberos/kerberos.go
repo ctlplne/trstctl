@@ -126,8 +126,11 @@ func (s *Service) Handler(next func(http.ResponseWriter, *http.Request, Identity
 			http.Error(w, "Unauthorised.", http.StatusUnauthorized)
 			return
 		}
+		// A directory matches account names without regard to letter case,
+		// and a ticket may carry the spelling its client asked for. One
+		// account is one principal here: lower-case name, upper-case realm.
 		identity := Identity{
-			Username: id.UserName(), Realm: id.Domain(), AuthTime: id.AuthTime(),
+			Username: strings.ToLower(id.UserName()), Realm: strings.ToUpper(id.Domain()), AuthTime: id.AuthTime(),
 			GroupSIDs: append([]string(nil), id.AuthzAttributes()...),
 		}
 		identity.Principal = identity.Username + "@" + identity.Realm

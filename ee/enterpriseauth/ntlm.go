@@ -310,7 +310,10 @@ func ntlmClaims(account, pinnedDomain string) (auth.Claims, bool) {
 	default:
 		user = account
 	}
-	user, domain = strings.TrimSpace(user), strings.ToUpper(strings.TrimSpace(domain))
+	// The directory matches account names without regard to letter case and
+	// the helper may echo the spelling the client typed. One account is one
+	// subject: lower-case name, upper-case domain.
+	user, domain = strings.ToLower(strings.TrimSpace(user)), strings.ToUpper(strings.TrimSpace(domain))
 	if user == "" {
 		return auth.Claims{}, false
 	}
@@ -385,5 +388,5 @@ func tenantMapperFromNTLMConfig(n config.NTLM) auth.TenantMapper {
 	for _, m := range n.TenantMappings {
 		mappings = append(mappings, auth.TenantMapping{Subject: m.Subject, Claim: m.Claim, Group: m.Group, TenantID: m.TenantID, Roles: m.Roles})
 	}
-	return auth.TenantMapper{Mappings: mappings, DefaultTenant: n.DefaultTenant, DefaultRoles: n.DefaultRoles, AllowDefault: n.AllowDefaultTenant}
+	return auth.TenantMapper{Mappings: mappings, DefaultTenant: n.DefaultTenant, DefaultRoles: n.DefaultRoles, AllowDefault: n.AllowDefaultTenant, SubjectCaseInsensitive: true}
 }
