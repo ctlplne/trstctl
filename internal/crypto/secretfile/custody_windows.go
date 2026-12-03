@@ -13,7 +13,70 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func validateNonUnixParent(string, os.FileInfo) error { return nil }
+// windowsTrustedInstaller owns the volume root and system directories on a
+// stock install. It is trusted as a directory owner, never as a secret owner.
+const windowsTrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
+// validateNonUnixParent is the Windows form of the Unix parent check. Every
+// ancestor must be owned by the process user, Local System, Administrators or
+// TrustedInstaller, and may give nobody else the right to delete or rename
+// entries or to change the directory's DACL or owner. A directory owned by
+// Local System or TrustedInstaller may let others add entries, as a sticky
+// root-owned directory does on Unix (C:\ProgramData is one); any other
+// directory may give others no write access at all.
+func validateNonUnixParent(path string, info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("secretfile: parent %s is a link", path)
+	}
+	_, owner, dacl, err := windowsPathSecurity(path)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect parent %s: %w", path, err)
+	}
+	if owner == nil || dacl == nil {
+		return fmt.Errorf("secretfile: parent directory %s has no owner or DACL", path)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	trusted := windowsTrustedWriters(user.User.Sid)
+	trusted[windowsTrustedInstaller] = struct{}{}
+	ownerSID := strings.ToUpper(owner.String())
+	if _, ok := trusted[ownerSID]; !ok {
+		return fmt.Errorf("secretfile: parent directory %s is owned by %s, not by this account, Local System or Administrators", path, ownerSID)
+	}
+	trusted["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
+	shared := ownerSID == "S-1-5-18" || ownerSID == windowsTrustedInstaller
+	aces, err := windowsAllowedACEs(dacl)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect parent %s: %w", path, err)
+	}
+	for _, ace := range aces {
+		if ace.Mask == 0 || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+			continue
+		}
+		sid := windowsACESID(ace)
+		if sid == nil || !sid.IsValid() {
+			return fmt.Errorf("secretfile: parent directory %s has an unreadable DACL entry", path)
+		}
+		if _, ok := trusted[strings.ToUpper(sid.String())]; ok {
+			continue
+		}
+		if windowsMaskMayReplaceEntries(ace.Mask) || !shared && windowsMaskMayWrite(ace.Mask) {
+			return fmt.Errorf("secretfile: parent directory %s lets %s change it", path, sid.String())
+		}
+	}
+	return nil
+}
+
+// windowsMaskMayReplaceEntries reports rights that let a holder remove, rename
+// or re-permission a directory or what it holds. Adding an entry is not one.
+func windowsMaskMayReplaceEntries(mask windows.ACCESS_MASK) bool {
+	const deleteChild = 0x40 // FILE_DELETE_CHILD
+	const replace = uint32(windows.GENERIC_ALL | deleteChild | windows.DELETE |
+		windows.WRITE_DAC | windows.WRITE_OWNER)
+	return uint32(mask)&replace != 0
+}
 
 func validateNonUnixFile(path string, _ os.FileInfo) error {
 	private, err := privateWindowsPath(path)
@@ -60,9 +123,27 @@ func setWindowsDACL(path string, directory, publicRead bool) error {
 	if err != nil || dacl == nil {
 		return fmt.Errorf("secretfile: build protected DACL body: %w", err)
 	}
+	// The owner can always rewrite a DACL, so a protected DACL means nothing on
+	// a path somebody else owns. Refuse it before changing anything.
+	if _, owner, _, err := windowsPathSecurity(path); err != nil {
+		return fmt.Errorf("secretfile: inspect %s owner: %w", path, err)
+	} else if !windowsTrustedOwner(owner, user.User.Sid) {
+		return fmt.Errorf("secretfile: %s is owned by another account; remove it or give it to Administrators before use", path)
+	}
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		nil, nil, dacl, nil)
+}
+
+// windowsTrustedOwner reports whether owner is the process user, Local System
+// or Administrators: the only accounts whose ownership of a secret, and so
+// whose standing right to rewrite its DACL, is acceptable.
+func windowsTrustedOwner(owner, user *windows.SID) bool {
+	if owner == nil || !owner.IsValid() {
+		return false
+	}
+	_, ok := windowsTrustedWriters(user)[strings.ToUpper(owner.String())]
+	return ok
 }
 
 func privateWindowsPath(path string) (bool, error) {
@@ -74,7 +155,11 @@ func privateWindowsPath(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	allowed := windowsTrustedWriters(owner, user.User.Sid)
+	if !windowsTrustedOwner(owner, user.User.Sid) {
+		return false, nil
+	}
+	allowed := windowsTrustedWriters(user.User.Sid)
+	allowed["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
 	aces, err := windowsAllowedACEs(dacl)
 	if err != nil || len(aces) == 0 {
 		return false, err
@@ -95,17 +180,13 @@ func privateWindowsPath(path string) (bool, error) {
 	return true, nil
 }
 
-func windowsTrustedWriters(owner, user *windows.SID) map[string]struct{} {
+func windowsTrustedWriters(user *windows.SID) map[string]struct{} {
 	allowed := map[string]struct{}{
 		"S-1-5-18":     {}, // Local System.
 		"S-1-5-32-544": {}, // Built-in Administrators.
-		"S-1-3-4":      {}, // Owner Rights.
 	}
 	if user != nil {
 		allowed[strings.ToUpper(user.String())] = struct{}{}
-	}
-	if owner != nil {
-		allowed[strings.ToUpper(owner.String())] = struct{}{}
 	}
 	return allowed
 }
@@ -119,7 +200,11 @@ func publicWindowsPathTamperSafe(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	allowedWriters := windowsTrustedWriters(owner, user.User.Sid)
+	if dacl == nil || !windowsTrustedOwner(owner, user.User.Sid) {
+		return false, nil
+	}
+	allowedWriters := windowsTrustedWriters(user.User.Sid)
+	allowedWriters["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
 	aces, err := windowsAllowedACEs(dacl)
 	if err != nil || len(aces) == 0 {
 		return false, err

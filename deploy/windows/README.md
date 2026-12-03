@@ -55,7 +55,11 @@ the enrollment base URL, a one-time bootstrap token file, the CA bundle, the
 agent-channel endpoint, and the TLS server name the control plane cert carries.
 
 ```powershell
+# From an elevated shell. The state directory must belong to Administrators or
+# Local System and be closed to everyone else.
 New-Item -ItemType Directory -Force C:\ProgramData\trstctl | Out-Null
+icacls C:\ProgramData\trstctl /setowner "*S-1-5-32-544" | Out-Null
+icacls C:\ProgramData\trstctl /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 $token = (trstctl-cli agents enroll-token | ConvertFrom-Json).token
 Set-Content -Path C:\ProgramData\trstctl\bootstrap-token.txt -Value $token -NoNewline
 
@@ -66,6 +70,16 @@ msiexec /i trstctl-agent.msi /qn `
   CABUNDLE=C:\ProgramData\trstctl\ca-bundle.pem `
   BOOTSTRAPTOKENFILE=C:\ProgramData\trstctl\bootstrap-token.txt
 ```
+
+When the service starts it makes the directory that holds `--key` private to
+Local System and Administrators, and it stops with an error if another account
+owns that directory: an owner can reopen a directory at any time, so a
+directory an ordinary user created first cannot be made safe in place. Remove
+it, or give it to Administrators as above, and start the service again. The
+agent applies the same rule to every key and state file it reads on Windows:
+the file must be owned by the service account, Local System or Administrators,
+and no other account may be able to write to, delete from or re-permission the
+directories above it.
 
 The installer remembers these settings under `HKLM\Software\trstctl\agent` (the
 token file's path, never the token), because a repair (`msiexec /f`) takes no

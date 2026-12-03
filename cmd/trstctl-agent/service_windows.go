@@ -8,8 +8,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"trstctl.com/trstctl/internal/agent/winservice"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
 // handleService implements the --service control verbs on Windows: install and
@@ -19,6 +21,9 @@ func handleService(action string, o agentOptions) error {
 	switch action {
 	case "run":
 		return winservice.Run(winservice.DefaultServiceName, func(ctx context.Context) error {
+			if err := claimServiceStateDir(o.keyPath); err != nil {
+				return err
+			}
 			return runAgent(ctx, o)
 		})
 	case "install":
@@ -50,4 +55,22 @@ func handleService(action string, o agentOptions) error {
 	default:
 		return fmt.Errorf("unknown --service action %q (want install | uninstall | run)", action)
 	}
+}
+
+// claimServiceStateDir makes the directory that holds the service's identity
+// key private to this account, Local System and Administrators before anything
+// is read from it. It refuses a directory another account created first: that
+// account would still own it and could reopen it at any time.
+func claimServiceStateDir(keyPath string) error {
+	dir, err := filepath.Abs(filepath.Dir(keyPath))
+	if err != nil {
+		return fmt.Errorf("resolve agent state directory: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create agent state directory: %w", err)
+	}
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		return fmt.Errorf("agent state directory %s: %w", dir, err)
+	}
+	return nil
 }
