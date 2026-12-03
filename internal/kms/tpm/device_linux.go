@@ -263,6 +263,9 @@ func (d *goTPMDevice) CreateKeyForOperation(operationID string, alg crypto.Algor
 			if existing, _, _, readErr := gotpm.ReadPublic(d.rw, candidate); readErr == nil {
 				occupied[candidate] = true
 				if crypto.ConstantTimeEqual(existing.AuthPolicy, operationTag) {
+					if shapeErr := tpmOperationKeyShape(existing, alg); shapeErr != nil {
+						return "", nil, fmt.Errorf("tpm: operation handle %q has the right tag but %w", handle, shapeErr)
+					}
 					der, derErr := tpmPublicDER(existing, alg)
 					if derErr != nil {
 						return "", nil, fmt.Errorf("tpm: operation handle %q has the right tag but incompatible public key: %w", handle, derErr)
@@ -279,6 +282,9 @@ func (d *goTPMDevice) CreateKeyForOperation(operationID string, alg crypto.Algor
 		}
 		if !crypto.ConstantTimeEqual(pub.AuthPolicy, operationTag) {
 			return "", nil, fmt.Errorf("tpm: operation signing handle %q read back with a foreign ownership tag", handle)
+		}
+		if shapeErr := tpmOperationKeyShape(pub, alg); shapeErr != nil {
+			return "", nil, fmt.Errorf("tpm: operation signing handle %q read back as an object that %w", handle, shapeErr)
 		}
 		der, derErr := tpmPublicDER(pub, alg)
 		if derErr != nil {
@@ -338,6 +344,9 @@ func (d *goTPMDevice) findOperationKeyLocked(operationTag []byte, alg crypto.Alg
 			if !crypto.ConstantTimeEqual(pub.AuthPolicy, operationTag) {
 				continue
 			}
+			if shapeErr := tpmOperationKeyShape(pub, alg); shapeErr != nil {
+				return 0, nil, nil, fmt.Errorf("tpm: tagged operation handle %q %w", formatTPMHandle(handle), shapeErr)
+			}
 			der, derErr := tpmPublicDER(pub, alg)
 			if derErr != nil {
 				return 0, nil, nil, fmt.Errorf("tpm: tagged operation handle %q is incompatible: %w", formatTPMHandle(handle), derErr)
@@ -390,6 +399,43 @@ func tpmSigningTemplate(alg crypto.Algorithm) (gotpm.Public, error) {
 		return gotpm.Public{}, fmt.Errorf("tpm: unsupported algorithm %q (supported: RSA-2048, ECDSA-P256)", alg)
 	}
 	return base, nil
+}
+
+// tpmOperationKeyShape reports whether a persistent object is one this backend
+// could have made for alg. The operation tag is a public value, so the tag
+// alone does not show who made the object: anyone with owner authorization can
+// persist an imported key, whose private half they know, under the same tag.
+// A TPM never lets an imported or duplicable key carry fixedTPM, fixedParent
+// and sensitiveDataOrigin together, so the exact attribute set of the signing
+// template is required, with its type, name algorithm and signing scheme.
+func tpmOperationKeyShape(pub gotpm.Public, alg crypto.Algorithm) error {
+	want, err := tpmSigningTemplate(alg)
+	if err != nil {
+		return err
+	}
+	if pub.Attributes != want.Attributes {
+		return fmt.Errorf("was not made by this TPM as a fixed, non-exportable signing key (attributes 0x%08x)", uint32(pub.Attributes))
+	}
+	if pub.Type != want.Type || pub.NameAlg != want.NameAlg {
+		return fmt.Errorf("has the wrong key type or name algorithm")
+	}
+	switch alg {
+	case crypto.RSA2048:
+		got := pub.RSAParameters
+		if got == nil || got.Symmetric != nil || got.KeyBits != want.RSAParameters.KeyBits || !sameTPMSigScheme(got.Sign, want.RSAParameters.Sign) {
+			return fmt.Errorf("has the wrong RSA size or signing scheme")
+		}
+	case crypto.ECDSAP256:
+		got := pub.ECCParameters
+		if got == nil || got.Symmetric != nil || got.CurveID != want.ECCParameters.CurveID || !sameTPMSigScheme(got.Sign, want.ECCParameters.Sign) {
+			return fmt.Errorf("has the wrong curve or signing scheme")
+		}
+	}
+	return nil
+}
+
+func sameTPMSigScheme(got, want *gotpm.SigScheme) bool {
+	return got != nil && want != nil && got.Alg == want.Alg && got.Hash == want.Hash
 }
 
 func tpmPublicDER(pub gotpm.Public, alg crypto.Algorithm) ([]byte, error) {

@@ -93,3 +93,44 @@ func TestOwnerOperationHandleRangeRejectsPlatformBase(t *testing.T) {
 		t.Fatal("platform-persistent base was accepted for owner-authorized operations")
 	}
 }
+
+// M0002: the operation tag is public, so a tagged object is adopted only when
+// its attributes show this TPM generated it as a fixed signing key.
+func TestOperationKeyShapeRefusesImportedOrRepurposedObjects(t *testing.T) {
+	for _, alg := range []crypto.Algorithm{crypto.RSA2048, crypto.ECDSAP256} {
+		own, err := tpmSigningTemplate(alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tpmOperationKeyShape(own, alg); err != nil {
+			t.Fatalf("%s: the backend's own template was refused: %v", alg, err)
+		}
+		for name, change := range map[string]func(*gotpm.Public){
+			"imported (no fixedTPM, fixedParent or sensitiveDataOrigin)": func(p *gotpm.Public) {
+				p.Attributes = gotpm.FlagSign | gotpm.FlagUserWithAuth
+			},
+			"caller-supplied private half": func(p *gotpm.Public) { p.Attributes &^= gotpm.FlagSensitiveDataOrigin },
+			"duplicable":                   func(p *gotpm.Public) { p.Attributes &^= gotpm.FlagFixedParent },
+			"also a decryption key":        func(p *gotpm.Public) { p.Attributes |= gotpm.FlagDecrypt },
+			"restricted":                   func(p *gotpm.Public) { p.Attributes |= gotpm.FlagRestricted },
+			"other name algorithm":         func(p *gotpm.Public) { p.NameAlg = gotpm.AlgSHA1 },
+			"other signing hash": func(p *gotpm.Public) {
+				if p.RSAParameters != nil {
+					p.RSAParameters = &gotpm.RSAParams{Sign: &gotpm.SigScheme{Alg: gotpm.AlgRSASSA, Hash: gotpm.AlgSHA1}, KeyBits: 2048}
+				} else {
+					p.ECCParameters = &gotpm.ECCParams{Sign: &gotpm.SigScheme{Alg: gotpm.AlgECDSA, Hash: gotpm.AlgSHA1}, CurveID: gotpm.CurveNISTP256}
+				}
+			},
+		} {
+			planted, _ := tpmSigningTemplate(alg)
+			change(&planted)
+			if err := tpmOperationKeyShape(planted, alg); err == nil {
+				t.Errorf("%s: a tagged object that is %s was accepted", alg, name)
+			}
+		}
+	}
+	rsa, _ := tpmSigningTemplate(crypto.RSA2048)
+	if err := tpmOperationKeyShape(rsa, crypto.ECDSAP256); err == nil {
+		t.Error("an RSA object was accepted for an ECDSA operation")
+	}
+}
