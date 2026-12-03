@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/crypto/pgsignin"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/objectstore/s3test"
@@ -146,6 +147,16 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 	f := &gatewayFixture{t: t, objects: s3test.NewServer(t), gatewayLog: &lockedBuffer{}, dir: t.TempDir(), pgAdminDSN: pgDSN}
 	if opts.vaulted {
 		_, f.vaultDSN = provisionTwoUserTarget(t, pgDSN)
+		// A stored credential names no local CA file path (the gateway and the
+		// provider hold the CA); direct clients add it with vaultClientDSN.
+		vaultURL, err := url.Parse(f.vaultDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query := vaultURL.Query()
+		query.Del("sslrootcert")
+		vaultURL.RawQuery = query.Encode()
+		f.vaultDSN = vaultURL.String()
 	}
 	pgURL, err := url.Parse(pgDSN)
 	if err != nil || pgURL.Query().Get("sslrootcert") == "" {
@@ -350,6 +361,28 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 }
 
 // open requests, has both reviewers approve, and opens one session.
+// vaultClientDSN installs the fixture CA into a vaulted account's DSN so a
+// test can sign in to the database directly.
+func (f *gatewayFixture) vaultClientDSN(dsn string) string {
+	f.t.Helper()
+	return pamPostgresClientDSN(f.t, dsn, f.pgAdminDSN)
+}
+
+// vaultSignInOptions trust the fixture PostgreSQL's CA for a direct sign-in
+// with a revealed vaulted credential, which carries no CA file path.
+func (f *gatewayFixture) vaultSignInOptions() pgsignin.Options {
+	f.t.Helper()
+	adminURL, err := url.Parse(f.pgAdminDSN)
+	if err != nil || adminURL.Query().Get("sslrootcert") == "" {
+		f.t.Fatalf("fixture administrator DSN has no CA root: %v", err)
+	}
+	pemBytes, err := os.ReadFile(adminURL.Query().Get("sslrootcert"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return pgsignin.Options{RootCAPEM: pemBytes}
+}
+
 func (f *gatewayFixture) open(key string, req map[string]any) servedPAMSessionResponse {
 	f.t.Helper()
 	req["reason"], req["method"] = "gateway fixture", "stub_pam"

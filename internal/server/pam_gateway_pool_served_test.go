@@ -94,19 +94,22 @@ func TestServedGatewayPoolFailsOverA278(t *testing.T) {
 		}
 		return true
 	})
-	go func() {
-		for ctx.Err() == nil {
-			for _, id := range ids {
+	// One loop per gateway, so a slow call to one never delays another's
+	// beat; 400 ms stays well under the agent channel's per-identity rate limit
+	// and the pool's 2 s lost-after window.
+	for _, id := range ids {
+		go func() {
+			for ctx.Err() == nil {
 				mu.Lock()
 				down := stopped[id]
 				mu.Unlock()
 				if !down {
 					beat(id)
 				}
+				time.Sleep(400 * time.Millisecond)
 			}
-			time.Sleep(250 * time.Millisecond)
-		}
-	}()
+		}()
+	}
 
 	operator := seedScopedTokenSubject(t, h.store, h.tenant, "a278-operator", "access:read", "access:targets.write")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a278-requester", "access:read", "access:write")

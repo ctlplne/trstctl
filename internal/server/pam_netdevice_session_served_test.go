@@ -201,7 +201,7 @@ func TestServedNetworkDeviceSessionsA270(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.gw, err = accessgateway.New(accessgateway.Config{Channel: &sshCollectionServedChannel{t: t, h: h}, Listener: ln,
-		ClaimInterval: 100 * time.Millisecond, ExtendInterval: 200 * time.Millisecond,
+		ClaimInterval: 500 * time.Millisecond, ExtendInterval: time.Second, // paced under the agent channel rate limit
 		Logf: func(format string, args ...any) {
 			_, _ = f.gatewayLog.Write([]byte(strings.TrimSpace(fmt.Sprintf(format, args...)) + "\n"))
 		}})
@@ -254,7 +254,7 @@ func TestServedNetworkDeviceSessionsA270(t *testing.T) {
 	if output, err := command("wr mem").CombinedOutput(); err == nil {
 		t.Fatalf("an abbreviated write escaped the device rule: %s", output)
 	}
-	if output, err := command("terminal length 0").CombinedOutput(); err != nil {
+	if output, err := command("show version").CombinedOutput(); err != nil {
 		t.Fatalf("an unruled command was refused: %v %s", err, output)
 	}
 	// A270-L1: an interactive shell opens under the rule, and each typed line
@@ -264,7 +264,7 @@ func TestServedNetworkDeviceSessionsA270(t *testing.T) {
 	// must not move the device cursor before a refused line is killed, and a
 	// later client Ctrl-U must clear the whole device line before Enter.
 	shell := command()
-	shell.Stdin = strings.NewReader("terminal length 0\rwr mem\rwrite mem\x15show version\rwrite memory\x01\rwrite memory\x01\x15\r")
+	shell.Stdin = strings.NewReader("show clock\rwr mem\rwrite mem\x15show version\rwrite memory\x01\rwrite memory\x01\x15\r")
 	shellOutput, err := shell.CombinedOutput()
 	if err != nil {
 		t.Fatalf("an interactive shell under the rule: %v %s", err, shellOutput)

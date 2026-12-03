@@ -123,7 +123,7 @@ func TestServedSignInCollectionWaitsForTrstctlsOwnRecordA274L1(t *testing.T) {
 	// connect signs in as the account and returns the backend's pid.
 	connect := func() (int32, func()) {
 		t.Helper()
-		conn, err := pgx.Connect(ctx, dsn)
+		conn, err := pgx.Connect(ctx, f.vaultClientDSN(dsn))
 		if err != nil {
 			t.Fatalf("connect: %v", err)
 		}

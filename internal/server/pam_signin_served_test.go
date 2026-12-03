@@ -429,7 +429,7 @@ func TestServedBypassDetectionOnADatabaseA274(t *testing.T) {
 	}
 
 	// Someone uses the vaulted DSN outside trstctl.
-	closeDirect := connect(f.vaultDSN)
+	closeDirect := connect(f.vaultClientDSN(f.vaultDSN))
 	got := collect("a274-db-direct")
 	closeDirect()
 	if len(got) != 1 || got[0].Metadata["principal"] != twoUserAccountA || got[0].Metadata["detector"] != "pam_signin:pg_stat_activity" ||
@@ -481,7 +481,7 @@ func TestServedBypassDetectionOnADatabaseA274(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(raw, &revealed) != nil || revealed.Credential == "" {
 		t.Fatalf("reveal = %d %s", status, raw)
 	}
-	closeCheckout := connect(revealed.Credential)
+	closeCheckout := connect(f.vaultClientDSN(revealed.Credential))
 	got = collect("a274-db-checkout-run")
 	closeCheckout()
 	if len(got) != 1 || got[0].ID != direct {

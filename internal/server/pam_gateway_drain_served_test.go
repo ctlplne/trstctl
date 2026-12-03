@@ -21,6 +21,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/accessgateway"
 	"trstctl.com/trstctl/internal/agent/relay"
@@ -163,7 +165,7 @@ func TestServedDrainedUpgradeLosesNoRecordingA278(t *testing.T) {
 	}
 	var gatewayLog lockedBuffer
 	gw, err := accessgateway.New(accessgateway.Config{Channel: &sshCollectionServedChannel{t: t, h: h}, Listener: ln,
-		ClaimInterval: 100 * time.Millisecond, ExtendInterval: 200 * time.Millisecond,
+		ClaimInterval: 500 * time.Millisecond, ExtendInterval: time.Second, // paced under the agent channel rate limit
 		Logf: func(format string, args ...any) {
 			_, _ = gatewayLog.Write([]byte(strings.TrimSpace(fmt.Sprintf(format, args...)) + "\n"))
 		}})
@@ -250,11 +252,19 @@ func TestServedDrainedUpgradeLosesNoRecordingA278(t *testing.T) {
 	}
 	claimUpgrade := func() int {
 		t.Helper()
-		resp, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindAgentUpgrade}, Limit: 5, LeaseSeconds: 60})
-		if err != nil {
-			t.Fatalf("claim the upgrade: %v", err)
+		// The agent channel rate-limits each enrolled identity, and the
+		// running gateway shares this one: wait out a refusal and ask again.
+		for attempt := 0; ; attempt++ {
+			resp, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindAgentUpgrade}, Limit: 5, LeaseSeconds: 60})
+			if grpcstatus.Code(err) == grpccodes.ResourceExhausted && attempt < 20 {
+				time.Sleep(time.Second)
+				continue
+			}
+			if err != nil {
+				t.Fatalf("claim the upgrade: %v", err)
+			}
+			return len(resp.Jobs)
 		}
-		return len(resp.Jobs)
 	}
 	if got := claimUpgrade(); got != 0 {
 		t.Fatalf("gateway A was handed its upgrade with a live session: %d jobs", got)

@@ -62,7 +62,11 @@ func (d *issuanceDispatcher) handleCloudKeyAction(ctx context.Context, m orchest
 		matched++
 		// CR-008: the source's credentials resolve only for this tenant's
 		// cloud_access_key source, toward the origins the operator bound them to.
-		reader, _, err := awsIAMReader(d.outboundCredentialScope(ctx, m.TenantID, source.Kind), provider, d.egress)
+		// The source was admitted under the operator's private-egress ceiling;
+		// the connection is held to the same ceiling here as in the run.
+		scope := context.WithValue(d.outboundCredentialScope(ctx, m.TenantID, source.Kind),
+			discoveryTenantPrivateEgressCeilingKey{}, d.tenantPrivateEgressCeiling)
+		reader, _, err := awsIAMReader(scope, provider, d.egress)
 		if err != nil {
 			return fail("open the IAM connection: " + err.Error())
 		}

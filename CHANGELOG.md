@@ -2011,6 +2011,9 @@
   runbooks join the upgrade and disaster-recovery runbooks.
 
 ### Fixed
+- Replacing a stale AWS access key from its finding (M3-L4) now holds the IAM connection to the
+  operator private-egress ceiling the way the discovery run does, so the deactivate step no
+  longer fails on a private IAM endpoint the source already admitted.
 - A workload-held PCAS succession now completes against the real isolated signer.
   The successor key's possession signature comes from a new typed signer call,
   `SignPCASWorkloadHeldSuccessor`, instead of the generic `Sign` RPC, which still

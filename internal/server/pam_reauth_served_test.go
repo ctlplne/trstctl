@@ -171,7 +171,7 @@ func TestServedHighRiskSessionNeedsAFreshSignInA277(t *testing.T) {
 		}
 	}
 	session["approval_request_id"], session["intent_digest"] = pending.ApprovalRequestID, pending.IntentDigest
-	activationKey := "pam-activate:" + session["request_id"].(string)
+	activationKey := "a277r-activate-" + session["request_id"].(string)
 
 	// Approved, but the sign-in is two hours old: refused, nothing starts.
 	status, header, body := viaSession(jar, "/api/v1/access/sessions", activationKey, session)

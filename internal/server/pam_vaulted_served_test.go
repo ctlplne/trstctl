@@ -107,7 +107,7 @@ func TestServedVaultedAccountRotatesThroughTheGatewayA261(t *testing.T) {
 	if got := signedInAs("a261-after"); got != twoUserAccountB {
 		t.Fatalf("after the rotation the gateway signed in as %q, want %s", got, twoUserAccountB)
 	}
-	if conn, err := pgconn.Connect(f.ctx, f.vaultDSN); err == nil {
+	if conn, err := pgconn.Connect(f.ctx, f.vaultClientDSN(f.vaultDSN)); err == nil {
 		_ = conn.Close(context.Background())
 		t.Fatal("the rotated-out credential still signs in")
 	} else if !strings.Contains(err.Error(), "password authentication failed") {

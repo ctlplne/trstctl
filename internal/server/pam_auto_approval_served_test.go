@@ -250,7 +250,7 @@ func TestServedAutoApprovalRecoversDecisionAndChecksOutA261(t *testing.T) {
 		t.Fatalf("automatic checkout reveal status=%d (credential withheld)", status)
 	}
 	defer secret.Wipe(revealed.Credential)
-	signed, err := pgsignin.SignIn(f.ctx, revealed.Credential, pgsignin.Options{})
+	signed, err := pgsignin.SignIn(f.ctx, revealed.Credential, f.vaultSignInOptions())
 	if err != nil {
 		t.Fatal("automatically revealed credential cannot sign in (credential withheld)")
 	}
@@ -290,7 +290,7 @@ func TestServedAutoApprovalRecoversDecisionAndChecksOutA261(t *testing.T) {
 		}
 		return false
 	})
-	retired, err := pgsignin.SignIn(f.ctx, revealed.Credential, pgsignin.Options{})
+	retired, err := pgsignin.SignIn(f.ctx, revealed.Credential, f.vaultSignInOptions())
 	if err == nil {
 		_ = retired.Conn.Close()
 		t.Fatal("checked-in automatic credential still signs in")

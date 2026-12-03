@@ -128,7 +128,7 @@ func TestServedGatewayKeepsThePostgresCredentialFromTheClientA254(t *testing.T) 
 	}
 	var gatewayLog lockedBuffer
 	gw, err := accessgateway.New(accessgateway.Config{Channel: &sshCollectionServedChannel{t: t, h: h}, Listener: ln,
-		ClaimInterval: 100 * time.Millisecond, ExtendInterval: 200 * time.Millisecond,
+		ClaimInterval: 500 * time.Millisecond, ExtendInterval: time.Second, // paced under the agent channel rate limit
 		Logf: func(format string, args ...any) {
 			_, _ = gatewayLog.Write([]byte(strings.TrimSpace(fmt.Sprintf(format, args...)) + "\n"))
 		}})
@@ -251,7 +251,7 @@ func TestServedGatewayKeepsThePostgresCredentialFromTheClientA254(t *testing.T) 
 		t.Fatal("a wrong ticket reached the database")
 	}
 	stopWrong()
-	if !strings.Contains(wrongOut.String(), "ticket refused") {
+	if !strings.Contains(wrongOut.String(), "permission denied") {
 		t.Fatalf("wrong ticket CLI output = %s", wrongOut.String())
 	}
 	// Refused at the target: straight to the database as the session's

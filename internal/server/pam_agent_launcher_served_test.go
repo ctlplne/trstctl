@@ -84,7 +84,7 @@ func TestServedAgentLauncherA257(t *testing.T) {
 	// The served broker policy issues identities to agent-7 alone.
 	const agent = "agent-7"
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a257-admin", "access:read", "access:write", "access:bundle.run")
-	alice := seedScopedTokenSubject(t, h.store, h.tenant, "alice@ops.example", "certs:issue", "certs:read", "identities:write")
+	alice := seedScopedTokenSubject(t, h.store, h.tenant, "alice@ops.example", "certs:issue", "certs:read", "identities:write", "issuers:write")
 
 	// A257-L4: a bundle naming an account the registry cannot serve is
 	// refused when it is saved, not when a run tries to open it.

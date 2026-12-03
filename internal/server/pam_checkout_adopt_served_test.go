@@ -72,7 +72,7 @@ func TestServedCheckInAdoptsTheRotationAlreadyInFlightA261L1(t *testing.T) {
 		t.Fatalf("reveal = %d %s", status, raw)
 	}
 	signsIn := func(credential string) error {
-		conn, err := pgconn.Connect(f.ctx, credential)
+		conn, err := pgconn.Connect(f.ctx, f.vaultClientDSN(credential))
 		if err == nil {
 			_ = conn.Close(context.Background())
 		}
