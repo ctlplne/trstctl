@@ -277,8 +277,14 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 			if activeProjector == nil {
 				return events.Event{}, errProjectionAdmissionNotReady
 			}
-			return admitStagedTenantEvent(admitCtx, st, activeProjector, access, event, publish,
-				stageCore, previewProtectedCore, previewRegistration)
+			var published events.Event
+			err := events.WithIngressHistoryRead(admitCtx, func(history context.Context) error {
+				var admitErr error
+				published, admitErr = admitStagedTenantEvent(history, st, activeProjector, access, event, publish,
+					stageCore, previewProtectedCore, previewRegistration)
+				return admitErr
+			})
+			return published, err
 		}
 		var published events.Event
 		err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type,

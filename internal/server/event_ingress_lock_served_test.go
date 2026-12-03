@@ -14,7 +14,40 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestStagedIngressHoldsHistoryReadBeforeTenantAdmission(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	probe := &ingressHistoryBeforeBProbe{
+		base: store.NewHistoryRewriteCoordinator(h.store), witness: h.store,
+		entered: make(chan struct{}), release: make(chan struct{}),
+	}
+	log, err := events.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+		events.WithRequiredAppendAdmission(), events.WithHistoryRewriteCoordinator(probe),
+		CustodyValidatedEventIngressOption(h.store, publicJournalIngressAccess{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	close(probe.release)
+	probe.armed.Store(true)
+	data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+		ID: uuid.NewString(), Name: "Tenant route", ScopeKind: "manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventNotificationRoutingPolicyUpserted,
+		TenantID: h.tenant, Data: data}); err != nil {
+		t.Fatalf("staged ingress history order: %v", err)
+	}
+	if !probe.checked.Load() {
+		t.Fatal("staged ingress did not request a history read")
+	}
+}
 
 func TestIngressDoesNotWaitOnCommandOwnedReadModelRow(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
