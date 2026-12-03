@@ -20,12 +20,25 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/trstctl-docker-context.XXXXXX")"
 install -d -m 0700 "$root/.sandbox-build"
 canary_dir="$(mktemp -d "$root/.sandbox-build/docker-context-audit.XXXXXX")"
 canary="TRSTCTL_DOCKER_CONTEXT_SECRET_CANARY_${RANDOM}_${RANDOM}_$$"
+nested_dirs=()
 cleanup() {
-  rm -rf "$scratch" "$canary_dir"
+  rm -rf "$scratch" "$canary_dir" "${nested_dirs[@]:-}"
 }
 trap cleanup EXIT
 
 printf '%s\n' "$canary" >"$canary_dir/operator-secret.tmp"
+
+# Secret-format files must be excluded at any depth, not only at the context
+# root (N0074). Plant one of each below directories the build does copy.
+for parent in deploy internal; do
+  nested="$(mktemp -d "$root/$parent/context-audit-canary.XXXXXX")"
+  nested_dirs+=("$nested")
+  for name in x.key x.pem x.p12 x.pfx x.jks x.secret x.secrets x.tfstate x.tfvars id_ed25519 kubeconfig .npmrc .netrc .env; do
+    printf '%s\n' "$canary" >"$nested/$name"
+  done
+  install -d "$nested/.claude"
+  printf '%s\n' "$canary" >"$nested/.claude/settings.local.json"
+done
 
 docker build \
   --file "$root/deploy/docker/Dockerfile" \

@@ -54,9 +54,12 @@ web/.storybook-static/
 sbom*.json
 wiring-census.json
 *.out
+**/*.out
 *.test
+**/*.test
 coverage*
 cover.out*
+**/cover.out*
 /trstctl
 /trstctl-agent
 /trstctl-signer
@@ -75,23 +78,59 @@ vendor/
 
 # Secret-bearing local formats are never valid Docker source inputs. Test
 # fixtures required by Go tests are not compiled into these production images.
+# Docker matches a pattern against the whole context-relative path and "*"
+# does not cross "/", so every pattern is written twice: once for the context
+# root and once with "**/" for every directory below it.
 .env
 .env.*
 **/.env
 **/.env.*
 *.key
+**/*.key
 *.pem
+**/*.pem
 *.p12
+**/*.p12
 *.pfx
+**/*.pfx
 *.jks
+**/*.jks
 *.secret
+**/*.secret
 *.secrets
+**/*.secrets
+*.tfstate
+**/*.tfstate
+*.tfstate.*
+**/*.tfstate.*
+*.tfvars
+**/*.tfvars
+id_rsa*
+**/id_rsa*
+id_ecdsa*
+**/id_ecdsa*
+id_ed25519*
+**/id_ed25519*
+kubeconfig
+**/kubeconfig
+.kube/
+**/.kube/
+.npmrc
+**/.npmrc
+.netrc
+**/.netrc
+.claude/
+**/.claude/
 
 # Editor cruft.
 .idea/
+**/.idea/
 .vscode/
+**/.vscode/
 *.swp
+**/*.swp
 *~
+**/*~
 
 # Production images do not compile Go test sources. Keep only paths used by
 # the web capability-contract generator as existence evidence. The context
