@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/acmekey"
@@ -28,29 +31,78 @@ func (b *upstreamDVBinding) withPersist(on bool) *upstreamDVBinding {
 }
 
 // withPersistIssuer pins the issuer domain name the standing record names
-// (P1-L5); empty uses the first one the authority lists.
+// (P1-L5); empty uses the authority's configured CAA issuer domain.
 func (b *upstreamDVBinding) withPersistIssuer(name string) *upstreamDVBinding {
 	if b != nil {
-		b.persistIssuer = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+		b.persistIssuer = canonicalIssuerDomainName(name)
 	}
 	return b
 }
 
-// persistIssuerFor picks the issuer domain name the standing record names,
-// and the names a record already standing may name: the pinned name only,
-// when the authority lists it; otherwise the first listed name, and any
-// listed name stands.
+func canonicalIssuerDomainName(name string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+}
+
+// persistIssuerPattern is a lower-case DNS host name: the only shape an issuer
+// domain name may have in a record this server publishes.
+var persistIssuerPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// persistIssuerFor picks the issuer domain name the standing record names.
+// The operator chooses it: the pinned name, or with no pin the authority's
+// configured CAA issuer domain, which is the name the CAA check just above the
+// publish authorizes. The authority must list that name. A name the authority
+// lists but the operator did not choose is never published and never counts as
+// standing, because the authority's responses are not the operator's consent.
 func (s *upstreamACMEDNS01Solver) persistIssuerFor(listed []string) (string, []string, error) {
-	if s.persistIssuer == "" {
-		return listed[0], listed, nil
+	want, setting := s.persistIssuer, "upstream_dns_persist_issuer"
+	if want == "" {
+		want, setting = canonicalIssuerDomainName(s.caaIssuerDomain), "caa_issuer_domain"
 	}
+	if len(want) > 253 || !persistIssuerPattern.MatchString(want) {
+		return "", nil, fmt.Errorf("server: %s is not a DNS host name; no dns-persist-01 record was published", setting)
+	}
+	shown := make([]string, 0, len(listed))
 	for _, name := range listed {
-		if strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".") == s.persistIssuer {
-			return s.persistIssuer, []string{s.persistIssuer}, nil
+		if canonicalIssuerDomainName(name) == want {
+			return want, []string{want}, nil
+		}
+		if len(shown) < 8 {
+			shown = append(shown, strconv.QuoteToASCII(truncateIssuerName(name)))
 		}
 	}
-	return "", nil, fmt.Errorf("server: upstream_dns_persist_issuer %q is not among the issuer domain names the authority lists (%s); no record was published",
-		s.persistIssuer, strings.Join(listed, ", "))
+	hint := ""
+	if s.persistIssuer == "" {
+		hint = "; set upstream_dns_persist_issuer to the listed name this authority should be known by"
+	}
+	return "", nil, fmt.Errorf("server: %s %q is not among the issuer domain names the authority lists (%s); no record was published%s",
+		setting, want, strings.Join(shown, ", "), hint)
+}
+
+func truncateIssuerName(name string) string {
+	if len(name) > 80 {
+		return name[:80] + "..."
+	}
+	return name
+}
+
+// persistAccountURL refuses an account URL that could not stand unchanged as
+// one parameter of a TXT record. The ACME client already holds it to the
+// directory's own origin; this is the publisher's own check of what it writes.
+func persistAccountURL(accountURI string) error {
+	if len(accountURI) > 512 {
+		return errors.New("server: the dns-persist-01 account URL is longer than 512 bytes")
+	}
+	for _, r := range accountURI {
+		if r <= ' ' || r >= 0x7f || strings.ContainsRune(";\"'`\\<>", r) {
+			return errors.New("server: the dns-persist-01 account URL holds a character that is not allowed in the record")
+		}
+	}
+	parsed, err := url.Parse(accountURI)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return errors.New("server: the dns-persist-01 account URL is not a plain http(s) URL")
+	}
+	return nil
 }
 
 // solvePersist publishes the standing record unless it already stands.
@@ -59,6 +111,9 @@ func (s *upstreamACMEDNS01Solver) solvePersist(ctx context.Context, req acmekey.
 	accountURI := strings.TrimSpace(req.AccountURI)
 	if tenantID == "" || identifier == "" || accountURI == "" || len(req.IssuerDomainNames) == 0 {
 		return nil, errors.New("server: a dns-persist-01 record needs a tenant, an identifier, the authority's issuer domain name and the account")
+	}
+	if err := persistAccountURL(accountURI); err != nil {
+		return nil, err
 	}
 	cfg, err := s.automation.selectProviderConfigForUpstream(ctx, tenantID, identifier)
 	if err != nil {

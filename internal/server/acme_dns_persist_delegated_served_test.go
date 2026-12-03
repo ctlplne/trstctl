@@ -74,7 +74,7 @@ func TestServedDelegatedConfigPublishesThePersistRecordAtItsOwnTargetP1L4(t *tes
 		t.Fatalf("the config without a persist target: status %d body %s", status, raw)
 	}
 
-	solver := &upstreamACMEDNS01Solver{automation: h.srv.acmeDNS01, log: h.log, caaIssuerDomain: "letsencrypt.org", persist: true}
+	solver := &upstreamACMEDNS01Solver{automation: h.srv.acmeDNS01, log: h.log, caaIssuerDomain: "letsencrypt.org", persist: true, persistIssuer: "ca.example.test"}
 	solve := func(identifier string) error {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

@@ -50,7 +50,7 @@ func TestUpstreamDNSPersistPublishesTheStandingRecordOnce(t *testing.T) {
 	if got := strings.Join(binding.withPersist(true).persistSolverTypes(h), ","); got != "dns-persist-01,dns-01" {
 		t.Fatalf("a persist-enabled authority solves [%s]", got)
 	}
-	solver := &upstreamACMEDNS01Solver{automation: h.srv.acmeDNS01, log: h.log, caaIssuerDomain: "letsencrypt.org", persist: true}
+	solver := &upstreamACMEDNS01Solver{automation: h.srv.acmeDNS01, log: h.log, caaIssuerDomain: "letsencrypt.org", persist: true, persistIssuer: "ca.example.test"}
 	const account = "https://ca.example.test/acme/acct/7"
 	req := acmekey.ChallengeRequest{
 		TenantID: h.tenant, Type: acmekey.ChallengeDNSPersist01, Identifier: "app.persist.test",
@@ -129,8 +129,8 @@ func (b *upstreamDVBinding) persistSolverTypes(h *servedHarness) []string {
 }
 
 // P1-L5: upstream_dns_persist_issuer pins which of the authority's issuer
-// domain names the standing record names. Unpinned, a record naming any
-// listed name stands and a new one names the first. Pinned, only a record
+// domain names the standing record names. Unpinned, only the configured CAA
+// issuer domain is named or stands, and the authority must list it. Pinned, only a record
 // naming the pin stands, a new one names it, and a pin the authority does
 // not list refuses before anything is published.
 func TestUpstreamDNSPersistUsesThePinnedIssuerP1L5(t *testing.T) {
@@ -192,11 +192,37 @@ func TestUpstreamDNSPersistUsesThePinnedIssuerP1L5(t *testing.T) {
 
 	// A record naming the first listed name already stands at the name.
 	zone.txt[recordName] = []string{acme.DNSPersistRecordValue("ca1.example.test", account, false)}
-	if err := solve(holder.bind("letsencrypt.org", "unpinned").withPersist(true)); err != nil {
+	// Unpinned, the record names the authority's configured CAA issuer domain.
+	if err := solve(holder.bind("ca1.example.test", "unpinned").withPersist(true)); err != nil {
 		t.Fatalf("unpinned reuse: %v", err)
 	}
 	if got := published(); len(got) != 0 {
-		t.Fatalf("unpinned: a listed name's record stands, yet published %q", got)
+		t.Fatalf("unpinned: the configured issuer's record stands, yet published %q", got)
+	}
+	// M0010: a name the authority lists but the operator never chose is not
+	// published and does not count as standing, with or without CAA.
+	calls := caa.calls
+	err := solve(holder.bind("letsencrypt.org", "unchosen").withPersist(true))
+	if err == nil || !strings.Contains(err.Error(), `caa_issuer_domain "letsencrypt.org" is not among the issuer domain names the authority lists`) {
+		t.Fatalf("an authority-chosen issuer name: %v", err)
+	}
+	if got := published(); len(got) != 0 || caa.calls != calls {
+		t.Fatalf("an authority-chosen issuer name published %q or checked CAA (%d calls)", got, caa.calls-calls)
+	}
+	// M0010: an account URL that would end the accounturi parameter and add
+	// another is refused before anything is read or published.
+	for _, bad := range []string{account + "; policy=wildcard", account + " x", "ca.example.test/acct/9", "https://u@ca.example.test/acct/9", account + "?a=b"} {
+		injected := req
+		injected.AccountURI = bad
+		attemptCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		_, err := holder.bind("ca1.example.test", "inject").withPersist(true).Solve(attemptCtx, injected)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "account URL") {
+			t.Fatalf("account URL %q: %v", bad, err)
+		}
+	}
+	if got := published(); len(got) != 0 {
+		t.Fatalf("a refused account URL published %q", got)
 	}
 
 	// Pinned to the second name: ca1's record does not stand for it, and the
@@ -218,9 +244,9 @@ func TestUpstreamDNSPersistUsesThePinnedIssuerP1L5(t *testing.T) {
 
 	// A pin the authority does not list refuses before the CAA check and
 	// before any publish.
-	calls := caa.calls
-	err := solve(holder.bind("letsencrypt.org", "unlisted").withPersist(true).withPersistIssuer("ca3.example.test"))
-	if err == nil || !strings.Contains(err.Error(), `upstream_dns_persist_issuer "ca3.example.test" is not among the issuer domain names the authority lists (ca1.example.test, ca2.example.test)`) {
+	calls = caa.calls
+	err = solve(holder.bind("letsencrypt.org", "unlisted").withPersist(true).withPersistIssuer("ca3.example.test"))
+	if err == nil || !strings.Contains(err.Error(), `upstream_dns_persist_issuer "ca3.example.test" is not among the issuer domain names the authority lists ("ca1.example.test", "ca2.example.test")`) {
 		t.Fatalf("an unlisted pin: %v", err)
 	}
 	if got := published(); len(got) != 1 || caa.calls != calls {

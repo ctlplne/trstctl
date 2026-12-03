@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -364,7 +365,7 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 	// lets us reconcile an ambiguous finalize without creating another order.
 	orderURL := order.URI
 	if order.Status != acme.StatusReady {
-		if err := d.fulfill(ctx, req.TenantID, order); err != nil {
+		if err := d.fulfill(ctx, req.TenantID, order, dnsNames); err != nil {
 			return nil, err
 		}
 		if order, err = d.client.WaitOrder(ctx, orderURL); err != nil {
@@ -443,7 +444,7 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 		d.observeReusedOrder(ctx, tenantID, order)
 		return nil
 	}
-	if err := d.fulfill(ctx, tenantID, order); err != nil {
+	if err := d.fulfill(ctx, tenantID, order, dnsNames); err != nil {
 		return err
 	}
 	ready, err := d.client.WaitOrder(ctx, orderURL)
@@ -479,11 +480,24 @@ func (d *Driver) observeReusedOrder(ctx context.Context, tenantID string, order 
 
 // fulfill solves the pending authorizations of an order via the configured
 // HTTP-01 solver, then accepts each challenge and waits for it to validate.
-func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order) error {
+//
+// requested is the set of DNS names this order asked for. The authority
+// chooses which authorizations it lists, and a solver publishes DNS records
+// for the name an authorization carries, so an authorization for any other
+// name is refused before a solver sees it.
+func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order, requested []string) error {
+	asked := make(map[string]struct{}, len(requested))
+	for _, name := range requested {
+		asked[canonicalIdentifier(name)] = struct{}{}
+	}
 	for _, authzURL := range order.AuthzURLs {
 		authz, err := d.client.GetAuthorization(ctx, authzURL)
 		if err != nil {
 			return fmt.Errorf("acmekey: get authorization: %w", err)
+		}
+		if _, ok := asked[canonicalIdentifier(identifierOf(authz))]; !ok {
+			return fmt.Errorf("acmekey: the authority listed an authorization for %q, which this order did not ask for",
+				truncateForError(identifierOf(authz)))
 		}
 		if authz.Status == acme.StatusValid {
 			// Already authorized: the authority is reusing a previous
@@ -537,6 +551,12 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 			if len(issuerNames) == 0 || accountURI == "" {
 				return fmt.Errorf("acmekey: dns-persist-01 for %s: the authority named no issuer domain name, "+
 					"or the account URL is unknown", identifierOf(authz))
+			}
+			// The account URL is the authority's own Location header and ends up
+			// in a public, standing DNS record. Only a plain URL at the
+			// directory's own origin goes there.
+			if err := accountURLAtDirectory(accountURI, d.client.DirectoryURL); err != nil {
+				return fmt.Errorf("acmekey: dns-persist-01 for %s: %w", identifierOf(authz), err)
 			}
 			if hashPrefix = d.persist.accountHashPrefix(); hashPrefix != "" {
 				var terr error
@@ -616,6 +636,47 @@ func offeredTypes(authz *acme.Authorization) []string {
 // identifierOf returns the authorization's identifier, restoring the "*."
 // prefix for a wildcard. x/crypto/acme reports the base name plus a Wildcard
 // flag; a solver enforcing a wildcard policy needs to see the wildcard.
+func canonicalIdentifier(name string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+}
+
+func truncateForError(s string) string {
+	if len(s) > 80 {
+		return s[:80] + "..."
+	}
+	return s
+}
+
+// accountURLAtDirectory reports whether accountURL is a plain URL at the
+// directory's own scheme, host and port: no user info, query or fragment, and
+// none of the characters that would end or reshape a DNS record parameter.
+func accountURLAtDirectory(accountURL, directoryURL string) error {
+	if len(accountURL) > 512 {
+		return errors.New("the account URL is longer than 512 bytes")
+	}
+	for _, r := range accountURL {
+		if r <= ' ' || r >= 0x7f || strings.ContainsRune(";\"'`\\<>", r) {
+			return errors.New("the account URL holds a character that is not allowed in a standing DNS record")
+		}
+	}
+	account, err := url.Parse(accountURL)
+	if err != nil {
+		return errors.New("the account URL does not parse")
+	}
+	directory, err := url.Parse(directoryURL)
+	if err != nil || directory.Host == "" {
+		return errors.New("the directory URL does not parse")
+	}
+	if account.User != nil || account.RawQuery != "" || account.Fragment != "" || account.Opaque != "" {
+		return errors.New("the account URL carries user info, a query or a fragment")
+	}
+	if !strings.EqualFold(account.Scheme, directory.Scheme) || !strings.EqualFold(account.Host, directory.Host) {
+		return fmt.Errorf("the account URL is at %s://%s, not at the directory's own %s://%s",
+			truncateForError(account.Scheme), truncateForError(account.Host), directory.Scheme, directory.Host)
+	}
+	return nil
+}
+
 func identifierOf(authz *acme.Authorization) string {
 	if authz.Wildcard {
 		return "*." + authz.Identifier.Value

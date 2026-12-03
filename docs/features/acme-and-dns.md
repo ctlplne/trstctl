@@ -607,11 +607,13 @@ an account URL in its place, saying so.
 Upstream, an ACME authority configured with `upstream_dns_persist` (with
 `upstream_dns01`) answers a public CA's dns-persist-01 by publishing the standing record
 at each name through the consenting DNS-01 provider configs, once, and never retracting
-it. The record names the first issuer domain name the authority lists in its challenge.
-When it lists several, `upstream_dns_persist_issuer` pins the one the record names
-(P1-L5): only a record naming the pin then stands, a new record names it, and a pin the
-authority does not list refuses the order before the CAA check and before anything is
-published. An authority whose directory advertises `accountHashPrefix` gets the
+it. The record names the issuer domain name you chose, never one the authority picked:
+the authority's `caa_issuer_domain`, or `upstream_dns_persist_issuer` when the authority
+is known by another name (P1-L5). Only a record naming that name stands, a new record
+names it, and when the authority's challenge does not list it the order is refused
+before the CAA check and before anything is published. The account URL written into
+the record must be a plain URL at the directory's own scheme, host and port, and an
+authorization for a name the order did not ask for is refused before any DNS change. An authority whose directory advertises `accountHashPrefix` gets the
 hashed `accounturi` of the account's key and URL, bound to the name the record stands
 at (P1-ACCOUNTURI); one that advertises none gets the account URL.
 
