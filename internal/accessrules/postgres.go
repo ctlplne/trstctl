@@ -180,6 +180,14 @@ func UnsupportedPostgresControlStatement(sql []byte, operations []string) bool {
 		}
 	}
 	auditedLogSetting := PostgresAuditedLogSetting(sql, operations)
+	// M0003: the classifier reads statements as UTF-8, so nothing in a guarded
+	// session may name the client encoding or the generic setting writers,
+	// wherever it appears (word, identifier, string or comment).
+	lower := bytes.ToLower(sql)
+	if bytes.Contains(lower, []byte("client_encoding")) || bytes.Contains(lower, []byte("pg_settings")) ||
+		bytes.Contains(lower, []byte("set_config")) && !auditedLogSetting {
+		return true
+	}
 	for _, backslash := range []bool{false, true} {
 		var tokens []sqlToken
 		if err := sqlRiskTokens(sql, false, backslash, 0, &tokens); err != nil {

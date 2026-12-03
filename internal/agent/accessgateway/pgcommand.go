@@ -93,16 +93,20 @@ type pgCommandPortal struct {
 }
 
 type pgCommandRelay struct {
-	ctx               context.Context
-	cancel            context.CancelCauseFunc
-	guard             *commandConnection
-	client, server    net.Conn
-	rec               *pgRecorder
-	state             pgCommandState
-	clientMu          sync.Mutex
-	statements        map[string]pgPreparedCommand
-	portals           map[string]pgCommandPortal
-	copyMode          byte
+	ctx            context.Context
+	cancel         context.CancelCauseFunc
+	guard          *commandConnection
+	client, server net.Conn
+	rec            *pgRecorder
+	state          pgCommandState
+	clientMu       sync.Mutex
+	statements     map[string]pgPreparedCommand
+	portals        map[string]pgCommandPortal
+	copyMode       byte
+	// executedSinceSync is set once a portal ran and cleared at the next
+	// ReadyForQuery. PostgreSQL reports a changed client encoding only then,
+	// so no new statement text is classified in between (M0003).
+	executedSinceSync bool
 	copyPortal        string
 	lastAuthorization *time.Time
 }
@@ -374,6 +378,12 @@ func (p *pgCommandRelay) frontend(f pgCommandFrame) error {
 	if p.state.isFailed() && kind != 'S' && kind != 'H' && kind != 'X' {
 		return nil
 	}
+	// M0003: statement text is classified as UTF-8. A statement that ran since
+	// the last ReadyForQuery may have changed the session's client encoding
+	// without the server reporting it yet, so new text waits for a Sync.
+	if p.executedSinceSync && (kind == 'Q' || kind == 'P') {
+		return p.refuse(raw, "control", nil, "", false)
+	}
 	switch kind {
 	case 'Q':
 		query, rest, ok := pgCommandString(body, accessrules.MaxStatementBytes)
@@ -477,6 +487,7 @@ func (p *pgCommandRelay) frontend(f pgCommandFrame) error {
 			return p.refuse(raw, "control", nil, "", false)
 		}
 		p.recordClient(raw)
+		p.executedSinceSync = true
 		ack, err := p.forward(raw, "CsG", true, false)
 		if err != nil {
 			return err
@@ -522,6 +533,11 @@ func (p *pgCommandRelay) frontend(f pgCommandFrame) error {
 	case 'S':
 		p.recordClient(raw)
 		_, err := p.forward(raw, "Z", false, true)
+		if err == nil {
+			// The backend loop saw every ParameterStatus sent before this
+			// ReadyForQuery and ended the session on a changed encoding.
+			p.executedSinceSync = false
+		}
 		return err
 	case 'c', 'f':
 		p.recordClient(raw)

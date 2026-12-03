@@ -723,6 +723,10 @@ the requester and session auto-approval rules cannot supply that review. Ruled
 PostgreSQL sessions require UTF8 client encoding and refuse a later encoding
 change before another statement can run. SQL-level SET/RESET/DISCARD and
 PREPARE/EXECUTE are refused; use wire-level prepared statements for reviewed binds.
+A ruled PostgreSQL session also refuses any statement that names `client_encoding`,
+`pg_settings` or `set_config` (other than the audited log settings above), and takes
+no new statement text between an Execute and the next Sync: a pipelining client
+sends Sync before its next Parse or Query.
 Rules are frozen into each new session's template revision and also work without recording.
 The SQL console shows the held action, deadline, exact approval link and cancel
 control. Session action history is also available through:
