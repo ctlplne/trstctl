@@ -196,6 +196,16 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var unresolvedProjection int
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*)
+		FROM trstctl_recovery.restore_activity_tokens
+		WHERE tenant_id=$1 AND phase='started' AND activity_kind='projection' AND lane='command-apply'`,
+		h.tenant).Scan(&unresolvedProjection); err != nil {
+		t.Fatal(err)
+	}
+	if unresolvedProjection != 0 {
+		t.Fatalf("completed secret-sync command left %d unresolved projection activities", unresolvedProjection)
+	}
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/platform/tenant-key-domain/migrate", token,
 		"pending-rewrap-domain-migrate", map[string]any{"wrapper_kind": "local_file", "wrapper_id": "sync-domain-wrapper"})
 	if status != http.StatusOK {
@@ -285,6 +295,21 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 	if err := projections.New(h.store, recoveryOptions...).Rebuild(t.Context(), h.log); err != nil {
 		t.Fatalf("configured recovery projector cannot rebuild retained migrated copies: %v", err)
 	}
+	checkRewrappedCandidate := func(t *testing.T, stale, fresh events.Event) {
+		t.Helper()
+		if err := validateSealedIngressCandidate(t.Context(), h.srv.tenantCrypto, stale); err == nil {
+			t.Error("previous-generation candidate passed current tenant custody")
+		}
+		if err := validateSealedIngressCandidate(t.Context(), h.srv.tenantCrypto, fresh); err != nil {
+			t.Errorf("current-generation candidate failed tenant custody: %v", err)
+		}
+		if _, err := h.log.Append(t.Context(), fresh); err == nil {
+			t.Error("incomplete current-generation candidate passed projection admission")
+		}
+		if _, found, err := h.log.EventByID(t.Context(), fresh.ID); err != nil || found {
+			t.Errorf("incomplete current-generation candidate retained: found=%t err=%v", found, err)
+		}
+	}
 	for _, candidate := range []struct {
 		name, eventType, id string
 		stale               []byte
@@ -336,9 +361,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 				t.Fatal(err)
 			}
 			fresh := makeEvent(freshSealed, "fresh")
-			if _, err := h.log.Append(t.Context(), fresh); err != nil {
-				t.Errorf("current dynamic-secret candidate rejected: %v", err)
-			}
+			checkRewrappedCandidate(t, stale, fresh)
 		})
 	}
 	codeEvent := func(sealed []byte, suffix string) events.Event {
@@ -367,9 +390,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.log.Append(t.Context(), codeEvent(freshCodeCommand, "fresh")); err != nil {
-		t.Errorf("current code-signing command rejected: %v", err)
-	}
+	checkRewrappedCandidate(t, staleCode, codeEvent(freshCodeCommand, "fresh"))
 	for _, part := range staticParts {
 		t.Run("static-"+part.part, func(t *testing.T) {
 			makeEvent := func(sealed []byte, suffix string) events.Event {
@@ -406,9 +427,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.log.Append(t.Context(), makeEvent(freshSealed, "fresh")); err != nil {
-				t.Errorf("current static-rotation candidate rejected: %v", err)
-			}
+			checkRewrappedCandidate(t, stale, makeEvent(freshSealed, "fresh"))
 		})
 	}
 	slackEvent := func(sealed []byte, suffix string) events.Event {
@@ -435,9 +454,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.log.Append(t.Context(), slackEvent(freshSlackToken, "fresh")); err != nil {
-		t.Errorf("current Slack install candidate rejected: %v", err)
-	}
+	checkRewrappedCandidate(t, staleSlack, slackEvent(freshSlackToken, "fresh"))
 	batchEvent := func(sealed []byte, suffix string) events.Event {
 		t.Helper()
 		data, err := json.Marshal(projections.ApplicationSecretBatchVersion{
@@ -468,9 +485,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.log.Append(t.Context(), batchEvent(freshBatchVersion, "fresh")); err != nil {
-		t.Errorf("current batch-version candidate rejected: %v", err)
-	}
+	checkRewrappedCandidate(t, staleBatch, batchEvent(freshBatchVersion, "fresh"))
 	for _, schema := range []int{projections.ApplicationSecretBatchImportSchemaVersion,
 		projections.ApplicationSecretBatchImportPrivacyTombstoneSchemaVersion} {
 		t.Run("batch-import-schema-"+strconv.Itoa(schema), func(t *testing.T) {
@@ -511,9 +526,7 @@ func TestServedPendingSecretSyncDeliversAfterTenantDomainMigration(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.log.Append(t.Context(), makeEvent(freshSealed, "fresh")); err != nil {
-				t.Errorf("current batch-import candidate rejected: %v", err)
-			}
+			checkRewrappedCandidate(t, stale, makeEvent(freshSealed, "fresh"))
 		})
 	}
 	for _, eventType := range []string{

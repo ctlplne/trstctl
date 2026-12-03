@@ -404,7 +404,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						!bytes.Equal(published.Data, candidate.Data) || !reflect.DeepEqual(published.Actor, candidate.Actor) {
 						return store.RestoreActivityNoEffect(events.ErrAppendPositionChanged)
 					}
-					return nil
+					return st.SettleCommandProjectionTx(ingress, tx, event.TenantID, event.ID)
 				})
 		}
 		if found, err := st.UseTenantEventTx(admitted, event.TenantID, run); found || err != nil {

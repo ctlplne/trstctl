@@ -497,9 +497,13 @@ func TestRepeatedEventAdmissionSettlesProjectionActivity(t *testing.T) {
 	event := events.Event{ID: uuid.NewString(), Time: time.Now().UTC(),
 		Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: h.tenant,
 		SchemaVersion: 1, Data: data}
-	for range 2 {
+	for attempt := range 2 {
 		if _, err := log.Append(ctx, event); err != nil {
 			t.Fatalf("repeat event admission: %v", err)
+		}
+		operations, err := h.store.PendingCommandProjectionOperations(ctx, h.tenant, event.ID)
+		if err != nil || len(operations) != 0 {
+			t.Fatalf("projection activity after admission %d: operations=%v err=%v", attempt+1, operations, err)
 		}
 	}
 	operations, err := h.store.PendingCommandProjectionOperations(ctx, h.tenant, event.ID)
