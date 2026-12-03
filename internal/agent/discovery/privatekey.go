@@ -5,12 +5,12 @@ package discovery
 import (
 	"context"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"trstctl.com/trstctl/internal/agent/decoy"
 	cryptoboundary "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // SourcePrivateKey is the agent inventory source for private-key-material
@@ -71,7 +71,7 @@ func (s *PrivateKeySource) Discover(ctx context.Context) ([]PrivateKeyFound, err
 			if ierr != nil || !fi.Mode().IsRegular() || fi.Size() > s.maxSize {
 				return nil
 			}
-			data, rerr := os.ReadFile(path) // #nosec G122 G304 -- the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367)
+			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
 				return nil
 			}

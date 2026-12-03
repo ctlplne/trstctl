@@ -50,6 +50,55 @@ func (c *IssuerController) WithCSRApprover(approver Approver) *IssuerController 
 	return c
 }
 
+// WithCSRRequesters limits the approver to requests created by the named
+// Kubernetes users or groups (a group is written "group:NAME"). The approver
+// asks only whether the CA's profile allows a request, so without this list
+// every principal that can create a CertificateSigningRequest is approved for
+// any name the profile permits; a request from anyone else is Denied
+// (CWE-863).
+func (c *IssuerController) WithCSRRequesters(requesters []string) *IssuerController {
+	c.csrRequesters = append([]string(nil), requesters...)
+	return c
+}
+
+// permittedCSRUsages are the key usages the issuing profile can honor: the
+// leaf profile issues serverAuth and clientAuth certificates, never CA or
+// signing-only ones.
+var permittedCSRUsages = map[string]bool{
+	"digital signature": true, "key encipherment": true, "server auth": true, "client auth": true,
+}
+
+// csrPolicyDenial returns why a pending CSR is refused before the CA is asked:
+// its requester is not on the approver's list, or it asks for a usage the
+// issuing profile does not grant. Empty means the CA decides.
+func (c *IssuerController) csrPolicyDenial(spec map[string]any) string {
+	if c.csrRequesters != nil {
+		username, _ := spec["username"].(string)
+		groups, _ := spec["groups"].([]any)
+		allowed := false
+		for _, want := range c.csrRequesters {
+			if username != "" && want == username {
+				allowed = true
+			}
+			for _, g := range groups {
+				if name, _ := g.(string); name != "" && want == "group:"+name {
+					allowed = true
+				}
+			}
+		}
+		if !allowed {
+			return "the requester is not on this approver's list of allowed requesters"
+		}
+	}
+	usages, _ := spec["usages"].([]any)
+	for _, u := range usages {
+		if name, _ := u.(string); !permittedCSRUsages[name] {
+			return fmt.Sprintf("spec.usages names %q, which the issuing profile does not grant", name)
+		}
+	}
+	return ""
+}
+
 // decideKubernetesCSR writes the issuing CA's decision on one pending CSR and
 // returns the updated object. An evaluation that could not be made is an
 // error, and the request stays pending for the next pass.
@@ -57,7 +106,9 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 	spec, _ := csr["spec"].(map[string]any)
 	reqB64, _ := spec["request"].(string)
 	var decision ApprovalDecision
-	if csrDER, err := decodeKubernetesCSRRequest(reqB64); err != nil {
+	if reason := c.csrPolicyDenial(spec); reason != "" {
+		decision.Reason = reason
+	} else if csrDER, err := decodeKubernetesCSRRequest(reqB64); err != nil {
 		decision.Reason = "spec.request is not a readable certificate request"
 	} else if ttl, err := kubernetesCSRRequestedTTL(spec); err != nil {
 		decision.Reason = "spec.expirationSeconds is not a positive whole number of seconds"

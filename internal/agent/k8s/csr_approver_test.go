@@ -102,3 +102,59 @@ func httptestServer(t *testing.T, api *fakeIssuerAPI) *httptest.Server {
 	t.Cleanup(server.Close)
 	return server
 }
+
+// C0048: with a requester list the approver decides only for those requesters,
+// and a CSR asking for usages the profile does not grant is denied before the
+// CA is asked.
+func TestCSRApproverChecksRequesterAndUsagesC0048(t *testing.T) {
+	signer, _ := caSigner(t)
+	id, err := mtls.GenerateAgentKey("web.apps.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := id.CSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := func(name, user string, groups []any, usages []any) map[string]any {
+		csr := kubernetesCSR(name, "trstctl.com/trstctl", false)
+		spec := csr["spec"].(map[string]any)
+		spec["request"] = base64.StdEncoding.EncodeToString(der)
+		spec["username"], spec["groups"], spec["usages"] = user, groups, usages
+		return csr
+	}
+	asked := 0
+	approver := k8s.ApproverFunc(func(context.Context, []byte, time.Duration) (k8s.ApprovalDecision, error) {
+		asked++
+		return k8s.ApprovalDecision{Allowed: true}, nil
+	})
+	api := newFakeIssuerAPI()
+	api.clusterIssuers = []map[string]any{trstctlClusterIssuer("trstctl")}
+	api.kubernetesCSRs = []map[string]any{
+		pending("by-user", "ci-bot", nil, []any{"server auth"}),
+		pending("by-group", "someone", []any{"platform"}, nil),
+		pending("stranger", "mallory", []any{"system:authenticated"}, nil),
+		pending("ca-usage", "ci-bot", nil, []any{"cert sign"}),
+	}
+	server := httptestServer(t, api)
+	controller := testIssuerController(t, k8s.New(server.URL, "tok", "apps", server.Client()), signer, "trstctl.com").
+		WithCSRApprover(approver).WithCSRRequesters([]string{"ci-bot", "group:platform"})
+	if _, err := controller.Reconcile(context.Background(), "apps"); err != nil {
+		t.Fatal(err)
+	}
+	kind := func(name string) string {
+		conds, _ := api.kubernetesCSRApproval[name]["status"].(map[string]any)["conditions"].([]any)
+		if len(conds) == 0 {
+			return ""
+		}
+		last, _ := conds[len(conds)-1].(map[string]any)
+		s, _ := last["type"].(string)
+		return s
+	}
+	if kind("by-user") != "Approved" || kind("by-group") != "Approved" || kind("stranger") != "Denied" || kind("ca-usage") != "Denied" {
+		t.Fatalf("decisions user=%q group=%q stranger=%q usage=%q", kind("by-user"), kind("by-group"), kind("stranger"), kind("ca-usage"))
+	}
+	if asked != 2 {
+		t.Fatalf("the CA was asked %d times, want only for the two allowed requesters", asked)
+	}
+}

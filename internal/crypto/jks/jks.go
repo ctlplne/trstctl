@@ -122,6 +122,9 @@ func EncodeTrustStoreDeterministic(certs map[string][]byte, password string) ([]
 // deliberately ignored because trust-store discovery inventories public trust
 // anchors only.
 func DecodeTrustedCertificates(jksData []byte, password string) (map[string][]byte, error) {
+	if err := checkJKSBounds(jksData); err != nil {
+		return nil, err
+	}
 	ks := keystore.New(keystore.WithOrderedAliases())
 	if err := ks.Load(bytes.NewReader(jksData), []byte(password)); err != nil {
 		return nil, fmt.Errorf("jks: load trust: %w", err)

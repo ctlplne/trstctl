@@ -1481,11 +1481,15 @@ var agentMCPServerMetadata = map[string]bool{"config_path": true, "format": true
 	"command": true, "args": true, "url_host": true, "static_credential": true, "credential_fields": true, "credential_values": true,
 	"credential_validity": true, "credential_validity_detail": true}
 
-var agentMCPCredentialField = regexp.MustCompile(`^(env|header|arg|url):[A-Za-z0-9_.:#-]{1,80}$`)
+var agentMCPCredentialField = regexp.MustCompile(`^(command:env|command:arg|env|header|arg|url):[A-Za-z0-9_.:#-]{1,80}$`)
+
+// agentMCPCommand is the closed shape of a reported server command: a program
+// name only, never a command line that could carry a credential.
+var agentMCPCommand = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,128}$`)
 
 // agentMCPCredentialVerdict is one checked field's verdict (P14-L2):
 // field=provider:state.
-var agentMCPCredentialVerdict = regexp.MustCompile(`^((?:env|header|arg|url):[A-Za-z0-9_.:#-]{1,80})=(github|gitlab|slack):(valid|invalid|unknown|unchecked)$`)
+var agentMCPCredentialVerdict = regexp.MustCompile(`^((?:command:env|command:arg|env|header|arg|url):[A-Za-z0-9_.:#-]{1,80})=(github|gitlab|slack):(valid|invalid|unknown|unchecked)$`)
 
 // validateAgentMCPServerFinding holds MCP client configuration reports to
 // their closed shape: MCP server findings come only from that source and it
@@ -1508,6 +1512,9 @@ func validateAgentMCPServerFinding(sourceKind string, f transport.InventoryFindi
 		if len(value) > 512 {
 			return fmt.Errorf("metadata %q is longer than 512 characters", key)
 		}
+	}
+	if v, ok := f.Metadata["command"]; ok && !agentMCPCommand.MatchString(v) {
+		return errors.New("command must be a program name, not a command line")
 	}
 	if v := f.Metadata["credential_values"]; v != "" && v != "not_collected" {
 		return errors.New("credential values are never collected")

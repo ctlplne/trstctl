@@ -103,7 +103,13 @@ func checkModule(ctx context.Context, trust *pluginhost.TrustPolicy, cfg PluginC
 	if !add("asks for no more than this relay's grant", grantErr) {
 		return c
 	}
-	m, err := v.load(ctx, trust, cfg.Grant)
+	// The check runs before approval: a module nobody has approved yet is
+	// loaded with its start code unable to write or dial.
+	loadCtx := ctx
+	if st.State != ModuleLoaded {
+		loadCtx = pluginhost.WithoutLoadEffects(ctx)
+	}
+	m, err := v.load(loadCtx, trust, cfg.Grant)
 	if !add("loads under its own grant and limits", err) {
 		return c
 	}

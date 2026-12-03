@@ -42,6 +42,11 @@ func runCSISecrets(ctx context.Context, socketPath, configPath string) error {
 	// without a ca_file the server is a public https endpoint.
 	var cp *http.Client
 	if cfg.CAFile != "" {
+		// The CA pin applies only to TLS: an http URL would send the pod and
+		// session tokens in clear text, so the scheme rule holds with a CA too.
+		if err := netsec.RequireSecureEndpoint(cfg.Server); err != nil {
+			return err
+		}
 		pem, err := os.ReadFile(cfg.CAFile) // #nosec G304 -- operator-configured CA bundle (CWE-22)
 		if err != nil {
 			return err

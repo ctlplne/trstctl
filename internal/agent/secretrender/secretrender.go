@@ -704,6 +704,9 @@ func (r *Renderer) stale(ctx context.Context, t Template, st templateState, caus
 		r.logger.Warn("the freshness bound passed; keeping the file as configured", slog.String("template", t.Name))
 		return nil
 	}
+	if err := checkDestinationPath(t.Destination); err != nil {
+		return err
+	}
 	if err := os.Remove(t.Destination); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -724,7 +727,7 @@ func (r *Renderer) reload(ctx context.Context, t Template) error {
 	case t.Reload.Service != "":
 		return controlService(t.Reload.Service, t.Reload.control())
 	case t.Reload.Signal != "":
-		raw, err := os.ReadFile(t.Reload.PIDFile) // #nosec G304 -- operator-configured pid file (CWE-22)
+		raw, err := readPIDFile(t.Reload.PIDFile)
 		if err != nil {
 			return err
 		}
@@ -810,6 +813,9 @@ func (r *Renderer) reportQuietly(ctx context.Context, t Template, state string, 
 // written, flushed and given its mode, then renamed over path, and the
 // directory is flushed.
 func writeAtomic(path string, content []byte, mode os.FileMode, own *fileOwnership) error {
+	if err := checkDestinationPath(path); err != nil {
+		return err
+	}
 	dir := filepath.Dir(path)
 	suffix, err := crypto.RandomBytes(8)
 	if err != nil {

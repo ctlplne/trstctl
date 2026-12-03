@@ -195,6 +195,33 @@ func ReadRegularPath(ctx context.Context, path string, maxBytes int64) ([]byte, 
 	}, maxBytes)
 }
 
+// OpenRegularPath opens an agent's own path for streaming reads, refusing
+// anything that is not a regular file. A FIFO, device or socket is rejected
+// before the open can block on it (O_NONBLOCK), and the opened descriptor is
+// checked again so a swap between the stat and the open is also refused. The
+// caller reads through its own limit and closes the file.
+func OpenRegularPath(path string) (*os.File, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
+	file, err := os.OpenFile(path, readOnlyNonblocking, 0) // #nosec G304 -- agent-owned path; the opened descriptor is regular-file checked before any read (CWE-22, CWE-367)
+	if err != nil {
+		return nil, err
+	}
+	if info, err = file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		if err == nil {
+			err = ErrNotRegular
+		}
+		return nil, err
+	}
+	return file, nil
+}
+
 func readRegularOpened(ctx context.Context, info os.FileInfo, open func() (*os.File, error), maxBytes int64) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, ErrNotRegular

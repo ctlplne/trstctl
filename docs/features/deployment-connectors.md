@@ -150,7 +150,18 @@ A later version that asks for no more runs under the same approval; one that ask
 more, is older or comes from another publisher is `awaiting-approval` until reviewed.
 `--check-connector-modules` with the same flags is the conformance kit: signatures,
 manifest, host ABI, grant fit, limits, every declared action exported, and the
-module's test run read-only against a stand-in target.
+module's test run read-only against a stand-in target. A module that is not yet
+approved is loaded for the check with its start code unable to write a file or dial,
+and every load runs under a deadline.
+
+A module's request that carries the target's credential (`auth`) or the certificate's
+private key (`private_key_pem`) must use `https`. When the destination's configuration
+names an `endpoint` (`host`, `host:port` or an `https` URL), that request may go only to
+that host and port; without an `endpoint`, the module's `net.http` grant is the only limit,
+and an unprefixed `net.http` lets a module send the credential to any host the relay's
+egress policy allows, so set `endpoint` on destinations that carry a credential. A
+manifest's `fs.read` or `fs.write` resource must also resolve, symbolic links included,
+inside the operator's prefix; one that leaves it refuses the module.
 
 A failed call is reported to the control plane as exact evidence: the module's name,
 version and digest, the entry point and what the host observed (`trap`, `timeout`,

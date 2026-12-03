@@ -44,8 +44,9 @@ const (
 
 	// maxIterations bounds a key derivation a store asks for, so a hostile
 	// file in an inventoried path cannot keep the agent hashing; the
-	// provider writes 51,200 (16,384 in FIPS mode's minimum).
-	maxIterations = 1 << 22
+	// provider writes 51,200 (16,384 in FIPS mode's minimum). At 2^20 one
+	// derivation costs well under a second.
+	maxIterations = 1 << 20
 	maxSaltBytes  = 1024
 	maxEntries    = 4096
 

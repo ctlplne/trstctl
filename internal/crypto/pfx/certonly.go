@@ -68,7 +68,38 @@ var errNotCertificateOnly = errors.New("pfx: unsupported PKCS#12 structure")
 // and a hostile one naming 2^31 would keep the agent hashing, once for each
 // password inventory tries. Files real tools write sit far below it (OpenSSL
 // writes 2048).
-const maxKDFIterations = 1 << 22
+//
+// The bound is 2^20 (PBKDF2 with a million iterations, above the 600,000 that
+// current OpenSSL writes), so one derivation costs well under a second.
+const maxKDFIterations = 1 << 20
+
+// maxFileKDFIterations bounds all the derivations one file asks for in one
+// read (its MAC and every encrypted content), and maxAuthSafeContents the
+// contents it may hold: each content may name its own key derivation, so the
+// per-derivation bound alone would let one small file keep the agent hashing
+// for hours (CWE-400).
+const (
+	maxFileKDFIterations = 2 * maxKDFIterations
+	maxAuthSafeContents  = 16
+	// maxMACKeyBytes bounds the PBMAC1 derived-key length the file names: PBKDF2
+	// work grows with it, and RFC 9579 sizes it to the MAC's hash output.
+	maxMACKeyBytes = 64
+)
+
+// kdfBudget is the key-derivation work one file read may still ask for.
+type kdfBudget struct{ left int }
+
+// charge applies the per-derivation bound, then takes n from the file's budget.
+func (b *kdfBudget) charge(what string, n int) error {
+	if err := boundedIterations(what, n); err != nil {
+		return err
+	}
+	if n > b.left {
+		return fmt.Errorf("%w: %s would exceed the %d key-derivation iterations allowed for one file", errNotCertificateOnly, what, maxFileKDFIterations)
+	}
+	b.left -= n
+	return nil
+}
 
 // boundedIterations refuses a key derivation over maxKDFIterations before any
 // hashing.
@@ -257,7 +288,7 @@ func hmacFor(oid asn1.ObjectIdentifier, absentIsSHA1 bool) (func() hash.Hash, bo
 
 // verifyMAC checks the file's integrity MAC with the password, which is how a
 // wrong password is told from a damaged file.
-func verifyMAC(mac macData, message, bmp []byte, password string) error {
+func verifyMAC(mac macData, message, bmp []byte, password string, budget *kdfBudget) error {
 	var want []byte
 	switch alg := mac.Mac.Algorithm.Algorithm; {
 	case alg.Equal(oidPBMAC1):
@@ -282,7 +313,11 @@ func verifyMAC(mac macData, message, bmp []byte, password string) error {
 		if kdf.KeyLength < 20 {
 			return fmt.Errorf("%w: PBMAC1 key length %d is under 20 octets", errNotCertificateOnly, kdf.KeyLength)
 		}
-		if err := boundedIterations("the PBMAC1 MAC key", kdf.Iterations); err != nil {
+		// The length comes from the file and PBKDF2 work grows with it.
+		if kdf.KeyLength > maxMACKeyBytes {
+			return fmt.Errorf("%w: PBMAC1 key length %d is over %d octets", errNotCertificateOnly, kdf.KeyLength, maxMACKeyBytes)
+		}
+		if err := budget.charge("the PBMAC1 MAC key", kdf.Iterations); err != nil {
 			return err
 		}
 		key, err := pbkdf2.Key(prf, password, kdf.Salt.Bytes, kdf.Iterations, kdf.KeyLength)
@@ -297,7 +332,7 @@ func verifyMAC(mac macData, message, bmp []byte, password string) error {
 		if !ok {
 			return fmt.Errorf("%w: MAC digest %s", errNotCertificateOnly, alg)
 		}
-		if err := boundedIterations("the MAC key", mac.Iterations); err != nil {
+		if err := budget.charge("the MAC key", mac.Iterations); err != nil {
 			return err
 		}
 		key := pkcs12KDF(h, v, mac.MacSalt, bmp, mac.Iterations, 3, h().Size())
@@ -314,7 +349,7 @@ func verifyMAC(mac macData, message, bmp []byte, password string) error {
 // decryptContents decrypts one encryptedData content (which holds
 // certificate bags in every file this reader accepts; key bags are shrouded
 // separately and never reach here).
-func decryptContents(alg algorithmIdentifier, ciphertext, bmp []byte, password string) ([]byte, error) {
+func decryptContents(alg algorithmIdentifier, ciphertext, bmp []byte, password string, budget *kdfBudget) ([]byte, error) {
 	var block cipher.Block
 	var iv []byte
 	switch {
@@ -323,7 +358,7 @@ func decryptContents(alg algorithmIdentifier, ciphertext, bmp []byte, password s
 		if err := strictUnmarshal(alg.Parameters.FullBytes, &params); err != nil {
 			return nil, err
 		}
-		if err := boundedIterations("the content key", params.Iterations); err != nil {
+		if err := budget.charge("the content key", params.Iterations); err != nil {
 			return nil, err
 		}
 		iv = pkcs12KDF(sha1.New, 64, params.Salt, bmp, params.Iterations, 2, 8)
@@ -375,7 +410,7 @@ func decryptContents(alg algorithmIdentifier, ciphertext, bmp []byte, password s
 		if err := strictUnmarshal(params.EncryptionScheme.Parameters.FullBytes, &iv); err != nil {
 			return nil, err
 		}
-		if err := boundedIterations("the PBES2 content key", kdf.Iterations); err != nil {
+		if err := budget.charge("the PBES2 content key", kdf.Iterations); err != nil {
 			return nil, err
 		}
 		// PBES2 inside PKCS #12 keys PBKDF2 with the UTF-8 password, as the
@@ -483,6 +518,7 @@ func readBags(pfxData []byte, password string) (bagSet, error) {
 	if err != nil {
 		return bagSet{}, err
 	}
+	budget := &kdfBudget{left: maxFileKDFIterations}
 	if len(pdu.MacData.Mac.Algorithm.Algorithm) == 0 {
 		// Without a MAC nothing checks the password; only the empty password
 		// opens such a file, so any other is the wrong one (and a caller trying
@@ -490,12 +526,15 @@ func readBags(pfxData []byte, password string) (bagSet, error) {
 		if password != "" {
 			return bagSet{}, ErrIncorrectPassword
 		}
-	} else if err := verifyMAC(pdu.MacData, authSafe, bmp, password); err != nil {
+	} else if err := verifyMAC(pdu.MacData, authSafe, bmp, password, budget); err != nil {
 		return bagSet{}, err
 	}
 	var contents []contentInfo
 	if err := strictUnmarshal(authSafe, &contents); err != nil {
 		return bagSet{}, err
+	}
+	if len(contents) > maxAuthSafeContents {
+		return bagSet{}, fmt.Errorf("%w: %d authSafe contents, more than %d", errNotCertificateOnly, len(contents), maxAuthSafeContents)
 	}
 	var set bagSet
 	for _, ci := range contents {
@@ -510,7 +549,7 @@ func readBags(pfxData []byte, password string) (bagSet, error) {
 			if err := strictUnmarshal(ci.Content.Bytes, &ed); err != nil {
 				return bagSet{}, err
 			}
-			plain, err := decryptContents(ed.EncryptedContentInfo.ContentEncryptionAlgorithm, ed.EncryptedContentInfo.EncryptedContent, bmp, password)
+			plain, err := decryptContents(ed.EncryptedContentInfo.ContentEncryptionAlgorithm, ed.EncryptedContentInfo.EncryptedContent, bmp, password, budget)
 			if err != nil {
 				return bagSet{}, err
 			}
@@ -535,10 +574,16 @@ func readBags(pfxData []byte, password string) (bagSet, error) {
 				if _, err := x509.ParseCertificate(cb.Data); err != nil {
 					return bagSet{}, fmt.Errorf("pfx: certificate bag: %w", err)
 				}
+				if len(set.certs) >= maxBagsPerKind {
+					return bagSet{}, fmt.Errorf("%w: more than %d certificate bags", errNotCertificateOnly, maxBagsPerKind)
+				}
 				set.certs = append(set.certs, bagCertificate{der: cb.Data, keyID: localKeyID(bag.Attributes),
 					name: friendlyName(bag.Attributes), trusted: hasAttribute(bag.Attributes, oidJavaTrustedKeyUsage)})
 			case bag.ID.Equal(oidShroudedKeyBag), bag.ID.Equal(oidKeyBag):
 				// Noted by its attributes, never decrypted or parsed.
+				if len(set.keys) >= maxBagsPerKind {
+					return bagSet{}, fmt.Errorf("%w: more than %d key bags", errNotCertificateOnly, maxBagsPerKind)
+				}
 				set.keys = append(set.keys, bagKey{keyID: localKeyID(bag.Attributes), name: friendlyName(bag.Attributes)})
 			}
 		}
@@ -556,6 +601,14 @@ type KeyEntry struct {
 
 // maxKeyEntryChain bounds a chain built from a file's certificates.
 const maxKeyEntryChain = 10
+
+// Bounds on what one file's bags may ask of an inventory read (CWE-400): the
+// bags listed, and the issuer signature checks spent building chains. A real
+// keystore holds a handful of keys; these sit far above one.
+const (
+	maxBagsPerKind    = 1024
+	maxChainSigChecks = 4096
+)
 
 // KeyEntries opens a PKCS#12 file with password for inventory (X2-L1) and
 // lists every key bag — a Java PKCS12 keystore holds one per key alias — with
@@ -577,6 +630,12 @@ func KeyEntries(pfxData []byte, password string) (keys []KeyEntry, trusted [][]b
 		}
 	}
 	used := make([]bool, len(set.certs))
+	bySubject := map[string][]int{}
+	for i, c := range parsed {
+		bySubject[string(c.RawSubject)] = append(bySubject[string(c.RawSubject)], i)
+	}
+	sigChecks := maxChainSigChecks
+	chains := map[int][]int{} // one chain per leaf, however many key bags name it
 	for _, k := range set.keys {
 		leaf := -1
 		for i, c := range set.certs {
@@ -593,7 +652,12 @@ func KeyEntries(pfxData []byte, password string) (keys []KeyEntry, trusted [][]b
 			if entry.Alias == "" {
 				entry.Alias = set.certs[leaf].name
 			}
-			for _, i := range chainFrom(leaf, parsed, set.certs) {
+			chain, ok := chains[leaf]
+			if !ok {
+				chain = chainFrom(leaf, parsed, set.certs, bySubject, &sigChecks)
+				chains[leaf] = chain
+			}
+			for _, i := range chain {
 				used[i] = true
 				entry.ChainDER = append(entry.ChainDER, set.certs[i].der)
 			}
@@ -611,7 +675,7 @@ func KeyEntries(pfxData []byte, password string) (keys []KeyEntry, trusted [][]b
 // chainFrom lists the bag indexes of leaf's chain: leaf, then each issuer
 // found among the file's certificates that are not trusted entries, checked
 // by signature, until a self-issued certificate or the bound.
-func chainFrom(leaf int, parsed []*x509.Certificate, certs []bagCertificate) []int {
+func chainFrom(leaf int, parsed []*x509.Certificate, certs []bagCertificate, bySubject map[string][]int, sigChecks *int) []int {
 	chain := []int{leaf}
 	seen := map[int]bool{leaf: true}
 	for current := leaf; len(chain) < maxKeyEntryChain; {
@@ -620,10 +684,15 @@ func chainFrom(leaf int, parsed []*x509.Certificate, certs []bagCertificate) []i
 			break
 		}
 		next := -1
-		for i, candidate := range parsed {
-			if seen[i] || certs[i].trusted || !bytes.Equal(candidate.RawSubject, cert.RawIssuer) {
+		for _, i := range bySubject[string(cert.RawIssuer)] {
+			candidate := parsed[i]
+			if seen[i] || certs[i].trusted {
 				continue
 			}
+			if *sigChecks <= 0 {
+				break
+			}
+			*sigChecks--
 			if cert.CheckSignatureFrom(candidate) == nil {
 				next = i
 				break

@@ -57,6 +57,22 @@ func ClientFor(transport http.RoundTripper, timeout time.Duration, checkRedirect
 	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: checkRedirect}
 }
 
+// RequireSecureEndpoint applies the scheme rule of OutboundClientForEndpoint
+// without choosing a client: an absolute https URL, or a plain-http loopback
+// URL, and an error for anything else. A caller that builds its own CA-pinned
+// transport uses it so a pinned CA is never silently skipped by an http URL
+// that would send credentials in clear text (CWE-319).
+func RequireSecureEndpoint(endpoint string) error {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("netsec: endpoint %q must be an absolute URL", endpoint)
+	}
+	if strings.EqualFold(u.Scheme, "https") || IsInsecureLoopbackHTTPURL(endpoint) {
+		return nil
+	}
+	return fmt.Errorf("netsec: endpoint %q must be an https URL (http is allowed only for a loopback host)", endpoint)
+}
+
 // OutboundClientForEndpoint returns the client an operator-configured
 // endpoint may be dialed with: SafeClient for an absolute https URL, the
 // loopback-only client for a plain-http loopback URL (local fixtures and labs),

@@ -50,9 +50,9 @@ func Arm(decoys []Decoy) (*Watcher, error) {
 			}
 		}
 		if marked {
-			paths := planted(decoys)
+			files := plantedInodes(decoys)
 			return &Watcher{mechanism: "fanotify", run: func(ctx context.Context, report func(Access)) error {
-				return watchFanotify(ctx, fd, paths, report)
+				return watchFanotify(ctx, fd, files, report)
 			}}, nil
 		}
 		_ = unix.Close(fd)
@@ -76,20 +76,25 @@ func Watch(ctx context.Context, decoys []Decoy, report func(Access)) (string, er
 	return w.Mechanism(), w.Run(ctx, report)
 }
 
-// planted maps each decoy's resolved path — what the kernel names an open
-// file by — back to the path it was planted at.
-func planted(decoys []Decoy) map[string]string {
-	out := map[string]string{}
+// fileID identifies a file by device and inode, whatever name it is opened by.
+type fileID struct{ dev, ino uint64 }
+
+// plantedInodes maps each decoy's device and inode back to the path it was
+// planted at. The fanotify mark is on the inode, so an open through a hard
+// link, a renamed name or another mount's view still reaches the watcher;
+// matching on the opener's path name would drop those (CWE-778).
+func plantedInodes(decoys []Decoy) map[fileID]string {
+	out := map[fileID]string{}
 	for _, d := range decoys {
-		out[d.Path] = d.Path
-		if real, err := filepath.EvalSymlinks(d.Path); err == nil {
-			out[real] = d.Path
+		var st unix.Stat_t
+		if err := unix.Stat(d.Path, &st); err == nil {
+			out[fileID{dev: uint64(st.Dev), ino: uint64(st.Ino)}] = d.Path
 		}
 	}
 	return out
 }
 
-func watchFanotify(ctx context.Context, fd int, paths map[string]string, report func(Access)) error {
+func watchFanotify(ctx context.Context, fd int, files map[fileID]string, report func(Access)) error {
 	defer func() { _ = unix.Close(fd) }()
 	self := os.Getpid()
 	buf := make([]byte, 4096)
@@ -115,10 +120,12 @@ func watchFanotify(ctx context.Context, fd int, paths map[string]string, report 
 			if eventFD < 0 {
 				continue
 			}
-			opened, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(eventFD))
+			var st unix.Stat_t
+			statErr := unix.Fstat(eventFD, &st)
 			_ = unix.Close(eventFD)
-			path, ok := paths[opened]
-			if pid == self || !ok {
+			// The inode decides, not the name the opener used.
+			path, ok := files[fileID{dev: uint64(st.Dev), ino: uint64(st.Ino)}]
+			if pid == self || statErr != nil || !ok {
 				continue
 			}
 			report(Access{Path: path, At: time.Now().UTC(), PID: pid, Process: processName(pid), Mechanism: "fanotify"})

@@ -181,7 +181,21 @@ func (h *Host) instantiate(ctx context.Context, wasm []byte, grant Grant, limits
 	// Instantiate once so a guest whose start section or imports are broken
 	// fails at LOAD, exactly as before, and to prove the env module satisfies
 	// the guest's imports under this grant.
-	probe, err := rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().WithName("load-probe"))
+	//
+	// The probe runs the guest's start code, so it runs as a call of its own,
+	// under a deadline; a ctx from WithoutLoadEffects also takes away its file
+	// writes and dials, for loading a module nobody has approved yet.
+	probeTimeout := timeout
+	if probeTimeout <= 0 {
+		probeTimeout = maxPluginCallDuration
+	}
+	probeBase := ctx
+	if ctx.Value(noLoadEffectsKey{}) != nil {
+		probeBase = context.WithValue(ctx, invocationKey{}, &Invocation{ReadOnly: true, noEffects: true})
+	}
+	probeCtx, cancelProbe := context.WithTimeout(probeBase, probeTimeout)
+	defer cancelProbe()
+	probe, err := rt.InstantiateModule(probeCtx, compiled, wazero.NewModuleConfig().WithName("load-probe"))
 	if err != nil {
 		sb.close()
 		_ = rt.Close(ctx)
@@ -258,7 +272,7 @@ func guestBytes(m api.Module, ptr, size, limit uint32) ([]byte, bool) {
 // hostWrite implements cap_write: read the path and the payload from guest
 // memory, then let the sandbox decide and perform the write.
 func (s *sandbox) hostWrite(ctx context.Context, m api.Module, pathPtr, pathLen, dataPtr, dataLen uint32) uint32 {
-	if inv := invocationFrom(ctx); inv != nil && inv.ReadOnly {
+	if inv := invocationFrom(ctx); inv != nil && (inv.ReadOnly || inv.noEffects) {
 		return s.refuse(errReadOnly)
 	}
 	p, ok := guestBytes(m, pathPtr, pathLen, maxPathBytes)
@@ -305,6 +319,9 @@ func (s *sandbox) hostRead(_ context.Context, m api.Module, pathPtr, pathLen, ou
 
 // hostDial implements cap_dial.
 func (s *sandbox) hostDial(ctx context.Context, m api.Module, addrPtr, addrLen uint32) uint32 {
+	if inv := invocationFrom(ctx); inv != nil && inv.noEffects {
+		return s.refuse(errReadOnly)
+	}
 	a, ok := guestBytes(m, addrPtr, addrLen, maxPathBytes)
 	if !ok {
 		return s.refuse(errBadGuestPointer)

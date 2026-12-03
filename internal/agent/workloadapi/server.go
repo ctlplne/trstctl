@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
@@ -123,7 +124,7 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	}
 	// Credentials that attest at the handshake: a connection whose peer cannot
 	// be identified never reaches a handler.
-	grpcServer := grpc.NewServer(grpc.Creds(udsPeerCredentials{}))
+	grpcServer := grpc.NewServer(serverOptions()...)
 	workloadpb.RegisterSpiffeWorkloadAPIServer(grpcServer, s)
 
 	done := make(chan struct{})
@@ -155,6 +156,82 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	}
 	return nil
 }
+
+// Bounds on a local workload's use of the host agent (C0276). Every call from
+// every local process shares the agent's one control-plane channel and its
+// locked-memory budget, so no workload may hold many streams, many calls in
+// flight, or a call open without a deadline.
+const (
+	maxConcurrentStreams = 32
+	maxInflightCalls     = 16
+	maxRequestBytes      = 64 << 10
+	perCallTimeout       = 20 * time.Second
+	// maxAudiences and maxAudienceBytes bound a JWT-SVID request.
+	maxAudiences     = 16
+	maxAudienceBytes = 256
+)
+
+func serverOptions() []grpc.ServerOption {
+	b := newBulkhead(maxInflightCalls, perCallTimeout)
+	return []grpc.ServerOption{
+		grpc.Creds(udsPeerCredentials{}),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+		grpc.MaxRecvMsgSize(maxRequestBytes),
+		grpc.UnaryInterceptor(b.unary),
+		grpc.StreamInterceptor(b.stream),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}),
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 10 * time.Minute}),
+	}
+}
+
+// bulkhead admits at most cap calls at once, refusing the rest at once, and
+// gives each admitted call a deadline.
+type bulkhead struct {
+	slots   chan struct{}
+	timeout time.Duration
+}
+
+func newBulkhead(inflight int, timeout time.Duration) *bulkhead {
+	return &bulkhead{slots: make(chan struct{}, inflight), timeout: timeout}
+}
+
+func (b *bulkhead) admit() (release func(), err error) {
+	select {
+	case b.slots <- struct{}{}:
+		return func() { <-b.slots }, nil
+	default:
+		return nil, status.Error(codes.ResourceExhausted, "workloadapi: the host agent is at capacity; retry")
+	}
+}
+
+func (b *bulkhead) unary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	release, err := b.admit()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	return handler(ctx, req)
+}
+
+func (b *bulkhead) stream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	release, err := b.admit()
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ss.Context(), b.timeout)
+	defer cancel()
+	return handler(srv, deadlineStream{ServerStream: ss, ctx: ctx})
+}
+
+type deadlineStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (d deadlineStream) Context() context.Context { return d.ctx }
 
 // requireSecurityHeader enforces the mandatory workload.spiffe.io:true metadata.
 //
@@ -252,6 +329,14 @@ func (s *Server) FetchJWTSVID(ctx context.Context, req *workloadpb.JWTSVIDReques
 	}
 	if len(req.GetAudience()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "workloadapi: audience is required for a JWT-SVID")
+	}
+	if len(req.GetAudience()) > maxAudiences {
+		return nil, status.Errorf(codes.InvalidArgument, "workloadapi: at most %d audiences", maxAudiences)
+	}
+	for _, aud := range req.GetAudience() {
+		if len(aud) > maxAudienceBytes {
+			return nil, status.Errorf(codes.InvalidArgument, "workloadapi: an audience is at most %d bytes", maxAudienceBytes)
+		}
 	}
 	selectors, err := attest(ctx)
 	if err != nil {

@@ -32,6 +32,9 @@ type k8sOptions struct {
 	// csrApprover lets the issuing CA approve or deny native CSRs for trstctl
 	// signer names (A195); off leaves approval to a Kubernetes approver.
 	csrApprover bool
+	// csrApproverRequesters are the Kubernetes users and "group:NAME" groups
+	// whose CertificateSigningRequests the approver may approve.
+	csrApproverRequesters []string
 }
 
 func (k k8sOptions) validateIssuerConfig() error {
@@ -59,6 +62,12 @@ func (k k8sOptions) validateIssuerConfig() error {
 	}
 	if k.csrApprover && !k.controller {
 		return fmt.Errorf("--k8s-csr-approver requires --cert-manager-controller")
+	}
+	if k.csrApprover && len(k.csrApproverRequesters) == 0 {
+		return fmt.Errorf("--k8s-csr-approver requires --k8s-csr-approver-requesters: the approver decides only by the CA profile, so name the Kubernetes users or groups (as group:NAME) it may approve")
+	}
+	if !k.csrApprover && len(k.csrApproverRequesters) > 0 {
+		return fmt.Errorf("--k8s-csr-approver-requesters requires --k8s-csr-approver")
 	}
 	return nil
 }
@@ -130,7 +139,7 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 			}
 			fmt.Printf("trstctl-agent: trstctl Issuer/ClusterIssuer/Certificate controller active for group %q\n", k.group)
 			if k.csrApprover {
-				issuerController.WithCSRApprover(signer)
+				issuerController.WithCSRApprover(signer).WithCSRRequesters(k.csrApproverRequesters)
 				fmt.Printf("trstctl-agent: native CSRs for %s/* signer names are approved or denied by the issuing CA's profile\n", k.group)
 			}
 		}

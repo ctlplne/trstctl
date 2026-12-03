@@ -21,9 +21,7 @@ package workloadapi
 
 import (
 	"errors"
-	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -106,30 +104,4 @@ func SocketPath(runtimeDir string) string {
 		runtimeDir = "/var/run/trstctl"
 	}
 	return filepath.Join(runtimeDir, "workload.sock")
-}
-
-// PrepareSocket removes a stale socket and creates its directory with an
-// owner-only mode.
-//
-// The directory mode is the actual access control on this socket. A Workload API
-// endpoint is an identity oracle for every workload on the host, so the fact
-// that it is 0700 and owned by the agent's user is not hygiene — it is the
-// boundary that keeps an unprivileged local process from asking it questions.
-func PrepareSocket(path string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("workloadapi: create socket directory: %w", err)
-	}
-	// #nosec G302 -- a DIRECTORY, not a file. 0700 is the tightest mode that
-	// still works: the execute bit is what lets the agent traverse into its own
-	// runtime directory, and 0600 would make the socket unreachable by the
-	// process that created it. Owner-only is the access control on this
-	// endpoint (CWE-276).
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("workloadapi: restrict socket directory: %w", err)
-	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("workloadapi: remove stale socket: %w", err)
-	}
-	return nil
 }

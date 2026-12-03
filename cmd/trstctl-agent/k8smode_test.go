@@ -40,3 +40,20 @@ func TestKubernetesIssuerConfigFailsBeforeAgentBootstrap(t *testing.T) {
 		})
 	}
 }
+
+// C0048: the approver is refused without a requester list, and the list
+// without the approver.
+func TestCSRApproverNeedsARequesterListC0048(t *testing.T) {
+	base := k8sOptions{controller: true, signerURL: "https://trstctl.example.test/issue", signerTokenFile: "/tok", reconcileEvery: time.Second, csrApprover: true}
+	if err := base.validateIssuerConfig(); err == nil || !strings.Contains(err.Error(), "--k8s-csr-approver-requesters") {
+		t.Fatalf("approver without requesters: %v", err)
+	}
+	base.csrApproverRequesters = []string{"group:platform"}
+	if err := base.validateIssuerConfig(); err != nil {
+		t.Fatalf("approver with requesters: %v", err)
+	}
+	base.csrApprover = false
+	if err := base.validateIssuerConfig(); err == nil || !strings.Contains(err.Error(), "requires --k8s-csr-approver") {
+		t.Fatalf("requesters without approver: %v", err)
+	}
+}

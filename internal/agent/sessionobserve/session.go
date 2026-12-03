@@ -50,6 +50,9 @@ const (
 	certsMax  = 4
 	// idleAfter drops an SSL whose handshake neither finished nor moved.
 	idleAfter = 30 * time.Second
+	// maxPendingLife drops an SSL still unfinished this long after its first
+	// event, whatever trickles in, so partial records cannot hold a slot.
+	maxPendingLife = 60 * time.Second
 	// settleAfter finishes an SSL whose handshake happened inside a read or a
 	// write, with no handshake call to say it ended: both directions stopped.
 	settleAfter = 2 * time.Second
@@ -134,13 +137,18 @@ type pendingSSL struct {
 	certs       [][]byte
 	comm        string
 	lastSeen    time.Time
+	first       time.Time
+	// exe is the process's executable when its first event arrived (C0272).
+	exe string
 }
 
 // Assembler turns probe events into sessions. It is safe for concurrent use.
 type Assembler struct {
 	mu         sync.Mutex
 	open       map[sslKey]*pendingSSL
+	perPID     map[uint32]int
 	maxOpen    int
+	maxPerPID  int
 	emit       func(Session)
 	executable func(pid uint32) string
 	stats      Stats
@@ -149,7 +157,7 @@ type Assembler struct {
 // NewAssembler follows at most maxOpen handshakes at once and calls emit
 // with each completed session.
 func NewAssembler(maxOpen int, emit func(Session)) *Assembler {
-	return &Assembler{open: map[sslKey]*pendingSSL{}, maxOpen: maxOpen, emit: emit, executable: func(uint32) string { return "" }}
+	return &Assembler{open: map[sslKey]*pendingSSL{}, perPID: map[uint32]int{}, maxOpen: maxOpen, maxPerPID: max(1, maxOpen/16), emit: emit, executable: func(uint32) string { return "" }}
 }
 
 // Stats returns the counters so far.
@@ -169,12 +177,18 @@ func (a *Assembler) Add(e Event, now time.Time) {
 	switch e.Type {
 	case eventRecord, eventCertificate, eventStreamEnd:
 		if p == nil {
-			if len(a.open) >= a.maxOpen {
+			// A full table, or one process holding its share, gives up its
+			// oldest entry (counted) instead of refusing every other process.
+			if a.perPID[e.PID] >= a.maxPerPID {
 				a.stats.TableFull++
-				return
+				a.evictOldest(func(k sslKey) bool { return k.pid == e.PID })
+			} else if len(a.open) >= a.maxOpen {
+				a.stats.TableFull++
+				a.evictOldest(func(sslKey) bool { return true })
 			}
-			p = &pendingSSL{comm: e.Comm}
+			p = &pendingSSL{comm: e.Comm, first: now, exe: a.executable(e.PID)}
 			a.open[key] = p
+			a.perPID[e.PID]++
 		}
 		p.lastSeen = now
 	case eventHandshake:
@@ -187,7 +201,7 @@ func (a *Assembler) Add(e Event, now time.Time) {
 			if p.readEnded && p.writeEnded {
 				a.finish(key, p, now)
 			} else {
-				delete(a.open, key)
+				a.remove(key)
 			}
 		}
 		return
@@ -230,6 +244,31 @@ func (a *Assembler) Add(e Event, now time.Time) {
 	}
 }
 
+func (a *Assembler) remove(key sslKey) {
+	if _, ok := a.open[key]; !ok {
+		return
+	}
+	delete(a.open, key)
+	if a.perPID[key.pid]--; a.perPID[key.pid] <= 0 {
+		delete(a.perPID, key.pid)
+	}
+}
+
+// evictOldest forgets the entry matching keep that has gone longest unseen.
+func (a *Assembler) evictOldest(match func(sslKey) bool) {
+	var oldest sslKey
+	var at time.Time
+	found := false
+	for k, p := range a.open {
+		if match(k) && (!found || p.lastSeen.Before(at)) {
+			oldest, at, found = k, p.lastSeen, true
+		}
+	}
+	if found {
+		a.remove(oldest)
+	}
+}
+
 // Sweep finishes handshakes that ended without a handshake call to say so
 // and drops ones that stopped moving.
 func (a *Assembler) Sweep(now time.Time) {
@@ -240,9 +279,9 @@ func (a *Assembler) Sweep(now time.Time) {
 		switch {
 		case p.readEnded && p.writeEnded && idle >= settleAfter:
 			a.finish(key, p, now)
-		case idle >= idleAfter:
+		case idle >= idleAfter || now.Sub(p.first) >= maxPendingLife:
 			a.stats.Idle++
-			delete(a.open, key)
+			a.remove(key)
 		}
 	}
 }
@@ -254,8 +293,18 @@ func clientHello(b []byte) bool {
 }
 
 func (a *Assembler) finish(key sslKey, p *pendingSSL, now time.Time) {
-	delete(a.open, key)
+	a.remove(key)
 	if p.broken {
+		a.stats.Unparsed++
+		return
+	}
+	// C0272: the executable is read when the session starts and again now. A
+	// process that exec'd another binary in between is not the one that made
+	// the session, so the session is not reported under either path.
+	exe := p.exe
+	if now := a.executable(key.pid); exe == "" {
+		exe = now
+	} else if now != "" && now != exe {
 		a.stats.Unparsed++
 		return
 	}
@@ -286,7 +335,7 @@ func (a *Assembler) finish(key sslKey, p *pendingSSL, now time.Time) {
 	}
 	a.stats.Sessions++
 	if a.emit != nil {
-		a.emit(Session{PID: key.pid, Process: p.comm, Executable: a.executable(key.pid), Side: side, Obs: obs,
+		a.emit(Session{PID: key.pid, Process: p.comm, Executable: exe, Side: side, Obs: obs,
 			Peer: peer, HelloRetry: retry, At: now})
 	}
 }
@@ -308,48 +357,114 @@ type Item struct {
 }
 
 // Aggregate folds sessions into items. It is safe for concurrent use.
+//
+// It is a reporting window, not a lifetime table: when it is full, or one
+// process and side holds its share, the least recently seen item that was
+// already reported makes room, so a peer that sends many distinct server names
+// cannot keep every later session out. Only an item not yet reported is never
+// evicted; a new item is refused (and counted) when all of them are.
 type Aggregate struct {
 	mu       sync.Mutex
-	items    map[string]*Item
+	groups   map[string]map[string]*Item
+	total    int
 	maxItems int
+	maxGroup int
 	dropped  uint64
 }
 
-// NewAggregate keeps at most maxItems distinct items.
+// NewAggregate keeps at most maxItems distinct items, and at most a sixteenth
+// of them for one process and side.
 func NewAggregate(maxItems int) *Aggregate {
-	return &Aggregate{items: map[string]*Item{}, maxItems: maxItems}
+	return &Aggregate{groups: map[string]map[string]*Item{}, maxItems: maxItems, maxGroup: max(1, maxItems/16)}
+}
+
+// sessionServerNameMax bounds a server name in an item's key: a DNS name is at
+// most 253 bytes, and the name a client sends is not otherwise checked.
+const sessionServerNameMax = 253
+
+func sessionWho(s Session) string {
+	if s.Executable != "" {
+		return s.Executable
+	}
+	return s.Process
 }
 
 func itemRef(s Session) string {
-	who := s.Executable
-	if who == "" {
-		who = s.Process
-	}
+	who := sessionWho(s)
 	peer := "-"
 	if s.Peer != nil {
 		peer = s.Peer.SHA256
 	}
-	return strings.Join([]string{"tls-session", who, s.Side, s.Obs.ServerName, s.Obs.TLSVersion, s.Obs.CipherSuite, s.Obs.Group, peer}, "|")
+	name := s.Obs.ServerName
+	if len(name) > sessionServerNameMax {
+		name = name[:sessionServerNameMax]
+	}
+	return strings.Join([]string{"tls-session", who, s.Side, name, s.Obs.TLSVersion, s.Obs.CipherSuite, s.Obs.Group, peer}, "|")
 }
 
 // Add records one session.
 func (g *Aggregate) Add(s Session) {
 	ref := itemRef(s)
+	group := sessionWho(s) + "|" + s.Side
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	item := g.items[ref]
+	items := g.groups[group]
+	item := items[ref]
 	if item == nil {
-		if len(g.items) >= g.maxItems {
+		if len(items) >= g.maxGroup && !g.evict(items) {
 			g.dropped++
 			return
 		}
+		if g.total >= g.maxItems && !g.evictAny() {
+			g.dropped++
+			return
+		}
+		if g.groups[group] == nil {
+			g.groups[group] = map[string]*Item{}
+		}
 		item = &Item{Ref: ref, Process: s.Process, Executable: s.Executable, Side: s.Side, Obs: s.Obs, Peer: s.Peer,
 			HelloRetry: s.HelloRetry, FirstSeen: s.At}
-		g.items[ref] = item
+		g.groups[group][ref] = item
+		g.total++
 	}
 	item.Sessions++
 	item.LastSeen = s.At
 	item.dirty = true
+}
+
+// evict removes the least recently seen reported item of items.
+func (g *Aggregate) evict(items map[string]*Item) bool {
+	var oldest *Item
+	for _, it := range items {
+		if !it.dirty && (oldest == nil || it.LastSeen.Before(oldest.LastSeen)) {
+			oldest = it
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	delete(items, oldest.Ref)
+	g.total--
+	return true
+}
+
+// evictAny removes the least recently seen reported item of any group.
+func (g *Aggregate) evictAny() bool {
+	var oldest *Item
+	var from map[string]*Item
+	for _, items := range g.groups {
+		for _, it := range items {
+			if !it.dirty && (oldest == nil || it.LastSeen.Before(oldest.LastSeen)) {
+				oldest, from = it, items
+			}
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	delete(from, oldest.Ref)
+	g.total--
+	return true
 }
 
 // Changed returns a copy of every item seen since the last call, in
@@ -358,10 +473,15 @@ func (g *Aggregate) Changed() ([]Item, uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var out []Item
-	for _, item := range g.items {
-		if item.dirty {
-			item.dirty = false
-			out = append(out, *item)
+	for group, items := range g.groups {
+		for _, item := range items {
+			if item.dirty {
+				item.dirty = false
+				out = append(out, *item)
+			}
+		}
+		if len(items) == 0 {
+			delete(g.groups, group)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })

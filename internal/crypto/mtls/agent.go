@@ -218,7 +218,31 @@ func (a *AgentIdentity) Save(keyPath, certPath string) error {
 // System and Administrators, and only then given its real name (N0001).
 func writePrivateKeyFile(keyPath string, keyPEM []byte) error {
 	if runtime.GOOS != "windows" {
-		return os.WriteFile(keyPath, keyPEM, 0o600)
+		// A new private file renamed over keyPath: an existing file's looser
+		// mode or other owner is replaced, not inherited, and a symlink at
+		// keyPath is replaced, not followed (C0539).
+		tmp, err := os.CreateTemp(filepath.Dir(keyPath), ".agent-key-*") // created 0600, O_EXCL
+		if err != nil {
+			return err
+		}
+		name := tmp.Name()
+		defer func() { _ = os.Remove(name) }()
+		if _, err := tmp.Write(keyPEM); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Chmod(0o600); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		return os.Rename(name, keyPath)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(keyPath), ".agent-key-*")
 	if err != nil {
@@ -251,6 +275,20 @@ func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, er
 			return nil, err
 		} else if !private {
 			return nil, fmt.Errorf("mtls: stored key %s is open to other accounts or owned by one; restrict it to Local System and Administrators", keyPath)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		// C0539: the key is a regular file, not a link, that other accounts
+		// cannot read or change. Group read (a Kubernetes fsGroup volume) stays.
+		info, err := os.Lstat(keyPath)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("mtls: stored key %s is not a regular file", keyPath)
+		}
+		if info.Mode().Perm()&0o027 != 0 {
+			return nil, fmt.Errorf("mtls: stored key %s is readable by other accounts or writable by its group (mode %04o); restrict it with chmod 600", keyPath, info.Mode().Perm())
 		}
 	}
 	keyPEM, err := os.ReadFile(keyPath) // #nosec G304 -- operator-configured certificate/key path from deployment config (CWE-22)

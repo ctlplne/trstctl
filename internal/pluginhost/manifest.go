@@ -210,6 +210,9 @@ func EffectiveGrant(operator Grant, m Manifest) (Grant, error) {
 			if !operator.Allows(c, r) {
 				return Grant{}, fmt.Errorf("pluginhost: %s asks for %s on %q, outside this host's grant", m.Name, c, r)
 			}
+			if err := resourceStaysInside(operator, c, r); err != nil {
+				return Grant{}, fmt.Errorf("pluginhost: %s asks for %s on %q: %w", m.Name, c, r, err)
+			}
 			effective = effective.WithPathPrefix(c, r)
 		}
 	}

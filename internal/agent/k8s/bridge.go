@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -66,17 +67,28 @@ func (b *Bridge) Reconcile(ctx context.Context, namespace string) (int, error) {
 		return 0, fmt.Errorf("k8s: decode certificaterequest list: %w", err)
 	}
 
+	// One request that can never be signed (an undecodable CSR, a refused
+	// profile) must not starve the requests listed after it: keep going and
+	// report every failure together (CWE-400).
 	signed := 0
+	var failures []error
 	for _, cr := range list.Items {
 		if !b.isOurs(cr) || isFinished(cr) || !isApproved(cr) {
 			continue
 		}
+		if ctx.Err() != nil {
+			failures = append(failures, ctx.Err())
+			break
+		}
 		if err := b.fulfil(ctx, namespace, cr); err != nil {
-			return signed, err
+			meta, _ := cr["metadata"].(map[string]any)
+			name, _ := meta["name"].(string)
+			failures = append(failures, fmt.Errorf("CertificateRequest %s/%s: %w", namespace, name, err))
+			continue
 		}
 		signed++
 	}
-	return signed, nil
+	return signed, errors.Join(failures...)
 }
 
 func (b *Bridge) isOurs(cr map[string]any) bool {

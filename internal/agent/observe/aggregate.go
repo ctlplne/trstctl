@@ -77,7 +77,13 @@ func (g *Aggregate) Add(e Event) {
 	item := g.items[ref]
 	if item == nil {
 		if len(g.items) >= g.maxItems {
-			g.dropped++
+			// Make room by forgetting endpoints already reported and idle the
+			// longest; a table that never frees a slot lets forged segments
+			// blind the observer to every new endpoint (CWE-770).
+			g.evictReportedLocked()
+		}
+		if len(g.items) >= g.maxItems {
+			g.dropped++ // every slot holds an unreported item
 			return
 		}
 		item = &Item{Ref: ref, Kind: kind, Server: e.Server, Obs: obs, Certificate: cert, FirstSeen: e.At, clients: map[netip.Addr]bool{}}
@@ -105,6 +111,30 @@ func (g *Aggregate) Add(e Event) {
 		item.ClientsEstimated = true
 	}
 	item.dirty = true
+}
+
+// evictReportedLocked drops the least recently seen eighth of the items that
+// were already reported (not dirty), so one full table costs one sort for many
+// later insertions rather than one scan each. The caller holds g.mu.
+func (g *Aggregate) evictReportedLocked() {
+	clean := make([]*Item, 0, len(g.items))
+	for _, item := range g.items {
+		if !item.dirty {
+			clean = append(clean, item)
+		}
+	}
+	if len(clean) == 0 {
+		return
+	}
+	sort.Slice(clean, func(i, j int) bool {
+		if !clean[i].LastSeen.Equal(clean[j].LastSeen) {
+			return clean[i].LastSeen.Before(clean[j].LastSeen)
+		}
+		return clean[i].Ref < clean[j].Ref
+	})
+	for _, item := range clean[:min(len(clean), max(1, g.maxItems/8))] {
+		delete(g.items, item.Ref)
+	}
 }
 
 // Changed returns a copy of every item seen since the last call, oldest

@@ -320,10 +320,14 @@ func describeMCPServer(path, format, name string, e *mcpServerEntry) (MCPServerF
 	default:
 		f.Transport = "unknown"
 	}
-	if hasCommand {
-		f.Command = filepath.Base(strings.TrimSpace(command))
-	}
 	var fields []string
+	if hasCommand {
+		program, creds := commandLine(command)
+		f.Command = program
+		for _, c := range creds {
+			fields = append(fields, c.field)
+		}
+	}
 	if hasURL {
 		host, credential := classifyMCPURL(urlBytes)
 		f.URLHost = host
@@ -348,6 +352,81 @@ func describeMCPServer(path, format, name string, e *mcpServerEntry) (MCPServerF
 	return f, true
 }
 
+// commandCredential is one literal credential found inside a command string.
+type commandCredential struct {
+	field string
+	value []byte
+}
+
+var (
+	commandAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	commandUnsafe     = regexp.MustCompile(`[^A-Za-z0-9_.+-]`)
+)
+
+// maxMCPCommandName bounds the program name reported for a server.
+const maxMCPCommandName = 128
+
+// commandLine reduces an MCP server's command string to what may leave the
+// host. A client configuration may write the whole command line in the
+// command field ("npx -y srv --api-key=sk-..." or "env TOKEN=... node s.js"),
+// so only the program's base name is reported, in a closed character set, and
+// every other word is checked for a literal credential the way args and env
+// entries are (a leaked token would otherwise travel to the control plane and
+// its append-only event log, CWE-200).
+func commandLine(command string) (string, []commandCredential) {
+	command = strings.TrimSpace(command)
+	words := strings.Fields(command)
+	if len(words) == 0 {
+		return "", nil
+	}
+	var creds []commandCredential
+	i := 0
+	if words[0] == "env" {
+		i++
+	}
+	for ; i < len(words) && commandAssignment.MatchString(words[i]); i++ {
+		name, value, _ := strings.Cut(words[i], "=")
+		value = strings.Trim(value, `"'`)
+		if literalCredential(name, []byte(value)) {
+			creds = append(creds, commandCredential{field: "command:env:" + fieldName(name), value: []byte(value)})
+		}
+	}
+	program := ""
+	switch {
+	case len(words) == 1:
+		program = filepath.Base(words[0]) // a bare program or path: nothing else to leak
+	case i < len(words):
+		program = filepath.Base(words[i])
+	}
+	if i < len(words) {
+		rest := words[i+1:]
+		for j := 0; j < len(rest); j++ {
+			arg := strings.Trim(rest[j], `"'`)
+			flagPart, valuePart, hasEq := strings.Cut(arg, "=")
+			valuePart = strings.Trim(valuePart, `"'`)
+			switch {
+			case credentialFlag.MatchString(flagPart) && hasEq:
+				if literalValue([]byte(valuePart)) {
+					creds = append(creds, commandCredential{field: "command:arg:" + fieldName(flagPart), value: []byte(valuePart)})
+				}
+			case credentialFlag.MatchString(flagPart) && j+1 < len(rest):
+				next := strings.Trim(rest[j+1], `"'`)
+				if literalValue([]byte(next)) && !strings.HasPrefix(next, "-") {
+					creds = append(creds, commandCredential{field: "command:arg:" + fieldName(flagPart), value: []byte(next)})
+					j++
+				}
+			case tokenShaped([]byte(arg)):
+				creds = append(creds, commandCredential{field: "command:arg:#" + strconv.Itoa(j), value: []byte(arg)})
+			}
+		}
+	}
+	program = commandUnsafe.ReplaceAllString(program, "_")
+	if len(program) > maxMCPCommandName {
+		program = program[:maxMCPCommandName]
+	}
+	return program, creds
+}
+
 // checkMCPCredentials checks the literal credentials describeMCPServer names
 // (environment entries, headers and arguments; a URL's query is not a token
 // a provider can check), each under the same field name, in field order.
@@ -366,6 +445,12 @@ func checkMCPCredentials(ctx context.Context, checker CredentialChecker, e *mcpS
 	for header, raw := range e.Headers {
 		if value, ok := rawJSONBytes(raw); ok && credentialHeader(header) && literalValue(value) {
 			check("header:"+fieldName(header), value)
+		}
+	}
+	if command, ok := rawJSONString(e.Command); ok {
+		_, creds := commandLine(command)
+		for _, c := range creds {
+			check(c.field, c.value)
 		}
 	}
 	for i := 0; i < len(e.Args); i++ {

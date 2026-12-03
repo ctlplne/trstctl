@@ -2090,7 +2090,7 @@ API token (`secrets:read`), or signs in as its workload, and needs no enrollment
 
 ```yaml
 server: https://trstctl.example:8443
-ca_file: /etc/trstctl/ca.pem
+ca_file: /etc/trstctl/ca.pem   # pins the CA; the server URL must still be https (http only for loopback)
 token_file: /etc/trstctl/render.token
 consumer: web-1/nginx          # the name its delivery reports use
 interval: 30s
@@ -2109,6 +2109,14 @@ templates:
     verify: { url: "http://127.0.0.1/", username: app, password_secret: web/prod/password }
     on_stale: remove           # or keep
 ```
+
+A `reload.signal` reads `pid_file` without following a symlink and refuses it unless it is a
+regular file that root or the agent's own user owns and no group or other user can write, so an
+application user cannot aim the agent at another process; keep the pid file in a root-owned
+directory, or use the `command` reload. A renderer that runs as root also refuses a
+`destination` whose directories above its own are owned by another user or writable by group or
+others (a sticky directory such as `/tmp` is allowed), because a user who controls one could
+redirect the write; the destination's own directory may belong to the application.
 
 Instead of `token_file`, a renderer can sign in as its workload (A238-L1):
 `login_method` names the tenant's machine auth method (`kubernetes`, `aws`, `token`, …)
@@ -2262,7 +2270,9 @@ plugin's container is privileged. Whoever controls that container, or the node, 
 the volumes of the pods on that node, as with any node-local secret delivery. The kubelet
 reaches the plugin over a node-local Unix socket, as with every CSI driver. The control
 plane needs a `kubernetes` machine-login method that trusts the cluster's service-account
-issuer, with the `trstctl` audience; the plugin pins the control plane's CA (`ca_file`).
+issuer, with the `trstctl` audience; the plugin pins the control plane's CA (`ca_file`). The `server` URL must be `https` (plain
+`http` only for a loopback host) whether or not `ca_file` is set; the driver and
+`trstctl-agent secret-render` refuse to start otherwise.
 
 `GET /api/v1/secrets/unvaulted` / `trstctl-cli secrets unvaulted`: repository and
 third-party scanning sources, redacted `leaked_secret` finding counts, cloud-secret

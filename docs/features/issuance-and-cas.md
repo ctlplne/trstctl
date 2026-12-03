@@ -141,7 +141,8 @@ API group. The Kubernetes agent reconciles them, marks issuers Ready, signs
 cert-manager `CertificateRequest`s only when they target an existing trstctl issuer,
 signs approved native `CertificateSigningRequest`s from `certificates.k8s.io/v1`, and
 can fulfill a trstctl-native `Certificate` directly into a Kubernetes TLS Secret. With
-the opt-in `--k8s-csr-approver` the agent also approves or denies pending native CSRs
+the opt-in `--k8s-csr-approver` (with `--k8s-csr-approver-requesters` naming the users and
+`group:NAME` groups it may approve) the agent also approves or denies pending native CSRs
 for trstctl signer names by the issuing CA's answer
 (`POST /api/v1/ca/authorities/{id}/issue/evaluate`, the checks issuance makes without
 signing; `trstctl-cli ca authorities evaluate-leaf`), writing Denied with the CA's

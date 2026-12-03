@@ -448,6 +448,14 @@ For Linux certificate files, the shipped agent can inventory public certificate 
 startup with `--inventory-cert-roots`, reporting references, fingerprints, and
 certificate metadata only — never private keys or secret values.
 
+Inventory scans read only regular files: a symbolic link is followed only to a
+regular file (the hash links in `/etc/ssl/certs` still work), and a FIFO, device or
+endless link under a scanned root is skipped, never opened. One file contributes at
+most 128 certificates and one scan at most 65,536 findings. Each start-up scan
+(certificates, trust stores, private keys, host crypto, MCP) stops after 10 minutes,
+so a hostile or huge scanned tree cannot hold the agent out of its heartbeat and
+renewal loop.
+
 **Kubernetes TLS Secrets.** A cluster is frequently the largest single population of
 certificates an organization holds, and the one nobody has an inventory of. Run the agent
 in-cluster with `--inventory-k8s-secrets` and it enumerates the `kubernetes.io/tls`
@@ -686,6 +694,16 @@ per process, side, server name, negotiated facts and peer certificate, with a se
 count, reported every `--observe-tls-report-interval` (default one minute) with the
 probes' own drops; they say `application_data_read=false`, and they make
 `host-tls-sessions` an observed class in [computed coverage](../design/cbom-coverage.md).
+The observer's tables are bounded and do not fill for good: an item table of 4,096 (a
+process and side holds at most a sixteenth) evicts the least recently seen item already
+reported to make room, a server name is cut at 253 bytes in an item's reference, the table
+of unfinished handshakes (4,096) gives up its oldest entry when it or one process's share
+is full (counted as `table_full`) and forgets an entry 60 seconds after its first event
+however many events trickle in, and a session is dropped when its process's executable at
+the end is not the one at its first event. The per-thread probe maps are loaded as LRU maps,
+so a thread that dies inside an SSL call cannot fill them. The process name is the kernel's
+`comm`, which the process itself can set, so the executable path is the identity to trust.
+
 The server accepts that source only from a certificate that carries the session-observer
 role, and `tls_session` findings from no other source. When an operator removes the role,
 the agent renews at once, and its next role check, within seconds, detaches every probe.
@@ -709,7 +727,11 @@ finding on the host: the file, the server's name, its transport (`stdio`, `http`
 `scheme://host[:port]` it calls, and `static_credential` with `credential_fields`
 naming where a credential is written as a literal — an environment entry such as
 `env:TRACKER_TOKEN`, a header such as `header:Authorization`, an argument such as
-`arg:--password`, or a URL's user information or query parameter. A reference
+`arg:--password`, or a URL's user information or query parameter. A credential
+written inside a one-string `command` ("npx srv --api-key=…", "env TOKEN=… node s.js")
+is flagged as `command:arg:…` or `command:env:…`; only the program's base name is
+reported (letters, digits, `_.+-`, at most 128 characters), and the control plane
+refuses a command that is not one. A reference
 (`${input:…}`, `${env:…}`, `$NAME`) is not flagged. The value itself is never
 reported, hashed or kept: the agent classifies it as bytes and wipes the file's bytes,
 and the control plane refuses a report whose metadata could carry one. Findings
@@ -771,6 +793,21 @@ only when the vault reads the version back disabled. Every answer is labeled: st
 `disabled`, `revoked: false`, and the note that the certificate stays valid until it
 expires or its CA revokes it; the inventory row keeps its status. `GET
 /api/v1/certificates/{id}/key-vault-disables` lists them. Status: served.
+
+A keystore file is checked before it is parsed: a JKS file's declared lengths and counts
+must fit in the file (at most 4,096 entries and 64 certificates per key entry), and a
+PKCS#12 file may hold at most 1,024 certificate bags and 1,024 key bags and costs at most
+4,096 issuer signature checks to build its chains; a file past a bound is refused, not
+partly read.
+
+Keystore scans are bounded against hostile files: at most 1,024 keystore files per
+scan; at most 2^20 (1,048,576) iterations for any one key derivation and 2^21 for all
+of one PKCS#12 file; a PBMAC1 key of at most 64 octets; at most 16 PKCS#12 contents.
+A file asking for more is skipped, not hashed. This lowers the earlier 2^22
+per-derivation bound, so a keystore written with more than a million PBKDF2
+iterations is no longer listed. A TLS-library, OpenSSL configuration or Java
+companion file that is not a regular file (a FIFO planted beside a library) is
+skipped.
 
 Keystores get the same treatment (X2). `--inventory-keystores` names Java keystores
 (JKS, JCEKS, BCFKS) and PKCS#12 files, directories or globs; a directory walk reads `.jks`,

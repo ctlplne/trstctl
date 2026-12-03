@@ -76,13 +76,18 @@ cert-manager requests and ignores unapproved or denied ones.
 `CertificateSigningRequest`s addressed to a trstctl signer name
 (`trstctl.com/trstctl`, `trstctl.com/<issuer-name>`), the agent can decide
 approval itself: start it with `--k8s-csr-approver` beside
-`--cert-manager-controller`, and apply `deploy/kubernetes/rbac-csr-approver.yaml`
+`--cert-manager-controller`, name who may be approved with
+`--k8s-csr-approver-requesters` (a comma-separated list of Kubernetes user names and
+`group:NAME` groups, required with the approver: the CA's profile alone does not say
+who may ask), and apply `deploy/kubernetes/rbac-csr-approver.yaml`
 (update on `certificatesigningrequests/approval`, approve on the trstctl signer
 names; add your named issuers' signer names to it). For each pending request the
 agent asks the issuing CA whether it would issue it — the CA authority's
 `/issue/evaluate`, the checks issuance makes, without signing — and writes
 `Approved`, or `Denied` with the CA's reason, both with condition reason
-`TrstctlProfilePolicy`. An approved request is signed in the same pass. Without
+`TrstctlProfilePolicy`. A request from anyone else, or whose `spec.usages` name more than
+server auth, client auth, digital signature and key encipherment, is denied without
+asking the CA. An approved request is signed in the same pass. Without
 the flag a Kubernetes approver decides, as before. Put the same exact HTTPS
 issuance endpoint in the operator-owned `Secret/trstctl-cert-manager-issuer`'s
 `signer-url` value and in the Issuer's `spec.signerURL`. A mismatch, an invalid

@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/decoy"
 	cryptoboundary "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // SourceKeystore is the agent inventory source for Java keystores (JKS, JCEKS,
@@ -31,6 +32,12 @@ const SourceNetworkObserver = "network-observer"
 const SourceTLSSessionObserver = "tls-session-observer"
 
 const maxKeystoreFileSize = 8 << 20
+
+// maxKeystoreFiles bounds how many keystore files one scan opens. Each file
+// can cost several key derivations per candidate password, so an unbounded
+// count lets files planted in a scanned directory hold the agent for hours
+// (CWE-770).
+const maxKeystoreFiles = 1024
 
 // keystoreExtensions name the files a directory walk reads as keystores; a
 // path named directly is always read.
@@ -67,16 +74,16 @@ func (s *KeystoreSource) Discover(ctx context.Context) ([]PrivateKeyFound, error
 	var out []PrivateKeyFound
 	seen := map[string]bool{}
 	err := walkPaths(ctx, s.paths, func(path string, direct bool) {
-		if seen[path] || (!direct && !keystoreExtensions[strings.ToLower(filepath.Ext(path))]) {
+		if seen[path] || len(seen) >= maxKeystoreFiles || (!direct && !keystoreExtensions[strings.ToLower(filepath.Ext(path))]) {
 			return
 		}
 		seen[path] = true
-		out = append(out, s.keystore(path)...)
+		out = append(out, s.keystore(ctx, path)...)
 	})
 	return out, err
 }
 
-func (s *KeystoreSource) keystore(path string) []PrivateKeyFound {
+func (s *KeystoreSource) keystore(ctx context.Context, path string) []PrivateKeyFound {
 	if decoy.Is(path) {
 		return nil // the agent's own decoy (Q6-O1): never opened
 	}
@@ -84,11 +91,11 @@ func (s *KeystoreSource) keystore(path string) []PrivateKeyFound {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > s.maxSize {
 		return nil
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- the agent inventories operator-configured keystore paths; reading them is the product function (CWE-22)
+	data, err := safefile.ReadRegularPath(ctx, path, s.maxSize)
 	if err != nil {
 		return nil
 	}
-	report, err := cryptoboundary.InspectKeystore(data, s.passwords)
+	report, err := cryptoboundary.InspectKeystoreContext(ctx, data, s.passwords)
 	secret.Wipe(data)
 	restricted, metadata := privateKeyPermissionState(path, fi)
 	if errors.Is(err, cryptoboundary.ErrKeystoreLocked) {

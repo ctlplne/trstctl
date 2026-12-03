@@ -26,6 +26,10 @@ const (
 	maxIPv6ExtensionHeaders = 8
 	// maxReassemblies bounds the datagrams held in pieces at once.
 	maxReassemblies = 64
+	// maxFragmentsPerDatagram bounds the pieces held for one datagram, so the
+	// overlap and coverage scans stay cheap whatever a sender floods (a real
+	// datagram of at most 65535 bytes needs far fewer, even at a 296 byte MTU).
+	maxFragmentsPerDatagram = 256
 	// maxReassembledBytes is the largest datagram payload rebuilt (the IPv4
 	// total length field's range).
 	maxReassembledBytes = 65535
@@ -228,6 +232,10 @@ func (r *reassembler) add(pkt ipPacket, now time.Time, st *Stats) (ipPacket, boo
 		}
 		buf = &fragmentBuffer{total: -1, first: now}
 		r.pending[key] = buf
+	}
+	if len(buf.ranges) >= maxFragmentsPerDatagram {
+		r.drop(key, st)
+		return ipPacket{}, false
 	}
 	for _, have := range buf.ranges {
 		if f.offset < have.end && have.start < end {

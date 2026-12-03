@@ -3752,6 +3752,66 @@
   `appliance_key_generation`).
 
 ### Security
+- **A FIFO or endless link in a scanned directory can no longer stall the agent.** Certificate, trust-store and private-key inventory read links and special files with an unbounded read. They now read only regular files through a bounded open, and one file contributes at most 128 certificates (C0025).
+- **Trust-store inventory skips FIFOs and endless links too.** The OS, NSS, browser and Java trust-store readers use the same bounded regular-file read (C0197).
+- **One file can no longer cost quadratic memory in certificate inventory.** A file holds at most 128 certificates and a scan at most 65,536 findings (C0249).
+- **A crafted keystore can no longer keep the agent hashing for hours.** PKCS#12 and BCFKS key derivations are capped at 2^20 iterations (2^21 per file), PBMAC1 keys at 64 octets and PKCS#12 contents at 16; a scan opens at most 1,024 keystores and checks its deadline between password attempts, and each start-up inventory scan ends after 10 minutes. Keystores written with more than a million PBKDF2 iterations are no longer listed (C0200).
+- **One PKCS#12 file shares one key-derivation budget.** Its MAC and every encrypted content together may ask for at most 2^21 iterations, across at most 16 contents (C0028).
+- **A PBMAC1 key length over 64 octets is refused before any key derivation (C0046).**
+- **Companion files beside a scanned library are opened only if regular.** The OpenSSL, NSS and Java companion reads no longer block on a planted FIFO (C0251).
+- **The CSI driver and secret renderer refuse an http server URL when `ca_file` is set.** The CA pin does not apply to plain http, so the tokens would have gone in clear text (C0196).
+- **One failing CertificateRequest no longer blocks the cert-manager bridge.** A reconcile pass continues past a request that cannot be signed and reports every failure (C0198).
+- **The passive observer keeps recording new endpoints on a full table.** It evicts the longest-idle already-reported items instead of silently dropping new ones (C0199).
+- **A decoy-key open is reported whatever name opened it.** The fanotify watcher matches the decoy by device and inode, so a hard link or renamed path no longer hides a read (C0247).
+- **The Kubernetes CSR approver checks who asked.** `--k8s-csr-approver` now requires `--k8s-csr-approver-requesters`, and denies a request whose `spec.usages` exceed server auth, client auth, digital signature and key encipherment (C0048).
+- **An MCP server's command line no longer carries a credential to the control plane.** Only the program name is reported, a credential inside the command is flagged as `command:arg:` or `command:env:`, and the control plane accepts only a program name (C0250).
+- **Loading an unapproved connector module in the conformance check cannot write or dial.** The load probe's start code runs under a deadline, with writes and dials refused until the module is approved (C0195).
+- **A hostile JKS keystore can no longer ask the agent for gigabytes.** Inventory
+  and trust-store reads passed file bytes to a decoder that sizes buffers from the
+  lengths the file declares. The agent now walks the structure first and refuses a
+  declared length past the file or more than 4,096 entries or 64 certificates per
+  key. (C0252)
+- **A flood of tiny IP fragments no longer slows the passive observer.** A
+  datagram now holds at most 256 fragments before it is dropped and counted.
+  (C0257)
+- **The secret renderer's reload signal goes only where a trusted pid file says.**
+  The pid file is opened without following a link and must be a regular file
+  owned by root or the agent's user that group and others cannot write. (C0266)
+- **A root secret renderer refuses a destination below a directory another user
+  controls.** Every directory above the destination's own must be owned by root
+  and closed to group and others (sticky directories allowed). (C0267)
+- **The host TLS session observer's item table evicts instead of filling for
+  good.** Reported items make room for new ones, one process and side keeps to a
+  sixteenth of the table, and a server name is cut at 253 bytes. (C0268)
+- **Stalled handshakes cannot take the observer's whole pending table.** A full
+  table or one process's share gives up its oldest entry, and an entry ends 60
+  seconds after its first event whatever trickles in. (C0269)
+- **The observer's per-thread probe maps are LRU maps.** A thread that dies inside
+  an SSL call no longer leaves entries that fill them and stop host-wide capture.
+  (C0270)
+- **A session is reported only for the executable that started it.** The
+  observer reads the process's executable at the first event and again at the
+  end, and drops the session if it changed. (C0272)
+- **The Workload API socket setup follows no links.** The agent refuses a
+  symlinked or foreign socket directory and untrusted ancestors, never changes
+  the mode of a directory it does not own, and removes only a stale socket it
+  owns. (C0274)
+- **The host Workload API bounds its callers.** Streams, calls in flight,
+  per-call time, request size and JWT audience count and length are limited, so
+  one local workload cannot starve the agent's control-plane channel. (C0276)
+- **A PKCS#12 file can no longer stall keystore inventory.** At most 1,024
+  certificate bags and 1,024 key bags are read, one chain is built per
+  certificate, and a file costs at most 4,096 issuer signature checks. (C0417)
+- **A connector module's file resource cannot leave the operator's prefix
+  through a symlink.** A manifest resource that resolves outside the prefix
+  refuses the module. (C0443)
+- **The target's credential and the private key are not sent over plain http or
+  to a host the target does not name.** Such a plugin request must use https and,
+  when the destination names an `endpoint`, go only to it. (C0445)
+- **The agent's identity key is replaced, not written through.** It is written to
+  a private temporary file and renamed over the old one, and the agent refuses a
+  key that is a link, readable by other accounts or writable by its group.
+  (C0539)
 - **One `issuers:write` token can no longer plant a JWT authority in every SPIRE
   bundle of a tenant.** A key published to `POST /api/v1/spiffe/upstream-jwt-keys`
   was not tied to a trust domain or a publisher, had an optional expiry, could not

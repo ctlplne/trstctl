@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // SourceCryptoLibrary is the agent inventory source for the TLS libraries
@@ -155,7 +157,7 @@ func (s *CryptoLibrarySource) WithCryptoPolicy(root string) *CryptoLibrarySource
 }
 
 func (s *CryptoLibrarySource) library(path string) (LibraryFound, bool) {
-	f, err := os.Open(path) // #nosec G304 -- the agent inventories operator-configured library paths; reading them is the product function (CWE-22)
+	f, err := safefile.OpenRegularPath(path)
 	if err != nil {
 		return LibraryFound{}, false
 	}
@@ -428,7 +430,10 @@ func truthy(v string) bool {
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- a file named by the library being inventoried (its OPENSSLDIR or a sibling library) (CWE-22)
+	// A companion file is named by the scanned file's own bytes or its
+	// directory, so it must be a regular file: a FIFO planted there would
+	// block the open forever.
+	f, err := safefile.OpenRegularPath(path)
 	if err != nil {
 		return nil, err
 	}

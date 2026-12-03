@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -53,6 +54,9 @@ type pluginTargetConfig struct {
 	Username    string `json:"username"`
 	PasswordRef string `json:"password_ref"`
 	TokenRef    string `json:"token_ref"`
+	// Endpoint, when set, is the one host (host, host:port or an https URL) the
+	// target's credential and key may be sent to (C0445).
+	Endpoint string `json:"endpoint"`
 }
 
 // pluginInvocation assembles one call's inputs and HTTP service.
@@ -91,6 +95,9 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 			}
 			r.Header.Set(canonical, value)
 		}
+		if err := checkCredentialedDestination(r.URL, req, intent); err != nil {
+			return pluginhost.HTTPResponse{}, err
+		}
 		if err := addPluginAuth(r, req, intent, material); err != nil {
 			return pluginhost.HTTPResponse{}, err
 		}
@@ -116,6 +123,48 @@ func pluginHTTPDoer(client *http.Client, intent DeployIntent, material Material)
 		out.Body = redactRedeemed(string(data), material)
 		return out, nil
 	}
+}
+
+// checkCredentialedDestination keeps the target's credential and the
+// certificate's private key off plain http and away from hosts the target does
+// not name (C0445). A request that carries either must use https, and when the
+// target's configuration names an endpoint the request must go to it; a module's
+// grant alone can name many authorities, and nothing else ties a request to the
+// deploy's own target.
+func checkCredentialedDestination(u *url.URL, req pluginhost.HTTPRequest, intent DeployIntent) error {
+	if req.Auth == "" && req.BodyInput != "private_key_pem" && !bytes.Contains(req.JSON, []byte(`"private_key_pem"`)) {
+		return nil
+	}
+	if u.Scheme != "https" {
+		return errors.New("relay: a plugin request that carries the target's credential or the private key must use https")
+	}
+	var cfg pluginTargetConfig
+	if len(intent.TargetConfig) > 0 {
+		if err := json.Unmarshal(intent.TargetConfig, &cfg); err != nil {
+			return errors.New("relay: target configuration is not JSON")
+		}
+	}
+	endpoint := strings.TrimSpace(cfg.Endpoint)
+	if endpoint == "" {
+		return nil
+	}
+	if !strings.Contains(endpoint, "://") {
+		endpoint = "https://" + endpoint
+	}
+	e, err := url.Parse(endpoint)
+	if err != nil || e.Hostname() == "" || e.Scheme != "https" {
+		return errors.New("relay: the target's endpoint is not an https host")
+	}
+	port := func(x *url.URL) string {
+		if p := x.Port(); p != "" {
+			return p
+		}
+		return "443"
+	}
+	if !strings.EqualFold(e.Hostname(), u.Hostname()) || port(e) != port(u) {
+		return fmt.Errorf("relay: a plugin request that carries the target's credential or the private key may go only to the target's endpoint, not %s", u.Host)
+	}
+	return nil
 }
 
 // pluginRequestBody builds the body a guest asked for, splicing in the inputs it

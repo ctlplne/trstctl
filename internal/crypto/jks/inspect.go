@@ -36,6 +36,9 @@ const errInvalidDigest = "got invalid digest"
 // certificates in the clear and encrypts only private keys, so the entries are
 // listed even when no password matched; the caller reports them as unverified.
 func Entries(jksData []byte, passwords [][]byte) (entries []Entry, verified bool, err error) {
+	if err := checkJKSBounds(jksData); err != nil {
+		return nil, false, err
+	}
 	var unverified *keystore.KeyStore
 	candidates := append(append([][]byte(nil), passwords...), nil)
 	for _, password := range candidates {

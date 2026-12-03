@@ -77,9 +77,9 @@ func open(libs Libraries, asm *Assembler, tap func(Event)) (*Observer, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("session observer: lift the locked-memory limit for BPF maps: %w", err)
 	}
-	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(programObject))
+	spec, err := loadProbeSpec()
 	if err != nil {
-		return nil, fmt.Errorf("session observer: read the probe program: %w", err)
+		return nil, err
 	}
 	coll, err := ebpf.NewCollection(spec)
 	if err != nil {
@@ -136,6 +136,28 @@ func open(libs Libraries, asm *Assembler, tap func(Event)) (*Observer, error) {
 	go o.read()
 	go o.sweep()
 	return o, nil
+}
+
+// loadProbeSpec reads the probe object and makes its per-thread maps LRU maps.
+// The committed object declares them as plain hash maps, which a thread that
+// dies inside an SSL call leaves filled (its return probe never runs); 16384
+// such leaks would stop host-wide capture. As LRU maps the oldest entry makes
+// room, so a leak is overwritten instead of blocking new threads (C0270).
+func loadProbeSpec() (*ebpf.CollectionSpec, error) {
+	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(programObject))
+	if err != nil {
+		return nil, fmt.Errorf("session observer: read the probe program: %w", err)
+	}
+	for _, name := range []string{"windows", "reads", "writes"} {
+		m := spec.Maps[name]
+		if m == nil {
+			return nil, fmt.Errorf("session observer: the probe program has no %s map", name)
+		}
+		if m.Type == ebpf.Hash {
+			m.Type = ebpf.LRUHash
+		}
+	}
+	return spec, nil
 }
 
 func (o *Observer) read() {

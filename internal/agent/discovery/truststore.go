@@ -12,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/decoy"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/jks"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 const (
@@ -72,14 +73,18 @@ func (s *trustStoreFileSource) Discover(ctx context.Context) ([]Found, error) {
 			if decoy.Is(path) {
 				return nil // the agent's own decoy (Q6-O1): never opened
 			}
-			if fi, ierr := d.Info(); ierr != nil || fi.Size() > s.maxSize {
-				return nil
-			}
-			data, rerr := os.ReadFile(path) // #nosec G122 G304 -- the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367)
+			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return nil
 			}
-			for _, der := range certBlocks(data) {
+			blocks := certBlocks(data)
+			if len(blocks) > maxCertsPerFile {
+				blocks = blocks[:maxCertsPerFile]
+			}
+			for _, der := range blocks {
 				info, perr := certinfo.Inspect(der)
 				if perr != nil {
 					continue
@@ -188,7 +193,7 @@ func readTrustStoreFile(path string, maxSize int64) ([]byte, error) {
 	if fi.Size() > maxSize {
 		return nil, fmt.Errorf("trust store %s is %d bytes; maximum is %d", path, fi.Size(), maxSize)
 	}
-	return os.ReadFile(path) // #nosec G304 -- the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22)
+	return safefile.ReadRegularPath(context.Background(), path, maxSize)
 }
 
 func trustStoreMetadata(kind string) map[string]string {

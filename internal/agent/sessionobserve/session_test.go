@@ -249,11 +249,13 @@ func TestAssemblerRefusesWhatItCannotTrustX5(t *testing.T) {
 	h.add(eventRecord, 6, dirWrite, 0, clientHelloRecord("idle.x5.test", 0x001d))
 	h.add(eventRecord, 7, dirWrite, 0, clientHelloRecord("second.x5.test", 0x001d))
 	h.add(eventRecord, 8, dirWrite, 0, clientHelloRecord("third.x5.test", 0x001d))
-	if st := h.asm.Stats(); st.TableFull != 1 || len(h.asm.open) != 2 {
-		t.Fatalf("a third open handshake past a table of two: stats %+v, %d open", st, len(h.asm.open))
+	// C0269: a full table (here one process's share of it) gives up its oldest
+	// entry for the newest instead of refusing it; each eviction is counted.
+	if _, kept := h.asm.open[sslKey{pid: 100, ssl: 8}]; !kept || h.asm.Stats().TableFull != 2 || len(h.asm.open) != 1 {
+		t.Fatalf("a third open handshake past a table of two: stats %+v, %d open", h.asm.Stats(), len(h.asm.open))
 	}
 	h.asm.Sweep(h.now.Add(idleAfter))
-	if st := h.asm.Stats(); st.Idle != 2 || len(h.asm.open) != 0 {
+	if st := h.asm.Stats(); st.Idle != 1 || len(h.asm.open) != 0 {
 		t.Fatalf("idle handshakes: stats %+v, %d open", st, len(h.asm.open))
 	}
 }

@@ -135,6 +135,7 @@ func main() {
 	cmIssuer := flag.String("cert-manager-issuer", "", "standalone legacy cert-manager bridge for one issuerRef name; cannot combine with --cert-manager-controller")
 	cmGroup := flag.String("cert-manager-group", "trstctl.com", "cert-manager issuerRef group")
 	cmController := flag.Bool("cert-manager-controller", false, "run the trstctl Issuer/ClusterIssuer/Certificate Kubernetes controller")
+	k8sCSRApproverRequesters := flag.String("k8s-csr-approver-requesters", "", "with --k8s-csr-approver, comma-separated Kubernetes users and groups (written group:NAME) whose CertificateSigningRequests the approver may approve; a request from anyone else is denied, as is one whose spec.usages ask for more than server auth, client auth, digital signature and key encipherment. Required with --k8s-csr-approver")
 	k8sCSRApprover := flag.Bool("k8s-csr-approver", false, "with --cert-manager-controller, approve or deny pending native Kubernetes CertificateSigningRequests for trstctl signer names by asking the issuing CA whether its profile allows them, writing Denied with the CA's reason. Off by default: a Kubernetes approver decides. Needs deploy/kubernetes/rbac-csr-approver.yaml")
 	bridgeSignerURL := flag.String("bridge-signer-url", "", "control-plane issuance URL the cert-manager bridge forwards CSRs to")
 	bridgeSignerTokenFile := flag.String("bridge-signer-token-file", "", "file containing the API token used by the cert-manager bridge signer")
@@ -627,7 +628,8 @@ func main() {
 			issuer: *cmIssuer, group: *cmGroup,
 			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile,
 			reconcileEvery: *reconcileEvery, resync: *k8sResync, trustRollouts: *k8sTrustRollouts, trustNamespaces: *k8sTrustNamespaces,
-			csrApprover: *k8sCSRApprover,
+			csrApprover:           *k8sCSRApprover,
+			csrApproverRequesters: splitList(*k8sCSRApproverRequesters),
 		}
 		run = func(ctx context.Context, o agentOptions) error { return runKubernetes(ctx, o, kopts) }
 	}
@@ -986,22 +988,34 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	stopDecoys := startDecoys(ctx, a.Roles(), ch.c, o.keyPath)
 	defer stopDecoys()
 	if len(o.inventoryCertRoots) > 0 {
-		if err := reportFilesystemInventory(ctx, a, ch, o.inventoryCertRoots); err != nil {
+		scanCtx, stopScan := inventoryScanContext(ctx)
+		if err := reportFilesystemInventory(scanCtx, a, ch, o.inventoryCertRoots); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: inventory report failed:", err)
 		}
+		stopScan()
 	}
 	if hasTrustStoreInventory(o) {
-		if err := reportTrustStoreInventory(ctx, a, ch, o); err != nil {
+		scanCtx, stopScan := inventoryScanContext(ctx)
+		if err := reportTrustStoreInventory(scanCtx, a, ch, o); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: trust-store inventory report failed:", err)
 		}
+		stopScan()
 	}
 	if len(o.inventoryPrivateKeyRoots) > 0 {
-		if err := reportPrivateKeyInventory(ctx, a, ch, o.inventoryPrivateKeyRoots); err != nil {
+		scanCtx, stopScan := inventoryScanContext(ctx)
+		if err := reportPrivateKeyInventory(scanCtx, a, ch, o.inventoryPrivateKeyRoots); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: private-key inventory report failed:", err)
 		}
+		stopScan()
 	}
-	reportHostCryptoInventory(ctx, a, ch)     // X2: keystores, TLS libraries, Go programs
-	reportMCPInventory(ctx, a, ch, o.keyPath) // P7: MCP client configuration
+	// A deadline bounds each start-up scan, so hostile or huge scanned files
+	// cannot hold the agent out of its heartbeat and renewal loop (CWE-400).
+	hostCtx, stopHostScan := inventoryScanContext(ctx)
+	reportHostCryptoInventory(hostCtx, a, ch) // X2: keystores, TLS libraries, Go programs
+	stopHostScan()
+	mcpCtx, stopMCPScan := inventoryScanContext(ctx)
+	reportMCPInventory(mcpCtx, a, ch, o.keyPath) // P7: MCP client configuration
+	stopMCPScan()
 	if hasSSHInventory(o.inventorySSH) {
 		inventoryCtx, stopInventory := context.WithCancel(ctx)
 		defer stopInventory() // cancel this run's scan before closing its mTLS channel on rotation
@@ -1960,6 +1974,15 @@ const (
 )
 
 const defaultHeartbeatInterval = 30 * time.Second
+
+// inventoryScanTimeout bounds each start-up inventory scan: the agent does not
+// heartbeat, renew or claim jobs until its start-up scans return, so one that
+// stalls on hostile or huge files must end on its own.
+const inventoryScanTimeout = 10 * time.Minute
+
+func inventoryScanContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, inventoryScanTimeout)
+}
 
 // rotateBackoff returns the delay before retry attempt n (0-based): an exponential
 // backoff base*2^n capped at Max, with full jitter (a uniform value in (0, capped]).

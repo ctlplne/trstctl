@@ -79,9 +79,22 @@ type Invocation struct {
 	Inputs   map[string][]byte
 	HTTP     HTTPDoer
 	ReadOnly bool
+	// noEffects is the load probe's grant: the guest's start code may run to
+	// prove the module instantiates, but it can neither write a file nor dial
+	// a host, whatever its grant allows. Set only inside this package.
+	noEffects bool
 }
 
 type invocationKey struct{}
+
+type noLoadEffectsKey struct{}
+
+// WithoutLoadEffects marks a load whose module is not yet approved: the guest's
+// start code still runs, to prove it instantiates, but its file writes and
+// dials are refused whatever its grant allows (CWE-250).
+func WithoutLoadEffects(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noLoadEffectsKey{}, true)
+}
 
 func invocationFrom(ctx context.Context) *Invocation {
 	inv, _ := ctx.Value(invocationKey{}).(*Invocation)

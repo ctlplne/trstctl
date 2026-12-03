@@ -434,6 +434,15 @@ When attesting a new Linux connection, the agent emits `unix:path` only if it
 verifies that the live peer shares its mount namespace. The Workload API matches
 entries using those connection selectors. Workloads in separate mount namespaces
 can match entries that require only the UID and GID reported by the kernel.
+The host agent prepares the `--workload-api-socket` path strictly: the path must be
+absolute, a symbolic link is not followed at the socket's directory, every ancestor
+directory must be owned by root or the agent's user and closed to other users, a directory
+the agent owns is set to 0700 and one owned by another user is refused, and only a stale
+socket the agent owns is removed (anything else at the path stops the agent's Workload API
+with an error). The socket also bounds its callers: at most 32 streams per connection, 16
+calls in flight (more are refused with `ResourceExhausted`), a 20 second deadline per call,
+and a JWT-SVID request names at most 16 audiences of 256 bytes each.
+
 The control-plane socket keeps serving `FetchX509Bundles`, `FetchJWTBundles`, and
 `ValidateJWTSVID` for validators; a workload that still dials it for an SVID is
 refused with a message naming the host socket, and the attempt is recorded as

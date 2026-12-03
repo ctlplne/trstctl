@@ -339,3 +339,25 @@ func TestBridgeIdempotentOnReady(t *testing.T) {
 		t.Errorf("re-signed %d already-Ready requests, want 0", n)
 	}
 }
+
+// C0198: one approved request that can never be signed does not starve the
+// requests listed after it; the failure is still reported.
+func TestBridgeContinuesPastAPermanentlyFailingRequestC0198(t *testing.T) {
+	signer, _ := caSigner(t)
+	bad := approveCertRequest(certRequest("a-bad", "trstctl", "trstctl.com", false))
+	bad["spec"].(map[string]any)["request"] = "!!not-base64!!"
+	good := certRequest("b-good", "trstctl", "trstctl.com", false)
+	good["spec"].(map[string]any)["request"] = csrRequestField(t)
+	cm := &fakeCertManager{items: []map[string]any{bad, approveCertRequest(good)}}
+	srv := httptest.NewServer(cm.handler())
+	defer srv.Close()
+
+	bridge := k8s.NewBridge(k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl", "trstctl.com")
+	n, err := bridge.Reconcile(context.Background(), "apps")
+	if n != 1 || err == nil || !strings.Contains(err.Error(), "a-bad") {
+		t.Fatalf("Reconcile n=%d err=%v, want the later request signed and the failure named", n, err)
+	}
+	if status, _ := readyCondition(t, cm.statusPut["b-good"]); status != "True" {
+		t.Fatal("the request after the failing one was not signed")
+	}
+}

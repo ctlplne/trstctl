@@ -6,17 +6,27 @@ import (
 	"context"
 	"encoding/pem"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"trstctl.com/trstctl/internal/agent/decoy"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // maxCertFileSize bounds how large a file the filesystem source will read and
 // scan for certificates, so a stray large file in a watched directory is cheap
 // to skip.
 const maxCertFileSize = 1 << 20
+
+// maxCertsPerFile bounds how many certificates one file may contribute, and
+// maxCertFindings bounds one scan. A 1 MiB file can hold thousands of tiny
+// certificates, and each finding carries a copy of its file's chain list, so
+// without these limits one planted file costs quadratic memory and parses
+// (CWE-770).
+const (
+	maxCertsPerFile = 128
+	maxCertFindings = 1 << 16
+)
 
 // FilesystemSource discovers certificates in files under one or more directory
 // roots. It reads each regular file, extracts every PEM CERTIFICATE block (or
@@ -55,14 +65,20 @@ func (s *FilesystemSource) Discover(ctx context.Context) ([]Found, error) {
 			if decoy.Is(path) {
 				return nil // the agent's own decoy (Q6-O1): never opened
 			}
-			if fi, ierr := d.Info(); ierr != nil || fi.Size() > s.maxSize {
-				return nil
-			}
-			data, rerr := os.ReadFile(path) // #nosec G122 G304 -- the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367)
+			// Symlinks stay supported (hash links in /etc/ssl/certs), but the
+			// opened descriptor must be a regular file within the size bound: a
+			// FIFO or /dev/zero link is skipped, never blocked on or slurped.
+			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return nil
 			}
 			blocks := certBlocks(data)
+			if len(blocks) > maxCertsPerFile {
+				blocks = blocks[:maxCertsPerFile]
+			}
 			for i, der := range blocks {
 				info, perr := certinfo.Inspect(der)
 				if perr != nil {
@@ -76,6 +92,9 @@ func (s *FilesystemSource) Discover(ctx context.Context) ([]Found, error) {
 					}
 				}
 				out = append(out, Found{Source: SourceFilesystem, Location: path, Cert: info, Raw: der, Chain: chain})
+				if len(out) >= maxCertFindings {
+					return fs.SkipAll
+				}
 			}
 			return nil
 		})

@@ -63,6 +63,8 @@ type IssuerController struct {
 	// names by the issuing CA's answer (A195); nil leaves approval to a
 	// Kubernetes approver.
 	approver Approver
+	// csrRequesters, when non-nil, limits the approver to those requesters.
+	csrRequesters []string
 }
 
 type issuerConfig struct {

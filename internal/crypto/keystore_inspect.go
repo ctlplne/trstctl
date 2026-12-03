@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -63,6 +64,13 @@ var ErrKeystoreLocked = errors.New("crypto: no supplied password opens this keys
 // trying each password in order (and an empty one last). Other formats are
 // refused.
 func InspectKeystore(data []byte, passwords [][]byte) (KeystoreReport, error) {
+	return InspectKeystoreContext(context.Background(), data, passwords)
+}
+
+// InspectKeystoreContext is InspectKeystore that stops between password
+// attempts when ctx ends: each attempt on a BCFKS or PKCS#12 file runs a key
+// derivation, so a caller with a deadline must be able to cut a scan short.
+func InspectKeystoreContext(ctx context.Context, data []byte, passwords [][]byte) (KeystoreReport, error) {
 	if jks.IsJKS(data) {
 		return inspectJKS(data, passwords)
 	}
@@ -70,16 +78,19 @@ func InspectKeystore(data []byte, passwords [][]byte) (KeystoreReport, error) {
 		return inspectJCEKS(data, passwords)
 	}
 	if bcfks.IsBCFKS(data) {
-		return inspectBCFKS(data, passwords)
+		return inspectBCFKS(ctx, data, passwords)
 	}
-	return inspectPKCS12(data, passwords)
+	return inspectPKCS12(ctx, data, passwords)
 }
 
 // inspectBCFKS reads a Bouncy Castle FIPS keystore (X2-L2, part 2). Its whole
 // store is encrypted, so like a PKCS#12 file it is read only with its
 // password, and a store no password opens is locked; secret keys are counted.
-func inspectBCFKS(data []byte, passwords [][]byte) (KeystoreReport, error) {
+func inspectBCFKS(ctx context.Context, data []byte, passwords [][]byte) (KeystoreReport, error) {
 	for _, password := range append(append([][]byte(nil), passwords...), nil) {
+		if err := ctx.Err(); err != nil {
+			return KeystoreReport{}, err
+		}
 		entries, err := bcfks.Entries(data, password)
 		if errors.Is(err, bcfks.ErrIncorrectPassword) {
 			continue
@@ -156,8 +167,11 @@ func inspectJKS(data []byte, passwords [][]byte) (KeystoreReport, error) {
 // inspectPKCS12 lists every key bag of a PKCS#12 file (X2-L1: a Java PKCS12
 // keystore holds one per key alias) with its alias and chain, and counts the
 // certificates outside every key's chain as trusted.
-func inspectPKCS12(data []byte, passwords [][]byte) (KeystoreReport, error) {
+func inspectPKCS12(ctx context.Context, data []byte, passwords [][]byte) (KeystoreReport, error) {
 	for _, password := range append(append([][]byte(nil), passwords...), nil) {
+		if err := ctx.Err(); err != nil {
+			return KeystoreReport{}, err
+		}
 		keys, trusted, err := pfx.KeyEntries(data, string(password))
 		if errors.Is(err, pfx.ErrIncorrectPassword) {
 			continue

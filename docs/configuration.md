@@ -5370,6 +5370,13 @@ certificates carry their gateway agent URI instead, and the gateway issuer
 reserves the configured agent-channel server name. Upgrade the control plane
 before agents that require this URI SAN.
 
+The agent writes its own identity key (`--key`) to a new private file and renames it over
+the old one, so an existing file's looser mode or owner is replaced and a symbolic link at
+that path is replaced, not written through. On Unix the agent refuses to start from a key
+that is a link or not a regular file, that other accounts can read, or that its group can
+write (group read stays allowed for a Kubernetes `fsGroup` volume): run `chmod 600` on the
+key file of an existing install that has a looser mode.
+
 A failed signer request keeps the previous certificate until its actual expiry.
 One worker per listener retries between once a second and once every 30 seconds;
 TLS handshakes do not wait for those requests. Expiry still blocks fresh verified

@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"trstctl.com/trstctl/internal/safefile"
 )
 
 // Java (X2-L4R): a Java installation's TLS and its security providers, and
@@ -140,7 +142,7 @@ func javaProviders(conf []byte) []string {
 // file at path contain it, reading a fixed buffer at a time (a needle that
 // crosses two reads is found).
 func containsAll(path string, limit int64, needles ...[]byte) ([]bool, error) {
-	f, err := os.Open(path) // #nosec G304 -- the agent inventories operator-configured Java installations; reading them is the product function (CWE-22)
+	f, err := safefile.OpenRegularPath(path)
 	if err != nil {
 		return nil, err
 	}
