@@ -260,9 +260,31 @@ func (o *Orchestrator) emitPrepared(ctx context.Context, next events.Event) (eve
 	}
 
 	var ev events.Event
-	err = o.store.WithTenantEvent(ctx, next.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return o.emitPreparedTx(ctx, tx, next, certificateMetadata, &ev)
-	})
+	write := func(ctx context.Context, bind bool) error {
+		return o.store.WithTenantEvent(ctx, next.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+			if bind {
+				owned, err := o.store.BindKeyStateOwnerTx(ctx, tx, next.TenantID, store.KeyStateShared)
+				if err != nil {
+					return err
+				}
+				ctx = owned
+			}
+			return o.emitPreparedTx(ctx, tx, next, certificateMetadata, &ev)
+		})
+	}
+	// After a tenant's first completed key rewrap, projection accepts an event
+	// only from the transaction that owns the key state (see the projector's
+	// requireCurrentCanonicalEventTx). An ordinary command takes the shared
+	// admission and binds it to its transaction, as withTenantCommand does, so
+	// it still projects once the tenant's key domain has moved. Events that
+	// change key state keep their own exclusive path.
+	if events.RequiresExclusiveKeyStateAdmission(next.Type) {
+		err = write(ctx, false)
+	} else {
+		err = o.store.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
+			return write(admitted, true)
+		})
+	}
 	return ev, err
 }
 
