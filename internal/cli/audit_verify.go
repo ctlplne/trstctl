@@ -34,6 +34,8 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	anchorSkew := fs.Duration("anchor-skew", auditanchor.DefaultSeriesSkew, "clock tolerance between record times and the timestamp authority")
 	tsaCRLPath := fs.String("tsa-crl", "", "a current CRL (PEM or DER) from the TSA's issuer, the pinned TSA root; the fresher of it and the export's own evidence decides each TSA certificate's status")
 	requireTSARevocation := fs.Bool("require-tsa-revocation", false, "refuse the export unless every TSA certificate's revocation status is established from evidence issued after its newest timestamp; needs --tsa-root")
+	refuseSuperseded := fs.Bool("refuse-superseded-anchors", false, "fail when any anchor's chain head was superseded by a later subject erasure (the anchor's content binding cannot be checked)")
+	allowSuperseded := fs.Bool("allow-superseded-anchors", false, "with --anchor-cadence, accept anchors superseded by a later subject erasure instead of failing")
 	previousAnchorLog := fs.String("previous-anchor-log", "", "file holding the anchor log signed_head kept from an earlier receipt; the export must prove its anchor log extends it (needs --audit-jwks)")
 	fs.Usage = func() { auditVerifyUsage(stderr) }
 	if err := fs.Parse(args); err != nil {
@@ -183,6 +185,9 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if err != nil {
 		return auditVerifyFailure(stderr, err)
 	}
+	if err := supersededAnchorsRefusal(result, *anchorCadence > 0, *refuseSuperseded, *allowSuperseded); err != nil {
+		return auditVerifyFailure(stderr, err)
+	}
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return auditVerifyFailure(stderr, fmt.Errorf("encode verification receipt: %w", err))
@@ -190,6 +195,23 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	_, _ = stdout.Write(encoded)
 	_, _ = fmt.Fprintln(stdout)
 	return 0
+}
+
+// supersededAnchorsRefusal implements C0386: an anchor whose head no longer
+// matches the export because a later privacy.subject.erased record exists is
+// accepted by the series check, so one erasure voids the content binding of
+// every earlier anchor. A verifier that demands continuous anchoring refuses
+// that by default; --allow-superseded-anchors opts out and
+// --refuse-superseded-anchors demands it without a cadence.
+func supersededAnchorsRefusal(result auditanchor.VerificationResult, cadenceRequired, refuse, allow bool) error {
+	if result.AnchorSeries == nil || result.AnchorSeries.SupersededByErasure == 0 {
+		return nil
+	}
+	if refuse || (cadenceRequired && !allow) {
+		return fmt.Errorf("%d anchor(s) were superseded by a later subject erasure, so their content binding is not verified (pass --allow-superseded-anchors to accept)",
+			result.AnchorSeries.SupersededByErasure)
+	}
+	return nil
 }
 
 func readAuditVerifyInput(path string, stdin io.Reader, limit int) ([]byte, error) {

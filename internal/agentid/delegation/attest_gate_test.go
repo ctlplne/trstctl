@@ -5,6 +5,7 @@ package delegation
 import (
 	"context"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/agentid/agentstack"
 	"trstctl.com/trstctl/internal/crypto"
@@ -241,5 +242,38 @@ func TestIssue_AttestationUsesTheRequestingTenantsAttestors(t *testing.T) {
 	}
 	if err := VerifyRefusal(refusalDER, art); err != nil {
 		t.Fatalf("signed refusal does not verify: %v", err)
+	}
+}
+
+// C0055: the attestation-only (no chain) path refuses a designated authority
+// class the signer's policy does not name, and an over-long lifetime.
+func TestC0055NoChainPathFailsClosed(t *testing.T) {
+	rep := mustRepr(t, "you are a helpful agent", "search")
+	repBytes, err := jsonMarshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("aws-iid-doc")
+	run := func(policy MinClassPolicy, class string, notAfter int64) bool {
+		f := newGateFixture(t, map[string]RootAnchor{}, policy, nil, nil)
+		f.attestor.seed("aws_iid", payload, VerifiedAttestation{Subject: "i-123", Method: "aws_iid"})
+		pre, _ := encodePreconditionsForTest(PreconditionsBody{DesignatedClass: class})
+		res := runGatedIssue(t, f.log, f.gate, signing.IssuancePreconditions{
+			TenantID: "t1", TrustAnchorRef: "agent-subject", Preconditions: pre, SubjectRepr: repBytes,
+			Attestation: attBody(t, "aws_iid", payload), AttestationMethod: "aws_iid", NotAfter: notAfter,
+		}, f.mintKeyOp(t))
+		return res.decision.Approved
+	}
+	if run(nil, "tenant-admin", 0) {
+		t.Fatal("designated class with no policy entry was approved on the no-chain path")
+	}
+	if run(MinClassPolicy{"agent": ClassNone}, "tenant-admin", 0) {
+		t.Fatal("designated class absent from the policy was approved on the no-chain path")
+	}
+	if run(MinClassPolicy{"agent": ClassNone}, "agent", time.Now().Add(72*time.Hour).Unix()) {
+		t.Fatal("a 72h lifetime was approved on the no-chain path")
+	}
+	if !run(MinClassPolicy{"agent": ClassNone}, "agent", 0) {
+		t.Fatal("a policy-named class with the default lifetime was refused")
 	}
 }

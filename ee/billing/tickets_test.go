@@ -215,3 +215,39 @@ func TestTicketTargetsIncludeHaloPSAMSP5(t *testing.T) {
 		t.Fatalf("ticket targets = %+v", targets)
 	}
 }
+
+// C0472: the close sweep's budget is shared across mapped customers, so one
+// customer with many cleared tickets cannot starve a later customer.
+func TestC0472TicketCloseBudgetIsSharedAcrossCustomers(t *testing.T) {
+	ctx := context.Background()
+	_, cs := newBillingStoreOn(t, "billing_tickets_closer_c0472")
+	const customerA, customerB = "1a2b3c4d-0000-4000-8000-0000000004a1", "1a2b3c4d-0000-4000-8000-0000000004a2"
+	for i, tenant := range []string{customerA, customerB} {
+		if _, err := cs.SystemPool().Exec(ctx, `INSERT INTO provider_billing_companies (tenant_id, target_id, external_company_id, mapped_by, mapped_at)
+			VALUES ($1, 'cw', $2, 'op', now())`, tenant, "CO"+string(rune('A'+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ticket := func(tenant, key string) {
+		t.Helper()
+		if _, err := cs.SystemPool().Exec(ctx, `INSERT INTO provider_psa_tickets (tenant_id, target_id, alert_key, generation, kind, status,
+			external_company_id, external_ticket_id, summary, event_sequence, updated_at)
+			VALUES ($1, 'cw', $2, 1, split_part($2, ':', 1), 'open', 'CO', '501', 's', 1, now())`, tenant, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"1", "2", "3"} {
+		ticket(customerA, "identity.renewal_failed:d0d0d0d0-0000-4000-8000-00000000a"+id+"00")
+	}
+	ticket(customerB, "identity.renewal_failed:d0d0d0d0-0000-4000-8000-00000000b100")
+	closer := &billing.TicketCloser{Store: cs, Targets: []config.ProviderBillingTarget{ticketTarget("cw")}, MaxClosesPerSweep: 2}
+	q := &ticketQueuer{}
+	closer.Bind(q)
+	n, err := closer.Sweep(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("sweep = %d %v, want 2 closes", n, err)
+	}
+	if !strings.Contains(strings.Join(q.closes, "\n"), "00000000b100") {
+		t.Fatalf("the later customer's ticket was starved:\n%s", strings.Join(q.closes, "\n"))
+	}
+}

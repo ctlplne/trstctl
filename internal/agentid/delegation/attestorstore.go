@@ -146,7 +146,20 @@ func (s *DurableAttestationTrustStore) verify(tenantID, method string, payload [
 	if err := crypto.VerifyMessage(pub, att.signingBytes(), att.Signature); err != nil {
 		return VerifiedAttestation{}, fmt.Errorf("%w: bad signature", ErrAttestationInvalid)
 	}
-	if err := s.markSpent(crypto.SHA256Sum(att.signingBytes())); err != nil {
+	// C0280: evidence verified by a tenant-bound attestor is spent in that
+	// tenant's own scope (domain tag, tenant, verifier key), so another tenant
+	// holding the same key ID cannot pre-burn it by signing identical fields.
+	// Evidence verified against the operator floor stays globally single-use.
+	spentDigest := crypto.SHA256Sum(att.signingBytes())
+	if boundMethod != "" {
+		var scope bytes.Buffer
+		scope.WriteString("agid/agentid/attestation-spent-tenant/v1")
+		writeStr(&scope, tenantID)
+		writeBytes(&scope, pub)
+		writeBytes(&scope, att.signingBytes())
+		spentDigest = crypto.SHA256Sum(scope.Bytes())
+	}
+	if err := s.markSpent(spentDigest); err != nil {
 		return VerifiedAttestation{}, err
 	}
 	var scoped bytes.Buffer

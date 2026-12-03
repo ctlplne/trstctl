@@ -346,6 +346,7 @@ agent than it meant to are refused. Finding A2A endpoints is not part of this.
 
 ## Pitfalls & limits
 
+- The agent-delegation routes stay available (including revocation) after a commercial licence lapses, and the signer's attestation-only path refuses a designated authority class its policy does not name (C0022, C0055).
 - The offline relying-party verifier requires an expiry on every carriage form: a signed
   token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,
   and a caller-supplied window can only narrow the credential's own.

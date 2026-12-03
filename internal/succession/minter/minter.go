@@ -683,6 +683,37 @@ func (m *Minter) GuardPairedSuccession(req signing.MintRequest, mint func() ([]b
 	return encoded, nil
 }
 
+// GuardRecoverySuccession runs mint, which forms a recovery record at
+// highWaterEpoch+1 under its own trust-root authorization, under the same lock
+// as an ordinary succession and keeps the sealed epoch floor in step (N0275).
+// A floor above the recovered epoch is refused as stale. A floor equal to the
+// recovered epoch is a retry of a mint whose response was lost and re-mints.
+// After the record exists the floor advances, so the signer's ordinary
+// succession of that identity is not refused for a floor left behind.
+func (m *Minter) GuardRecoverySuccession(tenantID, identityID string, highWaterEpoch uint64, mint func() ([]byte, error)) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if highWaterEpoch == math.MaxUint64 {
+		return nil, ErrEpochNotCurrent
+	}
+	epoch := highWaterEpoch + 1
+	floorKey := succession.TenantIdentityKey(tenantID, identityID)
+	if m.floor[floorKey] > epoch {
+		return nil, ErrEpochNotCurrent
+	}
+	encoded, err := mint()
+	if err != nil {
+		return nil, err
+	}
+	if m.floor[floorKey] < epoch {
+		if err := m.floors.Advance(floorKey, epoch); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrFloorPersist, err)
+		}
+		m.floor[floorKey] = epoch
+	}
+	return encoded, nil
+}
+
 // RequestParamsDigest is the digest of the committed request parameters that
 // exist before successor-key generation (PCAS-claim-5). An approval authority binds a
 // dual-control token to this value; the minter recomputes and compares it.

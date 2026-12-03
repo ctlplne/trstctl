@@ -33,11 +33,16 @@ func (p *PGStore) RefreshIssuedCounters(ctx context.Context) error {
 		return err
 	}
 	var failures []error
-	for _, tenant := range tenants {
+	order := rotateStart(len(tenants), p.issuedCursor.Load())
+	processed := uint64(0)
+	defer func() { p.issuedCursor.Add(processed) }()
+	for _, idx := range order {
+		tenant := tenants[idx]
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 			break
 		}
+		processed++
 		tenantCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		err := p.refreshIssuedTenant(tenantCtx, tenant.TenantID)
 		stop()
@@ -46,6 +51,20 @@ func (p *PGStore) RefreshIssuedCounters(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// rotateStart returns the indexes 0..n-1 starting at cursor mod n, so each
+// sweep begins where the previous budget-limited one stopped.
+func rotateStart(n int, cursor uint64) []int {
+	if n <= 0 {
+		return nil
+	}
+	start := int(cursor % uint64(n))
+	out := make([]int, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, (start+i)%n)
+	}
+	return out
 }
 
 func (p *PGStore) refreshIssuedTenant(ctx context.Context, tenantID string) error {

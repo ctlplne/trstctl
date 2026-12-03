@@ -1564,6 +1564,9 @@ func (s *service) RecordAck(ctx context.Context, tenantID string, req AckRequest
 // and the epoch's inventory must not yet be fenced by an accepted re-wrap
 // request. The registration is an immutable event; identical replay returns
 // the same row, different bytes at the same tuple conflict.
+// maxKEMDataKeysPerEpoch caps the envelopes one identity epoch may hold (N0277).
+var maxKEMDataKeysPerEpoch = 10000
+
 func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req KEMDataKeyRequest) (KEMDataKeyResponse, error) {
 	if strings.TrimSpace(req.IdentityID) != req.IdentityID || req.IdentityID == "" || req.Epoch == 0 || req.Epoch >= math.MaxInt64 {
 		return KEMDataKeyResponse{}, api.ErrStatus(http.StatusBadRequest, "PCAS KEM identity or epoch is invalid")
@@ -1600,6 +1603,13 @@ func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req K
 		}
 		recorded = prior
 	} else {
+		// N0277: bound the per-identity-epoch inventory at admission so the
+		// re-wrap stages never have to load an unbounded set.
+		if n, err := s.repo.CountKEMDataKeys(ctx, tenantID, req.IdentityID, req.Epoch); err != nil {
+			return KEMDataKeyResponse{}, err
+		} else if n >= maxKEMDataKeysPerEpoch {
+			return KEMDataKeyResponse{}, api.ErrStatus(http.StatusTooManyRequests, "this identity epoch already holds the maximum number of KEM data-key envelopes")
+		}
 		recorded, err = s.log.Append(ctx, encoded)
 		if err != nil {
 			return KEMDataKeyResponse{}, err
@@ -1608,16 +1618,14 @@ func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req K
 	if err := s.repo.ApplyKEMDataKeyEvent(ctx, recorded); err != nil {
 		return KEMDataKeyResponse{}, api.ErrWithStatus(http.StatusConflict, err)
 	}
-	rows, err := s.repo.ListKEMDataKeys(ctx, tenantID, req.IdentityID, req.Epoch, "")
+	row, found, err := s.repo.GetKEMDataKey(ctx, tenantID, req.IdentityID, req.Epoch, req.TargetRef)
 	if err != nil {
 		return KEMDataKeyResponse{}, err
 	}
-	for _, row := range rows {
-		if row.TargetRef == req.TargetRef {
-			return kemDataKeyResponse(row), nil
-		}
+	if !found {
+		return KEMDataKeyResponse{}, errors.New("pcas KEM data key: registered envelope did not project")
 	}
-	return KEMDataKeyResponse{}, errors.New("pcas KEM data key: registered envelope did not project")
+	return kemDataKeyResponse(row), nil
 }
 
 func (s *service) ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage string) (KEMDataKeyListResponse, error) {

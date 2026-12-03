@@ -141,6 +141,13 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 	if _, err := svc.RegisterKEMDataKey(ctx, tenantA, envelope(1, "backup:b")); err != nil {
 		t.Fatalf("registration after the snapshot: %v", err)
 	}
+	// N0277: the per-epoch envelope cap refuses a new target but still
+	// replays an identical, already-registered envelope.
+	restore := succapi.SetMaxKEMDataKeysPerEpochForTest(2)
+	if _, err := svc.RegisterKEMDataKey(ctx, tenantA, envelope(1, "backup:c")); !isStatus(err, http.StatusTooManyRequests) {
+		t.Fatalf("N0277: registration past the cap = %v, want 429", err)
+	}
+	restore()
 	status, err := svc.RewrapStatus(ctx, tenantA, identity, 1)
 	if err != nil || len(status.Jobs) != 1 || status.Jobs[0].DataKeys != 2 || status.Jobs[0].DataKeysRewrapped != 0 || status.Complete {
 		t.Fatalf("status before the data half: %+v err=%v", status, err)

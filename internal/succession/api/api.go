@@ -510,7 +510,7 @@ func NewAPIOptionsFactory(opts ...ServiceOption) editionseam.LicensedAPIOptionsF
 		serviceOpts := append([]ServiceOption{WithKEMCustody(d.KEMCustody), WithManagedLeafIssuer(d.PCASLeafIssuer)}, opts...)
 		svc := NewService(d.Store, d.Log, d.Outbox, serviceOpts...)
 		return []api.Option{
-			api.WithLicensedRoutes(Routes(svc)...),
+			api.WithCoreRoutes(Routes(svc)...),
 			api.WithLicensedSchemas(schemas()),
 		}, nil
 	}

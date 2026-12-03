@@ -264,18 +264,60 @@ func (r *Repo) KEMDataKeyInventorySequence(ctx context.Context, tenantID, identi
 }
 
 // ListKEMDataKeysUpTo lists the envelopes a request's inventory snapshot covers.
+// The snapshot bound is applied in SQL so the full inventory is never loaded.
 func (r *Repo) ListKEMDataKeysUpTo(ctx context.Context, tenantID, identityID string, epoch uint64, stage string, inventorySequence uint64) ([]KEMDataKey, error) {
-	all, err := r.ListKEMDataKeys(ctx, tenantID, identityID, epoch, stage)
-	if err != nil {
-		return nil, err
-	}
-	out := all[:0]
-	for _, k := range all {
-		if k.SourceSequence <= inventorySequence {
+	var out []KEMDataKey
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+kemDataKeyColumns+` FROM pcas_kem_data_key
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2
+			  AND ($3 = '' OR stage = $3) AND source_sequence <= $4
+			ORDER BY target_ref`, identityID, pgInt64(epoch), stage, pgInt64(inventorySequence))
+		if err != nil {
+			return fmt.Errorf("succession store: list KEM data keys up to: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			k, err := scanKEMDataKey(rows)
+			if err != nil {
+				return fmt.Errorf("succession store: scan KEM data key: %w", err)
+			}
 			out = append(out, k)
 		}
-	}
-	return out, nil
+		return rows.Err()
+	})
+	return out, err
+}
+
+// GetKEMDataKey returns one envelope by (identity, epoch, target_ref).
+func (r *Repo) GetKEMDataKey(ctx context.Context, tenantID, identityID string, epoch uint64, targetRef string) (KEMDataKey, bool, error) {
+	var out KEMDataKey
+	found := false
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		k, err := scanKEMDataKey(tx.QueryRow(ctx, `SELECT `+kemDataKeyColumns+` FROM pcas_kem_data_key
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2 AND target_ref = $3`,
+			identityID, pgInt64(epoch), targetRef))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out, found = k, true
+		return nil
+	})
+	return out, found, err
+}
+
+// CountKEMDataKeys counts an identity epoch's registered envelopes without
+// loading them.
+func (r *Repo) CountKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64) (int, error) {
+	var n int
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM pcas_kem_data_key
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2`,
+			identityID, pgInt64(epoch)).Scan(&n)
+	})
+	return n, err
 }
 
 // KEMPublicKey returns the KEM algorithm and public encapsulation key the

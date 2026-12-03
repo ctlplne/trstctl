@@ -386,6 +386,19 @@ func (g *Gate) verify(req signing.IssuancePreconditions) verifyResult {
 		if issuanceTTLSeconds(req, now) <= 0 {
 			return refusal(CheckExpiry, len(body.Chain)-1, "requested credential expiry is past or exceeds the delegation ceiling")
 		}
+	} else {
+		// C0055: with no signed chain nothing grants a designated authority
+		// class, and no chain ceiling bounds the lifetime. Refuse a requester-
+		// chosen class (unless the signer's policy names it) and clamp the
+		// attested lifetime to the default credential TTL.
+		if body.DesignatedClass != "" && len(req.Attestation) > 0 {
+			if _, ok := g.cfg.MinClass[body.DesignatedClass]; !ok {
+				return refusal(CheckNarrowing, -1, "designated authority class without a signed chain needs an explicit minimum-attestation policy entry")
+			}
+		}
+		if ttl := issuanceTTLSeconds(req, now); len(req.Attestation) > 0 && (ttl <= 0 || ttl > CredentialTTL) {
+			return refusal(CheckExpiry, -1, "requested credential expiry is past or exceeds the default credential lifetime")
+		}
 	}
 	// A missing or replayed online revocation proof must refuse before the
 	// attestor consumes one-use evidence. A direct signer peer cannot burn a

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 	"trstctl.com/trstctl/internal/usage"
 
@@ -31,6 +32,9 @@ import (
 // server's role, and no tenant has direct SQL.
 type PGStore struct {
 	store *corestore.Store
+	// issuedCursor rotates the issuance-counter sweep's starting customer so a
+	// budget overrun does not always skip the same customers (C0208).
+	issuedCursor atomic.Uint64
 }
 
 // NewPGStore builds the durable metering store.

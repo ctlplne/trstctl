@@ -160,9 +160,11 @@ func (p *ProductionMinter) MintRecovery(_ context.Context, req signing.RecoveryM
 	if len(fields.SuccessorPub) > 0 && !bytes.Equal(fields.SuccessorPub, successor.Public().DER) {
 		return nil, errors.New("recovery successor public key differs from prepared key")
 	}
-	record, err := recovery.Mint(fields, auth, req.TrustRootPublicDER, successor, req.HighWaterEpoch)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(record)
+	return p.GuardRecoverySuccession(fields.TenantID, fields.IdentityID, req.HighWaterEpoch, func() ([]byte, error) {
+		record, err := recovery.Mint(fields, auth, req.TrustRootPublicDER, successor, req.HighWaterEpoch)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(record)
+	})
 }

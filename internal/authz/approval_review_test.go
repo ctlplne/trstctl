@@ -18,7 +18,7 @@ func TestApprovalPrincipalMatchesOnlyTheBundleRunOwner(t *testing.T) {
 		{"bundle-run:owner", "owner", true},
 		{"owner", "bundle-run:owner", true},
 		{"bundle-run:owner", "bundle-run:other", false},
-		{"bundle-run:Owner", "owner", false},
+		{"bundle-run:Owner", "owner", true}, // C0525: case-variant spelling is the same person
 		{"bundle-run:owner ", "owner", false},
 		{"bundle-run:bundle-run:owner", "owner", false},
 		{"bundle-run:", "", false},

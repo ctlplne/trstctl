@@ -339,7 +339,9 @@ func BundleRunPrincipal(subject string) (string, bool) {
 }
 
 // SameApprovalPrincipal compares requester and reviewer subjects for separation
-// of duties. It unwraps one valid bundle-run prefix and preserves subject case.
+// of duties. It unwraps one valid bundle-run prefix and compares with Unicode
+// case folding (C0525), so a case-variant spelling of one account cannot
+// fill a second approval seat. Surrounding whitespace is still significant.
 func SameApprovalPrincipal(requester, reviewer string) bool {
 	if principal, ok := BundleRunPrincipal(requester); ok {
 		requester = principal
@@ -347,7 +349,7 @@ func SameApprovalPrincipal(requester, reviewer string) bool {
 	if principal, ok := BundleRunPrincipal(reviewer); ok {
 		reviewer = principal
 	}
-	return requester == reviewer
+	return strings.EqualFold(requester, reviewer)
 }
 
 // SameEmergencyPrincipal is deliberately conservative for a quorum-free

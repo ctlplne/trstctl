@@ -201,3 +201,41 @@ func TestDurableAttestationTrustStore_EvidenceKeyIDIsNotAPath(t *testing.T) {
 		}
 	}
 }
+
+// C0280: a tenant that binds the same attestor key ID to its own key cannot
+// pre-burn another tenant's evidence by signing identical field values.
+func TestC0280TenantSpentMarkerIsTenantScoped(t *testing.T) {
+	ctx := context.Background()
+	store := NewDurableAttestationTrustStore(t.TempDir())
+	backend := crypto.NewSoftwareBackend()
+	keyA, err := backend.GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyB, err := backend.GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tenantA, tenantB = "tenant-a", "tenant-b"
+	for tenant, key := range map[string]crypto.Signer{tenantA: keyA, tenantB: keyB} {
+		if err := store.ProvisionAgentAttestor(ctx, tenant, "att-1", key.Public().DER, "tpm"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sign := func(key crypto.Signer) []byte {
+		p, err := SignAttestation(key, "att-1", "tpm", "agent-1", nil, []byte("shared-nonce"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if _, err := store.VerifyTenantEvidence(tenantB, "tpm", sign(keyB)); err != nil {
+		t.Fatalf("tenant B evidence: %v", err)
+	}
+	if _, err := store.VerifyTenantEvidence(tenantA, "tpm", sign(keyA)); err != nil {
+		t.Fatalf("tenant A evidence was pre-burned by tenant B: %v", err)
+	}
+	if _, err := store.VerifyTenantEvidence(tenantA, "tpm", sign(keyA)); !errors.Is(err, ErrAttestationReplay) {
+		t.Fatalf("tenant A replay = %v, want ErrAttestationReplay", err)
+	}
+}

@@ -156,8 +156,12 @@ type TicketCloser struct {
 	Targets  []config.ProviderBillingTarget
 	Interval time.Duration
 	Log      *slog.Logger
+	// MaxClosesPerSweep bounds one sweep's queued closes; zero means
+	// ticketMaxClosesPerSweep. It is shared fairly across mapped customers.
+	MaxClosesPerSweep int
 
 	queuer atomic.Pointer[ticketQueuerBox]
+	cursor atomic.Uint64
 }
 
 // Bind attaches the core command side; until then a sweep does nothing.
@@ -195,42 +199,69 @@ func (c *TicketCloser) Sweep(ctx context.Context) (int, error) {
 	if box == nil || c.Store == nil {
 		return 0, nil
 	}
-	closed := 0
-	var firstErr error
+	limit := c.MaxClosesPerSweep
+	if limit <= 0 {
+		limit = ticketMaxClosesPerSweep
+	}
+	// C0472: gather every (target, customer) mapping first, give each an equal
+	// share of the sweep budget, and rotate the starting mapping every sweep so
+	// one customer that keeps producing cleared tickets cannot starve the rest.
+	type pair struct {
+		target config.ProviderBillingTarget
+		tenant string
+	}
+	var pairs []pair
 	for _, target := range c.Targets {
 		mappings, err := c.Store.BillingCompanyMappings(ctx, target.ID)
 		if err != nil {
-			return closed, err
+			return 0, err
 		}
 		for _, m := range mappings {
-			tickets, err := c.Store.OpenPSATickets(ctx, m.TenantID, target.ID)
+			pairs = append(pairs, pair{target: target, tenant: m.TenantID})
+		}
+	}
+	if len(pairs) == 0 {
+		return 0, nil
+	}
+	share := (limit + len(pairs) - 1) / len(pairs)
+	start := int((c.cursor.Add(1) - 1) % uint64(len(pairs)))
+	closed := 0
+	var firstErr error
+	for n := 0; n < len(pairs); n++ {
+		pr := pairs[(start+n)%len(pairs)]
+		target, tenantID := pr.target, pr.tenant
+		tickets, err := c.Store.OpenPSATickets(ctx, tenantID, target.ID)
+		if err != nil {
+			firstErr = errors.Join(firstErr, err)
+			continue
+		}
+		mine := 0
+		for _, ticket := range tickets {
+			if ticket.Status != corestore.PSATicketOpen {
+				continue
+			}
+			if closed >= limit || ctx.Err() != nil {
+				return closed, firstErr
+			}
+			if mine >= share {
+				break
+			}
+			cleared, reason, err := c.Store.PSATicketConditionCleared(ctx, tenantID, ticket.AlertKey)
 			if err != nil {
 				firstErr = errors.Join(firstErr, err)
 				continue
 			}
-			for _, ticket := range tickets {
-				if ticket.Status != corestore.PSATicketOpen {
-					continue
-				}
-				if closed >= ticketMaxClosesPerSweep || ctx.Err() != nil {
-					return closed, firstErr
-				}
-				cleared, reason, err := c.Store.PSATicketConditionCleared(ctx, m.TenantID, ticket.AlertKey)
-				if err != nil {
-					firstErr = errors.Join(firstErr, err)
-					continue
-				}
-				if !cleared {
-					continue
-				}
-				queued, err := box.q.QueuePSATicketClose(ctx, m.TenantID, target.ID, ticket.AlertKey, ticket.Generation, reason)
-				if err != nil {
-					firstErr = errors.Join(firstErr, err)
-					continue
-				}
-				if queued {
-					closed++
-				}
+			if !cleared {
+				continue
+			}
+			queued, err := box.q.QueuePSATicketClose(ctx, tenantID, target.ID, ticket.AlertKey, ticket.Generation, reason)
+			if err != nil {
+				firstErr = errors.Join(firstErr, err)
+				continue
+			}
+			if queued {
+				closed++
+				mine++
 			}
 		}
 	}

@@ -458,3 +458,30 @@ func TestPolicy_VerifiedBeforeKeygen(t *testing.T) {
 		t.Fatalf("call order = %v, want [policy keygen]", rec.log)
 	}
 }
+
+// N0275: a recovery mint keeps the sealed epoch floor in step, so the signer's
+// ordinary succession of that identity is not refused afterwards, and a stale
+// recovery below the floor is refused.
+func TestN0275RecoveryAdvancesFloor(t *testing.T) {
+	m, _, floor := setup(t)
+	req := baseReq()
+	key := succession.TenantIdentityKey(req.TenantID, req.IdentityID)
+	rec, err := m.GuardRecoverySuccession(req.TenantID, req.IdentityID, 0, func() ([]byte, error) { return []byte("rec1"), nil })
+	if err != nil || string(rec) != "rec1" {
+		t.Fatalf("recovery guard = %q, %v", rec, err)
+	}
+	if got := floor.m[key]; got != 1 {
+		t.Fatalf("floor after recovery = %d, want 1", got)
+	}
+	// A retry of the same recovery (lost response) is allowed.
+	if _, err := m.GuardRecoverySuccession(req.TenantID, req.IdentityID, 0, func() ([]byte, error) { return []byte("rec1"), nil }); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	// A recovery based on a stale high-water below the floor is refused.
+	if _, err := m.GuardRecoverySuccession(req.TenantID, req.IdentityID, 5, func() ([]byte, error) { return nil, nil }); err != nil {
+		t.Fatalf("forward recovery: %v", err)
+	}
+	if _, err := m.GuardRecoverySuccession(req.TenantID, req.IdentityID, 1, func() ([]byte, error) { return []byte("x"), nil }); !errors.Is(err, minter.ErrEpochNotCurrent) {
+		t.Fatalf("stale recovery = %v, want ErrEpochNotCurrent", err)
+	}
+}
