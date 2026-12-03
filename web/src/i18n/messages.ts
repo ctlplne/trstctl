@@ -28844,7 +28844,8 @@ export const messages = {
     description: "Label for the signed repository_id values allowed by the source.",
   },
   "workloads.attestation.githubIDPinHelp": {
-    defaultMessage: "Enter IDs from your GitHub administration records, separated by commas. At least one ID is required. When you fill both lists, the workflow must match an ID in each.",
+    defaultMessage:
+      "Enter IDs from your GitHub administration records, separated by commas. At least one ID is required. When you fill both lists, the workflow must match an ID in each.",
     description: "Instructions for configuring immutable GitHub trust pins.",
   },
   "workloads.attestation.invalidGitHubID": {
