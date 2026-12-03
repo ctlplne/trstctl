@@ -3,14 +3,17 @@
 package assurance
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Render is the record as readable Markdown: every stage, its basis and its
 // evidence IDs. It is a rendering of the signed record, not a separate claim.
 func Render(r Record) string {
+	r = neutralize(r)
 	var b strings.Builder
 	c := r.Credential
 	fmt.Fprintf(&b, "# Credential assurance record\n\n")
@@ -182,4 +185,50 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// neutralize returns a copy of r whose strings carry no control characters.
+// Inventory strings (a certificate subject, a discovery location, an owner
+// name) are not trusted: a newline in one would otherwise start a forged
+// Markdown section in the rendering. A record that cannot round-trip is
+// returned unchanged, as it could not have been signed either.
+func neutralize(r Record) Record {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return r
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return r
+	}
+	clean, err := json.Marshal(cleanStrings(tree))
+	if err != nil {
+		return r
+	}
+	var out Record
+	if err := json.Unmarshal(clean, &out); err != nil {
+		return r
+	}
+	return out
+}
+
+func cleanStrings(v any) any {
+	switch t := v.(type) {
+	case string:
+		return strings.Map(func(c rune) rune {
+			if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
+				return ' '
+			}
+			return c
+		}, t)
+	case []any:
+		for i := range t {
+			t[i] = cleanStrings(t[i])
+		}
+	case map[string]any:
+		for k, e := range t {
+			t[k] = cleanStrings(e)
+		}
+	}
+	return v
 }

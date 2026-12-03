@@ -1552,6 +1552,8 @@ notifications use the [notification integrations](policy-and-governance.md).
 
 ## See also
 
+A transient control-plane failure while storing a session recording chunk is answered as unavailable so the gateway retries it; only a permanent refusal stops the recording.
+
 [Graph, query & AI](graph-query-ai.md) (blast radius) ·
 [Issuance & certificate authorities](issuance-and-cas.md) (revocation, CA rotation) ·
 [Policy & governance](policy-and-governance.md) (approver policy, notifications) ·

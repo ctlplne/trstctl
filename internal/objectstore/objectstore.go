@@ -150,6 +150,14 @@ func ForTenant(ctx context.Context, store Store, tenantID string) (Tenant, error
 	return Tenant{store: store, tenantID: tenantID, prefix: prefix}, nil
 }
 
+// tenantKey carries the calling tenant into the store so a shared in-flight
+// bound can be divided between tenants.
+type tenantKey struct{}
+
+func (t Tenant) scoped(ctx context.Context) context.Context {
+	return context.WithValue(ctx, tenantKey{}, t.tenantID)
+}
+
 // TenantID is the tenant this view is confined to.
 func (t Tenant) TenantID() string { return t.tenantID }
 
@@ -183,7 +191,7 @@ func (t Tenant) Create(ctx context.Context, rel string, body io.ReadSeeker, size
 	if err != nil {
 		return "", err
 	}
-	return name, t.store.Create(ctx, name, body, size, sha256)
+	return name, t.store.Create(t.scoped(ctx), name, body, size, sha256)
 }
 
 // Head describes rel inside the tenant's prefix (see Store.Head).
@@ -192,7 +200,7 @@ func (t Tenant) Head(ctx context.Context, rel string) (Object, error) {
 	if err != nil {
 		return Object{}, err
 	}
-	return t.store.Head(ctx, name)
+	return t.store.Head(t.scoped(ctx), name)
 }
 
 // Get reads rel inside the tenant's prefix (see Store.Get).
@@ -201,7 +209,7 @@ func (t Tenant) Get(ctx context.Context, rel string, w io.Writer, limit int64) (
 	if err != nil {
 		return Object{}, err
 	}
-	return t.store.Get(ctx, name, w, limit)
+	return t.store.Get(t.scoped(ctx), name, w, limit)
 }
 
 // List lists the objects under relPrefix inside the tenant's prefix; an empty
@@ -217,7 +225,7 @@ func (t Tenant) List(ctx context.Context, relPrefix string, limit int) ([]Object
 		}
 		prefix += relPrefix
 	}
-	return t.store.List(ctx, prefix, limit)
+	return t.store.List(t.scoped(ctx), prefix, limit)
 }
 
 // Delete removes rel inside the tenant's prefix.
@@ -226,5 +234,5 @@ func (t Tenant) Delete(ctx context.Context, rel string) error {
 	if err != nil {
 		return err
 	}
-	return t.store.Delete(ctx, name)
+	return t.store.Delete(t.scoped(ctx), name)
 }

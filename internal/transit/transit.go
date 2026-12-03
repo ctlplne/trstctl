@@ -147,6 +147,19 @@ type namedKey struct {
 	sign   []*crypto.LockedSigner // version -> signer
 	facts  []string               // version -> lifecycle fact ID (A126)
 	latest int
+	// pending is the version a not-yet-saved create or rotate added. Data
+	// operations keep using the last saved version until commitPending runs,
+	// so a rolled-back save never leaves ciphertext under a discarded version.
+	pending int
+}
+
+// current returns the newest version that is safe to hand out new
+// ciphertext, MACs or signatures under, or 0 when none is saved yet.
+func (nk *namedKey) current() int {
+	if nk.pending != 0 && nk.pending == nk.latest {
+		return nk.latest - 1
+	}
+	return nk.latest
 }
 
 // New constructs a Keyring.
@@ -184,7 +197,7 @@ func (s *Service) CreateKey(ctx context.Context, tenantID, name string, kind Kin
 	if p := s.sharedState(); p != nil {
 		err := s.withSharedAdmission(ctx, p, tenantID, func(held context.Context) error {
 			if err := s.mutateSharedAdmitted(held, p, tenantID, func(k *Keyring) (func(), error) {
-				if err := k.CreateKey(held, name, kind); err != nil {
+				if err := k.createKeyStaged(held, name, kind); err != nil {
 					return nil, err
 				}
 				return func() { k.discardUnpersistedKey(name) }, nil
@@ -200,7 +213,7 @@ func (s *Service) CreateKey(ctx context.Context, tenantID, name string, kind Kin
 		return KeyInfo{Name: name, Kind: kind, Version: 1}, nil
 	}
 	k := s.ring(tenantID)
-	if err := k.CreateKey(ctx, name, kind); err != nil {
+	if err := k.createKeyStaged(ctx, name, kind); err != nil {
 		return KeyInfo{}, err
 	}
 	if err := s.checkpoint(); err != nil {
@@ -212,6 +225,7 @@ func (s *Service) CreateKey(ctx context.Context, tenantID, name string, kind Kin
 		k.discardUnpersistedKey(name)
 		return KeyInfo{}, fmt.Errorf("transit: persist keyring after create: %w", err)
 	}
+	k.commitPending()
 	s.afterSave(ctx, tenantID, k, name, EventKeyCreated)
 	return KeyInfo{Name: name, Kind: kind, Version: 1}, nil
 }
@@ -301,7 +315,7 @@ func (s *Service) Rotate(ctx context.Context, tenantID, name string) (KeyInfo, e
 		var info KeyInfo
 		err := s.withSharedAdmission(ctx, p, tenantID, func(held context.Context) error {
 			if err := s.mutateSharedAdmitted(held, p, tenantID, func(k *Keyring) (func(), error) {
-				version, err := k.Rotate(held, name)
+				version, err := k.rotateStaged(held, name)
 				if err != nil {
 					return nil, err
 				}
@@ -325,7 +339,7 @@ func (s *Service) Rotate(ctx context.Context, tenantID, name string) (KeyInfo, e
 		return info, nil
 	}
 	k := s.ring(tenantID)
-	version, err := k.Rotate(ctx, name)
+	version, err := k.rotateStaged(ctx, name)
 	if err != nil {
 		return KeyInfo{}, err
 	}
@@ -339,6 +353,7 @@ func (s *Service) Rotate(ctx context.Context, tenantID, name string) (KeyInfo, e
 		k.discardUnpersistedVersion(name, version)
 		return KeyInfo{}, fmt.Errorf("transit: persist keyring after rotate: %w", err)
 	}
+	k.commitPending()
 	s.afterSave(ctx, tenantID, k, name, EventKeyRotated)
 	return KeyInfo{Name: name, Kind: kind, Version: version}, nil
 }
@@ -428,6 +443,16 @@ func (s *Service) Destroy() {
 
 // CreateKey creates a named key of the given kind with an initial version.
 func (k *Keyring) CreateKey(ctx context.Context, name string, kind Kind) error {
+	return k.createKey(ctx, name, kind, false)
+}
+
+// createKeyStaged creates a key that stays unusable for data operations until
+// commitPending runs after its save succeeds.
+func (k *Keyring) createKeyStaged(ctx context.Context, name string, kind Kind) error {
+	return k.createKey(ctx, name, kind, true)
+}
+
+func (k *Keyring) createKey(ctx context.Context, name string, kind Kind, stage bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if !validTransitKeyName(name) || len(k.keys) >= maxTransitKeysPerTenant ||
@@ -442,6 +467,9 @@ func (k *Keyring) CreateKey(ctx context.Context, name string, kind Kind) error {
 		return err
 	}
 	nk := &namedKey{kind: kind, latest: 1, facts: []string{"", factID}}
+	if stage {
+		nk.pending = 1
+	}
 	switch kind {
 	case KindAEAD:
 		key, err := crypto.RandomBytes(32)
@@ -527,6 +555,7 @@ func (k *Keyring) discardUnpersistedVersion(name string, version int) {
 		nk.facts = nk.facts[:version]
 	}
 	nk.latest--
+	nk.pending = 0
 }
 
 // Kind reports a key's kind.
@@ -575,6 +604,25 @@ func (k *Keyring) ListKeyVersions(name string) (Kind, []KeyVersionInfo, error) {
 
 // Rotate adds a new version to a key and returns the new version number.
 func (k *Keyring) Rotate(ctx context.Context, name string) (int, error) {
+	return k.rotate(ctx, name, false)
+}
+
+// rotateStaged adds a version that data operations do not use until
+// commitPending runs after the save succeeds.
+func (k *Keyring) rotateStaged(ctx context.Context, name string) (int, error) {
+	return k.rotate(ctx, name, true)
+}
+
+// commitPending promotes every staged version once its save has succeeded.
+func (k *Keyring) commitPending() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, nk := range k.keys {
+		nk.pending = 0
+	}
+}
+
+func (k *Keyring) rotate(ctx context.Context, name string, stage bool) (int, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	nk, ok := k.keys[name]
@@ -612,6 +660,9 @@ func (k *Keyring) Rotate(ctx context.Context, name string) (int, error) {
 	nk.padFacts()
 	nk.facts = append(nk.facts, factID)
 	nk.latest++
+	if stage {
+		nk.pending = nk.latest
+	}
 	return nk.latest, nil
 }
 
@@ -627,14 +678,18 @@ func (k *Keyring) Encrypt(ctx context.Context, name string, plaintext, aad []byt
 	if !ok || nk.kind != KindAEAD {
 		return "", missf("transit: %q is not an AEAD key", name)
 	}
-	ct, err := crypto.AESGCMSeal(nk.aead[nk.latest], plaintext, k.aad(name, aad))
+	ver := nk.current()
+	if ver < 1 {
+		return "", missf("transit: %q is not an AEAD key", name)
+	}
+	ct, err := crypto.AESGCMSeal(nk.aead[ver], plaintext, k.aad(name, aad))
 	if err != nil {
 		return "", err
 	}
 	if err := k.event(ctx, "transit.encrypt", name); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("trv:%d:%s", nk.latest, base64.RawStdEncoding.EncodeToString(ct)), nil
+	return fmt.Sprintf("trv:%d:%s", ver, base64.RawStdEncoding.EncodeToString(ct)), nil
 }
 
 // Decrypt decrypts a ciphertext (any version of the named key).
@@ -698,7 +753,11 @@ func (k *Keyring) HMAC(ctx context.Context, name string, data []byte) ([]byte, e
 	if !ok || nk.kind != KindHMAC {
 		return nil, missf("transit: %q is not an HMAC key", name)
 	}
-	mac := crypto.HMACSHA256(nk.hmac[nk.latest], data)
+	ver := nk.current()
+	if ver < 1 {
+		return nil, missf("transit: %q is not an HMAC key", name)
+	}
+	mac := crypto.HMACSHA256(nk.hmac[ver], data)
 	if err := k.event(ctx, "transit.hmac", name); err != nil {
 		secret.Wipe(mac)
 		return nil, err
@@ -715,7 +774,11 @@ func (k *Keyring) Sign(ctx context.Context, name string, message []byte) (sig, p
 	if !ok || nk.kind != KindSign {
 		return nil, nil, missf("transit: %q is not a signing key", name)
 	}
-	s := nk.sign[nk.latest]
+	ver := nk.current()
+	if ver < 1 {
+		return nil, nil, missf("transit: %q is not a signing key", name)
+	}
+	s := nk.sign[ver]
 	sig, err = crypto.SignMessage(s, message)
 	if err != nil {
 		return nil, nil, err

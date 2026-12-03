@@ -58,3 +58,22 @@ func TestPQCMigrationApprovalIntentBindsGatedReissues(t *testing.T) {
 		}
 	}
 }
+
+// N0218: a start that consumes an approval gets a run (and start event) derived
+// from the approval request, so concurrent identical starts collide.
+func TestN0218ApprovedStartsOfOneRequestShareARunID(t *testing.T) {
+	use := &store.OperationApprovalUse{RequestID: "request-1"}
+	a, b := migrationRunID("tenant-a", use), migrationRunID("tenant-a", use)
+	if a != b {
+		t.Fatalf("one approval produced two runs: %s %s", a, b)
+	}
+	if migrationStartEventID("tenant-a", a) != migrationStartEventID("tenant-a", b) {
+		t.Fatal("start event IDs differ")
+	}
+	if migrationRunID("tenant-b", use) == a {
+		t.Fatal("the run ID ignores the tenant")
+	}
+	if migrationRunID("tenant-a", nil) == migrationRunID("tenant-a", nil) {
+		t.Fatal("ungated starts must stay unique")
+	}
+}

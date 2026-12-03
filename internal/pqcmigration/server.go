@@ -390,7 +390,7 @@ func (s *pqcMigrationService) start(ctx context.Context, tenantID string, req AP
 	if err != nil {
 		return Response{}, err
 	}
-	runID := uuid.NewString()
+	runID := migrationRunID(tenantID, approval)
 	reissuePayloads := make([]pqcMigrationReissuePayload, 0, len(plan.Reissues))
 	for _, reissue := range plan.Reissues {
 		asset := reissue.Asset
@@ -749,6 +749,17 @@ func (s *pqcMigrationService) Progress(ctx context.Context, tenantID, runID stri
 }
 
 var migrationStartNamespace = uuid.MustParse("c524c886-3e16-51aa-a8cb-8e455ef6e583")
+
+// migrationRunID names a new run. A start that consumes an approval derives the
+// run, and so its start event, from the approval request: concurrent identical
+// starts of one approval collide on the event ID instead of each appending a
+// start event of its own, so one approval backs one run (N0218).
+func migrationRunID(tenantID string, approval *store.OperationApprovalUse) string {
+	if approval == nil || approval.RequestID == "" {
+		return uuid.NewString()
+	}
+	return uuid.NewSHA1(migrationStartNamespace, []byte(tenantID+"\x00approval\x00"+approval.RequestID)).String()
+}
 
 func migrationStartEventID(tenantID, runID string) string {
 	return uuid.NewSHA1(migrationStartNamespace, []byte(tenantID+"\x00"+runID)).String()

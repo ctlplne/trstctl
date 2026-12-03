@@ -54,6 +54,19 @@ func (l *Log) Append(entry []byte) (int, STH, error) {
 	return idx, sth, nil
 }
 
+// AppendLeaf adds entry to the log and returns its index without computing or
+// signing a tree head. Rebuilding a log of N entries with Append costs O(N^2)
+// hashing (and one signature per entry when signed); a rebuild appends with
+// AppendLeaf and asks for Head once at the end.
+func (l *Log) AppendLeaf(entry []byte) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	idx := len(l.leaves)
+	l.leaves = append(l.leaves, cloneBytes(entry))
+	l.lh = append(l.lh, leafHash(entry))
+	return idx
+}
+
 // Head returns the current signed tree head.
 func (l *Log) Head() (STH, error) {
 	l.mu.Lock()

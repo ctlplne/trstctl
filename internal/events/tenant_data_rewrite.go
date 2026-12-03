@@ -2436,29 +2436,44 @@ func (l *Log) verifyTargetContinuity(
 	if err := l.continuityVerifier(ctx, evidence); err != nil {
 		return fmt.Errorf("events: verify signed rewrite continuity: %w", err)
 	}
-	var source jetstream.Stream
-	if sourceName := report.SourceStream; sourceName != "" {
-		source, sourceErr := l.js.Stream(ctx, sourceName)
-		if sourceErr == nil {
-			sourceInfo, infoErr := l.infoForStream(ctx, source)
-			if infoErr != nil {
-				return infoErr
-			}
-			sourceDigest, digestErr := rewriteAuthorizedConfigDigest(sourceInfo.Config)
-			if digestErr != nil {
-				return digestErr
-			}
-			if sourceDigest != report.SourceConfigDigest {
-				return errors.New("events: frozen source config no longer matches the signed rewrite report")
-			}
-		} else if !errors.Is(sourceErr, jetstream.ErrStreamNotFound) {
-			return sourceErr
-		}
+	source, err := l.recoveredRewriteSource(ctx, report)
+	if err != nil {
+		return err
 	}
 	if err := l.validateRecoveredRewriteHistory(ctx, source, target, report); err != nil {
 		return err
 	}
 	return nil
+}
+
+// recoveredRewriteSource returns the frozen source stream named by the signed
+// report after checking its config digest, or nil when it was already deleted.
+// A non-nil source is walked by validateRecoveredRewriteHistory; returning it
+// to the caller (rather than shadowing it inside a block) is what makes the
+// source-side continuity checks run (N0191).
+func (l *Log) recoveredRewriteSource(ctx context.Context, report TenantDataRewriteReport) (jetstream.Stream, error) {
+	if report.SourceStream == "" {
+		return nil, nil
+	}
+	source, err := l.js.Stream(ctx, report.SourceStream)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sourceInfo, err := l.infoForStream(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	sourceDigest, err := rewriteAuthorizedConfigDigest(sourceInfo.Config)
+	if err != nil {
+		return nil, err
+	}
+	if sourceDigest != report.SourceConfigDigest {
+		return nil, errors.New("events: frozen source config no longer matches the signed rewrite report")
+	}
+	return source, nil
 }
 
 func rewriteReportFromMetadata(metadata map[string]string) (TenantDataRewriteReport, error) {

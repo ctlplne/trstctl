@@ -58,3 +58,25 @@ func agentKeyGuard(st *store.Store) func(context.Context, string, []byte) error 
 		return refuseCompromisedPublicKey(ctx, st, tenantID, spkiDER)
 	}
 }
+
+// Subject-key size floors for issuance that binds no certificate profile
+// (C0460). A bound profile may set its own minimums.
+const (
+	minUnprofiledRSABits = 2048
+	minUnprofiledECBits  = 256
+)
+
+// subjectKeyBelowFloor reports an RSA or ECDSA subject key under the floor.
+func subjectKeyBelowFloor(algorithm string, bits int) error {
+	switch algorithm {
+	case "RSA":
+		if bits < minUnprofiledRSABits {
+			return fmt.Errorf("subject key: RSA-%d is below the %d-bit minimum", bits, minUnprofiledRSABits)
+		}
+	case "ECDSA":
+		if bits < minUnprofiledECBits {
+			return fmt.Errorf("subject key: a %d-bit ECDSA curve is below the %d-bit minimum", bits, minUnprofiledECBits)
+		}
+	}
+	return nil
+}

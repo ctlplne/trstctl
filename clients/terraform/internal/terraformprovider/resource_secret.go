@@ -99,6 +99,10 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 		resp.Diagnostics.AddError("Create trstctl secret", err.Error())
 		return
 	}
+	if seed, err = createIdempotencySeed(plan.IdempotencyKey); err != nil {
+		resp.Diagnostics.AddError("Create trstctl secret", err.Error())
+		return
+	}
 	key := stableIdempotencyKey(seed, "secret", "create", name, optionalString(plan.MutationNonce))
 	meta, err := r.client.CreateSecret(ctx, name, value, key)
 	if err != nil {

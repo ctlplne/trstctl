@@ -264,6 +264,13 @@ func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsC
 // acceptACMEEmailReply checks one received message and answers it with an
 // SMTP reply line.
 func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope smtpEnvelope) string {
+	// C0462: DKIM splits fields on CRLF and the reply parser on LF. A message
+	// with a bare LF or CR is read as two different messages by the two, so it
+	// is refused before either runs.
+	if hasBareLineEnd(msg) {
+		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedMalformed, "", "")
+		return "550 5.6.0 not an RFC 8823 reply: bare CR or LF line ends"
+	}
 	parsed, err := acme.ParseEmailReply(msg)
 	if err != nil {
 		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedMalformed, "", "")
@@ -393,4 +400,21 @@ func smtpPathAddress(arg string) string {
 		return ""
 	}
 	return normalized
+}
+
+// hasBareLineEnd reports a CR not followed by LF or an LF not preceded by CR.
+func hasBareLineEnd(msg []byte) bool {
+	for i, c := range msg {
+		switch c {
+		case '\n':
+			if i == 0 || msg[i-1] != '\r' {
+				return true
+			}
+		case '\r':
+			if i+1 >= len(msg) || msg[i+1] != '\n' {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -80,6 +80,20 @@ func buildOIDCAuth(o config.OIDC, secure bool, httpClient *http.Client) (api.Opt
 	return api.WithAuth(*cfg), nil
 }
 
+// browserLoginMethods names the browser login methods that are configured.
+func browserLoginMethods(oidcCfg *api.AuthConfig, extra editionseam.TenantAuthConfig) []string {
+	var methods []string
+	for _, m := range []struct {
+		name string
+		cfg  *api.AuthConfig
+	}{{"oidc", oidcCfg}, {"saml", extra.SAML}, {"ldap", extra.LDAP}, {"kerberos", extra.Kerberos}, {"ntlm", extra.NTLM}} {
+		if m.cfg != nil {
+			methods = append(methods, m.name)
+		}
+	}
+	return methods
+}
+
 // buildBrowserAuthWithDirectory builds the browser login options and also
 // returns the licensed SCIM configuration (A73) and the LDAP directory
 // writeback configuration (A83) so the composition can attach their workers.
@@ -113,6 +127,11 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 		if err != nil {
 			return nil, nil, nil, err
 		}
+	}
+	if methods := browserLoginMethods(oidcCfg, extra); len(methods) > 1 && d.Logger != nil {
+		d.Logger.Warn("more than one browser login method is enabled: subjects share one namespace per tenant, "+
+			"so an identity source that lets a user choose their identifier can collide with another source's member (C0065)",
+			"methods", strings.Join(methods, ","))
 	}
 	base := oidcCfg
 	if base == nil {

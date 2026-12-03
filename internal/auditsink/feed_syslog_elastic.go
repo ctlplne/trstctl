@@ -24,6 +24,15 @@ const (
 	ProviderElastic = "elastic"
 )
 
+// maxSyslogMessage is the largest RFC 5424 message a batch may carry. It
+// matches the RELP limit and the receiver's shipped maxMessageSize, so a record
+// the collector would truncate and drop fails the batch visibly instead of
+// being counted delivered.
+const maxSyslogMessage = 128 << 10
+
+// ErrSyslogMessageTooLarge means one audit record rendered above maxSyslogMessage.
+var ErrSyslogMessageTooLarge = errors.New("auditsink: syslog message exceeds the collector limit")
+
 // syslogPRI is facility 13 (log audit) and severity 6 (informational).
 const syslogPRI = "<110>"
 
@@ -42,6 +51,9 @@ func writeSyslogBatch(w io.Writer, records []collectorRecord, times []time.Time)
 			return err
 		}
 		msg := syslogPRI + "1 " + times[i].UTC().Format("2006-01-02T15:04:05.000000Z") + " - trstctl - trstctl-audit - " + string(body)
+		if len(msg) > maxSyslogMessage {
+			return ErrSyslogMessageTooLarge
+		}
 		if _, err := io.WriteString(w, strconv.Itoa(len(msg))+" "+msg); err != nil {
 			return err
 		}

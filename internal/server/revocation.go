@@ -93,6 +93,11 @@ type revocationService struct {
 	// path. See catchUp.
 	catchUpMu   sync.Mutex
 	lastCatchUp time.Time
+
+	// generating serializes CRL generation per tenant for this CA inside the
+	// process, so concurrent revocations cannot reuse a CRL number or publish
+	// a list read before another's revocation committed (C0468).
+	generating sync.Map // tenantID -> chan struct{} (capacity 1)
 }
 
 // ocspCatchUpInterval is the shortest gap between projection catch-ups on the
@@ -361,6 +366,14 @@ func (s *revocationService) generateCRL(ctx context.Context, tenantID string) ([
 // Recovery, manual, and scheduler entry points continue to use generateCRL,
 // which performs the catch-up before entering this helper.
 func (s *revocationService) generateCRLFromCurrentProjection(ctx context.Context, tenantID string) ([]byte, error) {
+	slot, _ := s.generating.LoadOrStore(tenantID, make(chan struct{}, 1))
+	gate := slot.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if pending, err := s.store.PendingCertificateRevocationForCA(ctx, tenantID, s.caID); err != nil {
 		return nil, err
 	} else if pending {
@@ -642,7 +655,10 @@ func (s *revocationService) servedDeltaCRL(ctx context.Context, tenantID string,
 	if err != nil {
 		return nil, err
 	}
-	if !found {
+	// A delta is only valid for the base it leads to the current full CRL
+	// from, and only while it is unexpired (C0469).
+	if !found || delta.ParentNumber == nil || *delta.ParentNumber != full.Number ||
+		(!delta.NextUpdate.IsZero() && !delta.NextUpdate.After(s.now())) {
 		return nil, errCRLNotPublished
 	}
 	return delta.DER, nil

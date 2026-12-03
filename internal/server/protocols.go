@@ -214,7 +214,11 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 	}
 	// Idempotent on (tenant, key): the first enrollment mints + records; a replay
 	// returns the recorded leaf without minting again (AN-5).
-	raw, err := p.idem.Do(ctx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	// The key is bound to the protocol and CSR, so a caller who names
+	// someone else's key gets a conflict instead of that enrollment's
+	// certificate (C0457).
+	binding := crypto.SHA256Hex([]byte(protocolName + "\x00" + string(csrDER)))
+	raw, err := p.idem.DoBound(ctx, tenantID, idemKey, binding, func(ctx context.Context) ([]byte, error) {
 		recovered, err := recoverCertificatesByIssuanceKey(ctx, p.store, p.log, tenantID, idemKey)
 		if err != nil {
 			return nil, err
@@ -238,6 +242,11 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		leafProfile, selectedTTL, err := p.enforceProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl)
 		if err != nil {
 			return nil, err
+		}
+		if selectedProfile == "" {
+			if err := subjectKeyBelowFloor(csrInfo.KeyAlgorithm, csrInfo.KeyBits); err != nil {
+				return nil, err
+			}
 		}
 		if len(csrInfo.DNSNames) == 0 && len(dnsNames) == 1 && dnsNames[0] == csrInfo.CommonName {
 			// Legacy EST/SCEP/CMP enrollments commonly carry only a subject CN.
@@ -694,6 +703,11 @@ func (e enrollerAdapter) Enroll(ctx context.Context, csrDER []byte, profileName,
 	selectedProfile := strings.TrimSpace(profileName)
 	if selectedProfile == "" {
 		selectedProfile = e.issuer.defaultProfile
+	}
+	// An EST client-supplied Idempotency-Key lives in its own namespace: it can
+	// never name a SCEP, CMP, ACME or factory issuance key (C0457).
+	if protocol == "est" && idempotencyKey != "" {
+		idempotencyKey = "est-client:" + idempotencyKey
 	}
 	// This adapter receives the client CSR for simple enrollment. EST server
 	// key generation has a separate interface and does not take this path.

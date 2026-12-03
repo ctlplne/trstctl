@@ -25,12 +25,13 @@ import (
 
 // Verification errors.
 var (
-	ErrWrongTenant       = errors.New("rpverify: record tenant does not match the expected tenant")
-	ErrInclusionRequired = errors.New("rpverify: transparency-log inclusion proof required but missing")
-	ErrInclusionInvalid  = errors.New("rpverify: transparency-log inclusion proof invalid")
-	ErrPreCRQC           = errors.New("rpverify: classical-predecessor record lacks a pre-cryptanalysis-relevance log timestamp")
-	ErrOverlapClosed     = errors.New("rpverify: predecessor credential rejected (overlap window closed / fail-closed)")
-	ErrStrengthRefusal   = errors.New("rpverify: weaker-class succession rejected (no valid break-glass authorization)")
+	ErrWrongTenant         = errors.New("rpverify: record tenant does not match the expected tenant")
+	ErrRecordOutsideWindow = errors.New("rpverify: the head succession record is outside its signed validity window")
+	ErrInclusionRequired   = errors.New("rpverify: transparency-log inclusion proof required but missing")
+	ErrInclusionInvalid    = errors.New("rpverify: transparency-log inclusion proof invalid")
+	ErrPreCRQC             = errors.New("rpverify: classical-predecessor record lacks a pre-cryptanalysis-relevance log timestamp")
+	ErrOverlapClosed       = errors.New("rpverify: predecessor credential rejected (overlap window closed / fail-closed)")
+	ErrStrengthRefusal     = errors.New("rpverify: weaker-class succession rejected (no valid break-glass authorization)")
 )
 
 // EpochStore is the caller-supplied durable last-accepted-epoch state per identity
@@ -65,7 +66,16 @@ type Options struct {
 	// a valid, request-bound break-glass token this key signed. Empty => any
 	// weaker-class succession is rejected (fail-closed).
 	BreakGlassAuthorityDER []byte
+
+	// VerifyAt is the verification time in unix seconds. When non-zero, the
+	// head record's signed NotBefore/NotAfter window must contain it (within
+	// WindowSkewSeconds), and every record must carry a window that ends
+	// after it begins (N0267). Zero keeps the window unchecked.
+	VerifyAt int64
 }
+
+// WindowSkewSeconds is the clock-skew allowance applied to the validity window.
+const WindowSkewSeconds = 300
 
 // Input is everything the relying party needs, supplied by the caller (no network
 // fetch): the genesis anchor + trust-root key, the succession chain, and optional
@@ -137,6 +147,21 @@ func Verify(in Input, store EpochStore, opts Options) (Result, error) {
 		if opts.RequireInclusion {
 			if err := verifyInclusion(rec, in.Inclusion[i], opts); err != nil {
 				return Result{}, err
+			}
+		}
+	}
+
+	if opts.VerifyAt != 0 {
+		for i, rec := range in.Chain {
+			f := rec.Fields
+			if f.NotAfter != 0 && f.NotAfter <= f.NotBefore {
+				return Result{}, fmt.Errorf("%w: record %d window ends before it begins", ErrRecordOutsideWindow, i)
+			}
+		}
+		if n := len(in.Chain); n > 0 {
+			f := in.Chain[n-1].Fields
+			if opts.VerifyAt+WindowSkewSeconds < f.NotBefore || (f.NotAfter != 0 && opts.VerifyAt-WindowSkewSeconds > f.NotAfter) {
+				return Result{}, fmt.Errorf("%w: epoch %d", ErrRecordOutsideWindow, f.Epoch)
 			}
 		}
 	}

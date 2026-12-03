@@ -2072,6 +2072,8 @@ and wipes buffers. A missing requested key sets the CR to `Error` before a
 workload rollout. `Ready` reports a successful template patch; check workload
 pod readiness separately for sidecar runtime failures.
 
+To make a `TrstctlControlPlane` that omits `spec.image` deploy a pinned image instead of the mutable default tag, set the operator's `--control-plane-image=<image>@sha256:<digest>` (or `TRSTCTL_OPERATOR_CONTROL_PLANE_IMAGE`).
+
 To enable SecretInjection, configure the operator's
 `--secret-injection-agent-image=<image>@sha256:<digest>`. The source Secret and
 the target workload must each carry the top-level annotation

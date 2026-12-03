@@ -205,6 +205,8 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 			d.NotificationChannels = opts.notificationChannels
 		}
 		d.Protocols.SSH = config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}
+		// A registered SSH target answers to protocols.ssh_user_principals (C0071).
+		d.Protocols.SSHUserPrincipals = []string{"alice"}
 		wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
 		if opts.mysqlVaulted {
 			d.EnableSecretsAPI = true

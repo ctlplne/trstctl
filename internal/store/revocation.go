@@ -404,13 +404,19 @@ func (s *Store) CRLDueForRegeneration(ctx context.Context, tenantID, caID string
 	if !crl.NextUpdate.After(now.Add(lead)) {
 		return true, nil
 	}
+	// Due when a revocation is newer than the list, or when the list's count
+	// differs from the revoked rows. The count is the predicate the serving
+	// gate refuses on, so a list that omits a committed revocation is
+	// repaired even when its this_update is later than that revocation (C0529).
 	var stale bool
 	err = s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
 		  SELECT 1 FROM ca_issued_certs
 		   WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at > $3
-		)`, []any{tenantID, caID, crl.ThisUpdate}, func(row pgx.Row) error {
-		return row.Scan(&stale)
-	})
+		) OR (SELECT count(*) FROM ca_issued_certs
+		   WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> $4`,
+		[]any{tenantID, caID, crl.ThisUpdate, int64(crl.RevokedCount)}, func(row pgx.Row) error {
+			return row.Scan(&stale)
+		})
 	return stale, err
 }
 

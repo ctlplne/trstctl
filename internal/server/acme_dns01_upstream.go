@@ -138,6 +138,12 @@ func (s *upstreamACMEDNS01Solver) publishTXT(ctx context.Context, tenantID, iden
 	if tenantID == "" || base == "" || strings.Contains(base, "*") || recordName == "" || value == "" {
 		return nil, errors.New("server: a domain validation record needs a tenant, a name (at most one leading wildcard), a record and a value")
 	}
+	// C0390: the vendor names the record, so it is bound to the identifier
+	// that consent, wildcard policy and CAA were evaluated for.
+	recordName, err := boundVendorDCVRecord(base, recordName, value)
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := s.automation.selectProviderConfigForUpstream(ctx, tenantID, identifier)
 	if err != nil {
 		return nil, err
@@ -162,6 +168,42 @@ func (s *upstreamACMEDNS01Solver) publishTXT(ctx context.Context, tenantID, iden
 		return nil, err
 	}
 	return retract, nil
+}
+
+// maxVendorDCVValueBytes bounds a vendor-supplied TXT value (one DNS
+// character-string).
+const maxVendorDCVValueBytes = 255
+
+// boundVendorDCVRecord checks that a vendor-named validation record sits
+// directly under the validated base name with an underscore-prefixed leading
+// label (for example _dnsauth.<base>), and that its value is short printable
+// ASCII. It returns the normalized record name (C0390).
+func boundVendorDCVRecord(base, recordName, value string) (string, error) {
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(recordName)), ".")
+	prefix, ok := strings.CutSuffix(name, "."+base)
+	if !ok || prefix == "" || prefix[0] != '_' {
+		return "", fmt.Errorf("server: the vendor's validation record %q is not an underscore-prefixed name under %s", recordName, base)
+	}
+	for _, label := range strings.Split(prefix, ".") {
+		if label == "" || len(label) > 63 {
+			return "", fmt.Errorf("server: the vendor's validation record %q has an invalid label", recordName)
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return "", fmt.Errorf("server: the vendor's validation record %q has an invalid label", recordName)
+			}
+		}
+	}
+	if len(value) > maxVendorDCVValueBytes {
+		return "", fmt.Errorf("server: the vendor's validation value exceeds %d bytes", maxVendorDCVValueBytes)
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x20 || value[i] > 0x7e {
+			return "", errors.New("server: the vendor's validation value is not printable ASCII")
+		}
+	}
+	return name, nil
 }
 
 // dns01DefaultPropagation is the propagation budget of a provider config that

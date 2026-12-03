@@ -3,6 +3,8 @@
 package terraformprovider
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -29,6 +31,21 @@ func idempotencySeed(v types.String, parts ...string) string {
 		return seed
 	}
 	return stableIdempotencyKey(append([]string{"seed"}, parts...)...)
+}
+
+// createIdempotencySeed is the seed for a create. A seed the user set is kept;
+// otherwise it is drawn fresh per resource instance, so replacing, tainting or
+// re-creating a resource is a new command instead of a replay of the old
+// certificate or secret within the server's idempotency retention (N0084).
+func createIdempotencySeed(v types.String) (string, error) {
+	if seed := strings.TrimSpace(optionalString(v)); seed != "" {
+		return seed, nil
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("draw idempotency seed: %w", err)
+	}
+	return "tf-seed-" + hex.EncodeToString(b[:]), nil
 }
 
 func parseRawJSON(s string) (json.RawMessage, error) {

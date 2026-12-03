@@ -174,7 +174,17 @@ var (
 	// closing structure and never reached the quoted value). The separator and the
 	// value are constrained to the SAME line ([ \t], not \s) so a bare section
 	// header like `credentials:\n` does not greedily swallow the next line's key.
-	secretKV = regexp.MustCompile(`(?i)\b(passphrase|password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|secret[_-]?key|credential[s]?|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|token|key)\b["']?[ \t]*[=:][ \t]*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|` + "`" + `[^` + "`" + `]*` + "`" + `|[^\s,;]+)`)
+	secretKV = regexp.MustCompile(`(?i)\b[A-Za-z0-9_.-]*?(passphrase|password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|secret[_-]?key|credential[s]?|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|token|key)\b["']?[ \t]*[=:][ \t]*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|` + "`" + `[^` + "`" + `]*` + "`" + `|[^\s,;]+)`)
+
+	// Command-line secret flags (--password X, --token=X) and HTTP Basic
+	// credentials, neither of which is a key=value assignment.
+	flagSecret = regexp.MustCompile(`(?i)(?:^|[ \t])--?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)(?:[ \t]+|=)[^\s]+`)
+	basicAuth  = regexp.MustCompile(`(?i)authorization[ \t]*[:=][ \t]*basic[ \t]+[^\s]+`)
+
+	// Base64url runs (the - and _ alphabet) are only treated as key material
+	// when they mix digits, upper and lower case, so identifiers, UUIDs and
+	// kebab-case words are left alone.
+	longBase64URL = regexp.MustCompile(`[A-Za-z0-9+/_-]{24,}={0,2}`)
 
 	// Common secret-bearing connection strings (postgres://user:pass@host, etc.):
 	// redact the whole URI when it carries userinfo with a password.
@@ -208,7 +218,15 @@ func DefaultRedactor(prompt string) string {
 	out = awsSecret.ReplaceAllString(out, "[REDACTED-SECRET]")
 	out = awsKeyID.ReplaceAllString(out, "[REDACTED-AWS-KEY]")
 	out = connString.ReplaceAllString(out, "[REDACTED-URI]")
+	out = basicAuth.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = flagSecret.ReplaceAllString(out, " [REDACTED-SECRET]")
 	out = secretKV.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = longBase64URL.ReplaceAllStringFunc(out, func(run string) string {
+		if mixedClasses(run) {
+			return "[REDACTED]"
+		}
+		return run
+	})
 	out = longBase64.ReplaceAllString(out, "[REDACTED]")
 	out = longHex.ReplaceAllString(out, "[REDACTED]")
 	return out
@@ -232,7 +250,7 @@ func StructuredSecret(s string) (string, bool) {
 		{"a private key", privatePEM}, {"a JWT", jwt}, {"a trstctl API token", trstToken},
 		{"a vendor token", vendorOpaqueToken}, {"a bearer credential", bearer}, {"an AWS secret key", awsSecret},
 		{"an AWS access key ID", awsKeyID}, {"a connection string with a password", connString},
-		{"a secret assignment", secretKV},
+		{"a secret assignment", secretKV}, {"a secret flag", flagSecret}, {"a basic credential", basicAuth},
 	} {
 		if shape.re.MatchString(s) {
 			return shape.name, true
@@ -255,7 +273,32 @@ var residualHighEntropy = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}|\b[0-9a-f
 // never receives a prompt that still matches a high-entropy detector. The
 // [REDACTED] markers themselves are plain words and never match.
 func ResidualSecret(prompt string) bool {
-	return residualHighEntropy.MatchString(prompt) || vendorOpaqueToken.MatchString(prompt)
+	if residualHighEntropy.MatchString(prompt) || vendorOpaqueToken.MatchString(prompt) {
+		return true
+	}
+	for _, run := range longBase64URL.FindAllString(prompt, -1) {
+		if mixedClasses(run) {
+			return true
+		}
+	}
+	return false
+}
+
+// mixedClasses reports whether s holds a digit, an upper-case and a lower-case
+// letter: the shape of random base64url material, not of a word or identifier.
+func mixedClasses(s string) bool {
+	var digit, upper, lower bool
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= '0' && c <= '9':
+			digit = true
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+			lower = true
+		}
+	}
+	return digit && upper && lower
 }
 
 // CloudModel and LocalModel are reference providers over a Completer seam (an HTTP

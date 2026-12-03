@@ -26,12 +26,14 @@ const requestHistoryOperationWaitLimit = 15 * time.Second
 func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done := make(chan struct{})
+		returned := false
 		// A request never waits out another tenant's history rewrite on its
 		// worker: past this limit it answers 503 and is retried (C0140).
 		r = r.WithContext(store.WithHistoryOperationWaitLimit(r.Context(), requestHistoryOperationWaitLimit))
 		err := set.Submit(subsystem, func() {
 			defer close(done)
 			next.ServeHTTP(w, r)
+			returned = true
 		})
 		if err != nil {
 			var rej *bulkhead.Rejected
@@ -42,6 +44,11 @@ func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) htt
 			return
 		}
 		<-done
+		if !returned {
+			// The pool recovered a handler panic. Without this the
+			// connection would answer an implicit empty 200 (C0478).
+			_ = problem.New(http.StatusInternalServerError, "internal error").Write(w)
+		}
 	})
 }
 

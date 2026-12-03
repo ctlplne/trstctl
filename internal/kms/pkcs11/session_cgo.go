@@ -214,6 +214,9 @@ func (s *moduleSession) generateKeyWithID(alg crypto.Algorithm, keyID []byte) (s
 		if existing != alg {
 			return "", nil, fmt.Errorf("pkcs11: operation object %q holds a %s key, not %s", handle, existing, alg)
 		}
+		if err := s.requireGeneratedCustodyLocked(handle, priv); err != nil {
+			return "", nil, err
+		}
 		s.handles[handle] = objectPair{public: pub, private: priv, alg: existing}
 		return handle, der, nil
 	}
@@ -272,7 +275,7 @@ func (s *moduleSession) generateKeyWithID(alg crypto.Algorithm, keyID []byte) (s
 		existingPub, existingPriv, lookupErr := s.findObjectsByIDLocked(handle, keyID)
 		if lookupErr == nil && existingPub != 0 && existingPriv != 0 {
 			der, existing, readErr := s.publicKeyLocked(existingPub)
-			if readErr == nil && existing == alg {
+			if readErr == nil && existing == alg && s.requireGeneratedCustodyLocked(handle, existingPriv) == nil {
 				s.handles[handle] = objectPair{public: existingPub, private: existingPriv, alg: existing}
 				return handle, der, nil
 			}
@@ -288,6 +291,36 @@ func (s *moduleSession) generateKeyWithID(alg crypto.Algorithm, keyID []byte) (s
 	}
 	s.handles[handle] = objectPair{public: pub, private: priv, alg: got}
 	return handle, der, nil
+}
+
+// requireGeneratedCustodyLocked refuses to adopt a pre-existing private key
+// that is not what this module generates: sensitive, non-extractable, created
+// on the token (CKA_LOCAL) and usable for signing. The object id is derived from
+// the operation id alone, so without this check an object planted under that id
+// would be adopted as an HSM-custodied key (N0203).
+func (s *moduleSession) requireGeneratedCustodyLocked(handle string, priv p11.ObjectHandle) error {
+	want := []struct {
+		attr uint
+		name string
+		val  bool
+	}{
+		{p11.CKA_SENSITIVE, "sensitive", true}, {p11.CKA_EXTRACTABLE, "extractable", false},
+		{p11.CKA_LOCAL, "generated on the token", true}, {p11.CKA_SIGN, "usable for signing", true},
+	}
+	template := make([]*p11.Attribute, len(want))
+	for i, w := range want {
+		template[i] = p11.NewAttribute(w.attr, nil)
+	}
+	got, err := s.ctx.GetAttributeValue(s.session, priv, template)
+	if err != nil || len(got) != len(want) {
+		return fmt.Errorf("pkcs11: cannot read the custody attributes of operation object %q", handle)
+	}
+	for i, w := range want {
+		if got[i].Type != w.attr || len(got[i].Value) != 1 || (got[i].Value[0] != 0) != w.val {
+			return fmt.Errorf("pkcs11: operation object %q is not a token-generated %s key (attribute %s)", handle, "signing", w.name)
+		}
+	}
+	return nil
 }
 
 // publicKeyLocked reads a public object's key type and its PKIX DER: an RSA

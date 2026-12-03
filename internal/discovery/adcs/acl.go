@@ -45,12 +45,20 @@ type EnrollmentACL struct {
 	Allowed        []string `json:"allowed"`
 	Denied         []string `json:"denied"`
 	UnassessedACEs int      `json:"unassessed_aces"`
+	// AllowPrecedesDeny names trustees whose enrollment allow comes before a
+	// deny for the same SID in the DACL. Windows evaluates ACEs in order, so
+	// the earlier allow still grants enrollment and the later deny does not
+	// remove it (N0157).
+	AllowPrecedesDeny []string `json:"allow_precedes_deny,omitempty"`
 }
 
 func (a EnrollmentACL) DirectPrincipals() []string {
 	denied := map[string]bool{}
 	for _, sid := range a.Denied {
 		denied[sid] = true
+	}
+	for _, sid := range a.AllowPrecedesDeny {
+		delete(denied, sid)
 	}
 	out := make([]string, 0, len(a.Allowed))
 	for _, sid := range a.Allowed {
@@ -118,6 +126,7 @@ func EnrollmentACLFromSecurityDescriptor(raw []byte) (*EnrollmentACL, error) {
 	acl = acl[:aclSize]
 	allowed := make(map[string]struct{}, aceCount)
 	denied := make(map[string]struct{}, aceCount)
+	allowFirst := map[string]struct{}{}
 	unassessed := 0
 	offset := 8
 	for i := 0; i < aceCount; i++ {
@@ -152,10 +161,18 @@ func EnrollmentACLFromSecurityDescriptor(raw []byte) (*EnrollmentACL, error) {
 		if err != nil {
 			return nil, fmt.Errorf("ACE %d trustee: %w", i, err)
 		}
+		// Windows evaluates the DACL in order and the first ACE that applies to
+		// a trustee decides: an allow that precedes a deny for the same SID
+		// still grants enrollment (N0157).
+		_, alreadyAllowed := allowed[sid]
+		_, alreadyDenied := denied[sid]
 		if deny {
 			denied[sid] = struct{}{}
+			if alreadyAllowed {
+				allowFirst[sid] = struct{}{}
+			}
 		}
-		if grant {
+		if grant && !alreadyDenied {
 			allowed[sid] = struct{}{}
 		}
 	}
@@ -169,6 +186,10 @@ func EnrollmentACLFromSecurityDescriptor(raw []byte) (*EnrollmentACL, error) {
 	for sid := range denied {
 		result.Denied = append(result.Denied, sid)
 	}
+	for sid := range allowFirst {
+		result.AllowPrecedesDeny = append(result.AllowPrecedesDeny, sid)
+	}
+	sort.Strings(result.AllowPrecedesDeny)
 	sort.Strings(result.Allowed)
 	sort.Strings(result.Denied)
 	return result, nil

@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/objectstore"
@@ -129,14 +131,14 @@ func (s *pamService) placeRecordingChunkTotals(ctx context.Context, tx pgx.Tx, t
 		return recordingPlace{}, recordingTotals{}, errRecordingClosed
 	}
 	if p.Conflicts > 0 {
-		return recordingPlace{}, recordingTotals{}, errors.New("recording chunk has conflicting stored and staged copies")
+		return recordingPlace{}, recordingTotals{}, recordingRefusal{errors.New("recording chunk has conflicting stored and staged copies")}
 	}
 	place := recordingPlace{ord: p.StoredChunks, chainHead: p.StoredHead}
 	if p.StagedCount > 0 {
 		// Staged chunks follow the stored ones without a gap; the earliest may
 		// overlap a stored chunk whose staged row is not removed yet.
 		if p.StagedMinOrd > p.StoredChunks || p.StagedMaxOrd-p.StagedMinOrd+1 != p.StagedCount {
-			return recordingPlace{}, recordingTotals{}, errors.New("recording chunk places are not contiguous")
+			return recordingPlace{}, recordingTotals{}, recordingRefusal{errors.New("recording chunk places are not contiguous")}
 		}
 		if p.StagedMaxOrd >= p.StoredChunks {
 			place = recordingPlace{ord: p.StagedMaxOrd + 1, chainHead: p.StagedHead}
@@ -144,14 +146,30 @@ func (s *pamService) placeRecordingChunkTotals(ctx context.Context, tx pgx.Tx, t
 	}
 	if p.Known {
 		if p.KnownSHA256 != sumHex {
-			return recordingPlace{}, recordingTotals{}, fmt.Errorf("chunk %d of attempt %d was already accepted with other content", seq, attempt)
+			return recordingPlace{}, recordingTotals{}, recordingRefusal{fmt.Errorf("chunk %d of attempt %d was already accepted with other content", seq, attempt)}
 		}
 		return recordingPlace{}, recordingTotals{}, errRecordingChunkKnown
 	}
 	if seq != p.NextSeq {
-		return recordingPlace{}, recordingTotals{}, fmt.Errorf("chunk %d of attempt %d is out of order (expected %d)", seq, attempt, p.NextSeq)
+		return recordingPlace{}, recordingTotals{}, recordingRefusal{fmt.Errorf("chunk %d of attempt %d is out of order (expected %d)", seq, attempt, p.NextSeq)}
 	}
 	return place, recordingTotals{bytes: p.StoredBytes + p.StagedBytes, staged: p.StagedCount}, nil
+}
+
+// recordingRefusal marks a permanent refusal of a chunk: the gateway must stop
+// the recording. Every other upload failure is transient and answered as
+// unavailable so the gateway retries it (C0473).
+type recordingRefusal struct{ error }
+
+func (r recordingRefusal) Unwrap() error { return r.error }
+
+// recordingUploadStatus maps a chunk-storage failure to its gRPC status.
+func recordingUploadStatus(err error) error {
+	var refusal recordingRefusal
+	if errors.As(err, &refusal) {
+		return status.Errorf(codes.FailedPrecondition, "store the recording chunk: %v", err)
+	}
+	return status.Errorf(codes.Unavailable, "store the recording chunk: %v", err)
 }
 
 // stageRecordingChunk records one sealed chunk and its outbox entry at the

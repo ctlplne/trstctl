@@ -805,6 +805,8 @@ A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is
 
 ## See also
 
+A relying party can pass a verification time to the succession verifier, which then rejects a head record outside its signed validity window.
+
 [Issuance & certificate authorities](issuance-and-cas.md) ·
 [Observability & risk](observability-and-risk.md) (the CBOM source) ·
 [Configuration](../configuration.md) · [Operations & resilience](../operations.md) ·

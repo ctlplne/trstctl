@@ -126,3 +126,18 @@ func TestMetricsEndpointSamplesBulkheadStats(t *testing.T) {
 		}
 	}
 }
+
+// TestC0478BulkheadPanicAnswers500: a handler panic recovered by the pool must
+// not leave an implicit empty 200; the client gets a 500 problem response.
+func TestC0478BulkheadPanicAnswers500(t *testing.T) {
+	set := bulkhead.NewSet(bulkhead.Config{Name: "api", Workers: 1, Queue: 1})
+	defer set.Close()
+	h := bulkheadHandler(set, "api", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("decoder panic")
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/scep", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panicking handler answered %d, want 500", rec.Code)
+	}
+}

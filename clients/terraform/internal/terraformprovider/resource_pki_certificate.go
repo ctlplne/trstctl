@@ -159,6 +159,11 @@ func (r *pkiCertificateResource) issue(ctx context.Context, plan pkiCertificateR
 	}
 	nonce := optionalString(plan.ReissueNonce)
 	seed := idempotencySeed(plan.IdempotencyKey, "pki_certificate", commonName)
+	if operation == "create" {
+		if seed, err = createIdempotencySeed(plan.IdempotencyKey); err != nil {
+			return PKISecret{}, "", 0, err
+		}
+	}
 	key := stableIdempotencyKey(seed, "pki_certificate", operation, commonName, strconv.FormatInt(ttl, 10), nonce)
 	issued, err := r.client.IssuePKISecret(ctx, commonName, ttl, key)
 	return issued, seed, ttl, err

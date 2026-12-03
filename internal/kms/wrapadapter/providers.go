@@ -286,6 +286,12 @@ func (p *azureProvider) unwrap(ctx context.Context, _ string, meta, wrapped []by
 	if !ok || !azurekv.ValidWrapAlgorithm(string(algorithm)) || len(version) == 0 {
 		return nil, errors.New("the wrapped data key's Key Vault metadata is malformed")
 	}
+	// The frame is unauthenticated, so its algorithm is only a claim: unwrap
+	// under the configured algorithm alone, never one a writer of the frame
+	// picked (N0205).
+	if string(algorithm) != p.algorithm {
+		return nil, errors.New("the wrapped data key was not wrapped under the configured Key Vault algorithm")
+	}
 	return p.backend.UnwrapDataKey(ctx, p.name, string(version), string(algorithm), wrapped)
 }
 

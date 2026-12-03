@@ -32,6 +32,7 @@ package email
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/mail"
@@ -84,6 +85,25 @@ func WithAuth(username, password string) Option {
 			rs.plain = &plainCredentials{username: username, password: []byte(password)}
 		}
 	}
+}
+
+// WithRequireTLS makes the default sender refuse a relay that does not offer
+// STARTTLS, unless the relay is on the loopback interface. An operator who must
+// use a plaintext relay on a trusted network leaves the option off.
+func WithRequireTLS() Option {
+	return func(c *Channel) {
+		if rs, ok := c.sender.(*realSender); ok {
+			rs.requireTLS = !isLocalhost(hostOf(rs.addr))
+		}
+	}
+}
+
+// RequireTLS applies the same rule to a sender built by NewRelaySender.
+func RequireTLS(s Sender) Sender {
+	if rs, ok := s.(*realSender); ok {
+		rs.requireTLS = !isLocalhost(hostOf(rs.addr))
+	}
+	return s
 }
 
 // WithNamedRecipients lets the channel address one person (A258-L2): an alert
@@ -220,6 +240,10 @@ type realSender struct {
 	addr  string
 	from  string
 	plain *plainCredentials // nil unless WithAuth or a relay password set it (AN-8)
+	// requireTLS refuses to send unless the relay offers STARTTLS, so an
+	// on-path attacker cannot strip it from the cleartext EHLO reply and read
+	// the message (N0209).
+	requireTLS bool
 }
 
 // plainCredentials are SMTP PLAIN credentials; the password stays bytes.
@@ -269,6 +293,8 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 		if err := session.startTLS(); err != nil {
 			return err
 		}
+	} else if s.requireTLS {
+		return errors.New("SMTP relay does not offer STARTTLS and plaintext relay is not allowed")
 	}
 	if s.plain != nil {
 		if !session.extension("AUTH") {

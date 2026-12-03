@@ -61,6 +61,9 @@ type Report struct {
 	CustomRules   bool
 	Capabilities  []string
 	Findings      []Finding
+	// Truncated means the scanner reported more findings than a run keeps
+	// (MaxFindingsPerRun); the rest were dropped, not scanned clean.
+	Truncated bool
 }
 
 // Plan is the effect-free, filesystem-validated description of one future
@@ -396,13 +399,17 @@ func (r *GitleaksRunner) ScanWithOptions(ctx context.Context, target string, opt
 		}
 		return Report{}, fmt.Errorf("secretscan: gitleaks failed: %w%s", err, stderr.suffix())
 	}
-	data, err := os.ReadFile(reportPath) // #nosec G304 -- reads the report file this process asked gitleaks to write in its own tempdir (CWE-22)
+	data, err := readBoundedReport(reportPath)
 	if err != nil {
-		return Report{}, fmt.Errorf("secretscan: read gitleaks report: %w", err)
+		return Report{}, err
 	}
 	findings, err := ParseGitleaks(data)
 	if err != nil {
 		return Report{}, err
+	}
+	truncated := false
+	if len(findings) > MaxFindingsPerRun {
+		findings, truncated = findings[:MaxFindingsPerRun], true
 	}
 	relativizeFindings(findings, targetRoot)
 	// A config extends the default rule set with trstctl's own rules (P14-L4)
@@ -425,7 +432,31 @@ func (r *GitleaksRunner) ScanWithOptions(ctx context.Context, target string, opt
 		CustomRules:   customRules,
 		Capabilities:  ScanCapabilities(mode, customRules),
 		Findings:      findings,
+		Truncated:     truncated,
 	}, nil
+}
+
+// MaxFindingsPerRun bounds the findings one scan keeps. Repository content
+// chooses how many lines match, and every kept finding costs the consumer file
+// reads and an event, so an unbounded report is a work amplifier (M0062).
+const MaxFindingsPerRun = 5000
+
+const maxGitleaksReportBytes = 64 << 20
+
+func readBoundedReport(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- the report file this process asked gitleaks to write in its own tempdir (CWE-22)
+	if err != nil {
+		return nil, fmt.Errorf("secretscan: read gitleaks report: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitleaksReportBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("secretscan: read gitleaks report: %w", err)
+	}
+	if len(data) > maxGitleaksReportBytes {
+		return nil, fmt.Errorf("secretscan: gitleaks report exceeds %d bytes", maxGitleaksReportBytes)
+	}
+	return data, nil
 }
 
 // NormalizeScanMode accepts the wire values used by the API and CLI docs.

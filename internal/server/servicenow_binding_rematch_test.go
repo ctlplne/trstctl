@@ -53,13 +53,13 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 			bindings: changed(func(b *api.ServiceNowBinding) {
 				b.InstanceURL += "/"
 				b.TokenRef = "  " + ref + " "
-				b.PrivateEgressCIDRs = []string{"192.0.2.0/24", sinkCIDR}
+				b.PrivateEgressCIDRs = []string{"10.250.0.0/24", sinkCIDR}
 			})},
 		{name: "a withdrawn binding", rowPrivate: true, refusal: rematch,
 			bindings: []api.ServiceNowBinding{{InstanceURL: "https://cr008.service-now.example", TokenRef: ref}}},
 		{name: "no bindings at all", rowPrivate: true, refusal: rematch},
 		{name: "a narrowed private grant", rowPrivate: true, refusal: "refusing to connect to a non-public address", dialed: true,
-			bindings: changed(func(b *api.ServiceNowBinding) { b.PrivateEgressCIDRs = []string{"192.0.2.0/24"} })},
+			bindings: changed(func(b *api.ServiceNowBinding) { b.PrivateEgressCIDRs = []string{"10.250.0.0/24"} })},
 		{name: "a binding made relay-only", rowPrivate: true, refusal: rematch,
 			bindings: changed(func(b *api.ServiceNowBinding) { b.RelayOnly = true })},
 		{name: "a binding that names another token", rowPrivate: true, refusal: rematch,

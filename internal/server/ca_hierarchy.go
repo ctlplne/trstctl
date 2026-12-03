@@ -994,6 +994,13 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	if err := refuseCompromisedLeafKey(ctx, h.store, tenantID, req.CSRDER); err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
+	if req.ProfileName == "" {
+		if info, err := crypto.InspectCSR(req.CSRDER); err == nil {
+			if err := subjectKeyBelowFloor(info.KeyAlgorithm, info.KeyBits); err != nil {
+				return api.CAIssuedLeaf{}, fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)
+			}
+		}
+	}
 	signer, err := h.signerForAuthority(ctx, ca)
 	if err != nil {
 		return api.CAIssuedLeaf{}, err

@@ -53,6 +53,7 @@ func main() {
 	logLevel := flag.String("log-level", "info", "log level: debug | info | warn | error")
 	secretSyncControlPlaneURL := flag.String("secret-sync-control-plane-url", "", "operator-approved HTTPS origin for SecretSync requests (required to enable SecretSync)")
 	secretInjectionAgentImage := flag.String("secret-injection-agent-image", "", "operator-approved digest-pinned trstctl-agent image (required to enable SecretInjection)")
+	controlPlaneImage := flag.String("control-plane-image", os.Getenv("TRSTCTL_OPERATOR_CONTROL_PLANE_IMAGE"), "digest-pinned trstctl image a TrstctlControlPlane that omits spec.image deploys (default: the built-in mutable tag)")
 	flag.Parse()
 
 	if *showVersion {
@@ -81,6 +82,10 @@ func main() {
 
 	r := operator.NewReconciler(client)
 	if err := r.ConfigureSecretSyncControlPlaneURL(*secretSyncControlPlaneURL); err != nil {
+		fmt.Fprintln(os.Stderr, "trstctl-operator:", err)
+		os.Exit(1)
+	}
+	if err := r.ConfigureControlPlaneImage(*controlPlaneImage); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-operator:", err)
 		os.Exit(1)
 	}

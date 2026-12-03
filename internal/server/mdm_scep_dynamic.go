@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	mdmchallenge "trstctl.com/trstctl/internal/mdm/challenge"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -31,6 +32,8 @@ const (
 	mdmSCEPChallengeBucket   = "mdm-scep-challenge"
 	mdmSCEPChallengeCapacity = 120.0
 	mdmSCEPChallengeRefill   = 2.0 // tokens per second
+	// Pre-authentication budget per (client address, policy).
+	mdmSCEPChallengeSourcePerMinute = 120
 )
 
 // mdmSCEPDynamicPolicy loads one enabled hmac-dynamic policy of the tenant and
@@ -92,8 +95,18 @@ func (s *Server) mdmSCEPChallengePage(tenantID string, keyWrapper sealKeyWrapper
 			mdmSCEPChallengeUnauthorized(w)
 			return
 		}
+		policyID := r.PathValue("policy")
+		if _, err := uuid.Parse(policyID); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		// Brute-force guard: keyed by client address and policy, so
+		// unauthenticated traffic cannot spend the budget the legitimate MDM
+		// uses (C0155). The per-tenant bucket is charged only after the
+		// credential verifies, below.
 		if s.store != nil {
-			allowed, retryAfter, err := s.store.RateLimitTake(ctx, tenantID, mdmSCEPChallengeBucket, mdmSCEPChallengeCapacity, mdmSCEPChallengeRefill)
+			source := crypto.SHA256Hex([]byte("mdm-scep-challenge|" + policyID + "|" + netsec.ClientIP(r)))
+			allowed, retryAfter, err := s.store.RateLimitTakeSCEPSource(ctx, tenantID, source, mdmSCEPChallengeSourcePerMinute, time.Minute)
 			if err != nil {
 				http.Error(w, "challenge service unavailable", http.StatusServiceUnavailable)
 				return
@@ -104,7 +117,7 @@ func (s *Server) mdmSCEPChallengePage(tenantID string, keyWrapper sealKeyWrapper
 				return
 			}
 		}
-		policy, err := s.mdmSCEPDynamicPolicy(ctx, tenantID, r.PathValue("policy"), keyWrapper)
+		policy, err := s.mdmSCEPDynamicPolicy(ctx, tenantID, policyID, keyWrapper)
 		if errors.Is(err, mdmchallenge.ErrDynamicChallengePolicy) {
 			http.NotFound(w, r)
 			return
@@ -122,6 +135,18 @@ func (s *Server) mdmSCEPChallengePage(tenantID string, keyWrapper sealKeyWrapper
 		if !crypto.ConstantTimeEqual(crypto.SHA256Sum(presented), crypto.SHA256Sum(policy.Credential)) {
 			mdmSCEPChallengeUnauthorized(w)
 			return
+		}
+		if s.store != nil {
+			allowed, retryAfter, err := s.store.RateLimitTake(ctx, tenantID, mdmSCEPChallengeBucket, mdmSCEPChallengeCapacity, mdmSCEPChallengeRefill)
+			if err != nil {
+				http.Error(w, "challenge service unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
+				http.Error(w, "too many challenge requests", http.StatusTooManyRequests)
+				return
+			}
 		}
 		token, _, err := mdmchallenge.IssueDynamic(tenantID, policy, time.Now())
 		if err != nil {

@@ -376,3 +376,26 @@ func goRoot(t *testing.T) string {
 	}
 	return root
 }
+
+// N0267: the head record's signed validity window is checked against the
+// verification time when one is supplied.
+func TestN0267RPVerifyChecksSuccessionWindow(t *testing.T) {
+	sc := mustChain(t)
+	opts := rpverify.Options{ExpectedTenant: tenant}
+	opts.VerifyAt = 5000 // inside 1000..1000000
+	if _, err := rpverify.Verify(input(sc), newMemEpoch(), opts); err != nil {
+		t.Fatalf("a time inside the window was rejected: %v", err)
+	}
+	opts.VerifyAt = 2000000 // after NotAfter
+	if _, err := rpverify.Verify(input(sc), newMemEpoch(), opts); !errors.Is(err, rpverify.ErrRecordOutsideWindow) {
+		t.Fatalf("a time past NotAfter = %v, want ErrRecordOutsideWindow", err)
+	}
+	opts.VerifyAt = 10 // before NotBefore
+	if _, err := rpverify.Verify(input(sc), newMemEpoch(), opts); !errors.Is(err, rpverify.ErrRecordOutsideWindow) {
+		t.Fatalf("a time before NotBefore = %v, want ErrRecordOutsideWindow", err)
+	}
+	opts.VerifyAt = 0
+	if _, err := rpverify.Verify(input(sc), newMemEpoch(), opts); err != nil {
+		t.Fatalf("an unset verification time must not check the window: %v", err)
+	}
+}

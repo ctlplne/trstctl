@@ -159,6 +159,9 @@ spec:
           command: ["/usr/local/bin/trstctl-operator"]
           # Add --secret-sync-control-plane-url=https://<trusted-origin> when
           # enabling SecretSync; the custom resource URL must match it.
+          # Add --control-plane-image=<image>@sha256:<digest> (or set
+          # TRSTCTL_OPERATOR_CONTROL_PLANE_IMAGE) so a TrstctlControlPlane that
+          # omits spec.image deploys a pinned image, not the mutable default tag.
           # Add --secret-injection-agent-image=<image>@sha256:<digest> when
           # enabling SecretInjection; the custom resource cannot choose an image.
           args: ["--leader-elect", "--leader-lease=trstctl-operator"]

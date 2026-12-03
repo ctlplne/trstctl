@@ -69,7 +69,7 @@ func (t Target) ValidKey(key string) error {
 		return fmt.Errorf("%s keys are at most %d characters", t.Name, t.maxKey)
 	case t.keyRule != nil && !t.keyRule.MatchString(key):
 		return fmt.Errorf("%s keys are %s", t.Name, t.keyHelp)
-	case t.Keys == PathKeys && hasDotSegment(key):
+	case hasDotSegment(key):
 		return fmt.Errorf("%s keys cannot contain . or .. path segments", t.Name)
 	}
 	for _, prefix := range t.denyPrefix {

@@ -147,7 +147,7 @@ func (a *agentService) UploadSessionRecording(ctx context.Context, req *transpor
 		return nil, status.Error(codes.ResourceExhausted, err.Error())
 	}
 	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "store the recording chunk: %v", err)
+		return nil, recordingUploadStatus(err)
 	}
 	return &transport.UploadSessionRecordingResponse{Accepted: !stopped, Stopped: stopped}, nil
 }
@@ -171,7 +171,7 @@ func (s *pamService) storeRecordingChunk(ctx context.Context, tenantID, agentID 
 	var intent accessgateway.SessionIntent
 	if err := json.Unmarshal(payload, &intent); err != nil || accessgateway.ValidateSessionIntent(intent) != nil ||
 		intent.RequiredAgentID != agentID || !intent.Record {
-		return false, errors.New("the job is not a recorded gateway session of this agent's")
+		return false, recordingRefusal{errors.New("the job is not a recorded gateway session of this agent's")}
 	}
 	sessionID := intent.SessionID
 	// C0173: the job stays this gateway's after a recall or a lapsed claim so
@@ -188,7 +188,7 @@ func (s *pamService) storeRecordingChunk(ctx context.Context, tenantID, agentID 
 		return true, nil
 	}
 	if len(chunk) == 0 && !final {
-		return false, errors.New("an empty recording chunk is accepted only as the final one")
+		return false, recordingRefusal{errors.New("an empty recording chunk is accepted only as the final one")}
 	}
 	// A278: the chunk is sealed and staged with its outbox entry; it is
 	// stored in the object store after this returns.

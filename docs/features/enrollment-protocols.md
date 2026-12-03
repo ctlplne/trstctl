@@ -638,6 +638,8 @@ enables.
 
 ## See also
 
+The MDM dynamic SCEP challenge page limits unauthenticated requests per client address and policy and charges the per-tenant bucket only after the credential verifies, EST client Idempotency-Keys live in their own namespace and a protocol issuance key replays only for the CSR that first used it, a panic in any bulkheaded route answers 500 instead of an empty 200, and issuance without a bound profile refuses RSA keys under 2048 bits and ECDSA keys under 256 bits.
+
 [Issuance & certificate authorities](issuance-and-cas.md) (the shared issuance path) ·
 [ACME & DNS](acme-and-dns.md) (the modern alternative) ·
 [Current limitations](../limitations.md) ·

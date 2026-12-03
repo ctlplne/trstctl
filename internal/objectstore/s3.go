@@ -90,6 +90,12 @@ type S3 struct {
 	slots   chan struct{}
 	lock    *ObjectLock
 
+	// tenantMu guards tenantBusy, the calls each tenant has in flight. No
+	// tenant may hold more than half the slots, so one tenant's long recording
+	// verify or export cannot starve every other tenant (N0210).
+	tenantMu   sync.Mutex
+	tenantBusy map[string]int
+
 	mu              sync.RWMutex
 	accessKeyID     string
 	secretAccessKey *secret.Buffer
@@ -261,6 +267,26 @@ func (s *S3) call(ctx context.Context, payload int64, fn func(context.Context) e
 		return fmt.Errorf("%w (%d already running)", ErrBusy, cap(s.slots))
 	}
 	defer func() { <-s.slots }()
+	if tenant, ok := ctx.Value(tenantKey{}).(string); ok && tenant != "" {
+		limit := (cap(s.slots) + 1) / 2
+		s.tenantMu.Lock()
+		if s.tenantBusy == nil {
+			s.tenantBusy = map[string]int{}
+		}
+		if s.tenantBusy[tenant] >= limit {
+			s.tenantMu.Unlock()
+			return fmt.Errorf("%w (this tenant already has %d running)", ErrBusy, limit)
+		}
+		s.tenantBusy[tenant]++
+		s.tenantMu.Unlock()
+		defer func() {
+			s.tenantMu.Lock()
+			if s.tenantBusy[tenant]--; s.tenantBusy[tenant] <= 0 {
+				delete(s.tenantBusy, tenant)
+			}
+			s.tenantMu.Unlock()
+		}()
+	}
 	ctx, cancel := context.WithTimeout(ctx, callDeadline(s.timeout, payload))
 	defer cancel()
 	return fn(ctx)

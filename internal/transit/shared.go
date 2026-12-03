@@ -304,6 +304,7 @@ func (s *Service) saveLocked(ctx context.Context, p *sharedPersistence, tenantID
 	}
 	if saved {
 		ts.revision = revision
+		k.commitPending()
 	}
 	return saved, nil
 }

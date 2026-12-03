@@ -109,6 +109,9 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 			return Verified{}, errors.New("assurance: the record differs from the signed record")
 		}
 	}
+	if signed.Rendering != "" && signed.Rendering != Render(record) {
+		return Verified{}, errors.New("assurance: the rendering differs from the signed record")
+	}
 	digest := "sha256:" + crypto.SHA256Hex(payload)
 	if signed.RecordSHA256 != "" && signed.RecordSHA256 != digest {
 		return Verified{}, errors.New("assurance: record_sha256 differs from the signed record")
