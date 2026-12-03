@@ -194,6 +194,9 @@ func NewPersistentServer(store *KeyStore, opts ...ServerOption) (*Server, error)
 // allowed_hashes, SIGNER-002/003) are bound to the key and enforced on every
 // subsequent Sign.
 func (s *Server) GenerateKey(ctx context.Context, req *signerpb.GenerateKeyRequest) (*signerpb.GenerateKeyResponse, error) {
+	if err := refuseReservedAttestationHandle(req.GetRequestedId()); err != nil {
+		return nil, err
+	}
 	if req.GetAlgorithm() == signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
 		return nil, status.Error(codes.InvalidArgument, "unsupported algorithm ALGORITHM_UNSPECIFIED")
 	}
@@ -292,6 +295,15 @@ var errKeyHandleExists = errors.New("signing: key handle already exists")
 // resurrected. staging touches only the filesystem and the seal wrapper — it
 // never re-enters the server — so this cannot deadlock.
 func (s *Server) mintHeldKey(id string, held *heldKey) error {
+	if reservedAttestationHandle(id) {
+		return errReservedAttestationHandle
+	}
+	return s.mintHeldKeyUnchecked(id, held)
+}
+
+// mintHeldKeyUnchecked is mintHeldKey without the reserved-handle refusal. Only
+// the attestation key's own provisioning calls it.
+func (s *Server) mintHeldKeyUnchecked(id string, held *heldKey) error {
 	var staged *stagedSave
 	if s.store != nil {
 		hierarchy, err := hierarchyCustodySlot(id)
@@ -343,6 +355,9 @@ func (s *Server) mintHeldKey(id string, held *heldKey) error {
 
 // GetPublicKey returns the public key for a handle.
 func (s *Server) GetPublicKey(ctx context.Context, req *signerpb.GetPublicKeyRequest) (*signerpb.GetPublicKeyResponse, error) {
+	if err := refuseReservedAttestationHandle(req.GetHandle().GetId()); err != nil {
+		return nil, err
+	}
 	held, err := s.lookup(req.GetHandle())
 	if err != nil {
 		return nil, err
@@ -376,6 +391,9 @@ func (s *Server) GetPublicKey(ctx context.Context, req *signerpb.GetPublicKeyReq
 // key into signing arbitrary, un-attested bytes.
 func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb.SignResponse, error) {
 	if err := validateSignRequest(req); err != nil {
+		return nil, err
+	}
+	if err := refuseReservedAttestationHandle(req.GetHandle().GetId()); err != nil {
 		return nil, err
 	}
 	held, err := s.lookupSigning(req.GetHandle())
@@ -520,6 +538,9 @@ func (s *Server) destroyKeyHandle(_ context.Context, handle string) error {
 	if handle == "" {
 		return status.Error(codes.InvalidArgument, "missing key handle")
 	}
+	if err := refuseReservedAttestationHandle(handle); err != nil {
+		return err
+	}
 	if handled, err := s.destroyHierarchyKey(handle, false); handled || err != nil {
 		return err
 	}
@@ -539,6 +560,9 @@ func (s *Server) destroyKeyHandle(_ context.Context, handle string) error {
 func (s *Server) destroyGatedKeyHandle(_ context.Context, handle string) error {
 	if handle == "" {
 		return status.Error(codes.InvalidArgument, "missing key handle")
+	}
+	if err := refuseReservedAttestationHandle(handle); err != nil {
+		return err
 	}
 	if handled, err := s.destroyHierarchyKey(handle, true); handled || err != nil {
 		return err
@@ -608,7 +632,20 @@ func (s *Server) Shutdown() {
 	}
 }
 
+// lookup resolves a caller-named handle. The reserved PCAS successor-attestation
+// key is refused here for every caller-supplied handle (N0071); only the
+// attestation RPC and its provisioning path resolve it, through lookupHeld.
 func (s *Server) lookup(h *signerpb.KeyHandle) (*heldKey, error) {
+	if h == nil || h.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "missing key handle")
+	}
+	if err := refuseReservedAttestationHandle(h.GetId()); err != nil {
+		return nil, err
+	}
+	return s.lookupHeld(h)
+}
+
+func (s *Server) lookupHeld(h *signerpb.KeyHandle) (*heldKey, error) {
 	if h == nil || h.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing key handle")
 	}

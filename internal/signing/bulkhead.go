@@ -59,6 +59,8 @@ var expensiveMethods = map[string]bool{
 	// Hierarchy terminal calls take the shared storage guard and fsync.
 	signerpb.SignerService_RevokeKey_FullMethodName:  true,
 	signerpb.SignerService_DestroyKey_FullMethodName: true,
+	// A successor attestation is one signature with the signer's attestation key.
+	signerpb.SignerService_AttestPCASSuccessorKey_FullMethodName: true,
 }
 
 // custodyMethods are the tenant KEK custody RPCs. Each is at least one HSM or

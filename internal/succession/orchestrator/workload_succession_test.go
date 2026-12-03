@@ -34,6 +34,26 @@ import (
 // software keys: the tenant trust root and per-epoch successor handles.
 type softwareCustody struct {
 	keys map[string]crypto.Signer
+	// attestor stands in for the isolated signer's successor-attestation key.
+	attestor crypto.Signer
+}
+
+// AttestSuccessorKey attests the successor key held at the tenant-bound handle,
+// the way the isolated signer's AttestPCASSuccessorKey RPC does.
+func (c *softwareCustody) AttestSuccessorKey(_ context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
+	held, ok := c.keys[succession.TenantKeyHandle(tenantID, identityID, epoch)]
+	if !ok {
+		return orchestrator.SuccessorKeyAttestation{}, status.Error(codes.FailedPrecondition, "signer holds no successor key")
+	}
+	msg, err := succession.SuccessorAttestationMessage(tenantID, identityID, epoch, held.Algorithm(), held.Public().DER)
+	if err != nil {
+		return orchestrator.SuccessorKeyAttestation{}, err
+	}
+	sig, err := c.attestor.Sign(msg, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		return orchestrator.SuccessorKeyAttestation{}, err
+	}
+	return orchestrator.SuccessorKeyAttestation{Algorithm: held.Algorithm(), PublicKeyDER: held.Public().DER, Signature: sig}, nil
 }
 
 func (c *softwareCustody) SignerForHandle(_ context.Context, handle string) (crypto.Signer, error) {
@@ -90,8 +110,13 @@ func TestWorkloadHeldSuccessionCoSignsThroughAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attestor, err := crypto.NewSoftwareBackend().GenerateKey(succession.SuccessorAttestationAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cosigner, err := agent.New(agent.Config{DeploymentScope: scope, IdentityID: identity, TenantID: tenantA,
-		Signer: workloadKey, Approval: minter.NewSignedTokenAuthorizerForCustody(authority.Public().DER, succession.PredecessorCustodyWorkload)})
+		Signer: workloadKey, Approval: minter.NewSignedTokenAuthorizerForCustody(authority.Public().DER, succession.PredecessorCustodyWorkload),
+		SignerAttestationKey: attestor.Public().DER})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +138,7 @@ func TestWorkloadHeldSuccessionCoSignsThroughAgent(t *testing.T) {
 	t.Cleanup(gs.Stop)
 
 	// Genesis anchors the workload's public key under the tenant trust root.
-	custody := &softwareCustody{keys: map[string]crypto.Signer{}}
+	custody := &softwareCustody{keys: map[string]crypto.Signer{}, attestor: attestor}
 	root, err := custody.GenerateKeyHandle(ctx, crypto.ECDSAP256, succession.TenantRootHandle(tenantA))
 	if err != nil {
 		t.Fatal(err)

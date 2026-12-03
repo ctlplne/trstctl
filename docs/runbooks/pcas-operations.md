@@ -78,6 +78,44 @@ and consumes the signed approval before releasing the predecessor signature.
 Preserve and back up that state directory with the agent's predecessor key;
 losing it loses the spent-token and exact-reply records needed across restarts.
 
+The agent also refuses any successor key that the isolated signer has not
+vouched for. The control plane forms the co-sign request, so without this check a
+compromised control plane could name a successor key it holds itself. The signer
+keeps a dedicated attestation key (ECDSA P-384) in its own keystore. No generic
+signer call can use, read back, replace or destroy that key, and the signer signs
+with it only to say "I hold this successor key for this tenant, identity and
+epoch". Pin its public key on each workload agent:
+
+1. On the signer host, with the signer stopped or running, create the key (if it
+   does not exist yet) and read its public half. Use the same `--keystore` and
+   `--kek` (or `--kms-*`) flags the signer serves with. The command prints the
+   public key PEM on standard output and the SHA-256 of its DER encoding on
+   standard error, and it starts no server:
+
+   ```bash
+   trstctl-signer --pcas-successor-attestation-key \
+     --keystore /var/lib/trstctl-signer/keys --kek /etc/trstctl/signer.kek \
+     > /secure/signer-successor-attestation.pem
+   ```
+
+2. Copy that file from the signer host to the agent host yourself. Do not fetch
+   it from the control plane: a key the control plane serves proves nothing about
+   the signer. Compare the printed SHA-256 on both hosts.
+3. Start the agent with `--workload-cosign-signer-attestation-key
+   /etc/trstctl/signer-successor-attestation.pem`. The agent refuses to start its
+   co-sign listener without it, and only a P-384 public key is accepted.
+
+The signer attests a key only if it holds it at the tenant-bound handle for the
+next epoch, so run the pinning step before the first workload-held succession.
+For each co-sign the agent checks the attestation against the pinned key before
+it spends the independent approval, so a refused request leaves the approval
+usable. The agent also refuses a request that does not describe an ordinary
+succession: the epoch must be the predecessor epoch plus one, the record type,
+delegation path, authorization digest and custody evidence must be empty, the
+commitment must be version 2 with SHA-256, the not-before time must be within ten
+minutes of the agent's clock, and the validity must be positive and at most 366
+days. If the agent clock is far off, fix the clock; do not widen the check.
+
 The operator CLI prepares the exact bytes for that authority to sign. First
 read the chain and review its current predecessor epoch. The example below is
 for an identity at genesis (epoch 0). Use the authenticated tenant's UUID, the

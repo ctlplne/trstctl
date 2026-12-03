@@ -40,13 +40,14 @@ func TestCR332WorkloadCoSignRefusesWritableApprovalState(t *testing.T) {
 		t.Skip("Unix owner-only mode is enforced by directory permissions")
 	}
 	authority, stateDir := testCoSignApprovalF261(t)
+	attestation, _ := testCoSignAttestationF261(t)
 	if err := os.Chmod(stateDir, 0o777); err != nil {
 		t.Fatal(err)
 	} // #nosec G302 -- deliberately loose test directory
 	err := runWorkloadCoSign(context.Background(), workloadCoSignConfig{
 		Listen:          "unix:" + filepath.Join(t.TempDir(), "cosign.sock"),
 		DeploymentScope: "spiffe://d", IdentityID: "spiffe://d/app", TenantID: "tenant-a",
-		PredecessorKeyPath: "missing-key.pem", ApprovalAuthorityFile: authority,
+		PredecessorKeyPath: "missing-key.pem", ApprovalAuthorityFile: authority, SignerAttestationFile: attestation,
 		ApprovalStateDir: stateDir, PeerUID: -1,
 	})
 	if err == nil || !strings.Contains(err.Error(), "owner-only") {
@@ -122,9 +123,10 @@ func TestWorkloadCoSignRequiresThePinnedCaller(t *testing.T) {
 // before the predecessor key is ever loaded.
 func TestWorkloadCoSignNetworkListenerWithoutTLSRefusesToStart(t *testing.T) {
 	authority, stateDir := testCoSignApprovalF261(t)
+	attestation, _ := testCoSignAttestationF261(t)
 	err := runWorkloadCoSign(context.Background(), workloadCoSignConfig{
 		Listen: freeLoopbackAddrF261(t), PredecessorKeyPath: filepath.Join(t.TempDir(), "missing.key"), PeerUID: -1,
-		ApprovalAuthorityFile: authority, ApprovalStateDir: stateDir,
+		ApprovalAuthorityFile: authority, SignerAttestationFile: attestation, ApprovalStateDir: stateDir,
 	})
 	if err == nil || !strings.Contains(err.Error(), "mutual TLS") || strings.Contains(err.Error(), "predecessor key") {
 		t.Fatalf("plain TCP co-sign start = %v; want a mutual-TLS refusal before the key is read", err)

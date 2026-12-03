@@ -165,6 +165,9 @@ func (s *Server) RevokeKey(_ context.Context, req *signerpb.RevokeKeyRequest) (*
 		return nil, status.Error(codes.InvalidArgument, "revocation needs an operation id and a lower-case reason code")
 	}
 	handle := req.GetHandle().GetId()
+	if err := refuseReservedAttestationHandle(handle); err != nil {
+		return nil, err
+	}
 	record := KeyRevocation{OperationID: req.GetOperationId(), Reason: req.GetReason(), RevokedAt: time.Now().UTC().Unix()}
 	if s.store != nil {
 		hierarchy, err := hierarchyCustodySlot(handle)

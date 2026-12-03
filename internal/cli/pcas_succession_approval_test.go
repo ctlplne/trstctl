@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/crypto"
@@ -156,9 +157,14 @@ func TestCR332OfflineApprovalPayloadRoundTripsThroughSignerVerifier(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	attestor, err := crypto.NewSoftwareBackend().GenerateKey(succession.SuccessorAttestationAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
 	agentSigner, err := agent.New(agent.Config{TenantID: tenant, IdentityID: identity,
 		DeploymentScope: "spiffe://approval.example", Signer: pred,
-		Approval: minter.NewSignedTokenAuthorizerForCustody(pubDER, succession.PredecessorCustodyWorkload)})
+		Approval:             minter.NewSignedTokenAuthorizerForCustody(pubDER, succession.PredecessorCustodyWorkload),
+		SignerAttestationKey: attestor.Public().DER})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,9 +173,17 @@ func TestCR332OfflineApprovalPayloadRoundTripsThroughSignerVerifier(t *testing.T
 		PredecessorAlg: pred.Algorithm(), PredecessorPub: pred.Public().DER,
 		SuccessorAlg: succ.Algorithm(), SuccessorPub: succ.Public().DER,
 		PolicyRef: "policy:reviewed", HashAlg: succession.HashAlgSHA256,
-		NotBefore: 1, NotAfter: 1000, CommitmentVersion: 2}
+		NotBefore: time.Now().Unix(), NotAfter: time.Now().Add(time.Hour).Unix(), CommitmentVersion: 2}
+	attestMessage, err := succession.SuccessorAttestationMessage(tenant, identity, fields.Epoch, fields.SuccessorAlg, fields.SuccessorPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestation, err := attestor.Sign(attestMessage, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := agentSigner.CoSign(agent.Request{Purpose: agent.Purpose, Fields: fields,
-		Authorization: workloadRequest.Authorization}); err != nil {
+		Authorization: workloadRequest.Authorization, SuccessorAttestation: attestation}); err != nil {
 		t.Fatalf("workload agent rejected CLI-built approval: %v", err)
 	}
 	if err := minter.NewSignedTokenAuthorizer(pubDER).VerifyAndConsume(workloadRequest.Authorization,

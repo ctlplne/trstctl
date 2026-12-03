@@ -3745,6 +3745,22 @@
   `appliance_key_generation`).
 
 ### Security
+- **A compromised control plane can no longer make a workload agent co-sign a
+  successor key it holds itself.** In workload-held PCAS succession the control
+  plane formed the commitment, including the successor public key, epoch and
+  validity, and the agent signed it after checking only identity and an approval
+  that covered the pre-keygen parameters. The isolated signer now keeps a reserved
+  successor-attestation key that no generic signer call can use, read, replace or
+  destroy, and a new `AttestPCASSuccessorKey` call signs the successor key it
+  holds for a tenant, identity and epoch. The agent verifies that attestation
+  against a key pinned on its host before it spends the approval, and it also
+  refuses a wrong epoch, a record type, delegation path, authorization digest or
+  custody evidence, a commitment that is not version 2 with SHA-256, a not-before
+  time more than ten minutes from its clock, and a validity over 366 days.
+  Existing co-sign agents need the new `--workload-cosign-signer-attestation-key`
+  flag and will not start without it: run `trstctl-signer
+  --pcas-successor-attestation-key` on the signer host and copy the public key
+  PEM to each agent (N0071).
 - **HSM signer and PKCS#11 agent images check every package they install.**
   Their Debian packages come from a dated snapshot over plain HTTP, so an older
   signed package index replayed on the build path could have shipped older

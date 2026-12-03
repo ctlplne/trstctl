@@ -66,7 +66,12 @@ func TestINT16_WorkloadHeldCoSignOverTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	const dep, id, tenant = "spiffe://d", "spiffe://d/app", "tenant-a"
-	cs, err := agent.New(agent.Config{DeploymentScope: dep, IdentityID: id, TenantID: tenant, Signer: predKey})
+	attestor, err := be.GenerateKey(succession.SuccessorAttestationAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := agent.New(agent.Config{DeploymentScope: dep, IdentityID: id, TenantID: tenant, Signer: predKey,
+		SignerAttestationKey: attestor.Public().DER})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,8 +90,13 @@ func TestINT16_WorkloadHeldCoSignOverTransport(t *testing.T) {
 		PredecessorAlg: predKey.Algorithm(), PredecessorPub: cs.PublicDER(),
 		PolicyRef: "sha256:policyref", HashAlg: succession.HashAlgSHA256,
 		NotBefore: time.Now().Add(-time.Minute).Unix(), NotAfter: time.Now().Add(time.Hour).Unix(),
+		CommitmentVersion: 2,
 	}
-	rec, err := agent.MintWorkloadHeld(fields, remote, successor)
+	// The isolated signer's attestation of the successor key travels beside the
+	// fields over the transport.
+	attested := fields
+	attested.SuccessorAlg, attested.SuccessorPub = successor.Algorithm(), successor.Public().DER
+	rec, err := agent.MintWorkloadHeldAuthorized(fields, remote, successor, nil, attest(t, attestor, attested))
 	if err != nil {
 		t.Fatalf("MintWorkloadHeld over transport: %v", err)
 	}

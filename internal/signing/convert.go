@@ -276,6 +276,9 @@ func gatedDestroyRequestFromProto(req *signerpb.GatedDestroyRequest) (GatedDestr
 	if req.GetHandle() == nil || req.GetHandle().GetId() == "" {
 		return GatedDestroyRequest{}, status.Error(codes.InvalidArgument, "missing key handle")
 	}
+	if err := refuseReservedAttestationHandle(req.GetHandle().GetId()); err != nil {
+		return GatedDestroyRequest{}, err
+	}
 	if req.GetSubjectRef() == "" {
 		return GatedDestroyRequest{}, status.Error(codes.InvalidArgument, "missing subject ref")
 	}

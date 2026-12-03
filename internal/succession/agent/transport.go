@@ -171,6 +171,10 @@ func (s *CoSignServer) Register(gs *grpc.Server) { cosignpb.RegisterCoSignerServ
 // a transport error, and returns only the predecessor signature.
 const approvalMetadataKey = "trstctl-pcas-approval-bin"
 
+// attestationMetadataKey carries the signer's successor-key attestation the same
+// way the approval travels: a binary metadata value, bounded below.
+const attestationMetadataKey = "trstctl-pcas-successor-attestation-bin"
+
 func (s *CoSignServer) CoSign(ctx context.Context, req *cosignpb.CoSignRequest) (*cosignpb.CoSignResponse, error) {
 	fields, err := UnmarshalFields(req.GetFields())
 	if err != nil {
@@ -186,7 +190,20 @@ func (s *CoSignServer) CoSign(ctx context.Context, req *cosignpb.CoSignRequest) 
 			approval = []byte(values[0])
 		}
 	}
-	resp, err := s.cosigner.CoSign(Request{Purpose: req.GetPurpose(), Fields: fields, Authorization: approval})
+	var attestation []byte
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		values := md.Get(attestationMetadataKey)
+		if len(values) > 1 {
+			return nil, status.Error(codes.InvalidArgument, "multiple PCAS successor attestations")
+		}
+		if len(values) == 1 {
+			if len(values[0]) > succession.MaxSuccessorAttestationBytes {
+				return nil, status.Error(codes.InvalidArgument, "PCAS successor attestation is too large")
+			}
+			attestation = []byte(values[0])
+		}
+	}
+	resp, err := s.cosigner.CoSign(Request{Purpose: req.GetPurpose(), Fields: fields, Authorization: approval, SuccessorAttestation: attestation})
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 	}
@@ -222,6 +239,9 @@ func (r *RemoteCoSigner) CoSign(req Request) (Response, error) {
 	if len(req.Authorization) > 0 {
 		ctx = metadata.AppendToOutgoingContext(ctx, approvalMetadataKey, string(req.Authorization))
 	}
+	if len(req.SuccessorAttestation) > 0 {
+		ctx = metadata.AppendToOutgoingContext(ctx, attestationMetadataKey, string(req.SuccessorAttestation))
+	}
 	resp, err := r.client.CoSign(ctx, &cosignpb.CoSignRequest{Purpose: req.Purpose, Fields: MarshalFields(req.Fields)})
 	if err != nil {
 		return Response{}, mapRemoteErr(err)
@@ -237,7 +257,9 @@ func mapRemoteErr(err error) error {
 		return err
 	}
 	msg := st.Message()
-	for _, sentinel := range []error{ErrForeignPurpose, ErrForeignBinding, ErrNotPredecessor, ErrMalformed, ErrFieldsMalformed, ErrApproval} {
+	for _, sentinel := range []error{ErrForeignPurpose, ErrForeignBinding, ErrNotPredecessor, ErrMalformed, ErrFieldsMalformed, ErrApproval,
+		ErrEpochNotNext, ErrRecordTypeNotAllowed, ErrDelegationPathPresent, ErrAuthzDigestPresent, ErrAttestationEvidence,
+		ErrCommitmentVersion, ErrHashAlg, ErrValidityStart, ErrValidityWindow, ErrSuccessorAttestation} {
 		if msg == sentinel.Error() {
 			return fmt.Errorf("agent co-sign refused over transport: %w", sentinel)
 		}

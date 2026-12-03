@@ -792,8 +792,11 @@ public half, and the agent serves the co-sign RPC with
 `trstctl-agent --workload-cosign-listen`. The listener also requires
 `--workload-cosign-approval-authority /path/to/authority-public.pem` and
 `--workload-cosign-approval-state-dir /path/to/agent-only-state` to verify
-independent request-bound approval and persist spent nonces. The control plane
-reaches it through one entry per identity:
+independent request-bound approval and persist spent nonces, and
+`--workload-cosign-signer-attestation-key /path/to/signer-attestation-public.pem`
+to pin the isolated signer's successor-attestation public key (read it on the
+signer host with `trstctl-signer --pcas-successor-attestation-key`; see the PCAS
+operations runbook). The control plane reaches it through one entry per identity:
 
 ```json
 {

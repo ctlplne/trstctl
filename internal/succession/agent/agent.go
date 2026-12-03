@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -48,8 +49,33 @@ var (
 	ErrMalformed      = errors.New("agent: refusing a malformed / non-domain-separated succession commitment")
 	ErrApproval       = errors.New("agent: refusing a co-sign request without valid independent approval")
 
+	// Structural refusals of a commitment the control plane formed (N0071).
+	ErrEpochNotNext          = errors.New("agent: refusing a commitment whose epoch is not the predecessor epoch plus one")
+	ErrRecordTypeNotAllowed  = errors.New("agent: refusing a commitment with a record type; workload co-sign signs ordinary successions only")
+	ErrDelegationPathPresent = errors.New("agent: refusing a commitment with a delegation path")
+	ErrAuthzDigestPresent    = errors.New("agent: refusing a commitment with an authorization digest")
+	ErrAttestationEvidence   = errors.New("agent: refusing a commitment with custody attestation evidence")
+	ErrCommitmentVersion     = errors.New("agent: refusing a commitment that is not version 2")
+	ErrHashAlg               = errors.New("agent: refusing a commitment whose hash algorithm is not SHA-256")
+	ErrValidityStart         = errors.New("agent: refusing a commitment whose not-before time is not within the allowed skew of the agent clock")
+	ErrValidityWindow        = errors.New("agent: refusing a commitment whose validity window is empty or longer than the allowed maximum")
+
+	// ErrSuccessorAttestation: the successor key carries no valid attestation from
+	// the isolated signer under the signer key pinned on this agent.
+	ErrSuccessorAttestation = errors.New("agent: refusing a successor key the isolated signer has not attested")
+
 	ErrCoSignInvalid     = errors.New("agent: predecessor co-signature does not verify against the supplied commitment")
 	ErrInclusionRequired = errors.New("agent: workload-held-predecessor record requires a transparency-log inclusion proof")
+)
+
+const (
+	// MaxNotBeforeSkew is how far the commitment's not-before may differ from the
+	// agent's own clock.
+	MaxNotBeforeSkew = 10 * time.Minute
+	// MaxValidity is the longest validity window the agent will co-sign.
+	MaxValidity = 366 * 24 * time.Hour
+	// requiredCommitmentVersion is the only commitment format this agent signs.
+	requiredCommitmentVersion = 2
 )
 
 // Config binds a workload agent to exactly one identity and holds its predecessor
@@ -61,6 +87,12 @@ type Config struct {
 	Signer          crypto.Signer       // the workload-held predecessor key
 	Approval        minter.AuthVerifier // required for the served workload co-sign process
 	ApprovalResults ApprovalResultStore // durable reply cache for lost co-sign RPC results
+	// SignerAttestationKey is the isolated signer's successor-attestation public key
+	// (SubjectPublicKeyInfo DER), pinned from the signer host. Required whenever
+	// Approval is set; when set, every co-sign must carry a verifying attestation.
+	SignerAttestationKey []byte
+	// Now is the agent's clock; nil means time.Now. Tests inject one.
+	Now func() time.Time
 }
 
 // Request is a structured co-sign request. It carries the STRUCTURED commitment
@@ -70,6 +102,9 @@ type Request struct {
 	Purpose       string
 	Fields        succession.CommitmentFields
 	Authorization []byte
+	// SuccessorAttestation is the isolated signer's signature over the successor
+	// key's binding (succession.SuccessorAttestationMessage).
+	SuccessorAttestation []byte
 }
 
 // Response carries the predecessor co-signature over the reconstructed commitment.
@@ -93,6 +128,18 @@ func New(cfg Config) (*CoSigner, error) {
 	if cfg.ApprovalResults != nil && cfg.Approval == nil {
 		return nil, errors.New("agent: approval results require an approval verifier")
 	}
+	if cfg.Approval != nil && len(cfg.SignerAttestationKey) == 0 {
+		return nil, errors.New("agent: a pinned signer successor-attestation key is required with an approval verifier")
+	}
+	if len(cfg.SignerAttestationKey) != 0 {
+		if err := crypto.ValidatePublicKeyDER(cfg.SignerAttestationKey); err != nil {
+			return nil, fmt.Errorf("agent: signer successor-attestation key: %w", err)
+		}
+		cfg.SignerAttestationKey = append([]byte(nil), cfg.SignerAttestationKey...)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	return &CoSigner{cfg: cfg}, nil
 }
 
@@ -115,6 +162,17 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 	if !bytes.Equal(f.PredecessorPub, a.cfg.Signer.Public().DER) {
 		return Response{}, ErrNotPredecessor
 	}
+	if err := a.checkStructure(f); err != nil {
+		return Response{}, err
+	}
+	// The signer attests the successor key before anything else is spent on the
+	// request, and before the approval token is consumed.
+	if len(a.cfg.SignerAttestationKey) != 0 {
+		if err := succession.VerifySuccessorAttestation(a.cfg.SignerAttestationKey, f.TenantID, f.IdentityID,
+			f.Epoch, f.SuccessorAlg, f.SuccessorPub, req.SuccessorAttestation); err != nil {
+			return Response{}, ErrSuccessorAttestation
+		}
+	}
 	// Reconstruct + domain-separate the commitment. A malformed/aliased request fails
 	// here (INV-11), so the agent never produces a signature over non-succession bytes.
 	commitment, err := succession.Commit(f)
@@ -123,6 +181,9 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 	}
 	if a.cfg.Approval != nil {
 		if a.cfg.ApprovalResults != nil {
+			// A retried RPC finds the signature this agent already issued for the
+			// same approval and commitment. It signs nothing new, so the clock
+			// check below does not apply to it.
 			if saved, found, err := a.cfg.ApprovalResults.Load(req.Authorization, commitment); err != nil {
 				return Response{}, fmt.Errorf("%w: saved result: %v", ErrApproval, err)
 			} else if found {
@@ -131,6 +192,9 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 				}
 				return Response{Signature: saved}, nil
 			}
+		}
+		if err := a.checkClock(f); err != nil {
+			return Response{}, err
 		}
 		approvalRequest := signing.MintRequest{
 			IdentityID: f.IdentityID, TenantID: f.TenantID,
@@ -143,6 +207,11 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 			return Response{}, ErrApproval
 		}
 	}
+	if a.cfg.Approval == nil {
+		if err := a.checkClock(f); err != nil {
+			return Response{}, err
+		}
+	}
 	sig, err := a.cfg.Signer.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
 	if err != nil {
 		return Response{}, err
@@ -153,6 +222,50 @@ func (a *CoSigner) CoSign(req Request) (Response, error) {
 		}
 	}
 	return Response{Signature: sig}, nil
+}
+
+// checkStructure refuses a commitment whose shape the agent will not sign: the
+// control plane chose these fields, so the agent verifies each against what a
+// legitimate ordinary workload-held succession looks like (N0071).
+func (a *CoSigner) checkStructure(f succession.CommitmentFields) error {
+	if f.Epoch == 0 || f.Epoch != f.PredecessorEpoch+1 {
+		return ErrEpochNotNext
+	}
+	if f.RecordType != "" {
+		return ErrRecordTypeNotAllowed
+	}
+	if f.DelegationPath != "" {
+		return ErrDelegationPathPresent
+	}
+	if len(f.AuthzDigest) != 0 {
+		return ErrAuthzDigestPresent
+	}
+	if len(f.AttestationEvidenceDigest) != 0 || f.AttestationType != "" {
+		return ErrAttestationEvidence
+	}
+	if f.CommitmentVersion != requiredCommitmentVersion {
+		return ErrCommitmentVersion
+	}
+	if f.HashAlg != succession.HashAlgSHA256 {
+		return ErrHashAlg
+	}
+	if f.NotAfter <= f.NotBefore || f.NotAfter-f.NotBefore > int64(MaxValidity/time.Second) {
+		return ErrValidityWindow
+	}
+	return nil
+}
+
+// checkClock refuses a not-before that is not close to this agent's own clock, so
+// a stale or future-dated commitment is never signed.
+func (a *CoSigner) checkClock(f succession.CommitmentFields) error {
+	skew := a.cfg.Now().Unix() - f.NotBefore
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew > int64(MaxNotBeforeSkew/time.Second) {
+		return ErrValidityStart
+	}
+	return nil
 }
 
 // PredecessorCoSigner is the remote workload agent, from the signer's perspective.
@@ -169,12 +282,13 @@ type PredecessorCoSigner interface {
 // (e.g. a substituted epoch) fails verification, so the agent cannot alter the
 // succession.
 func MintWorkloadHeld(fields succession.CommitmentFields, agent PredecessorCoSigner, successor crypto.Signer) (succession.SuccessionRecord, error) {
-	return MintWorkloadHeldAuthorized(fields, agent, successor, nil)
+	return MintWorkloadHeldAuthorized(fields, agent, successor, nil, nil)
 }
 
-// MintWorkloadHeldAuthorized passes the independent approval artifact to the
-// workload agent, which verifies it before releasing the predecessor signature.
-func MintWorkloadHeldAuthorized(fields succession.CommitmentFields, agent PredecessorCoSigner, successor crypto.Signer, authorization []byte) (succession.SuccessionRecord, error) {
+// MintWorkloadHeldAuthorized passes the independent approval artifact and the
+// signer's attestation of the successor key to the workload agent, which verifies
+// both before releasing the predecessor signature.
+func MintWorkloadHeldAuthorized(fields succession.CommitmentFields, agent PredecessorCoSigner, successor crypto.Signer, authorization, successorAttestation []byte) (succession.SuccessionRecord, error) {
 	fields.SuccessorAlg = successor.Algorithm()
 	fields.SuccessorPub = successor.Public().DER
 
@@ -182,7 +296,7 @@ func MintWorkloadHeldAuthorized(fields succession.CommitmentFields, agent Predec
 	if err != nil {
 		return succession.SuccessionRecord{}, err
 	}
-	resp, err := agent.CoSign(Request{Purpose: Purpose, Fields: fields, Authorization: authorization})
+	resp, err := agent.CoSign(Request{Purpose: Purpose, Fields: fields, Authorization: authorization, SuccessorAttestation: successorAttestation})
 	if err != nil {
 		return succession.SuccessionRecord{}, fmt.Errorf("agent co-sign: %w", err)
 	}

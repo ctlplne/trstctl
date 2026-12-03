@@ -41,6 +41,9 @@ func (s *Server) ImportWrappedKey(context.Context, *signerpb.ImportWrappedKeyReq
 }
 
 func (s *Server) lockKeyImport(policy crypto.KeyImportPolicy) (func(), error) {
+	if err := refuseReservedAttestationHandle(policy.Handle); err != nil {
+		return nil, err
+	}
 	if err := policy.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

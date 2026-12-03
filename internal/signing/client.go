@@ -240,6 +240,29 @@ func (c *Client) MintRecovery(ctx context.Context, req RecoveryMintRequest) ([]b
 	return resp.GetEncodedRecord(), nil
 }
 
+// SuccessorAttestation is the signer's attestation of one successor key.
+type SuccessorAttestation struct {
+	Algorithm    crypto.Algorithm
+	PublicKeyDER []byte
+	Signature    []byte
+}
+
+// AttestPCASSuccessorKey asks the isolated signer to attest the successor key it
+// holds at succession.TenantKeyHandle(tenantID, identityID, epoch).
+func (c *Client) AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorAttestation, error) {
+	resp, err := c.svc.AttestPCASSuccessorKey(ctx, &signerpb.AttestPCASSuccessorKeyRequest{
+		TenantId: tenantID, IdentityId: identityID, SuccessorEpoch: epoch,
+	})
+	if err != nil {
+		return SuccessorAttestation{}, err
+	}
+	alg, err := algorithmFromProto(resp.GetAlgorithm())
+	if err != nil {
+		return SuccessorAttestation{}, err
+	}
+	return SuccessorAttestation{Algorithm: alg, PublicKeyDER: resp.GetPublicKeyDer(), Signature: resp.GetSignature()}, nil
+}
+
 // GatedIssue asks the isolated signer to drive a gated agent-credential issuance over the
 // authenticated transport (AGID-INT-WIRE). The request carries no private key material --
 // the delegation chain / attestation / agent-stack representation are opaque bytes the

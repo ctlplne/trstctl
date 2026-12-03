@@ -58,6 +58,9 @@ func (s *Server) GenerateSuccessorKEM(ctx context.Context, req *signerpb.Generat
 	if req == nil || req.GetHandle() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM handle")
 	}
+	if err := refuseReservedAttestationHandle(req.GetHandle()); err != nil {
+		return nil, err
+	}
 	if req.GetAlgorithm() == signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM algorithm")
 	}
@@ -82,6 +85,9 @@ func (s *Server) Decapsulate(ctx context.Context, req *signerpb.DecapsulateReque
 	if req == nil || req.GetHandle() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM handle")
 	}
+	if err := refuseReservedAttestationHandle(req.GetHandle()); err != nil {
+		return nil, err
+	}
 	if len(req.GetCiphertext()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM ciphertext")
 	}
@@ -99,6 +105,12 @@ func (s *Server) Decapsulate(ctx context.Context, req *signerpb.DecapsulateReque
 func (s *Server) RewrapKEMDataKey(ctx context.Context, req *signerpb.RewrapKEMDataKeyRequest) (*signerpb.RewrapKEMDataKeyResponse, error) {
 	if req == nil || req.GetPredecessorHandle() == "" || req.GetSuccessorHandle() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing predecessor or successor KEM handle")
+	}
+	if err := refuseReservedAttestationHandle(req.GetPredecessorHandle()); err != nil {
+		return nil, err
+	}
+	if err := refuseReservedAttestationHandle(req.GetSuccessorHandle()); err != nil {
+		return nil, err
 	}
 	if len(req.GetKemCiphertext()) == 0 || len(req.GetWrappedDek()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM data-key envelope")
@@ -121,6 +133,9 @@ func (s *Server) VerifyKEMDataKey(ctx context.Context, req *signerpb.VerifyKEMDa
 	if req == nil || req.GetHandle() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM handle")
 	}
+	if err := refuseReservedAttestationHandle(req.GetHandle()); err != nil {
+		return nil, err
+	}
 	if len(req.GetKemCiphertext()) == 0 || len(req.GetWrappedDek()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "missing KEM data-key envelope")
 	}
@@ -140,6 +155,9 @@ func (s *Server) VerifyKEMDataKey(ctx context.Context, req *signerpb.VerifyKEMDa
 func (s *Server) ZeroizeKey(ctx context.Context, req *signerpb.ZeroizeKeyRequest) (*signerpb.ZeroizeKeyResponse, error) {
 	if req == nil || req.GetHandle() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing key handle")
+	}
+	if err := refuseReservedAttestationHandle(req.GetHandle()); err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	custody := s.kemCustody

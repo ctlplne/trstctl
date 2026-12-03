@@ -202,6 +202,7 @@ func main() {
 	workloadDeployment := flag.String("workload-deployment", "", "workload deployment scope for the co-sign binding")
 	workloadPredecessorKey := flag.String("workload-predecessor-key", "", "path to the workload predecessor key (PKCS#8 PEM) the agent holds and co-signs with")
 	workloadApprovalAuthority := flag.String("workload-cosign-approval-authority", "", "independent Ed25519 approval authority public key PEM; required for workload co-sign")
+	workloadSignerAttestationKey := flag.String("workload-cosign-signer-attestation-key", "", "isolated signer's PCAS successor-attestation public key PEM, copied from the signer host (trstctl-signer --pcas-successor-attestation-key); required for workload co-sign")
 	workloadApprovalStateDir := flag.String("workload-cosign-approval-state-dir", "", "agent-only durable spent-approval directory; required for workload co-sign")
 	// B6: one-shot, fully offline edge sub-CA modes for a host with no path to
 	// the brain. edge-csr generates the delegated key non-extractably in a TPM
@@ -493,6 +494,7 @@ func main() {
 			PredecessorKeyPath:    *workloadPredecessorKey,
 			ApprovalAuthorityFile: *workloadApprovalAuthority,
 			ApprovalStateDir:      *workloadApprovalStateDir,
+			SignerAttestationFile: *workloadSignerAttestationKey,
 			TLSCertFile:           *workloadCoSignTLSCert,
 			TLSKeyFile:            *workloadCoSignTLSKey,
 			PeerCAFile:            *workloadCoSignPeerCA,

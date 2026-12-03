@@ -86,6 +86,14 @@ func (k kemCustodyKeys) GenerateKeyHandle(ctx context.Context, algorithm crypto.
 	return crypto.SignerFromDigestSigner(rs), nil
 }
 
+func (k kemCustodyKeys) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error) {
+	a, err := k.custody.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
+	if err != nil {
+		return SuccessorKeyAttestation{}, err
+	}
+	return SuccessorKeyAttestation{Algorithm: a.Algorithm, PublicKeyDER: a.PublicKeyDER, Signature: a.Signature}, nil
+}
+
 // WithBreadthTopics resolves the breadth destinations from operator
 // configuration (pcas.{recovery,federation,kem}.outbox_topic), so the dispatch
 // side drains exactly what the API side enqueues (AUD-7). Blank values keep the

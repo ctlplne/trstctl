@@ -133,6 +133,9 @@ type KEMCustody interface {
 	SignerForHandle(ctx context.Context, handle string) (*signing.RemoteSigner, error)
 	SignerForHandleWithPurpose(ctx context.Context, handle string, purpose signing.KeyPurpose) (*signing.RemoteSigner, error)
 	GenerateKeyHandle(ctx context.Context, algorithm crypto.Algorithm, handle string) (*signing.RemoteSigner, error)
+	// AttestPCASSuccessorKey has the isolated signer attest the successor key it holds
+	// at the tenant-bound handle for an epoch (N0071).
+	AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (signing.SuccessorAttestation, error)
 	GenerateSuccessorKEM(ctx context.Context, handle string, alg signing.KEMAlgorithm) (signing.KEMPublicKey, error)
 	RewrapDataKey(ctx context.Context, predecessorHandle, successorHandle string, kemCiphertext, wrappedDEK, predecessorAAD, successorAAD []byte) (successorCiphertext, successorWrappedDEK, dekSHA256 []byte, err error)
 	VerifyDataKey(ctx context.Context, handle string, kemCiphertext, wrappedDEK, aad []byte) ([]byte, error)

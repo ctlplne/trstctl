@@ -50,9 +50,10 @@ func TestCR332ServedWorkloadAgentRequiresEd25519ApprovalOverSocket(t *testing.T)
 		t.Fatal(err)
 	}
 	sock := filepath.Join(dir, "agent.sock")
+	attestationPath, attestor := testCoSignAttestationF261(t)
 	run := startCoSignF261(t, workloadCoSignConfig{Listen: "unix:" + sock,
 		DeploymentScope: dep, IdentityID: id, TenantID: tenant,
-		PredecessorKeyPath: keyPath, ApprovalAuthorityFile: pubPath,
+		PredecessorKeyPath: keyPath, ApprovalAuthorityFile: pubPath, SignerAttestationFile: attestationPath,
 		ApprovalStateDir: filepath.Join(dir, "approval-state"), PeerUID: -1})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -81,10 +82,22 @@ func TestCR332ServedWorkloadAgentRequiresEd25519ApprovalOverSocket(t *testing.T)
 		PredecessorEpoch: 0, Epoch: 1, PredecessorAlg: pred.Algorithm(), PredecessorPub: pred.Public().DER,
 		SuccessorAlg: succ.Algorithm(), SuccessorPub: succ.Public().DER,
 		PolicyRef: "policy:approved", HashAlg: succession.HashAlgSHA256,
-		NotBefore: 1, NotAfter: 1000, CommitmentVersion: 2}
-	req := agent.Request{Purpose: agent.Purpose, Fields: fields}
+		NotBefore: time.Now().Unix(), NotAfter: time.Now().Add(time.Hour).Unix(), CommitmentVersion: 2}
+	attestMessage, err := succession.SuccessorAttestationMessage(tenant, id, fields.Epoch, fields.SuccessorAlg, fields.SuccessorPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestation, err := attestor.Sign(attestMessage, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := agent.Request{Purpose: agent.Purpose, Fields: fields, SuccessorAttestation: attestation}
 	if _, err := remote.CoSign(req); !errors.Is(err, agent.ErrApproval) {
 		t.Fatalf("served agent accepted request without approval: %v", err)
+	}
+	// Without the signer's attestation the served agent refuses before spending any approval.
+	if _, err := remote.CoSign(agent.Request{Purpose: agent.Purpose, Fields: fields}); !errors.Is(err, agent.ErrSuccessorAttestation) {
+		t.Fatalf("served agent accepted an unattested successor: %v", err)
 	}
 	approvalReq := signing.MintRequest{IdentityID: id, TenantID: tenant,
 		DeploymentScope: dep, PredecessorHandle: succession.TenantKeyHandle(tenant, id, 0),
@@ -174,6 +187,9 @@ func startCoSignF261(t *testing.T, cfg workloadCoSignConfig) *coSignRun {
 	if cfg.ApprovalAuthorityFile == "" {
 		cfg.ApprovalAuthorityFile, cfg.ApprovalStateDir = testCoSignApprovalF261(t)
 	}
+	if cfg.SignerAttestationFile == "" {
+		cfg.SignerAttestationFile, _ = testCoSignAttestationF261(t)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &coSignRun{done: make(chan error, 1)}
 	go func() { run.done <- runWorkloadCoSign(ctx, cfg) }()
@@ -189,6 +205,21 @@ func startCoSignF261(t *testing.T, cfg workloadCoSignConfig) *coSignRun {
 		}
 	})
 	return run
+}
+
+// testCoSignAttestationF261 writes a stand-in for the isolated signer's
+// successor-attestation public key and returns it with the matching private key.
+func testCoSignAttestationF261(t *testing.T) (string, crypto.Signer) {
+	t.Helper()
+	key, err := crypto.NewSoftwareBackend().GenerateKey(succession.SuccessorAttestationAlgorithm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "signer-attestation.pem")
+	if err := os.WriteFile(path, crypto.MarshalPublicKeyPEM(key.Public().DER), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, key
 }
 
 func testCoSignApprovalF261(t *testing.T) (string, string) {

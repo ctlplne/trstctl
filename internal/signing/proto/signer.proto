@@ -201,6 +201,14 @@ service SignerService {
   // methods make an older signer refuse the request before handling any key.
   rpc PrepareKeyImportV2(PrepareKeyImportV2Request) returns (PrepareKeyImportV2Response);
   rpc ImportWrappedKeyV2(ImportWrappedKeyV2Request) returns (ImportWrappedKeyV2Response);
+
+  // Attest that the signer itself holds the PCAS successor key at the
+  // tenant-bound handle for an epoch. The signature is made with the signer's
+  // reserved successor-attestation key, which no generic key RPC can use; a
+  // workload agent verifies it against a key pinned from the signer host before
+  // it co-signs a succession to that successor (N0071). Refused when the
+  // signer holds no key at the handle.
+  rpc AttestPCASSuccessorKey(AttestPCASSuccessorKeyRequest) returns (AttestPCASSuccessorKeyResponse);
 }
 
 // Algorithm mirrors internal/crypto.Algorithm. Proprietary algorithms use
@@ -910,4 +918,16 @@ message ImportWrappedKeyV2Response {
   KeyHandle handle = 1;
   Algorithm algorithm = 2;
   bytes public_key = 3;
+}
+
+message AttestPCASSuccessorKeyRequest {
+  string tenant_id = 1;
+  string identity_id = 2;
+  uint64 successor_epoch = 3;
+}
+
+message AttestPCASSuccessorKeyResponse {
+  Algorithm algorithm = 1;
+  bytes public_key_der = 2;
+  bytes signature = 3;
 }

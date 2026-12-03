@@ -68,6 +68,7 @@ const (
 	SignerService_ImportWrappedKey_FullMethodName              = "/trstctl.signing.v1.SignerService/ImportWrappedKey"
 	SignerService_PrepareKeyImportV2_FullMethodName            = "/trstctl.signing.v1.SignerService/PrepareKeyImportV2"
 	SignerService_ImportWrappedKeyV2_FullMethodName            = "/trstctl.signing.v1.SignerService/ImportWrappedKeyV2"
+	SignerService_AttestPCASSuccessorKey_FullMethodName        = "/trstctl.signing.v1.SignerService/AttestPCASSuccessorKey"
 )
 
 // SignerServiceClient is the client API for SignerService service.
@@ -234,6 +235,13 @@ type SignerServiceClient interface {
 	// methods make an older signer refuse the request before handling any key.
 	PrepareKeyImportV2(ctx context.Context, in *PrepareKeyImportV2Request, opts ...grpc.CallOption) (*PrepareKeyImportV2Response, error)
 	ImportWrappedKeyV2(ctx context.Context, in *ImportWrappedKeyV2Request, opts ...grpc.CallOption) (*ImportWrappedKeyV2Response, error)
+	// Attest that the signer itself holds the PCAS successor key at the
+	// tenant-bound handle for an epoch. The signature is made with the signer's
+	// reserved successor-attestation key, which no generic key RPC can use; a
+	// workload agent verifies it against a key pinned from the signer host before
+	// it co-signs a succession to that successor (N0071). Refused when the
+	// signer holds no key at the handle.
+	AttestPCASSuccessorKey(ctx context.Context, in *AttestPCASSuccessorKeyRequest, opts ...grpc.CallOption) (*AttestPCASSuccessorKeyResponse, error)
 }
 
 type signerServiceClient struct {
@@ -627,6 +635,16 @@ func (c *signerServiceClient) ImportWrappedKeyV2(ctx context.Context, in *Import
 	return out, nil
 }
 
+func (c *signerServiceClient) AttestPCASSuccessorKey(ctx context.Context, in *AttestPCASSuccessorKeyRequest, opts ...grpc.CallOption) (*AttestPCASSuccessorKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AttestPCASSuccessorKeyResponse)
+	err := c.cc.Invoke(ctx, SignerService_AttestPCASSuccessorKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SignerServiceServer is the server API for SignerService service.
 // All implementations must embed UnimplementedSignerServiceServer
 // for forward compatibility.
@@ -791,6 +809,13 @@ type SignerServiceServer interface {
 	// methods make an older signer refuse the request before handling any key.
 	PrepareKeyImportV2(context.Context, *PrepareKeyImportV2Request) (*PrepareKeyImportV2Response, error)
 	ImportWrappedKeyV2(context.Context, *ImportWrappedKeyV2Request) (*ImportWrappedKeyV2Response, error)
+	// Attest that the signer itself holds the PCAS successor key at the
+	// tenant-bound handle for an epoch. The signature is made with the signer's
+	// reserved successor-attestation key, which no generic key RPC can use; a
+	// workload agent verifies it against a key pinned from the signer host before
+	// it co-signs a succession to that successor (N0071). Refused when the
+	// signer holds no key at the handle.
+	AttestPCASSuccessorKey(context.Context, *AttestPCASSuccessorKeyRequest) (*AttestPCASSuccessorKeyResponse, error)
 	mustEmbedUnimplementedSignerServiceServer()
 }
 
@@ -914,6 +939,9 @@ func (UnimplementedSignerServiceServer) PrepareKeyImportV2(context.Context, *Pre
 }
 func (UnimplementedSignerServiceServer) ImportWrappedKeyV2(context.Context, *ImportWrappedKeyV2Request) (*ImportWrappedKeyV2Response, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportWrappedKeyV2 not implemented")
+}
+func (UnimplementedSignerServiceServer) AttestPCASSuccessorKey(context.Context, *AttestPCASSuccessorKeyRequest) (*AttestPCASSuccessorKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AttestPCASSuccessorKey not implemented")
 }
 func (UnimplementedSignerServiceServer) mustEmbedUnimplementedSignerServiceServer() {}
 func (UnimplementedSignerServiceServer) testEmbeddedByValue()                       {}
@@ -1609,6 +1637,24 @@ func _SignerService_ImportWrappedKeyV2_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SignerService_AttestPCASSuccessorKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AttestPCASSuccessorKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SignerServiceServer).AttestPCASSuccessorKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SignerService_AttestPCASSuccessorKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SignerServiceServer).AttestPCASSuccessorKey(ctx, req.(*AttestPCASSuccessorKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SignerService_ServiceDesc is the grpc.ServiceDesc for SignerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1763,6 +1809,10 @@ var SignerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ImportWrappedKeyV2",
 			Handler:    _SignerService_ImportWrappedKeyV2_Handler,
+		},
+		{
+			MethodName: "AttestPCASSuccessorKey",
+			Handler:    _SignerService_AttestPCASSuccessorKey_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

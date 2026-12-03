@@ -27,6 +27,18 @@ import (
 type KeyCustody interface {
 	SignerForHandle(ctx context.Context, handle string) (crypto.Signer, error)
 	GenerateKeyHandle(ctx context.Context, algorithm crypto.Algorithm, handle string) (crypto.Signer, error)
+	// AttestSuccessorKey has the isolated signer attest the successor key it holds
+	// at succession.TenantKeyHandle(tenant, identity, epoch) (N0071).
+	AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error)
+}
+
+// SuccessorKeyAttestation is the isolated signer's attestation of one successor
+// key: its algorithm and public key, and a signature over their binding to the
+// tenant, identity and epoch (succession.SuccessorAttestationMessage).
+type SuccessorKeyAttestation struct {
+	Algorithm    crypto.Algorithm
+	PublicKeyDER []byte
+	Signature    []byte
 }
 
 // WithWorkloadCoSign equips a succession request worker with the custody and
@@ -90,6 +102,16 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 	if successor.Algorithm() != crypto.Algorithm(p.TargetAlgorithm) {
 		return fmt.Errorf("pcas succession: successor handle holds %s, want %s", successor.Algorithm(), p.TargetAlgorithm)
 	}
+	// The signer, not this process, vouches that it holds this successor key. The
+	// workload agent checks the attestation against a key pinned on its own host,
+	// so a compromised control plane cannot substitute a key it holds itself.
+	attestation, err := w.custody.AttestSuccessorKey(ctx, tenantID, p.IdentityID, epoch+1)
+	if err != nil {
+		return fmt.Errorf("pcas succession: signer attestation of the successor key: %w", err)
+	}
+	if attestation.Algorithm != successor.Algorithm() || !bytes.Equal(attestation.PublicKeyDER, successor.Public().DER) {
+		return errors.New("pcas succession: signer attested a key other than the successor key")
+	}
 	now := time.Now().UTC()
 	fields := succession.CommitmentFields{
 		DeploymentScope:   anchor.Genesis.DeploymentScope,
@@ -110,7 +132,7 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 		return err
 	}
 	defer release()
-	rec, err := agent.MintWorkloadHeldAuthorized(fields, cosigner, successor, p.Authorization)
+	rec, err := agent.MintWorkloadHeldAuthorized(fields, cosigner, successor, p.Authorization, attestation.Signature)
 	if err != nil {
 		return fmt.Errorf("pcas succession: workload-held mint: %w", err)
 	}

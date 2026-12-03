@@ -41,6 +41,10 @@ type workloadCoSignConfig struct {
 	PredecessorKeyPath    string // PKCS#8 PEM holding the workload predecessor key
 	ApprovalAuthorityFile string // independent Ed25519 public key PEM
 	ApprovalStateDir      string // durable, agent-only spent-token state
+	// SignerAttestationFile is the isolated signer's successor-attestation public
+	// key PEM (ECDSA P-384), copied from the signer host. The agent refuses any
+	// successor key the signer has not attested under it (N0071).
+	SignerAttestationFile string
 
 	// Caller authentication (F261). The service signs with the workload's
 	// predecessor key, so an unauthenticated listener is a signing oracle for
@@ -76,6 +80,20 @@ const (
 func runWorkloadCoSign(ctx context.Context, cfg workloadCoSignConfig) error {
 	if cfg.ApprovalAuthorityFile == "" || cfg.ApprovalStateDir == "" {
 		return errors.New("workload co-sign: independent approval authority and durable state directory are required")
+	}
+	if cfg.SignerAttestationFile == "" {
+		return errors.New("workload co-sign: --workload-cosign-signer-attestation-key is required: pin the isolated signer's successor-attestation public key (trstctl-signer --pcas-successor-attestation-key)")
+	}
+	attestationPEM, err := os.ReadFile(cfg.SignerAttestationFile) // #nosec G304 -- explicitly configured public key
+	if err != nil {
+		return fmt.Errorf("workload co-sign: read signer attestation key: %w", err)
+	}
+	attestationKey, err := crypto.ParsePublicKeyPEM(attestationPEM)
+	if err != nil {
+		return fmt.Errorf("workload co-sign: parse signer attestation key: %w", err)
+	}
+	if attestationKey.Algorithm != succession.SuccessorAttestationAlgorithm {
+		return fmt.Errorf("workload co-sign: signer attestation key must be %s, got %s", succession.SuccessorAttestationAlgorithm, attestationKey.Algorithm)
 	}
 	authorityPEM, err := os.ReadFile(cfg.ApprovalAuthorityFile) // #nosec G304 -- explicitly configured public key
 	if err != nil {
@@ -128,12 +146,13 @@ func runWorkloadCoSign(ctx context.Context, cfg workloadCoSignConfig) error {
 	defer cleanup()
 
 	cs, err := agent.New(agent.Config{
-		DeploymentScope: cfg.DeploymentScope,
-		IdentityID:      cfg.IdentityID,
-		TenantID:        cfg.TenantID,
-		Signer:          signer,
-		Approval:        approval,
-		ApprovalResults: results,
+		DeploymentScope:      cfg.DeploymentScope,
+		IdentityID:           cfg.IdentityID,
+		TenantID:             cfg.TenantID,
+		Signer:               signer,
+		Approval:             approval,
+		ApprovalResults:      results,
+		SignerAttestationKey: attestationKey.DER,
 	})
 	if err != nil {
 		return err
