@@ -9,10 +9,87 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/eventprivacy"
+	"trstctl.com/trstctl/internal/eventprotect"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/projections"
 )
+
+type advancingPlanSource struct {
+	*events.Log
+	advance func(context.Context) error
+}
+
+func (source *advancingPlanSource) LastSequence(ctx context.Context) (uint64, error) {
+	head, err := source.Log.LastSequence(ctx)
+	if err != nil || source.advance == nil {
+		return head, err
+	}
+	advance := source.advance
+	source.advance = nil
+	if err := advance(ctx); err != nil {
+		return 0, err
+	}
+	return head, nil
+}
+
+type presentPlanCustody struct{}
+
+func (presentPlanCustody) WithCustodyFence(ctx context.Context, _ eventprotect.KeyRef, visit func(context.Context) error) error {
+	return visit(ctx)
+}
+
+func (presentPlanCustody) DestructionReceipt(context.Context, eventprotect.KeyRef) (string, bool, error) {
+	return "", false, nil
+}
+
+func (presentPlanCustody) LookupKeyState(context.Context, eventprotect.KeyRef) (eventprotect.CurrentKeyState, bool, error) {
+	return eventprotect.CurrentKeyState{}, false, nil
+}
+
+func TestProjectCatchUpRefreshesFinitePlanAfterLiveTailAdvance(t *testing.T) {
+	s := newStore(t)
+	log := openLog(t)
+	ctx := context.Background()
+	base := projections.New(s)
+	mustAppend(t, log, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA, Data: tenantRegistered("Acme")})
+	if err := base.ProjectCatchUp(ctx, log); err != nil {
+		t.Fatal(err)
+	}
+
+	var advanced bool
+	source := &advancingPlanSource{Log: log}
+	source.advance = func(read context.Context) error {
+		advanced = true
+		e, err := log.Append(read, events.Event{Type: projections.EventOwnerCreated, TenantID: tenantA,
+			Data: ownerCreated("00000000-0000-0000-0000-0000000000e2", "tailed during planning")})
+		if err != nil {
+			return err
+		}
+		if err := base.Apply(read, e); err != nil {
+			return err
+		}
+		return s.AdvanceProjectionCheckpoint(read, e.Sequence)
+	}
+	planner := &eventprivacy.ErasurePlanner{Policy: eventprivacy.SourcePolicy{Log: log, Reader: source}, Custody: presentPlanCustody{}}
+	if err := projections.New(s, projections.WithEventProtectionErasurePlanner(planner)).ProjectCatchUp(ctx, log); err != nil {
+		t.Fatalf("catch-up after live tail advance: %v", err)
+	}
+	if !advanced {
+		t.Fatal("live tail did not advance during finite source planning")
+	}
+	if got := ownerCount(t, s, tenantA); got != 1 {
+		t.Fatalf("projected owners = %d, want one live tail owner", got)
+	}
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := s.ProjectionCheckpoint(ctx); err != nil || checkpoint != head {
+		t.Fatalf("checkpoint = %d, error = %v; want live head %d", checkpoint, err, head)
+	}
+}
 
 // A live tail may advance while catch-up replays its captured history window.
 // Revocation invokes catch-up on a running server, so ordinary event traffic

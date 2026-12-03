@@ -12009,10 +12009,48 @@ func (p *Projector) projectCatchUpAdmitted(ctx context.Context, log *events.Log)
 
 func (p *Projector) projectCatchUpWithPrivacyBarrier(ctx context.Context, log *events.Log) error {
 	return p.store.WithProjectionLock(ctx, func(locked context.Context) error {
-		return p.withErasedHistory(locked, log, func(read context.Context) error {
-			return p.projectCatchUpFromPlannedHistory(read, log)
-		})
+		for {
+			err := p.withErasedHistory(locked, log, func(read context.Context) error {
+				// The tail can advance PostgreSQL while the finite privacy plan is
+				// being verified. Refresh that plan before any catch-up preflight
+				// uses an older source cut; never mistake this for lost history.
+				from, err := p.store.ProjectionCheckpoint(read)
+				if err != nil {
+					return fmt.Errorf("projections: read checkpoint: %w", err)
+				}
+				plannedHead, err := projectionHistoryHead(read, log)
+				if err != nil {
+					return err
+				}
+				if err := requireCatchUpHead(read, log, from, plannedHead); err != nil {
+					return err
+				}
+				return p.projectCatchUpFromPlannedHistory(read, log)
+			})
+			if !errors.Is(err, errRefreshCatchUpPlan) {
+				return err
+			}
+			if err := locked.Err(); err != nil {
+				return err
+			}
+		}
 	})
+}
+
+var errRefreshCatchUpPlan = errors.New("projections: refresh catch-up source view")
+
+func requireCatchUpHead(ctx context.Context, log *events.Log, from, plannedHead uint64) error {
+	if from <= plannedHead {
+		return nil
+	}
+	currentHead, err := log.LastSequence(ctx)
+	if err != nil {
+		return fmt.Errorf("projections: verify catch-up history head: %w", err)
+	}
+	if currentHead >= from {
+		return errRefreshCatchUpPlan
+	}
+	return fmt.Errorf("projections: checkpoint %d is beyond event history head %d", from, currentHead)
 }
 
 func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *events.Log) error {
@@ -12082,11 +12120,8 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err != nil {
 				return fmt.Errorf("projections: capture catch-up history head: %w", err)
 			}
-			if from > replayHead {
-				return fmt.Errorf(
-					"projections: checkpoint %d is beyond event history head %d",
-					from, replayHead,
-				)
+			if err := requireCatchUpHead(readCtx, log, from, replayHead); err != nil {
+				return err
 			}
 			if err := p.backfillBreakglassIssueReceipts(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill online break-glass issue receipts: %w", err)
