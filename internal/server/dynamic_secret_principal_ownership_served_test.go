@@ -73,7 +73,7 @@ func unkeyedLeaseNameSuffix(tenantID, idempotencyKey string) string {
 
 func TestServedLeasesSharingADatabaseNeverShareARole(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func postgresRoleExists(t *testing.T, ctx context.Context, admin *pgx.Conn, name
 // refused, the retry's accepted, and revocation drops the role.
 func TestServedLeaseRetryConvergesOnItsOwnRole(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func (p legacyNamedProvider) Generate(ctx context.Context, req dynsecret.Generat
 // API and through expiry.
 func TestServedLeasesFromAnEarlierReleaseStillRevoke(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

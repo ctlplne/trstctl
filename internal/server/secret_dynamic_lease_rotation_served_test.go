@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -176,13 +177,13 @@ func checkDynamicLeaseRotationOutcome(t *testing.T, out dynamicLeaseRotationOutc
 }
 
 // TestServedDynamicLeaseRotationIssuesTheRequestedTTLAndRetiresTheOldLease is
-// A201 against the server tests' own PostgreSQL, through a provider configured
+// A201 against the local PostgreSQL provider target, through a provider configured
 // as the binary configures one. Read back without trstctl, the published
 // credential logs in as the new lease's role, and the old lease's role is gone
 // from pg_roles and can no longer log in.
 func TestServedDynamicLeaseRotationIssuesTheRequestedTTLAndRetiresTheOldLease(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +213,7 @@ func TestServedDynamicLeaseRotationIssuesTheRequestedTTLAndRetiresTheOldLease(t 
 		{map[string]any{"provider": "dynamic-lease:pg-leases", "key": "reporting", "old_ref": "none", "ttl_seconds": 7200}, http.StatusUnprocessableEntity},
 		{map[string]any{"provider": "dynamic-lease:absent", "key": "reporting", "old_ref": "none", "ttl_seconds": 600}, http.StatusServiceUnavailable},
 	} {
-		key := "a201-refusal-" + c.body["provider"].(string) + "-" + time.Now().Format("150405.000000000")
+		key := "a201-refusal-" + strings.ReplaceAll(c.body["provider"].(string), ":", "-") + "-" + time.Now().Format("150405.000000000")
 		if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotations", tok, key, c.body); status != c.want {
 			t.Fatalf("rotation %v = %d %s, want %d", c.body, status, body, c.want)
 		}
@@ -240,7 +241,12 @@ func TestServedDynamicLeaseRotationIssuesTheRequestedTTLAndRetiresTheOldLease(t 
 		t.Fatalf("the published credential is the old lease's role %q", newUser)
 	}
 	var roles int
-	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM pg_roles WHERE rolname = $1`, oldConfig.User).Scan(&roles); err != nil {
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_roles WHERE rolname = $1`, oldConfig.User).Scan(&roles); err != nil {
 		t.Fatal(err)
 	}
 	if roles != 0 {

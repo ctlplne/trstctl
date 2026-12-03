@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/storetest"
+	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 )
 
 var sourceTreeSignerAuthSecret = filepath.Join("data", "signer", "sign-auth.bin")
@@ -71,6 +73,85 @@ var serverTestPG struct {
 	err  error
 }
 
+var serverTestProviderPG struct {
+	once sync.Once
+	dsn  string
+	db   *embeddedpostgres.EmbeddedPostgres
+	dir  string
+	err  error
+}
+
+// serverTestProviderPostgresDSN is a local TCP target for database credential
+// providers. The control plane's bundled database uses a private peer socket;
+// it cannot serve as a provider target or a network-login verification target.
+func serverTestProviderPostgresDSN(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a local PostgreSQL provider target; skipped in -short")
+	}
+	serverTestProviderPG.once.Do(func() {
+		dir, err := os.MkdirTemp("", "trstctl-provider-pg-")
+		if err != nil {
+			serverTestProviderPG.err = err
+			return
+		}
+		serverTestProviderPG.dir = dir
+		for _, name := range []string{"bin", "runtime", "data"} {
+			if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+				serverTestProviderPG.err = err
+				return
+			}
+		}
+		port := freeTCPPort(t)
+		password := uuid.NewString()
+		db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+			Version(embeddedpostgres.V16).
+			Username("postgres").Password(password).Database("postgres").
+			Port(uint32(port)).ConnectionHost("127.0.0.1"). // #nosec G115 -- test port is bounded by TCP listener
+			RuntimePath(filepath.Join(dir, "runtime")).DataPath(filepath.Join(dir, "data")).
+			BinariesPath(filepath.Join(dir, "bin")).
+			StartParameters(map[string]string{"listen_addresses": "127.0.0.1"}).
+			Logger(io.Discard).StartTimeout(90 * time.Second))
+		if err := db.Start(); err != nil {
+			serverTestProviderPG.err = err
+			return
+		}
+		serverTestProviderPG.db = db
+		serverTestProviderPG.dsn = fmt.Sprintf("postgres://postgres:%s@127.0.0.1:%d/postgres?sslmode=disable", password, port)
+	})
+	if serverTestProviderPG.err != nil {
+		t.Fatalf("local PostgreSQL provider target: %v", serverTestProviderPG.err)
+	}
+	return serverTestProviderPG.dsn
+}
+
+func TestServerTestProviderPostgresUsesAuthenticatedTCP(t *testing.T) {
+	dsn := serverTestProviderPostgresDSN(t)
+	profile, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Host != "127.0.0.1" || profile.Port == 0 || profile.Password == "" {
+		t.Fatal("provider target does not have a loopback TCP address and password")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, profile)
+	if err != nil {
+		t.Fatal("provider target refused its configured login")
+	}
+	var one int
+	if err := conn.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
+		t.Fatal("provider target did not answer a query over TCP")
+	}
+	_ = conn.Close(context.Background())
+	profile.Password = uuid.NewString()
+	if unexpected, err := pgx.ConnectConfig(ctx, profile); err == nil {
+		_ = unexpected.Close(context.Background())
+		t.Fatal("provider target accepted a different password")
+	}
+}
+
 func TestMain(m *testing.M) {
 	code := 1
 	if _, err := os.Stat(sourceTreeSignerAuthSecret); os.IsNotExist(err) {
@@ -82,6 +163,12 @@ func TestMain(m *testing.M) {
 	}
 	if serverTestPG.stop != nil {
 		_ = serverTestPG.stop()
+	}
+	if serverTestProviderPG.db != nil {
+		_ = serverTestProviderPG.db.Stop()
+	}
+	if serverTestProviderPG.dir != "" {
+		_ = os.RemoveAll(serverTestProviderPG.dir)
 	}
 	if serverTestPG.dir != "" {
 		_ = os.RemoveAll(serverTestPG.dir)

@@ -24,7 +24,7 @@ import (
 func TestServedVaultEngineConfigPathsWithTheStockCLIA203L2(t *testing.T) {
 	vault := vaultCLIBinary(t)
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

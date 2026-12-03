@@ -40,7 +40,7 @@ type scheduledLeaseCommandView struct {
 // PostgreSQL itself.
 func TestServedScheduledDynamicLeaseRotationRevokesTheOldLeaseA201L1(t *testing.T) {
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
