@@ -288,24 +288,32 @@ func (s *Server) register(ctx context.Context, algorithm string, key []byte, aud
 	defer secret.Wipe(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.catchUpLocked(ctx); err != nil {
-		return "", err
+	// A different writer can advance the shared stream while this key is sealed.
+	// Rebuild the object view and choose its ID again before another append.
+	for attempt := 0; attempt < 8; attempt++ {
+		if err := s.catchUpLocked(ctx); err != nil {
+			return "", err
+		}
+		if err := s.requireManagedObjectCapacityLocked(1); err != nil {
+			return "", err
+		}
+		id := s.nextObjectIDLocked()
+		now := time.Now().UTC()
+		obj := &ManagedObject{ID: id, Algorithm: algorithm, State: StateActive, Version: 1,
+			Length: 256, Extractable: true, Initial: now, Activated: now, LastChange: now}
+		sealedKey, err := s.persistKeyState(ctx, stateEventType, obj, key)
+		if errors.Is(err, events.ErrAppendPositionChanged) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		obj.sealedKey = sealedKey
+		s.objects[id] = obj
+		_ = auditsink.Emit(ctx, s.audit, nil, auditEventType, s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"alg":%q}`, id, algorithm)))
+		return id, nil
 	}
-	if err := s.requireManagedObjectCapacityLocked(1); err != nil {
-		return "", err
-	}
-	id := s.nextObjectIDLocked()
-	now := time.Now().UTC()
-	obj := &ManagedObject{ID: id, Algorithm: algorithm, State: StateActive, Version: 1,
-		Length: 256, Extractable: true, Initial: now, Activated: now, LastChange: now}
-	sealedKey, err := s.persistKeyState(ctx, stateEventType, obj, key)
-	if err != nil {
-		return "", err
-	}
-	obj.sealedKey = sealedKey
-	s.objects[id] = obj
-	_ = auditsink.Emit(ctx, s.audit, nil, auditEventType, s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"alg":%q}`, id, algorithm)))
-	return id, nil
+	return "", fmt.Errorf("kmip: shared state kept advancing while registering a key: %w", events.ErrAppendPositionChanged)
 }
 
 // Get returns the key material of an active managed object to an authenticated

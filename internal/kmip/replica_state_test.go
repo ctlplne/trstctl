@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,60 @@ func kmipReplicaFixture(t *testing.T) (*events.Log, seal.KeyWrapper) {
 	}
 	t.Cleanup(wrapper.Destroy)
 	return log, wrapper
+}
+
+type appendDuringKMIPSeal struct {
+	seal.KeyWrapper
+	once        sync.Once
+	appendEvent func() error
+	appendErr   error
+}
+
+func (w *appendDuringKMIPSeal) WrapDEK(dek []byte) ([]byte, error) {
+	w.once.Do(func() { w.appendErr = w.appendEvent() })
+	if w.appendErr != nil {
+		return nil, w.appendErr
+	}
+	return w.KeyWrapper.WrapDEK(dek)
+}
+
+func TestKMIPRegisterRefreshesSharedPositionBeforeRecordingKey(t *testing.T) {
+	ctx := t.Context()
+	log, wrapper := kmipReplicaFixture(t)
+	const tenant = "kmip-position-refresh"
+	interleaved := &appendDuringKMIPSeal{KeyWrapper: wrapper, appendEvent: func() error {
+		_, err := log.Append(ctx, events.Event{TenantID: "kmip-other-tenant", Type: "fixture.note", Data: []byte("{}")})
+		return err
+	}}
+	s, err := NewDurable(ctx, tenant, certAuth{}, &auditsink.Recorder{}, log, interleaved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	key := bytes.Repeat([]byte{0x53}, 32)
+	defer secret.Wipe(key)
+	id, err := s.Register(ctx, []byte("good-client"), "AES", key)
+	if err != nil {
+		t.Fatalf("register after an unrelated shared append: %v", err)
+	}
+	got, err := s.Get(ctx, []byte("good-client"), id)
+	if err != nil || !bytes.Equal(got, key) {
+		secret.Wipe(got)
+		t.Fatalf("registered key readback: %v", err)
+	}
+	secret.Wipe(got)
+	recorded := 0
+	if err := log.Replay(ctx, 0, func(event events.Event) error {
+		if event.TenantID == tenant && event.Type == kmipStateRegisteredEventType {
+			recorded++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 1 {
+		t.Fatalf("recorded key state events = %d, want one", recorded)
+	}
 }
 
 func TestKMIPReplicasMintDistinctDurableObjectIDs(t *testing.T) {
