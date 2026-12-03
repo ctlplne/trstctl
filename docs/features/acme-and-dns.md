@@ -97,6 +97,14 @@ Account changes and canceled validation state rebuild from the tenant's
 Deactivation also releases that account's slot in the mount's active-account
 capacity. The account remains visible with its deactivated status so its old
 key cannot be registered again.
+Once a mount holds half of its account capacity, a new registration first
+deactivates accounts that registered more than an hour ago and never placed an
+order, and registrations without an external account binding share one
+mount-wide budget (256 per ten minutes by default). Registrations alone
+therefore cannot fill the capacity and hold it. A deactivated account registers
+again with a new key. Require external account binding on an ACME endpoint
+that untrusted networks can reach: bound registrations do not draw on the
+anonymous budget.
 
 The **Protocols** page is the operator's starting point. Its **ACME readiness and
 next step** panel asks the running server for one tenant-bound plan instead of trying

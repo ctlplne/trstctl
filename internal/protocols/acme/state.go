@@ -410,7 +410,7 @@ func (s *Server) applyAccountEventLocked(payload acmeAccountEvent, at time.Time)
 	acct := s.accounts[payload.URL]
 	newAccount := acct == nil
 	if acct == nil {
-		acct = &account{url: payload.URL, lifecycle: &sync.RWMutex{}}
+		acct = &account{url: payload.URL, lifecycle: &sync.RWMutex{}, createdAt: at}
 	}
 	oldID := acct.id
 	if oldID != "" && oldID != payload.ID {
@@ -474,6 +474,9 @@ func (s *Server) applyOrderCreatedEventLocked(payload acmeOrderCreatedEvent, at 
 		o.status = statusPending
 	}
 	s.orders[o.id] = o
+	if owner := s.accounts[o.accountURL]; owner != nil {
+		owner.ordered = true
+	}
 	if newOrder {
 		if acct := s.accounts[o.accountURL]; acct != nil && acct.eabKeyID != "" {
 			if cred := s.eabCredentials[acct.eabKeyID]; cred != nil {

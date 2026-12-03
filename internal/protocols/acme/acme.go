@@ -84,6 +84,12 @@ type QuotaConfig struct {
 	SourceWindow                       time.Duration
 	NonceTTL                           time.Duration
 	StateTTL                           time.Duration
+	// MaxAnonymousAccountsPerWindow bounds, across every source, the accounts
+	// registered without an external account binding in one SourceWindow once
+	// the mount is half full. IdleAccountTTL is how long an account that never
+	// placed an order keeps its slot under that same pressure (C0145).
+	MaxAnonymousAccountsPerWindow int
+	IdleAccountTTL                time.Duration
 }
 
 // DefaultQuotaConfig returns conservative in-process caps for the public ACME
@@ -111,6 +117,8 @@ func DefaultQuotaConfig() QuotaConfig {
 		SourceWindow:                       10 * time.Minute,
 		NonceTTL:                           10 * time.Minute,
 		StateTTL:                           24 * time.Hour,
+		MaxAnonymousAccountsPerWindow:      256,
+		IdleAccountTTL:                     time.Hour,
 	}
 }
 
@@ -170,6 +178,12 @@ func normalizeQuota(q QuotaConfig) QuotaConfig {
 	if q.SourceWindow <= 0 {
 		q.SourceWindow = d.SourceWindow
 	}
+	if q.MaxAnonymousAccountsPerWindow <= 0 {
+		q.MaxAnonymousAccountsPerWindow = d.MaxAnonymousAccountsPerWindow
+	}
+	if q.IdleAccountTTL <= 0 {
+		q.IdleAccountTTL = d.IdleAccountTTL
+	}
 	if q.NonceTTL <= 0 {
 		q.NonceTTL = d.NonceTTL
 	}
@@ -199,6 +213,11 @@ type account struct {
 	// It is what every order under this account is then scoped against, so it
 	// travels in the account's state event and survives a replay.
 	eabKeyID string
+	// createdAt is when the account registered; ordered is set by its first
+	// order. An account that never ordered gives its slot back under
+	// registration pressure (C0145). Both are rebuilt from the state events.
+	createdAt time.Time
+	ordered   bool
 }
 
 // DirectoryMeta is the optional metadata block the ACME directory advertises
@@ -379,7 +398,11 @@ type Server struct {
 	ariWindows map[string]ariWindow  // ARI: certID -> validity span (RFC 9773)
 	earlyRenew map[string]bool       // ARI: certIDs flagged for proactive renewal
 	sources    map[string]*sourceBudget
-	seq        int
+	// anonymousAccounts counts registrations without an external account
+	// binding in the window ending at anonymousReset (C0145).
+	anonymousAccounts int
+	anonymousReset    time.Time
+	seq               int
 	// stateThrough is the last state event sequence this view has applied,
 	// stateHead the log's head when it last caught up, and ownApplied the
 	// sequences this process appended and applied itself after stateThrough:
@@ -1168,9 +1191,26 @@ func (s *Server) newAccount(w http.ResponseWriter, r *http.Request, msg *jose.AC
 			s.rateLimited(w, r, "too many ACME account creations from this source")
 			return
 		}
+		// C0145: a mount at least half full gives back the slots of accounts
+		// that registered and never ordered, and bounds anonymous
+		// registrations across all sources, so the cap cannot be filled and
+		// held by registrations alone.
+		pressured := s.activeAccountsLocked() >= s.quota.MaxAccounts/2
+		if pressured {
+			if err := s.reclaimIdleAccountsLocked(r.Context(), now); err != nil {
+				s.mu.Unlock()
+				s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+				return
+			}
+		}
 		if s.activeAccountsLocked() >= s.quota.MaxAccounts {
 			s.mu.Unlock()
 			s.rateLimited(w, r, "too many ACME accounts on this tenant mount")
+			return
+		}
+		if pressured && len(req.ExternalAccountBinding) == 0 && !s.consumeAnonymousAccountLocked(now) {
+			s.mu.Unlock()
+			s.rateLimited(w, r, "too many ACME accounts are being registered on this tenant mount without an external account binding")
 			return
 		}
 		// RFC 8555 §7.3.4: when configured, external account binding proves
@@ -1228,7 +1268,7 @@ func (s *Server) newAccount(w http.ResponseWriter, r *http.Request, msg *jose.AC
 			lifecycle: &sync.RWMutex{},
 			id:        thumb, url: baseURL(r) + "/acme/acct/" + s.nextID(), key: key,
 			jwk: copyRawMessage(msg.Protected.JWK), contact: req.Contact, status: statusValid,
-			eabKeyID: boundEABKeyID,
+			eabKeyID: boundEABKeyID, createdAt: now,
 		}
 		if err := s.appendStateEventLocked(r.Context(), acmeEventAccountUpserted, accountEventFrom(acct, s.seq)); err != nil {
 			s.mu.Unlock()
@@ -1464,6 +1504,9 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		}
 	}
 	s.orders[o.id] = o
+	if owner := s.accounts[o.accountURL]; owner != nil {
+		owner.ordered = true
+	}
 	orderURL := base + "/acme/order/" + o.id
 	s.mu.Unlock()
 
@@ -2271,6 +2314,60 @@ func (s *Server) pendingOrdersLocked(accountURL string) int {
 		}
 	}
 	return n
+}
+
+// idleAccountReclaimBatch bounds the accounts one registration retires.
+const idleAccountReclaimBatch = 32
+
+// reclaimIdleAccountsLocked deactivates valid accounts that never placed an
+// order and registered more than IdleAccountTTL ago, a bounded batch a call.
+// The deactivation is a state event like an operator's. An account whose
+// request is in flight keeps its slot until a later pass.
+func (s *Server) reclaimIdleAccountsLocked(ctx context.Context, now time.Time) error {
+	reclaimed := 0
+	for _, acct := range s.accounts {
+		if reclaimed >= idleAccountReclaimBatch {
+			return nil
+		}
+		if acct == nil || acct.status != statusValid || acct.ordered || acct.createdAt.IsZero() ||
+			now.Sub(acct.createdAt) <= s.quota.IdleAccountTTL {
+			continue
+		}
+		if acct.lifecycle != nil {
+			if !acct.lifecycle.TryLock() {
+				continue
+			}
+		}
+		updated := *acct
+		updated.status = statusDeactivated
+		err := s.appendStateEventLocked(ctx, acmeEventAccountUpserted, accountEventFrom(&updated, 0))
+		if err == nil {
+			acct.status = statusDeactivated
+			s.cancelAccountOrdersLocked(acct.url)
+			reclaimed++
+		}
+		if acct.lifecycle != nil {
+			acct.lifecycle.Unlock()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// consumeAnonymousAccountLocked takes one registration from the mount-wide
+// budget for accounts without an external account binding.
+func (s *Server) consumeAnonymousAccountLocked(now time.Time) bool {
+	if !now.Before(s.anonymousReset) {
+		s.anonymousReset = now.Add(s.quota.SourceWindow)
+		s.anonymousAccounts = 0
+	}
+	if s.anonymousAccounts >= s.quota.MaxAnonymousAccountsPerWindow {
+		return false
+	}
+	s.anonymousAccounts++
+	return true
 }
 
 func (s *Server) activeAccountsLocked() int {

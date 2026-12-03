@@ -245,3 +245,84 @@ func assertRateLimited(t *testing.T, rec *httptest.ResponseRecorder) {
 		t.Fatalf("problem type = %q, want rateLimited", problem.Type)
 	}
 }
+
+// C0145: registrations alone cannot fill and hold a mount's account cap.
+func TestACMEAccountCapacityReclaimsAccountsThatNeverOrdered(t *testing.T) {
+	srv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{MaxAccounts: 2, IdleAccountTTL: time.Hour})
+	httpServer := httptest.NewServer(srv)
+	t.Cleanup(httpServer.Close)
+	register := func() error {
+		client, err := acmekey.NewRSAClient(httpServer.URL + "/directory")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, err = client.Register(ctx, &xacme.Account{}, xacme.AcceptTOS)
+		return err
+	}
+	for i := range 2 {
+		if err := register(); err != nil {
+			t.Fatalf("registration %d: %v", i+1, err)
+		}
+	}
+	// Fresh accounts keep their slots: the cap holds.
+	if err := register(); err == nil {
+		t.Fatal("a registration past the account cap succeeded while every account was fresh")
+	}
+	// One account ordered; the other registered long ago and never did.
+	srv.mu.Lock()
+	keptURL := ""
+	for url, acct := range srv.accounts {
+		acct.createdAt = time.Now().Add(-2 * time.Hour)
+		if keptURL == "" {
+			acct.ordered = true
+			keptURL = url
+		}
+	}
+	srv.mu.Unlock()
+	if err := register(); err != nil {
+		t.Fatalf("registration after an idle account aged out: %v", err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.accounts[keptURL].status != statusValid {
+		t.Fatal("an account that placed an order lost its slot")
+	}
+	if active := srv.activeAccountsLocked(); active != 2 {
+		t.Fatalf("active accounts = %d, want 2 (the ordered one and the new one)", active)
+	}
+}
+
+func TestACMEAnonymousRegistrationBudgetAppliesUnderPressure(t *testing.T) {
+	srv := New(nil, AcceptAll{}).WithQuota(QuotaConfig{MaxAccounts: 10, MaxAnonymousAccountsPerWindow: 2,
+		MaxNewAccountsPerSource: 100, SourceWindow: time.Hour})
+	httpServer := httptest.NewServer(srv)
+	t.Cleanup(httpServer.Close)
+	register := func() error {
+		client, err := acmekey.NewRSAClient(httpServer.URL + "/directory")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, err = client.Register(ctx, &xacme.Account{}, xacme.AcceptTOS)
+		return err
+	}
+	// Below half the cap nothing but the per-source budget applies; from there
+	// the mount takes two anonymous registrations a window.
+	for i := range 7 {
+		if err := register(); err != nil {
+			t.Fatalf("registration %d: %v", i+1, err)
+		}
+	}
+	if err := register(); err == nil || !strings.Contains(err.Error(), "external account binding") {
+		t.Fatalf("registration past the anonymous budget: %v, want a rate limit naming external account binding", err)
+	}
+	srv.mu.Lock()
+	active := srv.activeAccountsLocked()
+	srv.mu.Unlock()
+	if active != 7 {
+		t.Fatalf("active accounts = %d, want 7: the mount keeps room for bound registrations", active)
+	}
+}
