@@ -225,6 +225,9 @@ func (o *Orchestrator) EnrollKMIPClient(ctx context.Context, clientID string, en
 		return "", err
 	}
 	if _, err := o.emit(ctx, projections.EventKMIPClientEnrolled, client.TenantID, payload); err != nil {
+		if errors.Is(err, store.ErrKMIPEnrollmentNotPending) {
+			return refuse("the enrollment secret was already used")
+		}
 		return "", err
 	}
 	return client.TenantID, nil

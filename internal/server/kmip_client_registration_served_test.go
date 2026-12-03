@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +140,74 @@ func TestServedKMIPClientRegistrationsBindACertificateToOneTenant(t *testing.T) 
 	}
 	if _, err := directory.EnrollKMIPClient(ctx, c.Enrollment.Username, []byte(c.Enrollment.Password), certA); err == nil {
 		t.Fatal("an expired enrollment bound a certificate")
+	}
+}
+
+// C0441: the one-time enrollment secret is consumed atomically. Many clients
+// that present the same pending secret with different certificates at once
+// produce exactly one enrollment, and the certificate that won stays bound.
+func TestServedKMIPEnrollmentSecretIsConsumedOnce(t *testing.T) {
+	ctx := context.Background()
+	var directory KMIPClientDirectory
+	h := newServedHarness(t, config.Protocols{KMIP: config.KMIPProtocol{
+		Enabled: true, ClientRegistrations: true, CertFile: "kmip-server.crt", KeyFile: "kmip-server.key",
+	}}, func(d *Deps) {
+		d.KMIPFactory = func(deps KMIPFactoryDeps) (KMIPRuntime, error) {
+			directory = deps.Clients
+			return &fakeKMIPRuntime{addr: "127.0.0.1:0"}, nil
+		}
+	})
+	registerServedTenant(t, h, "tenant a")
+	tok := seedScopedToken(t, h.store, h.tenant, "keys:read", "keys:write")
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/kmip/clients", tok, "kmip-race-register", map[string]any{"name": "race"})
+	var reg struct {
+		Enrollment struct{ Username, Password string } `json:"enrollment"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(body, &reg) != nil || reg.Enrollment.Password == "" {
+		t.Fatalf("register = %d %s", status, body)
+	}
+	const racers = 6
+	certs := make([][]byte, racers)
+	for i := range certs {
+		certs[i] = servedClientCertificate(t, "racer-"+string(rune('a'+i)))
+	}
+	var (
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+		results = make([]error, racers)
+	)
+	for i := range certs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, results[i] = directory.EnrollKMIPClient(ctx, reg.Enrollment.Username, []byte(reg.Enrollment.Password), certs[i])
+		}()
+	}
+	close(start)
+	wg.Wait()
+	winner := -1
+	for i, err := range results {
+		if err == nil {
+			if winner >= 0 {
+				t.Fatalf("enrollments %d and %d both succeeded with one single-use secret", winner, i)
+			}
+			winner = i
+		}
+	}
+	if winner < 0 {
+		t.Fatalf("no enrollment succeeded: %v", results)
+	}
+	if tenant, _, found, err := directory.KMIPClientTenant(ctx, certs[winner]); err != nil || !found || tenant != h.tenant {
+		t.Fatalf("the winning certificate is not bound: %q %v %v", tenant, found, err)
+	}
+	for i := range certs {
+		if i == winner {
+			continue
+		}
+		if _, _, found, err := directory.KMIPClientTenant(ctx, certs[i]); err != nil || found {
+			t.Fatalf("a losing certificate %d is bound: %v %v", i, found, err)
+		}
 	}
 }
 

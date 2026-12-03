@@ -38,6 +38,12 @@ const (
 	kmipStateAttributesEventType = "kmip.state.object.attributes"
 )
 
+var errNotAuthenticated = errors.New("kmip: client certificate not authenticated")
+
+// errAuditUnavailable is returned when a key release or signature could not be
+// audited; the key or signature is withheld (N0039).
+var errAuditUnavailable = errors.New("kmip: audit record could not be written")
+
 // Authenticator authenticates a KMIP client by its TLS client certificate.
 type Authenticator interface {
 	Authenticate(clientCertDER []byte) (clientID string, ok bool)
@@ -151,7 +157,26 @@ type Server struct {
 	n             int
 	through       uint64
 	catchUpErr    error
+	// applied counts this tenant's events the server replayed from the shared
+	// stream (not its own appends). persistState uses it to tell an unrelated
+	// event on the shared stream (safe to retry past) from a change to this
+	// tenant's KMIP state (the caller's decision is stale) (C0429).
+	applied uint64
+	// orphans are private halves of a key pair whose public half could not be
+	// recorded and whose compensating destroy event is still unwritten. They are
+	// already unusable in memory; the next catch-up retries the event (C0429).
+	orphans  []orphanedKeyHalf
+	settling bool
 }
+
+type orphanedKeyHalf struct {
+	id      string
+	version int
+}
+
+// maxFenceAttempts bounds how often a state write re-reads the shared stream
+// head after an unrelated event moved it.
+const maxFenceAttempts = 8
 
 const maxKMIPManagedObjectsPerTenant = 10_000
 
@@ -287,7 +312,7 @@ func (s *Server) authClient(ctx context.Context, op string, clientCertDER []byte
 	id, ok := s.auth.Authenticate(clientCertDER)
 	if !ok {
 		_ = auditsink.Emit(ctx, s.audit, nil, "kmip.unauthenticated", s.tenantID, []byte(fmt.Sprintf(`{"op":%q}`, op)))
-		return "", fmt.Errorf("kmip: client certificate not authenticated")
+		return "", errNotAuthenticated
 	}
 	if err := s.tenantServiceCheck.Check(ctx, s.tenantID); err != nil {
 		return "", err
@@ -322,6 +347,22 @@ func auditObject(owner string, fields string) []byte {
 	return []byte(fmt.Sprintf(`{%s,"client":%q}`, fields, owner))
 }
 
+// auditDenied records a refused operation on an object, with the client that
+// asked (N0039).
+func (s *Server) auditDenied(ctx context.Context, owner, op, id, reason string) {
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.denied", s.tenantID,
+		auditObject(owner, fmt.Sprintf(`"op":%q,"id":%q,"reason":%q`, op, id, reason)))
+}
+
+// auditRelease records that key material or a signature left the server. A
+// release the audit log cannot record is refused (N0039).
+func (s *Server) auditRelease(ctx context.Context, owner, eventType string, fields string) error {
+	if err := auditsink.Emit(ctx, s.audit, nil, eventType, s.tenantID, auditObject(owner, fields)); err != nil {
+		return errAuditUnavailable
+	}
+	return nil
+}
+
 // DecodeTTLVRequest authenticates a KMIP client certificate and decodes a bounded
 // TTLV RequestMessage. It is the server-side library ingress a future network
 // listener must call before dispatching operations.
@@ -352,7 +393,7 @@ func (s *Server) Register(ctx context.Context, clientCertDER []byte, algorithm s
 		return "", err
 	}
 	if algorithm != "AES" || len(key) != 32 {
-		return "", fmt.Errorf("kmip: Register supports only AES-256 key material")
+		return "", wireError{reason: resultReasonInvalidField, message: "Register supports only AES-256 key material"}
 	}
 	return s.register(ctx, owner, algorithm, append([]byte(nil), key...), "kmip.object.registered", kmipStateRegisteredEventType)
 }
@@ -430,6 +471,10 @@ func (s *Server) GetObject(ctx context.Context, clientCertDER []byte, id string)
 	if len(key) != 32 {
 		secret.Wipe(key)
 		return ManagedObjectView{}, errors.New("kmip: managed AES key has invalid length")
+	}
+	if err := s.auditRelease(ctx, owner, "kmip.object.get", fmt.Sprintf(`"id":%q,"alg":%q,"version":%d,"type":"symmetric_key"`, obj.ID, obj.Algorithm, obj.Version)); err != nil {
+		secret.Wipe(key)
+		return ManagedObjectView{}, err
 	}
 	return ManagedObjectView{
 		ID:          obj.ID,
@@ -564,6 +609,14 @@ func (s *Server) transition(ctx context.Context, clientCertDER []byte, op, id st
 	if obj.State == StateDestroyed {
 		return wireError{reason: resultReasonPermissionDenied, message: "a destroyed object cannot be revoked"}
 	}
+	// Compromised is terminal except for destruction (N0198): a plain revoke
+	// must not return a compromised key to Deactivated, where its public half
+	// would verify again and its State attribute would stop showing the
+	// compromise.
+	if obj.State == StateCompromised && to != StateCompromised {
+		s.auditDenied(ctx, owner, op, id, "object is compromised")
+		return wireError{reason: resultReasonPermissionDenied, message: "a compromised object can only be destroyed"}
+	}
 	stateEventType := kmipStateRevokedEventType
 	if err := s.persistState(ctx, stateEventType, kmipStateEvent{ID: id, State: to, Version: obj.Version}); err != nil {
 		return err
@@ -601,21 +654,36 @@ func (s *Server) persistState(ctx context.Context, eventType string, payload any
 	if err != nil {
 		return err
 	}
-	position, err := s.log.ObserveAppendStream(ctx, s.tenantID)
-	if err != nil {
-		return fmt.Errorf("kmip: observe shared state head: %w", err)
+	// The stream is shared by every tenant and subsystem, so its head moves for
+	// reasons that have nothing to do with this tenant's KMIP objects. Fence on
+	// the head, but when the fence misses, replay what arrived: if none of it
+	// was this tenant's KMIP state, the caller's decision still holds and the
+	// append is retried at the new head. If this tenant's own state changed, the
+	// decision is stale and the caller must start over (C0429).
+	decided := s.applied
+	for attempt := 0; attempt < maxFenceAttempts; attempt++ {
+		position, err := s.log.ObserveAppendStream(ctx, s.tenantID)
+		if err != nil {
+			return fmt.Errorf("kmip: observe shared state head: %w", err)
+		}
+		if position.Sequence() == s.through {
+			appended, err := s.log.AppendAtStreamPosition(ctx, events.Event{Type: eventType, TenantID: s.tenantID, Data: data}, position)
+			if err == nil {
+				s.through = appended.Sequence
+				return nil
+			}
+			if !errors.Is(err, events.ErrAppendPositionChanged) {
+				return fmt.Errorf("kmip: append state event: %w", err)
+			}
+		}
+		if err := s.catchUpLocked(ctx); err != nil {
+			return err
+		}
+		if s.applied != decided {
+			return fmt.Errorf("kmip: shared state changed during operation: %w", events.ErrAppendPositionChanged)
+		}
 	}
-	if position.Sequence() != s.through {
-		// The caller made its transition decision from an older object. It
-		// must retry after a fresh operation, not commit that stale decision.
-		return fmt.Errorf("kmip: shared state changed during operation: %w", events.ErrAppendPositionChanged)
-	}
-	appended, err := s.log.AppendAtStreamPosition(ctx, events.Event{Type: eventType, TenantID: s.tenantID, Data: data}, position)
-	if err != nil {
-		return fmt.Errorf("kmip: append state event: %w", err)
-	}
-	s.through = appended.Sequence
-	return nil
+	return fmt.Errorf("kmip: shared state kept advancing during operation: %w", events.ErrAppendPositionChanged)
 }
 
 func (s *Server) catchUp(ctx context.Context) error {
@@ -638,14 +706,34 @@ func (s *Server) catchUpLocked(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("kmip: read shared state head: %w", err)
 	}
-	if head <= s.through {
-		return nil
+	if head > s.through {
+		if err := s.replay(ctx, s.through+1); err != nil {
+			s.catchUpErr = fmt.Errorf("kmip: shared state replay failed closed: %w", err)
+			return s.catchUpErr
+		}
 	}
-	if err := s.replay(ctx, s.through+1); err != nil {
-		s.catchUpErr = fmt.Errorf("kmip: shared state replay failed closed: %w", err)
-		return s.catchUpErr
-	}
+	s.settleOrphansLocked(ctx)
 	return nil
+}
+
+// settleOrphansLocked writes the destroy event of a key pair's private half
+// whose compensation could not be recorded earlier. A failure leaves it queued
+// for the next catch-up; the half is already unusable in memory. The caller
+// holds s.mu.
+func (s *Server) settleOrphansLocked(ctx context.Context) {
+	if s.settling || len(s.orphans) == 0 {
+		return
+	}
+	s.settling = true
+	defer func() { s.settling = false }()
+	remaining := s.orphans[:0]
+	for _, o := range s.orphans {
+		err := s.persistState(ctx, kmipStateDestroyedEventType, kmipStateEvent{ID: o.id, State: StateDestroyed, Version: o.version})
+		if err != nil {
+			remaining = append(remaining, o)
+		}
+	}
+	s.orphans = remaining
 }
 
 // replay is called during construction or while s.mu is held. through tracks
@@ -659,6 +747,7 @@ func (s *Server) replay(ctx context.Context, from uint64) error {
 			}
 			return nil
 		}
+		s.applied++
 		switch ev.Type {
 		case kmipStateCreatedEventType, kmipStateRegisteredEventType, kmipStateRekeyedEventType:
 			var payload kmipStateEvent

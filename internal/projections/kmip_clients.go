@@ -45,6 +45,14 @@ func (p *Projector) applyKMIPClientEventTx(ctx context.Context, tx pgx.Tx, e eve
 		if pl.ID == "" || pl.Fingerprint == "" || pl.NotAfter.IsZero() {
 			return fmt.Errorf("projections: %s requires an id, a fingerprint and an expiry", e.Type)
 		}
+		// Consume the one-time secret atomically (C0441): before the event is
+		// appended, refuse unless the registration still has a pending
+		// enrollment. Replay of an already-published event is not refused.
+		if ctx.Value(preappendPreviewContextKey{}) == true {
+			if err := p.store.RequireKMIPClientEnrollmentPendingTx(ctx, tx, e.TenantID, pl.ID); err != nil {
+				return err
+			}
+		}
 		return p.store.ApplyKMIPClientEnrolledTx(ctx, tx, e.TenantID, pl.ID, pl.Fingerprint, pl.Subject, pl.NotAfter, e.Time)
 	default:
 		var pl KMIPClientRemoved

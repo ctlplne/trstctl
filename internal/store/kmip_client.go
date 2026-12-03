@@ -73,6 +73,32 @@ func (s *Store) ApplyKMIPClientEnrolledTx(ctx context.Context, tx pgx.Tx, tenant
 	return err
 }
 
+// ErrKMIPEnrollmentNotPending reports that a registration has no unexpired
+// enrollment secret left to consume: another enrollment spent it, it expired,
+// or the registration was removed (C0441).
+var ErrKMIPEnrollmentNotPending = errors.New("store: the KMIP registration has no pending enrollment")
+
+// RequireKMIPClientEnrollmentPendingTx takes a row lock on the registration and
+// refuses unless an unexpired enrollment secret is still pending. The enroll
+// command runs it inside the transaction that appends the enrolled event, so a
+// second enrollment that read the same secret sees the first one's commit and
+// is refused before its event reaches the log (C0441).
+func (s *Store) RequireKMIPClientEnrollmentPendingTx(ctx context.Context, tx pgx.Tx, tenantID, id string) error {
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT enrollment_hash <> '' AND enrollment_expires_at IS NOT NULL AND enrollment_expires_at > now()
+		FROM kmip_clients WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, id).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrKMIPEnrollmentNotPending
+	}
+	if err != nil {
+		return err
+	}
+	if !pending {
+		return ErrKMIPEnrollmentNotPending
+	}
+	return nil
+}
+
 // ApplyKMIPClientRemovedTx projects kmip.client.removed.
 func (s *Store) ApplyKMIPClientRemovedTx(ctx context.Context, tx pgx.Tx, tenantID, id string) error {
 	_, err := tx.Exec(ctx, `DELETE FROM kmip_clients WHERE tenant_id = $1 AND id = $2`, tenantID, id)

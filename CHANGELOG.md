@@ -3745,6 +3745,31 @@
   `appliance_key_generation`).
 
 ### Security
+- **KMIP writes no longer fail because of unrelated traffic.** A KMIP state
+  write was fenced on the whole shared event stream and never retried, so an
+  event from any tenant landing in a few milliseconds failed it, and a lost
+  Create Key Pair cleanup shut the tenant's KMIP server until restart. A write
+  now catches up and retries up to eight times when only unrelated events
+  arrived, still refuses when the tenant's own KMIP state changed, and writes a
+  pending cleanup on the next request. (C0429)
+- **A KMIP enrollment secret works once.** The secret was checked before the
+  transaction that spends it, so two clients presenting it at the same moment
+  with different certificates both enrolled. The enrollment now locks the
+  registration and refuses unless the secret is still pending, before its
+  event is recorded. (C0441)
+- **KMIP key release and signing are audited.** Get and Sign wrote no audit
+  record. They now record `kmip.object.get` and `kmip.object.signed` with the
+  acting client, refused operations record `kmip.object.denied`, a release the
+  audit log cannot record is withheld, and the state events a frame appends
+  carry the client as their actor. (N0039)
+- **A compromised KMIP object stays compromised.** A plain Revoke moved a
+  Compromised object back to Deactivated, so its public key verified again and
+  the State attribute hid the compromise. Only Destroy can follow Compromised
+  now, and replay keeps the state. (N0198)
+- **KMIP errors no longer echo internal text.** A failed operation could return
+  database, event-log or key-domain error text to the client. It now answers
+  with a fixed message and a reference, and the detail goes to the server log
+  under that reference. (N0201)
 - **A compromised control plane can no longer make a workload agent co-sign a
   successor key it holds itself.** In workload-held PCAS succession the control
   plane formed the commitment, including the successor public key, epoch and

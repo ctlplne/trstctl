@@ -1788,6 +1788,23 @@ client of their tenant. For a cluster whose members share keys, set
 client of a tenant can then use every object of that tenant, as before, and owners are
 still recorded and audited.
 
+Key release and signing are audited. Get of a symmetric key, Get of a public or an
+extractable private key, and Sign record `kmip.object.get` and `kmip.object.signed`
+with the acting client in `client`; a refused Sign, Get of a private key that is not
+extractable, or Revoke of a compromised object records `kmip.object.denied`. If the
+audit record cannot be written, the key or signature is not returned. The state events
+a served frame appends carry the same client identity as their actor. Compromised is
+final except for Destroy: a Revoke without a compromise reason on a Compromised object
+answers Permission Denied, so a compromised public key never verifies again and the
+State attribute keeps showing the compromise. Failures inside the server (database,
+event log or key domain) answer with one fixed message and a reference, for example
+`the operation could not be completed; reference <id>`; the detail is in the server
+log under the same `reference`. A write that races an unrelated event on the shared
+event stream is retried up to eight times after catching up, and fails only when
+another change to the same tenant's KMIP objects landed in between, so a client that
+retries sees the current state. A Create Key Pair whose cleanup event could not be
+written no longer stops the tenant's KMIP server; the next request writes it.
+
 With `TRSTCTL_PROTOCOLS_KMIP_CLIENT_REGISTRATIONS=true` one listener serves every
 tenant's own clients. A tenant registers a client on the Transit page, with
 `trstctl-cli kmip clients register`, or at `POST /api/v1/kmip/clients` (`keys:write`),

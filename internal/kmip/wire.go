@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
@@ -79,6 +81,12 @@ func (s *Server) HandleFrame(ctx context.Context, clientCertDER []byte, frame []
 }
 
 func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, msg RequestMessage) ([]byte, error) {
+	// Attribute every event this frame appends to the authenticated client
+	// (N0039): the state events carry it as their actor, and the audit events
+	// carry it as their client field.
+	if s.auth != nil {
+		ctx = events.ContextWithActor(ctx, events.Actor{Subject: s.callerOwner(ctx, clientCertDER)})
+	}
 	items := make([]wireResponseItem, 0, len(msg.BatchItems))
 	for _, item := range msg.BatchItems {
 		if err := ctx.Err(); err != nil {
@@ -91,7 +99,7 @@ func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, msg Requ
 		}
 		resp, err := handle(s, ctx, clientCertDER, item.Payload)
 		if err != nil {
-			items = append(items, errorItem(item.Operation, err))
+			items = append(items, s.errorItem(ctx, item.Operation, err))
 			continue
 		}
 		items = append(items, resp)
@@ -729,18 +737,29 @@ type wireError struct {
 
 func (e wireError) Error() string { return e.message }
 
-func errorItem(op Operation, err error) wireResponseItem {
+// errorItem turns a handler error into a failed batch item. The client sees a
+// wireError's own text and the fixed answers for a missing object and a failed
+// authentication. Any other error may wrap infrastructure detail (database,
+// event-log or key-domain text), so the client gets one fixed message with a
+// reference and the detail goes to the server log under that reference (N0201).
+func (s *Server) errorItem(ctx context.Context, op Operation, err error) wireResponseItem {
 	var werr wireError
-	switch {
-	case errors.As(err, &werr):
+	if errors.As(err, &werr) {
 		return failureItem(op, werr.reason, werr.message)
-	case strings.Contains(err.Error(), "not available"), strings.Contains(err.Error(), "not active"), strings.Contains(err.Error(), "not found"):
-		return failureItem(op, resultReasonItemNotFound, err.Error())
-	case strings.Contains(err.Error(), "not authenticated"):
-		return failureItem(op, resultReasonAuthFailed, err.Error())
-	default:
-		return failureItem(op, resultReasonGeneralFailure, err.Error())
 	}
+	// Our own lookups build these errors without wrapping a cause, so their
+	// text names only the object the client asked about.
+	if errors.Unwrap(err) == nil && strings.HasPrefix(err.Error(), "kmip: object ") &&
+		(strings.HasSuffix(err.Error(), " not available") || strings.HasSuffix(err.Error(), " not active") || strings.HasSuffix(err.Error(), " not found")) {
+		return failureItem(op, resultReasonItemNotFound, err.Error())
+	}
+	if errors.Is(err, errNotAuthenticated) {
+		return failureItem(op, resultReasonAuthFailed, errNotAuthenticated.Error())
+	}
+	ref := events.NewID()
+	slog.Default().WarnContext(ctx, "KMIP operation failed",
+		slog.String("tenant_id", s.tenantID), slog.String("reference", ref), slog.Int("operation", int(op)), slog.String("error", err.Error()))
+	return failureItem(op, resultReasonGeneralFailure, "the operation could not be completed; reference "+ref)
 }
 
 type wireResponseItem struct {

@@ -169,8 +169,14 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 			}
 		}
 		if stopErr != nil {
-			s.catchUpErr = fmt.Errorf("kmip: partial key pair could not be destroyed: %w", stopErr)
-			return "", "", errors.Join(err, s.catchUpErr)
+			// Do not latch the tenant's server closed (C0429). The private
+			// half is unusable in memory now; the next catch-up writes its
+			// destroy event.
+			secret.Wipe(priv.sealedKey)
+			priv.sealedKey = nil
+			priv.State = StateDestroyed
+			s.orphans = append(s.orphans, orphanedKeyHalf{id: privateID, version: 1})
+			return "", "", errors.Join(err, fmt.Errorf("kmip: partial key pair destroy is pending: %w", stopErr))
 		}
 		secret.Wipe(priv.sealedKey)
 		priv.sealedKey = nil
@@ -243,9 +249,11 @@ func (s *Server) Sign(ctx context.Context, clientCertDER []byte, id string, para
 		return nil, wireError{reason: resultReasonInvalidField, message: "Sign takes a private key"}
 	}
 	if obj.State != StateActive {
+		s.auditDenied(ctx, owner, "sign", id, "the private key is "+string(obj.State))
 		return nil, wireError{reason: resultReasonPermissionDenied, message: "the private key is " + string(obj.State) + "; only an active key signs"}
 	}
 	if obj.UsageMask != 0 && obj.UsageMask&usageMaskSign == 0 {
+		s.auditDenied(ctx, owner, "sign", id, "usage mask does not allow Sign")
 		return nil, wireError{reason: resultReasonPermissionDenied, message: "the private key's usage mask does not allow Sign"}
 	}
 	opts, err := signOptionsFor(obj, params)
@@ -274,6 +282,9 @@ func (s *Server) Sign(ctx context.Context, clientCertDER []byte, id string, para
 	signature, err := signer.SignDigest(digest, opts)
 	if err != nil {
 		return nil, wireError{reason: resultReasonCryptographicFailure, message: "signing failed"}
+	}
+	if err := s.auditRelease(ctx, owner, "kmip.object.signed", fmt.Sprintf(`"id":%q,"alg":%q,"hash":%q`, id, obj.Algorithm, opts.Hash)); err != nil {
+		return nil, err
 	}
 	return signature, nil
 }
@@ -365,6 +376,7 @@ func (s *Server) GetKey(ctx context.Context, clientCertDER []byte, id string) (K
 		view.Material = append([]byte(nil), obj.PublicDER...)
 	case ObjectPrivateKey:
 		if !obj.Extractable {
+			s.auditDenied(ctx, owner, "get", id, "private key is not extractable")
 			return KeyView{}, wireError{reason: resultReasonNotExtractable, message: "the private key is not extractable; it signs here and does not leave the server"}
 		}
 		der, err := s.openKey(ctx, obj)
@@ -374,6 +386,10 @@ func (s *Server) GetKey(ctx context.Context, clientCertDER []byte, id string) (K
 		view.Material = der
 	default:
 		return KeyView{}, errors.New("kmip: GetKey serves key pair halves")
+	}
+	if err := s.auditRelease(ctx, owner, "kmip.object.get", fmt.Sprintf(`"id":%q,"alg":%q,"type":%q`, obj.ID, obj.Algorithm, string(obj.Type))); err != nil {
+		secret.Wipe(view.Material)
+		return KeyView{}, err
 	}
 	return view, nil
 }
@@ -500,7 +516,12 @@ func replayLifecycle(obj *ManagedObject, eventType string, state ObjectState, at
 	case kmipStateActivatedEventType:
 		obj.State, obj.Activated = StateActive, at
 	default:
-		obj.State = StateRevoked
+		// Compromised is terminal except for destruction (N0198): a revoked
+		// event recorded after a compromise (an earlier build allowed it) does
+		// not lower it.
+		if obj.State != StateCompromised {
+			obj.State = StateRevoked
+		}
 		if state == StateCompromised {
 			obj.State = StateCompromised
 		}
