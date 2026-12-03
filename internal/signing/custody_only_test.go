@@ -5,6 +5,7 @@ package signing
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -118,6 +119,12 @@ func TestCR188LegacyCustodyHandleNamespacesRefuseGenericSign(t *testing.T) {
 			handle == "pcas:delegation:receipt:v1" {
 			if err != nil {
 				t.Fatalf("ordinary key generic Sign = %v, want success", err)
+			}
+		} else if strings.HasPrefix(handle, "agid-agent:") {
+			// C0050: a kept agent key from an earlier release is removed at
+			// start, so there is no key left to sign with.
+			if status.Code(err) != codes.NotFound {
+				t.Errorf("retired agent key %q generic Sign = %v, want NotFound", handle, err)
 			}
 		} else if status.Code(err) != codes.FailedPrecondition {
 			t.Errorf("legacy custody handle %q generic Sign = %v, want FailedPrecondition", handle, err)

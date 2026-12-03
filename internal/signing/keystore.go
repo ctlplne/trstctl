@@ -431,6 +431,17 @@ func (ks *KeyStore) Load() (map[string]*heldKey, error) {
 			continue
 		}
 		stem := strings.TrimSuffix(name, keyFileExt)
+		if strings.HasPrefix(stem, retiredAgentKeyStemPrefix) {
+			// Earlier releases kept one agent credential key per issuance.
+			// Nothing can sign with one, so it is removed instead of loaded.
+			if err := ks.Remove(stem); err != nil {
+				for _, loaded := range out {
+					loaded.signer.Destroy()
+				}
+				return nil, fmt.Errorf("signing: remove retired agent key %q: %w", stem, err)
+			}
+			continue
+		}
 		held, err := ks.LoadHandle(stem)
 		if err != nil {
 			for _, loaded := range out {
@@ -542,6 +553,9 @@ func (ks *KeyStore) Remove(handle string) error {
 	}
 	return err
 }
+
+// retiredAgentKeyStemPrefix is the file stem of the "agid-agent:" handles.
+const retiredAgentKeyStemPrefix = "agid-agent_"
 
 const destructionMarker = "trstctl-destroyed-key-v1\n"
 

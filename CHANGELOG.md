@@ -3745,6 +3745,13 @@
   `appliance_key_generation`).
 
 ### Security
+- Agent credential issuance no longer leaves a key in the signer. Each approved
+  issuance used to keep one sealed, memory-locked agent key in the shared signer
+  for good, under a handle that followed a caller-chosen `trust_anchor_ref`, so
+  one tenant could grow the signer's locked memory and key store until key
+  generation failed for every tenant. The agent key now exists only while its
+  credential is signed and is then zeroized. Kept agent keys from earlier
+  releases are removed when the signer starts.
 - A recovery ceremony can now tell a key the signer holds from any other key. The
   isolated signer attests every prepared recovery successor with its own
   custody-only key and prints that key's public half at startup. The offline

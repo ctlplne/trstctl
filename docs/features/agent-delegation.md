@@ -6,6 +6,8 @@ Agent delegation issues a short-lived credential to an AI agent only after the
 isolated signer verifies a delegation chain: a root principal delegates a
 narrow slice of authority, every hop must be no broader than its parent, and
 the signer checks the whole chain before any agent key is generated.
+The agent key is generated inside the signer for that one credential and is
+zeroized as soon as the credential is signed; the signer keeps no agent keys.
 
 Agent delegation is part of the core (`internal/agentid`, since 2026-09-20). Its
 `/api/v1/agent-delegation/*` routes attach in every build through

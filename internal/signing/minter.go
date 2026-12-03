@@ -189,6 +189,34 @@ func (s *Server) GenerateSuccessorKey(handle string, alg crypto.Algorithm) (cryp
 	return crypto.SignerFromDigestSigner(s.revocationCheckedView(handle, ls)), nil
 }
 
+// EphemeralKeyGenerator generates a key INSIDE the signer that is used for one
+// operation and then destroyed. It is never written to the key store and never
+// gets a handle, so no later request can name it.
+type EphemeralKeyGenerator interface {
+	GenerateEphemeralKey(alg crypto.Algorithm) (crypto.Signer, func(), error)
+}
+
+// GenerateEphemeralKey returns a message-Signer view of a fresh locked key and
+// the function that zeroizes it. The caller must call that function when its
+// operation ends. An agent credential key is certified once and never signs
+// again, so keeping one per issuance only grew the shared signer's locked
+// memory and key store without limit.
+func (s *Server) GenerateEphemeralKey(alg crypto.Algorithm) (crypto.Signer, func(), error) {
+	protoAlg := s.keyspec.ProtoFromAlgorithm(alg)
+	if protoAlg == signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
+		return nil, nil, fmt.Errorf("signing: unsupported key algorithm %q", alg)
+	}
+	ls, err := s.keyspec.GenerateSigningKeyFromProto(protoAlg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("signing: generate ephemeral key: %w", err)
+	}
+	if err := ceremonyCheck(ls); err != nil {
+		ls.Destroy()
+		return nil, nil, fmt.Errorf("signing: ephemeral key ceremony check: %w", err)
+	}
+	return crypto.SignerFromDigestSigner(ls), ls.Destroy, nil
+}
+
 // bindMinterCustody injects this signer's key custody into the attached minter, if
 // the minter opts into the seam (INT-02/INT-03). Called once at construction, before
 // serving, so no lock is required.

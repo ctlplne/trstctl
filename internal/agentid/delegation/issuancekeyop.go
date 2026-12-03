@@ -4,7 +4,6 @@ package delegation
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
@@ -188,14 +187,20 @@ func (op *IssuanceKeyOp) MintApprovedCredential(_ context.Context, req signing.I
 		agentAlg = op.cfg.AgentKeyAlgorithm
 	}
 
-	// Generate the agent credential key INSIDE the signer custody (private key stays in the
-	// signer; sealed at rest when a key store is configured). The handle is derived from the
-	// approved binding so it is stable per (subject, chain) and never guessable-collides.
-	handle := op.agentKeyHandle(req, bm)
-	agentSigner, err := custody.GenerateSuccessorKey(handle, agentAlg)
+	// Generate the agent credential key INSIDE the signer, for this one
+	// certification. The key is never stored and is zeroized before this
+	// function returns: nothing signs with an agent key after its credential is
+	// minted, and one kept key per issuance let a tenant grow the shared signer's
+	// locked memory and key store without limit.
+	ephemeral, ok := custody.(signing.EphemeralKeyGenerator)
+	if !ok {
+		return signing.IssuedCredential{}, fmt.Errorf("delegation: signer custody cannot generate a one-use agent key")
+	}
+	agentSigner, destroyAgentKey, err := ephemeral.GenerateEphemeralKey(agentAlg)
 	if err != nil {
 		return signing.IssuedCredential{}, fmt.Errorf("delegation: generate agent key inside signer: %w", err)
 	}
+	defer destroyAgentKey()
 
 	// Certify the agent key as a MINIMAL leaf under the issuing CA, stamping the AGID binding
 	// extension carrying the approved binding material. Only digests cross into the crypto
@@ -330,24 +335,6 @@ func tenantCAHandle(tenantID string) string {
 
 func bootstrapCACommonName(tenantID string) string {
 	return "AGID Issuing CA " + tenantID
-}
-
-// agentKeyHandle derives a stable, unguessable-collision-resistant keystore handle for the
-// agent credential key from the approved binding and the request's subject. Deriving it from
-// the binding keeps the same (subject, chain) mapping to the same handle so a retried
-// issuance reuses the key rather than proliferating handles.
-func (op *IssuanceKeyOp) agentKeyHandle(req signing.IssuancePreconditions, bm BindingMaterial) string {
-	var b []byte
-	b = append(b, "agid/agentid/agent-key-handle/v1"...)
-	b = append(b, req.TenantID...)
-	b = append(b, 0)
-	b = append(b, req.TrustAnchorRef...)
-	b = append(b, 0)
-	b = append(b, bm.ChainHeadDigest...)
-	b = append(b, 0)
-	b = append(b, bm.AgentStackDigest...)
-	sum := crypto.SHA256Sum(b)
-	return "agid-agent:" + hex.EncodeToString(sum[:16])
 }
 
 // digestSignerOf recovers the DIGEST-signing view of the custody's message-Signer so the
