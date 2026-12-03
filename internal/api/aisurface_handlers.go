@@ -568,7 +568,7 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, rt mcpserver.RESTTool, req mcpCallRequest) {
 	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
-			[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q}`, principal.Subject, tool))); err != nil {
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)
 			return
 		}
@@ -596,7 +596,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	a.ServeHTTP(rec, inner)
 	status := rec.status()
 	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
-		[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q,"method":%q,"path":%q,"status":%d}`, principal.Subject, tool, rt.Method, rt.Path, status)))
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status}))
 	if status < 200 || status >= 300 {
 		copyMCPRESTResponseHeaders(w.Header(), rec.Header())
 		w.WriteHeader(status)
@@ -632,7 +632,7 @@ func mcpRESTResponseSummary(rt mcpserver.RESTTool, status int) string {
 func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, req mcpCallRequest) {
 	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
-			[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q}`, principal.Subject, tool))); err != nil {
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)
 			return
 		}
@@ -684,7 +684,7 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	citations := []string{"POST /api/v1/identities/{id}/transitions", "identity:" + identityID}
 	if approvalID, ok := mcpApprovalProposal(status, rec.body.Bytes()); ok {
 		_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.proposed", principal.TenantID,
-			[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q,"identity_id":%q,"approval_request_id":%q}`, principal.Subject, tool, identityID, approvalID)))
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "approval_request_id": approvalID}))
 		res := mcpResult(tool, "dual control applies: the write waits for a distinct approver on approval request "+approvalID+
 			"; nothing was executed. After it is approved, make the same call again with the same arguments and Idempotency-Key.",
 			append(citations, "approval_request:"+approvalID), []mcpserver.Finding{{
@@ -704,7 +704,7 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 		return
 	}
 	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.write", principal.TenantID,
-		[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q,"identity_id":%q,"transition":%q,"reason":%q}`, principal.Subject, tool, identityID, transition["to"], req.Reason)))
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "transition": transition["to"], "reason": req.Reason}))
 	text := "issuance of identity " + identityID + " is recorded and its CA call queued; the certificate is recorded when the call completes"
 	if tool == "rotate_certificate" {
 		text = "renewal of identity " + identityID + " is recorded and its CA call queued; the new certificate is deployed when the call completes"
@@ -984,4 +984,15 @@ func isQueryErr(err, target error) bool { return errors.Is(err, target) }
 // a caller cannot infer the shape of data it may not see.
 func problemForbiddenAI() *problem.Problem {
 	return problem.New(http.StatusForbidden, "forbidden: out of scope for this principal")
+}
+
+// mcpAuditPayload renders an audit payload with encoding/json so a caller-chosen
+// string holding a control character is escaped as valid JSON instead of the
+// Go-only escapes %q emits, which the audit sink rejects (C0304).
+func mcpAuditPayload(fields map[string]any) []byte {
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return []byte(`{}`)
+	}
+	return out
 }

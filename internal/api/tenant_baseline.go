@@ -808,7 +808,7 @@ func (a *API) baselineCustomRoleStep(tenantID string, x BaselineCustomRole) base
 			return stateOf(BaselineKindCustomRole, want.Name, "", expected, customRoleDigest(got.Description, got.Permissions), false), &got, nil
 		},
 		apply: func(ctx context.Context, current any) (string, string, error) {
-			if _, err := a.orch.DefineTenantCustomRole(ctx, tenantID, want); err != nil {
+			if _, err := a.defineTenantCustomRoleGuarded(ctx, tenantID, want); err != nil {
 				return "", "", mapTenantCustomRoleError(err)
 			}
 			return createdOrUpdated(current), "", nil

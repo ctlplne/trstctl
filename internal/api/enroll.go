@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/protocol"
+	"trstctl.com/trstctl/internal/sshtrustrollout"
 	"trstctl.com/trstctl/internal/tenancy"
 )
 
@@ -245,6 +246,24 @@ func (a *API) enrollRenewal(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
+	// C0306: a renewal re-signs the certificate's existing roles, so while an
+	// operator role change is pending the agent must renew on the agent channel,
+	// which signs the granted roles. Letting this path renew would extend the
+	// roles the operator just changed.
+	info, ierr := mtls.PeerCertInfoFromDER(peerCertsDER[0])
+	if ierr != nil {
+		a.writeError(w, errStatus(http.StatusUnauthorized, "agent renewal certificate is invalid"))
+		return
+	}
+	pending, perr := a.agentRoleChangePending(r.Context(), tenantID, info.CommonName)
+	if perr != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "agent role grant state is unavailable; retry later"))
+		return
+	}
+	if pending {
+		a.writeError(w, errStatus(http.StatusConflict, "an operator role change is pending for this agent; renew over the agent channel so the new roles are signed into the certificate"))
+		return
+	}
 	var req enrollRenewalRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
@@ -264,7 +283,11 @@ func (a *API) enrollRenewal(w http.ResponseWriter, r *http.Request) {
 	}
 	var chain []byte
 	if a.idem != nil {
-		chain, err = a.idem.Do(r.Context(), tenantID, "agent-enroll-renewal:"+fingerprint+":"+crypto.SHA256Hex(csrDER), signRenewal)
+		// C0296: one presented certificate yields one successor. The slot is the
+		// agent and serial it presented, the same slot the agent channel uses; the
+		// binding is the exact CSR, so a byte-identical retry replays the chain and
+		// a different CSR cannot mint a second one.
+		chain, err = a.idem.DoBound(r.Context(), tenantID, "agent-renew:"+info.CommonName+":"+info.Serial, crypto.SHA256Hex(csrDER), signRenewal)
 	} else {
 		chain, err = signRenewal(r.Context())
 	}
@@ -318,4 +341,20 @@ func decodeCSR(s string) ([]byte, error) {
 		return nil, errors.New("csr must be PEM or base64-encoded DER")
 	}
 	return der, nil
+}
+
+// agentRoleChangePending reports whether an operator role grant for the agent
+// is still waiting to be signed into a certificate (C0306).
+func (a *API) agentRoleChangePending(ctx context.Context, tenantID, commonName string) (bool, error) {
+	if a.roleGrantPendingHook != nil {
+		return a.roleGrantPendingHook(ctx, tenantID, commonName)
+	}
+	if a.store == nil {
+		return false, nil
+	}
+	grant, found, err := a.store.AgentRoleGrant(ctx, tenantID, sshtrustrollout.EnrolledAgentID(tenantID, commonName))
+	if err != nil {
+		return false, err
+	}
+	return found && grant.Pending(), nil
 }

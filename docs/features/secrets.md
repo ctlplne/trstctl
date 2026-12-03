@@ -3891,3 +3891,5 @@ conflict with retry/rebuild guidance. Canonical sources preserve ordered scope
 through snapshots, rebuilds, and author erasure. Native selectors remain exact;
 the human author becomes a pseudonym. A seal is a reviewed-data commitment,
 not evidence of a native password change or completed rotation.
+
+A consumer label in a delivery report belongs to the subject that first reported under it, so another `secrets:read` holder cannot report `verified` under it and open a rotation's retirement gate; lease-opening Vault-compatible GETs need the CSRF double-submit for a console session, and every secret-bearing response carries `Cache-Control: no-store`.

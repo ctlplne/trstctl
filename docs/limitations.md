@@ -10732,3 +10732,7 @@ What comes next:
   Windows hosts enrolled with the native agent (A268), whose logons need the host agent.
 - Database connections shorter than the collection interval are not seen (current sessions
   only); server login logging would close that.
+
+## Notification webhook URLs in audit
+
+For Slack and Teams channels the incoming-webhook URL is the only credential, and it is recorded in the `notification.channel.upserted` event, so a principal with `audit:read` can read it in audit search and export even though the channel read API hides it. Treat `audit:read` as able to post to those channels until the URL is held as a tenant secret reference.

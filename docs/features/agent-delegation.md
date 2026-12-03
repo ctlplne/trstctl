@@ -416,3 +416,5 @@ agent than it meant to are refused. Finding A2A endpoints is not part of this.
 [Workload identity](workload-identity.md) (the free attestation chain and
 AI-agent broker) · [Signing service design](../design/signing-service.md) ·
 [Editions](../editions.md) · [Current limitations](../limitations.md)
+
+While an operator role change is pending for an agent, HTTP certificate renewal is refused with a conflict and the agent renews over the agent channel, which signs the granted roles; one presented certificate yields one successor on either channel.

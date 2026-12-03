@@ -72,7 +72,7 @@ func (e *mcpReadError) Error() string { return fmt.Sprintf("mcp: read answered H
 func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, req mcpCallRequest) {
 	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
-			[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q}`, principal.Subject, tool))); err != nil {
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)
 			return
 		}
@@ -121,7 +121,7 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 		ev.text += "\nThis token could not read " + strings.Join(ev.partial, ", ") + "; the answer covers only what it may read."
 	}
 	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.call", principal.TenantID,
-		[]byte(fmt.Sprintf(`{"caller":%q,"tool":%q,"scope":%q,"citations":%d,"outcome":"ok"}`, principal.Subject, tool, principal.TenantID, len(ev.citations)))); err != nil {
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "scope": principal.TenantID, "citations": len(ev.citations), "outcome": "ok"})); err != nil {
 		a.writeError(w, mcpserver.ErrAuditUnavailable)
 		return
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/compliance"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
@@ -179,7 +180,7 @@ func TestEditionsEndpointServesCAPKEY03ValidatedModulePath(t *testing.T) {
 func TestEditionsEndpointReturnsLoadedLicense(t *testing.T) {
 	mgr := testLicenseManager(t, license.TierEnterprise)
 	var got editionsTestResponse
-	getEditions(t, api.New(nil, nil, nil, api.WithLicense(mgr)), &got)
+	getEditionsWithSession(t, api.New(nil, nil, nil, api.WithLicense(mgr), api.WithPrincipalResolver(editionsTestPrincipal)), &got)
 
 	if got.Tier != license.TierEnterprise || got.State != license.StateActive {
 		t.Fatalf("licensed editions header = tier %s state %s", got.Tier, got.State)
@@ -193,7 +194,7 @@ func TestEditionsEndpointReturnsLoadedLicense(t *testing.T) {
 func TestAUD56EditionsEndpointServesEffectiveNonProductionEntitlementAndPriceBands(t *testing.T) {
 	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, "acme-stage")
 	var got editionsTestResponse
-	getCanonicalEditions(t, api.New(nil, nil, nil, api.WithLicense(mgr)), &got)
+	getCanonicalEditions(t, api.New(nil, nil, nil, api.WithLicense(mgr), api.WithPrincipalResolver(editionsTestPrincipal)), &got)
 
 	posture := got.DeploymentEntitlement
 	if posture == nil {
@@ -207,6 +208,45 @@ func TestAUD56EditionsEndpointServesEffectiveNonProductionEntitlementAndPriceBan
 	}
 	if got.Packaging.BundledNonProductionDeployments != 3 || !strings.Contains(strings.ToLower(got.Packaging.NonProductionSupportPosture), "no production sla") {
 		t.Fatalf("packaging non-production promise = %+v", got.Packaging)
+	}
+}
+
+func editionsTestPrincipal(*http.Request) (authz.Principal, error) {
+	return authz.Principal{TenantID: "11111111-1111-1111-1111-111111111111", Subject: "reader"}, nil
+}
+
+func getEditionsWithSession(t *testing.T, h http.Handler, out *editionsTestResponse) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/editions", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/editions = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+		t.Fatalf("decode editions response: %v", err)
+	}
+}
+
+// TestC0299EditionsHidesLicenseeFromUnauthenticatedCallers proves the public
+// posture omits the customer, license id, dates, bands and deployment binding.
+func TestC0299EditionsHidesLicenseeFromUnauthenticatedCallers(t *testing.T) {
+	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, "acme-stage")
+	h := api.New(nil, nil, nil, api.WithLicense(mgr))
+	for _, path := range []string{"/v1/editions", "/api/v1/editions"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, leak := range []string{"Acme Robotics", "acme-stage", "license_id", "expires_at", "deployment_entitlement"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("GET %s leaks %q: %s", path, leak, body)
+			}
+		}
+		if !strings.Contains(body, `"tier":"enterprise"`) {
+			t.Fatalf("GET %s lost the tier: %s", path, body)
+		}
 	}
 }
 

@@ -49,6 +49,9 @@ type BreakglassCeremonyService interface {
 // custody configuration. Operator identities, signer handles, certificate bytes,
 // and file paths never cross this boundary.
 type BreakglassConfiguration struct {
+	// TenantID is the one tenant the deployment's break-glass custody serves.
+	// When set, any other tenant's preview sees no configuration (C0315).
+	TenantID                string
 	ApprovalThreshold       int
 	ConfiguredOperatorCount int
 }
@@ -244,10 +247,18 @@ func (a *API) previewBreakglassIssue(w http.ResponseWriter, r *http.Request) {
 	if a.breakglassCeremonies != nil {
 		configuration = a.breakglassCeremonies.BreakglassConfiguration()
 	}
-	onlineReady := a.breakglassCeremonies != nil && a.breakglassIssuer != nil
+	owningTenant := configuration.TenantID == "" || configuration.TenantID == tenantID
+	if !owningTenant {
+		// The roster size and quorum belong to the one tenant the custody
+		// serves; another tenant learns neither (C0315).
+		configuration = BreakglassConfiguration{}
+	}
+	onlineReady := owningTenant && a.breakglassCeremonies != nil && a.breakglassIssuer != nil
 	rosterReady := configuration.ApprovalThreshold >= 2 && configuration.ConfiguredOperatorCount >= configuration.ApprovalThreshold
 	blockers := make([]string, 0, 2)
-	if !onlineReady {
+	if !owningTenant {
+		blockers = append(blockers, "Online break-glass custody is not configured for this tenant.")
+	} else if !onlineReady {
 		blockers = append(blockers, "Online break-glass custody is not configured; enable the purpose-constrained signer and ceremony runtime at startup.")
 	}
 	if !rosterReady {

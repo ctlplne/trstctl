@@ -89189,7 +89189,7 @@
           }
         },
         "summary": "Edition and license posture",
-        "x-trstctl-public-rationale": "public edition posture: the response contains only global license state, feature-table rows, and crypto posture; it carries no tenant data or credential material."
+        "x-trstctl-public-rationale": "public edition posture: an unauthenticated response contains only tier, license state, rights, feature-table rows, crypto posture and packaging; the licensee name, license id, validity dates, bands and deployment binding are returned only to an authenticated caller. It carries no tenant data or credential material."
       }
     },
     "/api/v1/endpoints/key-custody": {

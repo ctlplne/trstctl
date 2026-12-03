@@ -79,11 +79,31 @@ func (a *API) getEditions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fips.Required = a.fipsRequired
+	info := a.licenseManager().Info()
+	if a.principal == nil {
+		info = publicEditionInfo(info)
+	} else if _, perr := a.principal(r); perr != nil {
+		info = publicEditionInfo(info)
+	}
 	a.writeJSON(w, http.StatusOK, editionsResponse{
-		Info:      a.licenseManager().Info(),
+		Info:      info,
 		FIPS:      fipsPosture(fips),
 		Packaging: editionPackaging(),
 	})
+}
+
+// publicEditionInfo removes what identifies the licensee or the deployment from
+// the edition posture an unauthenticated caller can read: customer name, license
+// id, validity dates, bands and the deployment binding (C0299).
+func publicEditionInfo(info license.Info) license.Info {
+	info.Customer = ""
+	info.LicenseID = ""
+	info.ExpiresAt = nil
+	info.ReadOnlyAt = nil
+	info.TenantBand = 0
+	info.ManagedCustomerBand = 0
+	info.DeploymentEntitlement = nil
+	return info
 }
 
 func fipsPosture(status crypto.FIPSStatus) fipsPostureResponse {

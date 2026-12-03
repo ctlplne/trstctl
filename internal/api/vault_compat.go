@@ -222,7 +222,11 @@ var vaultCompatRoutes = []vaultCompatRoute{
 // and sealed-at-rest implementation as /api/v1/secrets/*.
 func (a *API) mountVaultCompat(mux *http.ServeMux) {
 	for _, rt := range allVaultCompatRoutes() {
-		mux.HandleFunc(rt.method+" "+rt.pattern, rt.handler(a))
+		handler := rt.handler(a)
+		if rt.sensitiveResponse {
+			handler = noStoreResponse(handler)
+		}
+		mux.HandleFunc(rt.method+" "+rt.pattern, handler)
 	}
 	a.mountVaultTransitRoutes(mux)
 }

@@ -126,6 +126,8 @@ type API struct {
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
+	ldapAccounts             *ldapAccountThrottle
+	roleGrantPendingHook     func(ctx context.Context, tenantID, commonName string) (bool, error) // test seam for agentRoleChangePending
 	samlLogoutSlots          chan struct{}
 	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
@@ -682,6 +684,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,
 		specialAbuse:                newSpecialRouteAbuseLimiter(specialAbuseLimits),
+		ldapAccounts:                newLDAPAccountThrottle(),
 		samlLogoutSlots:             make(chan struct{}, 8),
 		historyReadSlots:            newHistoryReadSlots(2),
 		denialAudit:                 newAuthzDenialAudit(specialAbuseLimits, orch),
@@ -859,7 +862,11 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.mutation {
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
-		mux.HandleFunc(r.method+" "+r.path, a.guard(r.perm, r.scope, handler))
+		guarded := a.guard(r.perm, r.scope, handler)
+		if r.sensitiveResponse {
+			guarded = noStoreResponse(guarded)
+		}
+		mux.HandleFunc(r.method+" "+r.path, guarded)
 	}
 	// Compatibility alias for the probectl editions surface. The canonical,
 	// generated trstctl REST path is /api/v1/editions; this exact public read
@@ -2205,5 +2212,15 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		ctx := context.WithValue(historyCtx, principalCtxKey, principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
+	}
+}
+
+// noStoreResponse marks a response that can carry a secret value or key
+// material as uncacheable, so a browser or shared cache never keeps it (C0301).
+// A handler that sets its own Cache-Control afterwards still wins.
+func noStoreResponse(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r)
 	}
 }

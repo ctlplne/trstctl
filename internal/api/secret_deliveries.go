@@ -112,6 +112,12 @@ func (a *API) reportSecretDelivery(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		// C0287: a consumer label belongs to the subject that first reported
+		// under it. Another secrets:read holder may not report "verified" under
+		// it and open a rotation's retirement gate; secrets:write may.
+		if err := a.requireConsumerLabelOwner(ctx, tenantID, subject, req); err != nil {
+			return 0, nil, err
+		}
 		if err := a.orch.ReportSecretDelivery(ctx, tenantID, projections.SecretDeliveryReported{
 			Consumer: req.Consumer, State: req.State, Items: req.Secrets, ReportedBy: subject,
 		}); err != nil {
@@ -179,4 +185,31 @@ func (a *API) listSecretDeliveries(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) requireConsumerLabelOwner(ctx context.Context, tenantID, subject string, req secretDeliveryRequest) error {
+	if principal, ok := ctx.Value(principalCtxKey).(authz.Principal); ok && principal.Can(authz.SecretsWrite, authz.Scope{TenantID: tenantID}) {
+		return nil
+	}
+	for _, item := range req.Secrets {
+		rows, err := a.store.ListSecretDeliveries(ctx, tenantID, item.Name)
+		if err != nil {
+			return err
+		}
+		if consumerLabelHeldByOther(rows, req.Consumer, subject) {
+			return errStatus(http.StatusForbidden, "the consumer label "+req.Consumer+" was first reported by another subject; use your own label or ask a secrets writer")
+		}
+	}
+	return nil
+}
+
+// consumerLabelHeldByOther reports whether the consumer already has a row
+// reported by a different subject.
+func consumerLabelHeldByOther(rows []store.SecretDelivery, consumer, subject string) bool {
+	for _, row := range rows {
+		if row.Consumer == consumer && row.ReportedBy != "" && row.ReportedBy != subject {
+			return true
+		}
+	}
+	return false
 }

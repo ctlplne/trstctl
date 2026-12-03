@@ -529,6 +529,12 @@ func (a *API) machineLoginIdempotencyBinding(tenantID, method string, credential
 	return "sha256:" + hex.EncodeToString(mac), nil
 }
 
+// machineLoginStoredKey is the idempotency key a machine login stores: the
+// caller's header key, hashed into a namespace only this route writes (C0297).
+func machineLoginStoredKey(headerKey string) string {
+	return "machine-login:" + crypto.SHA256Hex([]byte(headerKey))
+}
+
 // machineLogin authenticates a workload credential via the authmethod framework (F58)
 // and returns a scoped, audited, tenant-scoped session. This route is PUBLIC (it is
 // the entry point for an unauthenticated workload), so it carries no RBAC permission;
@@ -591,6 +597,14 @@ func (a *API) machineLoginForTenant(w http.ResponseWriter, r *http.Request, tena
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	// C0297: this route is public, so the stored key must not be a value the
+	// caller chose verbatim: a caller could hold a pending row under any key,
+	// including one an internal receiver uses. Namespace and hash it, so a
+	// public login can only ever occupy machine-login keys; the binding still
+	// refuses a reused key carrying a different credential.
+	if idempotencyKey != "" {
+		idempotencyKey = machineLoginStoredKey(idempotencyKey)
 	}
 	a.mutatePublicTenantBound(w, r, tenantID, idempotencyKey, binding, func(ctx context.Context, resolvedTenantID string) (int, any, error) {
 		if req.PreviewFingerprint != "" {

@@ -141,7 +141,7 @@ func (a *API) requestPAMServiceReconciliationApproval(w http.ResponseWriter, r *
 		if err != nil || digest != req.IntentDigest || req.Intent.Mode != servicedependents.Reconcile || req.Intent.Plan.Account.AccountID != r.PathValue("account_id") || strings.TrimSpace(req.Reason) == "" || len(req.Reason) > 4096 {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "exact reconcile review and a bounded reason required")
 		}
-		if err := requireMintedRotationPlanID(req.Intent.Plan.ID); err != nil {
+		if err := a.requireMintedRotationPlanID(ctx, tenantID, req.Intent.Plan); err != nil {
 			return 0, nil, err
 		}
 		now := time.Now().UTC()

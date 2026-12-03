@@ -34,9 +34,10 @@ import (
 const specPublicRationale = "public static API contract: the document contains no tenant data " +
 	"or credential material."
 
-const editionsPublicRationale = "public edition posture: the response contains only global " +
-	"license state, feature-table rows, and crypto posture; it carries no tenant data or " +
-	"credential material."
+const editionsPublicRationale = "public edition posture: an unauthenticated response contains only " +
+	"tier, license state, rights, feature-table rows, crypto posture and packaging; the licensee " +
+	"name, license id, validity dates, bands and deployment binding are returned only to an " +
+	"authenticated caller. It carries no tenant data or credential material."
 
 const brandPublicRationale = "public presentation only: the brand decides what the LOGIN page " +
 	"looks like, so a surface requiring a session could never brand the one screen a customer " +

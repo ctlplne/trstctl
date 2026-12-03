@@ -814,7 +814,7 @@ func caaPolicyCheck(ctx context.Context, resolver acmesrv.CAAResolver, domain st
 		if len(inspection.Records) == 0 {
 			evidence.Status = "lookup_failed"
 			evidence.RecoverySteps = caaLookupRecovery()
-			return dns01PreflightCheck{Name: "caa_policy", Status: "fail", Detail: "live CAA lookup failed closed: " + err.Error()}, evidence
+			return dns01PreflightCheck{Name: "caa_policy", Status: "fail", Detail: "live CAA lookup failed closed: " + sanitizeDNSLookupError(err)}, evidence
 		}
 		evidence.Status = "denied"
 		evidence.RecommendedRecords = []string{recommendedCAARecord(inspection.GoverningName, inspection.RelevantTag, issuer)}

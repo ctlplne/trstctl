@@ -259,9 +259,28 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		if err := a.authorizeRoleAssignment(ctx, tenantID, subject, req.Roles, req.Roles != nil); err != nil {
 			return 0, nil, err
 		}
+		if req.Source != "" && req.Source != "manual" && req.Source != "scim" {
+			return 0, nil, errStatus(http.StatusBadRequest, `source must be "manual" or "scim"`)
+		}
 		source := req.Source
 		if source == "" {
 			source = "manual"
+		}
+		if source != "scim" && a.store != nil {
+			existing, gerr := a.store.GetTenantMember(ctx, tenantID, subject)
+			if gerr != nil && !store.IsNotFound(gerr) {
+				return 0, nil, gerr
+			}
+			if gerr == nil {
+				admin := false
+				if p, perr := requestAuthzPrincipal(ctx); perr == nil {
+					admin = p.Can(authz.Wildcard, authz.Scope{TenantID: tenantID})
+				}
+				if memberKeepsSCIMSource(existing.Source, req.Source, admin) {
+					source = "scim"
+					req.SCIMIdentity = existing.SCIM
+				}
+			}
 		}
 		if source == "scim" {
 			if req.SCIMIdentity == nil {
@@ -293,6 +312,13 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, toMemberResponse(member), nil
 	})
+}
+
+// memberKeepsSCIMSource reports whether an upsert must leave a directory-owned
+// member on source scim (C0307). Only a full administrator who explicitly asks
+// for source manual may detach one, so IdP deprovisioning keeps offboarding it.
+func memberKeepsSCIMSource(existingSource, requestedSource string, admin bool) bool {
+	return existingSource == "scim" && !(requestedSource == "manual" && admin)
 }
 
 func (a *API) authorizeRoleAssignment(ctx context.Context, tenantID, subject string, roles []string, rolesProvided bool) error {

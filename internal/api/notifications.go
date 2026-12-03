@@ -762,6 +762,11 @@ func (a *API) deleteNotificationRoutingPolicy(w http.ResponseWriter, r *http.Req
 	})
 }
 
+const (
+	notificationTestSubjectMax = 200
+	notificationTestDetailMax  = 2000
+)
+
 //trstctl:mutation
 func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -788,6 +793,10 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 	detail := strings.TrimSpace(req.Detail)
 	if detail == "" {
 		detail = "Operator-requested notification channel test"
+	}
+	if len(subject) > notificationTestSubjectMax || len(detail) > notificationTestDetailMax {
+		a.writeError(w, errStatus(http.StatusBadRequest, "notification test subject or detail is too long"))
+		return
 	}
 	routingPolicyID := strings.TrimSpace(req.RoutingPolicyID)
 	if routingPolicyID != "" {
@@ -822,9 +831,16 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 		} else if found {
 			return http.StatusAccepted, replay, nil
 		}
-		channel, err := a.notificationChannelForTest(ctx, tenantID, channelID)
+		channel, operatorSink, err := a.notificationChannelForTestSource(ctx, tenantID, channelID)
 		if err != nil {
 			return 0, nil, err
+		}
+		alertSubject, alertDetail := subject, detail
+		if operatorSink {
+			// The operator sink is shared by every tenant: label the sender so
+			// tenant-chosen text cannot pass as an operator message.
+			label := "[tenant " + tenantID + " test by " + principal + "] "
+			alertSubject, alertDetail = label+subject, label+detail
 		}
 		if a.store == nil || a.log == nil || a.notificationOutbox == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "notification test outbox is not configured")
@@ -836,8 +852,8 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 			OperationID:          operationID,
 			RequestBinding:       binding,
 			CredentialConfigured: strings.TrimSpace(configuredCredential) != "",
-			Subject:              subject,
-			Detail:               detail,
+			Subject:              alertSubject,
+			Detail:               alertDetail,
 			Severity:             severity,
 			RoutingPolicyID:      routingPolicyID,
 			TargetChannel:        channel.ID,
@@ -1254,21 +1270,29 @@ func (a *API) supportedNotificationChannels() map[string]bool {
 }
 
 func (a *API) notificationChannelForTest(ctx context.Context, tenantID, raw string) (notificationChannelResponse, error) {
+	ch, _, err := a.notificationChannelForTestSource(ctx, tenantID, raw)
+	return ch, err
+}
+
+// notificationChannelForTestSource resolves a test target and reports whether it
+// is a deployment-wide operator channel rather than the tenant's own row, whose
+// sink other tenants and the operator share (C0303).
+func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, raw string) (notificationChannelResponse, bool, error) {
 	id := canonicalNotificationChannelID(raw)
 	if id == "" {
-		return notificationChannelResponse{}, errStatus(http.StatusBadRequest, "notification channel id is required")
+		return notificationChannelResponse{}, false, errStatus(http.StatusBadRequest, "notification channel id is required")
 	}
 	if a.store != nil {
 		row, err := a.store.GetNotificationChannel(ctx, tenantID, id)
 		if err == nil {
 			ch := toNotificationChannelResponse(row)
 			if !ch.Configured {
-				return notificationChannelResponse{}, errStatus(http.StatusConflict, "notification channel is disabled")
+				return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is disabled")
 			}
-			return ch, nil
+			return ch, false, nil
 		}
 		if !store.IsNotFound(err) {
-			return notificationChannelResponse{}, err
+			return notificationChannelResponse{}, false, err
 		}
 	}
 	for _, channel := range notificationChannelCatalog(a.notificationChannels) {
@@ -1276,11 +1300,11 @@ func (a *API) notificationChannelForTest(ctx context.Context, tenantID, raw stri
 			continue
 		}
 		if !channel.Configured {
-			return notificationChannelResponse{}, errStatus(http.StatusConflict, "notification channel is supported but not configured")
+			return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is supported but not configured")
 		}
-		return channel, nil
+		return channel, true, nil
 	}
-	return notificationChannelResponse{}, errStatus(http.StatusBadRequest, "unsupported notification channel")
+	return notificationChannelResponse{}, false, errStatus(http.StatusBadRequest, "unsupported notification channel")
 }
 
 func toNotificationChannelResponse(ch store.NotificationChannel) notificationChannelResponse {

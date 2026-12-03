@@ -470,8 +470,17 @@ func (a *API) createIdentity(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxIdentityAttributesBytes keeps one identity event far below the 512 KiB
+// audit archive-signing limit.
+const maxIdentityAttributesBytes = 64 << 10
+
 func validateIdentityRequest(req identityRequest) error {
 	if raw := bytes.TrimSpace(req.Attributes); len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
+		// C0305: one identity event carries these attributes, and an event
+		// larger than the audit archive's signing limit would stall retention.
+		if len(raw) > maxIdentityAttributesBytes {
+			return errStatus(http.StatusRequestEntityTooLarge, "identity attributes are limited to 64 KiB")
+		}
 		var attributes map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
 			return errStatus(http.StatusBadRequest, "identity attributes must be an object")

@@ -125,9 +125,9 @@ func vaultDynamicCredsRoute(method, kind, operationID, samplePath, sampleBody st
 	}
 	if kind == "sts" {
 		rt.summary = "Open an AWS STS lease through a Vault aws/sts path"
-		rt.handler = func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultDynamicSTS) }
+		rt.handler = func(a *API) http.HandlerFunc { return a.vaultStateChangingGET(a.vaultAuth("", a.vaultDynamicSTS)) }
 	} else {
-		rt.handler = func(a *API) http.HandlerFunc { return a.vaultAuth("", a.vaultDynamicCreds) }
+		rt.handler = func(a *API) http.HandlerFunc { return a.vaultStateChangingGET(a.vaultAuth("", a.vaultDynamicCreds)) }
 	}
 	return rt
 }
@@ -951,4 +951,17 @@ func vaultLeaseCommandKey(w http.ResponseWriter, r *http.Request) (string, bool)
 		return "", false
 	}
 	return "vault-lease-v1-" + hex.EncodeToString(nonce), true
+}
+
+// vaultStateChangingGET guards a Vault route whose GET opens a lease. The
+// generic CSRF check exempts GET, so a same-site page could otherwise open
+// leases through a signed-in console user's cookie; a cookie-session caller
+// must echo the double-submit token, while token callers are unaffected (C0290).
+func (a *API) vaultStateChangingGET(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && !a.enforceCSRFAnyMethod(w, r) {
+			return
+		}
+		next(w, r)
+	}
 }

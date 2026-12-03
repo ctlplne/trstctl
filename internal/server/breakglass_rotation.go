@@ -97,7 +97,7 @@ type configuredBreakglassRuntime struct {
 }
 
 func (r *configuredBreakglassRuntime) BreakglassConfiguration() api.BreakglassConfiguration {
-	return api.BreakglassConfiguration{ApprovalThreshold: r.threshold, ConfiguredOperatorCount: len(r.operators)}
+	return api.BreakglassConfiguration{TenantID: r.tenantID, ApprovalThreshold: r.threshold, ConfiguredOperatorCount: len(r.operators)}
 }
 
 // breakglassRotationFromConfig is the explicit production assembly seam. It

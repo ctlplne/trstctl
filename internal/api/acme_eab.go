@@ -118,12 +118,13 @@ func WithACMEEAB(provider ACMEEABProvider, disabler ACMEEABDisabler, policy ACME
 func (a *API) updateACMEEABPolicy(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	keyID := strings.TrimSpace(r.PathValue("kid"))
-	var update ACMEEABPolicyUpdate
-	if err := decodeJSON(r, &update); err != nil {
-		a.writeError(w, err)
-		return
-	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		// Decode inside the mutation: mutate has already digested and restored
+		// the body, so the idempotency binding covers it (C0308).
+		var update ACMEEABPolicyUpdate
+		if err := decodeJSON(r, &update); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
 		if a.acmeEABPolicy == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "ACME external account binding state is not assembled")
 		}
@@ -153,12 +154,11 @@ func (a *API) updateACMEEABPolicy(w http.ResponseWriter, r *http.Request) {
 func (a *API) rotateACMEEABCredential(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	keyID := strings.TrimSpace(r.PathValue("kid"))
-	var req ACMEEABRotationRequest
-	if err := decodeJSON(r, &req); err != nil {
-		a.writeError(w, err)
-		return
-	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req ACMEEABRotationRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
 		if a.acmeEABRotate == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "ACME external account binding state is not assembled")
 		}

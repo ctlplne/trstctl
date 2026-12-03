@@ -266,15 +266,20 @@ func (a *API) authLDAPPasswordChange(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "username, current_password and new_password are required"))
 		return
 	}
+	if !a.allowLDAPAccount(w, req.Username) {
+		return
+	}
 	err := a.auth.ChangeLDAPPassword(r.Context(), req.Username, []byte(req.CurrentPassword), []byte(req.NewPassword))
 	var refused *PasswordRefusedError
 	switch {
 	case err == nil:
+		a.ldapAccounts.succeed(req.Username)
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	case errors.As(err, &refused):
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, "the directory refused the new password: "+refused.Reason))
 	default:
+		a.ldapAccounts.fail(req.Username)
 		a.writeError(w, errStatus(http.StatusUnauthorized, "LDAP bind failed"))
 	}
 }
@@ -730,6 +735,9 @@ func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer req.Password.wipe()
+	if !a.allowLDAPAccount(w, req.Username) {
+		return
+	}
 	claims, err := a.auth.VerifyLDAPLogin(r.Context(), req.Username, []byte(req.Password))
 	if err != nil {
 		if errors.Is(err, auth.ErrPasswordChangeRequired) {
@@ -738,9 +746,11 @@ func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
 			a.writeProblem(w, problem.New(http.StatusForbidden, "password change required"))
 			return
 		}
+		a.ldapAccounts.fail(req.Username)
 		a.writeError(w, errStatus(http.StatusUnauthorized, "LDAP bind failed"))
 		return
 	}
+	a.ldapAccounts.succeed(req.Username)
 	resolve := a.auth.ResolveLDAPTenant
 	if resolve == nil {
 		resolve = a.auth.ResolveTenant
@@ -1248,8 +1258,15 @@ func (a *API) enforceCSRF(w http.ResponseWriter, r *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
 		return true
 	}
+	return a.enforceCSRFAnyMethod(w, r)
+}
+
+// enforceCSRFAnyMethod applies the double-submit check to a cookie-session
+// request whatever its method. A route whose GET changes state (a Vault-shaped
+// dynamic-credential lease open) calls it directly (C0290).
+func (a *API) enforceCSRFAnyMethod(w http.ResponseWriter, r *http.Request) bool {
 	// Bearer-token callers are not cookie-driven and cannot be CSRF'd.
-	if r.Header.Get("Authorization") != "" {
+	if r.Header.Get("Authorization") != "" || strings.TrimSpace(r.Header.Get("X-Vault-Token")) != "" {
 		return true
 	}
 	// Only the cookie-session path needs the check; if there is no session cookie the
@@ -1341,4 +1358,14 @@ func (a *API) clearCookie(w http.ResponseWriter, name string) {
 		Name: name, Value: "", Path: "/", HttpOnly: true,
 		Secure: a.auth.Secure, SameSite: http.SameSiteStrictMode, MaxAge: -1,
 	})
+}
+
+// allowLDAPAccount applies the per-account failed-bind budget to the LDAP login
+// and password-change routes (C0313).
+func (a *API) allowLDAPAccount(w http.ResponseWriter, username string) bool {
+	ok, retryAfter := a.ldapAccounts.allow(username)
+	if !ok {
+		a.writeRateLimitExceeded(w, retryAfter)
+	}
+	return ok
 }

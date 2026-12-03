@@ -862,6 +862,8 @@ tenant cannot read another tenant's certificate identifiers or rotation evidence
 
 ## See also
 
+A validation TXT record a commercial CA names must sit directly under the validated name with an underscore-prefixed label and a short printable value, and the email-reply intake refuses a message with a bare CR or LF line end.
+
 [Issuance & certificate authorities](issuance-and-cas.md) (what happens after
 validation) · [Enrollment protocols](enrollment-protocols.md) (non-ACME enrollment) ·
 [Lifecycle & PQC](lifecycle-and-pqc.md) (renewal automation) ·
@@ -871,3 +873,5 @@ glossary: [ACME](../glossary.md), [certificate](../glossary.md), [CSR](../glossa
 **Covers:** F5, F69, F70, F71, F72, F73, F74
 
 Order identifiers must be hostnames (an optional leading `*.` for wildcards, which are validated only through DNS challenges), and a JWS with both `kid` and `jwk` is refused.
+
+A reused `Idempotency-Key` with a different body on the ACME external-account policy and rotate routes now returns a conflict, and the DNS-01 preflight reports a failed CAA lookup by class (timed out, temporary, resolver error) without resolver addresses.

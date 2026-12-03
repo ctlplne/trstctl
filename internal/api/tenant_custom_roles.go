@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A207: tenant custom roles. A role name resolves to the built-in (or
@@ -97,7 +100,7 @@ func (a *API) defineTenantCustomRole(w http.ResponseWriter, r *http.Request) {
 		if err := requireHeldPermissions(ctx, tenantID, req.Permissions, "define"); err != nil {
 			return 0, nil, err
 		}
-		role, err := a.orch.DefineTenantCustomRole(ctx, tenantID, projections.TenantCustomRoleUpserted{
+		role, err := a.defineTenantCustomRoleGuarded(ctx, tenantID, projections.TenantCustomRoleUpserted{
 			Name: name, Description: strings.TrimSpace(req.Description), Permissions: req.Permissions,
 		})
 		if err != nil {
@@ -136,4 +139,67 @@ func (a *API) validateRoleNameShapes(roles []string) error {
 		}
 	}
 	return nil
+}
+
+// defineTenantCustomRoleGuarded redefines a custom role. Changing the
+// permissions of a role members already hold changes their live access, so it
+// takes the same authority and decision record as assigning the role (C0288):
+// access:role.assign, no self-held role, and an allow or deny decision.
+func (a *API) defineTenantCustomRoleGuarded(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted) (store.TenantCustomRole, error) {
+	if a.store != nil {
+		existing, err := a.store.GetTenantCustomRole(ctx, tenantID, def.Name)
+		switch {
+		case err == nil:
+			if !sameStringSet(existing.Permissions, def.Permissions) {
+				holders, herr := a.store.TenantCustomRoleHolders(ctx, tenantID, def.Name)
+				if herr != nil {
+					return store.TenantCustomRole{}, herr
+				}
+				if holders > 0 {
+					if gerr := a.authorizeHeldRoleRedefinition(ctx, tenantID, def.Name); gerr != nil {
+						return store.TenantCustomRole{}, gerr
+					}
+				}
+			}
+		case errors.Is(err, pgx.ErrNoRows) || store.IsNotFound(err):
+		default:
+			return store.TenantCustomRole{}, err
+		}
+	}
+	return a.orch.DefineTenantCustomRole(ctx, tenantID, def)
+}
+
+func (a *API) authorizeHeldRoleRedefinition(ctx context.Context, tenantID, name string) error {
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || principal.Subject == "" {
+		return errStatus(http.StatusUnauthorized, "missing authenticated principal for role redefinition")
+	}
+	reason := ""
+	if !principal.Can(authz.AccessRoleAssign, authz.Scope{TenantID: tenantID}) {
+		reason = string(authz.AccessRoleAssign) + " is required to change the permissions of a role members hold"
+	} else if a.store == nil {
+		// no member projection to consult
+	} else if self, err := a.store.GetTenantMember(ctx, tenantID, principal.Subject); err == nil {
+		for _, held := range self.Roles {
+			if strings.TrimSpace(held) == name {
+				reason = "self role assignment is not allowed: you hold the " + name + " role"
+			}
+		}
+	}
+	subject := "custom-role:" + name
+	if reason != "" {
+		if err := a.recordRoleAssignDecision(ctx, tenantID, principal, subject, []string{name}, "deny", reason); err != nil {
+			return err
+		}
+		return errStatus(http.StatusForbidden, reason)
+	}
+	return a.recordRoleAssignDecision(ctx, tenantID, principal, subject, []string{name}, "allow", "")
+}
+
+func sameStringSet(a, b []string) bool {
+	x := append([]string(nil), a...)
+	y := append([]string(nil), b...)
+	sort.Strings(x)
+	sort.Strings(y)
+	return slices.Equal(x, y)
 }

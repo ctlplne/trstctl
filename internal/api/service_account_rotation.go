@@ -180,18 +180,25 @@ func (a *API) previewPAMServiceDependentRotation(w http.ResponseWriter, r *http.
 	})
 }
 
-// requireMintedRotationPlanID accepts only a random (version 4) plan id, the
-// kind a preview mints. The plan id becomes the id of the event that records the
+// requireMintedRotationPlanID accepts only a plan id this deployment minted for
+// the tenant: the random (version 4) id of a preview, or the id of a sealed
+// review the tenant itself opened, which is derived from the tenant, the account
+// and the request key. The plan id becomes the id of the event that records the
 // queued rotation, and event ids are one namespace across tenants (the stream
 // de-duplicates on them), so a caller-chosen id must not be able to name the
 // deterministic (name-based, version 5) id another tenant's event will use
 // (C0063).
-func requireMintedRotationPlanID(id string) error {
-	parsed, err := googleuuid.Parse(id)
-	if err != nil || parsed.Version() != 4 || parsed.Variant() != googleuuid.RFC4122 {
-		return errStatus(http.StatusUnprocessableEntity, "the reviewed plan id must be the random id its preview minted")
+func (a *API) requireMintedRotationPlanID(ctx context.Context, tenantID string, plan servicedependents.RotationPlan) error {
+	parsed, err := googleuuid.Parse(plan.ID)
+	if err == nil && parsed.Version() == 4 && parsed.Variant() == googleuuid.RFC4122 {
+		return nil
 	}
-	return nil
+	if err == nil && plan.Manifest != nil {
+		if _, headerErr := a.canonicalManifestHeader(ctx, tenantID, plan.ID); headerErr == nil {
+			return nil
+		}
+	}
+	return errStatus(http.StatusUnprocessableEntity, "the reviewed plan id must be the id its preview or sealed review minted")
 }
 
 //trstctl:mutation
@@ -211,7 +218,7 @@ func (a *API) queuePAMServiceDependentRotation(w http.ResponseWriter, r *http.Re
 		if e != nil || digest != req.IntentDigest || req.Intent.Plan.Account.AccountID != r.PathValue("account_id") || !req.AcknowledgeSinglePhase {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "exact reviewed plan and single-phase acknowledgement required")
 		}
-		if e := requireMintedRotationPlanID(req.Intent.Plan.ID); e != nil {
+		if e := a.requireMintedRotationPlanID(ctx, tenantID, req.Intent.Plan); e != nil {
 			return 0, nil, e
 		}
 		var parent store.ServiceDependentRotation
