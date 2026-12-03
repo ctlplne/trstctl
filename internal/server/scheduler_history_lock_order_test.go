@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -46,8 +47,10 @@ func (p *aud116HistoryLockProbe) WithRead(
 
 func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	// Opening the store and the log is not part of the lock-order scenario, so it
+	// has its own deadline; the scenario keeps its five seconds.
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelSetup()
 
 	st := newServerTestStore(t)
 	probe := &aud116HistoryLockProbe{
@@ -55,7 +58,7 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 		readAttempt: make(chan struct{}),
 	}
 	log, err := eventstest.OpenFixture(
-		ctx,
+		setupCtx,
 		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true},
 		events.WithHistoryRewriteCoordinator(probe),
 	)
@@ -63,20 +66,24 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	backupShared := make(chan struct{})
 	allowAppend := make(chan struct{})
 	appendFinished := make(chan struct{})
 	mutationDone := make(chan error, 1)
 	go func() {
-		mutationDone <- st.WithTenant(ctx, tenantID, func(pgx.Tx) error {
+		// The production producer shape: a tenant transaction (shared backup
+		// fence) whose context is bound to that transaction for the append.
+		mutationDone <- st.WithTenantEvent(ctx, tenantID, func(eventCtx context.Context, _ pgx.Tx) error {
 			close(backupShared)
 			select {
 			case <-allowAppend:
 			case <-ctx.Done():
 				return context.Cause(ctx)
 			}
-			_, err := log.Append(ctx, events.Event{
+			_, err := log.Append(eventCtx, events.Event{
 				ID: "aud116-lock-order-mutation", Type: "owner.updated",
 				TenantID: tenantID, Data: []byte(`{"name":"lock-order"}`),
 			})
@@ -95,11 +102,12 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 	go func() {
 		cutoverDone <- probe.WithCutover(ctx, func(cutoverCtx context.Context) error {
 			close(allowAppend)
-			// Before the correction, Append tried to take history(S) here while
-			// already owning backup(S). Waiting until that attempt made the inverse
-			// history(X)->backup(X) edge below deterministic. After the correction,
-			// Append reaches its broker publish without taking history(S), and the
-			// appendFinished branch proves the cycle is absent.
+			// Append takes history(S) while its transaction owns backup(S). Waiting
+			// until that attempt makes the inverse history(X)->backup(X) edge below
+			// deterministic. Before the correction the append waited for history(S)
+			// on a second session, where PostgreSQL could not see the cycle. Now it
+			// tries the lock on its own transaction and gives way, so the cutover
+			// gets the backup fence.
 			select {
 			case <-probe.readAttempt:
 			case <-appendFinished:
@@ -116,10 +124,50 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 
 	mutationErr := <-mutationDone
 	cutoverErr := <-cutoverDone
-	if mutationErr != nil || cutoverErr != nil {
+	if mutationErr != nil && !errors.Is(mutationErr, store.ErrPrivacyHistoryOperationActive) || cutoverErr != nil {
 		t.Fatalf(
 			"backup(S)->history(S) / history(X)->backup(X) cycle: mutation=%v cutover=%v",
 			mutationErr, cutoverErr,
 		)
+	}
+}
+
+// With no cutover in progress the same producer takes the shared history
+// barrier on its own transaction and appends.
+func TestTenantEventAppendTakesHistoryReadOnItsTransactionAUD116(t *testing.T) {
+	const tenantID = "11111111-1111-1111-1111-111111111111"
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	st := newServerTestStore(t)
+	log, err := eventstest.OpenFixture(
+		ctx,
+		config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true},
+		events.WithHistoryRewriteCoordinator(store.NewHistoryRewriteCoordinator(st)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	err = st.WithTenantEvent(ctx, tenantID, func(eventCtx context.Context, tx pgx.Tx) error {
+		if _, err := log.Append(eventCtx, events.Event{
+			ID: "aud116-in-transaction-read", Type: "owner.updated",
+			TenantID: tenantID, Data: []byte(`{"name":"in-transaction"}`),
+		}); err != nil {
+			return err
+		}
+		var held bool
+		if err := tx.QueryRow(eventCtx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+			AND pid = pg_backend_pid() AND mode = 'ShareLock' AND granted
+			AND ((classid::bigint << 32) | objid::bigint) = $1)`, store.HistoryRewriteBarrierAdvisoryLockKey).Scan(&held); err != nil {
+			return err
+		}
+		if !held {
+			t.Error("the append did not take the shared history barrier on the tenant transaction")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

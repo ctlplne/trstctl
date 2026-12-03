@@ -2011,6 +2011,7 @@
   runbooks join the upgrade and disaster-recovery runbooks.
 
 ### Fixed
+- **An event producer no longer stalls a history cutover (AUD116).** An append made inside a tenant transaction waited for the shared history barrier on a second database session while a cutover that held the barrier waited for that transaction, and both sat until a deadline. The producer now tries the barrier on its own transaction for up to 200 ms and otherwise answers that a history operation is active (retryable), so the cutover proceeds.
 - A rollback queued for an enrolled network relay on a cloud certificate store carries the
   reviewed target revision it was requested against. Since the relay credential check began
   proving a target's management credential against its reviewed revision, a rollback

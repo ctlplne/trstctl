@@ -241,6 +241,12 @@ func (c *PostgresHistoryRewriteCoordinator) WithRead(
 		})
 		return fn(nestedCtx)
 	}
+	if scope, ok := ctx.Value(tenantEventTxContextKey{}).(*tenantEventTxScope); ok &&
+		scope != nil && scope.store == c.store {
+		if handled, err := c.withReadInTenantEventTx(ctx, scope, fn); handled {
+			return err
+		}
+	}
 	return c.withLock(
 		ctx,
 		HistoryRewriteBarrierAdvisoryLockKey,
@@ -472,4 +478,60 @@ func (s *Store) PrepareTenantDataCutover(
 		}
 		return nil
 	})
+}
+
+// historyReadInTenantEventTxWait bounds how long an event producer that already
+// owns a tenant transaction keeps trying for the shared history barrier.
+const historyReadInTenantEventTxWait = 200 * time.Millisecond
+
+// withReadInTenantEventTx takes the shared history barrier for an event producer
+// that already owns a tenant transaction, and so the shared backup write fence.
+// A cutover holds the exclusive history barrier and then waits for the exclusive
+// backup fence. Waiting for the barrier here on a second session would close
+// that cycle where PostgreSQL cannot see it, so the producer tries the lock on
+// its own transaction and gives up with ErrPrivacyHistoryOperationActive. Its
+// rollback then releases the backup fence and the cutover proceeds.
+//
+// handled is false when the transaction is in use by this call chain; the caller
+// then takes the ordinary session grant.
+func (c *PostgresHistoryRewriteCoordinator) withReadInTenantEventTx(
+	ctx context.Context,
+	scope *tenantEventTxScope,
+	fn func(context.Context) error,
+) (handled bool, err error) {
+	deadline := time.Now().Add(historyReadInTenantEventTxWait)
+	for {
+		if !scope.mu.TryLock() {
+			return false, nil
+		}
+		if !scope.active || scope.tx == nil {
+			scope.mu.Unlock()
+			return true, ErrTenantEventTxUnavailable
+		}
+		var locked bool
+		queryErr := scope.tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared($1)",
+			HistoryRewriteBarrierAdvisoryLockKey).Scan(&locked)
+		scope.mu.Unlock()
+		if queryErr != nil {
+			return true, fmt.Errorf("store: try history read view in tenant transaction: %w", queryErr)
+		}
+		if locked {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return true, fmt.Errorf("store: history read view: %w", ErrPrivacyHistoryOperationActive)
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return true, context.Cause(ctx)
+		case <-timer.C:
+		}
+	}
+	// PostgreSQL holds the shared barrier until the tenant transaction ends. The
+	// lease lets nested read views reuse it and expires with this callback.
+	lease := newHistoryReadLease(c)
+	defer lease.revokeAndWait()
+	return true, fn(context.WithValue(ctx, historyReadGrantContextKey{}, historyReadGrant{lease: lease, depth: 1}))
 }
