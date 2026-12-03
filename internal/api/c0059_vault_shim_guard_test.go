@@ -52,7 +52,7 @@ func TestC0059VaultShimEnforcesCSRFForCookieSessions(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/sys/leases/renew", strings.NewReader(`{}`))
-	req.AddCookie(&http.Cookie{Name: api.browserSessionCookieName(), Value: "session"})
+	req.AddCookie(&http.Cookie{Name: api.browserSessionCookieName(), Value: "session", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || *ran || !strings.Contains(rec.Body.String(), "CSRF") {
