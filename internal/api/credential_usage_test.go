@@ -75,15 +75,20 @@ func TestCredentialUsageRecorderBoundsUsesAndRecordsGapsM1(t *testing.T) {
 		t.Fatalf("a new hour = %+v (%v)", sink.uses, err)
 	}
 
-	// The queue is full: the overflow is a gap with its count.
-	for i := 0; i < credentialUsageQueueSize+10; i++ {
-		r.note("tenant-b", fmt.Sprintf("token-%d", i), "svc", "10.0.0.0/24", projections.CredentialActionAPICall)
+	// The queue is full: the overflow is a gap with its count. No one tenant
+	// may hold more than its share (C0113), so five tenants fill it together.
+	for i := 0; i < 5*900; i++ {
+		r.note(fmt.Sprintf("tenant-b%d", i%5), fmt.Sprintf("token-%d", i), "svc", "10.0.0.0/24", projections.CredentialActionAPICall)
 	}
 	sink.uses, sink.gaps = nil, nil
 	if err := r.drain(context.Background(), sink); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.uses) != credentialUsageQueueSize || len(sink.gaps) != 1 || sink.gaps[0].Dropped != 10 {
+	var dropped int64
+	for _, g := range sink.gaps {
+		dropped += g.Dropped
+	}
+	if len(sink.uses) != credentialUsageQueueSize || dropped != 5*900-credentialUsageQueueSize {
 		t.Fatalf("overflow: %d uses, gaps %+v", len(sink.uses), sink.gaps)
 	}
 
@@ -260,5 +265,32 @@ func TestBrowserSignInIsNotedUnderTheSubjectReferenceM1L2(t *testing.T) {
 	case n := <-a.usage.queue:
 		t.Fatalf("a sign-in without a tenant or subject was noted: %+v", n)
 	default:
+	}
+}
+
+// TestC0113OneTenantCannotFillTheUsageRecorder proves a tenant that floods the
+// recorder with new tokens is held to its share of the key map and the queue, so
+// another tenant's first use is still recorded.
+func TestC0113OneTenantCannotFillTheUsageRecorder(t *testing.T) {
+	at := time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC)
+	r := newCredentialUsageRecorder(func() time.Time { return at })
+	for i := 0; i < credentialUsageQueueSize*2; i++ {
+		r.note("noisy", fmt.Sprintf("token-%d", i), "svc", "10.0.0.0/24", projections.CredentialActionAPICall)
+	}
+	r.note("quiet", "token-q", "svc", "10.0.0.0/24", projections.CredentialActionAPICall)
+	sink := &usageSinkStub{}
+	if err := r.drain(context.Background(), sink); err != nil {
+		t.Fatal(err)
+	}
+	quiet, noisy := 0, 0
+	for _, u := range sink.uses {
+		if u.CredentialID == "token-q" {
+			quiet++
+		} else {
+			noisy++
+		}
+	}
+	if quiet != 1 || noisy != credentialUsageTenantMaxQueue {
+		t.Fatalf("recorded quiet=%d noisy=%d, want 1 and %d", quiet, noisy, credentialUsageTenantMaxQueue)
 	}
 }

@@ -188,7 +188,8 @@ var Inventory = []Constructor{
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableReachabilityTrustStore", File: "internal/agentid/delegation/reachtruststore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer ee_attach + orchestrator.NewLicensedOutboxFactory (durable signer reachability-verdict trust floor)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableProofConsumer", File: "internal/agentid/delegation/revocation_proof_store.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (durable one-use non-revocation proof replay floor, CR-053)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableAttestationTrustStore", File: "internal/agentid/delegation/attestorstore.go", Tier: TierRequired, SeededVia: "cmd/trstctl-signer attach_families (durable signer attestor trust: operator floor, tenant floor provisioned over the signer transport, spent-evidence floor)"},
-	{Pkg: "internal/agentid/delegation", Name: "NewBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (broker task-envelope verification seam)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewTenantBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (broker task-envelope verification seam)"},
+	{Pkg: "internal/agentid/delegation", Name: "NewBrokerTaskEnvelopeGate", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierDeferred, SeededVia: "single-trust-lookup form of the tenant-scoped gate the control plane attaches (C0056)"},
 	{Pkg: "internal/agentid/delegation", Name: "NewDurableTaskEnvelopeTrustStore", File: "internal/agentid/delegation/brokertaskgate.go", Tier: TierRequired, SeededVia: "cmd/trstctl ee_attach (operator-provisioned requester trust floor)"},
 
 	// ---- delegation/store (AGID-02 projection-backed repo) -----------------------

@@ -525,7 +525,7 @@ func (a *API) ComplianceReportTicketApproved(t store.ComplianceReportTicket) boo
 	if a == nil {
 		return false
 	}
-	_, err := a.approvedServiceNowBinding(serviceNowTicketRequest{InstanceURL: t.InstanceURL, TokenRef: t.TokenRef}, false)
+	_, err := a.approvedServiceNowBinding(serviceNowTicketRequest{InstanceURL: t.InstanceURL, TokenRef: t.TokenRef, anyTenant: true}, false)
 	return err == nil
 }
 

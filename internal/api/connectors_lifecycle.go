@@ -693,12 +693,36 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if err := requireIdentityConnectorCompatible(identity, target); err != nil {
 			return 0, nil, err
 		}
+		if err := requireIdentityConnectorBindAuthority(ctx, tenantID, identity); err != nil {
+			return 0, nil, err
+		}
 		identity, err = a.orch.BindIdentityDeploymentTarget(ctx, tenantID, identityID, target)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, toIdentityResponse(identity), nil
 	})
+}
+
+// requireIdentityConnectorBindAuthority makes a connector-target bind carry the
+// authority of what it changes: the route's connectors:write is not enough,
+// because the bind rewrites an identity's delivery route and the next renewal
+// ships its certificate and private key there. The caller also needs
+// identities:write, and certs:issue once the identity is in a state that issues
+// or renews (C0087).
+func requireIdentityConnectorBindAuthority(ctx context.Context, tenantID string, identity store.Identity) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	if !p.Can(authz.IdentitiesWrite, scope) {
+		return errStatus(http.StatusForbidden, "binding a connector target changes an identity's delivery route and requires identities:write as well as connectors:write; nothing was changed")
+	}
+	switch orchestrator.State(identity.Status) {
+	case orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing, orchestrator.StateRenewalFailed:
+		if !p.Can(authz.CertsIssue, scope) {
+			return errStatus(http.StatusForbidden, "binding a connector target to an issued identity redirects its next renewal and requires certs:issue; nothing was changed")
+		}
+	}
+	return nil
 }
 
 //trstctl:mutation

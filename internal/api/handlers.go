@@ -750,20 +750,26 @@ func (a *API) identityABACResourceAttrs(ctx context.Context, tenantID, id string
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{
-		"identity.id":     it.ID,
-		"identity.kind":   string(it.Kind),
-		"identity.name":   it.Name,
-		"identity.status": it.Status,
-		"owner_id":        it.OwnerID,
-	}
+	return identityABACResource(it), nil
+}
+
+// identityABACResource builds the ABAC resource map for a stored identity.
+func identityABACResource(it store.Identity) map[string]string {
+	out := map[string]string{}
 	if len(it.Attributes) > 0 {
 		var attrs map[string]any
 		if err := json.Unmarshal(it.Attributes, &attrs); err == nil {
 			flattenABACResource("", attrs, out)
 		}
 	}
-	return out, nil
+	// Row-derived keys are written last so a caller-supplied identity
+	// attribute can never shadow them in a deny rule (C0090).
+	out["identity.id"] = it.ID
+	out["identity.kind"] = string(it.Kind)
+	out["identity.name"] = it.Name
+	out["identity.status"] = it.Status
+	out["owner_id"] = it.OwnerID
+	return out
 }
 
 func flattenABACResource(prefix string, attrs map[string]any, out map[string]string) {

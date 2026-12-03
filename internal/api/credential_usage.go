@@ -33,6 +33,11 @@ const (
 	credentialUsageQueueSize = 4096
 	credentialUsageMaxKeys   = 100_000
 	credentialUsageMaxCount  = 1024
+	// One tenant may hold at most this share of the process-wide key map and of
+	// the queue, so one tenant's token traffic cannot leave another tenant's first
+	// uses unrecorded (C0113).
+	credentialUsageTenantMaxKeys  = credentialUsageMaxKeys / 10
+	credentialUsageTenantMaxQueue = credentialUsageQueueSize / 4
 )
 
 var credentialUsageNamespace = googleuuid.MustParse("5d2a8c71-0e4f-4b9a-9c3d-7f1e6a2b8d40")
@@ -67,7 +72,10 @@ type credentialUsageRecorder struct {
 	mu     sync.Mutex
 	window time.Time
 	counts map[credentialUseKey]int
-	gaps   map[string]*credentialUsageGapNote
+	// tenantKeys and tenantQueued are each tenant's share of counts and queue.
+	tenantKeys   map[string]int
+	tenantQueued map[string]int
+	gaps         map[string]*credentialUsageGapNote
 }
 
 func newCredentialUsageRecorder(now func() time.Time) *credentialUsageRecorder {
@@ -77,6 +85,7 @@ func newCredentialUsageRecorder(now func() time.Time) *credentialUsageRecorder {
 	return &credentialUsageRecorder{
 		now: now, queue: make(chan credentialUseNote, credentialUsageQueueSize),
 		counts: map[credentialUseKey]int{}, gaps: map[string]*credentialUsageGapNote{},
+		tenantKeys: map[string]int{}, tenantQueued: map[string]int{},
 	}
 }
 
@@ -93,20 +102,30 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	key := credentialUseKey{tenant: tenantID, kind: kind, credential: credentialID, source: source, action: action}
 	r.mu.Lock()
 	if !window.Equal(r.window) {
-		r.window, r.counts = window, map[credentialUseKey]int{}
+		r.window, r.counts, r.tenantKeys = window, map[credentialUseKey]int{}, map[string]int{}
 	}
 	count, seen := r.counts[key]
-	if !seen && len(r.counts) >= credentialUsageMaxKeys {
+	if !seen && (len(r.counts) >= credentialUsageMaxKeys || r.tenantKeys[tenantID] >= credentialUsageTenantMaxKeys) {
 		r.dropLocked(tenantID, at)
 		r.mu.Unlock()
 		return
 	}
+	if !seen {
+		r.tenantKeys[tenantID]++
+	}
 	count++
 	r.counts[key] = count
-	r.mu.Unlock()
 	if count > 1 && (count > credentialUsageMaxCount || count&(count-1) != 0) {
+		r.mu.Unlock()
 		return
 	}
+	if r.tenantQueued[tenantID] >= credentialUsageTenantMaxQueue {
+		r.dropLocked(tenantID, at)
+		r.mu.Unlock()
+		return
+	}
+	r.tenantQueued[tenantID]++
+	r.mu.Unlock()
 	n := credentialUseNote{tenant: tenantID, used: projections.CredentialUsed{
 		Kind: kind, CredentialID: credentialID, Principal: principal,
 		SourceKind: store.CredentialUsageSourceNetwork, Source: source, Action: action,
@@ -116,6 +135,7 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	case r.queue <- n:
 	default:
 		r.mu.Lock()
+		r.tenantQueued[tenantID]--
 		r.dropLocked(tenantID, at)
 		r.mu.Unlock()
 	}
@@ -149,6 +169,11 @@ func (r *credentialUsageRecorder) drain(ctx context.Context, sink credentialUsag
 	for drained := false; !drained; {
 		select {
 		case n := <-r.queue:
+			r.mu.Lock()
+			if r.tenantQueued[n.tenant] > 0 {
+				r.tenantQueued[n.tenant]--
+			}
+			r.mu.Unlock()
 			if err := sink.RecordCredentialUse(ctx, n.tenant, credentialUseEventID(n), n.used); err != nil {
 				r.mu.Lock()
 				r.dropLocked(n.tenant, n.used.UsedAt)

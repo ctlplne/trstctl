@@ -37,7 +37,7 @@ func (d *issuanceDispatcher) handleServiceNowClose(ctx context.Context, m orches
 	if !ok {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: unsupported ServiceNow table %q", p.Table))
 	}
-	binding, err := d.currentServiceNowBinding(p.InstanceURL, p.TokenRef, p.AllowPrivateEndpoint)
+	binding, err := d.currentServiceNowBinding(m.TenantID, p.InstanceURL, p.TokenRef, p.AllowPrivateEndpoint)
 	if err != nil {
 		return orchestrator.DefiniteNoEffect(err)
 	}

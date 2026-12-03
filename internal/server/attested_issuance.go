@@ -376,6 +376,11 @@ func (m multiAttestor) Attest(ctx context.Context, payload []byte) (attest.Attes
 func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.Attestor, error) {
 	switch source.Method {
 	case "k8s_sat":
+		if source.Issuer == "" || source.Audience == "" {
+			// A source saved before issuer and audience were required would
+			// accept any token its cluster signed for any relying party.
+			return nil, fmt.Errorf("trust source %s requires issuer and audience", source.ID)
+		}
 		jwks, err := crypto.ParseJWKS(source.JWKS)
 		if err != nil {
 			return nil, fmt.Errorf("trust source %s jwks: %w", source.ID, err)
@@ -394,6 +399,9 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 	case "github_oidc":
 		if source.RequiresImmutableGitHubPin() {
 			return nil, fmt.Errorf("trust source %s requires an immutable GitHub pin", source.ID)
+		}
+		if source.Audience == "" {
+			return nil, fmt.Errorf("trust source %s requires an audience", source.ID)
 		}
 		jwks, err := crypto.ParseJWKS(source.JWKS)
 		if err != nil {

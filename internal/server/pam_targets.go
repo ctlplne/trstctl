@@ -174,6 +174,9 @@ func (s *pamService) registerPAMTarget(ctx context.Context, tenantID, actor stri
 		if _, err := buildPAMSSHTargets(d); err != nil {
 			return api.PAMTarget{}, fmt.Errorf("%w: %v", api.ErrPAMInvalid, err)
 		}
+		if err := requireRegisteredSSHPrincipals(d.SSHProtocol, target.Principals); err != nil {
+			return api.PAMTarget{}, fmt.Errorf("%w: %v", api.ErrPAMInvalid, err)
+		}
 	default:
 		return api.PAMTarget{}, fmt.Errorf("%w: target_type must be one of %s", api.ErrPAMInvalid, pamTargetTypesText())
 	}
@@ -403,6 +406,19 @@ func (s *pamService) buildDatabaseTarget(target PAMDatabaseTarget) (*pamDatabase
 	return targets[pamDatabaseID{target.TenantID, target.TargetType, strings.TrimSpace(target.ID)}], nil
 }
 
+// requireRegisteredSSHPrincipals holds a tenant-registered SSH target to the
+// deployment's protocols.ssh_user_principals allowlist, the same list direct
+// and attested SSH user certificates answer to. A tenant cannot name a login
+// (for example root) the operator never listed and have a session certificate
+// signed for it (C0071). Operator-configured targets are the operator's own
+// statement and are not narrowed by it.
+func requireRegisteredSSHPrincipals(p *sshProtocol, principals []string) error {
+	if p == nil {
+		return nil
+	}
+	return p.allowUserPrincipals(principals)
+}
+
 func (s *pamService) sshTarget(ctx context.Context, tenantID, id string) (PAMSSHTarget, error) {
 	if t, ok := s.sshTargets[pamTargetID{tenantID, id}]; ok {
 		return t, nil
@@ -423,6 +439,9 @@ func (s *pamService) sshTarget(ctx context.Context, tenantID, id string) (PAMSSH
 	targets, err := buildPAMSSHTargets(d)
 	if err != nil {
 		return PAMSSHTarget{}, fmt.Errorf("%w: registered ssh target %q is no longer valid: %v", api.ErrPAMRejected, id, err)
+	}
+	if err := requireRegisteredSSHPrincipals(d.SSHProtocol, rec.Principals); err != nil {
+		return PAMSSHTarget{}, fmt.Errorf("%w: registered ssh target %q: %v", api.ErrPAMRejected, id, err)
 	}
 	return targets[pamTargetID{tenantID, id}], nil
 }

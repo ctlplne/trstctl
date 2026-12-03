@@ -773,6 +773,8 @@ every build through `internal/pqcmigration`.
   the 5,000 active certificates that expire first. See
   [Current limitations](../limitations.md#dated-lifetime-reduction-readiness).
 
+A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is an issuance for authorization: it needs `certs:issue` and passes the ABAC overlay, policy and dual control. Identity attributes you set cannot replace the identity's own id, kind, name, status or owner in an ABAC rule.
+
 ## Reference
 
 - **Lifetime-reduction readiness:** `GET /api/v1/certificates/validity-readiness`,

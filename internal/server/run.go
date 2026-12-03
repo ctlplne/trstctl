@@ -1233,6 +1233,7 @@ func serviceNowBindingsFromConfig(sn config.ServiceNowITSM) []api.ServiceNowBind
 	out := make([]api.ServiceNowBinding, 0, len(sn.Bindings))
 	for _, b := range sn.Bindings {
 		out = append(out, api.ServiceNowBinding{
+			TenantID:             strings.TrimSpace(b.TenantID),
 			InstanceURL:          b.InstanceURL,
 			TokenRef:             b.TokenRef,
 			RelayOnly:            b.RelayOnly,

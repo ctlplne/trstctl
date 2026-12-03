@@ -198,6 +198,7 @@ func (a *API) responseIntegrationDestinationCommand(ctx context.Context, tenantI
 			InstanceURL:          dst.InstanceURL,
 			TokenRef:             dst.TokenRef,
 			AllowPrivateEndpoint: dst.AllowPrivateEndpoint,
+			tenantID:             tenantID,
 		}, false)
 		if err != nil {
 			return orchestrator.ResponseIntegrationDestination{}, err

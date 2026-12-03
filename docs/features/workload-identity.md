@@ -897,6 +897,8 @@ restriction. Preview exposes this as a blocker without consuming task proof.
 Requested scopes are issuance-policy inputs: the certificate proves identity,
 while each receiving service must enforce its own access policy.
 
+The broker reads task-requester public keys per tenant, from `agid-task-requester-keys/<tenant id>/<key id>.der` under the signer key store, and refuses an envelope whose `not_after` is missing or more than seven days ahead.
+
 The default lifetime is ten minutes and the default maximum is one hour unless
 the operator configures tighter or different bounds. A nonpositive request uses
 the configured default; an over-maximum request is capped before integer-to-duration
@@ -1037,6 +1039,8 @@ mounting it read-only) and adding the `UpstreamAuthority "trstctl"` block above 
 Attested X.509-SVID issuance needs an enabled trust source first
 (`POST /api/v1/workloads/attester-trust-sources`; name, method, issuer, audience,
 JWKS), then:
+
+A `k8s_sat` source must name both issuer and audience, and a `github_oidc` source its audience; a stored source that lacks them is skipped when a proof is verified.
 
 ```sh
 TRSTCTL_ATTESTED_ISSUANCE_ENABLED=true

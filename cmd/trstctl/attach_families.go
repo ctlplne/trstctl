@@ -150,8 +150,8 @@ func attachAgentDelegation(cfg *config.Config, log *slog.Logger, deps *server.De
 		// Every build attaches this gate. An envelope must pass signature,
 		// trust and expiry checks before the broker can issue a credential
 		// bound to the authorized task.
-		deps.BrokerTaskEnvelopeGate = agentdelegation.NewBrokerTaskEnvelopeGate(
-			agentdelegation.NewDurableTaskEnvelopeTrustStore(cfg.Signer.KeyStoreDir).TrustLookup,
+		deps.BrokerTaskEnvelopeGate = agentdelegation.NewTenantBrokerTaskEnvelopeGate(
+			agentdelegation.NewDurableTaskEnvelopeTrustStore(cfg.Signer.KeyStoreDir).TenantTrustLookup,
 		)
 		// AGID-INT-CALL: attach the AGID external API and outbox worker so the two
 		// AGID user journeys are reachable from this control-plane binary and every internal/agentid

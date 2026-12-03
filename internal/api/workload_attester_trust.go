@@ -569,6 +569,9 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 	if err := validateWorkloadAttesterGitHubPins(req); err != nil {
 		return workloadAttesterTrustSourceRequest{}, err
 	}
+	if err := requireWorkloadAttesterAudience(req); err != nil {
+		return workloadAttesterTrustSourceRequest{}, err
+	}
 	accounts, err := normalizeWorkloadAttesterAccounts(req)
 	if err != nil {
 		return workloadAttesterTrustSourceRequest{}, err
@@ -577,6 +580,25 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 	req.JWKS = normalizeJWKSForMethod(req.Method, req.JWKS)
 	req.RootCertsPEM = normalizePEMList(req.RootCertsPEM)
 	return req, nil
+}
+
+// requireWorkloadAttesterAudience refuses a JWT trust source that would accept a
+// platform token minted for another relying party: a Kubernetes source needs
+// the issuer and audience it trusts, and a GitHub source needs its audience
+// (the issuer defaults to GitHub's). gcp_iit already requires both through its
+// project binding (C0066).
+func requireWorkloadAttesterAudience(req workloadAttesterTrustSourceRequest) error {
+	switch req.Method {
+	case "k8s_sat":
+		if req.Issuer == "" || req.Audience == "" {
+			return errStatus(http.StatusBadRequest, "issuer and audience are required for k8s_sat")
+		}
+	case "github_oidc":
+		if req.Audience == "" {
+			return errStatus(http.StatusBadRequest, "audience is required for github_oidc")
+		}
+	}
+	return nil
 }
 
 const maxWorkloadAttesterAccounts = 256
@@ -694,6 +716,9 @@ func decodeWorkloadAttesterTrustSourceRotateRequest(r *http.Request, existing st
 	req.Issuer = coalesceTrimmed(req.Issuer, existing.Issuer)
 	req.Audience = coalesceTrimmed(req.Audience, existing.Audience)
 	req.ExpectedNonceBase64 = coalesceTrimmed(req.ExpectedNonceBase64, existing.ExpectedNonceBase64)
+	if err := requireWorkloadAttesterAudience(workloadAttesterTrustSourceRequest{Method: existing.Method, Issuer: req.Issuer, Audience: req.Audience}); err != nil {
+		return workloadAttesterTrustSourceRotateRequest{}, err
+	}
 	if len(req.JWKS) == 0 {
 		req.JWKS = existing.JWKS
 	}

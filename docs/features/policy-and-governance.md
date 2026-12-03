@@ -1216,6 +1216,8 @@ carry an `Idempotency-Key`. `GET /api/v1/privacy/catalog` exposes the maintained
 personal-data catalog so operators can see what fields are subject to erasure and
 retention.
 
+A subject export leaves out approval requests and decisions unless the caller can review approvals, and dynamic-secret lease rows unless the caller can read secrets.
+
 Erasure binds the authenticated caller, exact route, subject, and reason to its
 `Idempotency-Key`. A tenant-scoped durable operation record retains the canonical
 event identity and response after the generic response cache expires or the live

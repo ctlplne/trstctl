@@ -165,7 +165,8 @@ func init() {
 	RegisterDecrypter(AES128CBC)
 	RegisterDecrypter(AES192CBC)
 	RegisterDecrypter(AES256CBC)
-	RegisterDecrypter(TripleDES)
+	// TripleDES is not registered: the cipher below is single DES under the
+	// 3DES name, so an inbound message naming it must be refused (C0132).
 }
 
 func appendPadding(buf []byte, blockSize int) []byte {

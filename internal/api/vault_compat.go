@@ -227,6 +227,16 @@ func (a *API) mountVaultCompat(mux *http.ServeMux) {
 	a.mountVaultTransitRoutes(mux)
 }
 
+// vaultMutatingRequest reports whether a shim request can change state. The
+// capabilities self-check is a POST that only reads.
+func vaultMutatingRequest(r *http.Request, requestPath string) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, "LIST":
+		return false
+	}
+	return requestPath != "sys/capabilities-self"
+}
+
 func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.principal(r)
@@ -250,6 +260,20 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 		if err != nil {
 			writeVaultError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if vaultMutatingRequest(r, requestPath) {
+			// The shim re-implements the REST guard, so it must apply the two
+			// checks that guard adds to every state change (C0059): a retained
+			// cross-subject token cannot change state, and a cookie session
+			// needs the double-submit CSRF token.
+			if principal.Delegated && principal.RunID == "" {
+				w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.recordReason(r, principal, perm, "delegated API token cannot change state"))
+				writeVaultError(w, http.StatusForbidden, delegatedMutationRefusal)
+				return
+			}
+			if !a.enforceCSRF(w, r) {
+				return
+			}
 		}
 		authorizationRequest := r
 		if kvPath {

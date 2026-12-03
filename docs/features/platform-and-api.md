@@ -130,6 +130,8 @@ with Enterprise SSO required for SAML and LDAP.** API
 tokens remain the zero-dependency auth path when SSO is disabled; an
 enabled-but-incomplete OIDC, SAML, or LDAP block fails closed at startup.
 
+SAML assertion decryption accepts RSA-OAEP key transport only and refuses RSA PKCS#1 v1.5 and the `tripledes-cbc` name. For LDAP, a group-name attribute value that contains `=` is ignored, so only a group's own DN can satisfy a mapping written as a DN.
+
 When SAML single logout is enabled, a LogoutResponse must return with the
 server-issued browser context for that sign-out within ten minutes. Logout
 messages are size bounded before XML signature validation, and each API replica

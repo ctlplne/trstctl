@@ -1308,8 +1308,9 @@ match that binding exactly; callers cannot send the ServiceNow token to an arbit
 | `TRSTCTL_SERVICENOW_PRIVATE_EGRESS_CIDRS` | — | Comma-separated CIDR grants for a private ServiceNow binding. Required when `TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT=true`. |
 
 JSON config supports the same policy as `itsm.servicenow.bindings[]` with
-`instance_url`, `token_ref`, `relay_only`, `allow_private_endpoint`, and
-`private_egress_cidrs`. Ticket and response-dispatch bindings use `env:NAME` and
+`instance_url`, `token_ref`, `relay_only`, `allow_private_endpoint`,
+`private_egress_cidrs`, and an optional `tenant_id` (a tenant UUID) that limits the
+binding to that tenant; without it every tenant of the deployment may use it. Ticket and response-dispatch bindings use `env:NAME` and
 `relay_only: false`; private endpoint requests also require the caller to hold
 the dedicated `egress:private` permission.
 

@@ -61,6 +61,8 @@ than sending a configured token to a caller-chosen URL. Private ServiceNow bindi
 also require `private_egress_cidrs` in operator configuration and the caller must
 hold the dedicated `egress:private` permission.
 
+An `itsm.servicenow.bindings[]` entry may carry a `tenant_id` (a tenant UUID); it then serves that tenant only, for tickets, incident closes and delivery, while an entry without one stays open to every tenant of the deployment.
+
 Detection is served on the Discovery side, not hidden inside remediation. A
 `credential_compromise` source accepts metadata-only ITDR, honeytoken,
 secret-scanner, IdP, SaaS, or threat-intel signals and emits

@@ -88,7 +88,7 @@ func (a *API) closeIncidentExecution(w http.ResponseWriter, r *http.Request) {
 		var closeJob *orchestrator.ServiceNowCloseRequest
 		if req.ServiceNow != nil {
 			binding, err := a.approvedServiceNowBinding(serviceNowTicketRequest{InstanceURL: req.ServiceNow.InstanceURL,
-				TokenRef: req.ServiceNow.TokenRef, AllowPrivateEndpoint: req.ServiceNow.AllowPrivateEndpoint}, false)
+				TokenRef: req.ServiceNow.TokenRef, AllowPrivateEndpoint: req.ServiceNow.AllowPrivateEndpoint, tenantID: tenantID}, false)
 			if err != nil {
 				return 0, nil, err
 			}

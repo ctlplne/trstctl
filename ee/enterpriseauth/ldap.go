@@ -219,7 +219,7 @@ func (v LDAPVerifier) lookupGroups(conn *ldap.Conn, username, userDN string) ([]
 		if add(entry.DN) {
 			frontier = append(frontier, entry.DN)
 		}
-		for _, value := range entry.GetAttributeValues(attr) {
+		for _, value := range ldapGroupNameValues(attr, entry.GetAttributeValues(attr)) {
 			add(value)
 		}
 	}
@@ -250,7 +250,7 @@ func (v LDAPVerifier) lookupGroups(conn *ldap.Conn, username, userDN string) ([]
 				if add(entry.DN) {
 					next = append(next, entry.DN)
 				}
-				for _, value := range entry.GetAttributeValues(attr) {
+				for _, value := range ldapGroupNameValues(attr, entry.GetAttributeValues(attr)) {
 					add(value)
 				}
 			}
@@ -258,6 +258,25 @@ func (v LDAPVerifier) lookupGroups(conn *ldap.Conn, username, userDN string) ([]
 		frontier = next
 	}
 	return groups, nil
+}
+
+// ldapGroupNameValues drops name-attribute values that are shaped like a
+// distinguished name. Entry DNs and name values share one list of groups, so a
+// group whose name attribute reads like another group's DN could otherwise
+// satisfy a tenant mapping written as that DN (C0209). A directory whose name
+// attribute is the distinguished name itself keeps its values.
+func ldapGroupNameValues(attr string, values []string) []string {
+	if strings.EqualFold(strings.TrimSpace(attr), "distinguishedName") {
+		return values
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if strings.Contains(value, "=") {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
 }
 
 func bind(conn *ldap.Conn, dn string, password []byte) error {

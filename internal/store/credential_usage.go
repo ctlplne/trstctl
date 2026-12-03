@@ -224,18 +224,28 @@ func (s *Store) UsageBursts(ctx context.Context, tenantID, action string, since 
 	}
 	var out []UsageBurst
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// An hour's count is the sum of what every client network recorded for
+		// the token, so reads spread over many networks still add up (C0079). The
+		// reported source is the network with the most reads that hour.
 		rows, err := tx.Query(ctx, `
-			SELECT credential_id, principal, source, window_start, max_count, baseline FROM (
-			    SELECT w.credential_id, coalesce(u.principal, '') AS principal, w.source, w.window_start, w.max_count,
-			           coalesce((SELECT max(p.max_count) FROM credential_usage_windows p
-			                      WHERE p.tenant_id = w.tenant_id AND p.kind = w.kind AND p.credential_id = w.credential_id
-			                        AND p.action = w.action AND p.window_start < w.window_start
-			                        AND p.window_start >= w.window_start - $6::double precision * interval '1 second'), 0) AS baseline
-			      FROM credential_usage_windows w
-			      LEFT JOIN credential_usage u ON u.tenant_id = w.tenant_id AND u.kind = w.kind AND u.credential_id = w.credential_id
-			     WHERE w.tenant_id = $1 AND w.kind = 'api_token' AND w.action = $2 AND w.window_start >= $3) c
-			 WHERE max_count >= greatest($4::integer, $5::integer * baseline)
-			 ORDER BY window_start, credential_id, source
+			WITH hourly AS (
+			    SELECT credential_id, window_start, sum(max_count)::integer AS total,
+			           (array_agg(source ORDER BY max_count DESC, source))[1] AS top_source
+			      FROM credential_usage_windows
+			     WHERE tenant_id = $1 AND kind = 'api_token' AND action = $2
+			       AND window_start >= $3::timestamptz - $6::double precision * interval '1 second'
+			     GROUP BY credential_id, window_start)
+			SELECT credential_id, principal, top_source, window_start, total, baseline FROM (
+			    SELECT h.credential_id, coalesce(u.principal, '') AS principal, h.top_source, h.window_start, h.total,
+			           coalesce((SELECT max(p.total) FROM hourly p
+			                      WHERE p.credential_id = h.credential_id
+			                        AND p.window_start < h.window_start
+			                        AND p.window_start >= h.window_start - $6::double precision * interval '1 second'), 0) AS baseline
+			      FROM hourly h
+			      LEFT JOIN credential_usage u ON u.tenant_id = $1 AND u.kind = 'api_token' AND u.credential_id = h.credential_id
+			     WHERE h.window_start >= $3) c
+			 WHERE total >= greatest($4::integer, $5::integer * baseline)
+			 ORDER BY window_start, credential_id, top_source
 			 LIMIT $7`, tenantID, action, since, floor, factor, lookback.Seconds(), limit)
 		if err != nil {
 			return err

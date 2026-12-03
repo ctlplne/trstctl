@@ -180,6 +180,20 @@ func (a *API) previewPAMServiceDependentRotation(w http.ResponseWriter, r *http.
 	})
 }
 
+// requireMintedRotationPlanID accepts only a random (version 4) plan id, the
+// kind a preview mints. The plan id becomes the id of the event that records the
+// queued rotation, and event ids are one namespace across tenants (the stream
+// de-duplicates on them), so a caller-chosen id must not be able to name the
+// deterministic (name-based, version 5) id another tenant's event will use
+// (C0063).
+func requireMintedRotationPlanID(id string) error {
+	parsed, err := googleuuid.Parse(id)
+	if err != nil || parsed.Version() != 4 || parsed.Variant() != googleuuid.RFC4122 {
+		return errStatus(http.StatusUnprocessableEntity, "the reviewed plan id must be the random id its preview minted")
+	}
+	return nil
+}
+
 //trstctl:mutation
 func (a *API) queuePAMServiceDependentRotation(w http.ResponseWriter, r *http.Request) {
 	a.mutateDurable(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
@@ -196,6 +210,9 @@ func (a *API) queuePAMServiceDependentRotation(w http.ResponseWriter, r *http.Re
 		digest, e := req.Intent.Digest()
 		if e != nil || digest != req.IntentDigest || req.Intent.Plan.Account.AccountID != r.PathValue("account_id") || !req.AcknowledgeSinglePhase {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "exact reviewed plan and single-phase acknowledgement required")
+		}
+		if e := requireMintedRotationPlanID(req.Intent.Plan.ID); e != nil {
+			return 0, nil, e
 		}
 		var parent store.ServiceDependentRotation
 		e = a.store.WithPAMCatalogLock(ctx, tenantID, func() error {

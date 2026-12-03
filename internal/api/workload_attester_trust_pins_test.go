@@ -35,7 +35,7 @@ func TestWorkloadAttesterTrustValidatesGitHubPinDeclarations(t *testing.T) {
 		{"another method with empty pin list", map[string]any{"method": "k8s_sat", "allowed_repository_ids": []string{}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := map[string]any{"name": "workflow", "method": "github_oidc", "jwks": jwks}
+			body := map[string]any{"name": "workflow", "method": "github_oidc", "audience": "trstctl", "jwks": jwks}
 			for key, value := range tc.extra {
 				body[key] = value
 			}

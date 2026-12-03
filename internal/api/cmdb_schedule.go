@@ -113,6 +113,7 @@ func (a *API) putCMDBSchedule(w http.ResponseWriter, r *http.Request) {
 			InstanceURL:          body.InstanceURL,
 			TokenRef:             body.TokenRef,
 			AllowPrivateEndpoint: false,
+			tenantID:             tenantID,
 		}, true); err != nil {
 			return 0, nil, err
 		}

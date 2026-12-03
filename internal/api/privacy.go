@@ -663,7 +663,57 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if principal, ok := r.Context().Value(principalCtxKey).(authz.Principal); ok {
+		export = limitPrivacyExportToPrincipal(principal, authz.Scope{TenantID: tenantID}, export)
+	}
 	a.writeJSON(w, http.StatusOK, export)
+}
+
+// limitPrivacyExportToPrincipal withholds the categories whose own routes need
+// a permission privacy:read does not carry, so a read-only viewer or an MCP
+// token cannot read approval requests (approvals:review) or lease records
+// (secrets:read) through a subject export (C0060). Counts follow what is kept.
+func limitPrivacyExportToPrincipal(p authz.Principal, scope authz.Scope, export store.PrivacySubjectExport) store.PrivacySubjectExport {
+	canReview := p.Can(authz.ApprovalsReview, scope)
+	canReadSecrets := p.Can(authz.SecretsRead, scope)
+	if canReview && canReadSecrets {
+		return export
+	}
+	if !canReview {
+		export.Approvals = nil
+	}
+	kept := make([]store.PrivacyReadModelRecord, 0, len(export.ReadModels))
+	for _, rec := range export.ReadModels {
+		switch rec.Table {
+		case "operation_approval_requests", "operation_approval_decisions", "access_change_requests", "access_change_request_decisions":
+			if !canReview {
+				continue
+			}
+		case "dynamic_secret_leases":
+			if !canReadSecrets {
+				continue
+			}
+		}
+		kept = append(kept, rec)
+	}
+	export.ReadModels = kept
+	counts := map[string]int{}
+	for k, v := range export.Counts {
+		counts[k] = v
+	}
+	counts["approvals"] = len(export.Approvals)
+	counts["read_models"] = len(kept)
+	for _, table := range []string{"operation_approval_requests", "operation_approval_decisions", "access_change_requests", "access_change_request_decisions", "dynamic_secret_leases"} {
+		delete(counts, table)
+	}
+	for _, rec := range kept {
+		switch rec.Table {
+		case "operation_approval_requests", "operation_approval_decisions", "access_change_requests", "access_change_request_decisions", "dynamic_secret_leases":
+			counts[rec.Table]++
+		}
+	}
+	export.Counts = counts
+	return export
 }
 
 func (a *API) getPrivacyCatalog(w http.ResponseWriter, r *http.Request) {

@@ -352,6 +352,10 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	if err := a.requireSecretRead(r.Context(), tenantID, req.Name); err != nil {
+		a.writeError(w, scopedSecretMissing(err, "secret not found"))
+		return
+	}
 	plan := secretSyncPreviewResponse{
 		Capability: "F68", Operation: "sync_secret", EffectFree: true,
 		Name: req.Name, Target: req.Target, RemoteKey: req.RemoteKey,

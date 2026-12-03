@@ -968,6 +968,8 @@ for a requested identity requires the same permissions. They apply the same poli
 attribute-based denial, quota, and independent-approval checks as ordinary identity
 issuance.
 
+Binding a connector target to an identity rewrites where its next renewal is delivered, so `POST /api/v1/identities/{id}/connector-target` needs `identities:write` as well as `connectors:write`, and `certs:issue` once the identity is issued or deployed.
+
 The endpoint review includes the active certificate profile's name, immutable
 version and digest, requested validity, effective validity, and approval requirement.
 Preview and execution accept an optional `profile_name`, the active profile name

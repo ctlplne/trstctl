@@ -25,12 +25,21 @@ type serviceNowTicketRequest struct {
 	Impact               string `json:"impact"`
 	CorrelationID        string `json:"correlation_id"`
 	AllowPrivateEndpoint bool   `json:"allow_private_endpoint"`
+
+	// tenantID is the caller's tenant, matched against a tenant-bound binding.
+	// anyTenant skips that match for a check that only asks whether some
+	// binding approves the destination; delivery matches the real tenant.
+	tenantID  string
+	anyTenant bool
 }
 
 // ServiceNowBinding is an operator-approved ServiceNow egress binding. API callers
 // can submit ticket content, but they cannot choose a new destination URL or
 // credential reference at request time.
 type ServiceNowBinding struct {
+	// TenantID limits the binding to one tenant; empty leaves it open to every
+	// tenant of the deployment (C0091).
+	TenantID             string   `json:"tenant_id,omitempty"`
 	InstanceURL          string   `json:"instance_url"`
 	TokenRef             string   `json:"token_ref"`
 	RelayOnly            bool     `json:"relay_only,omitempty"`
@@ -85,6 +94,7 @@ func (a *API) createServiceNowTicket(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(req.ShortDescription) == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "short_description is required")
 		}
+		req.tenantID = tenantID
 		binding, err := a.approvedServiceNowBinding(req, false)
 		if err != nil {
 			return 0, nil, err
@@ -128,9 +138,9 @@ func (a *API) approvedServiceNowBinding(req serviceNowTicketRequest, relayOnly b
 // and the same allow_private_endpoint. The match carries the binding's current
 // private egress CIDRs, so a narrowed grant applies to queued rows at once and
 // a reordered list changes nothing.
-func MatchServiceNowBinding(bindings []ServiceNowBinding, instanceURL, tokenRef string, allowPrivateEndpoint bool) (ServiceNowBinding, error) {
+func MatchServiceNowBinding(bindings []ServiceNowBinding, tenantID, instanceURL, tokenRef string, allowPrivateEndpoint bool) (ServiceNowBinding, error) {
 	return matchServiceNowBinding(bindings, serviceNowTicketRequest{InstanceURL: instanceURL, TokenRef: tokenRef,
-		AllowPrivateEndpoint: allowPrivateEndpoint}, false)
+		AllowPrivateEndpoint: allowPrivateEndpoint, tenantID: tenantID}, false)
 }
 
 func matchServiceNowBinding(bindings []ServiceNowBinding, req serviceNowTicketRequest, relayOnly bool) (ServiceNowBinding, error) {
@@ -147,6 +157,9 @@ func matchServiceNowBinding(bindings []ServiceNowBinding, req serviceNowTicketRe
 		if err != nil {
 			continue
 		}
+		if bound := strings.TrimSpace(raw.TenantID); bound != "" && !req.anyTenant && bound != req.tenantID {
+			continue
+		}
 		if instanceURL == allowedURL &&
 			tokenRef == strings.TrimSpace(raw.TokenRef) &&
 			relayOnly == raw.RelayOnly &&
@@ -161,6 +174,7 @@ func matchServiceNowBinding(bindings []ServiceNowBinding, req serviceNowTicketRe
 				}
 			}
 			return ServiceNowBinding{
+				TenantID:             strings.TrimSpace(raw.TenantID),
 				InstanceURL:          allowedURL,
 				TokenRef:             tokenRef,
 				RelayOnly:            raw.RelayOnly,

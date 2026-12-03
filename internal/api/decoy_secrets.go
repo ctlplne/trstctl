@@ -73,6 +73,17 @@ func (a *API) registerDecoySecret(w http.ResponseWriter, r *http.Request) {
 		if !validHoneyTokenLabel(req.Name, 128) || !validHoneyTokenLabel(req.Placement, 256) {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "name (1-128 characters) and placement (1-256 characters) are required without control characters")
 		}
+		// A restricted environment answers a non-member as for a missing secret,
+		// and a member without write access is refused (C0062).
+		if err := a.requireSecretRead(ctx, tenantID, req.SecretName); err != nil {
+			if errors.Is(err, store.ErrSecretNotFound) {
+				return 0, nil, errStatus(http.StatusNotFound, "no such secret; create the bait secret through the secret store first, then register it")
+			}
+			return 0, nil, err
+		}
+		if err := a.requireSecretWrite(ctx, tenantID, req.SecretName); err != nil {
+			return 0, nil, err
+		}
 		if _, err := a.secrets.be.Store.GetSecret(ctx, tenantID, req.SecretName); errors.Is(err, store.ErrSecretNotFound) {
 			return 0, nil, errStatus(http.StatusNotFound, "no such secret; create the bait secret through the secret store first, then register it")
 		} else if err != nil {
@@ -191,13 +202,32 @@ func (a *API) listDecoySecrets(w http.ResponseWriter, r *http.Request) {
 	if len(items) == limit {
 		next = encodeCursor(items[len(items)-1].ID)
 	}
-	a.writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
+	visible := make([]store.HoneyToken, 0, len(items))
+	for _, h := range items {
+		if err := a.requireSecretRead(r.Context(), tenantID, h.SecretName); err != nil {
+			if errors.Is(err, store.ErrSecretNotFound) {
+				continue // a restricted environment's decoy is not the caller's to see
+			}
+			a.writeError(w, err)
+			return
+		}
+		visible = append(visible, h)
+	}
+	a.writeJSON(w, http.StatusOK, map[string]any{"items": visible, "next_cursor": next})
 }
 
 func (a *API) decoySecret(ctx context.Context, tenantID, id string) (store.HoneyToken, error) {
 	h, err := a.store.GetHoneyToken(ctx, tenantID, id)
 	if store.IsNotFound(err) || (err == nil && h.Kind != "secret") {
 		return store.HoneyToken{}, errStatus(http.StatusNotFound, "decoy secret not found")
+	}
+	if err == nil {
+		if rerr := a.requireSecretRead(ctx, tenantID, h.SecretName); rerr != nil {
+			if errors.Is(rerr, store.ErrSecretNotFound) {
+				return store.HoneyToken{}, errStatus(http.StatusNotFound, "decoy secret not found")
+			}
+			return store.HoneyToken{}, rerr
+		}
 	}
 	return h, err
 }

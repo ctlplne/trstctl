@@ -190,6 +190,8 @@ project. Resolving an alias or preparing a promotion checks every referenced
 name; a project denial at any hop reads as a missing reference. An access
 preview checks the named project's policy before it opens a value.
 
+The Vault-compatible `/v1/*` routes apply the same guard as the REST routes to a state change: a retained cross-subject token is refused, and a browser session needs the CSRF token.
+
 A `secret://` reference is a read too (A235-L2). trstctl redeems one later by name
 with no caller present: a network relay per attempt, a connector run, a notification
 send or a verifier. The configuring principal must hold `secrets:read` on the named
@@ -2565,6 +2567,8 @@ needs `secrets:write`; a path with no stored secret is refused (404) and a path 
 is already a decoy returns 409. The registry (`GET /api/v1/secrets/honeytokens/secrets`) also needs `secrets:write`: a caller who can only
 read secrets is exactly who must not learn which secrets are bait, and the bearer
 decoy list never shows secret decoys.
+
+A restricted environment applies here too: a caller who is not a member of it sees its secrets as missing when registering, listing, reading or retiring a decoy, when previewing a sync, and when reading, pausing, resuming or retiring a rotation schedule.
 
 Every value read served to a caller is observed: the native read
 (`GET /api/v1/secrets/store/{name}`), a historical version, a `${secret.path}`

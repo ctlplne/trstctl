@@ -144,6 +144,8 @@ optionally one `rule` or one token (`credential_id`), each with its token and su
 network, hour, counts and whether it alerted; the Risk page's supporting details show
 them as Token misuse findings, including those an alert budget held back.
 
+A token's hour is the sum of the counts recorded from every client network, so reads spread over many networks still add up; a single network's count past 1,024 an hour is not recorded, so a `burst_floor` above that needs reads from more than one network to fire. The recorder holds one tenant to a tenth of its hourly key map and a quarter of its queue, so a noisy tenant cannot leave another tenant's first uses unrecorded.
+
 The numbers above are the defaults; each tenant can set its own (M2-L2).
 `GET /api/v1/misuse/policy` (policy:read) answers the thresholds detection uses —
 `normal_days` (1-30, default 3), `burst_floor` (1-100000, default 64), `burst_factor`

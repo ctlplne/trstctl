@@ -23,7 +23,8 @@ func TestServedPAMTenantTargetRegistrationAndDisable(t *testing.T) {
 	defer stopPG()
 	seedPAMPostgresTable(t, pgDSN)
 	adminDSNRef := pamPostgresAdminFileRef(t, pgDSN)
-	h := newOperatingServedHarness(t, config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}, func(d *Deps) {
+	// A registered SSH target answers to protocols.ssh_user_principals (C0071).
+	h := newOperatingServedHarness(t, config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}, SSHUserPrincipals: []string{"alice"}}, func(d *Deps) {
 		wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
 		d.PAM = PAMConfig{Enabled: true, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}}}
 	})

@@ -83,13 +83,15 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	}
 	gate := a.gate
 	var profileReq orchestrator.ProfileApprovalRequirement
-	if state == orchestrator.StateIssued && a.orch != nil {
+	if (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) && a.orch != nil {
 		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.validateIdentityProfileLifetime(ctx, tenantID, identity, profileReq, csrPEM); err != nil {
-			return 0, nil, err
+		if state == orchestrator.StateIssued {
+			if err := a.validateIdentityProfileLifetime(ctx, tenantID, identity, profileReq, csrPEM); err != nil {
+				return 0, nil, err
+			}
 		}
 		gate = gateWithProfileApproval(gate, profileReq)
 	}

@@ -27,7 +27,7 @@ func (d *issuanceDispatcher) handleServiceNowTicket(ctx context.Context, m orche
 	if !ok {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: unsupported ServiceNow table %q", p.Table))
 	}
-	binding, err := d.currentServiceNowBinding(p.InstanceURL, p.TokenRef, p.AllowPrivateEndpoint)
+	binding, err := d.currentServiceNowBinding(m.TenantID, p.InstanceURL, p.TokenRef, p.AllowPrivateEndpoint)
 	if err != nil {
 		return orchestrator.DefiniteNoEffect(err)
 	}
@@ -99,8 +99,8 @@ func (d *issuanceDispatcher) handleServiceNowTicket(ctx context.Context, m orche
 // The row was matched when it was queued, but a binding the operator has since
 // withdrawn, made relay-only or made private no longer serves it, and a private
 // row reaches only the CIDRs its binding grants now.
-func (d *issuanceDispatcher) currentServiceNowBinding(instanceURL, tokenRef string, allowPrivateEndpoint bool) (api.ServiceNowBinding, error) {
-	binding, err := api.MatchServiceNowBinding(d.serviceNowBindings, instanceURL, tokenRef, allowPrivateEndpoint)
+func (d *issuanceDispatcher) currentServiceNowBinding(tenantID, instanceURL, tokenRef string, allowPrivateEndpoint bool) (api.ServiceNowBinding, error) {
+	binding, err := api.MatchServiceNowBinding(d.serviceNowBindings, tenantID, instanceURL, tokenRef, allowPrivateEndpoint)
 	if err != nil {
 		return api.ServiceNowBinding{}, fmt.Errorf("server: the ServiceNow destination this row was queued for no longer matches an operator-approved binding: %w", err)
 	}

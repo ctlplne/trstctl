@@ -1978,6 +1978,10 @@ type ServiceNowITSM struct {
 // reference. Ticket bindings use env:NAME; relay-only CMDB bindings use
 // secret://NAME, which only the enrolled relay can redeem per attempt.
 type ServiceNowBinding struct {
+	// TenantID, when set, limits the binding to that tenant: no other tenant
+	// can aim the control plane's ticket credential at this instance (C0091).
+	// Empty keeps the binding open to every tenant of the deployment.
+	TenantID             string   `json:"tenant_id,omitempty"`
 	InstanceURL          string   `json:"instance_url,omitempty"`
 	TokenRef             string   `json:"token_ref,omitempty"`
 	RelayOnly            bool     `json:"relay_only,omitempty"`
@@ -5641,6 +5645,11 @@ func validateITSM(c *Config) []error {
 		if instanceURL == "" {
 			errs = append(errs, fmt.Errorf("%s.instance_url is required", prefix))
 			continue
+		}
+		if tenant := strings.TrimSpace(b.TenantID); tenant != "" {
+			if _, err := uuid.Parse(tenant); err != nil {
+				errs = append(errs, fmt.Errorf("%s.tenant_id must be a tenant UUID", prefix))
+			}
 		}
 		u, err := url.Parse(instanceURL)
 		if err != nil || u.Scheme == "" || u.Host == "" {

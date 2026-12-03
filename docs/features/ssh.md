@@ -63,6 +63,8 @@ comma-separated). Matching is exact, so `root` is allowed only if you list it. W
 list empty, direct user certificates are refused with a message saying how to enable
 them. The eval profile defaults the user list to `eval-user`.
 
+A PAM SSH target registered through the API answers to the same list: its principals must all be listed there, when the target is registered and again when a session certificate is signed.
+
 Host certificates require a separate operator list:
 `protocols.ssh_host_principals` (`TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS`,
 comma-separated). Every requested host principal must match one literal name in

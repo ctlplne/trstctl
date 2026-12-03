@@ -1388,6 +1388,13 @@ func (a *API) listSecretRotationSchedules(w http.ResponseWriter, r *http.Request
 	}
 	items := make([]secretRotationScheduleResponse, 0, len(rows))
 	for _, row := range rows {
+		if err := a.requireSecretRead(r.Context(), tenantID, row.Key); err != nil {
+			if errors.Is(err, store.ErrSecretNotFound) {
+				continue // a restricted environment's schedule is not the caller's to see
+			}
+			a.writeError(w, err)
+			return
+		}
 		items = append(items, toSecretRotationScheduleResponse(row))
 	}
 	next := ""
@@ -1410,6 +1417,10 @@ func (a *API) getSecretRotationSchedule(w http.ResponseWriter, r *http.Request) 
 	schedule, err := a.store.GetSecretRotationSchedule(r.Context(), tenantID, r.PathValue("id"))
 	if err != nil {
 		a.writeError(w, err)
+		return
+	}
+	if err := a.requireSecretRead(r.Context(), tenantID, schedule.Key); err != nil {
+		a.writeError(w, scopedSecretMissing(err, "rotation schedule not found"))
 		return
 	}
 	a.writeJSON(w, http.StatusOK, toSecretRotationScheduleResponse(schedule))
@@ -1477,6 +1488,10 @@ func (a *API) controlSecretRotationScheduleRequest(w http.ResponseWriter, r *htt
 		a.writeError(w, err)
 		return
 	}
+	if err := a.requireRotationScheduleKeyWrite(ctx, tenantID, schedule.Key); err != nil {
+		a.writeError(w, scopedSecretMissing(err, "rotation schedule not found"))
+		return
+	}
 	if isStaticSecretRotation(schedule.Provider) {
 		if err := a.requireStaticRotationProviderWrite(ctx, tenantID, schedule.Provider); err != nil {
 			a.writeError(w, err)
@@ -1488,10 +1503,34 @@ func (a *API) controlSecretRotationScheduleRequest(w http.ResponseWriter, r *htt
 	}, true, view)
 }
 
+// scopedSecretMissing renders a restricted-environment read denial (which is
+// store.ErrSecretNotFound) as the 404 a missing resource gets; any other error
+// passes through.
+func scopedSecretMissing(err error, detail string) error {
+	if errors.Is(err, store.ErrSecretNotFound) {
+		return errStatus(http.StatusNotFound, detail)
+	}
+	return err
+}
+
+// requireRotationScheduleKeyWrite holds a pause, resume or retire to the
+// restricted-environment rule that creating the schedule met: a non-member
+// sees the schedule as missing, and a member without write access is refused
+// (C0062).
+func (a *API) requireRotationScheduleKeyWrite(ctx context.Context, tenantID, key string) error {
+	if err := a.requireSecretRead(ctx, tenantID, key); err != nil {
+		return err
+	}
+	return a.requireSecretWrite(ctx, tenantID, key)
+}
+
 func (a *API) controlSecretRotationSchedule(ctx context.Context, tenantID, id, action, idempotencyKey, binding string) (int, any, error) {
 	schedule, err := a.store.GetSecretRotationSchedule(ctx, tenantID, id)
 	if err != nil {
 		return 0, nil, err
+	}
+	if err := a.requireRotationScheduleKeyWrite(ctx, tenantID, schedule.Key); err != nil {
+		return 0, nil, scopedSecretMissing(err, "rotation schedule not found")
 	}
 	if isStaticSecretRotation(schedule.Provider) {
 		if err := a.requireStaticRotationProviderWrite(ctx, tenantID, schedule.Provider); err != nil {

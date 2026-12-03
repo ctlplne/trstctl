@@ -36,7 +36,29 @@ var ErrNoBrokerTaskEnvelopeTrust = errors.New("delegation: broker task-envelope 
 // returned function matches the core's BrokerTaskEnvelopeGate seam shape
 // without the core importing ee/.
 func NewBrokerTaskEnvelopeGate(trust taskenv.TrustLookup) func(ctx context.Context, tenantID string, envelope []byte, now time.Time) ([]byte, error) {
-	return func(_ context.Context, _ string, envelope []byte, now time.Time) ([]byte, error) {
+	return NewTenantBrokerTaskEnvelopeGate(func(string) taskenv.TrustLookup { return trust })
+}
+
+// MaxBrokerTaskEnvelopeLifetime bounds how far ahead an envelope's NotAfter may
+// sit when the broker binds it. An envelope without an expiry, or one that stays
+// valid for longer, cannot be bound: a signed envelope is a bearer value, and an
+// unbounded one could be re-bound without end (C0056).
+const MaxBrokerTaskEnvelopeLifetime = 7 * 24 * time.Hour
+
+// ErrBrokerTaskEnvelopeExpiry is returned for an envelope whose expiry window is
+// missing or longer than MaxBrokerTaskEnvelopeLifetime.
+var ErrBrokerTaskEnvelopeExpiry = errors.New("delegation: a broker task envelope needs a not_after within " + MaxBrokerTaskEnvelopeLifetime.String())
+
+// NewTenantBrokerTaskEnvelopeGate is NewBrokerTaskEnvelopeGate with the requester
+// trust resolved per tenant, so a requester key registered for one tenant cannot
+// authorize an envelope bound in another (C0056). The envelope must also carry a
+// bounded, non-zero not_after.
+func NewTenantBrokerTaskEnvelopeGate(forTenant func(tenantID string) taskenv.TrustLookup) func(ctx context.Context, tenantID string, envelope []byte, now time.Time) ([]byte, error) {
+	return func(_ context.Context, tenantID string, envelope []byte, now time.Time) ([]byte, error) {
+		var trust taskenv.TrustLookup
+		if forTenant != nil {
+			trust = forTenant(tenantID)
+		}
 		if trust == nil {
 			return nil, ErrNoBrokerTaskEnvelopeTrust
 		}
@@ -49,6 +71,9 @@ func NewBrokerTaskEnvelopeGate(trust taskenv.TrustLookup) func(ctx context.Conte
 		}
 		if err := taskenv.VerifySignatureAndExpiry(env, now, trust); err != nil {
 			return nil, err
+		}
+		if notAfter := env.Expiry.NotAfter; notAfter == 0 || notAfter > now.Add(MaxBrokerTaskEnvelopeLifetime).Unix() {
+			return nil, ErrBrokerTaskEnvelopeExpiry
 		}
 		// The digest is computed from the envelope we just verified, so the
 		// value bound into the credential is the value that passed the check —
@@ -103,6 +128,27 @@ func (s *DurableTaskEnvelopeTrustStore) TrustLookup(keyID string) ([]byte, bool)
 		return nil, false
 	}
 	return append([]byte(nil), publicDER...), true
+}
+
+// TenantTrustLookup resolves requester keys placed for one tenant, under
+// agid-task-requester-keys/<tenant id>/<key id>.der. A key placed there is
+// trusted for that tenant only (C0056).
+func (s *DurableTaskEnvelopeTrustStore) TenantTrustLookup(tenantID string) taskenv.TrustLookup {
+	if !safeAnchorSegment(tenantID) {
+		return nil
+	}
+	return func(keyID string) ([]byte, bool) {
+		path, err := s.path(keyID)
+		if err != nil {
+			return nil, false
+		}
+		path = filepath.Join(filepath.Dir(path), tenantID, filepath.Base(path))
+		publicDER, err := readUnderRoot(path)
+		if err != nil || len(publicDER) == 0 {
+			return nil, false
+		}
+		return append([]byte(nil), publicDER...), true
+	}
 }
 
 func (s *DurableTaskEnvelopeTrustStore) path(keyID string) (string, error) {

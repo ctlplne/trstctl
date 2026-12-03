@@ -26,11 +26,11 @@ func (a *API) ProtocolMutation(perm authz.Permission, fn ProtocolMutationFunc) h
 			a.writeProblem(w, problem.New(http.StatusInternalServerError, "protocol mutation is missing its permission or handler"))
 		}
 	}
-	guarded := a.guard(perm, nil, func(w http.ResponseWriter, r *http.Request) {
+	guarded := a.guard(perm, nil, a.refuseDelegatedMutation(perm, func(w http.ResponseWriter, r *http.Request) {
 		a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 			return fn(ctx, tenantID, r.WithContext(ctx))
 		})
-	})
+	}))
 	// Raw protocol routes bypass API.ServeHTTP. They still need the tenant
 	// service lease for the entire request, including idempotency recording.
 	return func(w http.ResponseWriter, r *http.Request) {

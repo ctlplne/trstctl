@@ -202,3 +202,41 @@ func TestMisuseDetectionAlertsOnceWithEvidenceM2(t *testing.T) {
 	}
 	t.Logf("M2_OK findings=%d alerted=%d", len(before), alerted)
 }
+
+// TestC0079SecretReadBurstSumsEveryNetwork proves a token's reads spread across
+// client networks, each below the floor, still count together as one hour.
+func TestC0079SecretReadBurstSumsEveryNetwork(t *testing.T) {
+	ctx := context.Background()
+	st := newMisuseTestStore(t)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
+	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.proj.Apply(ctx, reg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+	f.use("spread", "10.0.1.0/24", projections.CredentialActionSecretRead, hour.AddDate(0, 0, -3), 2)
+	// 32 reads from each of three networks: none reaches the floor of 64, the
+	// token's hour is 96.
+	for _, source := range []string{"10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"} {
+		for count := 1; count <= 32; count *= 2 {
+			f.use("spread", source, projections.CredentialActionSecretRead, hour, count)
+		}
+	}
+	detector, _ := misuse.NewDetector(misuse.Options{Store: st, Log: log, Now: func() time.Time { return now }})
+	if err := detector.DetectOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := f.findings()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "secret_read_burst|spread|") || !strings.Contains(got[0], "|96|2|") {
+		t.Fatalf("findings = %v, want one secret_read_burst of 96 against a baseline of 2", got)
+	}
+}

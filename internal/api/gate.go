@@ -197,11 +197,18 @@ func (g MutationGate) CheckProtocolIssue(ctx context.Context, principal authz.Pr
 //
 // The mapping mirrors the orchestrator's side-effect edges (lifecycle.go):
 //   - *→issued     → ActionIssue   (privileged: mints a credential — RED-004)
+//   - *→renewing   → ActionIssue   (privileged: the CA signs a successor — C0085)
 //   - issued→deployed → ActionDeploy (a deploy/push of the credential)
 //   - *→revoked    → ActionRevoke  (privileged: a trust-affecting revocation)
 func privilegedActionFor(to orchestrator.State) (action policy.Action, privileged, ok bool) {
 	switch to {
 	case orchestrator.StateIssued:
+		return policy.ActionIssue, true, true
+	case orchestrator.StateRenewing:
+		// An operator-initiated renewal makes the CA sign a successor, so it is
+		// an issuance for the RA check, ABAC overlay, policy and dual control
+		// (C0085). Scheduler and remediation renewals call the orchestrator
+		// directly and never pass through this gate.
 		return policy.ActionIssue, true, true
 	case orchestrator.StateRevoked:
 		return policy.ActionRevoke, true, true
