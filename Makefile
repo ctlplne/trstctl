@@ -253,6 +253,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/server-test-shards_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/demo-seed-convergence_test.py
 	@bash scripts/ci/seed-bundled-pg-archive_selftest.sh
+	@bash scripts/supply-chain/fetch-maven-central-jar_selftest.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/seed-pg-legacy-cache_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/wait_outbox_terminal_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py

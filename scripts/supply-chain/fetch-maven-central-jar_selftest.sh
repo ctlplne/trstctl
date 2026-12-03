@@ -17,21 +17,51 @@ while [[ "$#" -gt 0 ]]; do
   esac
 done
 printf '%s\n' "$url" >>"$FETCH_CALLS"
+attempt="$(wc -l <"$FETCH_CALLS")"
+if (( attempt <= FETCH_FAIL_UNTIL )); then
+  printf 'incomplete' >"$output"
+  exit 22
+fi
 case "$url" in
-  https://repo1.maven.org/maven2/*) exit 22 ;;
-  https://repo.maven.apache.org/maven2/*) printf 'fixture jar' >"$output" ;;
+  https://repo1.maven.org/maven2/*|https://repo.maven.apache.org/maven2/*) printf 'fixture jar' >"$output" ;;
   *) exit 2 ;;
 esac
 SH
-chmod +x "$scratch/curl"
+cat >"$scratch/sleep" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >>"$FETCH_SLEEPS"
+SH
+chmod +x "$scratch/curl" "$scratch/sleep"
 export FETCH_CALLS="$scratch/calls"
+export FETCH_SLEEPS="$scratch/sleeps"
 url="https://repo1.maven.org/maven2/io/zonky/test/postgres/fixture.jar"
+export FETCH_FAIL_UNTIL=1
 PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fixture.jar"
 [[ "$(cat "$scratch/fixture.jar")" == "fixture jar" ]]
 diff -u <(printf '%s\n' "$url" "https://repo.maven.apache.org/maven2/io/zonky/test/postgres/fixture.jar") "$FETCH_CALLS"
+[[ ! -e "$FETCH_SLEEPS" ]]
+
+rm -f "$FETCH_CALLS" "$scratch/fixture.jar"
+export FETCH_FAIL_UNTIL=2
+PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fixture.jar"
+[[ "$(cat "$scratch/fixture.jar")" == "fixture jar" ]]
+[[ "$(wc -l <"$FETCH_CALLS")" -eq 3 ]]
+[[ "$(wc -l <"$FETCH_SLEEPS")" -eq 1 ]]
+
+rm -f "$FETCH_CALLS" "$FETCH_SLEEPS" "$scratch/fixture.jar"
+export FETCH_FAIL_UNTIL=100
+if PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "$url" "$scratch/fixture.jar" >"$scratch/exhausted.out" 2>&1; then
+  echo "an incomplete download succeeded" >&2
+  exit 1
+fi
+[[ "$(wc -l <"$FETCH_CALLS")" -eq 12 ]]
+[[ "$(wc -l <"$FETCH_SLEEPS")" -eq 5 ]]
+[[ ! -e "$scratch/fixture.jar" ]]
+grep -q 'did not provide the committed coordinate' "$scratch/exhausted.out"
+
 if PATH="$scratch:$PATH" "$here/fetch-maven-central-jar.sh" "https://example.com/fixture.jar" "$scratch/rejected.jar"; then
   echo "uncommitted download host was accepted" >&2
   exit 1
 fi
 [[ ! -e "$scratch/rejected.jar" ]]
-echo "Maven Central coordinate fallback selftest passed"
+echo "Maven Central coordinate retry selftest passed"

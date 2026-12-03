@@ -15,12 +15,22 @@ case "$url" in
 esac
 
 download() {
-  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
-    --retry-delay 10 --connect-timeout 30 --max-time 300 "$1" -o "$output"
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 60 "$1" -o "$output"
 }
-if ! download "$url"; then
-  rm -f "$output"
-  mirror="https://repo.maven.apache.org/maven2/${url#https://repo1.maven.org/maven2/}"
-  echo ">> Maven Central primary unavailable; retrying the same coordinate through the alternate host" >&2
-  download "$mirror"
-fi
+
+mirror="https://repo.maven.apache.org/maven2/${url#https://repo1.maven.org/maven2/}"
+# The two official hosts can both rate-limit a burst of CI workers. Retry the
+# same coordinate with bounded backoff; the caller still verifies its pin.
+for delay in 0 15 30 60 120 240; do
+  if (( delay > 0 )); then
+    sleep "$((delay + RANDOM % 10))"
+  fi
+  for source in "$url" "$mirror"; do
+    if download "$source"; then
+      exit 0
+    fi
+    rm -f "$output"
+  done
+done
+echo "Maven Central did not provide the committed coordinate after bounded retries" >&2
+exit 1
