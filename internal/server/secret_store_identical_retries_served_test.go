@@ -12,13 +12,8 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-// DP2-053: identical in-flight retries of a secret-store create (same
-// Idempotency-Key, same body, same caller, all at once) execute the command once
-// and every caller receives the canonical 201, or the documented in-progress 409
-// followed by the replay on the next attempt. On the starting candidate the route
-// ran on the durable idempotency path, which let concurrent identical callers
-// execute the callback, and one of them answered 404 (g300) or 409 'already
-// exists' (g297).
+// DP2-053: concurrent identical secret creates execute one command. Callers
+// admitted after the burst replay the canonical result with the same key.
 func TestServedIdenticalSecretCreatesCoalesceAndReplay(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "identical secret creates tenant")
@@ -42,7 +37,8 @@ func TestServedIdenticalSecretCreatesCoalesceAndReplay(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	created, inProgress := 0, 0
+	created := 0
+	var retry []int
 	for i, st := range statuses {
 		switch st {
 		case http.StatusCreated:
@@ -51,20 +47,24 @@ func TestServedIdenticalSecretCreatesCoalesceAndReplay(t *testing.T) {
 			if !strings.Contains(bodies[i], "still in progress") {
 				t.Fatalf("caller %d: 409 that is not the documented in-progress answer: %s", i, bodies[i])
 			}
-			inProgress++
+			retry = append(retry, i)
+		case http.StatusTooManyRequests:
+			if !strings.Contains(bodies[i], "too many in-flight requests from this client") {
+				t.Fatalf("caller %d: 429 that is not bounded client admission: %s", i, bodies[i])
+			}
+			retry = append(retry, i)
 		default:
-			t.Fatalf("caller %d: status %d (want 201 or the documented in-progress 409): %s", i, st, bodies[i])
+			t.Fatalf("caller %d: status %d (want 201, in-progress 409, or bounded 429): %s", i, st, bodies[i])
 		}
 	}
 	if created == 0 {
-		t.Fatalf("no caller received the canonical 201 (created=%d in-progress=%d)", created, inProgress)
+		t.Fatalf("no caller received the canonical 201 (statuses=%v)", statuses)
 	}
-	// Whoever was told "in progress" gets the replay on its next attempt.
-	if inProgress > 0 {
+	for _, i := range retry {
 		st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", tok, "secret-retry-storm",
 			map[string]any{"name": "retry-storm", "value": "one-value"})
 		if st != http.StatusCreated {
-			t.Fatalf("replay after in-progress: %d %s", st, body)
+			t.Fatalf("caller %d replay after admission cleared: %d %s", i, st, body)
 		}
 	}
 	// Exactly one secret version exists: the command ran once.

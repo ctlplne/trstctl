@@ -532,7 +532,21 @@ func TestServedESTMTLSRenewsOnlyLeavesESTEnrollmentIssuedCR059(t *testing.T) {
 		t.Fatalf("re-import the CMP leaf: %d %s", status, raw)
 	}
 	s.issuance(t)
-	s.recordedBeforeTheEnrollmentPathWasKept(t, cmpLeaf)
+	if row := s.inventoryRow(t, servedTestTenant, cmpLeaf); row.Source != "protocol:cmp" || row.EnrollmentProtocol != "cmp" {
+		t.Fatalf("import changed the recorded enrollment path: source=%q enrollment_protocol=%q", row.Source, row.EnrollmentProtocol)
+	}
+	// Model an older row that retained a source label without the enrollment
+	// path; the issuing ledger must still determine which protocol minted it.
+	if err := s.h.store.WithTenant(t.Context(), servedTestTenant, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(t.Context(), `UPDATE certificates SET source='protocol:est', enrollment_protocol=''
+			WHERE tenant_id=$1 AND fingerprint=$2`, servedTestTenant, cmpLeaf.info.SHA256Fingerprint)
+		if err == nil && tag.RowsAffected() != 1 {
+			t.Fatalf("legacy-shaped row rewrite touched %d rows", tag.RowsAffected())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if row := s.inventoryRow(t, servedTestTenant, cmpLeaf); row.Source != "protocol:est" || row.EnrollmentProtocol != "" {
 		t.Fatalf("relabeled row source=%q enrollment_protocol=%q", row.Source, row.EnrollmentProtocol)
 	}

@@ -83,6 +83,7 @@ func TestServedGovernedProfileCreateIsApprovedByADistinctReviewer(t *testing.T) 
 	close(start)
 	wg.Wait()
 	issued := 0
+	var retry []int
 	for i, st := range statuses {
 		switch st {
 		case http.StatusOK:
@@ -94,12 +95,25 @@ func TestServedGovernedProfileCreateIsApprovedByADistinctReviewer(t *testing.T) 
 			if !strings.Contains(string(bodies[i]), "still in progress") {
 				t.Fatalf("caller %d: 409 that is not the documented in-progress answer: %s", i, bodies[i])
 			}
+			retry = append(retry, i)
+		case http.StatusTooManyRequests:
+			if !strings.Contains(string(bodies[i]), "too many in-flight requests from this client") {
+				t.Fatalf("caller %d: 429 that is not bounded client admission: %s", i, bodies[i])
+			}
+			retry = append(retry, i)
 		default:
 			t.Fatalf("caller %d: status %d: %s", i, st, bodies[i])
 		}
 	}
 	if issued == 0 {
 		t.Fatalf("no identical approval answered 200 issued: %v", statuses)
+	}
+	for _, i := range retry {
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/approvals/"+accepted.ApprovalID+"/approvals", reviewer,
+			"reviewer-approve", map[string]any{"reason": "looks right"})
+		if status != http.StatusOK || !strings.Contains(string(body), `"state":"issued"`) {
+			t.Fatalf("caller %d replay after admission cleared: %d %s", i, status, body)
+		}
 	}
 	st, resp = secretsReq(t, h, http.MethodGet, "/api/v1/profiles/approvals/"+accepted.ApprovalID, reviewer, nil)
 	if st != http.StatusOK || strings.Count(string(resp), `"decision":"approve"`) != 1 {
