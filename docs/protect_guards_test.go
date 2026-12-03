@@ -3549,10 +3549,10 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 
 	verifyImage := read(t, "../scripts/verify-image.sh")
 	check("scripts/verify-image.sh", verifyImage,
-		"cosign verify \"$image\"",
-		"--certificate-identity-regexp \"$identity_re\"",
+		"cosign verify \"$subject\"",
+		"--certificate-identity \"$identity\"",
 		"--certificate-oidc-issuer \"$issuer\"",
-		"cosign verify-attestation \"$image\"",
+		"cosign verify-attestation \"${repository}@${digest}\"",
 		"--type cyclonedx",
 	)
 

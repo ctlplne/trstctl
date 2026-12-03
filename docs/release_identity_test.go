@@ -138,21 +138,37 @@ func TestChartVerificationRequiresDigestAndExactReleaseTag(t *testing.T) {
 func TestImageVerificationPinsRepositoryAndTag(t *testing.T) {
 	root := t.TempDir()
 	capture := filepath.Join(root, "capture")
-	cmd := exec.Command("bash", "../scripts/verify-image.sh", "ghcr.io/ctlplne/trstctl@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	cmd.Env = append(os.Environ(), "CAPTURE="+capture,
-		"BASH_FUNC_cosign%%=() { printf '%s\\n' \"$@\" >> \"$CAPTURE\"; }")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const ref = "ghcr.io/ctlplne/trstctl@" + digest
+	// The stand-in cosign records its arguments and, for a signature check,
+	// answers with the signed manifest digest as the real tool does.
+	fake := "BASH_FUNC_cosign%%=() { printf '%s\\n' \"$@\" >> \"$CAPTURE\"; if [ \"$1\" = verify ]; then printf '[{\"critical\":{\"image\":{\"docker-manifest-digest\":\"" + digest + "\"}}}]\\n'; fi; }"
+	run := func(tag string) ([]byte, error) {
+		if err := os.Remove(capture); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "../scripts/verify-image.sh", ref)
+		cmd.Env = append(os.Environ(), "CAPTURE="+capture, fake, "TRSTCTL_RELEASE_TAG="+tag)
+		return cmd.CombinedOutput()
+	}
+	if output, err := run("v1.2.3"); err != nil {
 		t.Fatalf("image verification: %v: %s", err, output)
 	}
 	args, err := fs.ReadFile(os.DirFS(root), "capture")
 	if err != nil {
 		t.Fatal(err)
 	}
-	matches := regexp.MustCompile(`(?m)^--certificate-identity-regexp\n([^\n]+)$`).FindAllStringSubmatch(string(args), -1)
-	if len(matches) != 2 {
-		t.Fatalf("signature and attestation identity checks = %d, want 2", len(matches))
+	// N0287: both checks pin the exact release tag, never a pattern over tags.
+	const identity = "\n--certificate-identity\nhttps://github.com/ctlplne/trstctl/.github/workflows/release.yml@refs/tags/v1.2.3\n"
+	if strings.Count(string(args), identity) != 2 || strings.Contains(string(args), "identity-regexp") {
+		t.Fatalf("signature and attestation must each pin the exact release identity: %s", args)
 	}
-	for _, match := range matches {
-		assertReleaseIdentityPattern(t, match[1])
+	for _, tag := range []string{"", "main", "latest"} {
+		if output, err := run(tag); err == nil {
+			t.Fatalf("a digest reference with release tag %q was verified: %s", tag, output)
+		}
+		if _, err := os.Stat(capture); !os.IsNotExist(err) {
+			t.Fatalf("an unbound reference reached cosign (tag %q): %v", tag, err)
+		}
 	}
 }
