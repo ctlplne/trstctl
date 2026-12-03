@@ -76,6 +76,16 @@ func (p *Projector) applyKubernetesPostureTx(ctx context.Context, tx pgx.Tx, e e
 	if err := validateKubernetesPostureReport(payload); err != nil {
 		return true, fmt.Errorf("projections: %s: %w", e.Type, err)
 	}
+	// One controller agent per cluster, one cluster per agent. A report that
+	// violates the binding projects nothing, so replay and directly appended
+	// events cannot bypass the served RPC's check.
+	bound, err := p.store.BindKubernetesClusterControllerTx(ctx, tx, e.TenantID, payload.ClusterID, payload.AgentID, e.Time, e.Sequence)
+	if err != nil {
+		return true, err
+	}
+	if !bound {
+		return true, nil
+	}
 	sections := []struct {
 		capability string
 		posture    KubernetesPostureSection

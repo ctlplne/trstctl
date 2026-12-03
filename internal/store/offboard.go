@@ -144,6 +144,7 @@ var TenantScopedTables = []string{
 	"managed_key_operations",
 	"kubernetes_controller_posture",
 	"kubernetes_certificate_provenance",
+	"kubernetes_cluster_controllers",
 	// A138: rollout clusters reference their rollout.
 	"ssh_trust_fleet_hosts",
 	"ssh_trust_fleet_rollouts",

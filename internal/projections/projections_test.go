@@ -103,7 +103,7 @@ func newStore(t *testing.T) *store.Store {
 		          tenants, tenant_key_domains, projection_tenant_quarantines, projection_applied_event_receipts,
 		          idempotency_keys, outbox, rate_limits, audit_checkpoints,
 		          owners, issuers, identities, identity_transitions, deployment_targets,
-		          agents, agent_bootstrap_tokens, kubernetes_controller_posture, policy_bindings, tenant_members, attestations, api_tokens, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
+		          agents, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, policy_bindings, tenant_members, attestations, api_tokens, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          ca_authorities, ca_key_ceremonies, ca_ceremony_approvals,
 		          ca_issued_certs, ca_crls, ca_ocsp_responders, credentials, certificate_profiles,
 		          discovery_findings, discovery_runs, discovery_schedules, discovery_sources, discovery_segments,

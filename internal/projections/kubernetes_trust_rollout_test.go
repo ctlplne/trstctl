@@ -41,7 +41,7 @@ func (f rolloutFixture) report(cluster, bundleName, state, reason, hash string) 
 	f.t.Helper()
 	reportID := uuid.NewString()
 	payload, err := projections.MarshalKubernetesPostureReport(projections.KubernetesControllerPostureReported{
-		ReportID: reportID, AgentID: uuid.NewString(), ClusterID: cluster, ReconcileIntervalSeconds: 30,
+		ReportID: reportID, AgentID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(cluster)).String(), ClusterID: cluster, ReconcileIntervalSeconds: 30,
 		CertificateSigning: projections.KubernetesPostureSection{Complete: true, Resources: []projections.KubernetesPostureResource{}},
 		TrustBundles: projections.KubernetesPostureSection{Complete: true, Resources: []projections.KubernetesPostureResource{{
 			Name: bundleName, UID: "bundle-uid", ResourceVersion: "7", State: state, Reason: reason, PublicHash: hash,

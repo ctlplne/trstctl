@@ -47,9 +47,10 @@ type KubernetesControllerPosture struct {
 	EventSequence            uint64
 }
 
-// ApplyKubernetesControllerPostureTx projects one capability section. A DaemonSet
-// can run many controller pods in one cluster, so cluster+capability is the durable
-// identity and the latest authenticated controller replaces the prior reporter.
+// ApplyKubernetesControllerPostureTx projects one capability section.
+// Cluster+capability is the durable identity. The caller has already checked
+// that the reporter is the cluster's bound controller agent
+// (BindKubernetesClusterControllerTx).
 // Event sequence wins over arrival order, so a delayed live projection cannot
 // replace newer replayed state.
 func (s *Store) ApplyKubernetesControllerPostureTx(ctx context.Context, tx pgx.Tx, p KubernetesControllerPosture) error {

@@ -1138,6 +1138,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	543: true, // TestMigrationDataContentBackfills/0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings
 	539: true, // TestMigrationDataContentBackfills/0539_discovery_sources_start_without_preparation_authority
 	527: true, // TestMigrationDataContentBackfills/0527_member_recovery_state_starts_clear
 	518: true, // TestMigrationDataContentBackfills/0518_external_observer_configurer_starts_unknown
@@ -2391,6 +2392,62 @@ func TestMigration0163BuildsTenantEffectiveLaneProcessingIndexWithoutChangingRow
 	}
 }
 
+// 0543 binds a cluster to its controller agent only where history is
+// unambiguous: one agent reported the cluster and that agent reported no other
+// cluster. Everything else stays unbound so the next authenticated report binds.
+func testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBindings(t *testing.T) {
+	ctx := context.Background()
+	prefix, target := splitMigrationsAtVersion(t, 543)
+	dsn := createFreshMigrationDatabase(t)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect pre-0543 database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	cluster := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	const agentOne, agentTwo, agentThree, agentFour = "54300000-0000-4000-8000-000000000001", "54300000-0000-4000-8000-000000000002",
+		"54300000-0000-4000-8000-000000000003", "54300000-0000-4000-8000-000000000004"
+	for _, row := range []struct{ tenant, agent, cluster, capability string }{
+		{tenantA, agentOne, cluster("1"), "trust-bundles"},                 // unambiguous
+		{tenantA, agentOne, cluster("1"), "certificate-signing-requests"},  // same pair, second capability
+		{tenantA, agentTwo, cluster("2"), "trust-bundles"},                 // agent also reported cluster 3
+		{tenantA, agentTwo, cluster("3"), "trust-bundles"},                 // so neither binds
+		{tenantA, agentThree, cluster("4"), "trust-bundles"},               // cluster 4 had two controllers
+		{tenantA, agentFour, cluster("4"), "certificate-signing-requests"}, // so it stays unbound
+		{tenantB, agentOne, cluster("1"), "trust-bundles"},                 // same ids in another tenant bind independently
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO kubernetes_controller_posture
+			(tenant_id, controller_id, cluster_id, capability, report_id, reconcile_complete, failure_code,
+			 reconcile_interval_seconds, resources, reported_at, event_sequence)
+			VALUES ($1, $2, $3, $4, gen_random_uuid(), true, '', 30, '[]'::jsonb, now(), 7)`,
+			row.tenant, row.agent, row.cluster, row.capability); err != nil {
+			t.Fatalf("seed pre-0543 posture: %v", err)
+		}
+	}
+	applyMigrationFiles(t, ctx, pool, []migrationFile{target})
+	rows, err := pool.Query(ctx, `SELECT tenant_id::text, cluster_id, agent_id FROM kubernetes_cluster_controllers ORDER BY tenant_id, cluster_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var tenant, clusterID, agent string
+		if err := rows.Scan(&tenant, &clusterID, &agent); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, tenant+" "+clusterID[:10]+" "+agent)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{tenantA + " sha256:111 " + agentOne, tenantB + " sha256:111 " + agentOne}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("0543 backfilled bindings = %v, want only the unambiguous %v", got, want)
+	}
+}
+
 func testMigration0539DiscoverySourcesStartWithoutPreparationAuthority(t *testing.T) {
 	const stable = `SELECT id::text, tenant_id::text, kind, name, config::text, created_at::text, updated_at::text
 		FROM discovery_sources ORDER BY tenant_id, id`
@@ -2483,6 +2540,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings", testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBindings)
 	t.Run("0539_discovery_sources_start_without_preparation_authority", testMigration0539DiscoverySourcesStartWithoutPreparationAuthority)
 	t.Run("0527_member_recovery_state_starts_clear", testMigration0527MemberRecoveryStateStartsClear)
 	t.Run("0518_external_observer_configurer_starts_unknown", testMigration0518ExternalObserverConfigurerStartsUnknown)

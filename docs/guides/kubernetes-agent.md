@@ -474,6 +474,19 @@ kubernetes trust-rollouts get`, `GET /api/v1/kubernetes/trust-rollouts/{id}`, or
 the Workloads console to see the report and each cluster's state. Starting a
 new rollout of the same name replaces the earlier one cluster by cluster.
 
+### Which agent may report a cluster
+
+A cluster is reported by one controller agent: the agent that first reported
+it. The control plane records that binding, and one agent controls one cluster.
+A report for the cluster from any other agent in the tenant is refused with
+`PermissionDenied`. A refused report records nothing, advances no rollout,
+changes no posture or cert-manager provenance, and returns no desired trust
+bundles. An agent that already controls a cluster cannot report a second one.
+When the controller agent is offboarded, the cluster moves to the next agent
+that reports it, provided that agent does not control another cluster. Run one
+controller identity per cluster, and offboard the old agent before you replace
+it with a new identity.
+
 ### Upgrade and recover trust rollouts
 
 1. Stop older controller and CSI processes or remove their effective update

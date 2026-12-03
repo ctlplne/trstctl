@@ -17,6 +17,10 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+// errKubernetesClusterNotControlled deliberately names no other agent.
+var errKubernetesClusterNotControlled = status.Error(codes.PermissionDenied,
+	"this agent is not the controller for the reported Kubernetes cluster")
+
 type boundIdempotentRunner interface {
 	DoBound(context.Context, string, string, string, func(context.Context) ([]byte, error)) ([]byte, error)
 }
@@ -59,6 +63,15 @@ func (a *agentService) ReportKubernetesPosture(ctx context.Context, req *transpo
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid Kubernetes posture report: %v", err)
 	}
+	// A cluster is reported only by its bound controller agent. Refuse before
+	// appending, and return nothing (including desired bundles) on refusal.
+	allowed, err := a.store.CheckKubernetesClusterController(ctx, info.TenantID, report.ClusterID, report.AgentID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "check Kubernetes cluster controller: %v", err)
+	}
+	if !allowed {
+		return nil, errKubernetesClusterNotControlled
+	}
 	binding := "sha256:" + crypto.SHA256Hex(payload)
 	key := "agent-kubernetes-posture:" + report.AgentID + ":" + report.ReportID
 	eventID := "k8s-posture-" + crypto.SHA256Hex([]byte(info.TenantID+"\x00"+report.AgentID+"\x00"+report.ReportID))
@@ -73,12 +86,23 @@ func (a *agentService) ReportKubernetesPosture(ctx context.Context, req *transpo
 		if err := projections.New(a.store).Apply(ctx, ev); err != nil {
 			return nil, err
 		}
+		// A concurrent first report can win the binding; the projection then
+		// projected nothing for this event, so do not acknowledge it.
+		bound, ok, err := a.store.GetKubernetesClusterController(ctx, info.TenantID, report.ClusterID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || bound.AgentID != report.AgentID {
+			return nil, errKubernetesClusterNotControlled
+		}
 		return json.Marshal(transport.KubernetesPostureResponse{
 			TenantID: info.TenantID, ReportID: report.ReportID, RecordedAtUnix: ev.Time.Unix(),
 		})
 	})
 	if err != nil {
 		switch err {
+		case errKubernetesClusterNotControlled:
+			return nil, err
 		case orchestrator.ErrIdempotencyConflict:
 			return nil, status.Error(codes.AlreadyExists, "Kubernetes posture report id was already used for different metadata")
 		case orchestrator.ErrInProgress:

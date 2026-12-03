@@ -125,6 +125,9 @@ UNION ALL
 SELECT 'kubernetes_controller_posture', to_jsonb(t.*)
 FROM kubernetes_controller_posture t WHERE tenant_id = $1
 UNION ALL
+SELECT 'kubernetes_cluster_controllers', to_jsonb(t.*)
+FROM kubernetes_cluster_controllers t WHERE tenant_id = $1
+UNION ALL
 SELECT 'kubernetes_certificate_provenance', to_jsonb(t.*)
 FROM kubernetes_certificate_provenance t WHERE tenant_id = $1
 UNION ALL
