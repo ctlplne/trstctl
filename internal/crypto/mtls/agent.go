@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	boundary "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 )
 
 // (crypto/tls is already imported above for the ClientCertSource/credentials path;
@@ -200,7 +202,7 @@ func (a *AgentIdentity) Save(keyPath, certPath string) error {
 	defer wipeBytes(der)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 	defer wipeBytes(keyPEM)
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+	if err := writePrivateKeyFile(keyPath, keyPEM); err != nil {
 		return fmt.Errorf("mtls: write key: %w", err)
 	}
 	if err := os.WriteFile(certPath, a.chainPEM, 0o644); err != nil { // #nosec G306 -- certificate chain PEM is public material; the key is written 0600 separately (CWE-276)
@@ -209,9 +211,48 @@ func (a *AgentIdentity) Save(keyPath, certPath string) error {
 	return nil
 }
 
+// writePrivateKeyFile writes the key so that no other account can read it at
+// any moment. A Unix file mode does that at creation. On Windows a mode means
+// nothing and a new file takes its directory's access list, so the key is
+// written under a temporary name, closed to everyone but this account, Local
+// System and Administrators, and only then given its real name (N0001).
+func writePrivateKeyFile(keyPath string, keyPEM []byte) error {
+	if runtime.GOOS != "windows" {
+		return os.WriteFile(keyPath, keyPEM, 0o600)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(keyPath), ".agent-key-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	// Close the file to other accounts before the key is written into it.
+	if err := secretfile.SecurePrivateFile(name); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(keyPEM); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, keyPath)
+}
+
 // LoadAgentIdentity reloads an identity persisted by Save. It is how an agent
 // resumes after a restart without re-bootstrapping.
 func LoadAgentIdentity(commonName, keyPath, certPath string) (*AgentIdentity, error) {
+	if runtime.GOOS == "windows" {
+		// A key other accounts can read or replace is not this agent's
+		// identity any more. Unix deployments keep their documented modes.
+		if private, err := secretfile.IsPrivate(keyPath); err != nil {
+			return nil, err
+		} else if !private {
+			return nil, fmt.Errorf("mtls: stored key %s is open to other accounts or owned by one; restrict it to Local System and Administrators", keyPath)
+		}
+	}
 	keyPEM, err := os.ReadFile(keyPath) // #nosec G304 -- operator-configured certificate/key path from deployment config (CWE-22)
 	if err != nil {
 		return nil, err

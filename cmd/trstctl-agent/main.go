@@ -44,6 +44,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/plugincensus"
@@ -797,6 +798,9 @@ func runAgent(ctx context.Context, o agentOptions) error {
 // control plane over mTLS, and serves one channel lifetime. A successful renewal
 // returns errAgentIdentityRotated so runAgent can build a new TLS connection.
 func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
+	if err := windowsFileCustody(o.caBundle, false); err != nil {
+		return fmt.Errorf("CA bundle: %w", err)
+	}
 	caPEM, err := os.ReadFile(o.caBundle)
 	if err != nil {
 		return fmt.Errorf("read CA bundle: %w", err)
@@ -1276,6 +1280,9 @@ func bootstrapToken(o agentOptions) ([]byte, error) {
 	}
 	if o.tokenFile == "" {
 		return nil, nil
+	}
+	if err := windowsFileCustody(o.tokenFile, true); err != nil {
+		return nil, fmt.Errorf("bootstrap token file: %w", err)
 	}
 	data, err := os.ReadFile(o.tokenFile)
 	if err != nil {
@@ -2094,4 +2101,30 @@ func upgradePublisherKey(path string) []byte {
 		os.Exit(2)
 	}
 	return key.DER
+}
+
+// windowsFileCustody refuses, on Windows, a file the agent is about to trust
+// that other accounts can change, or for a secret, read (N0001). A Windows
+// file takes its directory's access list, and the usual state directory sits
+// under ProgramData, which ordinary users may read and add to. A missing file
+// is left to the read that follows. Unix deployments keep their file modes.
+func windowsFileCustody(path string, secretFile bool) error {
+	if runtime.GOOS != "windows" || path == "" {
+		return nil
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	check, problem := secretfile.PublicFileTamperSafe, "can be changed by other accounts"
+	if secretFile {
+		check, problem = secretfile.IsPrivate, "can be read or changed by other accounts"
+	}
+	safe, err := check(path)
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", path, err)
+	}
+	if !safe {
+		return fmt.Errorf("%s %s, or is owned by one; keep it in a directory restricted to Local System and Administrators", path, problem)
+	}
+	return nil
 }

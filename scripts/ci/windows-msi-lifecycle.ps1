@@ -28,6 +28,12 @@ $testCertificate = $null
 
 New-Item -ItemType Directory -Force -Path $EvidenceDirectory | Out-Null
 New-Item -ItemType Directory -Force -Path $stateDirectory | Out-Null
+# The state directory belongs to Administrators and is closed to everyone but
+# Local System and Administrators before any secret is written into it.
+icacls $stateDirectory /setowner '*S-1-5-32-544' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed for $stateDirectory" }
+icacls $stateDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed for $stateDirectory" }
 Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNewline
 
 function Invoke-Msi {
