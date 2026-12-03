@@ -153,7 +153,7 @@ func (o *Orchestrator) RequestEndpointPurge(ctx context.Context, tenantID string
 			tenantID, req.IdentityID).Scan(&identityStatus); err != nil {
 			return err
 		}
-		owned, err := o.store.IdentityOwnsCertificateFingerprintTx(ctx, tx, tenantID,
+		owned, err := o.store.IdentityHostedCertificateFingerprintTx(ctx, tx, tenantID,
 			req.IdentityID, req.ExpectedFingerprint)
 		if err != nil {
 			return err

@@ -75,7 +75,7 @@ func (a *API) endpointPurgePlan(ctx context.Context, tenantID, targetID string) 
 	if evidence.Fingerprint, err = a.hostServedFingerprint(ctx, tenantID, target, evidence); err != nil {
 		return endpointContainmentPreview{}, err
 	}
-	owned, err := a.store.IdentityOwnsCertificateFingerprint(ctx, tenantID, evidence.IdentityID, evidence.Fingerprint)
+	owned, err := a.store.IdentityHostedCertificateFingerprint(ctx, tenantID, evidence.IdentityID, evidence.Fingerprint)
 	if err != nil {
 		return endpointContainmentPreview{}, err
 	}

@@ -2011,6 +2011,18 @@
   runbooks join the upgrade and disaster-recovery runbooks.
 
 ### Fixed
+- A rollback queued for an enrolled network relay on a cloud certificate store carries the
+  reviewed target revision it was requested against. Since the relay credential check began
+  proving a target's management credential against its reviewed revision, a rollback
+  queued without one was refused at redemption ("credential material is not resolvable
+  right now") and the map entry was never re-bound; the revision rides on the queued
+  command only, and the recorded request event keeps its closed shape.
+- Taking down a host-adopted pair that a rollback restored on its target works again. The
+  identity-revocation binding rightly stopped counting a host-adopted predecessor as the
+  identity's own leaf, which also made the host purge and rogue takedown refuse that pair
+  ("the last reported leaf is not bound to the reported identity"). A purge now accepts the
+  identity's own leaf or a pair its signed rollback result restored; revocation stays
+  bound to issued leaves only.
 - Replacing a stale AWS access key from its finding (M3-L4) now holds the IAM connection to the
   operator private-egress ceiling the way the discovery run does, so the deactivate step no
   longer fails on a private IAM endpoint the source already admitted.

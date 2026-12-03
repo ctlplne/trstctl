@@ -43,11 +43,15 @@ const EventConnectorRollbackRequested = "connector.rollback.requested"
 // agent selects its encrypted local predecessor. The control plane holds no
 // subject key after CSR-first issuance.
 type ConnectorRollbackRequest struct {
-	Connector    string          `json:"connector"`
-	Target       string          `json:"target"`
-	TargetID     string          `json:"target_id,omitempty"`
-	IdentityID   string          `json:"identity_id,omitempty"`
-	TargetConfig json.RawMessage `json:"target_config,omitempty"`
+	Connector  string `json:"connector"`
+	Target     string `json:"target"`
+	TargetID   string `json:"target_id,omitempty"`
+	IdentityID string `json:"identity_id,omitempty"`
+	// TargetRevision is the reviewed target revision whose configuration
+	// TargetConfig is. A relay redeeming the target's management credential
+	// proves the command against exactly this revision.
+	TargetRevision string          `json:"target_revision,omitempty"`
+	TargetConfig   json.RawMessage `json:"target_config,omitempty"`
 	// PredecessorFingerprint names the installed object to bind back to.
 	PredecessorFingerprint string `json:"predecessor_fingerprint"`
 	// PredecessorKeyObject names the appliance object holding the predecessor's
@@ -123,6 +127,7 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 		Connector:              strings.TrimSpace(in.Connector),
 		Target:                 strings.TrimSpace(in.Target),
 		TargetID:               strings.TrimSpace(in.TargetID),
+		TargetRevision:         strings.TrimSpace(in.TargetRevision),
 		IdentityID:             strings.TrimSpace(in.IdentityID),
 		TargetConfig:           in.TargetConfig,
 		PredecessorFingerprint: strings.TrimSpace(in.PredecessorFingerprint),
@@ -200,7 +205,11 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 	// rollback — or the same operator typing a different reason — gets a hard
 	// idempotency conflict in the middle of an incident. The COMMAND is "re-bind
 	// this target to this predecessor"; who asked is not part of it.
-	payload, err := json.Marshal(req)
+	// The reviewed target revision belongs to the command a relay proves its
+	// credential against, not to the closed-shape request event.
+	eventRequest := req
+	eventRequest.TargetRevision = ""
+	payload, err := json.Marshal(eventRequest)
 	if err != nil {
 		return ConnectorRollbackQueued{}, err
 	}

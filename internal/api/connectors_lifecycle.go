@@ -979,7 +979,7 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		}
 		queued, receipt, err := a.orch.RequestConnectorRollbackWithReceipt(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
 			Connector: target.Type, Target: rollbackTarget, TargetID: target.ID,
-			IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config,
+			IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config, TargetRevision: target.RevisionID,
 			PredecessorFingerprint: predecessor.Fingerprint, PredecessorSerial: predecessor.Serial,
 			SuccessorFingerprint: fingerprint, RequiredAgentID: requiredAgentID, Reason: reason,
 			// A45: an appliance predecessor delivered before fingerprint naming

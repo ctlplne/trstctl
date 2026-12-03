@@ -152,6 +152,39 @@ func (s *Store) IdentityOwnsCertificateFingerprintTx(ctx context.Context, tx pgx
 	return found, err
 }
 
+// IdentityHostedCertificateFingerprintTx binds an installed-material purge to
+// the leaf a host serves for an identity. It accepts everything
+// IdentityOwnsCertificateFingerprintTx does and also a host-adopted
+// predecessor that a signed rollback result for this identity restored on its
+// target: that pair is installed on the host and is exactly what a takedown
+// must remove, though it is not the identity's issued leaf and so is never a
+// revocation candidate for it. The host agent still removes nothing unless the
+// installed fingerprint matches.
+func (s *Store) IdentityHostedCertificateFingerprintTx(ctx context.Context, tx pgx.Tx,
+	tenantID, identityID, fingerprint string) (bool, error) {
+	var found bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
+	  WHERE tenant_id=$1 AND fingerprint=$3 AND (`+identityRevocationBinding+`
+	    OR EXISTS (SELECT 1 FROM connector_delivery_receipts r
+	      WHERE r.tenant_id=$1 AND r.identity_id=$2 AND r.fingerprint=certificates.fingerprint
+	        AND r.destination='connector.rollback' AND r.status='rolled_back')))`,
+		tenantID, identityID, fingerprint).Scan(&found)
+	return found, err
+}
+
+// IdentityHostedCertificateFingerprint is the pooled form of
+// IdentityHostedCertificateFingerprintTx.
+func (s *Store) IdentityHostedCertificateFingerprint(ctx context.Context,
+	tenantID, identityID, fingerprint string) (bool, error) {
+	var found bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var readErr error
+		found, readErr = s.IdentityHostedCertificateFingerprintTx(ctx, tx, tenantID, identityID, fingerprint)
+		return readErr
+	})
+	return found, err
+}
+
 func (s *Store) IdentityOwnsCertificateFingerprint(ctx context.Context,
 	tenantID, identityID, fingerprint string) (bool, error) {
 	var found bool
