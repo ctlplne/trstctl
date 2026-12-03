@@ -42,7 +42,19 @@ type Minter struct {
 	key      *crypto.LockedSigner
 	now      func() time.Time
 	minted   map[string]SignedRecord
+	// order lists minted's keys oldest first; the cache holds at most
+	// maxMintedRecords and drops the oldest (N0146).
+	order []string
 }
+
+// maxMintedRecords bounds the minter's replay cache. A caller on the signer
+// channel chooses the ledger position, so an unbounded cache is that caller's
+// to grow.
+const maxMintedRecords = 1024
+
+// ErrMintConflict is returned when a record was already minted for the same
+// tenant, ledger position and leaf root with different committed fields.
+var ErrMintConflict = errors.New("aggregate decommissioning record: a different record was already minted for this tenant, ledger position and leaf root")
 
 // NewMinter builds the minter for the VDEC-claim-9 tenant-scope aggregate
 // decommissioning record, which binds the tenant identifier, the digests of the
@@ -177,6 +189,20 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (SignedRecord, error
 		return SignedRecord{}, fmt.Errorf("%w: missing attestation key", ErrInvalidRecord)
 	}
 	if existing, ok := m.minted[key]; ok {
+		// A replay returns the earlier record only if it commits to the same
+		// fields. The key covers tenant, ledger position and leaf root; the
+		// audit head, inventory, campaign, sanitization claims and governance
+		// references are compared here, so a caller never receives a signature
+		// over fields other than the ones it sent.
+		same := c
+		same.MintedAtUnix = existing.Commitment.MintedAtUnix
+		sameDigest, err := CommitmentDigest(same)
+		if err != nil {
+			return SignedRecord{}, err
+		}
+		if !bytes.Equal(sameDigest, existing.CommitmentDigest) {
+			return SignedRecord{}, ErrMintConflict
+		}
 		return cloneRecord(existing), nil
 	}
 	digest, err := CommitmentDigest(c)
@@ -198,7 +224,12 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (SignedRecord, error
 		AttestationPublicKeyDER: cloneBytes(pub.DER),
 		Signature:               sig,
 	})
+	for len(m.order) >= maxMintedRecords {
+		delete(m.minted, m.order[0])
+		m.order = m.order[1:]
+	}
 	m.minted[key] = rec
+	m.order = append(m.order, key)
 	return cloneRecord(rec), nil
 }
 
