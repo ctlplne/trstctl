@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"encoding/asn1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -627,16 +628,32 @@ func (d *goTPMDevice) removePersistent(handle string) error {
 		return err
 	}
 	if _, _, _, err := gotpm.ReadPublic(d.rw, h); err != nil {
-		// Already absent is the idempotent zeroize result.
-		return nil
+		// Already absent is the idempotent zeroize result, but only the TPM's
+		// own "no object at this handle" answer says so. A transport error, a
+		// lockout or any other failure leaves the key's presence unknown, and
+		// reporting success then would journal a removal that did not happen
+		// (N0204).
+		if tpmHandleAbsent(err) {
+			return nil
+		}
+		return fmt.Errorf("tpm: read persistent handle %q before removal: %w", handle, err)
 	}
 	if err := gotpm.EvictControl(d.rw, secrettext.String(tpmAuthBytes(d.ownerAuth)), gotpm.HandleOwner, h, h); err != nil {
 		return fmt.Errorf("tpm: remove persistent handle %q: %w", handle, err)
 	}
 	if _, _, _, err := gotpm.ReadPublic(d.rw, h); err == nil {
 		return fmt.Errorf("tpm: persistent handle %q remained present after removal", handle)
+	} else if !tpmHandleAbsent(err) {
+		return fmt.Errorf("tpm: confirm removal of persistent handle %q: %w", handle, err)
 	}
 	return nil
+}
+
+// tpmHandleAbsent reports whether err is the TPM's TPM_RC_HANDLE answer: no
+// object is loaded at the handle the command named.
+func tpmHandleAbsent(err error) bool {
+	var handleErr gotpm.HandleError
+	return errors.As(err, &handleErr) && handleErr.Code == gotpm.RCHandle
 }
 
 func (d *goTPMDevice) Close() error {
