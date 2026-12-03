@@ -44,6 +44,24 @@ func TestAgentBootstrapAllowsExplicitLoopbackDevHTTP(t *testing.T) {
 	}
 }
 
+func TestLoopbackEnrollmentWaitsForBoundedCertificateCommit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(5250 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"certificate":"certificate-ready"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	enroller := agent.NewHTTPEnroller(server.URL, nil, agent.WithLoopbackDevHTTP())
+	certificate, err := enroller.EnrollBootstrap(t.Context(), []byte("fixture-token"), []byte("fixture-csr"))
+	if err != nil {
+		t.Fatalf("bounded loopback enrollment: %v", err)
+	}
+	if string(certificate) != "certificate-ready" {
+		t.Fatalf("certificate = %q, want completed response", certificate)
+	}
+}
+
 func TestAgentBootstrapPinsCABundle(t *testing.T) {
 	authority, token := newBootstrapAuthority(t)
 	enrollURL, trustPEM := newHTTPSEnrollServer(t, enroll.Handler(authority))

@@ -71,10 +71,22 @@ func InsecureLoopbackClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
+	return insecureLoopbackClient(timeout, 5*time.Second)
+}
+
+// InsecureLoopbackEnrollmentClient gives the loopback development enrollment
+// path the same 30-second request budget as CA-pinned HTTPS enrollment. Signing
+// and the durable certificate event can complete while a tenant write settles.
+func InsecureLoopbackEnrollmentClient() *http.Client {
+	const timeout = 30 * time.Second
+	return insecureLoopbackClient(timeout, timeout)
+}
+
+func insecureLoopbackClient(timeout, responseHeaderTimeout time.Duration) *http.Client {
 	transport := trust.HardenTransport(&http.Transport{
 		DialContext:           dialLoopbackContext,
 		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
 		DisableKeepAlives:     true,
 	})
 	return &http.Client{

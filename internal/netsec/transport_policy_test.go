@@ -48,16 +48,25 @@ func TestInsecureLoopbackDialerRejectsNonLoopbackBeforeConnecting(t *testing.T) 
 }
 
 func TestInsecureLoopbackClientRejectsRedirectEscape(t *testing.T) {
-	client := InsecureLoopbackClient(0)
 	origin, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8080/start", nil)
-	for _, target := range []string{
-		"http://10.1.2.3:8080/private",
-		"http://127.0.0.1:8081/other-origin",
-		"https://public.example.test/escape",
+	for _, fixture := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{name: "general", client: InsecureLoopbackClient(0)},
+		{name: "enrollment", client: InsecureLoopbackEnrollmentClient()},
 	} {
-		redirect, _ := http.NewRequest(http.MethodGet, target, nil)
-		if err := client.CheckRedirect(redirect, []*http.Request{origin}); !errors.Is(err, ErrSSRFBlocked) {
-			t.Fatalf("redirect to %q error = %v, want ErrSSRFBlocked", target, err)
-		}
+		t.Run(fixture.name, func(t *testing.T) {
+			for _, target := range []string{
+				"http://10.1.2.3:8080/private",
+				"http://127.0.0.1:8081/other-origin",
+				"https://public.example.test/escape",
+			} {
+				redirect, _ := http.NewRequest(http.MethodGet, target, nil)
+				if err := fixture.client.CheckRedirect(redirect, []*http.Request{origin}); !errors.Is(err, ErrSSRFBlocked) {
+					t.Fatalf("redirect to %q error = %v, want ErrSSRFBlocked", target, err)
+				}
+			}
+		})
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"net/url"
 	pathpkg "path"
 	"strings"
-	"time"
 
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -77,7 +76,7 @@ func NewHTTPEnroller(baseURL string, client *http.Client, opts ...HTTPEnrollerOp
 		// client (SEC-005). It re-checks the RESOLVED address before every dial,
 		// so a poisoned "localhost" resolver entry cannot turn the development
 		// escape hatch into real network egress carrying a bootstrap token.
-		client = netsec.InsecureLoopbackClient(30 * time.Second)
+		client = netsec.InsecureLoopbackEnrollmentClient()
 	}
 	return &HTTPEnroller{base: base, client: client, err: err}
 }
