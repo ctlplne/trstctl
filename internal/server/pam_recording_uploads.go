@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -47,6 +46,9 @@ const (
 	pamRecordingUploaders = 8
 	// pamRecordingStoreTimeout bounds one object write by the eager uploader.
 	pamRecordingStoreTimeout = 30 * time.Second
+	// pamRecordingStagedChunks bounds how many of one session's chunks may
+	// wait for the object store, whatever their size (C0173).
+	pamRecordingStagedChunks = 256
 )
 
 var (
@@ -55,6 +57,9 @@ var (
 	errRecordingBackpressure = errors.New("server: the session's recording uploads are waiting for the object store; retry")
 	errRecordingChunkKnown   = errors.New("server: the recording chunk was already accepted")
 	errRecordingPlaceMoved   = errors.New("server: the session's recording place moved")
+	// errRecordingClosed refuses a chunk for good: the recording is sealed or
+	// reached its ceiling. The gateway is told to stop.
+	errRecordingClosed = errors.New("server: the session's recording takes no more chunks")
 )
 
 // pamRecordingUploadRef is a staged chunk's outbox payload: its place by
@@ -101,96 +106,75 @@ type recordingPlace struct {
 // errRecordingChunkKnown; a different chunk in an accepted place, or one out
 // of order, is refused.
 func (s *pamService) placeRecordingChunk(ctx context.Context, tx pgx.Tx, tenantID, sessionID string, attempt, seq int, sumHex string) (recordingPlace, error) {
-	stored, err := s.store.ListPAMRecordingChunksTx(ctx, tx, tenantID, sessionID)
+	place, _, err := s.placeRecordingChunkTotals(ctx, tx, tenantID, sessionID, attempt, seq, sumHex)
+	return place, err
+}
+
+// recordingTotals is how much of a recording was accepted so far, stored or
+// staged, and how many of its chunks wait for the object store.
+type recordingTotals struct {
+	bytes  int64
+	staged int
+}
+
+// placeRecordingChunkTotals is placeRecordingChunk with the recording's
+// accepted totals. It costs a fixed number of indexed reads however long the
+// recording is (C0173).
+func (s *pamService) placeRecordingChunkTotals(ctx context.Context, tx pgx.Tx, tenantID, sessionID string, attempt, seq int, sumHex string) (recordingPlace, recordingTotals, error) {
+	p, err := s.store.PAMRecordingPlaceTx(ctx, tx, tenantID, sessionID, attempt, seq)
 	if err != nil {
-		return recordingPlace{}, err
+		return recordingPlace{}, recordingTotals{}, err
 	}
-	staged, err := s.store.ListPAMRecordingUploadsTx(ctx, tx, tenantID, sessionID)
-	if err != nil {
-		return recordingPlace{}, err
+	if p.Sealed {
+		return recordingPlace{}, recordingTotals{}, errRecordingClosed
 	}
-	type accepted struct {
-		ord, attempt, seq, size int
-		sum, sealedSum, chain   string
+	if p.Conflicts > 0 {
+		return recordingPlace{}, recordingTotals{}, errors.New("recording chunk has conflicting stored and staged copies")
 	}
-	// A stored projection can be visible before its matching staging row is
-	// removed. Both rows describe one ordinal, not two accepted chunks.
-	byOrd := make(map[int]accepted, len(stored)+len(staged))
-	add := func(c accepted) error {
-		if prior, exists := byOrd[c.ord]; exists && prior != c {
-			return errors.New("recording chunk has conflicting stored and staged copies")
+	place := recordingPlace{ord: p.StoredChunks, chainHead: p.StoredHead}
+	if p.StagedCount > 0 {
+		// Staged chunks follow the stored ones without a gap; the earliest may
+		// overlap a stored chunk whose staged row is not removed yet.
+		if p.StagedMinOrd > p.StoredChunks || p.StagedMaxOrd-p.StagedMinOrd+1 != p.StagedCount {
+			return recordingPlace{}, recordingTotals{}, errors.New("recording chunk places are not contiguous")
 		}
-		byOrd[c.ord] = c
-		return nil
-	}
-	for _, c := range stored {
-		if err := add(accepted{c.Ord, c.Attempt, c.Seq, c.Size, c.SHA256, c.SealedSHA256, c.Chain}); err != nil {
-			return recordingPlace{}, err
+		if p.StagedMaxOrd >= p.StoredChunks {
+			place = recordingPlace{ord: p.StagedMaxOrd + 1, chainHead: p.StagedHead}
 		}
 	}
-	for _, u := range staged {
-		if err := add(accepted{u.Ord, u.Attempt, u.Seq, u.Size, u.SHA256, u.SealedSHA256, u.Chain}); err != nil {
-			return recordingPlace{}, err
+	if p.Known {
+		if p.KnownSHA256 != sumHex {
+			return recordingPlace{}, recordingTotals{}, fmt.Errorf("chunk %d of attempt %d was already accepted with other content", seq, attempt)
 		}
+		return recordingPlace{}, recordingTotals{}, errRecordingChunkKnown
 	}
-	ords := make([]int, 0, len(byOrd))
-	for ord := range byOrd {
-		ords = append(ords, ord)
+	if seq != p.NextSeq {
+		return recordingPlace{}, recordingTotals{}, fmt.Errorf("chunk %d of attempt %d is out of order (expected %d)", seq, attempt, p.NextSeq)
 	}
-	sort.Ints(ords)
-	all := make([]accepted, 0, len(ords))
-	seen := make(map[[2]int]struct{}, len(ords))
-	for _, ord := range ords {
-		c := byOrd[ord]
-		if ord != len(all) {
-			return recordingPlace{}, errors.New("recording chunk places are not contiguous")
-		}
-		key := [2]int{c.attempt, c.seq}
-		if _, exists := seen[key]; exists {
-			return recordingPlace{}, errors.New("recording chunk has duplicate attempt and sequence")
-		}
-		seen[key] = struct{}{}
-		all = append(all, c)
-	}
-	next := 0
-	for _, c := range all {
-		if c.attempt != attempt {
-			continue
-		}
-		if c.seq == seq {
-			if c.sum != sumHex {
-				return recordingPlace{}, fmt.Errorf("chunk %d of attempt %d was already accepted with other content", seq, attempt)
-			}
-			return recordingPlace{}, errRecordingChunkKnown
-		}
-		if c.seq >= next {
-			next = c.seq + 1
-		}
-	}
-	if seq != next {
-		return recordingPlace{}, fmt.Errorf("chunk %d of attempt %d is out of order (expected %d)", seq, attempt, next)
-	}
-	place := recordingPlace{ord: len(all)}
-	if len(all) > 0 {
-		place.chainHead = all[len(all)-1].chain
-	}
-	return place, nil
+	return place, recordingTotals{bytes: p.StoredBytes + p.StagedBytes, staged: p.StagedCount}, nil
 }
 
 // stageRecordingChunk records one sealed chunk and its outbox entry at the
 // place it was sealed for, refusing it as retryable past the staging bound.
-func (s *pamService) stageRecordingChunk(ctx context.Context, u store.PAMRecordingUpload, place recordingPlace) error {
+func (s *pamService) stageRecordingChunk(ctx context.Context, u store.PAMRecordingUpload, place recordingPlace, limits recordingLimits) error {
 	limit := recordingStagingBytesOrDefault(s.recordingStagingBytes)
 	return s.store.WithTenant(ctx, u.TenantID, func(tx pgx.Tx) error {
 		if err := store.LockPAMRecordingSessionTx(ctx, tx, u.TenantID, u.SessionID); err != nil {
 			return err
 		}
-		now, err := s.placeRecordingChunk(ctx, tx, u.TenantID, u.SessionID, u.Attempt, u.Seq, u.SHA256)
+		now, totals, err := s.placeRecordingChunkTotals(ctx, tx, u.TenantID, u.SessionID, u.Attempt, u.Seq, u.SHA256)
 		if err != nil {
 			return err
 		}
 		if now != place {
 			return errRecordingPlaceMoved
+		}
+		// C0173: a recording ends at its ceiling, however its gateway paces it.
+		if now.ord >= limits.chunks || totals.bytes+int64(u.Size) > limits.bytes {
+			return errRecordingClosed
+		}
+		if totals.staged >= pamRecordingStagedChunks {
+			return errRecordingBackpressure
 		}
 		session, tenant, err := s.store.PAMRecordingStagedBytesTx(ctx, tx, u.TenantID, u.SessionID)
 		if err != nil {
@@ -215,7 +199,7 @@ func (s *pamService) stageRecordingChunk(ctx context.Context, u store.PAMRecordi
 
 // acceptRecordingChunk seals a chunk for its place and stages it, then has
 // the eager uploader store the session's staged chunks.
-func (s *pamService) acceptRecordingChunk(ctx context.Context, tenantID, sessionID, agentID string, attempt, seq int, chunk []byte, final bool) error {
+func (s *pamService) acceptRecordingChunk(ctx context.Context, tenantID, sessionID, agentID string, attempt, seq int, chunk []byte, final bool, limits recordingLimits) error {
 	sum := crypto.SHA256Sum(chunk)
 	sumHex := hex.EncodeToString(sum)
 	for range 3 {
@@ -245,7 +229,7 @@ func (s *pamService) acceptRecordingChunk(ctx context.Context, tenantID, session
 		}
 		err = s.stageRecordingChunk(ctx, store.PAMRecordingUpload{TenantID: tenantID, SessionID: sessionID, Attempt: attempt, Seq: seq,
 			Ord: place.ord, GatewayAgentID: agentID, SHA256: sumHex, SealedSHA256: hex.EncodeToString(crypto.SHA256Sum(sealed)),
-			Chain: chain, Size: len(chunk), Final: final, Sealed: sealed, StagedAt: s.clock().UTC()}, place)
+			Chain: chain, Size: len(chunk), Final: final, Sealed: sealed, StagedAt: s.clock().UTC()}, place, limits)
 		switch {
 		case errors.Is(err, errRecordingPlaceMoved):
 			continue
@@ -305,21 +289,7 @@ func (s *pamService) kickRecordingUploads(tenantID, sessionID string) {
 
 // lowestRecordingUpload loads the staged chunk at ord.
 func (s *pamService) lowestRecordingUpload(ctx context.Context, tenantID, sessionID string, ord int) (store.PAMRecordingUpload, error) {
-	var meta []store.PAMRecordingUpload
-	err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var err error
-		meta, err = s.store.ListPAMRecordingUploadsTx(ctx, tx, tenantID, sessionID)
-		return err
-	})
-	if err != nil {
-		return store.PAMRecordingUpload{}, err
-	}
-	for _, m := range meta {
-		if m.Ord == ord {
-			return s.store.GetPAMRecordingUpload(ctx, tenantID, sessionID, m.Attempt, m.Seq)
-		}
-	}
-	return store.PAMRecordingUpload{}, store.ErrPAMRecordingUploadNotFound
+	return s.store.GetPAMRecordingUploadAtOrd(ctx, tenantID, sessionID, ord)
 }
 
 // storeStagedRecordingChunk writes one staged chunk's sealed object, records

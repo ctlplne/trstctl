@@ -45,6 +45,16 @@ const (
 	// recordingIdleSeal is how long a recording of an ended session may wait
 	// for its gateway's final chunk before the control plane seals it.
 	recordingIdleSeal = 2 * time.Minute
+	// recordingUploadGrace is how long after its session ended a gateway may
+	// still flush the recording's tail (C0173).
+	recordingUploadGrace = 2 * time.Minute
+	// recordingBytesPerSecond and recordingChunksPerSecond size a recording's
+	// ceiling from its session's granted lifetime (C0173): a gateway's spool
+	// of traffic per second, in 256 KiB chunks plus a quiet session's
+	// half-second flushes. recordingChunksCeiling bounds the signed manifest.
+	recordingBytesPerSecond  = 4 << 20
+	recordingChunksPerSecond = 32
+	recordingChunksCeiling   = 1 << 20
 )
 
 // pamRecordings stores gateway session recordings (A255): each chunk sealed
@@ -164,21 +174,65 @@ func (s *pamService) storeRecordingChunk(ctx context.Context, tenantID, agentID 
 		return false, errors.New("the job is not a recorded gateway session of this agent's")
 	}
 	sessionID := intent.SessionID
-	rec, err := s.store.GetPAMRecording(ctx, tenantID, sessionID)
-	switch {
-	case errors.Is(err, store.ErrPAMRecordingNotFound):
-		rec = store.PAMRecording{}
-	case err != nil:
-		return false, err
-	case rec.Status == "sealed":
+	// C0173: the job stays this gateway's after a recall or a lapsed claim so
+	// it can flush the session's tail, so the session itself bounds the
+	// recording: nothing is taken once it is past its end by the upload grace.
+	session, err := s.store.GetPAMSession(ctx, tenantID, sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !s.clock().Before(recordingUploadDeadline(session)) {
+		return true, nil
+	}
+	if len(chunk) == 0 && !final {
+		return false, errors.New("an empty recording chunk is accepted only as the final one")
 	}
 	// A278: the chunk is sealed and staged with its outbox entry; it is
 	// stored in the object store after this returns.
-	if err := s.acceptRecordingChunk(ctx, tenantID, sessionID, agentID, attempt, seq, chunk, final); err != nil {
-		return false, err
+	err = s.acceptRecordingChunk(ctx, tenantID, sessionID, agentID, attempt, seq, chunk, final, recordingLimitsFor(session))
+	if errors.Is(err, errRecordingClosed) {
+		return true, nil
 	}
-	return false, nil
+	return false, err
+}
+
+// recordingLimits is the most one recording may hold.
+type recordingLimits struct {
+	chunks int
+	bytes  int64
+}
+
+// recordingLimitsFor sizes a recording's ceiling from its session's granted
+// lifetime: what a gateway can send at the sustained rate, plus the grace.
+func recordingLimitsFor(session store.PAMSession) recordingLimits {
+	life := session.ExpiresAt.Sub(session.StartedAt) + recordingUploadGrace
+	if life < time.Minute {
+		life = time.Minute
+	}
+	seconds := int64(life / time.Second)
+	return recordingLimits{chunks: int(min(seconds*recordingChunksPerSecond, recordingChunksCeiling)), bytes: seconds * recordingBytesPerSecond}
+}
+
+// recordingUploadDeadline is when a session's recording stops taking chunks:
+// the upload grace after the session expired, ended or was asked revoked,
+// whichever came first.
+func recordingUploadDeadline(session store.PAMSession) time.Time {
+	end := session.ExpiresAt
+	for _, t := range []*time.Time{session.EndedAt, session.RevocationRequestedAt} {
+		if t != nil && t.Before(end) {
+			end = *t
+		}
+	}
+	return end.Add(recordingUploadGrace)
+}
+
+// recordingFull reports whether a recording reached its session's ceiling.
+func recordingFull(rec store.PAMRecording, session store.PAMSession) bool {
+	limits := recordingLimitsFor(session)
+	return rec.Chunks >= limits.chunks || rec.Bytes+recordingMaxChunk > limits.bytes
 }
 
 // sealRecording closes a recording with a manifest signed by the audit key:
@@ -196,7 +250,7 @@ func (s *pamService) sealRecording(ctx context.Context, tenantID, sessionID stri
 	if err != nil || rec.Status == "sealed" {
 		return err
 	}
-	chunks, err := s.store.ListPAMRecordingChunks(ctx, tenantID, sessionID, 0, 0)
+	chunks, err := s.allRecordingChunks(ctx, tenantID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -235,6 +289,23 @@ func (s *pamService) sealRecording(ctx context.Context, tenantID, sessionID stri
 		ManifestSignature: signature, SealedAt: manifest.SealedAt, FinalReceived: &finalReceived})
 }
 
+// allRecordingChunks lists every chunk of a recording, a page at a time: the
+// store returns at most 10,000 rows a call, and a manifest or a deletion that
+// stopped there would not cover the recording (C0173).
+func (s *pamService) allRecordingChunks(ctx context.Context, tenantID, sessionID string) ([]store.PAMRecordingChunk, error) {
+	var out []store.PAMRecordingChunk
+	for {
+		page, err := s.store.ListPAMRecordingChunks(ctx, tenantID, sessionID, len(out), 10000)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if len(page) < 10000 {
+			return out, nil
+		}
+	}
+}
+
 // sealIdleRecordings seals the recordings of ended sessions whose gateway
 // sent no final chunk (it lost the control plane or the session was cut off),
 // once nothing has arrived for recordingIdleSeal.
@@ -248,7 +319,7 @@ func (s *pamService) sealIdleRecordings(ctx context.Context) {
 	}
 	for _, rec := range open {
 		session, err := s.store.GetPAMSession(ctx, rec.TenantID, rec.SessionID)
-		if err != nil || session.Status == "active" && s.clock().UTC().Before(session.ExpiresAt) {
+		if err != nil || session.Status == "active" && s.clock().UTC().Before(session.ExpiresAt) && !recordingFull(rec, session) {
 			continue
 		}
 		_ = s.sealRecording(ctx, rec.TenantID, rec.SessionID)
@@ -840,7 +911,7 @@ func (s *pamService) deleteRecording(ctx context.Context, rec store.PAMRecording
 	if err != nil {
 		return err
 	}
-	chunks, err := s.store.ListPAMRecordingChunks(ctx, rec.TenantID, rec.SessionID, 0, 0)
+	chunks, err := s.allRecordingChunks(ctx, rec.TenantID, rec.SessionID)
 	if err != nil {
 		return err
 	}

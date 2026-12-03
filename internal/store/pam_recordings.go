@@ -51,6 +51,13 @@ type PAMRecordingChunk struct {
 // the chunk row, and the recording row it extends (created by the first
 // chunk). Replays are idempotent on the chunk's place.
 func (s *Store) ApplyPAMRecordingChunkStoredTx(ctx context.Context, tx pgx.Tx, c PAMRecordingChunk, gatewayAgentID string, final bool) error {
+	// A sealed recording's signed manifest lists its chunks; one projected
+	// after the seal is not part of it and gets no index row (C0173).
+	var sealed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pam_session_recordings
+		WHERE tenant_id = $1::uuid AND session_id = $2::uuid AND status <> 'recording')`, c.TenantID, c.SessionID).Scan(&sealed); err != nil || sealed {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO pam_session_recording_chunks
 	        (tenant_id, session_id, ord, attempt, seq, object_ref, sha256, sealed_sha256, chain, size, stored_at)
 	 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11)
