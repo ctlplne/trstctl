@@ -47,6 +47,7 @@ trstctl evaluate --server https://trstctl.example.internal \
 | `--journeys LIST` | `certificate` | The journeys to run: `certificate`, `secrets`, `ssh`, comma-separated. `--deployment-target` is needed only for `certificate`. |
 | `--force-failure JOURNEY` | none | Makes one step of that journey expect what did not happen, to see a failure reported as one. |
 | `--ssh-principal NAME` | `eval-user` | The SSH journey's login name; one `protocols.ssh_user_principals` lists (the eval profile allows `eval-user`). |
+| `--private-egress-cidrs LIST` | none | Exact private CIDRs, comma-separated, the control plane may dial when it scans the endpoint, for a lab on a private address. The token needs `egress:private` and the operator must allow the range in the CBOM private egress ceiling. |
 
 Exit codes: **0** every step passed · **1** a step failed · **2** the command
 could not run (a missing flag, an unreadable target, an unreachable server).

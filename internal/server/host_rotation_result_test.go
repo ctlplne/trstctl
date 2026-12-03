@@ -107,7 +107,16 @@ func TestHostRotationRecoversAfterRetirementBeforeProjection(t *testing.T) {
 	f := newHostRotationResultFixture(t, events.WithDuplicateWindowForTesting(100*time.Millisecond))
 	// A real database failure after event append interrupts the terminal run
 	// projection. Exact claim retirement must already have committed.
-	stop := rejectHostRotationUpdate(t, f.h.store, "lifecycle_rotation_runs", "NEW.status = 'succeeded'")
+	// The terminal write is previewed (rolled back) before the event is
+	// appended, then applied for real. A sequence survives the rollback, so the
+	// trigger lets the preview through and fails only the real apply.
+	if _, err := f.h.store.SystemPool().Exec(t.Context(), `CREATE SEQUENCE hv2_rotation_test_applies; GRANT USAGE ON SEQUENCE hv2_rotation_test_applies TO PUBLIC`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.h.store.SystemPool().Exec(context.Background(), `DROP SEQUENCE IF EXISTS hv2_rotation_test_applies`)
+	})
+	stop := rejectHostRotationUpdate(t, f.h.store, "lifecycle_rotation_runs", "NEW.status = 'succeeded' AND nextval('hv2_rotation_test_applies') > 1")
 	result, err := f.h.client.ReportJobResult(t.Context(), f.report(t, transport.JobOutcomeVerified))
 	if err == nil {
 		t.Fatalf("injected projection failure was hidden: %+v", result)

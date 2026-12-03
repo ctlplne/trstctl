@@ -39,7 +39,7 @@ func TestServedGitHubPinConsumersRequireCurrentTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}, func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}, SSHUserPrincipals: []string{"acme"}, SSHAttestedPrincipalClaims: []string{"github_oidc:owner"}}, func(d *Deps) {
 		d.AttestedIssuance = AttestedIssuanceConfig{Enabled: true, TrustDomain: "served.test", DefaultTTL: 10 * time.Minute, MaxTTL: time.Hour}
 		d.EphemeralIssuance = EphemeralIssuanceConfig{
 			Enabled: true, TrustDomain: "served.test", DefaultTTL: 2 * time.Minute,
@@ -192,9 +192,9 @@ func TestServedGitHubPinConsumersRequireCurrentTrust(t *testing.T) {
 		t.Fatal("the verified workflow did not receive its ephemeral credential from the prior review")
 	}
 	servedBrokerIssue(t, h, operator, "broker-workflow", broker, http.StatusCreated)
-	status, _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/ssh/attested-user-certs", operator, "ssh-workflow", ssh)
+	status, raw = secretsReqKey(t, h, http.MethodPost, "/api/v1/ssh/attested-user-certs", operator, "ssh-workflow", ssh)
 	if status != http.StatusCreated || !h.hasEvent(t, "ssh.attested_cert.issued") {
-		t.Fatalf("configured workflow did not receive its SSH certificate: %d", status)
+		t.Fatalf("configured workflow did not receive its SSH certificate: %d %s", status, raw)
 	}
 	if session := servedPAMOpen(t, h, requester, "pam-workflow", access); session.SSH == nil {
 		t.Fatal("verified workflow did not receive its SSH access from the prior PAM review")

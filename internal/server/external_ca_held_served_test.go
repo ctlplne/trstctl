@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,8 +164,11 @@ func TestServedADCSIssuanceHeldForApprovalResumesByRequestIDN1L1(t *testing.T) {
 	const otherTenant = "33333333-3333-4333-8333-333333333333"
 	registerServedTenantID(t, h, otherTenant, "N1-L1 neighbor")
 	other := seedScopedToken(t, h.store, otherTenant, "issuers:read", "certs:read", "certs:issue")
-	if items := heldList(other); len(items) != 0 {
-		t.Fatalf("another tenant sees held issuances: %+v", items)
+	// The authority is bound to the first tenant, so for the neighbor it does
+	// not exist: the list is refused as not found and shows nothing.
+	if status, body := secretsReq(t, h, http.MethodGet, "/api/v1/external-cas/corp-adcs-web/held-issues", other, nil); status != http.StatusNotFound ||
+		strings.Contains(string(body), "4101") {
+		t.Fatalf("another tenant's held-issuance list = %d %s", status, body)
 	}
 	if status, _ := secretsReqKey(t, h, http.MethodPost, "/api/v1/external-cas/corp-adcs-web/held-issues/4101/resume", other, "n1l1-other", nil); status != http.StatusNotFound {
 		t.Fatalf("another tenant resumed request 4101: %d", status)

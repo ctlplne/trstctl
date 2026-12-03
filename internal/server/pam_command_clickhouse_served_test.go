@@ -62,9 +62,10 @@ func TestServedClickHouseCommandRuleBlocksAndRecordsA262(t *testing.T) {
 	}
 	tunnel, stop := f.connect(session.ID, session.Gateway.Ticket, fixtureClickHouseCommand.MatchString)
 	defer stop()
-	local := "http://127.0.0.1:" + fixtureClickHouseCommand.FindStringSubmatch(tunnel)[1] + "/"
+	headerFile, _, localAddress := fixtureHTTPTunnel(t, tunnel)
+	local := "http://" + localAddress + "/"
 	queryAt := func(suffix string, args ...string) (string, error) {
-		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"-sS", "--fail-with-body", local + suffix}, args...)...) // #nosec G204 G702 -- stock curl against this test's owned tunnel (CWE-78)
+		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"-sS", "--fail-with-body", "--header", "@" + headerFile, local + suffix}, args...)...) // #nosec G204 G702 -- stock curl against this test's owned tunnel (CWE-78)
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
@@ -162,7 +163,7 @@ func TestServedClickHouseCommandReviewWaitsAndCancelsA262(t *testing.T) {
 			}
 			tunnel, stop := f.connect(session.ID, session.Gateway.Ticket, fixtureClickHouseCommand.MatchString)
 			defer stop()
-			address := "127.0.0.1:" + fixtureClickHouseCommand.FindStringSubmatch(tunnel)[1]
+			_, tunnelHeader, address := fixtureHTTPTunnel(t, tunnel)
 			ctx, cancel := context.WithCancel(f.ctx)
 			defer cancel()
 			done := make(chan error, 1)
@@ -175,9 +176,9 @@ func TestServedClickHouseCommandReviewWaitsAndCancelsA262(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer func() { _ = peer.Close() }()
-				wire := "POST / HTTP/1.1\r\nHost: gateway\r\nContent-Length: " + strconv.Itoa(len(sql)) + "\r\n\r\n" + sql
+				wire := "POST / HTTP/1.1\r\nHost: " + address + "\r\n" + tunnelHeader + "\r\nContent-Length: " + strconv.Itoa(len(sql)) + "\r\n\r\n" + sql
 				if mode == "pipeline_disconnect" {
-					wire += "GET /?query=SELECT%201 HTTP/1.1\r\nHost: gateway\r\n\r\n"
+					wire += "GET /?query=SELECT%201 HTTP/1.1\r\nHost: " + address + "\r\n" + tunnelHeader + "\r\n\r\n"
 				}
 				if _, err := io.WriteString(peer, wire); err != nil {
 					t.Fatal(err)
@@ -201,6 +202,7 @@ func TestServedClickHouseCommandReviewWaitsAndCancelsA262(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				request.Header.Set("X-Trstctl-Tunnel-Token", strings.TrimSpace(strings.TrimPrefix(tunnelHeader, "X-Trstctl-Tunnel-Token:")))
 				go func() {
 					response, err := http.DefaultClient.Do(request)
 					if response != nil {
@@ -261,7 +263,7 @@ func TestServedClickHouseCommandReviewWaitsAndCancelsA262(t *testing.T) {
 				}
 			}
 			if mode == "capacity" {
-				extra := strings.Repeat("GET /?query=SELECT%201 HTTP/1.1\r\nHost: gateway\r\n\r\n", 3)
+				extra := strings.Repeat("GET /?query=SELECT%201 HTTP/1.1\r\nHost: "+address+"\r\n"+tunnelHeader+"\r\n\r\n", 3)
 				if _, err := io.WriteString(peer, extra); err != nil {
 					t.Fatal(err)
 				}

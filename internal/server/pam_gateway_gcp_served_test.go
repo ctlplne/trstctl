@@ -24,7 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-var fixtureGCPCommand = regexp.MustCompile(`curl --fail-with-body http://127\.0\.0\.1:(\d+)`)
+var fixtureGCPCommand = regexp.MustCompile(`curl --fail-with-body --header @'?([^'\s]+)'? http://127\.0\.0\.1:(\d+)/`)
 
 func TestServedGatewayGCPServiceAccountA263(t *testing.T) {
 	stand := newA263GCPStandIn(t)
@@ -82,8 +82,10 @@ func TestServedGatewayGCPServiceAccountA263(t *testing.T) {
 	}
 	refusedTicket(session.ID, "a263-wrong-ticket")
 
-	port := fixtureGCPCommand.FindStringSubmatch(out)[1]
-	query := exec.CommandContext(f.ctx, "curl", "--fail-with-body", "-sS", "http://127.0.0.1:"+port+"/storage/v1/b/owned-bucket/o/note?alt=media") // #nosec G204 G702 -- stock curl uses only the test-owned credential-free gateway tunnel (CWE-78)
+	headerFile, tunnelHeader, local := fixtureHTTPTunnel(t, out)
+	port := strings.TrimPrefix(local, "127.0.0.1:")
+	a263RefusedWithoutCapability(t, port, "/storage/v1/b/owned-bucket/o/note?alt=media")
+	query := exec.CommandContext(f.ctx, "curl", "--fail-with-body", "-sS", "--header", "@"+headerFile, "http://127.0.0.1:"+port+"/storage/v1/b/owned-bucket/o/note?alt=media") // #nosec G204 G702 -- stock curl uses only the test-owned credential-free gateway tunnel (CWE-78)
 	clientHome := t.TempDir()
 	query.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + clientHome, "TMPDIR=" + clientHome}
 	data, err := query.CombinedOutput()
@@ -144,7 +146,7 @@ func TestServedGatewayGCPServiceAccountA263(t *testing.T) {
 	}
 	defer func() { _ = peer.Close() }()
 	_ = peer.SetDeadline(time.Now().Add(20 * time.Second))
-	if _, err := io.WriteString(peer, "GET /storage/v1/b/owned-bucket/o/note?access_token=foreign&key=foreign HTTP/1.1\r\nHost: gateway\r\nAuthorization: Bearer foreign\r\nX-Goog-Api-Key: foreign\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(peer, "GET /storage/v1/b/owned-bucket/o/note?access_token=foreign&key=foreign HTTP/1.1\r\nHost: "+local+"\r\n"+tunnelHeader+"\r\nAuthorization: Bearer foreign\r\nX-Goog-Api-Key: foreign\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	replies := bufio.NewReader(peer)

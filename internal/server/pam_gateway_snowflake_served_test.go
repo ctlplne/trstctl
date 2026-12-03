@@ -77,7 +77,7 @@ func TestServedGatewaySnowflakeSQLAPISessionsA263(t *testing.T) {
 	}()
 	out, stop := f.connect(session.ID, session.Gateway.Ticket, fixtureClickHouseCommand.MatchString)
 	defer stop()
-	local := "127.0.0.1:" + fixtureClickHouseCommand.FindStringSubmatch(out)[1]
+	headerFile, tunnelHeader, local := fixtureHTTPTunnel(t, out)
 	sf.mu.Lock()
 	var user, pub string
 	for name, key := range sf.keys {
@@ -94,7 +94,7 @@ func TestServedGatewaySnowflakeSQLAPISessionsA263(t *testing.T) {
 	}
 	curl := func(path string, args ...string) (string, error) {
 		t.Helper()
-		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"--fail-with-body", "-sS", "http://" + local + path}, args...)...)
+		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"--fail-with-body", "-sS", "--header", "@" + headerFile, "http://" + local + path}, args...)...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.dir, "TMPDIR=" + f.dir}
 		data, err := cmd.CombinedOutput()
 		return string(data), err
@@ -186,7 +186,7 @@ func TestServedGatewaySnowflakeSQLAPISessionsA263(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, err := io.WriteString(conn, "GET /api/v2/statements/owned-handle HTTP/1.1\r\nHost: gateway\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(conn, "GET /api/v2/statements/owned-handle HTTP/1.1\r\nHost: "+local+"\r\n"+tunnelHeader+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	replies := bufio.NewReader(conn)

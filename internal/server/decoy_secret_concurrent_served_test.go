@@ -5,8 +5,10 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 )
@@ -30,8 +32,18 @@ func TestServedConcurrentDecoyRegistrationsMakeOneDecoyQ6L2(t *testing.T) {
 		go func() {
 			defer done.Done()
 			start.Wait()
-			statuses[i], _ = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/honeytokens/secrets", planter, fmt.Sprintf("q6l2-register-%d", i),
-				map[string]any{"secret_name": bait, "name": fmt.Sprintf("billing bait %d", i), "placement": "billing repo"})
+			// One client may hold only so many writes at once; a shed caller
+			// is told to retry (429) and does, with the same idempotency key.
+			for {
+				status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/honeytokens/secrets", planter, fmt.Sprintf("q6l2-register-%d", i),
+					map[string]any{"secret_name": bait, "name": fmt.Sprintf("billing bait %d", i), "placement": "billing repo"})
+				if status == http.StatusTooManyRequests && strings.Contains(string(body), "too many in-flight requests from this client") {
+					time.Sleep(20 * time.Millisecond)
+					continue
+				}
+				statuses[i] = status
+				return
+			}
 		}()
 	}
 	start.Done()

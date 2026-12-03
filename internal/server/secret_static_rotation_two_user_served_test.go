@@ -87,7 +87,7 @@ func (x *twoUserTarget) exec(statements ...string) {
 func (x *twoUserTarget) write(dsn string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
+	conn, err := pgx.Connect(ctx, pamPostgresClientDSN(x.t, dsn, x.adminDSN))
 	if err != nil {
 		return "", err
 	}
@@ -146,6 +146,8 @@ type twoUserOrdersApp struct {
 	// quiet stops the delivery reports (A238) the application otherwise sends
 	// after a version works: the retirement gate's evidence (A240).
 	quiet atomic.Bool
+	// clientDSN installs the fixture CA into the DSN read from the secret.
+	clientDSN func(string) string
 
 	mu        sync.Mutex
 	version   int
@@ -188,7 +190,7 @@ func (app *twoUserOrdersApp) tick(ctx context.Context) {
 		app.mu.Unlock()
 	}
 	if err == nil && version != app.version {
-		conn, err := pgx.Connect(ctx, value)
+		conn, err := pgx.Connect(ctx, app.clientDSN(value))
 		if err != nil {
 			app.fail(fmt.Sprintf("connect with version %d: %v", version, err))
 		} else {
@@ -308,8 +310,8 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 		TenantID: servedTestTenant, ID: twoUserProvider, Type: "postgresql",
 		AdminDSNRef: adminRef, Database: "postgres", Schema: "app",
 		UsernamePrefix: "trstctl", AllowedRoles: []string{twoUserRole}, MaxTTL: time.Hour.String(),
-		AllowStaticRotation: true,
-		RotationAccounts:    map[string][]string{twoUserRole: {twoUserAccountA, twoUserAccountB}},
+		AllowStaticRotation: true, DatabaseCAFileRoot: pamPostgresCARoot(t, pgDSN),
+		RotationAccounts: map[string][]string{twoUserRole: {twoUserAccountA, twoUserAccountB}},
 	}
 	if err := config.ValidateSecretIntegrations(config.SecretIntegrationsConfig{
 		DynamicProviders: []config.DynamicSecretProviderConfig{providerConfig},
@@ -379,7 +381,8 @@ func TestServedTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	_ = json.Unmarshal(body, &schedule)
 
 	app := &twoUserOrdersApp{token: seedScopedTokenSubject(t, h.store, h.tenant, "orders-app", "secrets:read"),
-		client: &http.Client{Timeout: 5 * time.Second}, writes: map[string]int{}}
+		client: &http.Client{Timeout: 5 * time.Second}, writes: map[string]int{},
+		clientDSN: func(dsn string) string { return pamPostgresClientDSN(t, dsn, pgDSN) }}
 	base := h.ts.URL
 	app.base.Store(&base)
 	appCtx, stopApp := context.WithCancel(ctx)

@@ -37,6 +37,7 @@ func plantServedDecoyLogin(t *testing.T, key string, opts ...func(*Deps)) served
 			TenantID: servedTestTenant, ID: "warehouse-pg", Type: "postgresql",
 			AdminDSNRef: adminRef, Database: "postgres", Schema: "public",
 			UsernamePrefix: "trstctl", AllowedRoles: []string{"readonly", "decoy"}, MaxTTL: time.Hour.String(),
+			DatabaseCAFileRoot: pamPostgresCARoot(t, pgDSN),
 		}
 		provider := newConfiguredDynamicProvider(cfg, map[string]bool{"readonly": true, "decoy": true}, time.Hour,
 			integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}, nil)
@@ -96,7 +97,7 @@ func TestServedDecoyLoginInAnotherDatabaseAlertsQ6L8(t *testing.T) {
 	if state, _ := servedDecoyState(t, h, planted.ID); state != "active" {
 		t.Fatalf("an unused decoy reads %q", state)
 	}
-	bait, err := pgx.Connect(ctx, strings.Replace(planted.DSN, "/"+planted.Database, "/postgres", 1))
+	bait, err := pgx.Connect(ctx, pamPostgresClientDSN(t, strings.Replace(planted.DSN, "/"+planted.Database, "/postgres", 1), lab.adminDSN))
 	if err != nil {
 		t.Fatalf("the bait could not log in to postgres, which PUBLIC can connect to: %v", err)
 	}
@@ -141,7 +142,7 @@ func TestServedDecoyLoginRetiresWhenItsLeaseEndsQ6L9(t *testing.T) {
 			t.Fatalf("decoy %s reads %q before its lease ends", decoy.ID, state)
 		}
 	}
-	bait, err := pgx.Connect(ctx, used.DSN)
+	bait, err := pgx.Connect(ctx, pamPostgresClientDSN(t, used.DSN, lab.adminDSN))
 	if err != nil {
 		t.Fatalf("the decoy DSN does not log in: %v", err)
 	}

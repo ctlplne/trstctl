@@ -824,10 +824,21 @@ func pamPostgresRoleValidUntil(t *testing.T, adminDSN, username string) time.Tim
 	return validUntil
 }
 
-func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
+// pamPostgresCARoot returns the directory holding the fixture CA named by the
+// administrator DSN's sslrootcert, which a provider needs as its CA file root.
+func pamPostgresCARoot(t *testing.T, adminDSN string) string {
 	t.Helper()
-	// Direct clients must install the fixture CA themselves. Issued credentials
-	// deliberately omit the control plane's local CA file path.
+	adminURL, err := url.Parse(adminDSN)
+	if err != nil || adminURL.Query().Get("sslrootcert") == "" {
+		t.Fatalf("fixture administrator DSN has no CA root: %v", err)
+	}
+	return filepath.Dir(adminURL.Query().Get("sslrootcert"))
+}
+
+// pamPostgresClientDSN installs the fixture CA into an issued credential's DSN.
+// Issued credentials deliberately omit the control plane's local CA file path.
+func pamPostgresClientDSN(t *testing.T, dsn, adminDSN string) string {
+	t.Helper()
 	credentialURL, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -839,9 +850,15 @@ func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
 	query := credentialURL.Query()
 	query.Set("sslrootcert", adminURL.Query().Get("sslrootcert"))
 	credentialURL.RawQuery = query.Encode()
+	return credentialURL.String()
+}
+
+func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
+	t.Helper()
+	clientDSN := pamPostgresClientDSN(t, dsn, adminDSN)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, credentialURL.String())
+	conn, err := pgx.Connect(ctx, clientDSN)
 	if err != nil {
 		if wantOK {
 			t.Fatalf("connect with PAM postgres credential: %v", err)

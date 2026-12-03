@@ -34,6 +34,7 @@ func TestServedDecoyDatabaseLoginAlertsOnUseQ6(t *testing.T) {
 			TenantID: servedTestTenant, ID: "warehouse-pg", Type: "postgresql",
 			AdminDSNRef: adminRef, Database: "postgres", Schema: "public",
 			UsernamePrefix: "trstctl", AllowedRoles: []string{"readonly", "decoy"}, MaxTTL: time.Hour.String(),
+			DatabaseCAFileRoot: pamPostgresCARoot(t, pgDSN),
 		}
 		provider := newConfiguredDynamicProvider(cfg, map[string]bool{"readonly": true, "decoy": true}, time.Hour,
 			integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}, nil)
@@ -138,7 +139,7 @@ func TestServedDecoyDatabaseLoginAlertsOnUseQ6(t *testing.T) {
 	}
 
 	// The bait reaches nothing but its own empty database.
-	baitOnPostgres, err := pgx.Connect(ctx, strings.Replace(planted.DSN, "/"+planted.Database, "/postgres", 1))
+	baitOnPostgres, err := pgx.Connect(ctx, pamPostgresClientDSN(t, strings.Replace(planted.DSN, "/"+planted.Database, "/postgres", 1), pgDSN))
 	if err == nil {
 		_, readErr := baitOnPostgres.Exec(ctx, `SELECT count(*) FROM public.pam_smoke`)
 		_ = baitOnPostgres.Close(ctx)
@@ -147,7 +148,7 @@ func TestServedDecoyDatabaseLoginAlertsOnUseQ6(t *testing.T) {
 		}
 	}
 	// Using the bait as found raises exactly one critical alert.
-	bait, err := pgx.Connect(ctx, planted.DSN)
+	bait, err := pgx.Connect(ctx, pamPostgresClientDSN(t, planted.DSN, pgDSN))
 	if err != nil {
 		t.Fatalf("the decoy DSN does not log in: %v", err)
 	}
@@ -177,7 +178,7 @@ func TestServedDecoyDatabaseLoginAlertsOnUseQ6(t *testing.T) {
 		listed.Items[0].TriggerPath != "postgres/"+planted.Database {
 		t.Fatalf("decoy logins = %s (HTTP %d)", body, status)
 	}
-	again, err := pgx.Connect(ctx, planted.DSN)
+	again, err := pgx.Connect(ctx, pamPostgresClientDSN(t, planted.DSN, pgDSN))
 	if err == nil {
 		_ = again.Close(ctx)
 	}

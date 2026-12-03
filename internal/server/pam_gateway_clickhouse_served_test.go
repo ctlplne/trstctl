@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -78,7 +79,24 @@ func startPAMClickHouse(t *testing.T, note string) (pamClickHouse, DynamicSecret
 	return ch, registry
 }
 
-var fixtureClickHouseCommand = regexp.MustCompile(`curl http://127\.0\.0\.1:(\d+)/`)
+// fixtureClickHouseCommand matches the HTTP tunnel command the CLI prints: stock
+// curl reads the tunnel's local capability header from a private file.
+var fixtureClickHouseCommand = regexp.MustCompile(`curl (?:--[a-z-]+ )*--header @'?([^'\s]+)'? http://127\.0\.0\.1:(\d+)/`)
+
+// fixtureHTTPTunnel reads the CLI's tunnel output: the header file curl is told
+// to send, the capability header line inside it, and the tunnel's local address.
+func fixtureHTTPTunnel(t *testing.T, out string) (headerFile, header, local string) {
+	t.Helper()
+	match := fixtureClickHouseCommand.FindStringSubmatch(out)
+	if match == nil {
+		t.Fatalf("no HTTP tunnel command in the CLI output: %s", out)
+	}
+	raw, err := os.ReadFile(match[1]) // #nosec G304 -- the CLI's own private tunnel header file named in its output (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return match[1], strings.TrimSpace(string(raw)), "127.0.0.1:" + match[2]
+}
 
 // clickhouseSessionUsers lists the per-session users the provider created.
 func clickhouseSessionUsers(t *testing.T, ch pamClickHouse) []string {
@@ -110,7 +128,7 @@ func TestServedGatewayClickHouseSessionsA256(t *testing.T) {
 	}
 	tunnelOut, stopTunnel := f.connect(session.ID, session.Gateway.Ticket, fixtureClickHouseCommand.MatchString)
 	defer stopTunnel()
-	local := "127.0.0.1:" + fixtureClickHouseCommand.FindStringSubmatch(tunnelOut)[1]
+	headerFile, tunnelHeader, local := fixtureHTTPTunnel(t, tunnelOut)
 	users := clickhouseSessionUsers(t, f.clickhouse)
 	if len(users) != 1 {
 		t.Fatalf("session users = %v, want the session's one", users)
@@ -122,7 +140,7 @@ func TestServedGatewayClickHouseSessionsA256(t *testing.T) {
 		}
 	}
 	curl := func(args ...string) string {
-		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"-sS", "http://" + local + "/"}, args...)...) // #nosec G204 G702 -- the stock curl against the test's own tunnel (CWE-78)
+		cmd := exec.CommandContext(f.ctx, "curl", append([]string{"-sS", "--header", "@" + headerFile, "http://" + local + "/"}, args...)...) // #nosec G204 G702 -- the stock curl against the test's own tunnel (CWE-78)
 		out, _ := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out))
 	}
@@ -151,7 +169,7 @@ func TestServedGatewayClickHouseSessionsA256(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if _, err := io.WriteString(conn, "GET /?query=SELECT%201 HTTP/1.1\r\nHost: gateway\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(conn, "GET /?query=SELECT%201 HTTP/1.1\r\nHost: "+local+"\r\n"+tunnelHeader+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	replies := bufio.NewReader(conn)

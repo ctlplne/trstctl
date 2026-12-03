@@ -32,6 +32,7 @@ func TestServedDecoyStatisticsResetRecordsAGapQ6L7(t *testing.T) {
 			TenantID: servedTestTenant, ID: "q6l7-pg", Type: "postgresql",
 			AdminDSNRef: adminRef, Database: "postgres", Schema: "public",
 			UsernamePrefix: "trstctl", AllowedRoles: []string{"readonly", "decoy"}, MaxTTL: time.Hour.String(),
+			DatabaseCAFileRoot: pamPostgresCARoot(t, pgDSN),
 		}
 		provider := newConfiguredDynamicProvider(cfg, map[string]bool{"readonly": true, "decoy": true}, time.Hour,
 			integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}, nil)
@@ -122,7 +123,7 @@ func TestServedDecoyStatisticsResetRecordsAGapQ6L7(t *testing.T) {
 	}
 
 	// A use after the reset still triggers the decoy.
-	bait, err := pgx.Connect(ctx, planted.DSN)
+	bait, err := pgx.Connect(ctx, pamPostgresClientDSN(t, planted.DSN, pgDSN))
 	if err != nil {
 		t.Fatalf("the decoy DSN does not log in: %v", err)
 	}

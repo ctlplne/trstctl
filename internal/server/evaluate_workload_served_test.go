@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,11 +19,7 @@ import (
 // socket's own validation refusing the token for another audience — and its
 // forced failure is reported as a failure.
 func TestServedEvaluateWorkloadJourneyA249(t *testing.T) {
-	socketDir, err := os.MkdirTemp("", "trstctl-a249-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socketDir := canonicalServedSPIFFESocketDir(t, "trstctl-a249-")
 	socket := filepath.Join(socketDir, "w.sock")
 	h := newOperatingServedHarness(t, config.Protocols{
 		SPIFFE: config.SPIFFEProtocol{

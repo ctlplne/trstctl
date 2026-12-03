@@ -34,7 +34,12 @@ func newIncidentLab(t *testing.T, name string) evaluate.Options {
 	ctx := t.Context()
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost},
 		[]string{"connector.deploy", agentJobKindEndpointRenew, agentrelay.KindEndpointContain},
-		func(d *Deps) { d.AuditSigningKey = testAuditSigningKey(t) })
+		func(d *Deps) {
+			d.AuditSigningKey = testAuditSigningKey(t)
+			// The lab listener is on loopback, so the discovery scan needs the
+			// operator's private egress ceiling.
+			d.CBOMPrivateEgressCIDRs = []string{"127.0.0.1/32"}
+		})
 
 	root := t.TempDir()
 	certPath, keyPath, stopFile := filepath.Join(root, "listener.crt"), filepath.Join(root, "listener.key"), filepath.Join(root, "stopped")
@@ -137,8 +142,8 @@ func newIncidentLab(t *testing.T, name string) evaluate.Options {
 	}()
 	t.Cleanup(func() { stopPump(); pumping.Wait() })
 
-	token := seedScopedTokenSubject(t, h.store, h.tenant, "design-partner", "*")
-	return evaluate.Options{Server: h.ts.URL, Token: token, HTTPClient: h.ts.Client(), DeploymentTarget: target.ID,
+	token := seedScopedTokenSubject(t, h.store, h.tenant, "design-partner", "*", "egress:private")
+	return evaluate.Options{PrivateEgressCIDRs: []string{"127.0.0.1/32"}, Server: h.ts.URL, Token: token, HTTPClient: h.ts.Client(), DeploymentTarget: target.ID,
 		Journeys: []string{evaluate.JourneyCertificate, evaluate.JourneyIncident},
 		Timeout:  45 * time.Second, PollInterval: 100 * time.Millisecond}
 }

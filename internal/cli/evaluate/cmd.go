@@ -78,6 +78,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	forceFailure := fs.String("force-failure", "", "a journey whose one step expects what did not happen")
 	sshPrincipal := fs.String("ssh-principal", config.DefaultEvalSSHUserPrincipal, "the SSH journey's certificate principal; one protocols.ssh_user_principals lists")
 	workloadSocket := fs.String("workload-socket", getenv("SPIFFE_ENDPOINT_SOCKET"), "the Workload API socket the workload journey dials (default $SPIFFE_ENDPOINT_SOCKET)")
+	privateEgress := fs.String("private-egress-cidrs", "", "exact private CIDRs (comma-separated) the control plane may dial to scan the endpoint; needs an egress:private token and the operator's CBOM ceiling")
 	cycles := fs.Int("cycles", 1, "how many times to run the journeys, unattended")
 	interval := fs.Duration("interval", 5*time.Minute, "the wait between cycles")
 	recoveryTimeout := fs.Duration("recovery-timeout", 10*time.Minute, "how long to wait for the control plane to answer /readyz after an outage")
@@ -116,7 +117,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	pack, err := Evaluate(ctx, Options{Server: *server, Token: token, HTTPClient: client, DeploymentTarget: *target,
 		Endpoint: *endpoint, Name: *name, Owner: *owner, Profile: *profile, Timeout: *timeout,
-		Journeys: journeys, ForceFailure: strings.TrimSpace(*forceFailure), SSHPrincipal: *sshPrincipal, WorkloadSocket: *workloadSocket,
+		Journeys: journeys, ForceFailure: strings.TrimSpace(*forceFailure), SSHPrincipal: *sshPrincipal, WorkloadSocket: *workloadSocket, PrivateEgressCIDRs: splitList(*privateEgress),
 		Cycles: *cycles, Interval: *interval, RecoveryTimeout: *recoveryTimeout})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
@@ -246,4 +247,15 @@ func runVerify(args []string, stdout, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stdout, "verified: evaluation pack signed by key %s, generated %s\n", kid, pack.GeneratedAt.UTC().Format(time.RFC3339))
 	report(stdout, pack)
 	return nil
+}
+
+// splitList reads a comma-separated flag value, dropping blanks.
+func splitList(list string) []string {
+	var out []string
+	for _, item := range strings.Split(list, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

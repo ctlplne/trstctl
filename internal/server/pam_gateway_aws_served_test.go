@@ -11,9 +11,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,39 +25,94 @@ import (
 	"trstctl.com/trstctl/internal/config"
 )
 
-var fixtureAWSCommand = regexp.MustCompile(`aws --no-sign-request --endpoint-url http://127\.0\.0\.1:(\d+)`)
+// The CLI prints a capability-bearing command: a private shared-credentials
+// file that carries the per-session local tunnel capability, the profile that
+// names it, and the loopback endpoint. The stock client is run exactly so.
+var fixtureAWSCommand = regexp.MustCompile(`AWS_SHARED_CREDENTIALS_FILE='?([^'\s]+)'? aws --profile trstctl-tunnel --endpoint-url http://127\.0\.0\.1:(\d+) `)
 
-// The CLI tunnel deliberately binds host loopback. On Linux, a bridge
-// container's host.docker.internal resolves to the bridge address, which
-// cannot reach that listener. A short-lived client in the host network can.
-func a263StockAWSViaTunnel(target, port string, args ...string) (string, error) {
-	endpointHost := "host.docker.internal"
-	if runtime.GOOS == "linux" {
-		endpointHost = "127.0.0.1"
+const a263ClientCredentialsPath = "/tmp/a263-tunnel-credentials" // #nosec G101 -- a file path inside the test container, not a credential (CWE-798)
+
+// fixtureAWSTunnel parses the printed command and reads the capability from
+// the private credentials file the CLI wrote for the operator.
+func fixtureAWSTunnel(t *testing.T, out string) (credentialsFile, capability, port string) {
+	t.Helper()
+	match := fixtureAWSCommand.FindStringSubmatch(out)
+	if match == nil {
+		t.Fatalf("no AWS tunnel command in the CLI output: %s", out)
 	}
-	awsArgs := append([]string{"--no-sign-request", "--region", "us-east-1", "--endpoint-url", "http://" + endpointHost + ":" + port}, args...)
-	if runtime.GOOS == "linux" {
-		cmd := exec.Command("docker", append([]string{"run", "--rm", "--network", "host", "--entrypoint", "aws", a202LocalStackImage}, awsArgs...)...) // #nosec G204 G702 -- pinned local fixture image, fixed stock client, and loopback endpoint (CWE-78)
-		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
+	raw, err := os.ReadFile(match[1]) // #nosec G304 -- the CLI's own private tunnel credentials file named in its output (CWE-22)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return a201Exec(target, append([]string{"aws"}, awsArgs...)...)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if value, ok := strings.CutPrefix(line, "aws_session_token = "); ok {
+			capability = strings.TrimSpace(value)
+		}
+	}
+	if len(capability) != 64 || !strings.Contains(string(raw), "[trstctl-tunnel]") {
+		t.Fatal("AWS tunnel credentials file does not carry a local capability")
+	}
+	return match[1], capability, match[2]
 }
 
-func a263ReadObjectViaTunnel(target, port string) (string, error) {
+// a263RunAWSClient runs a fixed sh script that uses the stock aws CLI the way
+// the CLI's printed command does (profile from the capability file, the
+// ambient AWS_* variables unset). The tunnel binds host loopback. On Linux a
+// bridge container's host.docker.internal cannot reach it, so a short-lived
+// host-network container is used, as the host user so the tunnel's same-user
+// peer check holds. On Docker Desktop the target container's connections
+// arrive through the VM proxy from the host user.
+func a263RunAWSClient(target, credentialsFile, port, script string) (string, error) {
 	if runtime.GOOS == "linux" {
-		// port came from fixtureAWSCommand's decimal-only capture. The fixed
-		// script reads the fetched file inside the same short-lived container.
-		script := "aws --no-sign-request --region us-east-1 --endpoint-url http://127.0.0.1:" + port +
-			" s3api get-object --bucket a263-gateway --key note /tmp/a263-client-note >/dev/null && cat /tmp/a263-client-note"
-		cmd := exec.Command("docker", "run", "--rm", "--network", "host", "--entrypoint", "sh", a202LocalStackImage, "-c", script) // #nosec G204 G702 -- fixed script, pinned image, and digits-only owned listener port (CWE-78)
+		// #nosec G204 G702 -- pinned local fixture image, fixed script, host-owned credentials file (CWE-78)
+		cmd := exec.Command("docker", "run", "--rm", "--network", "host", "--user", strconv.Itoa(os.Getuid())+":"+strconv.Itoa(os.Getgid()),
+			"-v", credentialsFile+":"+a263ClientCredentialsPath+":ro", "--entrypoint", "sh", a202LocalStackImage, "-c", strings.ReplaceAll(script, "HOST", "127.0.0.1"))
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
-	if _, err := a263StockAWSViaTunnel(target, port, "s3api", "get-object", "--bucket", "a263-gateway", "--key", "note", "/tmp/a263-client-note"); err != nil {
-		return "", err
+	if out, err := exec.Command("docker", "cp", credentialsFile, target+":"+a263ClientCredentialsPath).CombinedOutput(); err != nil { // #nosec G204 -- fixed docker tool, test-owned container and CLI-written credentials file (CWE-78)
+		return string(out), err
 	}
-	return a201Exec(target, "cat", "/tmp/a263-client-note")
+	// The printed endpoint is 127.0.0.1, and the tunnel refuses any other Host
+	// header, so the client must keep that endpoint. The container's loopback is
+	// not the host's: a transport-only forwarder inside the container carries the
+	// client's bytes unchanged from its 127.0.0.1:port to the host listener.
+	forward := "import socket,threading,sys\n" +
+		"def pipe(a,b):\n  try:\n    while True:\n      d=a.recv(65536)\n      if not d: break\n      b.sendall(d)\n  except OSError: pass\n  finally:\n    for c in (a,b):\n      try: c.shutdown(socket.SHUT_RDWR)\n      except OSError: pass\n" +
+		"l=socket.socket(); l.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); l.bind((\"127.0.0.1\",int(sys.argv[1]))); l.listen(8)\n" +
+		"while True:\n  c,_=l.accept(); u=socket.create_connection((\"host.docker.internal\",int(sys.argv[1])))\n  threading.Thread(target=pipe,args=(c,u),daemon=True).start(); threading.Thread(target=pipe,args=(u,c),daemon=True).start()\n"
+	wrapped := "python3 -c '" + forward + "' " + port + " & forwarder=$!; sleep 1; " + strings.ReplaceAll(script, "HOST", "127.0.0.1") + "; status=$?; kill $forwarder; exit $status"
+	return a201Exec(target, "sh", "-c", wrapped)
+}
+
+// a263AWSScript builds the stock client command line for the given aws arguments.
+func a263AWSScript(port string, args string) string {
+	return "env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=" + a263ClientCredentialsPath +
+		" aws --profile trstctl-tunnel --region us-east-1 --endpoint-url http://HOST:" + port + " " + args
+}
+
+func a263StockAWSViaTunnel(target, credentialsFile, port string, args ...string) (string, error) {
+	return a263RunAWSClient(target, credentialsFile, port, a263AWSScript(port, strings.Join(args, " ")))
+}
+
+func a263ReadObjectViaTunnel(target, credentialsFile, port string) (string, error) {
+	// port came from fixtureAWSCommand's decimal-only capture; the rest is fixed.
+	script := a263AWSScript(port, "s3api get-object --bucket a263-gateway --key note /tmp/a263-client-note >/dev/null && cat /tmp/a263-client-note")
+	return a263RunAWSClient(target, credentialsFile, port, script)
+}
+
+// a263RefusedWithoutCapability proves the tunnel answers a request that lacks
+// the per-session capability with a refusal, not target data.
+func a263RefusedWithoutCapability(t *testing.T, port, path string) {
+	t.Helper()
+	response, err := http.Get("http://127.0.0.1:" + port + path) // #nosec G107 G704 -- the test-owned loopback tunnel (CWE-918)
+	if err != nil {
+		return // a closed connection is also a refusal
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 400 || response.StatusCode >= 500 {
+		t.Fatalf("tunnel request without the session capability = %d, want a 4xx refusal", response.StatusCode)
+	}
 }
 
 // A263 native LocalStack AssumeRole/S3 wire proof. LocalStack does not enforce
@@ -156,12 +213,13 @@ func TestServedGatewayAWSSTSAccountA263(t *testing.T) {
 	if err != nil || !strings.HasPrefix(line, "DENY ") {
 		t.Fatal("wrong AWS gateway ticket admitted")
 	}
-	port := fixtureAWSCommand.FindStringSubmatch(out)[1]
+	credentialsFile, capability, port := fixtureAWSTunnel(t, out)
+	a263RefusedWithoutCapability(t, port, "/a263-gateway/note")
 	if !strings.Contains(out, "--region us-east-1 s3") {
 		t.Fatal("CLI omitted the frozen reviewed signing scope")
 	}
 
-	result, err := a263ReadObjectViaTunnel(target, port)
+	result, err := a263ReadObjectViaTunnel(target, credentialsFile, port)
 	if err != nil {
 		t.Fatalf("stock AWS CLI without a credential: %v %s", err, result)
 	}
@@ -191,7 +249,7 @@ func TestServedGatewayAWSSTSAccountA263(t *testing.T) {
 	}
 	defer func() { _ = peer.Close() }()
 	_ = peer.SetDeadline(time.Now().Add(20 * time.Second))
-	if _, err := io.WriteString(peer, "GET /a263-gateway/note HTTP/1.1\r\nHost: gateway\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(peer, "GET /a263-gateway/note HTTP/1.1\r\nHost: 127.0.0.1:"+port+"\r\nX-Amz-Security-Token: "+capability+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	replies := bufio.NewReader(peer)
@@ -248,8 +306,9 @@ func TestServedGatewayAWSSTSAccountA263(t *testing.T) {
 	if !strings.Contains(stsOut, "--region us-east-1 sts") {
 		t.Fatal("STS CLI omitted its reviewed signing scope")
 	}
-	stsPort := fixtureAWSCommand.FindStringSubmatch(stsOut)[1]
-	identity, err := a263StockAWSViaTunnel(target, stsPort, "sts", "get-caller-identity")
+	stsCredentials, _, stsPort := fixtureAWSTunnel(t, stsOut)
+	a263RefusedWithoutCapability(t, stsPort, "/")
+	identity, err := a263StockAWSViaTunnel(target, stsCredentials, stsPort, "sts", "get-caller-identity")
 	if err != nil || !strings.Contains(identity, "assumed-role/a263-reader/") {
 		t.Fatal("stock STS CLI did not authenticate as its issued role")
 	}

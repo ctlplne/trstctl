@@ -100,6 +100,10 @@ type Options struct {
 	ForceFailure string
 	// SSHPrincipal is the SSH journey's principal.
 	SSHPrincipal string
+	// PrivateEgressCIDRs are the exact private ranges the control plane may dial
+	// to scan the endpoint, for a lab on a private address. The operator's CBOM
+	// private egress ceiling and the token's egress:private scope still apply.
+	PrivateEgressCIDRs []string
 	// WorkloadSocket is the Workload API socket the workload journey dials as
 	// a workload on this host.
 	WorkloadSocket string
@@ -398,7 +402,12 @@ func (j *journey) discover(ctx context.Context, s *Step) error {
 		ObservedAssetIDs []string `json:"observed_asset_ids"`
 	}
 	endpoint := j.pack.Target.Endpoint
-	if err := j.api.post(ctx, "/api/v1/cbom/scans", map[string]any{"tls_endpoints": []string{endpoint}}, j.key("discovery"), &scan); err != nil {
+	scanRequest := map[string]any{"tls_endpoints": []string{endpoint}}
+	if len(j.opts.PrivateEgressCIDRs) > 0 {
+		scanRequest["allow_private_endpoint"] = true
+		scanRequest["private_egress_cidrs"] = j.opts.PrivateEgressCIDRs
+	}
+	if err := j.api.post(ctx, "/api/v1/cbom/scans", scanRequest, j.key("discovery"), &scan); err != nil {
 		return fmt.Errorf("the control plane could not scan %s: %w", endpoint, err)
 	}
 	if scan.Report.Failed > 0 || len(scan.ObservedAssetIDs) == 0 {
