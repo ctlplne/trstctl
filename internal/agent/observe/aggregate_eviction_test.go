@@ -10,7 +10,7 @@ import (
 
 func plaintextEvent(n int, at time.Time) Event {
 	return Event{
-		Server: netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, byte(n >> 8), byte(n)}), 80),
+		Server: netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, byte(n >> 8), byte(n)}), 80), // #nosec G115 -- test index stays below 65536 (CWE-190)
 		Client: netip.MustParseAddr("192.0.2.1"), At: at,
 		Obs: Observation{Plaintext: true, PlaintextKind: "http"},
 	}

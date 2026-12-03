@@ -33,7 +33,7 @@ func TestC0274PrepareSocketRefusesLinksAndForeignFiles(t *testing.T) {
 	// A symlink at the socket directory is followed by Lstat: refused, and the
 	// directory it points at keeps its mode.
 	target := filepath.Join(base, "target")
-	if err := os.Mkdir(target, 0o755); err != nil {
+	if err := os.Mkdir(target, 0o755); err != nil { // #nosec G301 -- the test sets a loose mode to prove the refusal (CWE-276)
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "run")
@@ -82,7 +82,7 @@ func TestC0274PrepareSocketRefusesLinksAndForeignFiles(t *testing.T) {
 
 	// A directory open to other users is closed to 0700 when the agent owns it.
 	open := filepath.Join(base, "open")
-	if err := os.Mkdir(open, 0o755); err != nil {
+	if err := os.Mkdir(open, 0o755); err != nil { // #nosec G301 -- the test sets a loose mode to prove the refusal (CWE-276)
 		t.Fatal(err)
 	}
 	if err := PrepareSocket(filepath.Join(open, "w.sock")); err != nil {

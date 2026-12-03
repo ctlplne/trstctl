@@ -200,7 +200,7 @@ func ecACMEKey(crv, x, y string) (*ACMEKey, error) {
 		ecPub: pub,
 		// RFC 7638 §3.2: EC required members are crv, kty, x, y (lexicographic order).
 		thumbInput: fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, crv,
-			b64.EncodeToString(pub.X.FillBytes(make([]byte, size))), b64.EncodeToString(pub.Y.FillBytes(make([]byte, size)))),
+			b64.EncodeToString(new(big.Int).SetBytes(xb).FillBytes(make([]byte, size))), b64.EncodeToString(new(big.Int).SetBytes(yb).FillBytes(make([]byte, size)))),
 	}, nil
 }
 

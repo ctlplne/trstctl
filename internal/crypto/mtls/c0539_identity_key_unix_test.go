@@ -22,7 +22,7 @@ func TestC0539IdentityKeyFileCustody(t *testing.T) {
 	keyPath, certPath := filepath.Join(dir, "agent.key"), filepath.Join(dir, "agent.crt")
 
 	// An existing 0644 file is replaced by a 0600 one.
-	if err := os.WriteFile(keyPath, []byte("old"), 0o644); err != nil {
+	if err := os.WriteFile(keyPath, []byte("old"), 0o644); err != nil { // #nosec G306 -- the test sets a loose mode to prove the refusal (CWE-276)
 		t.Fatal(err)
 	}
 	if err := id.Save(keyPath, certPath); err != nil {
@@ -34,7 +34,7 @@ func TestC0539IdentityKeyFileCustody(t *testing.T) {
 
 	// A symlink at the key path is replaced, and its target is untouched.
 	target := filepath.Join(dir, "victim")
-	if err := os.WriteFile(target, []byte("victim"), 0o644); err != nil {
+	if err := os.WriteFile(target, []byte("victim"), 0o644); err != nil { // #nosec G306 -- the test sets a loose mode to prove the refusal (CWE-276)
 		t.Fatal(err)
 	}
 	if err := os.Remove(keyPath); err != nil {
@@ -46,7 +46,7 @@ func TestC0539IdentityKeyFileCustody(t *testing.T) {
 	if err := id.Save(keyPath, certPath); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(target); string(b) != "victim" {
+	if b, _ := os.ReadFile(target); string(b) != "victim" { // #nosec G304 -- the test's own temp directory (CWE-22)
 		t.Fatalf("Save wrote through a symlink: %q", b)
 	}
 	if fi, err := os.Lstat(keyPath); err != nil || !fi.Mode().IsRegular() {
@@ -58,7 +58,7 @@ func TestC0539IdentityKeyFileCustody(t *testing.T) {
 	}
 
 	// A key other accounts can read, or a link, is refused on load.
-	if err := os.Chmod(keyPath, 0o644); err != nil {
+	if err := os.Chmod(keyPath, 0o644); err != nil { // #nosec G302 -- the test sets a loose mode to prove the refusal (CWE-276)
 		t.Fatal(err)
 	}
 	if _, err := LoadAgentIdentity("agent-c0539", keyPath, certPath); err == nil || !strings.Contains(err.Error(), "other accounts") {

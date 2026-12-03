@@ -83,11 +83,11 @@ func (c realCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityI
 }
 
 func (c realCustody) SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
-	return c.Client.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
+	return c.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
 }
 
 func (c substitutingCustody) SignWorkloadHeldSuccessor(ctx context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
-	return c.Client.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
+	return c.SignPCASWorkloadHeldSuccessor(ctx, fields, coSignature)
 }
 
 // TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation drives the workload-held

@@ -44,7 +44,7 @@ func TestExternalPostgresDSNRequiresTLSOffLoopback(t *testing.T) {
 }
 
 func TestLoadRefusesAPlaintextExternalPostgresDSN(t *testing.T) {
-	env := map[string]string{
+	env := map[string]string{ // #nosec G101 -- fixture DSN, not a credential (CWE-798)
 		"TRSTCTL_POSTGRES_MODE": "external",
 		"TRSTCTL_POSTGRES_DSN":  "postgres://u:p@db.internal:5432/trstctl?sslmode=disable",
 	}

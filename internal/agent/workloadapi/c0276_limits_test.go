@@ -21,7 +21,6 @@ import (
 // blockingUpstream holds every call until released.
 type blockingUpstream struct {
 	release chan struct{}
-	calls   sync.WaitGroup
 }
 
 func (b *blockingUpstream) FetchWorkloadSVID(ctx context.Context, _ []byte, _, _ []string) (*workloadapi.SVIDSet, error) {

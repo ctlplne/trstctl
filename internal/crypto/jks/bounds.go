@@ -45,7 +45,7 @@ func checkJKSBounds(data []byte) error {
 		switch tag {
 		case 1:
 			r.skip(8)
-			r.skip(int(min(uint64(r.u32()), uint64(len(data))+1)))
+			r.skip(int(min(uint64(r.u32()), uint64(len(data))+1))) // #nosec G115 -- clamped to the file length plus one (CWE-190)
 			n := r.u32()
 			if n > jksMaxChain {
 				return errors.New("jks: key entry declares too long a certificate chain")
@@ -79,5 +79,5 @@ func skipJKSCertificate(r *jceksReader, version uint32) {
 	if version == 2 {
 		skipUTF(r)
 	}
-	r.skip(int(min(uint64(r.u32()), uint64(len(r.b))+1)))
+	r.skip(int(min(uint64(r.u32()), uint64(len(r.b))+1))) // #nosec G115 -- clamped to the file length plus one (CWE-190)
 }
