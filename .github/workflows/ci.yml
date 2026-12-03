@@ -429,6 +429,7 @@ jobs:
           bash scripts/ci/verify-branch-protection_selftest.sh
           bash scripts/ci/verify-required-checks_selftest.sh
           bash scripts/ci/verify-scheduled-gates_selftest.sh
+          python3 scripts/ci/verify_web_vitest_blobs_test.py
           bash scripts/ci/profile-zlint_selftest.sh
           bash scripts/ci/check-compose-images-pinned_selftest.sh
           bash scripts/ci/install-web-deps_selftest.sh
@@ -2152,14 +2153,59 @@ jobs:
       - name: Fault-injection suite
         run: make chaos
 
+  web-test-shards:
+    name: web coverage / shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test and collect coverage for this shard
+        env:
+          TRSTCTL_WEB_COVERAGE_SHARD: "1"
+        run: npm run test:coverage -- --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile.blob="${RUNNER_TEMP}/web-vitest-shard-${{ matrix.shard }}.json"
+
+      - name: Upload this shard's test and coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-vitest-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/web-vitest-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
   web:
     name: web ui (typecheck / test / build)
+    needs: [web-test-shards]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     defaults:
       run:
         working-directory: web
     steps:
+      - name: Require every web coverage shard
+        env:
+          SHARD_RESULT: ${{ needs.web-test-shards.result }}
+        run: test "$SHARD_RESULT" = success
+
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
@@ -2219,8 +2265,17 @@ jobs:
       - name: Type-check
         run: npm run typecheck
 
-      - name: Test (Vitest + axe accessibility + coverage)
-        run: npm run test:coverage
+      - name: Download web test and coverage reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: web-vitest-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/web-vitest-blobs
+
+      - name: Merge complete Vitest, axe, and coverage results
+        run: |
+          python3 ../scripts/ci/verify_web_vitest_blobs.py "$RUNNER_TEMP/web-vitest-blobs" 4
+          ./node_modules/.bin/vitest --merge-reports="$RUNNER_TEMP/web-vitest-blobs" --coverage --reporter=default
 
       - name: Accessibility evidence receipt
         working-directory: .

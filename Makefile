@@ -255,6 +255,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@bash scripts/ci/seed-bundled-pg-archive_selftest.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/seed-pg-legacy-cache_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/wait_outbox_terminal_test.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
 	@set -euo pipefail; $(TEST_PACKAGE_LIST) | \

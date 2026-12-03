@@ -113,8 +113,8 @@ export default defineConfig({
     // graph and many files run axe. On the supported audit host, Vitest's
     // CPU-sized default produced 76 false failures, mostly five-second
     // timeouts; the same 156 files passed 670/670 with one worker. Keep the
-    // release gate inside that measured memory/CPU envelope. CI can shard the
-    // command across jobs later, but each shard must retain this bound.
+    // release gate inside that measured memory/CPU envelope. Each CI shard
+    // retains this bound, and the required merge checks the full coverage.
     maxWorkers: 1,
     setupFiles: [path.resolve(webRoot, "src/test/setup.ts")],
     css: false,
@@ -143,48 +143,53 @@ export default defineConfig({
         "web/src/vite-env.d.ts",
         "web/src/test/**",
       ],
-      thresholds: {
-        lines: 75,
-        statements: 75,
-        functions: 65,
-        branches: 70,
-        "web/src/lib/api.ts": {
-          lines: 80,
-          statements: 80,
-          functions: 40,
-          branches: 75,
-        },
-        "web/scripts/gen-api-types.mjs": {
-          lines: 70,
-          statements: 70,
-          functions: 65,
-          branches: 60,
-        },
-        "web/src/auth/AuthProvider.tsx": {
-          lines: 80,
-          statements: 80,
-          functions: 60,
-          branches: 70,
-        },
-        "web/src/components/AppShell.tsx": {
-          lines: 95,
-          statements: 95,
-          functions: 95,
-          branches: 95,
-        },
-        "web/src/pages/Identities.tsx": {
-          lines: 90,
-          statements: 90,
-          functions: 90,
-          branches: 70,
-        },
-        "web/src/__tests__/security_sinks.test.ts": {
-          lines: 75,
-          statements: 75,
-          functions: 95,
-          branches: 60,
-        },
-      },
+      // Shards collect coverage separately; only the required merged run
+      // compares the complete result with these unchanged thresholds.
+      thresholds:
+        process.env.TRSTCTL_WEB_COVERAGE_SHARD === "1"
+          ? undefined
+          : {
+              lines: 75,
+              statements: 75,
+              functions: 65,
+              branches: 70,
+              "web/src/lib/api.ts": {
+                lines: 80,
+                statements: 80,
+                functions: 40,
+                branches: 75,
+              },
+              "web/scripts/gen-api-types.mjs": {
+                lines: 70,
+                statements: 70,
+                functions: 65,
+                branches: 60,
+              },
+              "web/src/auth/AuthProvider.tsx": {
+                lines: 80,
+                statements: 80,
+                functions: 60,
+                branches: 70,
+              },
+              "web/src/components/AppShell.tsx": {
+                lines: 95,
+                statements: 95,
+                functions: 95,
+                branches: 95,
+              },
+              "web/src/pages/Identities.tsx": {
+                lines: 90,
+                statements: 90,
+                functions: 90,
+                branches: 70,
+              },
+              "web/src/__tests__/security_sinks.test.ts": {
+                lines: 75,
+                statements: 75,
+                functions: 95,
+                branches: 60,
+              },
+            },
     },
   },
 });
