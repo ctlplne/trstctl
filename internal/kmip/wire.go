@@ -326,7 +326,7 @@ func (s *Server) handleGet(ctx context.Context, clientCertDER []byte, payload TT
 	if err != nil {
 		return wireResponseItem{}, err
 	}
-	if objectType, ok := s.objectType(id); ok && objectType != ObjectSymmetricKey {
+	if objectType, ok := s.objectType(ctx, clientCertDER, id); ok && objectType != ObjectSymmetricKey {
 		return s.handleGetKey(ctx, clientCertDER, id, payload)
 	}
 	obj, err := s.GetObject(ctx, clientCertDER, id)

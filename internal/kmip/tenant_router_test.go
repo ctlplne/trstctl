@@ -27,16 +27,18 @@ import (
 // fakeClientDirectory stands in for the core registry: enrollments by
 // username and secret, bindings by certificate fingerprint.
 type fakeClientDirectory struct {
-	mu          sync.Mutex
-	bound       map[string]string // fingerprint -> tenant
-	enrollments map[string][2]string
+	mu    sync.Mutex
+	bound map[string]string // fingerprint -> tenant
+	// registrations maps a fingerprint to the registration it enrolled with.
+	registrations map[string]string
+	enrollments   map[string][2]string
 }
 
-func (f *fakeClientDirectory) KMIPClientTenant(_ context.Context, certDER []byte) (string, bool, error) {
+func (f *fakeClientDirectory) KMIPClientTenant(_ context.Context, certDER []byte) (string, string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	tenant, ok := f.bound[crypto.SHA256Hex(certDER)]
-	return tenant, ok, nil
+	return tenant, f.registrations[crypto.SHA256Hex(certDER)], ok, nil
 }
 
 func (f *fakeClientDirectory) EnrollKMIPClient(_ context.Context, clientID string, enrollmentSecret, certDER []byte) (string, error) {
@@ -48,6 +50,10 @@ func (f *fakeClientDirectory) EnrollKMIPClient(_ context.Context, clientID strin
 	}
 	delete(f.enrollments, clientID)
 	f.bound[crypto.SHA256Hex(certDER)] = e[0]
+	if f.registrations == nil {
+		f.registrations = map[string]string{}
+	}
+	f.registrations[crypto.SHA256Hex(certDER)] = clientID
 	return e[0], nil
 }
 
@@ -178,6 +184,15 @@ func TestKMIPListenerServesEachTenantsEnrolledClients(t *testing.T) {
 	// A new connection with the same certificate needs no credential.
 	if ids := locateIDs(t, exchange(dial(ownA), kmipRequestFrame(OperationLocate, nil))); len(ids) != 1 || ids[0] != aKey {
 		t.Fatalf("tenant A's enrolled client locates %v", ids)
+	}
+
+	// C0136: a registered client owns what it creates as its registration.
+	tenantA, err := runtime.(*Runtime).tenants.get("tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner, _ := ownerOf(t, tenantA, aKey); owner != "registration:11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("a registered client's object is owned by %q", owner)
 	}
 
 	b := dial(ownB)

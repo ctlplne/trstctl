@@ -167,13 +167,14 @@ func (o *Orchestrator) RemoveKMIPClient(ctx context.Context, tenantID, id string
 	return err
 }
 
-// KMIPClientTenant returns the tenant a certificate is bound to, if any.
-func (o *Orchestrator) KMIPClientTenant(ctx context.Context, certDER []byte) (string, bool, error) {
+// KMIPClientTenant returns the tenant a certificate is bound to, if any, and
+// the ID of the registration it is bound to.
+func (o *Orchestrator) KMIPClientTenant(ctx context.Context, certDER []byte) (string, string, bool, error) {
 	client, found, err := o.store.KMIPClientByFingerprint(ctx, crypto.SHA256Hex(certDER))
 	if err != nil || !found {
-		return "", false, err
+		return "", "", false, err
 	}
-	return client.TenantID, true, nil
+	return client.TenantID, client.ID, true, nil
 }
 
 // EnrollKMIPClient binds the certificate a KMIP client presented to the

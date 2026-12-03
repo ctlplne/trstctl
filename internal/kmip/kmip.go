@@ -19,6 +19,7 @@ import (
 
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
@@ -89,6 +90,14 @@ type ManagedObject struct {
 	Version   int
 	sealedKey []byte // ciphertext only; plaintext is opened for one fenced request
 
+	// Owner is the identity of the client that created or registered the
+	// object (C0136): "registration:<id>" for a client admitted through a
+	// tenant registration, "subject:<sha256 of the subject DN>" for a client
+	// the deployment's client CA issued. Both survive certificate renewal. An
+	// object recorded before owners existed has none and stays usable by every
+	// client of its tenant.
+	Owner string
+
 	Type      ObjectType
 	Length    int    // bits: 256 for AES, the RSA modulus, the ECDSA curve
 	UsageMask int32  // KMIP Cryptographic Usage Mask; zero places no limit
@@ -133,11 +142,15 @@ type Server struct {
 	log                *events.Log
 	wrapper            seal.KeyWrapper
 	crypto             tenantseal.Access
-	mu                 sync.Mutex
-	objects            map[string]*ManagedObject
-	n                  int
-	through            uint64
-	catchUpErr         error
+	// sharedObjects (protocols.kmip.shared_objects) makes every object usable
+	// by every client of the tenant, for clusters that share keys. Owners are
+	// still recorded and audited.
+	sharedObjects bool
+	mu            sync.Mutex
+	objects       map[string]*ManagedObject
+	n             int
+	through       uint64
+	catchUpErr    error
 }
 
 const maxKMIPManagedObjectsPerTenant = 10_000
@@ -210,6 +223,7 @@ func (s *Server) withTenantCipher(ctx context.Context, fn func(context.Context, 
 
 type kmipStateEvent struct {
 	ID        string      `json:"id"`
+	Owner     string      `json:"owner,omitempty"`
 	Algorithm string      `json:"algorithm,omitempty"`
 	State     ObjectState `json:"state,omitempty"`
 	Version   int         `json:"version,omitempty"`
@@ -236,6 +250,39 @@ type kmipAttributesEvent struct {
 	Extractable *bool             `json:"extractable,omitempty"`
 }
 
+type clientOwnerContextKey struct{}
+
+// withClientOwner carries the owner identity the listener resolved for a
+// request: the tenant registration a client was admitted through. The
+// listener sets it from its own registry, never from the request frame.
+func withClientOwner(ctx context.Context, owner string) context.Context {
+	return context.WithValue(ctx, clientOwnerContextKey{}, owner)
+}
+
+// ownerIdentity is the caller's owner identity (C0136). A registered client
+// is "registration:<id>", supplied by the listener. Any other client is
+// "subject:<sha256 of the raw subject DN>", so a renewed certificate with the
+// same subject keeps its objects. A certificate that does not parse (only a
+// library caller can present one; TLS has verified every served certificate)
+// falls back to the authenticator's identifier, which is never shared.
+func ownerIdentity(ctx context.Context, clientCertDER []byte, authID string) string {
+	if owner, ok := ctx.Value(clientOwnerContextKey{}).(string); ok && owner != "" {
+		return owner
+	}
+	if digest, err := certinfo.SubjectSHA256(clientCertDER); err == nil {
+		return "subject:" + digest
+	}
+	return "client:" + authID
+}
+
+// callerOwner resolves the caller's owner identity without running the
+// authentication and tenant checks, for lookups that follow authClient.
+func (s *Server) callerOwner(ctx context.Context, clientCertDER []byte) string {
+	authID, _ := s.auth.Authenticate(clientCertDER)
+	return ownerIdentity(ctx, clientCertDER, authID)
+}
+
+// authClient authenticates the caller and returns its owner identity.
 func (s *Server) authClient(ctx context.Context, op string, clientCertDER []byte) (string, error) {
 	id, ok := s.auth.Authenticate(clientCertDER)
 	if !ok {
@@ -248,7 +295,31 @@ func (s *Server) authClient(ctx context.Context, op string, clientCertDER []byte
 	if err := s.catchUp(ctx); err != nil {
 		return "", err
 	}
-	return id, nil
+	return ownerIdentity(ctx, clientCertDER, id), nil
+}
+
+// visibleTo reports whether the owner may use obj. An object with no owner was
+// recorded before owners existed and stays usable by every client of the
+// tenant; shared_objects keeps the earlier tenant-wide access.
+func (s *Server) visibleTo(obj *ManagedObject, owner string) bool {
+	return s.sharedObjects || obj.Owner == "" || obj.Owner == owner
+}
+
+// lookupLocked returns the object a caller may use. An object owned by another
+// client is answered exactly as an unknown one, so a client cannot learn that
+// another client's object exists. The caller holds s.mu.
+func (s *Server) lookupLocked(id, owner string) (*ManagedObject, bool) {
+	obj, ok := s.objects[id]
+	if !ok || !s.visibleTo(obj, owner) {
+		return nil, false
+	}
+	return obj, true
+}
+
+// auditObject renders a kmip.object.* audit payload that names the acting
+// client.
+func auditObject(owner string, fields string) []byte {
+	return []byte(fmt.Sprintf(`{%s,"client":%q}`, fields, owner))
 }
 
 // DecodeTTLVRequest authenticates a KMIP client certificate and decodes a bounded
@@ -263,28 +334,30 @@ func (s *Server) DecodeTTLVRequest(ctx context.Context, clientCertDER []byte, fr
 
 // Create generates a new symmetric key and returns its unique identifier.
 func (s *Server) Create(ctx context.Context, clientCertDER []byte, algorithm string) (string, error) {
-	if _, err := s.authClient(ctx, "create", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "create", clientCertDER)
+	if err != nil {
 		return "", err
 	}
 	key, err := crypto.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
-	return s.register(ctx, algorithm, key, "kmip.object.created", kmipStateCreatedEventType)
+	return s.register(ctx, owner, algorithm, key, "kmip.object.created", kmipStateCreatedEventType)
 }
 
 // Register stores a client-supplied key and returns its unique identifier.
 func (s *Server) Register(ctx context.Context, clientCertDER []byte, algorithm string, key []byte) (string, error) {
-	if _, err := s.authClient(ctx, "register", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "register", clientCertDER)
+	if err != nil {
 		return "", err
 	}
 	if algorithm != "AES" || len(key) != 32 {
 		return "", fmt.Errorf("kmip: Register supports only AES-256 key material")
 	}
-	return s.register(ctx, algorithm, append([]byte(nil), key...), "kmip.object.registered", kmipStateRegisteredEventType)
+	return s.register(ctx, owner, algorithm, append([]byte(nil), key...), "kmip.object.registered", kmipStateRegisteredEventType)
 }
 
-func (s *Server) register(ctx context.Context, algorithm string, key []byte, auditEventType, stateEventType string) (string, error) {
+func (s *Server) register(ctx context.Context, owner, algorithm string, key []byte, auditEventType, stateEventType string) (string, error) {
 	defer secret.Wipe(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -299,7 +372,7 @@ func (s *Server) register(ctx context.Context, algorithm string, key []byte, aud
 		}
 		id := s.nextObjectIDLocked()
 		now := time.Now().UTC()
-		obj := &ManagedObject{ID: id, Algorithm: algorithm, State: StateActive, Version: 1,
+		obj := &ManagedObject{ID: id, Owner: owner, Algorithm: algorithm, State: StateActive, Version: 1,
 			Length: 256, Extractable: true, Initial: now, Activated: now, LastChange: now}
 		sealedKey, err := s.persistKeyState(ctx, stateEventType, obj, key)
 		if errors.Is(err, events.ErrAppendPositionChanged) {
@@ -310,7 +383,7 @@ func (s *Server) register(ctx context.Context, algorithm string, key []byte, aud
 		}
 		obj.sealedKey = sealedKey
 		s.objects[id] = obj
-		_ = auditsink.Emit(ctx, s.audit, nil, auditEventType, s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"alg":%q}`, id, algorithm)))
+		_ = auditsink.Emit(ctx, s.audit, nil, auditEventType, s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q,"alg":%q`, id, algorithm)))
 		return id, nil
 	}
 	return "", fmt.Errorf("kmip: shared state kept advancing while registering a key: %w", events.ErrAppendPositionChanged)
@@ -328,7 +401,8 @@ func (s *Server) Get(ctx context.Context, clientCertDER []byte, id string) ([]by
 
 // GetObject returns an active object's metadata and key material copy.
 func (s *Server) GetObject(ctx context.Context, clientCertDER []byte, id string) (ManagedObjectView, error) {
-	if _, err := s.authClient(ctx, "get", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "get", clientCertDER)
+	if err != nil {
 		return ManagedObjectView{}, err
 	}
 	s.mu.Lock()
@@ -336,12 +410,11 @@ func (s *Server) GetObject(ctx context.Context, clientCertDER []byte, id string)
 	if err := s.catchUpLocked(ctx); err != nil {
 		return ManagedObjectView{}, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok || obj.State != StateActive || obj.Type != ObjectSymmetricKey {
 		return ManagedObjectView{}, fmt.Errorf("kmip: object %q not available", id)
 	}
 	var key []byte
-	var err error
 	if s.log == nil {
 		key = append([]byte(nil), obj.sealedKey...)
 	} else {
@@ -375,7 +448,8 @@ func (s *Server) Locate(ctx context.Context, clientCertDER []byte, algorithm str
 
 // ReKey rotates an object's key material, returning the new version.
 func (s *Server) ReKey(ctx context.Context, clientCertDER []byte, id string) (int, error) {
-	if _, err := s.authClient(ctx, "rekey", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "rekey", clientCertDER)
+	if err != nil {
 		return 0, err
 	}
 	key, err := crypto.RandomBytes(32)
@@ -388,13 +462,13 @@ func (s *Server) ReKey(ctx context.Context, clientCertDER []byte, id string) (in
 		secret.Wipe(key)
 		return 0, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok || obj.State != StateActive || obj.Type != ObjectSymmetricKey {
 		secret.Wipe(key)
 		return 0, fmt.Errorf("kmip: object %q not active", id)
 	}
 	version := obj.Version + 1
-	sealedKey, err := s.persistKeyState(ctx, kmipStateRekeyedEventType, &ManagedObject{ID: obj.ID, Algorithm: obj.Algorithm, State: obj.State, Version: version, Length: obj.Length, Extractable: true}, key)
+	sealedKey, err := s.persistKeyState(ctx, kmipStateRekeyedEventType, &ManagedObject{ID: obj.ID, Owner: obj.Owner, Algorithm: obj.Algorithm, State: obj.State, Version: version, Length: obj.Length, Extractable: true}, key)
 	secret.Wipe(key)
 	if err != nil {
 		return 0, err
@@ -403,7 +477,7 @@ func (s *Server) ReKey(ctx context.Context, clientCertDER []byte, id string) (in
 	obj.sealedKey = sealedKey
 	obj.Version = version
 	obj.LastChange = time.Now().UTC()
-	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.rekeyed", s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"version":%d}`, id, obj.Version)))
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.rekeyed", s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q,"version":%d`, id, obj.Version)))
 	return obj.Version, nil
 }
 
@@ -420,7 +494,8 @@ func (s *Server) RevokeCompromised(ctx context.Context, clientCertDER []byte, id
 
 // Destroy zeroizes and removes an object's key material.
 func (s *Server) Destroy(ctx context.Context, clientCertDER []byte, id string) error {
-	if _, err := s.authClient(ctx, "destroy", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "destroy", clientCertDER)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -428,7 +503,7 @@ func (s *Server) Destroy(ctx context.Context, clientCertDER []byte, id string) e
 	if err := s.catchUpLocked(ctx); err != nil {
 		return err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -439,7 +514,7 @@ func (s *Server) Destroy(ctx context.Context, clientCertDER []byte, id string) e
 	obj.sealedKey = nil
 	obj.State = StateDestroyed
 	obj.LastChange = time.Now().UTC()
-	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.destroyed", s.tenantID, []byte(fmt.Sprintf(`{"id":%q}`, id)))
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.destroyed", s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q`, id)))
 	return nil
 }
 
@@ -473,7 +548,8 @@ func (s *Server) nextObjectIDLocked() string {
 }
 
 func (s *Server) transition(ctx context.Context, clientCertDER []byte, op, id string, to ObjectState) error {
-	if _, err := s.authClient(ctx, op, clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, op, clientCertDER)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -481,7 +557,7 @@ func (s *Server) transition(ctx context.Context, clientCertDER []byte, op, id st
 	if err := s.catchUpLocked(ctx); err != nil {
 		return err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -494,7 +570,7 @@ func (s *Server) transition(ctx context.Context, clientCertDER []byte, op, id st
 	}
 	obj.State = to
 	obj.LastChange = time.Now().UTC()
-	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object."+op, s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"state":%q}`, id, to)))
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object."+op, s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q,"state":%q`, id, to)))
 	return nil
 }
 
@@ -606,6 +682,7 @@ func (s *Server) replay(ctx context.Context, from uint64) error {
 				secret.Wipe(old.sealedKey)
 				if ev.Type == kmipStateRekeyedEventType {
 					obj.Initial, obj.Activated, obj.Names, obj.Contact, obj.Custom = old.Initial, old.Activated, old.Names, old.Contact, old.Custom
+					obj.Owner = old.Owner
 				}
 			}
 			s.objects[payload.ID] = obj

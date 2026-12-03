@@ -184,6 +184,7 @@ type licensedAgentRevocationTerminal struct {
 
 type licensedKMIPStateEvent struct {
 	ID          string `json:"id"`
+	Owner       string `json:"owner,omitempty"`
 	Algorithm   string `json:"algorithm,omitempty"`
 	State       string `json:"state,omitempty"`
 	Version     int    `json:"version,omitempty"`
@@ -216,23 +217,29 @@ type licensedKMIPUnauthenticated struct {
 	Operation string `json:"op"`
 }
 
+// The kmip.object.* audit payloads name the acting client (C0136). Events
+// recorded before that carry no client.
 type licensedKMIPObjectCreated struct {
 	ID        string `json:"id"`
 	Algorithm string `json:"alg"`
+	Client    string `json:"client,omitempty"`
 }
 
 type licensedKMIPObjectRekeyed struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
+	Client  string `json:"client,omitempty"`
 }
 
 type licensedKMIPObjectTransitioned struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Client string `json:"client,omitempty"`
 }
 
 type licensedKMIPObjectDestroyed struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Client string `json:"client,omitempty"`
 }
 
 type licensedSiloLaneProbe struct {

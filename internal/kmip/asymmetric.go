@@ -83,7 +83,8 @@ func keyPairAlgorithm(algorithm string, length int) (crypto.Algorithm, error) {
 // CreateKeyPair generates a key pair and returns the private and public keys'
 // identifiers. Each links to the other, and both start Pre-Active.
 func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec KeyPairSpec) (string, string, error) {
-	if _, err := s.authClient(ctx, "create_key_pair", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "create_key_pair", clientCertDER)
+	if err != nil {
 		return "", "", err
 	}
 	alg, err := keyPairAlgorithm(spec.Algorithm, spec.Length)
@@ -136,10 +137,10 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 		return "", "", err
 	}
 	privateID, publicID := s.nextObjectIDLocked(), s.nextObjectIDLocked()
-	priv := &ManagedObject{ID: privateID, Type: ObjectPrivateKey, Algorithm: spec.Algorithm, Length: spec.Length,
+	priv := &ManagedObject{ID: privateID, Owner: owner, Type: ObjectPrivateKey, Algorithm: spec.Algorithm, Length: spec.Length,
 		State: StatePreActive, Version: 1, UsageMask: privateMask, Link: publicID,
 		Extractable: extractable, NeverExtractable: !extractable, Initial: now, LastChange: now}
-	pub := &ManagedObject{ID: publicID, Type: ObjectPublicKey, Algorithm: spec.Algorithm, Length: spec.Length,
+	pub := &ManagedObject{ID: publicID, Owner: owner, Type: ObjectPublicKey, Algorithm: spec.Algorithm, Length: spec.Length,
 		State: StatePreActive, Version: 1, UsageMask: publicMask, Link: privateID, PublicDER: public,
 		Extractable: true, Initial: now, LastChange: now}
 	sealed, err := s.persistKeyState(ctx, kmipStateCreatedEventType, priv, der)
@@ -190,7 +191,7 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 		}
 	}
 	for _, obj := range []*ManagedObject{priv, pub} {
-		_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.created", s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"alg":%q}`, obj.ID, obj.Algorithm)))
+		_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.created", s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q,"alg":%q`, obj.ID, obj.Algorithm)))
 	}
 	return privateID, publicID, nil
 }
@@ -198,7 +199,8 @@ func (s *Server) CreateKeyPair(ctx context.Context, clientCertDER []byte, spec K
 // Activate moves a Pre-Active object to Active and records its Activation
 // Date. Only a Pre-Active object can be activated.
 func (s *Server) Activate(ctx context.Context, clientCertDER []byte, id string) error {
-	if _, err := s.authClient(ctx, "activate", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "activate", clientCertDER)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -206,7 +208,7 @@ func (s *Server) Activate(ctx context.Context, clientCertDER []byte, id string) 
 	if err := s.catchUpLocked(ctx); err != nil {
 		return err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -218,13 +220,14 @@ func (s *Server) Activate(ctx context.Context, clientCertDER []byte, id string) 
 	}
 	now := time.Now().UTC()
 	obj.State, obj.Activated, obj.LastChange = StateActive, now, now
-	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.activated", s.tenantID, []byte(fmt.Sprintf(`{"id":%q,"state":%q}`, id, StateActive)))
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.activated", s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q,"state":%q`, id, StateActive)))
 	return nil
 }
 
 // Sign signs data with an active private key whose usage mask allows Sign.
 func (s *Server) Sign(ctx context.Context, clientCertDER []byte, id string, params SignatureParams, data []byte) ([]byte, error) {
-	if _, err := s.authClient(ctx, "sign", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "sign", clientCertDER)
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -232,7 +235,7 @@ func (s *Server) Sign(ctx context.Context, clientCertDER []byte, id string, para
 	if err := s.catchUpLocked(ctx); err != nil {
 		return nil, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return nil, fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -279,7 +282,8 @@ func (s *Server) Sign(ctx context.Context, clientCertDER []byte, id string, para
 // deactivated key verifies; a pre-active, compromised or destroyed one does
 // not.
 func (s *Server) SignatureVerify(ctx context.Context, clientCertDER []byte, id string, params SignatureParams, data, signature []byte) (bool, error) {
-	if _, err := s.authClient(ctx, "signature_verify", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "signature_verify", clientCertDER)
+	if err != nil {
 		return false, err
 	}
 	s.mu.Lock()
@@ -287,7 +291,7 @@ func (s *Server) SignatureVerify(ctx context.Context, clientCertDER []byte, id s
 	if err := s.catchUpLocked(ctx); err != nil {
 		return false, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return false, fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -342,7 +346,8 @@ func signOptionsFor(obj *ManagedObject, params SignatureParams) (crypto.SignOpti
 // private key returns only if it is extractable. Destroyed objects return
 // nothing.
 func (s *Server) GetKey(ctx context.Context, clientCertDER []byte, id string) (KeyView, error) {
-	if _, err := s.authClient(ctx, "get", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "get", clientCertDER)
+	if err != nil {
 		return KeyView{}, err
 	}
 	s.mu.Lock()
@@ -350,7 +355,7 @@ func (s *Server) GetKey(ctx context.Context, clientCertDER []byte, id string) (K
 	if err := s.catchUpLocked(ctx); err != nil {
 		return KeyView{}, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok || obj.State == StateDestroyed || obj.State == StateRevoked || obj.State == StateCompromised {
 		return KeyView{}, fmt.Errorf("kmip: object %q not available", id)
 	}
@@ -373,11 +378,13 @@ func (s *Server) GetKey(ctx context.Context, clientCertDER []byte, id string) (K
 	return view, nil
 }
 
-// objectType reports an object's type, and whether it exists.
-func (s *Server) objectType(id string) (ObjectType, bool) {
+// objectType reports the type of an object the caller may use, and whether it
+// exists for that caller.
+func (s *Server) objectType(ctx context.Context, clientCertDER []byte, id string) (ObjectType, bool) {
+	owner := s.callerOwner(ctx, clientCertDER)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return "", false
 	}
@@ -387,7 +394,8 @@ func (s *Server) objectType(id string) (ObjectType, bool) {
 // LocateMatching returns the ids of active and pre-active objects that match
 // the filter, in order.
 func (s *Server) LocateMatching(ctx context.Context, clientCertDER []byte, f LocateFilter) ([]string, error) {
-	if _, err := s.authClient(ctx, "locate", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "locate", clientCertDER)
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -397,7 +405,7 @@ func (s *Server) LocateMatching(ctx context.Context, clientCertDER []byte, f Loc
 	}
 	var out []string
 	for id, o := range s.objects {
-		if o.State != StateActive && o.State != StatePreActive {
+		if o.State != StateActive && o.State != StatePreActive || !s.visibleTo(o, owner) {
 			continue
 		}
 		if (f.Type != nil && o.Type != *f.Type) || (f.Algorithm != "" && o.Algorithm != f.Algorithm) ||
@@ -430,7 +438,7 @@ func (s *Server) openKey(ctx context.Context, obj *ManagedObject) ([]byte, error
 // stateEventFor is the state event for an object. A symmetric key keeps the
 // original profile's payload exactly.
 func stateEventFor(obj *ManagedObject, sealed []byte) kmipStateEvent {
-	ev := kmipStateEvent{ID: obj.ID, Algorithm: obj.Algorithm, State: obj.State, Version: obj.Version, SealedKey: sealed}
+	ev := kmipStateEvent{ID: obj.ID, Owner: obj.Owner, Algorithm: obj.Algorithm, State: obj.State, Version: obj.Version, SealedKey: sealed}
 	if obj.Type == ObjectSymmetricKey {
 		return ev
 	}
@@ -446,7 +454,7 @@ func stateEventFor(obj *ManagedObject, sealed []byte) kmipStateEvent {
 // event.
 func replayedObject(p kmipStateEvent, at time.Time) (*ManagedObject, error) {
 	at = at.UTC()
-	obj := &ManagedObject{ID: p.ID, Algorithm: p.Algorithm, State: p.State, Version: p.Version, Type: p.ObjectType,
+	obj := &ManagedObject{ID: p.ID, Owner: p.Owner, Algorithm: p.Algorithm, State: p.State, Version: p.Version, Type: p.ObjectType,
 		Length: p.Length, UsageMask: p.UsageMask, Link: p.Link, Initial: at, LastChange: at}
 	malformed := p.ID == "" || p.Version < 1
 	switch p.ObjectType {

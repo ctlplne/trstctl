@@ -178,6 +178,7 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		var state struct {
 			ID          string `json:"id"`
+			Owner       string `json:"owner,omitempty"`
 			Algorithm   string `json:"algorithm,omitempty"`
 			State       string `json:"state,omitempty"`
 			Version     int    `json:"version,omitempty"`

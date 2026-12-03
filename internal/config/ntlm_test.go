@@ -6,7 +6,7 @@ import "testing"
 
 func fullNTLM() NTLM {
 	return NTLM{ // #nosec G101 -- fabricated fixture paths and identifiers; the test needs the shape, no value is real (CWE-798)
-		Enabled: true, HelperCommand: "/usr/bin/ntlm_auth", SessionSecretFile: "/var/lib/trstctl/ntlm-session.secret",
+		Enabled: true, HelperCommand: "/usr/bin/ntlm_auth", ServiceNames: []string{"console.adlab.test"}, SessionSecretFile: "/var/lib/trstctl/ntlm-session.secret",
 		TenantMappings: []TenantMapping{{Subject: "alice@ADLAB.TEST", TenantID: "11111111-1111-4111-8111-111111111111", Roles: []string{"admin"}}},
 	}
 }
@@ -14,6 +14,8 @@ func fullNTLM() NTLM {
 func TestNTLMEnabledFailsClosed(t *testing.T) {
 	cases := map[string]func(*NTLM){
 		"no helper":              func(n *NTLM) { n.HelperCommand = "" },
+		"no service names":       func(n *NTLM) { n.ServiceNames = nil },
+		"service name with path": func(n *NTLM) { n.ServiceNames = []string{"https://console.adlab.test/"} },
 		"both helpers":           func(n *NTLM) { n.HelperAddress = "tcp://127.0.0.1:3101" },
 		"relative command":       func(n *NTLM) { n.HelperCommand = "ntlm_auth" },
 		"bad address scheme":     func(n *NTLM) { n.HelperCommand = ""; n.HelperAddress = "127.0.0.1:3101" },

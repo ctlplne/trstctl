@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -20,6 +21,8 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
@@ -171,6 +174,12 @@ type NTLMVerifier struct {
 	Helper NTLMHelperFactory
 	// Domain, when set, admits only accounts the helper reports in it.
 	Domain string
+	// Binding is what an authenticate message must name (the service and,
+	// optionally, the TLS certificate) so a relayed sign-in is refused.
+	Binding ntlmBindingPolicy
+	// MappedSubjects are the lower-case subjects a tenant mapping names. A
+	// machine account (name ending in $) signs in only when it is one of them.
+	MappedSubjects map[string]bool
 
 	mu      sync.Mutex
 	pending map[string]*ntlmPending
@@ -279,6 +288,14 @@ func (v *NTLMVerifier) Login(next func(http.ResponseWriter, *http.Request, auth.
 				ntlmChallenge(w, "")
 				return
 			}
+			// Refuse a message that does not name this server before the
+			// helper spends a domain controller round trip on it. The helper's
+			// verdict below is what makes the named facts trustworthy.
+			if err := v.Binding.admits(raw); err != nil {
+				_ = p.session.Close()
+				ntlmChallenge(w, "")
+				return
+			}
 			account, err := p.session.Authenticate(token)
 			_ = p.session.Close()
 			if err != nil {
@@ -287,6 +304,12 @@ func (v *NTLMVerifier) Login(next func(http.ResponseWriter, *http.Request, auth.
 			}
 			claims, ok := ntlmClaims(account, v.Domain)
 			if !ok {
+				ntlmChallenge(w, "")
+				return
+			}
+			// A machine account can be coerced into authenticating. It gets a
+			// session only when a mapping names it, never the default tenant.
+			if user, _, _ := strings.Cut(claims.Subject, "@"); strings.HasSuffix(user, "$") && !v.MappedSubjects[strings.ToLower(claims.Subject)] {
 				ntlmChallenge(w, "")
 				return
 			}
@@ -360,7 +383,27 @@ func buildNTLMAuthConfig(n config.NTLM, secure bool, newSessionIssuer func([]byt
 		return nil, fmt.Errorf("server: auth.ntlm.session_ttl: %w", err)
 	}
 	mapper := tenantMapperFromNTLMConfig(n)
-	verifier := &NTLMVerifier{Helper: helper, Domain: strings.TrimSpace(n.Domain)}
+	binding := ntlmBindingPolicy{ServiceNames: n.ServiceNames}
+	if path := strings.TrimSpace(n.ChannelBindingCertFile); path != "" {
+		pemBytes, err := os.ReadFile(path) // #nosec G304 -- operator-configured public certificate path (CWE-22)
+		if err != nil {
+			return nil, fmt.Errorf("server: auth.ntlm.channel_binding_cert_file: %w", err)
+		}
+		der, err := certinfo.LeafDER(pemBytes)
+		if err != nil {
+			return nil, fmt.Errorf("server: auth.ntlm.channel_binding_cert_file: %w", err)
+		}
+		if binding.ChannelBinding, err = crypto.NTLMChannelBinding(der); err != nil {
+			return nil, fmt.Errorf("server: auth.ntlm.channel_binding_cert_file: %w", err)
+		}
+	}
+	mapped := map[string]bool{}
+	for _, mapping := range n.TenantMappings {
+		if subject := strings.ToLower(strings.TrimSpace(mapping.Subject)); subject != "" {
+			mapped[subject] = true
+		}
+	}
+	verifier := &NTLMVerifier{Helper: helper, Domain: strings.TrimSpace(n.Domain), Binding: binding, MappedSubjects: mapped}
 	return &api.AuthConfig{
 		NTLMEnabled:        true,
 		NTLMLogin:          verifier.Login,

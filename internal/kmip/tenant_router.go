@@ -54,44 +54,55 @@ func (t *tenantServers) close() {
 
 // serverFor resolves the KMIP server a request is served by. Without client
 // registrations it is the configured tenant's, as before.
-func (r *Runtime) serverFor(ctx context.Context, chain [][]byte, frame []byte) (*Server, error) {
+//
+// The second result is the owner identity of a client admitted through a
+// registration ("registration:<id>", stable across certificate renewal). It is
+// empty for a client the deployment's client CA issued, whose owner the server
+// derives from the certificate's subject (C0136).
+func (r *Runtime) serverFor(ctx context.Context, chain [][]byte, frame []byte) (*Server, string, error) {
 	if r.clients == nil {
-		return r.service, nil
+		return r.service, "", nil
 	}
-	tenantID, found, err := r.clients.KMIPClientTenant(ctx, chain[0])
+	tenantID, registrationID, found, err := r.clients.KMIPClientTenant(ctx, chain[0])
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !found {
 		if r.service != nil && r.clientCAs.Verifies(chain) {
-			return r.service, nil
+			return r.service, "", nil
 		}
-		tenantID, err = r.enroll(ctx, chain[0], frame)
+		tenantID, registrationID, err = r.enroll(ctx, chain[0], frame)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
+	}
+	owner := ""
+	if registrationID != "" {
+		owner = "registration:" + registrationID
 	}
 	if r.service != nil && tenantID == r.service.tenantID {
-		return r.service, nil
+		return r.service, owner, nil
 	}
-	return r.tenants.get(tenantID)
+	service, err := r.tenants.get(tenantID)
+	return service, owner, err
 }
 
 // enroll binds the client's certificate with the credential its request
-// carries.
-func (r *Runtime) enroll(ctx context.Context, certDER, frame []byte) (string, error) {
+// carries. The registration is the one the request's username named; the
+// directory accepted the enrollment only for that registration.
+func (r *Runtime) enroll(ctx context.Context, certDER, frame []byte) (string, string, error) {
 	msg, err := DecodeRequestMessage(frame)
 	defer secret.Wipe(msg.Password)
 	if err != nil || msg.Username == "" {
-		return "", errClientNotRecognized
+		return "", "", errClientNotRecognized
 	}
 	tenantID, err := r.clients.EnrollKMIPClient(ctx, msg.Username, msg.Password, certDER)
 	if err != nil {
 		r.log.Warn("KMIP client enrollment refused", slog.String("error", err.Error()))
-		return "", errClientNotRecognized
+		return "", "", errClientNotRecognized
 	}
 	r.log.Info("KMIP client enrolled", slog.String("tenant_id", tenantID))
-	return tenantID, nil
+	return tenantID, msg.Username, nil
 }
 
 // refusedResponse answers every batch item of a request the listener will not

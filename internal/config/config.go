@@ -751,14 +751,26 @@ type NTLM struct {
 	// HelperTimeout bounds one handshake with the helper; empty means 10s.
 	HelperTimeout string `json:"helper_timeout,omitempty"`
 	// Domain, when set, admits only accounts the helper reports in that domain.
-	Domain            string          `json:"domain,omitempty"`
-	SessionSecretFile string          `json:"session_secret_file,omitempty"`
-	SessionTTL        string          `json:"session_ttl,omitempty"`
-	LoginRedirect     string          `json:"login_redirect,omitempty"`
-	TenantMappings    []TenantMapping `json:"tenant_mappings,omitempty"`
-	DefaultRoles      []string        `json:"default_roles,omitempty"`
-	DefaultTenant     string          `json:"default_tenant,omitempty"`
+	Domain string `json:"domain,omitempty"`
+	// ServiceNames are the host names browsers reach the console by (for
+	// example trstctl.corp.example). A sign-in is admitted only when its
+	// NTLMv2 message names HTTP/<one of them> as the service the client
+	// addressed, so a host that relays another server's sign-in is refused
+	// (C0210). Required when NTLM is enabled.
+	ServiceNames []string `json:"service_names,omitempty"`
+	// ChannelBindingCertFile is the PEM certificate browsers see on the
+	// console's TLS endpoint (trstctl's own, or the terminating proxy's). When
+	// set, the sign-in must also carry that certificate's TLS channel binding.
+	ChannelBindingCertFile string          `json:"channel_binding_cert_file,omitempty"`
+	SessionSecretFile      string          `json:"session_secret_file,omitempty"`
+	SessionTTL             string          `json:"session_ttl,omitempty"`
+	LoginRedirect          string          `json:"login_redirect,omitempty"`
+	TenantMappings         []TenantMapping `json:"tenant_mappings,omitempty"`
+	DefaultRoles           []string        `json:"default_roles,omitempty"`
+	DefaultTenant          string          `json:"default_tenant,omitempty"`
 	// AllowDefaultTenant opts into the DefaultTenant fallback. Off by default.
+	// With NTLM it admits every account of the domain; machine accounts
+	// (names ending in $) never take it.
 	AllowDefaultTenant bool `json:"allow_default_tenant,omitempty"`
 }
 
@@ -800,6 +812,18 @@ func (n NTLM) validate() []error {
 	}
 	if strings.TrimSpace(n.SessionSecretFile) == "" {
 		errs = append(errs, errors.New("auth.ntlm.session_secret_file is required when auth.ntlm.enabled is true"))
+	}
+	named := 0
+	for _, name := range n.ServiceNames {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.ContainsAny(name, "/: \t") {
+			errs = append(errs, fmt.Errorf("auth.ntlm.service_names entry %q must be a bare host name", name))
+			continue
+		}
+		named++
+	}
+	if named == 0 {
+		errs = append(errs, errors.New("auth.ntlm.service_names is required when auth.ntlm.enabled is true: the host names browsers reach the console by"))
 	}
 	if d, err := n.SessionTTLDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("auth.ntlm.session_ttl %q is invalid: %w", n.SessionTTL, err))
@@ -1259,6 +1283,11 @@ type KMIPProtocol struct {
 	// then become optional; together they keep serving the clients the
 	// deployment's CA issued for that tenant.
 	ClientRegistrations bool `json:"client_registrations,omitempty"`
+	// SharedObjects (C0136) lets every client of a tenant use every object of
+	// that tenant, for clusters that share keys. Off by default: an object is
+	// usable only by the client that created it. Owners are recorded and
+	// audited either way.
+	SharedObjects bool `json:"shared_objects,omitempty"`
 }
 
 // ACMEQuota bounds the public ACME protocol surface. Durability is handled by the
@@ -4616,6 +4645,7 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setString(getenv, "TRSTCTL_PROTOCOLS_KMIP_KEY_FILE", &p.KMIP.KeyFile)
 	setString(getenv, "TRSTCTL_PROTOCOLS_KMIP_CLIENT_CA_FILE", &p.KMIP.ClientCAFile)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_KMIP_CLIENT_REGISTRATIONS", &p.KMIP.ClientRegistrations)
+	setBool(getenv, "TRSTCTL_PROTOCOLS_KMIP_SHARED_OBJECTS", &p.KMIP.SharedObjects)
 	setString(getenv, "TRSTCTL_PROTOCOLS_RA_KEY_FILE", &p.RAKeyFile)
 	setString(getenv, "TRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE", &p.CMPClientTrustAnchorFile)
 	setString(getenv, "TRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE", &p.CMPClientCRLFile)

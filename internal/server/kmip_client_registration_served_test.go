@@ -71,7 +71,7 @@ func TestServedKMIPClientRegistrationsBindACertificateToOneTenant(t *testing.T) 
 	certA, certA2, certB := servedClientCertificate(t, "array-a"), servedClientCertificate(t, "array-a-renewed"), servedClientCertificate(t, "array-b")
 	tenantOf := func(cert []byte) string {
 		t.Helper()
-		tenant, found, err := directory.KMIPClientTenant(ctx, cert)
+		tenant, _, found, err := directory.KMIPClientTenant(ctx, cert)
 		if err != nil {
 			t.Fatal(err)
 		}

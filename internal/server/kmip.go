@@ -36,7 +36,9 @@ type KMIPFactory func(KMIPFactoryDeps) (KMIPRuntime, error)
 // clients (A197): which tenant bound a certificate, and enrollment of a
 // certificate with a registration's one-time secret.
 type KMIPClientDirectory interface {
-	KMIPClientTenant(ctx context.Context, certDER []byte) (tenantID string, found bool, err error)
+	// KMIPClientTenant also returns the registration's ID, which names the
+	// client as the owner of the objects it creates (C0136).
+	KMIPClientTenant(ctx context.Context, certDER []byte) (tenantID, registrationID string, found bool, err error)
 	EnrollKMIPClient(ctx context.Context, clientID string, enrollmentSecret, certDER []byte) (tenantID string, err error)
 }
 

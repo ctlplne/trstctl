@@ -172,7 +172,8 @@ func attributesOf(obj *ManagedObject) []attributeInstance {
 // each, or all of them when no name is given. A name the object has no value
 // for is left out.
 func (s *Server) GetAttributes(ctx context.Context, clientCertDER []byte, id string, names []string) ([]attributeInstance, error) {
-	if _, err := s.authClient(ctx, "get_attributes", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "get_attributes", clientCertDER)
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -180,7 +181,7 @@ func (s *Server) GetAttributes(ctx context.Context, clientCertDER []byte, id str
 	if err := s.catchUpLocked(ctx); err != nil {
 		return nil, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return nil, fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -392,7 +393,8 @@ func changeCustom(obj *ManagedObject, op Operation, attr requestedAttribute) (at
 // object's client attributes afterwards. A destroyed object's attributes do
 // not change.
 func (s *Server) ChangeAttribute(ctx context.Context, clientCertDER []byte, op Operation, id string, attr requestedAttribute) (attributeInstance, error) {
-	if _, err := s.authClient(ctx, "change_attribute", clientCertDER); err != nil {
+	owner, err := s.authClient(ctx, "change_attribute", clientCertDER)
+	if err != nil {
 		return attributeInstance{}, err
 	}
 	s.mu.Lock()
@@ -400,7 +402,7 @@ func (s *Server) ChangeAttribute(ctx context.Context, clientCertDER []byte, op O
 	if err := s.catchUpLocked(ctx); err != nil {
 		return attributeInstance{}, err
 	}
-	obj, ok := s.objects[id]
+	obj, ok := s.lookupLocked(id, owner)
 	if !ok {
 		return attributeInstance{}, fmt.Errorf("kmip: object %q not found", id)
 	}
@@ -421,7 +423,7 @@ func (s *Server) ChangeAttribute(ctx context.Context, clientCertDER []byte, op O
 	}
 	obj.Names, obj.Contact, obj.Custom, obj.Extractable = changed.Names, changed.Contact, changed.Custom, changed.Extractable
 	obj.LastChange = time.Now().UTC()
-	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.attributes_changed", s.tenantID, []byte(fmt.Sprintf(`{"id":%q}`, id)))
+	_ = auditsink.Emit(ctx, s.audit, nil, "kmip.object.attributes_changed", s.tenantID, auditObject(owner, fmt.Sprintf(`"id":%q`, id)))
 	return instance, nil
 }
 

@@ -13,15 +13,61 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"trstctl.com/trstctl/internal/auth"
 )
 
 // ntlmMessage builds the minimal NTLMSSP framing the handler inspects; the
 // fake helper decides on the account, not on message contents.
+// ntlmTestService is the host name the test console is reached by.
+const ntlmTestService = "console.adlab.test"
+
 func ntlmMessage(kind uint32, marker string) string {
+	if kind == 3 {
+		return ntlmAuthenticate(marker, "HTTP/"+ntlmTestService, true, nil)
+	}
 	raw := append([]byte(ntlmSignature), 0, 0, 0, 0)
 	binary.LittleEndian.PutUint32(raw[8:], kind)
+	raw = append(raw, []byte(marker)...)
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// ntlmAuthenticate builds an NTLMv2 authenticate message naming target as the
+// service the client addressed. An empty target builds an NTLMv1-sized
+// response with no attribute list. marker rides after the response so the
+// fake helper can tell a good password from a bad one.
+func ntlmAuthenticate(marker, target string, mic bool, channelBinding []byte) string {
+	attribute := func(id uint16, value []byte) []byte {
+		out := binary.LittleEndian.AppendUint16(nil, id)
+		out = binary.LittleEndian.AppendUint16(out, uint16(len(value)))
+		return append(out, value...)
+	}
+	response := make([]byte, 24) // NTLMv1: a bare 24-byte response
+	if target != "" {
+		response = make([]byte, ntlmV2AttributesOffset)
+		response[16], response[17] = 1, 1
+		if mic {
+			response = append(response, attribute(ntlmAVFlags, []byte{ntlmAVFlagMIC, 0, 0, 0})...)
+		}
+		var name []byte
+		for _, unit := range utf16.Encode([]rune(target)) {
+			name = binary.LittleEndian.AppendUint16(name, unit)
+		}
+		response = append(response, attribute(ntlmAVTargetName, name)...)
+		if channelBinding != nil {
+			response = append(response, attribute(ntlmAVChannelBindings, channelBinding)...)
+		}
+		response = append(response, attribute(ntlmAVEOL, nil)...)
+	}
+	raw := append([]byte(ntlmSignature), 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(raw[8:], 3)
+	raw = append(raw, make([]byte, 16)...) // LM and NT response fields
+	const offset = 28
+	binary.LittleEndian.PutUint16(raw[20:], uint16(len(response)))
+	binary.LittleEndian.PutUint16(raw[22:], uint16(len(response)))
+	binary.LittleEndian.PutUint32(raw[24:], offset)
+	raw = append(raw, response...)
 	raw = append(raw, []byte(marker)...)
 	return base64.StdEncoding.EncodeToString(raw)
 }
@@ -106,7 +152,7 @@ func TestNTLMLoginRelaysTheHandshakeToTheHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := &NTLMVerifier{Helper: helper, Domain: "ADLAB"}
+	v := &NTLMVerifier{Helper: helper, Domain: "ADLAB", Binding: ntlmBindingPolicy{ServiceNames: []string{ntlmTestService}}}
 	var seen auth.Claims
 	handler := v.Login(func(w http.ResponseWriter, _ *http.Request, c auth.Claims) {
 		seen = c

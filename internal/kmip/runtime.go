@@ -83,6 +83,7 @@ func NewFactory() server.KMIPFactory {
 				return nil, fmt.Errorf("restore KMIP managed-object state: %w", err)
 			}
 			service.tenantServiceCheck = d.TenantServiceCheck
+			service.sharedObjects = cfg.SharedObjects
 			return service, nil
 		}
 		r := &Runtime{
@@ -340,7 +341,7 @@ func (r *Runtime) handleAuthenticatedConn(ctx context.Context, conn net.Conn, ch
 		}
 		var resp []byte
 		refused := false
-		service, err := r.serverFor(ctx, chain, frame)
+		service, owner, err := r.serverFor(ctx, chain, frame)
 		switch {
 		case errors.Is(err, errClientNotRecognized):
 			resp = refusedResponse(frame, err.Error())
@@ -370,6 +371,9 @@ func (r *Runtime) handleAuthenticatedConn(ctx context.Context, conn net.Conn, ch
 						frameEnd = info.NotAfter
 					}
 					frameCtx, cancel := context.WithDeadline(ctx, frameEnd)
+					if owner != "" {
+						frameCtx = withClientOwner(frameCtx, owner)
+					}
 					resp, err = service.HandleFrame(frameCtx, chain[0], frame)
 					cancel()
 					release()

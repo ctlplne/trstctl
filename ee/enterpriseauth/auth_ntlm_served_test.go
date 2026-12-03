@@ -47,7 +47,7 @@ func TestServedNTLMLoginCompletesTheHandshakeOverOneConnection(t *testing.T) {
 	address, _ := fakeNTLMHelper(t, `ADLAB\alice`)
 	dir := t.TempDir()
 	cfg := config.NTLM{
-		Enabled: true, HelperAddress: address, Domain: "ADLAB",
+		Enabled: true, HelperAddress: address, Domain: "ADLAB", ServiceNames: []string{ntlmTestService},
 		SessionSecretFile: filepath.Join(dir, "session.secret"), SessionTTL: "1h", LoginRedirect: "/",
 		TenantMappings: []config.TenantMapping{{Subject: "alice@ADLAB", TenantID: tenantA, Roles: []string{"admin"}}},
 	}
@@ -122,6 +122,25 @@ func TestServedNTLMLoginCompletesTheHandshakeOverOneConnection(t *testing.T) {
 		t.Fatalf("helper NA = %d, want 401", resp.StatusCode)
 	}
 	assertAuthMeUnauthorized(t, baseURL, refused)
+
+	// C0210: a sign-in the client addressed to another server (a relaying
+	// host) gets no session even though the domain accepts the password; nor
+	// does an NTLMv1 response, which names no server at all.
+	for name, message := range map[string]string{
+		"another server":  ntlmAuthenticate("good", "HTTP/files.adlab.test", true, nil),
+		"another service": ntlmAuthenticate("good", "cifs/"+ntlmTestService, true, nil),
+		"no integrity":    ntlmAuthenticate("good", "HTTP/"+ntlmTestService, false, nil),
+		"NTLMv1":          ntlmAuthenticate("good", "", false, nil),
+	} {
+		relayed, _ := cookiejar.New(nil)
+		client = oneConn(relayed)
+		step(client, "")
+		step(client, "NTLM "+ntlmMessage(1, "negotiate"))
+		if resp := step(client, "NTLM "+message); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s: authenticate = %d, want 401", name, resp.StatusCode)
+		}
+		assertAuthMeUnauthorized(t, baseURL, relayed)
+	}
 
 	// C0130: the tenant offboarded this account under another spelling of its
 	// name. The directory still accepts the account, and every spelling of it
