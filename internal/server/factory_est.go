@@ -248,7 +248,19 @@ func (e factoryEnroller) Enroll(ctx context.Context, csrDER []byte, profileName,
 	if proof.batch.OperationalProfile != "" {
 		profile = proof.batch.OperationalProfile
 	}
-	leaf, err := e.inner.Enroll(ctx, csrDER, profile, protocol, "factory:"+proof.birth.Serial+":"+idempotencyKey)
+	issuanceKey := "factory:" + proof.birth.Serial + ":" + idempotencyKey
+	if !proof.renewal {
+		// C0171: first boot is single-use. An enrolled device's retry of the
+		// same request gets the certificate that request produced, while it is
+		// still the device's current, unrevoked one; nothing new is minted.
+		if proof.birth.Enrolled {
+			return e.server.factoryFirstBootCertificate(ctx, e.tenantID, proof.birth, csrDER)
+		}
+		// One birth and request is one issuance, whatever Idempotency-Key the
+		// client sends, so concurrent first boots cannot mint twice.
+		issuanceKey = "factory:" + proof.birth.Serial + ":first-boot:" + proof.csrSHA256
+	}
+	leaf, err := e.inner.Enroll(ctx, csrDER, profile, protocol, issuanceKey)
 	if err != nil {
 		return nil, err
 	}
@@ -309,8 +321,40 @@ func (s *Server) factoryFirstBootAllowed(ctx context.Context, tenantID string, b
 	if _, err := crypto.InspectEdgeReportedLeaf(delegationDER, birth.CertificateDER); err != nil {
 		return http.StatusForbidden, errors.New("the birth certificate does not chain to its batch's station")
 	}
-	if birth.Enrolled && !strings.EqualFold(birth.CSRSHA256, csrSHA256) {
-		return http.StatusConflict, errors.New("this device already enrolled on first boot; renew with its operational certificate")
+	if birth.Enrolled {
+		if !strings.EqualFold(birth.CSRSHA256, csrSHA256) {
+			return http.StatusConflict, errors.New("this device already enrolled on first boot; renew with its operational certificate")
+		}
+		// C0171: the birth key is not a way back in. Once the operational
+		// certificate is revoked, pending revocation or replaced, a replay of
+		// the first-boot request is refused like a renewal would be.
+		current, err := certinfo.Inspect(birth.OperationalDER)
+		if err != nil {
+			return http.StatusForbidden, errors.New("the device's operational certificate could not be read")
+		}
+		if status, err := s.factoryOperationalCertificateAllowed(ctx, tenantID, birth, current); err != nil {
+			return status, err
+		}
 	}
 	return 0, nil
+}
+
+// factoryFirstBootCertificate returns an enrolled device's first-boot
+// certificate for a retry of that same request: the recorded operational
+// certificate, when it is still current and unrevoked and carries the
+// request's key. A device that renewed onto another key renews again.
+func (s *Server) factoryFirstBootCertificate(ctx context.Context, tenantID string, birth store.FactoryBirth, csrDER []byte) ([]byte, error) {
+	conflict := errors.New("this device already enrolled on first boot; renew with its operational certificate")
+	current, err := certinfo.Inspect(birth.OperationalDER)
+	if err != nil {
+		return nil, conflict
+	}
+	if _, err := s.factoryOperationalCertificateAllowed(ctx, tenantID, birth, current); err != nil {
+		return nil, err
+	}
+	request, err := crypto.InspectCSR(csrDER)
+	if err != nil || request.SPKISHA256 == "" || !strings.EqualFold(request.SPKISHA256, current.SPKISHA256) {
+		return nil, conflict
+	}
+	return birth.OperationalDER, nil
 }

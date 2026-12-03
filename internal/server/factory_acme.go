@@ -50,6 +50,11 @@ func (a factoryACMEAuthority) VerifyFactoryBirth(ctx context.Context, tenantID, 
 	if err != nil {
 		return acme.FactoryBirthGrant{}, errors.New("the device's batch could not be read")
 	}
+	// C0171: first boot is single-use. An ACME order is a new issuance, so an
+	// enrolled device gets no further one from its birth key.
+	if birth.Enrolled {
+		return acme.FactoryBirthGrant{}, errors.New("this device already enrolled on first boot; renew with its operational certificate")
+	}
 	if _, err := a.server.factoryFirstBootAllowed(ctx, tenantID, birth, batch, csrSHA256, time.Now()); err != nil {
 		return acme.FactoryBirthGrant{}, err
 	}

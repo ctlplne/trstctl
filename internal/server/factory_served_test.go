@@ -327,6 +327,37 @@ func TestServedFactoryBatchFirstBootAndRenewalThroughTheRelayP12(t *testing.T) {
 		}
 	}
 
+	// C0171: first boot is single-use. A device that renewed onto another key
+	// gets nothing from replaying its first-boot request.
+	if status, _, msg := enroll("simpleenroll", first.birthKey, first.birth.SHA256Fingerprint, first.name, factoryPurposeFirstBoot, now, opCSR); status != http.StatusForbidden {
+		t.Fatalf("first-boot replay after renewal = %d %s, want 403", status, msg)
+	}
+	// A retry of the first-boot request returns the certificate it produced,
+	// not a new one.
+	_, secondCSR := operationalCSR(second.name)
+	status, secondDER, msg := enroll("simpleenroll", second.birthKey, second.birth.SHA256Fingerprint, second.name, factoryPurposeFirstBoot, now, secondCSR)
+	if status != http.StatusOK {
+		t.Fatalf("second device first boot = %d %s", status, msg)
+	}
+	status, retriedDER, msg := enroll("simpleenroll", second.birthKey, second.birth.SHA256Fingerprint, second.name, factoryPurposeFirstBoot, now, secondCSR)
+	if status != http.StatusOK || !bytes.Equal(retriedDER, secondDER) {
+		t.Fatalf("first-boot retry = %d %s; same certificate = %t", status, msg, bytes.Equal(retriedDER, secondDER))
+	}
+	// Once the operator revokes the operational certificate for a reason
+	// other than key compromise, the birth key and the kept request are not a
+	// way back in.
+	secondOperational, err := certinfo.Inspect(secondDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.orch.RevokeCertificate(t.Context(), h.tenant, strings.ToLower(secondOperational.SHA256Fingerprint),
+		strings.ToLower(secondOperational.SerialNumber), "superseded", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, msg := enroll("simpleenroll", second.birthKey, second.birth.SHA256Fingerprint, second.name, factoryPurposeFirstBoot, now, secondCSR); status != http.StatusForbidden || !strings.Contains(msg, "revoked") {
+		t.Fatalf("first-boot replay after revocation = %d %s, want 403 revoked", status, msg)
+	}
+
 	// A revoked station is no longer trusted for first boot.
 	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/edge/delegations/"+station.delegationID+"/revoke", station.operator,
 		"p12-revoke", map[string]any{"reason": "line decommissioned"}); code != http.StatusOK {
