@@ -1063,7 +1063,10 @@ func dodManagedKeyControlEnv(r *dodManagedKeyRuntime, providerEnv map[string]str
 		"TRSTCTL_SERVER_ADDR":     "127.0.0.1:" + strconv.Itoa(r.serverPort),
 		"TRSTCTL_SERVER_TLS_MODE": "disabled", "TRSTCTL_DEV_ALLOW_PLAINTEXT": "true",
 		"TRSTCTL_POSTGRES_MODE": "external", "TRSTCTL_POSTGRES_DSN": r.artifacts.postgresDSN,
-		"TRSTCTL_NATS_MODE": "embedded", "TRSTCTL_NATS_STORE_DIR": filepath.Join(r.artifacts.root, "nats"), // PostgreSQL's projection checkpoint and JetStream history are one shared durable spine.
+		// The proof database is a throwaway container on the proof network with no
+		// server certificate, so the stack opts in to a plaintext session (C0396).
+		"TRSTCTL_POSTGRES_ALLOW_PLAINTEXT": "true",
+		"TRSTCTL_NATS_MODE":                "embedded", "TRSTCTL_NATS_STORE_DIR": filepath.Join(r.artifacts.root, "nats"), // PostgreSQL's projection checkpoint and JetStream history are one shared durable spine.
 		"TRSTCTL_LICENSE_FILE": r.artifacts.licenseFile, "TRSTCTL_MIGRATE_AUTO": "true",
 		"TRSTCTL_RATE_LIMIT_ENABLED": "false", "TRSTCTL_TELEMETRY_ENABLED": "false",
 		"TRSTCTL_AUDIT_SIGNING_KEY_FILE":  filepath.Join(r.dir, "audit.pem"),
