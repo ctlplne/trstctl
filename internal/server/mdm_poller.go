@@ -119,7 +119,14 @@ func (s *Server) correlateMDMRelayDevices(ctx context.Context, tenantID, resultK
 	for _, device := range devices {
 		serials = append(serials, device.SerialNumber)
 	}
-	allAttempts, err := mdmevidence.LoadSerials(ctx, s.log, tenantID, serials)
+	// SCEP evidence is read from the tenant's current registration on, so a
+	// tenant UUID registered again after offboarding does not inherit the
+	// attempts of its previous lifetime (M0011).
+	registration, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.store, tenantID)
+	if err != nil {
+		return err
+	}
+	allAttempts, err := mdmevidence.LoadSerials(ctx, s.log, tenantID, registration.EventSequence+1, serials)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	guuid "github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/protocols/scep"
 	"trstctl.com/trstctl/internal/store"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 )
@@ -65,6 +67,26 @@ func TestTenantLifecycleReplayResetsPolicyAndVaultState(t *testing.T) {
 		vaultCompatPolicy{Name: "first-policy", Policy: `path "first/*" { capabilities = ["read"] }`}); err != nil {
 		t.Fatal(err)
 	}
+	// SCEP challenge counters and attempt evidence of the first lifetime.
+	if _, err := log.Append(ctx, events.Event{Type: "mdm.intune_scep_challenge", TenantID: tenantID,
+		Data: []byte(`{"decision":"allow","transaction_id":"first-tx"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := json.Marshal(scep.AttemptEvidence{TransactionID: "first-tx", DeviceSerial: "LAPTOP-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append(ctx, events.Event{Type: scep.EventRequestObserved, TenantID: tenantID, Data: attempt}); err != nil {
+		t.Fatal(err)
+	}
+	const fromSCEP = `"source":"scep"`
+	firstTrace, err := a.buildDeviceTrace(ctx, tenantID, store.MDMDeviceCorrelation{SerialNumber: "LAPTOP-1", TransactionID: "first-tx"})
+	if raw, _ := json.Marshal(firstTrace); err != nil || !strings.Contains(string(raw), fromSCEP) {
+		t.Fatalf("first lifecycle device trace did not show its own SCEP attempt: %s, %v", raw, err)
+	}
+	if telemetry, err := a.mdmSCEPTelemetry(ctx, tenantID); err != nil || telemetry.Allowed != 1 {
+		t.Fatalf("first lifecycle SCEP telemetry = %+v, %v", telemetry, err)
+	}
 	firstPolicies, err := a.policyVersions(ctx, tenantID)
 	if err != nil || firstPolicies.activeByKind["lifecycle"] != "first-policy" {
 		t.Fatalf("first lifecycle policy = %+v, %v", firstPolicies, err)
@@ -99,6 +121,17 @@ func TestTenantLifecycleReplayResetsPolicyAndVaultState(t *testing.T) {
 		vault, err := current.vaultCompat.snapshot(ctx, tenantID)
 		if err != nil || len(vault.mounts) != 0 || len(vault.policies) != 0 {
 			t.Errorf("new lifecycle Vault state = %+v, %v", vault, err)
+		}
+		telemetry, err := current.mdmSCEPTelemetry(ctx, tenantID)
+		if err != nil || telemetry != (mdmSCEPTelemetryResponse{}) {
+			t.Errorf("new lifecycle SCEP telemetry = %+v, %v (M0011)", telemetry, err)
+		}
+		trace, err := current.buildDeviceTrace(ctx, tenantID, store.MDMDeviceCorrelation{SerialNumber: "LAPTOP-1", TransactionID: "first-tx"})
+		if err != nil {
+			t.Errorf("new lifecycle device trace: %v", err)
+		}
+		if raw, _ := json.Marshal(trace); strings.Contains(string(raw), fromSCEP) {
+			t.Errorf("new lifecycle device trace carries the previous lifetime's SCEP attempt: %s (M0011)", raw)
 		}
 	}
 	appendPolicy("second-policy")

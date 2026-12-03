@@ -615,32 +615,43 @@ func (a *API) mdmSCEPTelemetry(ctx context.Context, tenantID string) (mdmSCEPTel
 	if a.log == nil {
 		return mdmSCEPTelemetryResponse{}, nil
 	}
-	return a.mdmTelemetryMemo.get(ctx, a.log, tenantID,
-		func(ctx context.Context) (mdmSCEPTelemetryResponse, uint64, error) {
-			var out mdmSCEPTelemetryResponse
-			through, err := a.log.LastSequence(ctx)
-			if err != nil {
-				return out, 0, err
-			}
-			err = a.log.ReplayTenantTypesThrough(ctx, tenantID, 1, through,
-				[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, func(ev events.Event) error {
-					a.mdmTelemetryMemo.scannedEvents.Add(1)
-					return foldMDMSCEPTelemetryEvent(&out, tenantID, ev)
-				})
-			return out, through, err
-		},
-		&headMemoHooks[mdmSCEPTelemetryResponse]{
-			// The value is a plain struct of counters and strings; assignment
-			// copies it, so previously returned responses stay immutable.
-			Copy: func(in mdmSCEPTelemetryResponse) mdmSCEPTelemetryResponse { return in },
-			Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
-				return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
-					[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, visit)
+	// Counters cover the tenant's current registration only: a tenant UUID
+	// registered again after offboarding starts from zero (M0011).
+	var result mdmSCEPTelemetryResponse
+	err := withTenantLifecycleReplay(ctx, a.log, a.store, tenantID, func(ctx context.Context, scope tenantLifecycleReplayScope) error {
+		var readErr error
+		result, readErr = a.mdmTelemetryMemo.get(ctx, a.log, tenantID+"\x00"+scope.registrationID,
+			func(ctx context.Context) (mdmSCEPTelemetryResponse, uint64, error) {
+				var out mdmSCEPTelemetryResponse
+				through, err := a.log.LastSequence(ctx)
+				if err != nil {
+					return out, 0, err
+				}
+				err = a.log.ReplayTenantTypesThrough(ctx, tenantID, scope.first, through,
+					[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, func(ev events.Event) error {
+						a.mdmTelemetryMemo.scannedEvents.Add(1)
+						return foldMDMSCEPTelemetryEvent(&out, tenantID, ev)
+					})
+				return out, through, err
 			},
-			Fold: func(state *mdmSCEPTelemetryResponse, ev events.Event) error {
-				return foldMDMSCEPTelemetryEvent(state, tenantID, ev)
-			},
-		})
+			&headMemoHooks[mdmSCEPTelemetryResponse]{
+				// The value is a plain struct of counters and strings; assignment
+				// copies it, so previously returned responses stay immutable.
+				Copy: func(in mdmSCEPTelemetryResponse) mdmSCEPTelemetryResponse { return in },
+				Replay: func(ctx context.Context, from, through uint64, visit func(events.Event) error) error {
+					if from < scope.first {
+						from = scope.first
+					}
+					return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+						[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, visit)
+				},
+				Fold: func(state *mdmSCEPTelemetryResponse, ev events.Event) error {
+					return foldMDMSCEPTelemetryEvent(state, tenantID, ev)
+				},
+			})
+		return readErr
+	})
+	return result, err
 }
 
 // foldMDMSCEPTelemetryEvent applies one event to the counters; full rebuilds

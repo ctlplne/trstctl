@@ -54,13 +54,13 @@ func (a Attempt) At() time.Time {
 // serial. transactionID optionally admits one legacy terminal event whose old
 // payload had no serial; this preserves honest request history for rows written
 // before AUD-50 without inventing issued certificate evidence.
-func Load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transactionID string) ([]Attempt, error) {
-	return load(ctx, log, tenantID, deviceSerial, transactionID, nil)
+func Load(ctx context.Context, log *events.Log, tenantID string, first uint64, deviceSerial, transactionID string) ([]Attempt, error) {
+	return load(ctx, log, tenantID, first, deviceSerial, transactionID, nil)
 }
 
 // LoadSerials reads one SCEP history cut for a closed set of device serials.
 // Unselected serials are discarded before attempt records are allocated.
-func LoadSerials(ctx context.Context, log *events.Log, tenantID string, serials []string) ([]Attempt, error) {
+func LoadSerials(ctx context.Context, log *events.Log, tenantID string, first uint64, serials []string) ([]Attempt, error) {
 	selected := make(map[string]bool, len(serials))
 	for _, serial := range serials {
 		if serial = normalizeSerial(serial); serial != "" {
@@ -70,10 +70,13 @@ func LoadSerials(ctx context.Context, log *events.Log, tenantID string, serials 
 	if len(selected) == 0 {
 		return nil, nil
 	}
-	return load(ctx, log, tenantID, "", "", selected)
+	return load(ctx, log, tenantID, first, "", "", selected)
 }
 
-func load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transactionID string, selected map[string]bool) ([]Attempt, error) {
+// first is the earliest event sequence of the tenant's current registration:
+// a tenant UUID registered again after offboarding must not read the SCEP
+// history of its previous lifetime (M0011). Zero reads from the start.
+func load(ctx context.Context, log *events.Log, tenantID string, first uint64, deviceSerial, transactionID string, selected map[string]bool) ([]Attempt, error) {
 	if log == nil || strings.TrimSpace(tenantID) == "" {
 		return nil, nil
 	}
@@ -84,7 +87,10 @@ func load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 	if err != nil {
 		return nil, err
 	}
-	err = log.ReplayTenantTypesThrough(ctx, tenantID, 1, head,
+	if first == 0 {
+		first = 1
+	}
+	err = log.ReplayTenantTypesThrough(ctx, tenantID, first, head,
 		[]string{scep.EventRequestObserved, scep.EventIssuanceObserved, "protocol.scep.enroll"}, func(ev events.Event) error {
 			switch ev.Type {
 			case scep.EventRequestObserved, scep.EventIssuanceObserved:
@@ -179,8 +185,8 @@ func load(ctx context.Context, log *events.Log, tenantID, deviceSerial, transact
 
 // Latest returns the most recent attempt with verified enrollment admission or
 // a signer-minted certificate. Older request-only facts remain visible in Load.
-func Latest(ctx context.Context, log *events.Log, tenantID, deviceSerial string) (Attempt, bool, error) {
-	attempts, err := Load(ctx, log, tenantID, deviceSerial, "")
+func Latest(ctx context.Context, log *events.Log, tenantID string, first uint64, deviceSerial string) (Attempt, bool, error) {
+	attempts, err := Load(ctx, log, tenantID, first, deviceSerial, "")
 	if err != nil {
 		return Attempt{}, false, err
 	}

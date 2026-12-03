@@ -171,7 +171,17 @@ func (a *API) getMDMDeviceTrace(w http.ResponseWriter, r *http.Request) {
 // they do not prove that this device made this transaction (AUD-50/AUD-57).
 func (a *API) buildDeviceTrace(ctx context.Context, tenantID string, c store.MDMDeviceCorrelation) (mdm.DeviceTrace, error) {
 	var observed []mdm.Observation
-	attempts, err := mdmevidence.Load(ctx, a.log, tenantID, c.SerialNumber, c.TransactionID)
+	var attempts []mdmevidence.Attempt
+	var err error
+	if a.log != nil {
+		// Only the current registration's SCEP history is evidence (M0011).
+		err = withTenantLifecycleReplay(ctx, a.log, a.store, tenantID,
+			func(ctx context.Context, scope tenantLifecycleReplayScope) error {
+				var readErr error
+				attempts, readErr = mdmevidence.Load(ctx, a.log, tenantID, scope.first, c.SerialNumber, c.TransactionID)
+				return readErr
+			})
+	}
 	if err != nil {
 		return mdm.DeviceTrace{}, err
 	}

@@ -41,14 +41,14 @@ func TestLatestSCEPAttemptRequiresEnrollmentAuthority(t *testing.T) {
 	appendAttempt(scep.EventRequestObserved, scep.AttemptEvidence{
 		TransactionID: "historical-unverified", DeviceSerial: "DEVICE-1", Outcome: "ok",
 	})
-	latest, found, err := mdmevidence.Latest(t.Context(), log, tenant, "device-1")
+	latest, found, err := mdmevidence.Latest(t.Context(), log, tenant, 0, "device-1")
 	if err != nil || !found || latest.TransactionID != "authorized" {
 		t.Fatalf("latest authorized attempt = %+v, found=%t err=%v", latest, found, err)
 	}
 	appendAttempt(scep.EventIssuanceObserved, scep.AttemptEvidence{
 		TransactionID: "historical-issued", DeviceSerial: "DEVICE-1", Outcome: "ok", CertificateSerial: "1234",
 	})
-	latest, found, err = mdmevidence.Latest(t.Context(), log, tenant, "device-1")
+	latest, found, err = mdmevidence.Latest(t.Context(), log, tenant, 0, "device-1")
 	if err != nil || !found || latest.TransactionID != "historical-issued" {
 		t.Fatalf("latest minted attempt = %+v, found=%t err=%v", latest, found, err)
 	}
@@ -74,7 +74,7 @@ func TestLoadSerialsKeepsDeviceEvidenceSeparate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	attempts, err := mdmevidence.LoadSerials(t.Context(), log, tenant, []string{"device-a", "device-b"})
+	attempts, err := mdmevidence.LoadSerials(t.Context(), log, tenant, 0, []string{"device-a", "device-b"})
 	if err != nil || len(attempts) != 2 {
 		t.Fatalf("selected attempts = %+v, err=%v", attempts, err)
 	}
