@@ -3,6 +3,7 @@
 package kmswrap
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -79,6 +80,10 @@ type WrapperKey struct {
 	wrapped []byte
 	ttl     time.Duration
 
+	// gate serializes KMS unwraps and, unlike a mutex, lets a waiter leave when
+	// its context ends. mu guards only the cached-key state and is never held
+	// across a KMS call.
+	gate    chan struct{}
 	mu      sync.Mutex
 	cached  *secret.Buffer
 	expires time.Time
@@ -98,7 +103,7 @@ func NewWrapperKey(kms seal.KeyWrapper, wrapped []byte, cache time.Duration) (*W
 	if cache < 0 || cache > MaxWrapperKeyCache {
 		return nil, fmt.Errorf("kmswrap: a wrapper key cache time limit is zero (off) to %s", MaxWrapperKeyCache)
 	}
-	return &WrapperKey{kms: kms, wrapped: append([]byte(nil), wrapped...), ttl: cache}, nil
+	return &WrapperKey{kms: kms, wrapped: append([]byte(nil), wrapped...), ttl: cache, gate: make(chan struct{}, 1)}, nil
 }
 
 // Unwraps counts the KMS unwraps of this wrapper key so far.
@@ -132,8 +137,14 @@ func (k *WrapperKey) Close() {
 
 // Seal seals plaintext under the wrapper key with aad.
 func (k *WrapperKey) Seal(plaintext, aad []byte) ([]byte, error) {
+	return k.SealContext(context.Background(), plaintext, aad)
+}
+
+// SealContext is Seal that gives up when ctx ends, while waiting for another
+// call's KMS unwrap or during its own.
+func (k *WrapperKey) SealContext(ctx context.Context, plaintext, aad []byte) ([]byte, error) {
 	var out []byte
-	err := k.use(func(key []byte) error {
+	err := k.use(ctx, func(key []byte) error {
 		gcm, err := newWrapperGCM(key)
 		if err != nil {
 			return err
@@ -150,11 +161,16 @@ func (k *WrapperKey) Seal(plaintext, aad []byte) ([]byte, error) {
 
 // Open opens what Seal sealed under this wrapper key with the same aad.
 func (k *WrapperKey) Open(sealed, aad []byte) ([]byte, error) {
+	return k.OpenContext(context.Background(), sealed, aad)
+}
+
+// OpenContext is Open that gives up when ctx ends.
+func (k *WrapperKey) OpenContext(ctx context.Context, sealed, aad []byte) ([]byte, error) {
 	if len(sealed) < gcmNonceSize+gcmTagSize {
 		return nil, ErrWrapperKeySealedInvalid
 	}
 	var out []byte
-	err := k.use(func(key []byte) error {
+	err := k.use(ctx, func(key []byte) error {
 		gcm, err := newWrapperGCM(key)
 		if err != nil {
 			return err
@@ -177,33 +193,62 @@ func newWrapperGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// use lends the unwrapped key to fn: the cached one while it is within its
-// time limit, or one unwrapped through the KMS now. An uncached key lives in
-// locked memory for fn alone and is wiped after it.
-func (k *WrapperKey) use(fn func(key []byte) error) error {
+// contextUnwrapper is a KMS adapter whose unwrap can be cut short by a context.
+type contextUnwrapper interface {
+	UnwrapDEKContext(ctx context.Context, wrapped []byte) ([]byte, error)
+}
+
+// borrowCached lends the cached key to fn when it is within its time limit.
+// handled is false when the caller must unwrap through the KMS.
+func (k *WrapperKey) borrowCached(fn func(key []byte) error) (handled bool, err error) {
 	k.mu.Lock()
 	if k.closed {
 		k.mu.Unlock()
-		return ErrWrapperKeyUnavailable
+		return true, ErrWrapperKeyUnavailable
 	}
-	if k.cached != nil && time.Now().Before(k.expires) {
-		cached := k.cached
+	if k.cached == nil || !time.Now().Before(k.expires) {
 		k.mu.Unlock()
-		err := cached.Use(fn)
-		if !errors.Is(err, secret.ErrDestroyed) {
-			return err
-		}
-		// It expired or was closed between the check and the borrow.
-		k.mu.Lock()
-		if k.closed {
-			k.mu.Unlock()
-			return ErrWrapperKeyUnavailable
-		}
+		return false, nil
 	}
-	// A miss unwraps under the lock, so callers arriving together share one
-	// KMS call; the adapter bounds it with its timeout.
-	defer k.mu.Unlock()
-	raw, err := k.kms.UnwrapDEK(k.wrapped)
+	cached := k.cached
+	k.mu.Unlock()
+	err = cached.Use(fn)
+	if errors.Is(err, secret.ErrDestroyed) {
+		// It expired or was closed between the check and the borrow.
+		return false, nil
+	}
+	return true, err
+}
+
+// use lends the unwrapped key to fn: the cached one while it is within its
+// time limit, or one unwrapped through the KMS now. An uncached key lives in
+// locked memory for fn alone and is wiped after it. A caller waiting behind
+// another unwrap, or running its own, leaves when ctx ends.
+func (k *WrapperKey) use(ctx context.Context, fn func(key []byte) error) error {
+	if handled, err := k.borrowCached(fn); handled {
+		return err
+	}
+	// Misses unwrap one at a time, so callers arriving together share one KMS
+	// call once a cache is on; the adapter bounds the call with its timeout.
+	select {
+	case k.gate <- struct{}{}:
+		defer func() { <-k.gate }()
+	case <-ctx.Done():
+		return errors.Join(ErrWrapperKeyUnavailable, ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(ErrWrapperKeyUnavailable, err)
+	}
+	if handled, err := k.borrowCached(fn); handled {
+		return err
+	}
+	var raw []byte
+	var err error
+	if cu, ok := k.kms.(contextUnwrapper); ok {
+		raw, err = cu.UnwrapDEKContext(ctx, k.wrapped)
+	} else {
+		raw, err = k.kms.UnwrapDEK(k.wrapped)
+	}
 	k.unwraps.Add(1)
 	if err != nil {
 		return errors.Join(ErrWrapperKeyUnavailable, err)
@@ -221,14 +266,22 @@ func (k *WrapperKey) use(fn func(key []byte) error) error {
 		defer buf.Destroy()
 		return buf.Use(fn)
 	}
-	if k.cached != nil {
-		k.cached.Destroy()
+	k.mu.Lock()
+	if k.closed {
+		k.mu.Unlock()
+		buf.Destroy()
+		return ErrWrapperKeyUnavailable
 	}
+	old := k.cached
 	k.cached, k.expires = buf, time.Now().Add(k.ttl)
 	if k.timer != nil {
 		k.timer.Stop()
 	}
 	k.timer = time.AfterFunc(k.ttl, k.expire)
+	k.mu.Unlock()
+	if old != nil {
+		old.Destroy()
+	}
 	return buf.Use(fn)
 }
 

@@ -102,19 +102,25 @@ func (w *ExternalKMSWrapper) KeyRef() string { return w.keyRef }
 
 // WrapDEK wraps a DEK using the external adapter.
 func (w *ExternalKMSWrapper) WrapDEK(dek []byte) ([]byte, error) {
-	return w.run("wrap", dek)
+	return w.run(context.Background(), "wrap", dek)
 }
 
 // UnwrapDEK unwraps a DEK using the external adapter.
 func (w *ExternalKMSWrapper) UnwrapDEK(wrapped []byte) ([]byte, error) {
-	return w.run("unwrap", wrapped)
+	return w.run(context.Background(), "unwrap", wrapped)
 }
 
-func (w *ExternalKMSWrapper) run(operation string, input []byte) ([]byte, error) {
+// UnwrapDEKContext is UnwrapDEK that also ends, killing the adapter process,
+// when ctx does, so an RPC deadline reaches the subprocess it is waiting on.
+func (w *ExternalKMSWrapper) UnwrapDEKContext(ctx context.Context, wrapped []byte) ([]byte, error) {
+	return w.run(ctx, "unwrap", wrapped)
+}
+
+func (w *ExternalKMSWrapper) run(parent context.Context, operation string, input []byte) ([]byte, error) {
 	if w == nil || len(w.command) == 0 {
 		return nil, ErrExternalKMSConfig
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), w.timeout)
+	ctx, cancel := context.WithTimeout(parent, w.timeout)
 	defer cancel()
 
 	args := append([]string{}, w.command[1:]...)

@@ -3,6 +3,7 @@
 package tenantwrap
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
@@ -40,6 +41,48 @@ var externalAADContext = []byte("trstctl.tenantwrap.external-aad.v1")
 type ExternalWrapper interface {
 	Seal(plaintext, aad []byte) ([]byte, error)
 	Open(sealed, aad []byte) ([]byte, error)
+}
+
+// ContextExternalWrapper is an ExternalWrapper whose calls can be cut short by
+// a context, such as one that runs a KMS adapter process. The *Context
+// functions below use it so an RPC deadline reaches the wrapper call.
+type ContextExternalWrapper interface {
+	ExternalWrapper
+	SealContext(ctx context.Context, plaintext, aad []byte) ([]byte, error)
+	OpenContext(ctx context.Context, sealed, aad []byte) ([]byte, error)
+}
+
+// boundWrapper pins a context onto a ContextExternalWrapper.
+type boundWrapper struct {
+	ctx context.Context
+	w   ContextExternalWrapper
+}
+
+func (b boundWrapper) Seal(plaintext, aad []byte) ([]byte, error) {
+	return b.w.SealContext(b.ctx, plaintext, aad)
+}
+
+func (b boundWrapper) Open(sealed, aad []byte) ([]byte, error) {
+	return b.w.OpenContext(b.ctx, sealed, aad)
+}
+
+func bindContext(ctx context.Context, w ExternalWrapper) ExternalWrapper {
+	if cw, ok := w.(ContextExternalWrapper); ok {
+		return boundWrapper{ctx: ctx, w: cw}
+	}
+	return w
+}
+
+// CreateDomainKEKExternalContext is CreateDomainKEKExternal with ctx passed to
+// a wrapper that honors one.
+func CreateDomainKEKExternalContext(ctx context.Context, w ExternalWrapper, domainBinding []byte) (*seal.LocalKEK, []byte, error) {
+	return CreateDomainKEKExternal(bindContext(ctx, w), domainBinding)
+}
+
+// OpenDomainKEKExternalContext is OpenDomainKEKExternal with ctx passed to a
+// wrapper that honors one.
+func OpenDomainKEKExternalContext(ctx context.Context, w ExternalWrapper, wrapped, expectedDomainBinding []byte) (*seal.LocalKEK, error) {
+	return OpenDomainKEKExternal(bindContext(ctx, w), wrapped, expectedDomainBinding)
 }
 
 // CreateDomainKEKExternal creates a fresh tenant domain KEK in locked memory

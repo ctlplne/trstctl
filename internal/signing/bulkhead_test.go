@@ -138,3 +138,88 @@ func TestBulkheadInterceptorAddsDeadline(t *testing.T) {
 		t.Error("interceptor should add a deadline when the caller set none")
 	}
 }
+
+// holdSlots fills n slots of a method's pool with blocked handlers and returns
+// the function that releases them.
+func holdSlots(t *testing.T, interceptor grpc.UnaryServerInterceptor, method string, req func(i int) any, n int) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var in atomic.Int32
+	var wg sync.WaitGroup
+	info := &grpc.UnaryServerInfo{FullMethod: method}
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _ = interceptor(context.Background(), req(i), info, func(context.Context, any) (any, error) {
+				in.Add(1)
+				<-gate
+				return nil, nil
+			})
+		}(i)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for int(in.Load()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d/%d handlers entered", in.Load(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	var once sync.Once
+	return func() { once.Do(func() { close(gate); wg.Wait() }) }
+}
+
+func custodyReq(binding string) any {
+	return &signerpb.OpenTenantDomainKEKRequest{WrapperId: "w", Binding: []byte(binding)}
+}
+
+// Tenant key custody has its own pool: with every custody slot held, and the
+// sharing tenant's binding at its cap, a Sign still gets a slot.
+func TestCustodyPoolIsSeparateFromSigning(t *testing.T) {
+	custody := newCustodyLimiter(8)
+	interceptor := bulkheadInterceptorWithCustody(newLimiter(2), custody)
+	// Fill the whole custody pool from four bindings (two slots each).
+	release := holdSlots(t, interceptor, signerpb.SignerService_OpenTenantDomainKEK_FullMethodName,
+		func(i int) any { return custodyReq(string(rune('a' + i/2))) }, 8)
+	defer release()
+
+	_, err := interceptor(context.Background(), custodyReq("e"),
+		&grpc.UnaryServerInfo{FullMethod: signerpb.SignerService_OpenTenantDomainKEK_FullMethodName},
+		func(context.Context, any) (any, error) { return nil, nil })
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("custody beyond its pool: %v, want ResourceExhausted", err)
+	}
+	ran := false
+	_, err = interceptor(context.Background(), nil,
+		&grpc.UnaryServerInfo{FullMethod: signerpb.SignerService_Sign_FullMethodName},
+		func(context.Context, any) (any, error) { ran = true; return nil, nil })
+	if err != nil || !ran {
+		t.Fatalf("Sign with the custody pool full: ran=%v err=%v", ran, err)
+	}
+}
+
+// One tenant key domain cannot take more than its share of the custody pool,
+// so another tenant still gets custody slots.
+func TestCustodyPerBindingShare(t *testing.T) {
+	custody := newCustodyLimiter(8) // two per binding
+	interceptor := bulkheadInterceptorWithCustody(newLimiter(2), custody)
+	method := signerpb.SignerService_UnwrapTenantDataKey_FullMethodName
+	release := holdSlots(t, interceptor, method, func(int) any { return custodyReq("tenant-a") }, custody.perBindMx)
+	defer release()
+
+	info := &grpc.UnaryServerInfo{FullMethod: method}
+	ok := func(context.Context, any) (any, error) { return nil, nil }
+	if _, err := interceptor(context.Background(), custodyReq("tenant-a"), info, ok); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("tenant A past its share: %v, want ResourceExhausted", err)
+	}
+	if _, err := interceptor(context.Background(), custodyReq("tenant-b"), info, ok); err != nil {
+		t.Fatalf("tenant B with A at its share: %v", err)
+	}
+	release()
+	if _, err := interceptor(context.Background(), custodyReq("tenant-a"), info, ok); err != nil {
+		t.Fatalf("tenant A after release: %v", err)
+	}
+	if n := len(custody.inUse); n != 0 {
+		t.Fatalf("%d bindings still tracked after release", n)
+	}
+}

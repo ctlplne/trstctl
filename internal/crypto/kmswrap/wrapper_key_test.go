@@ -4,6 +4,7 @@ package kmswrap
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strconv"
 	"sync"
@@ -187,5 +188,79 @@ func TestWrapperKeyFailuresOD10(t *testing.T) {
 	}
 	if _, err := NewWrapperKey(nil, []byte("kms:x"), 0); !errors.Is(err, ErrWrapperKeyUnavailable) {
 		t.Fatal("a wrapper key without a KMS was accepted")
+	}
+}
+
+// blockingKMS holds every unwrap until released or its context ends, like a
+// slow KMS adapter process.
+type blockingKMS struct {
+	fakeKMS
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingKMS) UnwrapDEKContext(ctx context.Context, wrapped []byte) ([]byte, error) {
+	b.entered <- struct{}{}
+	select {
+	case <-b.release:
+		return b.fakeKMS.UnwrapDEK(wrapped)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// A call waiting behind another call's KMS unwrap leaves when its own context
+// ends, rather than queuing on the wrapper key's lock for as long as the
+// first call takes.
+func TestWrapperKeyWaiterLeavesWhenContextEnds(t *testing.T) {
+	kms := &blockingKMS{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	wrapped, err := CreateWrapperKey(&kms.fakeKMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := NewWrapperKey(kms, wrapped, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Close)
+
+	first := make(chan error, 1)
+	go func() { _, err := k.SealContext(context.Background(), []byte("a"), nil); first <- err }()
+	<-kms.entered // the first call now holds the unwrap gate
+
+	ctx, cancel := context.WithCancel(context.Background())
+	second := make(chan error, 1)
+	go func() { _, err := k.SealContext(ctx, []byte("b"), nil); second <- err }()
+	cancel()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrWrapperKeyUnavailable) {
+			t.Fatalf("waiter error = %v, want unavailable wrapping context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a waiter stayed on the wrapper key's lock after its context ended")
+	}
+	close(kms.release)
+	if err := <-first; err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+}
+
+// The context reaches the KMS adapter, so a deadline ends a stuck unwrap.
+func TestWrapperKeyPassesContextToKMS(t *testing.T) {
+	kms := &blockingKMS{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	wrapped, err := CreateWrapperKey(&kms.fakeKMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := NewWrapperKey(kms, wrapped, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := k.OpenContext(ctx, make([]byte, gcmNonceSize+gcmTagSize+1), nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the context deadline", err)
 	}
 }

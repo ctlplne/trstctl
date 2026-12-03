@@ -33,6 +33,9 @@ type ServeOptions struct {
 	// rejected with RESOURCE_EXHAUSTED (AN-7, SIGNER-001). <=0 means
 	// defaultMaxInflight.
 	MaxInflight int
+	// MaxCustodyInflight bounds concurrent tenant KEK custody RPCs in a pool
+	// separate from MaxInflight; zero uses defaultMaxCustodyInflight.
+	MaxCustodyInflight int
 
 	// AllowInsecureDevNonLinux permits the local-development fallback on
 	// non-Linux hosts that cannot provide SO_PEERCRED/getpeereid-style UDS peer
@@ -108,11 +111,15 @@ func serveGRPC(ctx context.Context, ln net.Listener, svc *Server, opts ServeOpti
 		inflight = defaultMaxInflight
 	}
 	lim := newLimiter(inflight)
+	custodyInflight := opts.MaxCustodyInflight
+	if custodyInflight <= 0 {
+		custodyInflight = defaultMaxCustodyInflight
+	}
 	serverOpts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(maxMessageBytes),
 		grpc.MaxSendMsgSize(maxMessageBytes),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
-		grpc.UnaryInterceptor(bulkheadInterceptor(lim)),
+		grpc.UnaryInterceptor(bulkheadInterceptorWithCustody(lim, newCustodyLimiter(custodyInflight))),
 	}
 	if creds != nil {
 		serverOpts = append(serverOpts, creds)

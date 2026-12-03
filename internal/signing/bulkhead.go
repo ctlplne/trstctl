@@ -5,6 +5,7 @@ package signing
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -52,17 +53,76 @@ var expensiveMethods = map[string]bool{
 	signerpb.SignerService_GenerateKey_FullMethodName:  true,
 	signerpb.SignerService_GatedIssue_FullMethodName:   true,
 	signerpb.SignerService_GatedDestroy_FullMethodName: true,
-	// Each tenant KEK call is at least one HSM operation.
-	signerpb.SignerService_CreateTenantDomainKEK_FullMethodName: true,
-	signerpb.SignerService_OpenTenantDomainKEK_FullMethodName:   true,
-	signerpb.SignerService_WrapTenantDataKey_FullMethodName:     true,
-	signerpb.SignerService_UnwrapTenantDataKey_FullMethodName:   true,
 	// A key import generates or opens a hybrid KEM key and parses a private key.
 	signerpb.SignerService_PrepareKeyImportV2_FullMethodName: true,
 	signerpb.SignerService_ImportWrappedKeyV2_FullMethodName: true,
 	// Hierarchy terminal calls take the shared storage guard and fsync.
 	signerpb.SignerService_RevokeKey_FullMethodName:  true,
 	signerpb.SignerService_DestroyKey_FullMethodName: true,
+}
+
+// custodyMethods are the tenant KEK custody RPCs. Each is at least one HSM or
+// KMS operation and tenant-driven (an ordinary API read can reach them), so
+// they get their own bounded pool and a per-binding share inside it; sharing
+// the pool above would let one tenant starve Sign/GenerateKey/GatedIssue for
+// every tenant.
+var custodyMethods = map[string]bool{
+	signerpb.SignerService_CreateTenantDomainKEK_FullMethodName: true,
+	signerpb.SignerService_OpenTenantDomainKEK_FullMethodName:   true,
+	signerpb.SignerService_WrapTenantDataKey_FullMethodName:     true,
+	signerpb.SignerService_UnwrapTenantDataKey_FullMethodName:   true,
+}
+
+const (
+	// defaultMaxCustodyInflight bounds concurrent custody RPCs, separately
+	// from defaultMaxInflight.
+	defaultMaxCustodyInflight = 16
+	// custodyBindingShareDivisor sets one binding's share of the custody pool
+	// (a quarter), so at least four tenants must be active to fill it. The
+	// binding names the tenant and key domain, and is set by the control plane.
+	custodyBindingShareDivisor = 4
+)
+
+// custodyLimiter is the custody pool plus a per-binding cap inside it. Like
+// limiter it never blocks: a refused call fails fast and the caller retries.
+type custodyLimiter struct {
+	pool      *limiter
+	perBindMx int
+
+	mu    sync.Mutex
+	inUse map[string]int
+}
+
+func newCustodyLimiter(capacity int) *custodyLimiter {
+	pool := newLimiter(capacity)
+	share := pool.capacity() / custodyBindingShareDivisor
+	if share < 1 {
+		share = 1
+	}
+	return &custodyLimiter{pool: pool, perBindMx: share, inUse: map[string]int{}}
+}
+
+// tryAcquire takes a pool slot and one of the binding's shares, or neither.
+func (c *custodyLimiter) tryAcquire(binding string) (release func(), ok bool) {
+	c.mu.Lock()
+	if c.inUse[binding] >= c.perBindMx {
+		c.mu.Unlock()
+		return nil, false
+	}
+	if !c.pool.tryAcquire() {
+		c.mu.Unlock()
+		return nil, false
+	}
+	c.inUse[binding]++
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		if c.inUse[binding]--; c.inUse[binding] <= 0 {
+			delete(c.inUse, binding)
+		}
+		c.mu.Unlock()
+		c.pool.release()
+	}, true
 }
 
 // limiter is a fixed-capacity, non-blocking concurrency gate. A failed Acquire
@@ -101,6 +161,12 @@ func (l *limiter) inflight() int { return len(l.slots) }
 // codes.ResourceExhausted (never blocking, never queuing unboundedly), and every
 // RPC is given a deadline if the caller did not set one.
 func bulkheadInterceptor(lim *limiter) grpc.UnaryServerInterceptor {
+	return bulkheadInterceptorWithCustody(lim, newCustodyLimiter(defaultMaxCustodyInflight))
+}
+
+// bulkheadInterceptorWithCustody is bulkheadInterceptor with an explicit
+// custody pool for the tenant KEK RPCs.
+func bulkheadInterceptorWithCustody(lim *limiter, custody *custodyLimiter) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		// Bound the RPC's lifetime so an abandoned/wedged call cannot pin a slot.
 		if _, ok := ctx.Deadline(); !ok {
@@ -109,6 +175,20 @@ func bulkheadInterceptor(lim *limiter) grpc.UnaryServerInterceptor {
 			defer cancel()
 		}
 
+		if custodyMethods[info.FullMethod] {
+			var binding string
+			if b, ok := req.(interface{ GetBinding() []byte }); ok {
+				binding = string(b.GetBinding())
+			}
+			release, ok := custody.tryAcquire(binding)
+			if !ok {
+				return nil, status.Errorf(codes.ResourceExhausted,
+					"tenant key custody at capacity (%d concurrent, %d per tenant key domain); retry later",
+					custody.pool.capacity(), custody.perBindMx)
+			}
+			defer release()
+			return handler(ctx, req)
+		}
 		if !expensiveMethods[info.FullMethod] {
 			return handler(ctx, req)
 		}

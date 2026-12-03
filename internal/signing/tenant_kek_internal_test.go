@@ -28,8 +28,11 @@ func TestTenantKEKCallsAreBoundedAndFailuresCrossAsFixedCodes(t *testing.T) {
 		signerpb.SignerService_WrapTenantDataKey_FullMethodName,
 		signerpb.SignerService_UnwrapTenantDataKey_FullMethodName,
 	} {
-		if !expensiveMethods[method] {
-			t.Errorf("%s is outside the signer's in-flight bound", method)
+		if !custodyMethods[method] {
+			t.Errorf("%s is outside the signer's custody in-flight bound", method)
+		}
+		if expensiveMethods[method] {
+			t.Errorf("%s shares the Sign/GenerateKey pool; custody has its own", method)
 		}
 	}
 

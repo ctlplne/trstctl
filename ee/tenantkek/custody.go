@@ -33,7 +33,10 @@ import (
 	"trstctl.com/trstctl/internal/signing"
 )
 
-var _ signing.TenantKEKCustody = (*Custody)(nil)
+var (
+	_ signing.TenantKEKCustody          = (*Custody)(nil)
+	_ tenantwrap.ContextExternalWrapper = kmsWrapper{}
+)
 
 // Custody is the tenant KEK custody. Wrapper IDs map to the labels of HSM AES
 // keys on one token session, or to wrapper keys under a cloud KMS key (OD-10).
@@ -174,7 +177,7 @@ func (c *Custody) CreateDomainKEK(ctx context.Context, wrapperID string, binding
 	if err != nil {
 		return nil, err
 	}
-	kek, wrapped, err := tenantwrap.CreateDomainKEKExternal(w, binding)
+	kek, wrapped, err := tenantwrap.CreateDomainKEKExternalContext(ctx, w, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +229,7 @@ func (c *Custody) open(ctx context.Context, wrapperID string, wrapped, binding [
 	if err != nil {
 		return nil, err
 	}
-	return tenantwrap.OpenDomainKEKExternal(w, wrapped, binding)
+	return tenantwrap.OpenDomainKEKExternalContext(ctx, w, wrapped, binding)
 }
 
 // Close wipes every cached KMS wrapper key and ends the HSM session.
@@ -245,15 +248,25 @@ func (c *Custody) Close() error {
 type kmsWrapper struct{ key *kmswrap.WrapperKey }
 
 func (w kmsWrapper) Seal(plaintext, aad []byte) ([]byte, error) {
-	out, err := w.key.Seal(plaintext, aad)
+	return w.SealContext(context.Background(), plaintext, aad)
+}
+
+func (w kmsWrapper) Open(sealed, aad []byte) ([]byte, error) {
+	return w.OpenContext(context.Background(), sealed, aad)
+}
+
+// SealContext and OpenContext end the wait for the wrapper key's lock and the
+// KMS adapter process when the RPC's context does.
+func (w kmsWrapper) SealContext(ctx context.Context, plaintext, aad []byte) ([]byte, error) {
+	out, err := w.key.SealContext(ctx, plaintext, aad)
 	if err != nil {
 		return nil, kmsWrapperError(err)
 	}
 	return out, nil
 }
 
-func (w kmsWrapper) Open(sealed, aad []byte) ([]byte, error) {
-	out, err := w.key.Open(sealed, aad)
+func (w kmsWrapper) OpenContext(ctx context.Context, sealed, aad []byte) ([]byte, error) {
+	out, err := w.key.OpenContext(ctx, sealed, aad)
 	if err != nil {
 		return nil, kmsWrapperError(err)
 	}
