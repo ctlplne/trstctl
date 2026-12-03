@@ -2184,6 +2184,7 @@ jobs:
         run: npm run test:coverage -- --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile.blob="${RUNNER_TEMP}/web-vitest-shard-${{ matrix.shard }}.json"
 
       - name: Upload this shard's test and coverage report
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: web-vitest-shard-${{ matrix.shard }}

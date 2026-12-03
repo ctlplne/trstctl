@@ -85,6 +85,23 @@ func TestWebUmbrellaChecksOutBeforeRunningCoverageGate(t *testing.T) {
 	}
 }
 
+func TestWebCoverageShardRetainsFailureReport(t *testing.T) {
+	job, ok := readCIWorkflow(t).Jobs["web-test-shards"]
+	if !ok {
+		t.Fatal("web coverage shard job is missing")
+	}
+	for _, step := range job.Steps {
+		if step.Name != "Upload this shard's test and coverage report" {
+			continue
+		}
+		if strings.TrimSpace(step.If) != "${{ always() }}" || step.With["if-no-files-found"] != "error" {
+			t.Fatal("failed web shards must retain their blob report and still fail when it is absent")
+		}
+		return
+	}
+	t.Fatal("web coverage shard report upload is missing")
+}
+
 // ciUmbrellaGatesOnNeeds reports whether step fails unless every job the umbrella
 // needs succeeded: a failed, cancelled or skipped lane fails the required check.
 func ciUmbrellaGatesOnNeeds(step ciStep) bool {

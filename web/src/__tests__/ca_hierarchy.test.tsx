@@ -15,6 +15,7 @@ import { AppQueryProvider } from "@/lib/query";
 // runner took a test past its time limit (CI-L30).
 async function paste(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, value: string) {
   await user.click(field);
+  await user.clear(field);
   await user.paste(value);
 }
 
@@ -1355,10 +1356,8 @@ describe("CA hierarchy and custody surface", () => {
 
     await screen.findByRole("heading", { name: "CA renewal and re-key" });
     await user.selectOptions(screen.getByLabelText("CA authority"), "ca-existing-imported");
-    await user.clear(screen.getByLabelText("Validity days"));
-    await user.type(screen.getByLabelText("Validity days"), "90");
-    await user.clear(screen.getByLabelText("Re-key reason"));
-    await user.type(screen.getByLabelText("Re-key reason"), "planned renewal");
+    fireEvent.change(screen.getByLabelText("Validity days"), { target: { value: "90" } });
+    fireEvent.change(screen.getByLabelText("Re-key reason"), { target: { value: "planned renewal" } });
     await user.click(screen.getByRole("button", { name: "Start re-key ceremony" }));
     expect(within(await screen.findByRole("dialog", { name: "Review CA ceremony" })).getByText(/"ttl_seconds": 7776000/)).toBeInTheDocument();
     expect(within(screen.getByRole("dialog", { name: "Review CA ceremony" })).getByText("Re-key reason: planned renewal")).toBeInTheDocument();
@@ -1821,10 +1820,12 @@ describe("CA hierarchy and custody surface", () => {
     });
     renderCAHierarchy();
 
-    await paste(user, await screen.findByLabelText("Offline root certificate PEM"), "-----BEGIN CERTIFICATE-----\nROOT\n-----END CERTIFICATE-----");
+    fireEvent.change(await screen.findByLabelText("Offline root certificate PEM"), {
+      target: { value: "-----BEGIN CERTIFICATE-----\nROOT\n-----END CERTIFICATE-----" },
+    });
     expect(screen.queryByText(/trstctl offline root proof of possession v1/)).not.toBeInTheDocument();
     const ceremonyID = "3f2a9c1e-7b4d-4e8a-9c0f-5d6e7f809a1b";
-    await paste(user, screen.getByLabelText("Root ceremony ID"), ceremonyID);
+    fireEvent.change(screen.getByLabelText("Root ceremony ID"), { target: { value: ceremonyID } });
     expect(screen.getByText(/trstctl offline root proof of possession v1/)).toHaveTextContent(ceremonyID);
 
     await paste(user, screen.getByLabelText("Possession signature (optional)"), "MEUCIQ==");
