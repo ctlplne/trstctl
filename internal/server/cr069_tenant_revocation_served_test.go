@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 func issueCR069Identity(t *testing.T, h *servedHarness, tenantID, name string) ([]byte, string) {
@@ -78,6 +79,10 @@ func TestPlatformLeafRevocationPointersFollowItsTenantCR069(t *testing.T) {
 		d.LeafProfile = crypto.LeafProfile{
 			CRLDistributionPoints: []string{origin + "/crl/" + pointerTenant},
 			OCSPServers:           []string{origin + "/ocsp/" + pointerTenant},
+		}
+		d.TenantDNSNamespaces = tenantnames.Grants{
+			pointerTenant: {"pointer-tenant.example.test"},
+			victimTenant:  {"victim.example.test"},
 		}
 	})
 	registerServedTenantID(t, h, victimTenant, "CR-069 victim tenant")
