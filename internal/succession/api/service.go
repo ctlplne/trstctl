@@ -1570,7 +1570,7 @@ func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req K
 	if s.repo == nil || s.log == nil {
 		return KEMDataKeyResponse{}, api.ErrStatus(http.StatusServiceUnavailable, "PCAS KEM event log or projection store is unavailable")
 	}
-	if _, _, found, err := s.repo.KEMPublicKey(ctx, tenantID, req.IdentityID, req.Epoch); err != nil {
+	if _, _, _, found, err := s.repo.KEMPublicKey(ctx, tenantID, req.IdentityID, req.Epoch); err != nil {
 		return KEMDataKeyResponse{}, err
 	} else if !found {
 		return KEMDataKeyResponse{}, api.ErrStatus(http.StatusConflict, "no KEM public key is recorded for this identity epoch; request a KEM re-wrap for the previous epoch first")
@@ -1631,12 +1631,12 @@ func (s *service) KEMPublicKey(ctx context.Context, tenantID, identityID string,
 	if s.repo == nil {
 		return KEMPublicKeyResponse{}, false, nil
 	}
-	alg, pub, found, err := s.repo.KEMPublicKey(ctx, tenantID, identityID, epoch)
+	alg, pub, record, found, err := s.repo.KEMPublicKey(ctx, tenantID, identityID, epoch)
 	if err != nil || !found {
 		return KEMPublicKeyResponse{}, false, err
 	}
 	return KEMPublicKeyResponse{
-		IdentityID: identityID, Epoch: epoch, KEMAlgorithm: alg, PublicKeyDER: pub,
+		IdentityID: identityID, Epoch: epoch, KEMAlgorithm: alg, PublicKeyDER: pub, PairedRecord: record,
 		AADTemplate: string(succession.KEMDataKeyAAD(identityID, epoch, "<target_ref>")),
 	}, true, nil
 }

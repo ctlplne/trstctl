@@ -638,6 +638,9 @@
           "kem_algorithm": {
             "type": "string"
           },
+          "paired_record": {
+            "type": "string"
+          },
           "public_key_der": {
             "type": "string"
           }

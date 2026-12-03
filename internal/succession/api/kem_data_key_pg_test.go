@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/pqc"
 	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
+	pcaskem "trstctl.com/trstctl/internal/succession/kem"
 )
 
 // Registering a data-key envelope needs the epoch's recorded KEM public key,
@@ -58,19 +59,49 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 		t.Fatalf("registration without a KEM epoch: %v", err)
 	}
 
-	// The paired record for epoch 1 publishes the KEM public key.
-	record, _ := json.Marshal(map[string]any{"KEMAlg": "ML-KEM-768", "KEMPub": kemKey.Public().DER})
+	// A row naming a KEM key without the signed paired record is what a
+	// database writer could plant: it is refused on read, not served (M0008).
+	forged, _ := json.Marshal(map[string]any{"KEMAlg": "ML-KEM-768", "KEMPub": kemKey.Public().DER})
 	if err := cs.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO succession_records
 			(tenant_id, identity_id, epoch, predecessor_epoch, predecessor_alg, successor_alg, successor_pub, record, idempotency_key, source_sequence)
 			VALUES (current_setting('trstctl.tenant_id')::uuid, $1, 1, 0, 'ECDSA-P384', 'ECDSA-P384', $2, $3, 'seed', 1)`,
-			identity, []byte("pub"), record)
+			identity, []byte("pub"), forged)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := svc.KEMPublicKey(ctx, tenantA, identity, 1); err == nil || found {
+		t.Fatalf("an unsigned KEM key row was served: found=%v err=%v", found, err)
+	}
+	if _, err := svc.RegisterKEMDataKey(ctx, tenantA, envelope(1, "backup:a")); err == nil {
+		t.Fatal("a data key was registered against an unsigned KEM key row")
+	}
+
+	// The signed paired record for epoch 1 publishes the KEM public key.
+	be := crypto.NewSoftwareBackend()
+	pred, err := be.GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired, err := pcaskem.MintPairedThroughSigner(succession.CommitmentFields{
+		DeploymentScope: "spiffe://qa.local", IdentityID: identity, TenantID: tenantA, PredecessorEpoch: 0, Epoch: 1,
+		PredecessorAlg: pred.Algorithm(), PredecessorPub: pred.Public().DER,
+		PolicyRef: "p", HashAlg: succession.HashAlgSHA256, NotBefore: 1, NotAfter: 1000,
+	}, pred, fixedKEMCustody{be: be, pub: kemKey.Public().DER}, "paired-1", "kem-1", "ML-KEM-768")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, _ := json.Marshal(paired)
+	if err := cs.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE succession_records SET record = $2
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = 1`, identity, record)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	pub, found, err := svc.KEMPublicKey(ctx, tenantA, identity, 1)
-	if err != nil || !found || pub.KEMAlgorithm != "ML-KEM-768" || !bytes.Equal(pub.PublicKeyDER, kemKey.Public().DER) || !strings.Contains(pub.AADTemplate, identity) {
+	if err != nil || !found || !bytes.Equal(pub.PairedRecord, record) || pub.KEMAlgorithm != "ML-KEM-768" || !bytes.Equal(pub.PublicKeyDER, kemKey.Public().DER) || !strings.Contains(pub.AADTemplate, identity) {
 		t.Fatalf("public key: found=%v %+v err=%v", found, pub, err)
 	}
 
@@ -124,6 +155,18 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 		t.Fatalf("request must snapshot the inventory at acceptance: %+v (want %d)", decoded, saved.SourceSequence)
 	}
 }
+
+// fixedKEMCustody mints a paired record around a KEM key the test holds.
+type fixedKEMCustody struct {
+	be  crypto.Backend
+	pub []byte
+}
+
+func (c fixedKEMCustody) GeneratePairedSigningKey(string) (crypto.Signer, error) {
+	return c.be.GenerateKey(crypto.ECDSAP384)
+}
+
+func (c fixedKEMCustody) GenerateKEMSuccessor(string, string) ([]byte, error) { return c.pub, nil }
 
 func isStatus(err error, want int) bool {
 	return err != nil && api.ErrorStatus(err) == want

@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/succession"
+	pcaskem "trstctl.com/trstctl/internal/succession/kem"
 )
 
 // KEMDataKey is one projected data-key envelope (A16).
@@ -277,8 +279,10 @@ func (r *Repo) ListKEMDataKeysUpTo(ctx context.Context, tenantID, identityID str
 }
 
 // KEMPublicKey returns the KEM algorithm and public encapsulation key the
-// paired record established for an identity epoch.
-func (r *Repo) KEMPublicKey(ctx context.Context, tenantID, identityID string, epoch uint64) (string, []byte, bool, error) {
+// paired record established for an identity epoch, with the record itself.
+// The record's proofs are verified again on every read, so a row changed after
+// projection is refused instead of served.
+func (r *Repo) KEMPublicKey(ctx context.Context, tenantID, identityID string, epoch uint64) (string, []byte, []byte, bool, error) {
 	var recordJSON []byte
 	found := false
 	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -292,10 +296,23 @@ func (r *Repo) KEMPublicKey(ctx context.Context, tenantID, identityID string, ep
 		return err
 	})
 	if err != nil || !found {
-		return "", nil, false, err
+		return "", nil, nil, false, err
 	}
 	alg, pub, ok := kemPublicFromRecord(recordJSON)
-	return alg, pub, ok, nil
+	if !ok {
+		return "", nil, nil, false, nil
+	}
+	var rec pcaskem.PairedRecord
+	if err := json.Unmarshal(recordJSON, &rec); err != nil {
+		return "", nil, nil, false, fmt.Errorf("succession store: stored paired record: %w", err)
+	}
+	if rec.Base.Fields.TenantID != tenantID || rec.Base.Fields.IdentityID != identityID || rec.Base.Fields.Epoch != epoch {
+		return "", nil, nil, false, errors.New("succession store: stored paired record is for another identity epoch")
+	}
+	if err := pcaskem.VerifyPaired(rec); err != nil {
+		return "", nil, nil, false, fmt.Errorf("succession store: stored paired record does not verify: %w", err)
+	}
+	return alg, pub, recordJSON, true, nil
 }
 
 // pgInt64 and pgUint64 make bigint conversions total. Callers bound epochs and

@@ -286,6 +286,10 @@ type KEMPublicKeyResponse struct {
 	KEMAlgorithm string `json:"kem_algorithm"`
 	PublicKeyDER []byte `json:"public_key_der"`
 	AADTemplate  string `json:"aad_template"`
+	// PairedRecord is the signed succession record that names this key. A
+	// client verifies it, and the chain under it, against a trust root it
+	// pinned out of band before wrapping anything to the key.
+	PairedRecord []byte `json:"paired_record,omitempty"`
 }
 
 type KEMRewrapRequest struct {
@@ -1409,6 +1413,7 @@ func schemas() map[string]*api.Schema {
 			"kem_algorithm":  api.StringSchema(),
 			"public_key_der": api.StringSchema(),
 			"aad_template":   api.StringSchema(),
+			"paired_record":  api.StringSchema(),
 		}, "identity_id", "epoch", "kem_algorithm", "public_key_der", "aad_template"),
 		"PCASRequestStatus": api.ObjectSchema(map[string]*api.Schema{
 			"request_id":   api.StringSchema(),
