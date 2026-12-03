@@ -38,7 +38,7 @@ func TestServedDeploymentVerificationBindsTheClaimedIntent(t *testing.T) {
 		for _, mutation := range []string{"malformed", "other-endpoint", "other-address", "other-leaf", "relay-vantage", "wrong-digest", "false-verified"} {
 			t.Run(kind+"/"+mutation, func(t *testing.T) {
 				ctx := t.Context()
-				// The agent channel meters every RPC (32 burst, 4 a second). The
+				// The agent channel meters every RPC per agent certificate. The
 				// fourteen cases would otherwise share one bucket and be refused
 				// for pacing, which is not what this test proves.
 				if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {

@@ -621,6 +621,16 @@ func (a *agentService) beginPeerWork(ctx context.Context) (context.Context, mtls
 	return a.beginPeerOperation(ctx, a.peerInfo)
 }
 
+// agentRPCBurst and agentRPCPerSecond are one agent certificate's budget on the
+// agent channel. The bound keeps one enrolled agent from flooding the event log
+// and the tenant session pool; it is sized so an agent executing a sealed
+// rotation manifest of a few thousand dependents (a claim and a report each)
+// finishes in about a minute rather than a quarter of an hour.
+const (
+	agentRPCBurst     = 256
+	agentRPCPerSecond = 64
+)
+
 // beginPeerOperation holds the tenant lifetime through authentication and all
 // result writes. Receipt-only recovery supplies an identity check that preserves
 // certificate authority while leaving service admission to its terminal handler.
@@ -645,14 +655,14 @@ func (a *agentService) beginPeerOperation(ctx context.Context, check func(contex
 		return ctx, mtls.PeerCertInfo{}, nil, err
 	}
 	allowed, retry, err := a.store.RateLimitTake(work, info.TenantID,
-		"agent:rpc:"+info.FingerprintSHA256, 32, 4)
+		"agent:rpc:"+info.FingerprintSHA256, agentRPCBurst, agentRPCPerSecond)
 	if err != nil {
 		release()
 		return ctx, mtls.PeerCertInfo{}, nil, status.Error(codes.Unavailable, "agent channel rate limit is unavailable; retry later")
 	}
 	if !allowed {
 		release()
-		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", retry.Round(time.Second))
+		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", retry.Truncate(time.Second)+time.Second)
 	}
 	return work, info, release, nil
 }

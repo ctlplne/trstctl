@@ -39,6 +39,7 @@ func servePostgres(ctx context.Context, client net.Conn, dsn []byte, deadline ti
 	runtime := make([][2]string, 0, len(params))
 	database := ""
 	guarded := len(guards) > 0 && guards[0] != nil
+	encodingNamed := false
 	for _, p := range params {
 		if p[0] == "database" {
 			database = p[1]
@@ -48,8 +49,14 @@ func servePostgres(ctx context.Context, client net.Conn, dsn []byte, deadline ti
 				_ = refusePostgres(client, "command rules require UTF8 client encoding")
 				return errors.New("accessgateway: guarded PostgreSQL session requested a non-UTF8 client encoding")
 			}
+			encodingNamed = encodingNamed || p[0] == "client_encoding"
 			runtime = append(runtime, p)
 		}
+	}
+	if guarded && !encodingNamed {
+		// A driver that names no encoding takes the database's own, which need
+		// not be UTF8. The guard reads statements as UTF8, so it asks for it.
+		runtime = append(runtime, [2]string{"client_encoding", "UTF8"})
 	}
 	if trust.database != "" {
 		database = trust.database
