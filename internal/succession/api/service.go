@@ -317,6 +317,14 @@ func (s *service) enqueueDelegation(ctx context.Context, tenantID, destination s
 	if cmd.EpochFloor > pcasdelegation.MaxEpochFloor {
 		return DelegationScopeResponse{}, api.ErrStatus(http.StatusBadRequest, "epoch_floor exceeds the supported maximum")
 	}
+	if err := pcasdelegation.ValidateScopeID(cmd.ScopeID); err != nil {
+		return DelegationScopeResponse{}, api.ErrStatus(http.StatusBadRequest, "scope_id: "+err.Error())
+	}
+	if cmd.ParentScopeID != "" {
+		if err := pcasdelegation.ValidateScopeID(cmd.ParentScopeID); err != nil {
+			return DelegationScopeResponse{}, api.ErrStatus(http.StatusBadRequest, "parent_scope_id: "+err.Error())
+		}
+	}
 	if s.store == nil || s.outbox == nil || s.kem == nil {
 		return DelegationScopeResponse{}, api.ErrStatus(http.StatusServiceUnavailable, "isolated PCAS signer outbox is unavailable")
 	}

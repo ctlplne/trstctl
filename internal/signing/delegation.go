@@ -33,6 +33,14 @@ func (s *Server) ApplyDelegation(ctx context.Context, req *signerpb.ApplyDelegat
 	if req == nil || req.GetTenantId() == "" || req.GetOperationId() == "" || req.GetScopeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "delegation tenant, operation and scope are required")
 	}
+	if err := delegation.ValidateScopeID(req.GetScopeId()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if req.GetParentScopeId() != "" {
+		if err := delegation.ValidateScopeID(req.GetParentScopeId()); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
 	if s.delegationStore == nil || s.store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "persistent signer delegation custody unavailable")
 	}

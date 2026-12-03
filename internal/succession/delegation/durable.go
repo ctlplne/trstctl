@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -75,15 +76,88 @@ type durableScopes struct {
 	Operations map[string]persistedOperation `json:"operations"`
 }
 
+const (
+	// MaxScopeIDLen bounds scope_id and parent_scope_id in bytes.
+	MaxScopeIDLen = 128
+	// MaxScopesPerTenant bounds the scopes one tenant can create in the signer.
+	MaxScopesPerTenant = 1024
+)
+
+// ValidateScopeID refuses a scope or parent ID that is empty, longer than
+// MaxScopeIDLen bytes, or uses a character outside letters, digits and ._:/-.
+// It guards new writes only; IDs already persisted still load.
+func ValidateScopeID(id string) error {
+	if id == "" || len(id) > MaxScopeIDLen {
+		return fmt.Errorf("delegation: scope id must be 1 to %d bytes", MaxScopeIDLen)
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '.', c == '_', c == ':', c == '/', c == '-':
+		default:
+			return errors.New("delegation: scope id may contain only letters, digits and ._:/-")
+		}
+	}
+	return nil
+}
+
 // DurableScopeStore is signer-owned enforcement state; it has no SQL access.
 // The scope and operation receipt are atomically replaced in one fsynced file.
+// The file is read and verified once, on first use (or Load). After that an
+// in-memory index answers mints, and each write updates memory only after the
+// file is renamed and fsynced, so a restart rebuilds exactly what memory held.
 type DurableScopeStore struct {
-	mu   sync.Mutex
 	path string
+
+	loadMu sync.Mutex  // serializes the one-time load
+	loaded atomic.Bool // set after ops and the index are populated
+
+	applyMu sync.Mutex // serializes Apply; guards ops
+	ops     map[string]persistedOperation
+
+	idxMu  sync.RWMutex // guards scopes, trees and counts; held briefly, never across I/O
+	scopes map[string]persistedScope
+	trees  map[string]*Tree
+	counts map[string]int
 }
 
 func NewDurableScopeStore(dir string) *DurableScopeStore {
 	return &DurableScopeStore{path: filepath.Join(dir, durableScopesFile)}
+}
+
+// Load reads and verifies the state file once. It is safe to call repeatedly;
+// a failed load is not cached.
+func (s *DurableScopeStore) Load() error {
+	if s.loaded.Load() {
+		return nil
+	}
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	if s.loaded.Load() {
+		return nil
+	}
+	state, err := s.readFile()
+	if err != nil {
+		return err
+	}
+	scopes := make(map[string]persistedScope, len(state.Scopes))
+	trees := map[string]*Tree{}
+	counts := map[string]int{}
+	for _, sc := range state.Scopes {
+		scopes[scopeKey(sc.TenantID, sc.ID)] = sc
+		if trees[sc.TenantID] == nil {
+			trees[sc.TenantID] = NewTree()
+		}
+		trees[sc.TenantID].AddScope(sc.ID, sc.Parent, sc.Constraint)
+		counts[sc.TenantID]++
+	}
+	s.ops = state.Operations
+	s.idxMu.Lock()
+	s.scopes, s.trees, s.counts = scopes, trees, counts
+	s.idxMu.Unlock()
+	s.loaded.Store(true)
+	return nil
 }
 
 func scopeKey(tenantID, id string) string { return tenantID + "\x00" + id }
@@ -108,14 +182,13 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 	}
 	digest := crypto.SHA256Sum(body)
 	digestHex := hex.EncodeToString(digest[:])
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state, err := s.loadLocked()
-	if err != nil {
+	if err := s.Load(); err != nil {
 		return Receipt{}, err
 	}
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
 	opKey := scopeKey(cmd.TenantID, cmd.OperationID)
-	if old, exists := state.Operations[opKey]; exists {
+	if old, exists := s.ops[opKey]; exists {
 		if old.Digest != digestHex {
 			return Receipt{}, errors.New("delegation: operation id reused with different command")
 		}
@@ -124,35 +197,54 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 		}
 		return old.Receipt, nil
 	}
-	index := -1
-	for i := range state.Scopes {
-		if scopeKey(state.Scopes[i].TenantID, state.Scopes[i].ID) == scopeKey(cmd.TenantID, cmd.ScopeID) {
-			index = i
-			break
-		}
+	key := scopeKey(cmd.TenantID, cmd.ScopeID)
+	s.idxMu.RLock()
+	current, exists := s.scopes[key]
+	tree := s.trees[cmd.TenantID]
+	count := s.counts[cmd.TenantID]
+	var pathErr error
+	if exists {
+		_, pathErr = tree.Path(cmd.ScopeID)
+	} else if cmd.Kind == "scope" && cmd.ParentScopeID != "" && tree != nil {
+		_, pathErr = tree.Path(cmd.ParentScopeID)
+	} else if cmd.Kind == "scope" && cmd.ParentScopeID != "" {
+		pathErr = fmt.Errorf("delegation: unknown scope %q", cmd.ParentScopeID)
 	}
-	if cmd.Kind == "floor" && index < 0 {
+	s.idxMu.RUnlock()
+	if cmd.Kind == "floor" && !exists {
 		return Receipt{}, fmt.Errorf("delegation: unknown scope %q", cmd.ScopeID)
 	}
-	if index >= 0 {
-		current := state.Scopes[index]
+	next := current
+	if exists {
 		if cmd.Kind == "scope" && current.Parent != cmd.ParentScopeID {
 			return Receipt{}, errors.New("delegation: scope parent is immutable")
 		}
 		if cmd.EpochFloor < current.Constraint.EpochFloor {
 			return Receipt{}, errors.New("delegation: epoch floor cannot decrease")
 		}
-		state.Scopes[index].Constraint.EpochFloor = cmd.EpochFloor
+		if cmd.Kind == "floor" && cmd.EpochFloor == current.Constraint.EpochFloor {
+			return Receipt{}, errors.New("delegation: epoch floor already at this value")
+		}
+		next.Constraint.EpochFloor = cmd.EpochFloor
 	} else {
-		state.Scopes = append(state.Scopes, persistedScope{TenantID: cmd.TenantID,
-			Scope: Scope{ID: cmd.ScopeID, Parent: cmd.ParentScopeID, Constraint: Constraint{EpochFloor: cmd.EpochFloor}}})
-		index = len(state.Scopes) - 1
+		if err := ValidateScopeID(cmd.ScopeID); err != nil {
+			return Receipt{}, err
+		}
+		if cmd.ParentScopeID != "" {
+			if err := ValidateScopeID(cmd.ParentScopeID); err != nil {
+				return Receipt{}, err
+			}
+		}
+		if count >= MaxScopesPerTenant {
+			return Receipt{}, fmt.Errorf("delegation: tenant already has the maximum of %d scopes", MaxScopesPerTenant)
+		}
+		next = persistedScope{TenantID: cmd.TenantID,
+			Scope: Scope{ID: cmd.ScopeID, Parent: cmd.ParentScopeID, Constraint: Constraint{EpochFloor: cmd.EpochFloor}}}
 	}
-	if _, err := treeForTenant(state.Scopes, cmd.TenantID).Path(cmd.ScopeID); err != nil {
-		return Receipt{}, err // missing ancestor or cycle
+	if pathErr != nil {
+		return Receipt{}, pathErr // missing ancestor or cycle
 	}
-	receipt := Receipt{Command: cmd, AppliedParentScopeID: state.Scopes[index].Parent,
-		AppliedFloor: state.Scopes[index].Constraint.EpochFloor}
+	receipt := Receipt{Command: cmd, AppliedParentScopeID: next.Parent, AppliedFloor: next.Constraint.EpochFloor}
 	signedBody, err := receipt.SignedBody()
 	if err != nil {
 		return Receipt{}, err
@@ -167,35 +259,51 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 	if err := receipt.Verify(); err != nil {
 		return Receipt{}, fmt.Errorf("delegation: invalid signer receipt: %w", err)
 	}
-	state.Operations[opKey] = persistedOperation{Digest: digestHex, Receipt: receipt}
-	if err := s.saveLocked(state); err != nil {
+	// Persist first, then publish to memory. ops is applyMu-owned, so the
+	// temporary insert is invisible to readers and is undone if the save fails.
+	s.ops[opKey] = persistedOperation{Digest: digestHex, Receipt: receipt}
+	s.idxMu.RLock()
+	snapshot := make([]persistedScope, 0, len(s.scopes)+1)
+	for k, sc := range s.scopes {
+		if k != key {
+			snapshot = append(snapshot, sc)
+		}
+	}
+	s.idxMu.RUnlock()
+	snapshot = append(snapshot, next)
+	if err := s.saveLocked(durableScopes{Scopes: snapshot, Operations: s.ops}); err != nil {
+		delete(s.ops, opKey)
 		return Receipt{}, err
 	}
+	s.idxMu.Lock()
+	s.scopes[key] = next
+	if s.trees[cmd.TenantID] == nil {
+		s.trees[cmd.TenantID] = NewTree()
+	}
+	s.trees[cmd.TenantID].AddScope(next.ID, next.Parent, next.Constraint)
+	if !exists {
+		s.counts[cmd.TenantID]++
+	}
+	s.idxMu.Unlock()
 	return receipt, nil
 }
 
-func treeForTenant(scopes []persistedScope, tenantID string) *Tree {
-	tree := NewTree()
-	for _, scope := range scopes {
-		if scope.TenantID == tenantID {
-			tree.AddScope(scope.ID, scope.Parent, scope.Constraint)
-		}
-	}
-	return tree
-}
-
-// CheckAndBind reads the signer's durable tenant tree on every mint.
+// CheckAndBind answers from the in-memory tenant tree. After the one-time load
+// it does no file I/O and does not wait on an in-flight Apply's fsync.
 func (s *DurableScopeStore) CheckAndBind(tenantID, scope string, targetEpoch uint64) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state, err := s.loadLocked()
-	if err != nil {
+	if err := s.Load(); err != nil {
 		return "", err
 	}
-	return NewMinterConstraint(treeForTenant(state.Scopes, tenantID)).CheckAndBind(tenantID, scope, targetEpoch)
+	s.idxMu.RLock()
+	defer s.idxMu.RUnlock()
+	tree := s.trees[tenantID]
+	if tree == nil {
+		tree = NewTree()
+	}
+	return NewMinterConstraint(tree).CheckAndBind(tenantID, scope, targetEpoch)
 }
 
-func (s *DurableScopeStore) loadLocked() (durableScopes, error) {
+func (s *DurableScopeStore) readFile() (durableScopes, error) {
 	state := durableScopes{Operations: map[string]persistedOperation{}}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {

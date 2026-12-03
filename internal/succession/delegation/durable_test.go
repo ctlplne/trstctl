@@ -5,7 +5,10 @@ package delegation_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,5 +116,163 @@ func TestDelegationRejectsUnprojectableFloorBeforeSigning(t *testing.T) {
 	})
 	if err != nil || receipt.AppliedFloor != uint64(math.MaxInt64) {
 		t.Fatalf("projectable boundary floor refused: receipt=%+v err=%v", receipt, err)
+	}
+}
+
+func durableTestSigner(t *testing.T) func(string, []byte) ([]byte, []byte, error) {
+	t.Helper()
+	key, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(_ string, body []byte) ([]byte, []byte, error) {
+		sig, err := key.Sign(body, crypto.SignOptions{Hash: crypto.SHA256})
+		return key.Public().DER, sig, err
+	}
+}
+
+func TestN0068ScopeIDBoundAndCharset(t *testing.T) {
+	store := delegation.NewDurableScopeStore(t.TempDir())
+	sign := durableTestSigner(t)
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	ok := []string{"root", "qa-root", "a.b_c:d/e-F9", strings.Repeat("x", delegation.MaxScopeIDLen)}
+	for i, id := range ok {
+		if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "ok-" + string(rune('a'+i)), Kind: "scope", ScopeID: id}, sign); err != nil {
+			t.Fatalf("valid id %q refused: %v", id, err)
+		}
+	}
+	for i, id := range []string{strings.Repeat("x", delegation.MaxScopeIDLen+1), "has space", "semi;colon", "nul\x00", "unié", "new\nline"} {
+		_, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "bad-" + string(rune('a'+i)), Kind: "scope", ScopeID: id}, sign)
+		if err == nil {
+			t.Fatalf("scope id %q accepted", id)
+		}
+	}
+	_, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "bad-parent", Kind: "scope", ScopeID: "child",
+		ParentScopeID: strings.Repeat("p", delegation.MaxScopeIDLen+1)}, sign)
+	if err == nil {
+		t.Fatal("over-long parent id accepted")
+	}
+}
+
+func TestN0068PerTenantScopeCap(t *testing.T) {
+	store := delegation.NewDurableScopeStore(t.TempDir())
+	sign := durableTestSigner(t)
+	const tenantA = "11111111-1111-1111-1111-111111111111"
+	const tenantB = "22222222-2222-2222-2222-222222222222"
+	for i := 0; i < delegation.MaxScopesPerTenant; i++ {
+		id := fmt.Sprintf("s%d", i)
+		if _, err := store.Apply(delegation.Command{TenantID: tenantA, OperationID: "op-" + id, Kind: "scope", ScopeID: id}, sign); err != nil {
+			t.Fatalf("scope %d: %v", i, err)
+		}
+	}
+	if _, err := store.Apply(delegation.Command{TenantID: tenantA, OperationID: "op-over", Kind: "scope", ScopeID: "over"}, sign); err == nil {
+		t.Fatal("scope beyond the per-tenant cap accepted")
+	}
+	// Raising an existing scope's floor is not a new scope and still works.
+	if _, err := store.Apply(delegation.Command{TenantID: tenantA, OperationID: "op-raise", Kind: "floor", ScopeID: "s0", EpochFloor: 1}, sign); err != nil {
+		t.Fatalf("floor raise at cap refused: %v", err)
+	}
+	// Another tenant is unaffected.
+	if _, err := store.Apply(delegation.Command{TenantID: tenantB, OperationID: "op-b", Kind: "scope", ScopeID: "over"}, sign); err != nil {
+		t.Fatalf("other tenant blocked by cap: %v", err)
+	}
+}
+
+func TestN0068NoOpFloorRefusedAndNotJournaled(t *testing.T) {
+	dir := t.TempDir()
+	store := delegation.NewDurableScopeStore(dir)
+	sign := durableTestSigner(t)
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "root", Kind: "scope", ScopeID: "root", EpochFloor: 2}, sign); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "pcas-delegation-scopes-v2.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "noop", Kind: "floor", ScopeID: "root", EpochFloor: 2}, sign); err == nil {
+		t.Fatal("no-op floor command accepted")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("refused no-op floor changed the journal: err=%v", err)
+	}
+}
+
+func TestN0068MintPathUsesMemoryIndexAndRestartRebuilds(t *testing.T) {
+	dir := t.TempDir()
+	store := delegation.NewDurableScopeStore(dir)
+	sign := durableTestSigner(t)
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "root", Kind: "scope", ScopeID: "root", EpochFloor: 1}, sign); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt the file on disk. A store that already loaded must keep answering
+	// from memory (no per-mint file read); a restarted store must fail closed.
+	path := filepath.Join(dir, "pcas-delegation-scopes-v2.json")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CheckAndBind(tenant, "root", 1); err != nil {
+		t.Fatalf("mint path re-read the file: %v", err)
+	}
+	if _, err := store.CheckAndBind(tenant, "root", 0); err == nil {
+		t.Fatal("floor not enforced from memory")
+	}
+	if _, err := delegation.NewDurableScopeStore(dir).CheckAndBind(tenant, "root", 1); err == nil {
+		t.Fatal("restart accepted a corrupt state file")
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A write is visible to the mint path immediately and after restart.
+	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "raise", Kind: "floor", ScopeID: "root", EpochFloor: 5}, sign); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]*delegation.DurableScopeStore{"live": store, "restart": delegation.NewDurableScopeStore(dir)} {
+		if _, err := s.CheckAndBind(tenant, "root", 4); err == nil {
+			t.Fatalf("%s: floor 5 not enforced", name)
+		}
+		if _, err := s.CheckAndBind(tenant, "root", 5); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestN0068LegacyOversizedScopeStillLoads(t *testing.T) {
+	dir := t.TempDir()
+	sign := durableTestSigner(t)
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	long := strings.Repeat("L", 4*delegation.MaxScopeIDLen)
+	// Write a legacy-shaped file directly (the store itself now refuses this id).
+	cmd := delegation.Command{TenantID: tenant, OperationID: "legacy", Kind: "scope", ScopeID: long}
+	receipt := delegation.Receipt{Command: cmd}
+	body, err := receipt.SignedBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt.PublicKeyDER, receipt.Signature, _ = sign("legacy", body)
+	state := map[string]any{
+		"scopes":     []map[string]any{{"tenant_id": tenant, "ID": long, "Parent": "", "Constraint": map[string]any{"EpochFloor": 0}}},
+		"operations": map[string]any{tenant + "\x00legacy": map[string]any{"digest": "x", "receipt": receipt}},
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pcas-delegation-scopes-v2.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := delegation.NewDurableScopeStore(dir)
+	if _, err := store.CheckAndBind(tenant, long, 0); err != nil {
+		t.Fatalf("legacy oversized scope bricked the store: %v", err)
+	}
+	if _, err := store.Apply(delegation.Command{TenantID: tenant, OperationID: "new-long", Kind: "scope", ScopeID: long + "2"}, sign); err == nil {
+		t.Fatal("new oversized scope accepted next to a legacy one")
 	}
 }

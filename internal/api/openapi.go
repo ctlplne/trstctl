@@ -118,6 +118,7 @@ type Schema struct {
 	Enum        []string           `json:"enum,omitempty"`
 	MinLength   int                `json:"minLength,omitempty"`
 	MaxLength   int                `json:"maxLength,omitempty"`
+	Pattern     string             `json:"pattern,omitempty"`
 	MinItems    int                `json:"minItems,omitempty"`
 	MaxItems    int                `json:"maxItems,omitempty"`
 	Maximum     int64              `json:"maximum,omitempty"`

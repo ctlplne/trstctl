@@ -153,6 +153,11 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 	}
 	if floorDir != "" {
 		store := pcasdelegation.NewDurableScopeStore(floorDir)
+		// Verify the state file once at startup so mints never pay for it. A
+		// bad file stays fail-closed: Apply and CheckAndBind retry the load.
+		if err := store.Load(); err != nil {
+			fmt.Fprintf(os.Stderr, "trstctl-signer: PCAS delegation scopes not loaded: %v\n", err)
+		}
 		delegationConstraint = store
 		opts = append(opts, signing.WithDelegationStore(store))
 	}

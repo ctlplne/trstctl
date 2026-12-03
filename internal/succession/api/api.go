@@ -105,6 +105,12 @@ type AckResponse struct {
 	RecordedAt   time.Time `json:"recorded_at"`
 }
 
+// scopeIDPattern mirrors pcasdelegation.ValidateScopeID for the OpenAPI schema.
+const (
+	scopeIDPattern         = "^[A-Za-z0-9._:/-]+$"
+	scopeIDPatternOptional = "^[A-Za-z0-9._:/-]*$"
+)
+
 type DelegationScopeRequest struct {
 	ScopeID       string `json:"scope_id"`
 	ParentScopeID string `json:"parent_scope_id,omitempty"`
@@ -865,6 +871,14 @@ func delegationScopeHandler(a *api.API, svc Service) http.HandlerFunc {
 		if req.ScopeID == "" {
 			return 0, nil, api.ErrStatus(http.StatusBadRequest, "scope_id is required")
 		}
+		if err := pcasdelegation.ValidateScopeID(req.ScopeID); err != nil {
+			return 0, nil, api.ErrStatus(http.StatusBadRequest, "scope_id: "+err.Error())
+		}
+		if req.ParentScopeID != "" {
+			if err := pcasdelegation.ValidateScopeID(req.ParentScopeID); err != nil {
+				return 0, nil, api.ErrStatus(http.StatusBadRequest, "parent_scope_id: "+err.Error())
+			}
+		}
 		if req.EpochFloor > pcasdelegation.MaxEpochFloor {
 			return 0, nil, api.ErrStatus(http.StatusBadRequest, "epoch_floor exceeds the supported maximum")
 		}
@@ -897,6 +911,9 @@ func delegationFloorHandler(a *api.API, svc Service) http.HandlerFunc {
 		}
 		if req.ScopeID == "" {
 			return 0, nil, api.ErrStatus(http.StatusBadRequest, "scope_id is required")
+		}
+		if err := pcasdelegation.ValidateScopeID(req.ScopeID); err != nil {
+			return 0, nil, api.ErrStatus(http.StatusBadRequest, "scope_id: "+err.Error())
 		}
 		if req.EpochFloor > pcasdelegation.MaxEpochFloor {
 			return 0, nil, api.ErrStatus(http.StatusBadRequest, "epoch_floor exceeds the supported maximum")
@@ -1479,12 +1496,12 @@ func schemas() map[string]*api.Schema {
 			"recorded_at":   api.TimestampSchema(),
 		}, "ack_id", "identity_id", "epoch", "relying_party"),
 		"PCASDelegationScopeRequest": api.ObjectSchema(map[string]*api.Schema{
-			"scope_id":        api.StringSchema(),
-			"parent_scope_id": api.StringSchema(),
+			"scope_id":        {Type: "string", MinLength: 1, MaxLength: pcasdelegation.MaxScopeIDLen, Pattern: scopeIDPattern},
+			"parent_scope_id": {Type: "string", MaxLength: pcasdelegation.MaxScopeIDLen, Pattern: scopeIDPatternOptional},
 			"epoch_floor":     {Type: "integer", Maximum: math.MaxInt64},
 		}, "scope_id"),
 		"PCASDelegationFloorRequest": api.ObjectSchema(map[string]*api.Schema{
-			"scope_id":    api.StringSchema(),
+			"scope_id":    {Type: "string", MinLength: 1, MaxLength: pcasdelegation.MaxScopeIDLen, Pattern: scopeIDPattern},
 			"epoch_floor": {Type: "integer", Maximum: math.MaxInt64},
 		}, "scope_id", "epoch_floor"),
 		"PCASDelegationScope": api.ObjectSchema(map[string]*api.Schema{

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -697,4 +698,36 @@ func (f *fakeService) ListKEMDataKeys(_ context.Context, _ string, identityID st
 
 func (f *fakeService) KEMPublicKey(context.Context, string, string, uint64) (succapi.KEMPublicKeyResponse, bool, error) {
 	return succapi.KEMPublicKeyResponse{}, false, nil
+}
+
+func TestDelegationScopeIDBoundAtBothMutationRoutes(t *testing.T) {
+	a := newAPI(t, &fakeService{})
+	long := strings.Repeat("a", 129)
+	for i, tc := range []struct{ route, body string }{
+		{"/api/v1/pcas/delegation/scopes", `{"scope_id":"` + long + `","epoch_floor":1}`},
+		{"/api/v1/pcas/delegation/scopes", `{"scope_id":"ok","parent_scope_id":"` + long + `","epoch_floor":1}`},
+		{"/api/v1/pcas/delegation/scopes", `{"scope_id":"bad id","epoch_floor":1}`},
+		{"/api/v1/pcas/delegation/scopes", `{"scope_id":"ok","parent_scope_id":"p;q","epoch_floor":1}`},
+		{"/api/v1/pcas/delegation/floors", `{"scope_id":"` + long + `","epoch_floor":1}`},
+		{"/api/v1/pcas/delegation/floors", `{"scope_id":"aé","epoch_floor":1}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.route, bytes.NewBufferString(tc.body))
+		r.Header.Set("Idempotency-Key", fmt.Sprintf("id-bound-%d", i))
+		rr := httptest.NewRecorder()
+		a.ServeHTTP(rr, r)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("case %d accepted: HTTP %d: %s", i, rr.Code, rr.Body.String())
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/pcas/delegation/scopes", bytes.NewBufferString(`{"scope_id":"qa-root","parent_scope_id":"org:1/x.y_z","epoch_floor":1}`))
+	r.Header.Set("Idempotency-Key", "id-bound-ok")
+	rr := httptest.NewRecorder()
+	a.ServeHTTP(rr, r)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("valid ids refused: HTTP %d: %s", rr.Code, rr.Body.String())
+	}
+	svc := succapi.NewService(nil, nil, nil)
+	if _, err := svc.RaiseDelegationFloor(context.Background(), tenantA, succapi.DelegationFloorRequest{ScopeID: long, EpochFloor: 1}); err == nil || !strings.Contains(err.Error(), "scope_id") {
+		t.Fatalf("direct service call accepted an over-long scope id: %v", err)
+	}
 }
