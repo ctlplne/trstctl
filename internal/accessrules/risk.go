@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -782,10 +783,10 @@ func pgUnicodeEscapes(s string) string {
 			return s
 		}
 		v, err := strconv.ParseUint(s[start:start+digits], 16, 32)
-		if err != nil {
+		if err != nil || v > unicode.MaxRune {
 			return s
 		}
-		b.WriteRune(rune(v))
+		b.WriteRune(rune(v)) // #nosec G115 -- v is at most unicode.MaxRune, checked on the line above (CWE-190)
 		i = start + digits
 	}
 	return strings.ToLower(b.String())

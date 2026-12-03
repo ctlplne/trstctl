@@ -26,7 +26,7 @@ func TestC0244HeldConsoleCookieIsMaskedAndTraceRefused(t *testing.T) {
 	c := &webConsoleClient{target: target, home: "/", in: accessweb.SignIn{Mode: accessweb.SignInForm, LoginPath: "/login"}}
 	state := newWebConsoleState()
 	const session = "sess-0123456789abcdef"
-	state.keep(&http.Cookie{Name: "console_session", Value: session})
+	state.keep(&http.Cookie{Name: "console_session", Value: session, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	reflected := "Cookie: console_session=" + session
 	resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}, "X-Echo": {reflected}},
 		Body: io.NopCloser(strings.NewReader(reflected + "\n")), Request: &http.Request{Method: "GET", URL: target}}
