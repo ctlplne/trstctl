@@ -3745,6 +3745,50 @@
   `appliance_key_generation`).
 
 ### Security
+- A Kerberos or NTLM account is one member whatever spelling it signs in with. The
+  session subject kept the spelling the ticket or the NTLM helper carried, while a
+  member's offboard and roles match the subject exactly, so where a directory accepts
+  `ALICE` for `alice` an offboarded member could sign in again under another case.
+  Both sign-ins now use a lower-case account name and an upper-case realm or domain,
+  resolve to the spelling the tenant already records for the account (an offboarded
+  one first), and match `tenant_mappings` subjects without regard to case. Sessions
+  issued before the upgrade keep their subject until they expire.
+- CMP accepts a certificate from trstctl's own CA as a request's protection identity
+  only when CMP issued it. Any good-standing certificate of the mount's tenant was
+  accepted before, so the holder of a short-lived or single-purpose certificate
+  (just-in-time, broker, attested, ACME, API) could exchange it for a CMP certificate
+  that renews itself. `protocols.cmp_renewal_enrollment_protocols`
+  (`TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS`, default `cmp`) can add `est`
+  and `scep` for devices that move to CMP from those protocols. A deployment whose
+  devices protect CMP requests with EST or SCEP certificates sets it before upgrading.
+- A planned switch to a vendor CA takes the vendor root as exactly one certificate PEM
+  block. The start accepted any text around the first block, and each host wrote those
+  bytes to the member's trust path, so a tenant operator could place chosen text in a
+  file under a host's allowed roots. Text around the block, PEM headers and further
+  blocks are now refused at the start (HTTP 400) and by the host agent, which writes the
+  certificate re-encoded. A vendor CA's issued chain is re-encoded the same way before
+  it reaches a host.
+- A session tunnel's loopback port serves only the user who opened it. `trstctl-cli
+  access sessions connect` and `access agent` presented the session's ticket for
+  whoever connected to their loopback port, so another account on a shared host could
+  use an approved PostgreSQL, MySQL, MongoDB, Redis, SSH, network device or desktop
+  session. The CLI now reads the owner of each connecting socket from the kernel
+  (Linux and macOS) and closes a connection from another user or of unknown owner.
+  `access sessions connect --allow-other-local-users` restores the old behavior where
+  an operator needs it, and is required on operating systems where the owner cannot be
+  read.
+- One tenant can no longer stall the others by rotating its key domain. Migrating
+  or rotating a tenant key domain holds a deployment-wide lock while the shared
+  event history is copied, and `keys:write` in any tenant used to be enough to
+  start one, as often as the caller liked. In a deployment with more than one
+  tenant, `POST /api/v1/platform/tenant-key-domain/migrate` and `/rotate` now
+  answer `403` unless the operator names the tenant in
+  `secrets.tenant_key_domain_tenants` (or it is the KEK operator tenant),
+  completed rotations of one tenant are spaced by
+  `secrets.tenant_key_domain_min_rotation_interval` (default `1h`, `429` before
+  that), and a rotate for a tenant with no key domain is refused without taking
+  the lock. **Upgrade note:** a multi-tenant deployment whose tenants rotate
+  their own key domains must list them in `secrets.tenant_key_domain_tenants`.
 - Agent credential issuance no longer leaves a key in the signer. Each approved
   issuance used to keep one sealed, memory-locked agent key in the shared signer
   for good, under a handle that followed a caller-chosen `trust_anchor_ref`, so
