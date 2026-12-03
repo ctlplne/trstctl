@@ -49,9 +49,15 @@ export VERSION=v0.5.4
 export IMAGE=ghcr.io/ctlplne/trstctl:v0.5.4
 export PLATFORM=linux/amd64 # or linux/arm64; match the disconnected nodes
 
-scripts/verify-image.sh "$IMAGE"
+scripts/verify-image.sh "$IMAGE"   # last line: verified: <repository>@sha256:<digest>
+export TRSTCTL_AIRGAP_IMAGE_DIGEST=sha256:<the digest that line printed>
 make airgap-bundle VERSION="$VERSION" IMAGE="$IMAGE" PLATFORM="$PLATFORM"
 ```
+
+The bundle pulls the image by that digest, never by the tag, so the image it
+saves is the one whose signature was checked even if the tag moves in between.
+It refuses to pull without the digest, and `MANIFEST.txt` records it as
+`image_digest`.
 
 If the release image is already staged on the build host, pin the image ID from
 the trusted release verification record and use the local source mode:

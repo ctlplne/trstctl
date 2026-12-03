@@ -42,9 +42,14 @@ missing.
 Pin and verify every published image before either deployment path uses it:
 
 ```bash
+export TRSTCTL_RELEASE_TAG='<release tag, for example v0.5.4>'
 export TRSTCTL_IMAGE_REF='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
 scripts/verify-image.sh "$TRSTCTL_IMAGE_REF"
 ```
+
+The check passes only if the release workflow run for exactly that tag signed
+the image, so a tag moved to an older signed release fails. Its last line,
+`verified: <repository>@sha256:<digest>`, is the reference to deploy.
 
 Verify a published image before you run it — its keyless cosign signature and its
 CycloneDX SBOM attestation — with the helper:

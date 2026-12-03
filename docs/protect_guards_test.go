@@ -1963,7 +1963,9 @@ func TestResilienceStrengthGuardsStayRequired(t *testing.T) {
 		// split into a staged write plus a committing rename so the disk I/O no
 		// longer stalls concurrent Sign; the sealed save is the same, staged.
 		"s.store.stageSave(id, held.signer, held.constraints)",
-		"staged.commit()",
+		// C0031: the mint path publishes with commitNew, which never replaces
+		// a key file another signer on the shared store already published.
+		"staged.commitNew()",
 		"s.store.LoadHandle(h.GetId())",
 		"reload key handle",
 	} {

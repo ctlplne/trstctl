@@ -12,6 +12,8 @@ Required:
 Optional:
   IMAGE=ghcr.io/ctlplne/trstctl:vX.Y.Z
   OUT_DIR=dist/airgap
+  TRSTCTL_AIRGAP_IMAGE_DIGEST=sha256:... # required when pulling: the digest
+                                     # scripts/verify-image.sh printed
   TRSTCTL_AIRGAP_IMAGE_SOURCE=local  # use a pre-staged image; never pull
   TRSTCTL_AIRGAP_IMAGE_ID=sha256:... # required with local; pin exact image
   TRSTCTL_AIRGAP_SKIP_IMAGES=1   # test-only: write the bundle without docker save
@@ -57,6 +59,28 @@ if [[ "$image_source" == local && "${TRSTCTL_AIRGAP_SKIP_IMAGES:-0}" != 1 ]]; th
   if [[ ! "$expected_image_id" =~ ^sha256:[[:xdigit:]]{64}$ ]]; then
     echo "local image source requires a pinned TRSTCTL_AIRGAP_IMAGE_ID=sha256:<64 hex digits>" >&2
     exit 2
+  fi
+fi
+image_digest=none
+if [[ "$image_source" == registry && "${TRSTCTL_AIRGAP_SKIP_IMAGES:-0}" != 1 ]]; then
+  # A tag can be moved between scripts/verify-image.sh and this pull. The
+  # bundle therefore takes the digest that check printed and pulls by it.
+  image_digest="${TRSTCTL_AIRGAP_IMAGE_DIGEST:-}"
+  if [[ ! "$image_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "registry image source requires TRSTCTL_AIRGAP_IMAGE_DIGEST=sha256:<64 hex digits>, the digest scripts/verify-image.sh printed" >&2
+    exit 2
+  fi
+  image_repository="${image%@*}"
+  if [[ "${image_repository##*/}" == *:* ]]; then
+    image_repository="${image_repository%:*}"
+  fi
+  if [[ "$image" == *@* && "${image##*@}" != "$image_digest" ]]; then
+    echo "IMAGE names a digest other than TRSTCTL_AIRGAP_IMAGE_DIGEST" >&2
+    exit 2
+  fi
+  image="${image%@*}"
+  if [[ "${image##*/}" != *:* ]]; then
+    image="${image}:${version}"
   fi
 fi
 out_root="${OUT_DIR:-${repo_root}/dist/airgap}"
@@ -133,7 +157,20 @@ if [[ "${TRSTCTL_AIRGAP_SKIP_IMAGES:-0}" == "1" ]]; then
 else
   require docker
   if [[ "$image_source" == registry ]]; then
-    docker pull --platform "$platform" "$image"
+    pinned="${image_repository}@${image_digest}"
+    docker pull --platform "$platform" "$pinned"
+    pulled_digests="$(docker image inspect --format '{{join .RepoDigests "\n"}}' "$pinned")"
+    if ! printf '%s\n' "$pulled_digests" | grep -Fxq "$pinned"; then
+      echo "pulled image does not carry the verified digest $image_digest" >&2
+      exit 2
+    fi
+    # The far side loads the image by its release tag; the tag is set here from
+    # the pinned image, never fetched from the registry.
+    docker image tag "$pinned" "$image"
+    if [[ "$(docker image inspect --format '{{.Id}}' "$image")" != "$(docker image inspect --format '{{.Id}}' "$pinned")" ]]; then
+      echo "release tag does not name the pinned image after tagging" >&2
+      exit 2
+    fi
   else
     local_image_id="$(docker image inspect --format '{{.Id}}' "$image")"
     if [[ "$local_image_id" != "$expected_image_id" ]]; then
@@ -162,6 +199,7 @@ version: ${version}
 image: ${image}
 image_source: ${image_source}
 image_id: ${image_id}
+image_digest: ${image_digest}
 image_id_scope: build-host tag before platform-specific docker save
 platform: ${platform}
 created_by: scripts/airgap-bundle.sh

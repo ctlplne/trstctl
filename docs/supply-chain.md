@@ -29,9 +29,10 @@ A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
 scripts/verify-image.sh ghcr.io/ctlplne/trstctl:<tag>
 ```
 
-This confirms the image was signed by this repo's release workflow (the
-cosign certificate identity is the workflow, asserted by GitHub's OIDC
-issuer) and that it carries the CycloneDX SBOM attestation. Only an image
+This confirms the image was signed by this repo's release workflow run for
+exactly that tag (the cosign certificate identity is the workflow at
+`refs/tags/<tag>`, asserted by GitHub's OIDC issuer; a tag moved to an older
+signed release fails) and that it carries the CycloneDX SBOM attestation. Only an image
 built by `release.yml` verifies.
 
 ### Verify release SLSA provenance
