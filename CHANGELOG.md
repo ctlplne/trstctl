@@ -3752,6 +3752,11 @@
   `appliance_key_generation`).
 
 ### Security
+- **Images take Alpine's OpenSSL 3.5.10-r0.** Alpine replaced the pinned
+  3.5.9-r1 packages and removed them from its CDN, so image builds failed their
+  checksum. The PostgreSQL, NATS, Node and demo seed images and the front-door
+  lab now pin the 3.5.10-r0 `libcrypto3`, `libssl3` and `openssl` packages by
+  SHA-256 for both architectures (OPENSSL-3510).
 - **The machine-login key file must hold at least 32 bytes.** A key an operator
   wrote by hand and kept short could be guessed offline from one captured token.
   Startup now refuses an `auth_secret_file` under 32 bytes. (N0242)
