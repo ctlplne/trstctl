@@ -66,6 +66,9 @@ func (a *agentService) FetchWorkloadSVID(ctx context.Context, req *transport.Fet
 	// connection presented, so the node an entry is scoped to and the node the
 	// caller can prove it is are literally the same string.
 	nodeID := mtls.AgentSPIFFEID(info.TenantID, info.CommonName)
+	if !a.workloadSVIDLimit.allow(nodeID) {
+		return nil, status.Error(codes.ResourceExhausted, "this agent is fetching workload SVIDs too fast; retry later")
+	}
 
 	resp, err := a.issueWorkloadSVID(ctx, info.TenantID, nodeID, req)
 	if err != nil {

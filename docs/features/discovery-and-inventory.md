@@ -299,7 +299,10 @@ its mutually-authenticated ([mTLS](../glossary.md)) channel. Each source is
 independent: if one token errors, the agent records the error and keeps going, so one
 broken source can't hide the rest.
 
-An agent inventory report contains at most 1,000 findings. Findings with an
+An agent inventory report contains at most 1,000 findings. A finding the control plane
+refuses (invalid text, a kind the source may not report, a failed per-source check) is
+counted in `rejected` and the other findings in the report are still recorded; a report
+with no valid finding is refused with the error. Findings with an
 empty kind or reference are counted as rejected; nonempty kind is limited to
 128 bytes and reference to
 1,024 bytes, fingerprint to 256 bytes, provenance to 1,024 bytes, and metadata
@@ -455,8 +458,9 @@ Inventory scans read only regular files: a symbolic link is followed only to a
 regular file (the hash links in `/etc/ssl/certs` still work), and a FIFO, device or
 endless link under a scanned root is skipped, never opened. One file contributes at
 most 128 certificates and one scan at most 65,536 findings. Each start-up scan
-(certificates, trust stores, private keys, host crypto, MCP) stops after 10 minutes,
-so a hostile or huge scanned tree cannot hold the agent out of its heartbeat and
+(certificates, trust stores, private keys, host crypto, MCP, Kubernetes Secrets,
+PKCS#11, Windows stores) stops after 10 minutes and runs in the background, so a
+hostile or huge scanned tree cannot hold the agent out of its heartbeat and
 renewal loop.
 
 **Kubernetes TLS Secrets.** A cluster is frequently the largest single population of

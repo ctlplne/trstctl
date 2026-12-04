@@ -300,6 +300,8 @@ func (s *Server) OutOfProcessAgentCA() bool {
 // the signer-held agent CA. All access is tenant-scoped by the agent's verified
 // certificate (AN-1).
 type agentService struct {
+	// workloadSVIDLimit rate-limits workload SVID fetches per agent (C0276).
+	workloadSVIDLimit workloadSVIDLimiter
 	// gatewayBoundHosts lists the host names of the targets bound to one
 	// gateway-role agent, and signGatewayServerCSR signs its listener's CSR
 	// with the agent CA (A254); nil when access gateways are not served.
@@ -1340,18 +1342,6 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	if inputtext.ValidateString(req.SourceKind) != nil {
 		return nil, status.Error(codes.InvalidArgument, "inventory source kind must be valid UTF-8 without NUL")
 	}
-	for _, finding := range req.Findings {
-		for _, value := range []string{finding.Kind, finding.Ref, finding.Provenance, finding.Fingerprint} {
-			if inputtext.ValidateString(value) != nil {
-				return nil, status.Error(codes.InvalidArgument, "inventory finding text must be valid UTF-8 without NUL")
-			}
-		}
-		for key, value := range finding.Metadata {
-			if inputtext.ValidateString(key) != nil || inputtext.ValidateString(value) != nil {
-				return nil, status.Error(codes.InvalidArgument, "inventory metadata must be valid UTF-8 without NUL")
-			}
-		}
-	}
 	sourceKind := strings.TrimSpace(req.SourceKind)
 	// X1: what an observer saw on the wire is accepted only from an agent whose
 	// certificate carries the observer role, and only as observation kinds.
@@ -1364,18 +1354,40 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	if sourceKind == agentSessionObserverSourceKind && !agentHasRole(info.Roles, mtls.AgentRoleSessionObserver) {
 		return nil, status.Error(codes.PermissionDenied, "TLS session reports need the session-observer role; this agent's certificate does not carry it")
 	}
-	for _, f := range req.Findings {
-		kind := strings.TrimSpace(f.Kind)
-		if agentObservationKinds[kind] != (sourceKind == agentObserverSourceKind) {
-			return nil, status.Errorf(codes.InvalidArgument, "inventory finding %q: observation kinds come only from the %s source, and that source reports only them", f.Ref, agentObserverSourceKind)
+	// C0258: one bad finding is refused and counted; the good ones in the same
+	// report are still recorded. A report with nothing valid keeps its error.
+	var firstRefusal error
+	refused := 0
+	refuse := func(err error) {
+		if firstRefusal == nil {
+			firstRefusal = err
 		}
-		if (kind == agentSessionObservationKind) != (sourceKind == agentSessionObserverSourceKind) {
-			return nil, status.Errorf(codes.InvalidArgument, "inventory finding %q: TLS sessions come only from the %s source, and that source reports only them", f.Ref, agentSessionObserverSourceKind)
-		}
+		refused++
 	}
 	findings := make([]store.DiscoveryFinding, 0, len(req.Findings))
+findingLoop:
 	for _, f := range req.Findings {
+		for _, value := range []string{f.Kind, f.Ref, f.Provenance, f.Fingerprint} {
+			if inputtext.ValidateString(value) != nil {
+				refuse(status.Error(codes.InvalidArgument, "inventory finding text must be valid UTF-8 without NUL"))
+				continue findingLoop
+			}
+		}
+		for key, value := range f.Metadata {
+			if inputtext.ValidateString(key) != nil || inputtext.ValidateString(value) != nil {
+				refuse(status.Error(codes.InvalidArgument, "inventory metadata must be valid UTF-8 without NUL"))
+				continue findingLoop
+			}
+		}
 		kind := strings.TrimSpace(f.Kind)
+		if agentObservationKinds[kind] != (sourceKind == agentObserverSourceKind) {
+			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: observation kinds come only from the %s source, and that source reports only them", f.Ref, agentObserverSourceKind))
+			continue findingLoop
+		}
+		if (kind == agentSessionObservationKind) != (sourceKind == agentSessionObserverSourceKind) {
+			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: TLS sessions come only from the %s source, and that source reports only them", f.Ref, agentSessionObserverSourceKind))
+			continue findingLoop
+		}
 		if sourceKind == agentTrustStoreFindingKind {
 			switch kind {
 			case agentTrustStoreFindingKind:
@@ -1386,26 +1398,32 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 				// decides whether an authoritative Graph edge may exist.
 				kind = agentTrustStoreFindingKind
 			default:
-				return nil, status.Errorf(codes.InvalidArgument, "trust-store inventory finding %q has unsupported kind %q", f.Ref, f.Kind)
+				refuse(status.Errorf(codes.InvalidArgument, "trust-store inventory finding %q has unsupported kind %q", f.Ref, f.Kind))
+				continue findingLoop
 			}
 		} else if kind == agentTrustStoreFindingKind {
-			return nil, status.Errorf(codes.InvalidArgument, "trust-store inventory finding %q requires source kind %q", f.Ref, agentTrustStoreFindingKind)
+			refuse(status.Errorf(codes.InvalidArgument, "trust-store inventory finding %q requires source kind %q", f.Ref, agentTrustStoreFindingKind))
+			continue findingLoop
 		}
 		if kind == store.SSHTrustFindingKind {
 			for _, reserved := range []string{"collection_mode", "target_address", "command_digest", "command_event_id"} {
 				if _, supplied := f.Metadata[reserved]; supplied {
-					return nil, status.Error(codes.InvalidArgument, "host SSH inventory cannot declare agentless collector provenance; use a bound SSH collection job")
+					refuse(status.Error(codes.InvalidArgument, "host SSH inventory cannot declare agentless collector provenance; use a bound SSH collection job"))
+					continue findingLoop
 				}
 			}
 			if err := validateSSHTrustHostCertificates(f.Metadata); err != nil {
-				return nil, status.Errorf(codes.InvalidArgument, "SSH trust inventory finding %q: %v", f.Ref, err)
+				refuse(status.Errorf(codes.InvalidArgument, "SSH trust inventory finding %q: %v", f.Ref, err))
+				continue findingLoop
 			}
 		}
 		if err := validateAgentServiceDependencyFinding(sourceKind, f); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "service dependency inventory finding %q: %v", f.Ref, err)
+			refuse(status.Errorf(codes.InvalidArgument, "service dependency inventory finding %q: %v", f.Ref, err))
+			continue findingLoop
 		}
 		if err := validateAgentMCPServerFinding(sourceKind, f); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "MCP server inventory finding %q: %v", f.Ref, err)
+			refuse(status.Errorf(codes.InvalidArgument, "MCP server inventory finding %q: %v", f.Ref, err))
+			continue findingLoop
 		}
 		findingMetadata := f.Metadata
 		if kind == agentTrustStoreFindingKind || kind == agentServiceDependencyFindingKind || kind == store.SSHTrustFindingKind ||
@@ -1450,12 +1468,16 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 		}
 		meta, err := metadataJSON(findingMetadata)
 		if err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "inventory finding %q metadata: %v", f.Ref, err)
+			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q metadata: %v", f.Ref, err))
+			continue findingLoop
 		}
 		findings = append(findings, store.DiscoveryFinding{
 			Kind: kind, Ref: f.Ref, Provenance: f.Provenance, Fingerprint: f.Fingerprint,
 			RiskScore: risk, Metadata: meta,
 		})
+	}
+	if len(findings) == 0 && firstRefusal != nil {
+		return nil, firstRefusal
 	}
 	run, recorded, rejected, err := a.orch.RecordAgentInventory(ctx, info.TenantID, info.CommonName,
 		agentRowID(info.TenantID, info.CommonName), sourceKind, findings)
@@ -1471,7 +1493,7 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	if err := a.recordAgentCBOM(ctx, info.TenantID, info.CommonName, sourceKind, findings); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record agent inventory in the CBOM: %v", err)
 	}
-	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected}, nil
+	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected + refused}, nil
 }
 
 func validateAgentServiceDependencyFinding(sourceKind string, finding transport.InventoryFinding) error {
