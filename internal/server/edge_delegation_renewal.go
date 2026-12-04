@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -268,6 +269,12 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 	var carried *deviceattest.TokenAttestation
 	if provider == "pkcs11" {
 		if current.TokenAttestationRootSHA256 != "" {
+			// C0494: the root the recorded attestation verified to must still
+			// be one the segment pins; unpinning it ends that trust.
+			if !edgeTokenRootStillPinned(policy.PKCS11AttestationRootsPEM, current.TokenAttestationRootSHA256) {
+				return api.EdgeDelegation{}, fmt.Errorf("%w: the token root delegation %s was attested under is no longer pinned by segment %s; the host asks again through the attested mint",
+					api.ErrEdgeDelegationRefused, current.ID, current.SegmentID)
+			}
 			carried = &deviceattest.TokenAttestation{
 				RootSHA256: current.TokenAttestationRootSHA256, Serial: current.TokenAttestationSerial,
 				PINPolicy: current.TokenAttestationPINPolicy, TouchPolicy: current.TokenAttestationTouchPolicy,
@@ -291,6 +298,25 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 		return api.EdgeDelegation{}, err
 	}
 	return edgeDelegationView(delegation, now), nil
+}
+
+// edgeTokenRootStillPinned reports whether a recorded token attestation root
+// digest (SHA-256 of the root's DER bytes) is still among the segment's
+// pinned PKCS#11 roots (C0494).
+func edgeTokenRootStillPinned(rootsPEM []string, recorded string) bool {
+	for _, root := range rootsPEM {
+		for rest := []byte(root); ; {
+			var block *pem.Block
+			block, rest = pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			if crypto.SHA256Hex(block.Bytes) == recorded {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // edgeRecordedCSRKey is the delegated CA key digest a delegation recorded;
