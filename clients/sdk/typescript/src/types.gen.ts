@@ -13322,6 +13322,8 @@ export interface components {
         AIAnswer: {
             citations?: string[];
             grounded?: boolean;
+            /** @description The text opens with a model-written summary: advisory and unverified. The citations are the control plane's own records. */
+            model_generated?: boolean;
             sufficient: boolean;
             text: string;
         };

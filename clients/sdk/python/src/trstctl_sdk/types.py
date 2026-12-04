@@ -1130,6 +1130,7 @@ AIAnswer = TypedDict(
     {
         'citations': list[str],
         'grounded': bool,
+        'model_generated': bool,
         'sufficient': bool,
         'text': str,
     },

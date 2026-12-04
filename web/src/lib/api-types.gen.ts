@@ -814,6 +814,7 @@ export interface ADCSTemplateLifecycleChange {
 export interface AIAnswer {
   citations?: string[];
   grounded?: boolean;
+  model_generated?: boolean;
   sufficient: boolean;
   text: string;
 }
@@ -10761,6 +10762,7 @@ export interface PrivacySubjectErasurePreview {
 
 export interface PrivacySubjectErasureRequest {
   reason?: string;
+  reviewed_fingerprint?: string;
   subject: string;
 }
 
