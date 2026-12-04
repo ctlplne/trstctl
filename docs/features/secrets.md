@@ -3910,3 +3910,5 @@ A secret sync's `remote_key` needs write access to that name's restricted enviro
 Issuing a PKI secret (native and Vault-compatible routes) needs certs:issue as well as secrets:write; new transit key names reject control and non-printable characters.
 
 An ephemeral API key minted with a short-lived bearer expires no later than that bearer.
+
+Applying a migration run's permissions holds any staged grant naming an environment the project does not have or a subject over 256 characters.

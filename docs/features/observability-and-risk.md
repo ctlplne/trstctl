@@ -827,3 +827,5 @@ Certificate inspection failures count as partial failures; a completed handshake
 alone is insufficient to claim a complete certificate inventory.
 
 The credential risk and contextual priority reports also need the certificate, identity, discovery and (for contextual priorities) access read permissions they are computed from.
+
+The risk score list, contextual priorities and customer assurance report each allow one running request per tenant (a second answers 429 with Retry-After) and stop after 30 seconds.

@@ -1242,3 +1242,5 @@ The token-exchange endpoint rate-limits IPv6 clients per /64 rather than per add
 A workload JWT key rotation is refused within a minute of the previous one and once four keys are published, so rotation cannot grow the published key set without bound.
 
 The key IDs spiffe-jwt and spiffe-jwt-g<N> belong to trstctl's own JWT authority; publishing a SPIRE key under one is refused, and trstctl's key wins any collision in the served set.
+
+A `tpm` workload-attester trust source must carry `expected_nonce_base64` when it is saved, and attested issuance answers a closed reason (never parser or verifier text) when a request is invalid or rejected.

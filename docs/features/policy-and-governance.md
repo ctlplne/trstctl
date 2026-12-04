@@ -490,7 +490,9 @@ trstctl's Slack app posts approval requests to a channel with **Approve** and
 (`slack_app` in the server configuration), then installs it per tenant:
 `POST /api/v1/integrations/slack/install` (`trstctl-cli integrations slack install`,
 `connectors:write`) returns Slack's consent URL, valid for ten minutes and once; Slack
-returns to `<public_url>/integrations/slack/oauth/callback`, and trstctl exchanges the
+returns to `<public_url>/integrations/slack/oauth/callback`, which asks the person in the
+browser to confirm the install for the named tenant (nothing is spent or installed until they
+do), and trstctl then exchanges the
 code for the workspace's bot token and keeps it sealed under the tenant's key (the
 event carries only the ciphertext). One workspace serves one tenant.
 `GET /api/v1/integrations/slack/channels` lists the channels the app can see and

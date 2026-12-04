@@ -2288,3 +2288,5 @@ A manual discovery source cannot carry `cloud_access_key` or `secret_store_api_k
 A repository secret-scan source's identity includes its clone URL and checkout path, so a scan of a different origin cannot close findings recorded for another.
 
 A discovery sweep that resolves a host name into a reserved range now reports that target as blocked instead of failed, with the same toggles as a literal address (C0553); an OAuth revoke or block refuses an app id or principal that is `.`, `..`, empty or holds control characters (N0171).
+
+The finding lifecycle actions (Rotate, Revoke, Decommission, Remediate) act only on the managed identity the server linked when the finding was claimed, and ask for confirmation naming that identity first; identity IDs inside agent-supplied metadata never select a target (N0297).
