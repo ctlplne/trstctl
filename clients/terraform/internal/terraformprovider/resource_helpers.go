@@ -3,12 +3,11 @@
 package terraformprovider
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/go-uuid"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -41,11 +40,11 @@ func createIdempotencySeed(v types.String) (string, error) {
 	if seed := strings.TrimSpace(optionalString(v)); seed != "" {
 		return seed, nil
 	}
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	id, err := uuid.GenerateUUID()
+	if err != nil {
 		return "", fmt.Errorf("draw idempotency seed: %w", err)
 	}
-	return "tf-seed-" + hex.EncodeToString(b[:]), nil
+	return "tf-seed-" + id, nil
 }
 
 func parseRawJSON(s string) (json.RawMessage, error) {
