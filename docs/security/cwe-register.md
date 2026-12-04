@@ -125,9 +125,9 @@ not this file.
 | `ee/provider/scim_groups_test.go:36` | deterministic non-deployable test bearer exercises hashing/authentication (CWE-798). |
 | `internal/accessrules/risk.go:24` | a risk category's name matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/accessrules/risk.go:32` | a risk category's name matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/agent/accessgateway/browser_tunnel_cr037_test.go:176` | non-secret local upstream fixture for CR-037 (CWE-352) |
 | `internal/agent/accessgateway/browser_tunnel_cr037_test.go:177` | non-secret local upstream fixture for CR-037 (CWE-352) |
-| `internal/agent/accessgateway/browser_tunnel_cr037_test.go:179` | non-secret local upstream fixture for CR-037 (CWE-352) |
+| `internal/agent/accessgateway/browser_tunnel_cr037_test.go:178` | non-secret local upstream fixture for CR-037 (CWE-352) |
+| `internal/agent/accessgateway/browser_tunnel_cr037_test.go:180` | non-secret local upstream fixture for CR-037 (CWE-352) |
 | `internal/agent/csisecrets/driver.go:64` | the kubelet's request key name, not a credential (CWE-798) |
 | `internal/agent/csisecrets/driver_test.go:458` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/agent/discovery/keystore.go:48` | the published Java keystore default, tried as a default; not a credential of this deployment (CWE-798) |
@@ -1780,7 +1780,7 @@ not this file.
 |---|---|
 | `internal/agent/accessgateway/azure_test.go:25` | owned provider-envelope fixture; locked on parse and scratch wiped (CWE-200) |
 | `internal/agent/accessgateway/console.go:85` | native federation Session grant; scratch wiped and request serialized from locked bytes (CWE-200) |
-| `internal/agent/accessgateway/console_c0395_test.go:28` | owned STS-envelope fixture; parsed into locked bytes and scratch wiped (CWE-200) |
+| `internal/agent/accessgateway/console_c0395_test.go:29` | owned STS-envelope fixture; parsed into locked bytes and scratch wiped (CWE-200) |
 | `internal/agent/accessgateway/console_test.go:25` | owned STS-envelope fixture; parsed into locked bytes and scratch wiped (CWE-200) |
 | `internal/agent/accessgateway/gcp_test.go:35` | owned provider-envelope fixture; private bytes are locked on parse and scratch is wiped (CWE-200) |
 | `internal/agent/accessgateway/gcp_test.go:166` | owned provider-envelope fixture; private bytes are locked on parse and scratch is wiped (CWE-200) |
@@ -1908,9 +1908,9 @@ not this file.
 | `ee/provider/saml_authenticator.go:234` | this non-credential double-submit cookie must remain JavaScript-readable; strict and served-mode Secure still apply (CWE-614). |
 | `ee/provider/saml_authenticator.go:349` | short-lived HttpOnly state/request correlation; None is paired with Secure for the required cross-site SAML POST. |
 | `ee/provider/saml_authenticator.go:356` | expiry retains HttpOnly/Lax and uses insecure transport only in explicit loopback development mode (CWE-614). |
-| `internal/agent/accessgateway/browser_tunnel.go:144` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
+| `internal/agent/accessgateway/browser_tunnel.go:157` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
 | `internal/agent/accessgateway/webconsole.go:1035` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
-| `internal/agent/accessgateway/webconsole_test.go:77` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
+| `internal/agent/accessgateway/webconsole_test.go:79` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
 | `internal/api/auth.go:1323` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
 | `internal/api/auth.go:1334` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
 | `internal/api/auth.go:1358` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
@@ -2094,7 +2094,7 @@ not this file.
 | `internal/api/headerauth_guard_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/api/headerauth_guard_test.go:39` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/ca/shellca/shellca.go:120` | the shell-CA backend exists to run the operator's configured signing command (CWE-78) |
-| `internal/cli/access_tunnel_cap_cr037_test.go:86` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
+| `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
 | `internal/cli/cbom_scan.go:91` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
 | `internal/cli/cli_test.go:2634` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:530` | operator-configured local-ops action command; running it is the feature (CWE-78) |
@@ -2541,7 +2541,7 @@ not this file.
 | `internal/agent/drift/drift_unix_test.go:28` | deliberately loosens the fixture key's mode; detecting exactly this is what the test proves (CWE-276) |
 | `internal/agent/drift/drift_unix_test.go:53` | deliberately loosens the fixture key's mode; detecting exactly this is what the test proves (CWE-276) |
 | `internal/agent/listenersessions/listenersessions_test.go:78` | a test directory restored so TempDir can remove it |
-| `internal/agent/relay/selfupgrade.go:223` | the file IS the executable being installed; 0755 is its required mode (CWE-276) |
+| `internal/agent/relay/selfupgrade.go:224` | the file IS the executable being installed; 0755 is its required mode (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:96` | the tpm2 provider config is not secret (CWE-276) |
 | `internal/agent/secretrender/c0266_c0267_harden_test.go:28` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/agent/secretrender/c0266_c0267_harden_test.go:61` | the test sets a loose mode to prove the refusal (CWE-276) |
@@ -2979,8 +2979,8 @@ not this file.
 | `internal/cli/access_aws_connect_test.go:52` | file was created by gatewayClientLine in this test's private temporary directory (CWE-22) |
 | `internal/cli/access_connect.go:64` | the operator names their own ticket file (CWE-22) |
 | `internal/cli/access_local_peer_linux.go:35` | one of two fixed /proc paths (CWE-22) |
-| `internal/cli/access_tunnel_cap_cr037_test.go:42` | reads the kubeconfig created in this test's private temporary directory (CWE-22) |
-| `internal/cli/access_tunnel_cap_cr037_test.go:46` | reads this test's fixed symlink target in its private temporary directory (CWE-22) |
+| `internal/cli/access_tunnel_cap_cr037_test.go:44` | reads the kubeconfig created in this test's private temporary directory (CWE-22) |
+| `internal/cli/access_tunnel_cap_cr037_test.go:48` | reads this test's fixed symlink target in its private temporary directory (CWE-22) |
 | `internal/cli/assurance_verify.go:41` | operator-named local file (CWE-22) |
 | `internal/cli/assurance_verify.go:46` | operator-named local file (CWE-22) |
 | `internal/cli/audit_verify.go:225` | path is the explicit read-only local artifact selected by this CLI command (CWE-22). |
@@ -3556,7 +3556,7 @@ not this file.
 | `internal/ca/profilelint/profilelint_test.go:241` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/ca/profilelint/profilelint_test.go:254` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/cbom/hostsource/hostsource_test.go:23` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/cli/access_tunnel_cap_cr037_test.go:22` | intentionally public old file proves the new kubeconfig is replaced with private mode (CWE-732) |
+| `internal/cli/access_tunnel_cap_cr037_test.go:24` | intentionally public old file proves the new kubeconfig is replaced with private mode (CWE-732) |
 | `internal/cli/cbom_scan_test.go:24` | the stand-in scanner must be executable (CWE-276) |
 | `internal/cli/cbom_scan_test.go:41` | executable stand-in (CWE-276) |
 | `internal/cli/cli_test.go:2664` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -4008,8 +4008,8 @@ not this file.
 | `internal/server/pam_gateway_private_ca_served_test.go:88` | the fixture's own data directory (CWE-22) |
 | `internal/server/pam_gateway_redis_served_test.go:48` | fixed fixture files under t.TempDir (CWE-22) |
 | `internal/server/pam_served_test.go:742` | fixed fixture file names in the test-owned directory (CWE-22) |
-| `internal/server/pam_webconsole_served_test.go:561` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
-| `internal/server/pam_webconsole_served_test.go:565` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
+| `internal/server/pam_webconsole_served_test.go:579` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
+| `internal/server/pam_webconsole_served_test.go:583` | the operator-named handshake directory of an opt-in test run, with constant file names (CWE-22) |
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:60` | public lab inputs the containers read (CWE-22) |
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:82` | the lab runner's build output (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:328` | test path inside its own tempdir/checkout (CWE-22) |
@@ -4109,8 +4109,8 @@ not this file.
 | `internal/dynsecret/signin_check.go:264` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/snowflake.go:334` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/tailscale.go:203` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
-| `internal/dynsecret/vcenter_sso.go:222` | the operator's configured appliance through the pinned, egress-guarded client (CWE-918) |
-| `internal/dynsecret/vcenter_sso.go:239` | same configured appliance (CWE-918) |
+| `internal/dynsecret/vcenter_sso.go:229` | the operator's configured appliance through the pinned, egress-guarded client (CWE-918) |
+| `internal/dynsecret/vcenter_sso.go:246` | same configured appliance (CWE-918) |
 | `internal/netconfine/netconfine_linux_test.go:61` | the probe dials the test's own listeners to show which the confinement lets through |
 | `internal/scanannotate/registry_stock_test.go:35` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:43` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
