@@ -31,6 +31,7 @@ type p13ServiceNow struct {
 	mu        sync.Mutex
 	approvals map[string]string // change sys_id -> approval
 	numbers   map[string]string // change sys_id -> number
+	subjects  map[string]string // change sys_id -> mapped subject (profile is always tls-server)
 	incidents []map[string]string
 	patches   int
 	statusGET int
@@ -49,7 +50,11 @@ func (s *p13ServiceNow) handler(t *testing.T) http.Handler {
 			rows := []map[string]string{}
 			for _, id := range ids {
 				if approval, ok := s.approvals[id]; ok {
-					rows = append(rows, map[string]string{"sys_id": id, "number": s.numbers[id], "approval": approval, "state": "-4"})
+					row := map[string]string{"sys_id": id, "number": s.numbers[id], "approval": approval, "state": "-4"}
+					if subject, ok := s.subjects[id]; ok {
+						row["u_subject"], row["u_profile"] = subject, "tls-server"
+					}
+					rows = append(rows, row)
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": rows})
@@ -95,7 +100,8 @@ func (s *p13ServiceNow) handler(t *testing.T) http.Handler {
 // approvals again records nothing new.
 func TestServedServiceNowChangeApprovalDecidesTheRequestOnceP13(t *testing.T) {
 	sn := &p13ServiceNow{approvals: map[string]string{"a1b2c3": "requested", "d4e5f6": "requested"},
-		numbers: map[string]string{"a1b2c3": "CHG0030001", "d4e5f6": "CHG0030002"}}
+		numbers:  map[string]string{"a1b2c3": "CHG0030001", "d4e5f6": "CHG0030002"},
+		subjects: map[string]string{"a1b2c3": "payments.example.test", "d4e5f6": "legacy.example.test"}}
 	stand := httptest.NewTLSServer(sn.handler(t))
 	t.Cleanup(stand.Close)
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{relay.KindTicketStatus})

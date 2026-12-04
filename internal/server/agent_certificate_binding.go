@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"trstctl.com/trstctl/internal/agent/enroll"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -143,4 +144,24 @@ func agentCertificateAuthorityURIs(ctx context.Context, st *store.Store, log *ev
 		}
 	}
 	return []string{expected}, nil
+}
+
+// spiffeEntryPinRequired reports the agent names protocols.spiffe.entries
+// reference (C0159). An entry is keyed by agent name alone, so a tenant-wide
+// bootstrap token must not be able to enroll a referenced name first: only a
+// token pinned to the name may.
+func spiffeEntryPinRequired(cfg config.SPIFFEProtocol) enroll.PinRequiredCheck {
+	names := map[string]struct{}{}
+	if cfg.Enabled {
+		for _, e := range cfg.Entries {
+			names[e.Agent] = struct{}{}
+		}
+	}
+	return func(_ context.Context, tenantID, name string) (bool, error) {
+		if cfg.TenantID != "" && cfg.TenantID != tenantID {
+			return false, nil
+		}
+		_, ok := names[name]
+		return ok, nil
+	}
 }

@@ -97,7 +97,7 @@ func TestServedTicketIntakeOpensRequestsIdempotently(t *testing.T) {
 		ObservedAt: time.Now().UTC(), SourceRefs: []string{"tick-1", "tick-2"},
 		ReadCount: 2, ExpectedCount: &expected, Complete: true,
 		Tickets: []ticketintake.Ticket{
-			{SourceRef: "tick-1", Subject: "payments.example.test", Profile: "tls-server", Requester: "Dana Ops", Justification: "cert for payments"},
+			{SourceRef: "tick-1", Subject: "payments.example.test", Profile: "tls-server", Requester: "dana.ops@example.test", RequesterEmail: "dana.ops@example.test", Justification: "cert for payments"},
 			{SourceRef: "tick-2", Profile: "tls-server", Justification: "no subject mapped"},
 		}}
 	res, err := h.srv.ingestTicketReport(t.Context(), h.tenant, "ticket-sync-1", intent, report)
@@ -135,7 +135,7 @@ func TestServedTicketIntakeOpensRequestsIdempotently(t *testing.T) {
 	req := list.Items[0]
 	if req.Subject != "payments.example.test" || req.Profile != "tls-server" ||
 		req.Origin != "servicenow" || req.TicketRef != "sc_req_item:tick-1" ||
-		req.Requester != "Dana Ops" || req.Status != "requested" {
+		req.Requester != "dana.ops@example.test" || req.Status != "requested" {
 		t.Fatalf("request = %+v; the ticket's mapped fields are the request, and the display "+
 			"value is the requester a human can route an approval to", req)
 	}
@@ -397,7 +397,7 @@ func ticketPageAUD47(system string, first, last int) ([]string, []ticketintake.T
 		refs = append(refs, ref)
 		tickets = append(tickets, ticketintake.Ticket{
 			SourceRef: ref, ExternalKey: key, Subject: fmt.Sprintf("%s-%03d.example.test", system, i),
-			Profile: "tls-server", Requester: "Dana Ops", Justification: "AUD-47 bounded intake",
+			Profile: "tls-server", Requester: "dana.ops@example.test", RequesterEmail: "dana.ops@example.test", Justification: "AUD-47 bounded intake",
 		})
 	}
 	return refs, tickets

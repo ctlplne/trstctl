@@ -208,7 +208,8 @@ func TestReviewV2C2L2JiraKeysCollideAcrossInstances(t *testing.T) {
 // one same-table source read, decide, or receive notes for the other's ticket.
 func TestCR002ServiceNowStatusAndNotesStayWithOpeningSource(t *testing.T) {
 	prod := &p13ServiceNow{approvals: map[string]string{"same-id": "requested"}, numbers: map[string]string{"same-id": "CHG1001"}}
-	lab := &p13ServiceNow{approvals: map[string]string{"same-id": "approved"}, numbers: map[string]string{"same-id": "CHG2001"}}
+	lab := &p13ServiceNow{approvals: map[string]string{"same-id": "approved"}, numbers: map[string]string{"same-id": "CHG2001"},
+		subjects: map[string]string{"same-id": "lab.example.test"}}
 	prodStand := httptest.NewTLSServer(prod.handler(t))
 	labStand := httptest.NewTLSServer(lab.handler(t))
 	t.Cleanup(prodStand.Close)

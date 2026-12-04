@@ -36,7 +36,7 @@ func tokenExchangeAdmissionFixture(t *testing.T) (*servedHarness, func() string,
 	const issuer = "https://method-admission.example.test"
 	methods, err := machineAuthMethodsFromConfig([]config.MachineAuthMethod{{
 		Name: "oidc", TenantID: servedTestTenant, Issuer: issuer, Audience: "trstctl",
-		JWKSJSON: string(jwks), Scopes: []string{"certs:read"},
+		JWKSJSON: string(jwks), Scopes: []string{"certs:read"}, PrincipalPrefix: "svc-",
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,8 @@ func TestServedTokenExchangeHonorsMemberOffboarding(t *testing.T) {
 		t.Fatalf("baseline exchange: HTTP %d %v", status, redactedExchange(body))
 	}
 	admin := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "admission-admin", []string{string(authz.Wildcard)})
-	const principal = "service-member"
+	// M0034: the fixture's oidc machine principal carries its "svc-" prefix.
+	const principal = "svc-service-member"
 	upsertMember(t, h.ts, admin, principal, []string{"viewer"})
 	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/access/members/"+url.PathEscape(principal)+"/offboard",
 		admin, "offboard-exchange-member", map[string]string{"reason": "access removed"})

@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -331,6 +332,11 @@ func (r *configuredBreakglassRuntime) RotateBreakglass(ctx context.Context, tena
 		}
 		issued, err := crypto.SelfSignedHierarchyCA(nextSigner, profile)
 		if err != nil {
+			return err
+		}
+		// C0476: the successor must carry exactly the predecessor's constraint
+		// set (every name-constraint field and every EKU, custom OIDs included).
+		if err := requireSameBreakglassConstraints(r.activeCertDER, issued.CertificateDER); err != nil {
 			return err
 		}
 		newByOld, err := crypto.CrossSignHierarchyCA(r.activeCertDER, r.activeSigner, issued.CertificateDER)
@@ -658,6 +664,27 @@ func (r *configuredBreakglassRuntime) validateRotationEvent(_ context.Context, p
 	}
 	if err := crypto.VerifyCrossSignedCA(payload.ActiveCertificateDER, payload.PreviousCertificateDER, payload.PreviousSignedByNewDER); err != nil {
 		return fmt.Errorf("previous-by-new cross-certificate: %w", err)
+	}
+	return nil
+}
+
+// requireSameBreakglassConstraints refuses a successor whose constraint set
+// differs from its predecessor's (C0476). Both certificates are read back with
+// the crypto boundary's own profile reader at one fixed lifetime, so the
+// comparison covers permitted and excluded DNS, IP, email and URI subtrees,
+// path length and the EKU list including custom OIDs.
+func requireSameBreakglassConstraints(previousDER, successorDER []byte) error {
+	const probe = time.Hour
+	before, err := crypto.HierarchyCAProfileFromCertificate(previousDER, probe)
+	if err != nil {
+		return fmt.Errorf("breakglass: read predecessor constraints: %w", err)
+	}
+	after, err := crypto.HierarchyCAProfileFromCertificate(successorDER, probe)
+	if err != nil {
+		return fmt.Errorf("breakglass: read successor constraints: %w", err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		return errors.New("breakglass: the successor CA's constraints differ from the predecessor's; refusing the rotation")
 	}
 	return nil
 }

@@ -193,7 +193,7 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			TenantClaim:     c.TenantClaim,
 			Scopes:          append([]string(nil), c.Scopes...),
 			ScopesClaim:     c.ScopesClaim,
-			PrincipalPrefix: c.PrincipalPrefix,
+			PrincipalPrefix: machinePrincipalPrefix(c),
 			ExchangeUses:    c.ExchangeUses,
 		}
 	case "jwt":
@@ -206,12 +206,23 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			SubjectClaim:    c.SubjectClaim,
 			Scopes:          append([]string(nil), c.Scopes...),
 			ScopesClaim:     c.ScopesClaim,
-			PrincipalPrefix: c.PrincipalPrefix,
+			PrincipalPrefix: machinePrincipalPrefix(c),
 			ExchangeUses:    c.ExchangeUses,
 		}
 	default:
 		return nil
 	}
+}
+
+// machinePrincipalPrefix is the namespace of an oidc or jwt machine principal
+// (M0034). An operator prefix wins; otherwise the method name qualifies the
+// subject, so a workload's sub never equals a human member's bare IdP subject
+// and cannot inherit that member's secret-project grants.
+func machinePrincipalPrefix(c config.MachineAuthMethod) string {
+	if prefix := strings.TrimSpace(c.PrincipalPrefix); prefix != "" {
+		return prefix
+	}
+	return c.Name + ":"
 }
 
 func loadMachineAuthJWKS(cfg config.MachineAuthMethod) (crypto.JWKS, error) {

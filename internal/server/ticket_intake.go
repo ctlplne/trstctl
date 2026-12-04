@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -152,6 +153,14 @@ func (s *Server) ingestTicketReport(ctx context.Context, tenantID, resultKey str
 			continue
 		}
 		requester := strings.TrimSpace(ticket.Requester)
+		if ticketRequesterUnresolved(intent, ticket) {
+			// N0283: a ServiceNow display name is not an identity. Opening the
+			// request under it would make the requester-is-not-decider check
+			// compare a label, so the ticket is skipped and counted until the
+			// mapped reference resolves to a mailbox.
+			out.Skipped++
+			continue
+		}
 		if requester == "" {
 			// The lifecycle's separation-of-duties check needs a requester.
 			// The ticket system is the closest attributable actor when the
@@ -174,6 +183,22 @@ func (s *Server) ingestTicketReport(ctx context.Context, tenantID, resultKey str
 		out.Opened++
 	}
 	return out, nil
+}
+
+// ticketRequesterUnresolved reports a ServiceNow ticket whose mapped requester
+// reference did not resolve to a mailbox (N0283). A requester value that is
+// itself a mailbox is a resolved identity; an unmapped requester is handled by
+// the caller's synthetic requester.
+func ticketRequesterUnresolved(intent ticketintake.SyncIntent, ticket ticketintake.Ticket) bool {
+	if intent.System != ticketintake.SystemServiceNow || strings.TrimSpace(intent.RequesterField) == "" {
+		return false
+	}
+	if strings.TrimSpace(ticket.RequesterEmail) != "" {
+		return false
+	}
+	requester := strings.TrimSpace(ticket.Requester)
+	addr, err := mail.ParseAddress(requester)
+	return err != nil || addr.Name != "" || addr.Address != requester
 }
 
 func (s *Server) dispatchTicketSyncJob(ctx context.Context, tenantID string, sched store.TicketIntakeSchedule) {

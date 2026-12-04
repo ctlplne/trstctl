@@ -62,6 +62,8 @@ func TestServedCSIPluginRestartEndsItsEarlierSessionA238L9(t *testing.T) {
 		t.Fatalf("seed: HTTP %d %s", status, raw)
 	}
 	const api = "system:serviceaccount:payments:api"
+	// M0034: a jwt machine principal is namespaced by its method name.
+	const machinePrefixedAPI = "jwt:" + api
 	podJWT := func(subject, jti string) string {
 		t.Helper()
 		jwt, err := crypto.SignJWT(signer, "pod-key", map[string]any{
@@ -97,7 +99,7 @@ func TestServedCSIPluginRestartEndsItsEarlierSessionA238L9(t *testing.T) {
 	newSession := func(before map[string]sessionView) string {
 		t.Helper()
 		for id, s := range sessions() {
-			if _, seen := before[id]; !seen && s.Status == "active" && s.Principal == api {
+			if _, seen := before[id]; !seen && s.Status == "active" && s.Principal == machinePrefixedAPI {
 				return id
 			}
 		}
@@ -163,7 +165,7 @@ func TestServedCSIPluginRestartEndsItsEarlierSessionA238L9(t *testing.T) {
 	restarted, restartedLogs := start()
 	publish(restarted, restartedLogs, "a238l9-pod-2")
 	now := sessions()
-	if got := now[earlier]; got.Status != "revoked" || got.RevokedBy != api {
+	if got := now[earlier]; got.Status != "revoked" || got.RevokedBy != machinePrefixedAPI {
 		t.Fatalf("the session from before the restart reads %+v, want revoked by %s\n%s", got, api, restartedLogs.String())
 	}
 	current := newSession(before)

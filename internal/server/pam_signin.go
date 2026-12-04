@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/discovery/compromise"
 	"trstctl.com/trstctl/internal/discovery/netscan"
 	"trstctl.com/trstctl/internal/dynsecret"
@@ -376,6 +377,9 @@ func pamSignInFailure(err error) string {
 		return "not_supported"
 	case errors.Is(err, pamsignin.ErrIncomplete):
 		return "incomplete"
+	case errors.Is(err, crypto.ErrSignInNotReadable):
+		// N0144: no readable sign-in source is a failed read, not "none found".
+		return "not_readable"
 	case errors.Is(err, api.ErrPAMInvalid):
 		return "invalid: " + strings.TrimPrefix(err.Error(), api.ErrPAMInvalid.Error()+": ")
 	}

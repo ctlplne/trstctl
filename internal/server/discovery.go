@@ -1709,6 +1709,15 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 	if err != nil {
 		return netscan.Report{}, "", "", err
 	}
+	// M0055: the signature covered the bytes read before the scan. Re-hash now
+	// and refuse the run, rather than label findings from other content as
+	// signature_verified.
+	if err := signature.ConfirmUnchanged(ctx, target.Path, files); err != nil {
+		if errors.Is(err, secretscan.ErrArtifactChangedDuringScan) {
+			return netscan.Report{}, "failed", "the artifact changed after its signature was verified; the scan was refused", nil
+		}
+		return netscan.Report{}, "", "", err
+	}
 	// Q6-L4: a finding that holds a live decoy's value is the decoy.
 	var known []secretscan.KnownValue
 	if d.decoyValues != nil {

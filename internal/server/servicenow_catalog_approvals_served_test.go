@@ -22,6 +22,7 @@ type p13l2Catalog struct {
 	mu        sync.Mutex
 	approvals map[string]map[string]string // table -> sys_id -> approval
 	numbers   map[string]string            // sys_id -> number
+	subjects  map[string]string            // sys_id -> mapped subject
 }
 
 func (s *p13l2Catalog) handler(t *testing.T) http.Handler {
@@ -39,7 +40,8 @@ func (s *p13l2Catalog) handler(t *testing.T) http.Handler {
 		out := []map[string]string{}
 		for _, id := range strings.Split(strings.TrimPrefix(r.URL.Query().Get("sysparm_query"), "sys_idIN"), ",") {
 			if approval, ok := rows[id]; ok {
-				out = append(out, map[string]string{"sys_id": id, "number": s.numbers[id], "approval": approval, "state": "1"})
+				out = append(out, map[string]string{"sys_id": id, "number": s.numbers[id], "approval": approval, "state": "1",
+					"u_subject": s.subjects[id], "u_profile": "tls-server"})
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": out})
@@ -55,6 +57,7 @@ func TestServedCatalogApprovalsDecideTheirRequestsP13L2(t *testing.T) {
 	sn := &p13l2Catalog{
 		approvals: map[string]map[string]string{"sc_req_item": {"ri0001": "requested"}, "sc_request": {"rq0002": "requested"}},
 		numbers:   map[string]string{"ri0001": "RITM0010001", "rq0002": "REQ0010002"},
+		subjects:  map[string]string{"ri0001": "catalog-item.example.test", "rq0002": "catalog-request.example.test"},
 	}
 	stand := httptest.NewTLSServer(sn.handler(t))
 	t.Cleanup(stand.Close)

@@ -64,7 +64,10 @@ func (s *Server) dispatchTicketStatusJob(ctx context.Context, tenantID string, s
 		refs = append(refs, strings.TrimPrefix(r.TicketRef, sched.SNTable+":"))
 	}
 	intent := ticketintake.StatusIntent{Schedule: ticketintake.ScheduleName(sched.Name), ConfigRevision: sched.ConfigRevision, StatusID: uuid.NewString(),
-		InstanceURL: sched.InstanceURL, TokenRef: sched.TokenRef, SNTable: sched.SNTable, SourceRefs: refs}
+		InstanceURL: sched.InstanceURL, TokenRef: sched.TokenRef, SNTable: sched.SNTable, SourceRefs: refs,
+		// C0164: read the mapped subject and profile with the approval, so an
+		// approval is bound to the content the request was opened with.
+		SubjectField: sched.SubjectField, ProfileField: sched.ProfileField}
 	if _, err := ticketintake.StatusEndpoint(intent); err != nil {
 		s.logger.Warn("ticket status dispatch: intent refused", slog.String("tenant_id", tenantID), slog.String("error", err.Error()))
 		return
@@ -153,6 +156,22 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 		number := ticket.Number
 		if number == "" {
 			number = ticket.SourceRef
+		}
+		if to == issuancerequest.StateApproved {
+			// C0164: an approval counts only for the content it was read with.
+			// No content (an older queued read) leaves the request waiting for
+			// the next read; content that no longer matches denies it, so a
+			// fresh ticket is needed rather than approving a stale snapshot.
+			if ticket.Subject == "" || ticket.Profile == "" {
+				continue
+			}
+			if !ticket.MatchesIntake(request.Subject, request.Profile) {
+				if _, err := a.orch.DecideIssuanceRequestFromTicket(ctx, tenantID, request.ID, issuancerequest.StateDenied,
+					"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" changed after intake; raise a new ticket"); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		// P13-L2: a catalog requested item or request decides as a change does,
 		// attributed to its own table and number.

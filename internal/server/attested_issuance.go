@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -290,7 +291,11 @@ func (s *attestedIssuerService) IssueAttestedSVID(ctx context.Context, tenantID,
 	}
 	att, err := verifier.Verify(ctx, method, req.Payload)
 	if err != nil {
-		return api.AttestedSVID{}, fmt.Errorf("%w: %v", api.ErrAttestedIssuanceRejected, err)
+		// N0143: the verifier's text can name decoder internals. Log it and
+		// answer with a closed reason; the audit event carries the rejection.
+		slog.WarnContext(ctx, "attested issuance: proof verification failed",
+			slog.String("tenant_id", tenantID), slog.String("method", method), slog.String("error", err.Error()))
+		return api.AttestedSVID{}, fmt.Errorf("%w: %s", api.ErrAttestedIssuanceRejected, attestedRejectionReason)
 	}
 
 	ttl := s.ttl(req.TTLSeconds)
@@ -299,6 +304,9 @@ func (s *attestedIssuerService) IssueAttestedSVID(ctx context.Context, tenantID,
 	}
 	return s.issueFencedAttestation(ctx, tenantID, verifier, att, req.Payload, req.PublicKeyDER, ttl)
 }
+
+// attestedRejectionReason is the only text a failed proof returns to a caller.
+const attestedRejectionReason = "the attestation proof was not accepted"
 
 func (s *attestedIssuerService) ttl(seconds int64) time.Duration {
 	if seconds <= 0 {
