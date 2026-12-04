@@ -30,3 +30,20 @@ func TestC0351ScopedSyncDestinationOverlap(t *testing.T) {
 		}
 	}
 }
+
+// TestC0351PerSecretSyncIntoApprovedDestinationIsGated proves the per-secret
+// sync route sees an approved definition's destination.
+func TestC0351PerSecretSyncIntoApprovedDestinationIsGated(t *testing.T) {
+	defs := []store.SecretScopedSync{
+		{Name: "gated", Mode: scopedSyncModeApproved, Target: "vault", DestinationPrefix: "apps/shop/"},
+		{Name: "free", Mode: "auto", Target: "vault", DestinationPrefix: "apps/other/"},
+	}
+	if name, ok := scopedSyncGatesRemoteKey(defs, "vault", "apps/shop/db"); !ok || name != "gated" {
+		t.Fatalf("key under the approved destination not gated: %q %v", name, ok)
+	}
+	for _, c := range [][2]string{{"vault", "apps/other/db"}, {"other", "apps/shop/db"}, {"vault", "misc/db"}} {
+		if _, ok := scopedSyncGatesRemoteKey(defs, c[0], c[1]); ok {
+			t.Errorf("%v wrongly gated", c)
+		}
+	}
+}

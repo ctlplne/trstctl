@@ -410,7 +410,8 @@ func (a *API) receiveSecretScanHook(w http.ResponseWriter, r *http.Request) {
 	hookID := r.PathValue("hook_id")
 	tenantID, provider, key, err := a.secretScanHooks(r.Context(), hookID)
 	if errors.Is(err, ErrUnknownSecretScanHook) {
-		a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret scan webhook"))
+		// C0353: same answer as a bad signature, so hook IDs are not an oracle.
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, "the webhook signature does not verify"))
 		return
 	}
 	if err != nil {

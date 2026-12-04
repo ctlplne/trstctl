@@ -2,7 +2,11 @@
 
 package api
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 // TestC0355ScanBulkheadCapsConcurrency proves served scans are bounded per
 // tenant and globally, and a release frees its slot exactly once.
@@ -35,5 +39,16 @@ func TestC0355ScanBulkheadCapsConcurrency(t *testing.T) {
 	}
 	if _, ok := g2.acquire("z"); ok {
 		t.Fatal("global cap not enforced")
+	}
+}
+
+// TestC0355ScanRefusalSendsRetryAfter proves the bulkhead's 429 carries a
+// Retry-After header, not only a body field.
+func TestC0355ScanRefusalSendsRetryAfter(t *testing.T) {
+	a := New(nil, nil, nil)
+	rec := httptest.NewRecorder()
+	a.writeError(rec, &apiError{status: http.StatusTooManyRequests, detail: "busy", ext: map[string]any{"retry_after_seconds": 5}})
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status %d Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 }

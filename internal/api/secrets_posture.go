@@ -473,6 +473,10 @@ func (a *API) syncSecret(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+		if err := a.requireApprovedSyncDestinationAuthority(r.Context(), tenantID, req); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	binding, err := secretSyncRequestBinding(principal, req)
 	if err != nil {
@@ -1412,4 +1416,36 @@ func buildSecretWorkloadInjection(generatedAt string) secretWorkloadInjectionRes
 			"watch status.injectedWorkloads and rollout annotations before removing legacy secret mounts",
 		},
 	}
+}
+
+// requireApprovedSyncDestinationAuthority (C0351): a single-secret push into the
+// destination of an approval-gated scoped sync is the same effect the gate
+// guards, so it needs the authority that leaving the gate needs.
+func (a *API) requireApprovedSyncDestinationAuthority(ctx context.Context, tenantID string, req secretSyncRequest) error {
+	if a.store == nil {
+		return nil
+	}
+	defs, err := a.store.ListSecretScopedSyncs(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if name, gated := scopedSyncGatesRemoteKey(defs, req.Target, req.RemoteKey); gated {
+		return requireScopedSyncGateAuthority(ctx, tenantID, "a sync into the destination of approval-gated sync "+name)
+	}
+	return nil
+}
+
+// scopedSyncGatesRemoteKey reports the approved definition whose destination
+// contains remoteKey on target.
+func scopedSyncGatesRemoteKey(defs []store.SecretScopedSync, target, remoteKey string) (string, bool) {
+	for _, d := range defs {
+		if d.Mode != scopedSyncModeApproved || d.Target != target {
+			continue
+		}
+		prefix := strings.Trim(d.DestinationPrefix, "/")
+		if prefix == "" || strings.HasPrefix(strings.TrimLeft(remoteKey, "/"), prefix) {
+			return d.Name, true
+		}
+	}
+	return "", false
 }

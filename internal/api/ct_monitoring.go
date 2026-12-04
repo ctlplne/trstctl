@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -178,6 +179,13 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// N0167: public CT logs cap a get-entries batch near 1000, and a source watches
+// a handful of logs; larger values only multiply memory per discovery run.
+const (
+	ctMonitoringMaxBatch = 1000
+	ctMonitoringMaxLogs  = 16
+)
+
 func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ...bool) (ctMonitoringSourceConfig, error) {
 	logs, err := cleanCTLogURLs(req.Logs, allowLoopbackHTTP...)
 	if err != nil {
@@ -185,6 +193,9 @@ func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ..
 	}
 	if len(logs) == 0 {
 		return ctMonitoringSourceConfig{}, errStatus(http.StatusBadRequest, "logs must include at least one CT log URL")
+	}
+	if len(logs) > ctMonitoringMaxLogs {
+		return ctMonitoringSourceConfig{}, errStatus(http.StatusBadRequest, "logs must not list more than "+strconv.Itoa(ctMonitoringMaxLogs)+" CT logs")
 	}
 	domains, err := cleanCTWatchedDomains(req.WatchedDomains)
 	if err != nil {
@@ -195,6 +206,9 @@ func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ..
 	}
 	if req.MaxBatch < 0 {
 		return ctMonitoringSourceConfig{}, errStatus(http.StatusBadRequest, "max_batch must be non-negative")
+	}
+	if req.MaxBatch > ctMonitoringMaxBatch {
+		return ctMonitoringSourceConfig{}, errStatus(http.StatusBadRequest, "max_batch must not exceed "+strconv.Itoa(ctMonitoringMaxBatch))
 	}
 	cfg := ctMonitoringSourceConfig{
 		Logs:                 logs,

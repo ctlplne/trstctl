@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/crypto"
@@ -66,6 +67,10 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 			WithExtension("code", "rewrap_in_progress"))
 	case errors.As(err, &ae):
 		p := problem.New(ae.status, ae.detail)
+		if secs, ok := ae.ext["retry_after_seconds"].(int); ok && secs > 0 {
+			// C0355: a bounded-capacity refusal tells the caller when to retry.
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+		}
 		for k, v := range ae.ext {
 			p = p.WithExtension(k, v)
 		}

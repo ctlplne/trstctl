@@ -110,3 +110,50 @@ func (a *API) requireAnotherWildcardMemberTx(ctx context.Context, tx pgx.Tx, ten
 	}
 	return nil
 }
+
+// memberRolesAllowWildcard reports whether any of the named roles grants every
+// permission. custom resolves a tenant-defined role's permissions.
+func (a *API) memberRolesAllowWildcard(names []string, custom func(name string) ([]string, error)) (bool, error) {
+	for _, name := range names {
+		role, ok := a.roles.Role(name)
+		if !ok {
+			permissions, err := custom(name)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				return false, err
+			}
+			role = authz.Role{Name: name}
+			for _, permission := range permissions {
+				role.Permissions = append(role.Permissions, authz.Permission(permission))
+			}
+		}
+		if role.Allows(authz.Wildcard) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// requireErasureLeavesAnAdministrator (M0024): erasing an active member who is
+// the tenant's last administrator would leave nobody to recover it, the same
+// rule member offboarding applies.
+func (a *API) requireErasureLeavesAnAdministrator(ctx context.Context, tenantID, subject string) error {
+	if a.store == nil {
+		return nil
+	}
+	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		roles, status, exists, err := a.store.MemberAuthorityTx(ctx, tx, tenantID, subject)
+		if err != nil || !exists || status != "active" {
+			return err
+		}
+		wildcard, err := a.memberRolesAllowWildcard(roles, func(name string) ([]string, error) {
+			return a.store.MemberCustomRolePermissionsTx(ctx, tx, tenantID, name)
+		})
+		if err != nil || !wildcard {
+			return err
+		}
+		return a.requireAnotherWildcardMemberTx(ctx, tx, tenantID)
+	})
+}

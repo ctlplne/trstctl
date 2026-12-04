@@ -139,8 +139,9 @@ func TestServedGitHubSecretScanHookVerifiesSignaturesP6(t *testing.T) {
 	if bytes.Contains(raw, []byte("acme/payments")) || bytes.Contains(raw, []byte("sha256=")) {
 		t.Fatalf("the refusal record carries the body or a signature: %s", raw)
 	}
-	if status, _ := deliver("gh-unknown", "push", "d-4", sign("p6-hook-signing-secret", push), push); status != http.StatusNotFound {
-		t.Fatalf("unknown hook: HTTP %d", status)
+	if status, _ := deliver("gh-unknown", "push", "d-4", sign("p6-hook-signing-secret", push), push); status != http.StatusUnauthorized {
+		// C0353: an unknown hook looks the same as a bad signature.
+		t.Fatalf("unknown hook: HTTP %d, want 401", status)
 	}
 	if status, body := deliver("gh-acme", "ping", "d-5", sign("p6-hook-signing-secret", []byte(`{"zen":"x"}`)), []byte(`{"zen":"x"}`)); status != http.StatusOK || !bytes.Contains(body, []byte(`"pong":true`)) {
 		t.Fatalf("ping: HTTP %d %s", status, body)

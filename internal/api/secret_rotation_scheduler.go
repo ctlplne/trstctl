@@ -114,8 +114,14 @@ func (a *API) runDueSecretRotationSchedules(w http.ResponseWriter, r *http.Reque
 		})
 		return view, err
 	}
+	// C0348: the stored tick keeps the full receipt; what this caller sees
+	// leaves out the name and references of a secret it may not read.
+	redactor := &dueRunRedactor{ResponseWriter: w, status: http.StatusOK}
+	defer redactor.flush(func(body []byte) []byte {
+		return a.redactDueRunBody(r.Context(), tenantID, body)
+	})
 	a.mutatePreparedDurableBound(
-		w, r, outerKey, requestBinding,
+		redactor, r, outerKey, requestBinding,
 		func(ctx context.Context, preparedTenantID string, tx pgx.Tx) (orchestrator.PreparedDurableEffectClaim, error) {
 			if preparedTenantID != tenantID {
 				return orchestrator.PreparedDurableEffectClaim{}, errors.New("api: scheduler tenant changed after registration resolution")
@@ -870,4 +876,61 @@ func toStaticRotationReport(cmd store.SecretStaticRotationCommand) rotation.Repo
 		RolledBack: resp.RolledBack, RollbackAttempted: resp.RollbackAttempted, RollbackFailed: resp.RollbackFailed,
 		RollbackError: resp.RollbackError, FailedPhase: resp.FailedPhase,
 	}
+}
+
+// dueRunRedactor holds a run-due response so its runs can be redacted for the
+// caller before anything is written.
+type dueRunRedactor struct {
+	http.ResponseWriter
+	status int
+	buf    bytes.Buffer
+}
+
+func (d *dueRunRedactor) WriteHeader(code int) { d.status = code }
+
+func (d *dueRunRedactor) Write(b []byte) (int, error) { return d.buf.Write(b) }
+
+func (d *dueRunRedactor) flush(redact func([]byte) []byte) {
+	body := d.buf.Bytes()
+	if d.status >= 200 && d.status < 300 {
+		body = redact(body)
+	}
+	d.ResponseWriter.Header().Del("Content-Length")
+	d.ResponseWriter.WriteHeader(d.status)
+	_, _ = d.ResponseWriter.Write(body)
+}
+
+// redactDueRunBody blanks key and references of each run whose secret the
+// caller may not read. A body it cannot parse is returned unchanged.
+func (a *API) redactDueRunBody(ctx context.Context, tenantID string, body []byte) []byte {
+	return redactDueRuns(body, func(key string) bool { return a.requireSecretRead(ctx, tenantID, key) == nil })
+}
+
+func redactDueRuns(body []byte, canRead func(string) bool) []byte {
+	var resp secretRotationDueRunResponse
+	if json.Unmarshal(body, &resp) != nil || len(resp.Runs) == 0 {
+		return body
+	}
+	readable := map[string]bool{}
+	changed := false
+	for i := range resp.Runs {
+		rot := &resp.Runs[i].Rotation
+		ok, seen := readable[rot.Key]
+		if !seen {
+			ok = canRead(rot.Key)
+			readable[rot.Key] = ok
+		}
+		if !ok {
+			rot.Key, rot.OldRef, rot.NewRef = "", "", ""
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(resp)
+	if err != nil {
+		return body
+	}
+	return append(out, '\n')
 }

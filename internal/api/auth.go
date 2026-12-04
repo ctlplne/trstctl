@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -252,11 +253,8 @@ func (a *API) authLDAPPasswordChange(w http.ResponseWriter, r *http.Request) {
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxLDAPLoginBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	var req ldapPasswordChangeRequest
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid LDAP password change request"))
 		return
 	}
@@ -722,6 +720,26 @@ func (a *API) authSAMLMetadata(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// decodeLDAPAuthBody reads a pre-login LDAP request (M0029): it must be declared
+// application/json, which a cross-site form cannot send, and must hold exactly
+// one JSON value, so a text/plain form body cannot pass as one.
+func decodeLDAPAuthBody(w http.ResponseWriter, r *http.Request, v any) error {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return errors.New("content type must be application/json")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLDAPLoginBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("unexpected data after the request body")
+	}
+	return nil
+}
+
 // authLDAPLogin completes a username/password directory bind, maps directory
 // groups to tenant roles, then mints the normal browser session.
 func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
@@ -732,11 +750,8 @@ func (a *API) authLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxLDAPLoginBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	var req ldapLoginRequest
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid LDAP login request"))
 		return
 	}

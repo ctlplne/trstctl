@@ -34,6 +34,8 @@ const (
 	// names; rehearsalTextLimit bounds each free-text field (C0344).
 	rehearsalDataSetLimit = 100
 	rehearsalTextLimit    = 256
+	// rehearsalRunTimeout bounds one run's reads and dry-runs (C0344).
+	rehearsalRunTimeout = 30 * time.Second
 )
 
 // rehearsalCandidateKinds are what a scenario can test.
@@ -311,7 +313,9 @@ func (a *API) startRehearsalRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := rehearsal.Guard(mode, sc.Steps, sc.DataSet, a.rehearsalEnvironments(ctx, tenantID)); err != nil {
+		runCtx, cancelRun := context.WithTimeout(ctx, rehearsalRunTimeout)
+		defer cancelRun()
+		if err := rehearsal.Guard(mode, sc.Steps, sc.DataSet, a.rehearsalEnvironments(runCtx, tenantID)); err != nil {
 			return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 		}
 		if mode == rehearsal.ModeSandboxExecution {
@@ -346,13 +350,13 @@ func (a *API) startRehearsalRun(w http.ResponseWriter, r *http.Request) {
 		var runErr error
 		switch mode {
 		case rehearsal.ModeStaticPreview:
-			observations = rehearsal.Preview(sc.Steps, a.rehearsalResolver(ctx, tenantID, sc))
+			observations = rehearsal.Preview(sc.Steps, a.rehearsalResolver(runCtx, tenantID, sc))
 		case rehearsal.ModeMockedRehearsal:
 			observations = rehearsal.Mock(sc.Steps)
 		case rehearsal.ModeLiveObservation:
-			observations, unsupported, runErr = a.rehearsalLive(ctx, tenantID, sc)
+			observations, unsupported, runErr = a.rehearsalLive(runCtx, tenantID, sc)
 		case rehearsal.ModeSandboxExecution:
-			observations, unsupported, runErr = a.rehearsalSandbox(ctx, tenantID, runID, sc)
+			observations, unsupported, runErr = a.rehearsalSandbox(runCtx, tenantID, runID, sc)
 		}
 		verdict, detail := rehearsal.Decide(mode, sc.Steps, observations, unsupported)
 		if runErr != nil {
@@ -547,13 +551,14 @@ func rehearsalSchemas() map[string]*Schema {
 	integer := func() *Schema { return &Schema{Type: "integer"} }
 	enum := func(values ...string) *Schema { return &Schema{Type: "string", Enum: values} }
 	list := func(item *Schema) *Schema { return &Schema{Type: "array", Items: item} }
+	bounded := func(item *Schema, max int) *Schema { return &Schema{Type: "array", Items: item, MaxItems: max} }
 	kinds := make([]string, 0, len(rehearsal.Kinds()))
 	for _, k := range rehearsal.Kinds() {
 		kinds = append(kinds, string(k))
 	}
 	candidate := object(map[string]*Schema{"kind": enum("identity", "issuer", "profile", "target", "binary"), "ref": str(), "revision": str()}, "kind", "ref")
 	dataSet := object(map[string]*Schema{
-		"kind": enum("identities", "scrubbed_failure"), "identity_ids": list(str()), "secret_refs": list(str()),
+		"kind": enum("identities", "scrubbed_failure"), "identity_ids": bounded(str(), rehearsalDataSetLimit), "secret_refs": bounded(str(), rehearsalDataSetLimit),
 		"failure": object(map[string]*Schema{"source": str(), "ref": str(), "step": str(), "code": str()}, "source", "ref"),
 	}, "kind")
 	step := object(map[string]*Schema{"action": str(), "target": str(), "expect": str()}, "action", "expect")

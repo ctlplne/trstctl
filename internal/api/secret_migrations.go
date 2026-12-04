@@ -1072,12 +1072,24 @@ func (a *API) secretMigrationView(ctx context.Context, tenantID, id string) (sec
 		return secretMigrationResponse{}, secretMigrationLookupError(err)
 	}
 	out := secretMigrationResponseOf(run)
+	// C0345: a response never shows a restricted environment the caller is not
+	// granted, whatever route produced it.
+	hidden, err := a.hiddenSecretPrefixes(ctx, tenantID)
+	if err != nil {
+		return secretMigrationResponse{}, err
+	}
+	if out.Plan, err = redactMigrationPlan(run.Plan, run.Project, hidden); err != nil {
+		return secretMigrationResponse{}, err
+	}
 	for _, o := range run.Objects {
+		if hasAnyPrefix(o.Name, hidden) {
+			continue
+		}
 		out.Objects = append(out.Objects, secretMigrationObjectResponse{Name: o.Name, Outcome: o.Outcome,
 			PriorVersion: o.PriorVersion, Version: o.Version, Writer: o.Writer, Rollback: o.Rollback, RollbackVersion: o.RollbackVersion})
 	}
 	var plan secretmigrate.Assessment
-	if err := json.Unmarshal(run.Plan, &plan); err != nil {
+	if err := json.Unmarshal(out.Plan, &plan); err != nil {
 		return secretMigrationResponse{}, err
 	}
 	read := map[string]bool{}
@@ -1096,6 +1108,72 @@ func (a *API) secretMigrationView(ctx context.Context, tenantID, id string) (sec
 		out.Consumers = append(out.Consumers, status)
 	}
 	return out, nil
+}
+
+func hasAnyPrefix(name string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// redactMigrationPlan drops from a stored plan every object, environment,
+// permission row and consumer secret that belongs to a hidden environment
+// ("<project>/<environment>/" prefixes).
+func redactMigrationPlan(raw json.RawMessage, project string, hidden []string) (json.RawMessage, error) {
+	if len(hidden) == 0 || len(raw) == 0 {
+		return raw, nil
+	}
+	var plan secretmigrate.Assessment
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		return nil, err
+	}
+	hiddenEnv := func(env string) bool {
+		return env != "" && hasAnyPrefix(project+"/"+env+"/", hidden)
+	}
+	envs := plan.Environments[:0:0]
+	for _, e := range plan.Environments {
+		if !hiddenEnv(e.Name) {
+			envs = append(envs, e)
+		}
+	}
+	plan.Environments = envs
+	objs := plan.Objects[:0:0]
+	for _, o := range plan.Objects {
+		if !hasAnyPrefix(o.Name, hidden) {
+			objs = append(objs, o)
+		}
+	}
+	plan.Objects = objs
+	perms := plan.Permissions[:0:0]
+	for _, p := range plan.Permissions {
+		touches := hiddenEnv(p.Environment)
+		for _, e := range p.Environments {
+			touches = touches || hiddenEnv(e)
+		}
+		if !touches {
+			perms = append(perms, p)
+		}
+	}
+	plan.Permissions = perms
+	consumers := plan.Consumers[:0:0]
+	for _, c := range plan.Consumers {
+		if hiddenEnv(c.Environment) {
+			continue
+		}
+		names := c.Secrets[:0:0]
+		for _, n := range c.Secrets {
+			if !hasAnyPrefix(n, hidden) {
+				names = append(names, n)
+			}
+		}
+		c.Secrets = names
+		consumers = append(consumers, c)
+	}
+	plan.Consumers = consumers
+	return json.Marshal(plan)
 }
 
 func secretMigrationResponseOf(run store.SecretMigration) secretMigrationResponse {

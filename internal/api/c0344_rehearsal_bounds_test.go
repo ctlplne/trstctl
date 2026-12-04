@@ -64,3 +64,20 @@ func TestC0344SandboxRunNeedsConnectorsWrite(t *testing.T) {
 		t.Fatalf("a connectors:write holder was refused: %v", err)
 	}
 }
+
+// TestC0344RehearsalSchemaDeclaresDataSetBounds proves the published schema
+// carries the data-set caps and a run has a deadline.
+func TestC0344RehearsalSchemaDeclaresDataSetBounds(t *testing.T) {
+	var data *Schema
+	for _, s := range rehearsalSchemas() {
+		if d := s.Properties["data_set"]; d != nil && d.Properties["identity_ids"] != nil {
+			data = d
+		}
+	}
+	if data == nil || data.Properties["identity_ids"].MaxItems != rehearsalDataSetLimit || data.Properties["secret_refs"].MaxItems != rehearsalDataSetLimit {
+		t.Fatal("data set schema lacks maxItems")
+	}
+	if rehearsalRunTimeout <= 0 {
+		t.Fatal("a run needs a deadline")
+	}
+}

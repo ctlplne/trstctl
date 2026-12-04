@@ -467,6 +467,9 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 		if caller, callerErr := requestAuthzPrincipal(ctx); callerErr != nil || !caller.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
 			return 0, nil, errStatus(http.StatusForbidden, "subject erasure also needs access:write, because it offboards the subject and revokes their tokens")
 		}
+		if err := a.requireErasureLeavesAnAdministrator(ctx, tenantID, req.Subject); err != nil {
+			return 0, nil, err
+		}
 		release, admitted := a.privacyErasures.admit(tenantID, idempotencyKey)
 		if !admitted {
 			return 0, nil, errPrivacyErasureBusy
