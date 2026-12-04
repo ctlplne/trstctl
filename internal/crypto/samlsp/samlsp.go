@@ -100,6 +100,7 @@ type LogoutRequest struct {
 	Issuer       string
 	NameID       string
 	SessionIndex string
+	IssueInstant time.Time
 }
 
 // ServiceProvider verifies SAML responses for one configured IdP.

@@ -75,6 +75,10 @@ type SAMLLogoutRequest struct {
 	Issuer       string
 	NameID       string
 	SessionIndex string
+	// IssueInstant is when the IdP issued the request (M0042). Only sessions
+	// created at or before it are ended, so a replayed request cannot end a
+	// session the user opened afterwards.
+	IssueInstant time.Time
 }
 
 type sessionCookie struct {
@@ -200,6 +204,20 @@ func (s *MemorySessionStore) RevokeSubject(_ context.Context, tenantID, subject 
 	defer s.mu.Unlock()
 	for id, rec := range s.rows {
 		if rec.TenantID == tenantID && rec.Subject == subject && rec.RevokedAt == nil {
+			rec.RevokedAt = &revokedAt
+			s.rows[id] = rec
+		}
+	}
+	return nil
+}
+
+// RevokeSubjectCreatedBefore ends the subject's sessions created at or before
+// createdBefore.
+func (s *MemorySessionStore) RevokeSubjectCreatedBefore(_ context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, rec := range s.rows {
+		if rec.TenantID == tenantID && rec.Subject == subject && rec.RevokedAt == nil && !rec.CreatedAt.After(createdBefore) {
 			rec.RevokedAt = &revokedAt
 			s.rows[id] = rec
 		}
@@ -435,6 +453,22 @@ func (s *SessionIssuer) RevokeSubject(subject string) error {
 }
 
 func (s *SessionIssuer) RevokeSubjectContext(ctx context.Context, tenantID, subject string) error {
+	return s.store.RevokeSubject(ctx, tenantID, subject, s.now())
+}
+
+// subjectBeforeRevoker is a session store that can end a subject's sessions
+// created at or before a time.
+type subjectBeforeRevoker interface {
+	RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error
+}
+
+// RevokeSubjectCreatedBeforeContext ends the subject's sessions created at or
+// before createdBefore (M0042: a SAML LogoutRequest names the sessions that
+// existed when the IdP issued it). A store without that support ends them all.
+func (s *SessionIssuer) RevokeSubjectCreatedBeforeContext(ctx context.Context, tenantID, subject string, createdBefore time.Time) error {
+	if r, ok := s.store.(subjectBeforeRevoker); ok && !createdBefore.IsZero() {
+		return r.RevokeSubjectCreatedBefore(ctx, tenantID, subject, createdBefore, s.now())
+	}
 	return s.store.RevokeSubject(ctx, tenantID, subject, s.now())
 }
 

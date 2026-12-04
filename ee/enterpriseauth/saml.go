@@ -112,7 +112,7 @@ func (v SAMLVerifier) VerifyLogoutRequest(r *http.Request) (auth.SAMLLogoutReque
 	if err != nil {
 		return auth.SAMLLogoutRequest{}, err
 	}
-	return auth.SAMLLogoutRequest{ID: req.ID, Issuer: req.Issuer, NameID: req.NameID, SessionIndex: req.SessionIndex}, nil
+	return auth.SAMLLogoutRequest{ID: req.ID, Issuer: req.Issuer, NameID: req.NameID, SessionIndex: req.SessionIndex, IssueInstant: req.IssueInstant}, nil
 }
 
 // LogoutResponseRedirect answers an IdP-initiated LogoutRequest.

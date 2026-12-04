@@ -164,6 +164,19 @@ func (s *Store) RevokeBrowserSessionsBySubject(ctx context.Context, tenantID, su
 	})
 }
 
+// RevokeBrowserSessionsBySubjectCreatedBefore revokes the subject's sessions
+// created at or before createdBefore, leaving later ones alone (M0042).
+func (s *Store) RevokeBrowserSessionsBySubjectCreatedBefore(ctx context.Context, tenantID, subjectHash string, createdBefore, revokedAt time.Time) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`UPDATE browser_sessions
+				    SET revoked_at = coalesce(revoked_at, $3)
+				  WHERE tenant_id = $1 AND subject_hash = $2 AND created_at <= $4`,
+			tenantID, subjectHash, revokedAt, createdBefore)
+		return err
+	})
+}
+
 // RevokeBrowserSessionsBySubjectTx joins member retirement in the projector's
 // transaction so an event cannot commit half of its authority removal.
 func (s *Store) RevokeBrowserSessionsBySubjectTx(ctx context.Context, tx pgx.Tx, tenantID, subjectHash string, revokedAt time.Time) error {

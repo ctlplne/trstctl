@@ -87,6 +87,10 @@ func (s postgresBrowserSessionStore) RevokeSubject(ctx context.Context, tenantID
 	return s.store.RevokeBrowserSessionsBySubject(ctx, tenantID, browserSessionSubjectHash(tenantID, subject), revokedAt)
 }
 
+func (s postgresBrowserSessionStore) RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error {
+	return s.store.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenantID, browserSessionSubjectHash(tenantID, subject), createdBefore, revokedAt)
+}
+
 func (s postgresBrowserSessionStore) RevokeOIDC(ctx context.Context, tenantID string, claims auth.LogoutTokenClaims, revokedAt time.Time) error {
 	providerHash := oidcProviderHash(claims.Issuer, claims.ClientID)
 	subjectHash, sidHash := "", ""

@@ -1143,10 +1143,24 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.auth.Sessions != nil {
-			if err := a.auth.Sessions.RevokeSubjectContext(r.Context(), tenantID, logout.NameID); err != nil {
+			// M0042: only sessions that existed when the IdP issued the request
+			// end, so a replay cannot sign out a later sign-in.
+			if err := a.auth.Sessions.RevokeSubjectCreatedBeforeContext(r.Context(), tenantID, logout.NameID, logout.IssueInstant); err != nil {
 				a.writeError(w, errStatus(http.StatusServiceUnavailable, "session revocation is not confirmed; the identity provider may retry"))
 				return
 			}
+		}
+		// M0042: a request ID is honored once. The record follows the
+		// revocation, which is idempotent, so an IdP retry after a failed
+		// revocation is not mistaken for a replay.
+		first, err := a.firstSAMLLogoutRequest(r.Context(), tenantID, logout)
+		if err != nil {
+			a.writeError(w, errStatus(http.StatusServiceUnavailable, "SAML logout request could not be recorded; the identity provider may retry"))
+			return
+		}
+		if !first {
+			a.writeError(w, errStatus(http.StatusBadRequest, "SAML logout request was already processed"))
+			return
 		}
 		if a.auth.SAMLLogoutResponseRedirect == nil {
 			w.WriteHeader(http.StatusOK)
@@ -1163,6 +1177,24 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 	default:
 		a.writeError(w, errStatus(http.StatusBadRequest, "the SAML logout message carries neither SAMLRequest nor SAMLResponse"))
 	}
+}
+
+// samlLogoutReplayTTL outlives the verifier's IssueInstant window plus its
+// clock skew, so a request cannot be replayed after its record is gone.
+const samlLogoutReplayTTL = 10 * time.Minute
+
+// firstSAMLLogoutRequest records the request's ID per tenant and IdP and
+// reports whether it had not been seen. It is durable when the API has a store
+// (shared by replicas, kept across restarts) and per process otherwise.
+func (a *API) firstSAMLLogoutRequest(ctx context.Context, tenantID string, logout auth.SAMLLogoutRequest) (bool, error) {
+	if logout.ID == "" {
+		return true, nil
+	}
+	key := crypto.SHA256Hex([]byte(logout.Issuer + "\x00" + logout.ID))
+	if a.store == nil {
+		return a.samlReplay.firstUse("saml-logout\x00"+tenantID+"\x00"+key, time.Now()), nil
+	}
+	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-logout", key, time.Now().Add(samlLogoutReplayTTL), 0)
 }
 
 func preferredWebLocale(acceptLanguage string) string {

@@ -148,7 +148,7 @@ func (p *ServiceProvider) VerifyLogoutRequest(r *http.Request) (LogoutRequest, e
 	case req.NameID == nil || strings.TrimSpace(req.NameID.Value) == "":
 		return LogoutRequest{}, errors.New("samlsp: logout request names no NameID")
 	}
-	out := LogoutRequest{ID: req.ID, Issuer: req.Issuer.Value, NameID: req.NameID.Value}
+	out := LogoutRequest{ID: req.ID, Issuer: req.Issuer.Value, NameID: req.NameID.Value, IssueInstant: req.IssueInstant.UTC()}
 	if req.SessionIndex != nil {
 		out.SessionIndex = req.SessionIndex.Value
 	}
