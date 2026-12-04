@@ -103,8 +103,11 @@ func (m *servedACMEEmailMailer) Deliver(ctx context.Context, msg orchestrator.Me
 		defer buf.Destroy()
 		password = buf.Bytes()
 	}
-	return email.NewRelaySender(strings.TrimSpace(m.cfg.RelayAddr), strings.TrimSpace(m.cfg.RelayUsername), password).
-		Send(ctx, payload.From, []string{payload.To}, message)
+	relay := email.NewRelaySender(strings.TrimSpace(m.cfg.RelayAddr), strings.TrimSpace(m.cfg.RelayUsername), password)
+	if m.cfg.RelayRequireTLS {
+		relay = email.RequireTLS(relay)
+	}
+	return relay.Send(ctx, payload.From, []string{payload.To}, message)
 }
 
 // acmeChallengeMailSignedHeaders are the challenge mail's header fields a

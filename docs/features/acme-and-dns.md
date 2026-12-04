@@ -635,6 +635,7 @@ protocols:
     relay_addr: smtp.example.com:587   # DKIM-signs mail for the from domain, unless trstctl does
     relay_username: acme               # optional, with relay_password_ref
     relay_password_ref: file:/run/secrets/smtp-relay
+    relay_require_tls: true            # refuse a non-loopback relay that does not offer STARTTLS
     dkim_selector: trstctl             # optional, with dkim_key_ref: trstctl signs (P15-L2)
     dkim_key_ref: secret://dkim/acme-challenge
 ```

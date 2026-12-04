@@ -1440,6 +1440,12 @@ func notificationChannelsFromConfig(cfg config.Notifications, guard *egress.Guar
 		}
 		if cfg.Email.NamedRecipients {
 			opts = append(opts, notifyemail.WithNamedRecipients())
+			if len(cfg.Email.NamedRecipientDomains) > 0 {
+				opts = append(opts, notifyemail.WithNamedRecipientDomains(cfg.Email.NamedRecipientDomains))
+			}
+		}
+		if cfg.Email.RequireTLS {
+			opts = append(opts, notifyemail.WithRequireTLS())
 		}
 		channels = append(channels, notifyemail.New(cfg.Email.SMTPAddr, cfg.Email.From, cfg.Email.To, opts...))
 	}

@@ -27,6 +27,9 @@ type ACMEEmail struct {
 	RelayAddr        string   `json:"relay_addr,omitempty"`
 	RelayUsername    string   `json:"relay_username,omitempty"`
 	RelayPasswordRef string   `json:"relay_password_ref,omitempty"`
+	// RelayRequireTLS refuses a relay that does not offer STARTTLS, unless it
+	// is on the loopback interface (N0209).
+	RelayRequireTLS bool `json:"relay_require_tls,omitempty"`
 	// SMTPListen is the address of the reply intake, an SMTP receiver for the
 	// from address only; the mail system routes replies to it. Empty keeps it
 	// off.

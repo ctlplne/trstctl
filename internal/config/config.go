@@ -1898,6 +1898,15 @@ type NotificationEmail struct {
 	// notice addressed to an approver by name goes to that approver's own
 	// address, from the tenant's member record, instead of To.
 	NamedRecipients bool `json:"named_recipients,omitempty"`
+	// RequireTLS refuses a relay that does not offer STARTTLS, unless it is on
+	// the loopback interface, so the password and mail never cross the network
+	// in the clear (N0209).
+	RequireTLS bool `json:"require_tls,omitempty"`
+	// NamedRecipientDomains limits the addresses a named notice may go to
+	// (N0256). When set, an approver whose address is outside these mail
+	// domains is not mailed, so a tenant's member records cannot aim the
+	// relay at arbitrary addresses. Empty keeps every address allowed.
+	NamedRecipientDomains []string `json:"named_recipient_domains,omitempty"`
 }
 
 // NotificationSMS configures the SMS gateway channel. See NotificationWebhook
@@ -4862,6 +4871,8 @@ func setNotificationEnv(getenv func(string) string, n *Notifications) {
 	setBytes(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD", &n.Email.Password)
 	setString(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD_FILE", &n.Email.PasswordFile)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS", &n.Email.NamedRecipients)
+	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_REQUIRE_TLS", &n.Email.RequireTLS)
+	setCSV(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS", &n.Email.NamedRecipientDomains)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_SMS_ENABLED", &n.SMS.Enabled)
 	setString(getenv, "TRSTCTL_NOTIFICATIONS_SMS_ENDPOINT", &n.SMS.Endpoint)
 	setString(getenv, "TRSTCTL_NOTIFICATIONS_SMS_FROM", &n.SMS.From)

@@ -64,6 +64,9 @@ type Channel struct {
 	// named sends an alert addressed to one person (A258-L2) to that
 	// person's own address instead of the recipient list.
 	named bool
+	// domains, when set, limits named recipients to these mail domains
+	// (lowercase, no leading @) (N0256).
+	domains map[string]struct{}
 }
 
 // Option configures a Channel.
@@ -114,6 +117,26 @@ func WithNamedRecipients() Option {
 	return func(c *Channel) { c.named = true }
 }
 
+// WithNamedRecipientDomains limits named recipients to addresses in the given
+// mail domains (N0256). A named notice to an address in any other domain is
+// refused and nothing is sent, so member records a tenant writes cannot aim
+// the operator's relay at arbitrary addresses. An empty list leaves every
+// address allowed.
+func WithNamedRecipientDomains(domains []string) Option {
+	return func(c *Channel) {
+		for _, d := range domains {
+			d = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "@"))
+			if d == "" {
+				continue
+			}
+			if c.domains == nil {
+				c.domains = map[string]struct{}{}
+			}
+			c.domains[d] = struct{}{}
+		}
+	}
+}
+
 // AddressesRecipients reports whether the channel sends an alert addressed to
 // one person to that person (notify.RecipientChannel).
 func (c *Channel) AddressesRecipients() bool { return c.named }
@@ -136,6 +159,17 @@ func namedAddress(recipient *notify.AlertRecipient) (string, error) {
 		return "", fmt.Errorf("email: the named recipient's address is not a plain address")
 	}
 	return address, nil
+}
+
+// allowedNamedDomain reports whether address is in the operator's recipient
+// domain list; with no list every address is allowed.
+func (c *Channel) allowedNamedDomain(address string) bool {
+	if len(c.domains) == 0 {
+		return true
+	}
+	_, host, _ := strings.Cut(address, "@")
+	_, ok := c.domains[strings.ToLower(host)]
+	return ok
 }
 
 // New returns an email channel that sends from from to the recipients in to through the
@@ -187,6 +221,9 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 		address, err := namedAddress(alert.Recipient)
 		if err != nil {
 			return err
+		}
+		if !c.allowedNamedDomain(address) {
+			return fmt.Errorf("email: the named recipient's domain is not in the configured recipient domains")
 		}
 		to = []string{address}
 	}
