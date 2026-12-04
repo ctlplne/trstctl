@@ -63,7 +63,7 @@ func TestVaultCLICompatibilityAgainstServedHandler(t *testing.T) {
 	vault := vaultCLIBinary(t)
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Vault compatibility stock-client tenant")
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "certs:issue")
 	home := t.TempDir()
 
 	runVault(t, vault, home, h.ts.URL, token, "login", "-no-store", token)
@@ -134,7 +134,7 @@ func TestVaultCLIShowsWhyPKIIssueIsRefused(t *testing.T) {
 	vault := vaultCLIBinary(t)
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Vault refusal stock-client tenant")
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "access:read", "access:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "access:read", "access:write", "certs:issue")
 	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/tenant/key-generation", token, "vault-keygen-off",
 		map[string]any{"enabled": false, "reason": "requesters bring their own keys"}); status != http.StatusOK {
 		t.Fatalf("turn control-plane key generation off = %d %s", status, body)

@@ -26,7 +26,7 @@ func TestVaultCompatMountACLTransitPKIProductionAssembly(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Vault compatibility production tenant")
 	token := seedScopedToken(t, h.store, h.tenant,
-		"policy:read", "policy:write", "keys:read", "keys:write", "secrets:read", "secrets:write",
+		"policy:read", "policy:write", "keys:read", "keys:write", "secrets:read", "secrets:write", "certs:issue",
 	)
 	allowAll := `path "*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }`
 	vaultServedRequest(t, h, token, http.MethodPut, "/v1/sys/policies/acl/api-token", map[string]any{"policy": allowAll}, http.StatusNoContent)

@@ -55,7 +55,7 @@ func TestAUD67ServedCanonicalRiskSummaryAndAlert(t *testing.T) {
 		t.Fatalf("replay critical discovery: %v", err)
 	}
 
-	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "notifications:read")
+	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "notifications:read", "certs:read", "identities:read", "discovery:read", "access:read")
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/risk/credentials", token, nil)
 	if status != http.StatusOK || string(body) != `{"credentials":[]}` {
 		t.Fatalf("base credential risk = %d %s, want an honestly empty projection", status, body)
@@ -119,7 +119,7 @@ func TestAUD67ServedCanonicalRiskSummaryAndAlert(t *testing.T) {
 	// The exact same routes under another authenticated tenant must not see the
 	// first tenant's critical projection or durable alert (AN-1).
 	registerServedTenantID(t, h, otherID, "Other")
-	otherToken := seedScopedToken(t, h.store, otherID, "risk:read", "notifications:read")
+	otherToken := seedScopedToken(t, h.store, otherID, "risk:read", "notifications:read", "certs:read", "identities:read", "discovery:read", "access:read")
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/risk/contextual-priorities", otherToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("other tenant risk summary = %d %s", status, body)

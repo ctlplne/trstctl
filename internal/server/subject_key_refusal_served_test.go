@@ -341,7 +341,7 @@ func TestServedVaultPKIRefusesBadSubjectKeys(t *testing.T) {
 	for _, bad := range badSubjectKeys {
 		t.Run(bad.name, func(t *testing.T) {
 			h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-			token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "audit:read", "policy:read", "policy:write")
+			token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "audit:read", "policy:read", "policy:write", "certs:issue")
 			vaultServedRequest(t, h, token, http.MethodPut, "/v1/sys/policies/acl/api-token", map[string]any{
 				"policy": `path "*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }`,
 			}, http.StatusNoContent)

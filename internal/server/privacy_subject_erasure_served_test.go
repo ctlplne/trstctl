@@ -58,7 +58,7 @@ func TestServedPrivacySubjectErasureRedactsAuditAndExports(t *testing.T) {
 	defer func() { _ = protection.Close() }()
 	registerServerTestTenant(t, st, log, tenantID, "acme")
 	subjectToken := seedServedAPIToken(t, ctx, st, tenantID, subject, []string{
-		string(authz.OwnersWrite), string(authz.PrivacyRead), string(authz.PrivacyWrite),
+		string(authz.OwnersWrite), string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AccessWrite),
 	})
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
 		string(authz.OwnersRead), string(authz.PrivacyRead), string(authz.AuditRead),
@@ -654,7 +654,7 @@ func TestServedPrivacySubjectErasureRedactsDiscoveryJSONReadSurfaces(t *testing.
 	registerServerTestTenant(t, st, log, tenantID, "acme")
 	seedSubjectErasureDiscoveryJSON(t, ctx, st, tenantID, principal, ip, userAgent)
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
-		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AuditRead),
+		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AccessWrite), string(authz.AuditRead),
 	})
 	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey, eventProtection: protection})
 	if err != nil {
@@ -727,7 +727,7 @@ func TestServedPrivacyErasureDurableReceiverSurvivesRacesAndIdempotencyGCWithRet
 	defer func() { _ = protection.Close() }()
 	registerServerTestTenant(t, st, log, tenantID, "acme")
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-admin", []string{
-		string(authz.OwnersWrite), string(authz.PrivacyWrite),
+		string(authz.OwnersWrite), string(authz.PrivacyWrite), string(authz.AccessWrite),
 	})
 	srv, err := Build(ctx, Deps{Store: st, Log: log, AuditSigningKey: auditKey, eventProtection: protection})
 	if err != nil {

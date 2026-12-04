@@ -19,7 +19,7 @@ import (
 func TestServedPKISecretCSRFirstAndLegacyEvidence(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	token := seedScopedToken(t, h.store, h.tenant,
-		"secrets:read", "secrets:write", "audit:read",
+		"secrets:read", "secrets:write", "audit:read", "certs:issue",
 	)
 
 	requesterKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
@@ -173,7 +173,7 @@ func TestServedPKISecretCSRFirstAndLegacyEvidence(t *testing.T) {
 
 func TestServedPKISecretRequiresExactlyOneCustodyMode(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "certs:issue")
 	for name, tc := range map[string]struct {
 		body       any
 		wantDetail string
@@ -199,7 +199,7 @@ func TestServedPKISecretRequiresExactlyOneCustodyMode(t *testing.T) {
 
 func TestServedPKILegacyModeFailsClosedBeforeKeygenWhenEvidenceIsUnavailable(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "certs:issue")
 	if err := h.log.Close(); err != nil {
 		t.Fatalf("stop event log: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestServedPKILegacyModeFailsClosedBeforeKeygenWhenEvidenceIsUnavailable(t *
 func TestServedVaultPKISignKeepsRequesterKeyAndIssueRecordsLegacyChoice(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	token := seedScopedToken(t, h.store, h.tenant,
-		"secrets:read", "secrets:write", "audit:read", "policy:read", "policy:write",
+		"secrets:read", "secrets:write", "certs:issue", "audit:read", "policy:read", "policy:write",
 	)
 	vaultServedRequest(t, h, token, http.MethodPut, "/v1/sys/policies/acl/api-token", map[string]any{
 		"policy": `path "*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }`,

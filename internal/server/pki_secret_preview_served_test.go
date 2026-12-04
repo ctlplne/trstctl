@@ -40,7 +40,7 @@ func pkiSecretPreviewRequest(t *testing.T, h *servedHarness, token string, body 
 func TestServedPKISecretPreviewIsExactEffectFreeAndBindsExecution(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "served PKI-secret preview tenant")
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "audit:read")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "certs:issue", "audit:read")
 
 	requesterKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestServedPKISecretPreviewIsExactEffectFreeAndBindsExecution(t *testing.T) 
 
 func TestServedPKISecretPreviewRejectsInvalidConfigurationWithoutIdempotencyKey(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "certs:issue")
 	for name, input := range map[string]map[string]any{
 		"missing custody":   {"ttl_seconds": 900},
 		"ambiguous custody": {"common_name": "ambiguous.example.test", "csr_pem": "not-a-csr", "ttl_seconds": 900},

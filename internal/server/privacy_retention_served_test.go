@@ -49,7 +49,7 @@ func TestServedPrivacyRetentionWorkerPseudonymizesStalePII(t *testing.T) {
 		t.Fatalf("seed stale rows: %v", err)
 	}
 	adminToken := seedServedAPIToken(t, ctx, st, tenantID, "privacy-retention-admin", []string{
-		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AuditRead),
+		string(authz.PrivacyRead), string(authz.PrivacyWrite), string(authz.AccessWrite), string(authz.AuditRead),
 	})
 	// Historical certificate metadata needs retained events and ordered receipts.
 	seedRetainedPrivacyCertificate(t, ctx, st, log, tenantID, rawSubject)

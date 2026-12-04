@@ -2296,7 +2296,7 @@ func TestApplicationSecretRequiredFenceSurvivesApprovalDisabledRestart(t *testin
 func TestServedPKISecretIssuesUsableKeypair(t *testing.T) {
 	h := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Dynamic PKI tenant fixture")
-	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "certs:issue")
 
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/pki", tok,
 		map[string]any{"common_name": "svc.internal", "ttl_seconds": 3600})

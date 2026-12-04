@@ -140,7 +140,7 @@ func servedDependentManifestReview(t *testing.T, h *roleHarness, token, root str
 		t.Fatal("native review could not rebuild", err)
 	}
 	const subject = "owned-rotation-operator"
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "owned-manifest-privacy-operator", "privacy:read", "privacy:write", "access:read", "secrets:read")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "owned-manifest-privacy-operator", "privacy:read", "privacy:write", "access:read", "access:write", "secrets:read")
 	code, _ = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/privacy/subject-erasures", admin, "erase-owned-manifest-author", map[string]string{"subject": subject, "reason": "owned complete manifest privacy proof"})
 	if code != http.StatusCreated {
 		t.Fatalf("manifest author erasure failed: %d", code)

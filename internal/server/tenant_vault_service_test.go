@@ -66,7 +66,7 @@ func TestTenantVaultAdmissionRefusesMissingAndRestrictedService(t *testing.T) {
 					}
 				}
 			})
-			token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "policy:read", "policy:write", "keys:read", "keys:write")
+			token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "policy:read", "policy:write", "keys:read", "keys:write", "certs:issue")
 			write := map[string]any{"data": map[string]string{"value": "tenant-vault-canary"}}
 			if registered {
 				registerServedTenant(t, h, "Vault service admission")
@@ -153,7 +153,7 @@ func TestTenantVaultMutationHoldsLifecycleFence(t *testing.T) {
 			}
 		}
 	})
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "certs:issue")
 	armed.Store(true)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

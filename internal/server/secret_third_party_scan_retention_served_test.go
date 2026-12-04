@@ -101,7 +101,7 @@ func TestServedThirdPartySecretScanRetention(t *testing.T) {
 		d.PrivacyRetentionEnabled = true
 		d.PrivacyRetentionPolicy = policy
 	})
-	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read", "privacy:read", "privacy:write")
+	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "discovery:read", "privacy:read", "privacy:write", "access:write")
 
 	status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/scans/third-party/slack/ingest", tok, "retention-1",
 		map[string]any{"source": "acme/slack", "artifact_path": artifact, "delete_artifact_after_scan": true})

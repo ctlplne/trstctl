@@ -234,7 +234,7 @@ func TestServedDiscoveryRefusedOriginObeysSubjectExportAndErasure(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := seedScopedToken(t, st, tenantID, "discovery:read", string(authz.PrivacyRead), string(authz.PrivacyWrite))
+	token := seedScopedToken(t, st, tenantID, "discovery:read", string(authz.PrivacyRead), string(authz.PrivacyWrite), "access:write")
 	findingsPath := "/api/v1/discovery/findings?run_id=" + run.ID
 	assertRead := func(wantOrigin bool) {
 		t.Helper()

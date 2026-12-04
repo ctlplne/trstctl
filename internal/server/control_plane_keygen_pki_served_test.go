@@ -21,7 +21,7 @@ import (
 func TestServedKeygenOffRefusesPKISecretsByCommonName(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	token := seedScopedTokenSubject(t, h.store, h.tenant, "alice@customer.test",
-		"secrets:read", "secrets:write", "audit:read", "policy:read", "policy:write", "access:read", "access:write")
+		"secrets:read", "secrets:write", "audit:read", "policy:read", "policy:write", "access:read", "access:write", "certs:issue")
 	vaultServedRequest(t, h, token, http.MethodPut, "/v1/sys/policies/acl/api-token", map[string]any{
 		"policy": `path "*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }`,
 	}, http.StatusNoContent)

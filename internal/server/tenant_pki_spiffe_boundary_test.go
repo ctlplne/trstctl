@@ -62,7 +62,7 @@ func TestCR042PKISecretCannotMintNeighborDNSName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := seedScopedToken(t, h.store, attacker, "secrets:read", "secrets:write")
+	token := seedScopedToken(t, h.store, attacker, "secrets:read", "secrets:write", "certs:issue")
 	code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/pki", token, "cr042-cross-tenant", map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})),
 		"ttl_seconds": 3600,
