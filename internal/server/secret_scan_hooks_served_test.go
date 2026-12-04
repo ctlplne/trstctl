@@ -131,8 +131,10 @@ func TestServedGitHubSecretScanHookVerifiesSignaturesP6(t *testing.T) {
 	for _, ev := range refused.Events {
 		reasons[ev.Data.Reason]++
 	}
-	if len(refused.Events) != 3 || reasons["signature_mismatch"] != 2 || reasons["signature_missing"] != 1 {
-		t.Fatalf("refused deliveries in the audit record = %d %v, want two wrong signatures and one missing", len(refused.Events), reasons)
+	// One record per hook and reason per window (C0353): the second wrong
+	// signature is counted into the window's next record, not written now.
+	if len(refused.Events) != 2 || reasons["signature_mismatch"] != 1 || reasons["signature_missing"] != 1 {
+		t.Fatalf("refused deliveries in the audit record = %d %v, want one wrong-signature record and one missing", len(refused.Events), reasons)
 	}
 	if bytes.Contains(raw, []byte("acme/payments")) || bytes.Contains(raw, []byte("sha256=")) {
 		t.Fatalf("the refusal record carries the body or a signature: %s", raw)

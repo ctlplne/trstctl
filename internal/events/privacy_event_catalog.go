@@ -540,7 +540,7 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/name", token), catalogPrivacyRule("/version", opaque)),
 		entry("secret.scan_hook.refused",
 			catalogPrivacyRule("/hook_id", opaque), catalogPrivacyRule("/delivery", opaque),
-			catalogPrivacyRule("/reason", clear)),
+			catalogPrivacyRule("/reason", clear), catalogPrivacyRule("/coalesced", clear)),
 		entry("secret.share.viewed",
 			catalogPrivacyRule("/share_id", opaque), catalogPrivacyRule("/token_sha256", opaque)),
 		entry("secret.shared",

@@ -489,7 +489,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "secret.deleted_purged":
 		return shape(`{"name":"","reason":""}`), true
 	case "secret.scan_hook.refused":
-		return shape(`{"hook_id":"","delivery":"","reason":""}`), true
+		return PrivacyPayloadShapeOneOf(
+			shape(`{"hook_id":"","delivery":"","reason":""}`),
+			shape(`{"hook_id":"","delivery":"","reason":"","coalesced":""}`)), true
 	case "secret.purged", "secretscli.fetch", "secretscli.set":
 		return shape(`{"path":""}`), true
 	case "secret.share.viewed", "secret.shared":

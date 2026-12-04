@@ -132,8 +132,10 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 		t.Helper()
 		delivery++
 		git("push", "-q", hosted, "main")
+		// A body-signed delivery is keyed by its body (C0353), so each push
+		// differs the way a real provider's does.
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
-			`"repository":{"full_name":"acme/payments","clone_url":"` + cloneURL + `"}}`)
+			`"repository":{"full_name":"acme/payments","pushed_at":` + fmt.Sprint(1700000000+delivery) + `,"clone_url":"` + cloneURL + `"}}`)
 		req, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/api/v1/secrets/scans/hooks/gh-p6", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-GitHub-Event", "push")
