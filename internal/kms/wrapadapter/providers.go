@@ -214,6 +214,10 @@ type azureProvider struct {
 	name      string
 	version   string
 	algorithm string
+	// implicit is true when the config left the algorithm empty. Old data
+	// still opens under RSA-OAEP-256, but nothing new is wrapped without an
+	// explicit choice (N0205).
+	implicit bool
 }
 
 func newAzure(cfg AzureConfig, keyRef string) (provider, error) {
@@ -222,7 +226,8 @@ func newAzure(cfg AzureConfig, keyRef string) (provider, error) {
 		return nil, usageError{err}
 	}
 	algorithm := strings.TrimSpace(cfg.Algorithm)
-	if algorithm == "" {
+	implicit := algorithm == ""
+	if implicit {
 		algorithm = azurekv.WrapRSAOAEP256
 	}
 	if !azurekv.ValidWrapAlgorithm(algorithm) {
@@ -252,7 +257,7 @@ func newAzure(cfg AzureConfig, keyRef string) (provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &azureProvider{backend: backend, name: name, version: version, algorithm: algorithm}, nil
+	return &azureProvider{backend: backend, name: name, version: version, algorithm: algorithm, implicit: implicit}, nil
 }
 
 // parseAzureKeyRef splits https://<vault>/keys/<name>[/<version>].
@@ -274,6 +279,9 @@ func parseAzureKeyRef(keyRef string) (vault, name, version string, err error) {
 func (*azureProvider) code() byte { return codeAzure }
 
 func (p *azureProvider) wrap(ctx context.Context, _ string, dataKey []byte) ([]byte, []byte, error) {
+	if p.implicit {
+		return nil, nil, errors.New("azure: set algorithm to wrap new data keys: A256KW or CKM_AES_KEY_WRAP_PAD (Managed HSM AES key) give integrity; RSA-OAEP-256 does not and must be chosen explicitly")
+	}
 	version, wrapped, err := p.backend.WrapDataKey(ctx, p.name, p.version, p.algorithm, dataKey)
 	if err != nil {
 		return nil, nil, err

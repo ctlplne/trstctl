@@ -5070,7 +5070,7 @@ holds one block per provider, with credentials only as file paths:
 | `azurekv` | `https://<vault>/keys/<name>[/<version>]` | `wrapkey`/`unwrapkey` with RSA-OAEP-256 for an RSA key, or `A256KW`/`CKM_AES_KEY_WRAP_PAD` for a Managed HSM AES key; without a version the current one wraps, and each data key records the version that wrapped it, so rotating the key's version keeps older ones opening | an access token file for `https://vault.azure.net` you keep fresh |
 | `pkcs11` | the `CKA_LABEL` of a non-extractable AES-256 key on the token | AES-256-GCM on the token, bound to the key store's purpose | the token's user PIN file |
 
-**Azure RSA keys give no integrity.** An RSA-OAEP-256 wrap needs only the key's public half, so someone who can write the wrapped data key can forge one. Unwrap pins the configured algorithm, but for integrity use a Managed HSM AES key with `A256KW`.
+**Azure RSA keys give no integrity.** An RSA-OAEP-256 wrap needs only the key's public half, so someone who can write the wrapped data key can forge one. Unwrap pins the configured algorithm, but for integrity use a Managed HSM AES key with `A256KW`. `algorithm` has no default for new wraps: left empty, the adapter still opens data keys wrapped earlier under RSA-OAEP-256 but refuses to wrap new ones until you choose.
 
 **AWS credentials.** `credential_source` says where the AWS adapter's
 credentials come from. `static` (the default) is `access_key_id` with

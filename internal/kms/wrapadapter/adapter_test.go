@@ -349,8 +349,8 @@ func TestAzureWrapsUnderTheCurrentVersionAndUnwrapsUnderTheRecordedOne(t *testin
 	server := httptest.NewServer(double)
 	defer server.Close()
 	config := writeConfig(t, map[string]any{"azure": map[string]any{
-		"allow_insecure_loopback": true,
-		"bearer_token_file":       writeFile(t, t.TempDir(), "token", "azure-access-token\n"),
+		"allow_insecure_loopback": true, "algorithm": "RSA-OAEP-256",
+		"bearer_token_file": writeFile(t, t.TempDir(), "token", "azure-access-token\n"),
 	}})
 	keyRef := server.URL + "/keys/signer"
 	wrapped, stderr, code := invoke(t, config, dataKey, "wrap", "azurekv", keyRef)

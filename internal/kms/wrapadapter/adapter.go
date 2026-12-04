@@ -113,8 +113,9 @@ type GCPConfig struct {
 
 // AzureConfig reaches Azure Key Vault or Managed HSM with an access token for
 // https://vault.azure.net kept fresh in the file. Algorithm is the wrap
-// algorithm: RSA-OAEP-256 (the default) for an RSA key, A256KW or
-// CKM_AES_KEY_WRAP_PAD for a Managed HSM AES key. Endpoint overrides where
+// algorithm: A256KW or CKM_AES_KEY_WRAP_PAD for a Managed HSM AES key
+// (integrity), or RSA-OAEP-256 for an RSA key (none). It must be set to wrap
+// new data keys; when empty, only older RSA-OAEP-256 frames unwrap (N0205). Endpoint overrides where
 // requests go (a private endpoint); the key reference still names the vault.
 type AzureConfig struct {
 	Endpoint              string   `json:"endpoint,omitempty"`
