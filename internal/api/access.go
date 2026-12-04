@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
@@ -496,6 +497,9 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Subject != principal.Subject {
 			return 0, nil, errStatus(http.StatusForbidden, "API token subject must be your authenticated subject; authenticate as the service identity to mint its key")
+		}
+		if auth.ReservedSubject(req.Subject) {
+			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")
 		}
 		if len(req.Scopes) == 0 {
 			return 0, nil, errStatus(http.StatusBadRequest, "at least one scope is required")

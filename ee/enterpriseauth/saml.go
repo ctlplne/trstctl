@@ -64,6 +64,9 @@ func (v SAMLVerifier) Verify(r *http.Request, possibleRequestIDs []string) (auth
 	if subject == "" {
 		return auth.Claims{}, errors.New("auth: SAML assertion has no subject")
 	}
+	if auth.ReservedSubject(subject) || auth.ReservedSubject(assertion.Subject) {
+		return auth.Claims{}, auth.ErrReservedSubject
+	}
 	email := firstAttribute(assertion.Attributes, v.EmailAttribute, "email", "mail", "urn:oid:0.9.2342.19200300.100.1.3")
 	// A277-O1: the sign-in is as fresh as the IdP's authentication of the
 	// person, which a reused IdP session does not renew.

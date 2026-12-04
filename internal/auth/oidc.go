@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -151,6 +152,9 @@ func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
 	if c.Nonce != expectedNonce {
 		return Claims{}, fmt.Errorf("auth: id_token nonce mismatch")
 	}
+	if ReservedSubject(c.Sub) {
+		return Claims{}, ErrReservedSubject
+	}
 	out := Claims{
 		Subject: c.Sub, SID: c.SID, Email: c.Email, Issuer: c.Iss, Audience: v.ClientID,
 		Nonce: c.Nonce, ExpiresAt: c.Exp, IssuedAt: c.Iat, AuthTime: c.AuthTime,
@@ -245,4 +249,18 @@ func ReauthenticationCodeURL(authEndpoint, clientID, redirectURI, state, nonce, 
 		return "", err
 	}
 	return u + "&" + url.Values{"prompt": {"login"}, "max_age": {"0"}}.Encode(), nil
+}
+
+// ReservedSubjectPrefix starts the names of the control plane's own system
+// actors. An identity source must never supply a subject that carries it (C0448).
+const ReservedSubjectPrefix = "trstctl:"
+
+// ErrReservedSubject is returned when an identity source supplies a subject
+// that starts with ReservedSubjectPrefix.
+var ErrReservedSubject = fmt.Errorf("auth: subject starts with the reserved %q prefix", ReservedSubjectPrefix)
+
+// ReservedSubject reports whether subject is in the control plane's reserved
+// system-actor namespace.
+func ReservedSubject(subject string) bool {
+	return strings.HasPrefix(strings.TrimSpace(subject), ReservedSubjectPrefix)
 }

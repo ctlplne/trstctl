@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/app"
+	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
@@ -125,6 +126,9 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	}
 	if opts.Subject == "" {
 		opts.Subject = "bootstrap-admin"
+	}
+	if auth.ReservedSubject(opts.Subject) {
+		return nil, fmt.Errorf("bootstrap: token subject must not start with %q (reserved for the control plane)", auth.ReservedSubjectPrefix)
 	}
 	scopes := opts.Scopes
 	if len(scopes) == 0 {

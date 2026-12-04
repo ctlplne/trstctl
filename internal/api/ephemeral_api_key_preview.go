@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -92,6 +93,9 @@ func (a *API) normalizeEphemeralAPIKeyRequest(
 	}
 	if subject != principal.Subject {
 		return normalizedEphemeralAPIKeyRequest{}, errStatus(http.StatusForbidden, "ephemeral API-key subject must be your authenticated subject; authenticate as the service identity to mint its key")
+	}
+	if auth.ReservedSubject(subject) {
+		return normalizedEphemeralAPIKeyRequest{}, errStatus(http.StatusBadRequest, "API key subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")
 	}
 	scopes, err := normalizeEphemeralAPIKeyScopes(req.Scopes)
 	if err != nil {
