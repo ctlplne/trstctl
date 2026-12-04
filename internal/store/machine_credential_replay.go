@@ -88,6 +88,23 @@ func useMachineCredentialTx(ctx context.Context, tx pgx.Tx, tenantID, method, ke
 			                WHERE tenant_id = $1 AND expires_at <= now() LIMIT 100)`, tenantID); err != nil {
 		return err
 	}
+	// A credential is single-use across every method that can verify it: two
+	// configured method types that trust one issuer must not each grant it a
+	// first use. The transaction lock orders concurrent uses of one credential
+	// under different methods; a live use under another method is a replay.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || ':machine-credential:' || $2, 0))`,
+		tenantID, keyDigest); err != nil {
+		return err
+	}
+	var usedElsewhere bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM machine_credential_replays
+			WHERE tenant_id = $1 AND method <> $2 AND key_digest = $3 AND expires_at > now())`,
+		tenantID, method, keyDigest).Scan(&usedElsewhere); err != nil {
+		return err
+	}
+	if usedElsewhere {
+		return nil
+	}
 	if limit > 0 {
 		var replayed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM machine_credential_replays

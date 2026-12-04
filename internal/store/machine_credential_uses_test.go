@@ -44,8 +44,13 @@ func TestMachineCredentialUsesAreCountedUpToTheMethodsLimitM4L4(t *testing.T) {
 	if !use(tenantID, "oidc", "m4l4-ci-token", 1) || use(tenantID, "oidc", "m4l4-ci-token", 1) {
 		t.Fatal("a single-use credential was not allowed exactly once")
 	}
-	if !use(otherTenant, "kubernetes", "m4l4-pod-token", 3) || !use(tenantID, "jwt", "m4l4-pod-token", 3) {
-		t.Fatal("another tenant's or another method's use of the same key was refused")
+	if !use(otherTenant, "kubernetes", "m4l4-pod-token", 3) {
+		t.Fatal("another tenant's use of the same key was refused")
+	}
+	// A credential's uses belong to the method that first verified it: another
+	// method that trusts the same issuer does not get its own count (M0071).
+	if use(tenantID, "jwt", "m4l4-pod-token", 3) {
+		t.Fatal("another method was granted its own uses of a credential already in use")
 	}
 	// A tenant at its limit of one live record: a further use of the live
 	// record is allowed, a new key is refused.
