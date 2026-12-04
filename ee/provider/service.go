@@ -356,7 +356,7 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	slug := strings.TrimSpace(req.Slug)
 	name := strings.TrimSpace(req.Name)
 	if slug == "" || name == "" {
-		return Tenant{}, errors.New("provider: tenant slug and name are required")
+		return Tenant{}, operatorInput(errors.New("provider: tenant slug and name are required"))
 	}
 	// The customer does not exist yet, so the grant is over the ID it WILL get.
 	// Onboarding is scoped like every other operation rather than being a
@@ -509,7 +509,7 @@ func (s *Service) ListBreakGlassGrants(ctx context.Context, actor Operator, cust
 		return BreakGlassGrantPage{}, err
 	}
 	if limit < 1 || limit > 100 || len(before) > 128 {
-		return BreakGlassGrantPage{}, errors.New("provider: emergency queue limit or cursor is invalid")
+		return BreakGlassGrantPage{}, operatorInput(errors.New("provider: emergency queue limit or cursor is invalid"))
 	}
 	grants, err := s.store.ListBreakGlassGrants(ctx, customerID, limit+1, before)
 	if err != nil {
@@ -1087,7 +1087,7 @@ func (s *Service) setTenantStatusLocked(ctx context.Context, actor Operator, ten
 func (s *Service) emit(ctx context.Context, typ, tenantID string, payload AuthorityEvent) (AuthorityEvent, error) {
 	key := mutationKeyFromContext(ctx)
 	if key == "" {
-		return AuthorityEvent{}, errors.New("provider: Idempotency-Key is required for mutations")
+		return AuthorityEvent{}, operatorInput(errors.New("provider: Idempotency-Key is required for mutations"))
 	}
 	event, err := s.mutations.Append(ctx, key, typ, tenantID, payload)
 	if err != nil {

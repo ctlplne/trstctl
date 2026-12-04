@@ -152,11 +152,11 @@ func (p *PGBillingCompanyStore) WithMappingFence(ctx context.Context, fn func(co
 func normalizeExternalCompanyID(raw string) (string, error) {
 	id := strings.TrimSpace(raw)
 	if id == "" || len(id) > maxExternalCompanyID {
-		return "", fmt.Errorf("provider: external_company_id must be 1-%d characters", maxExternalCompanyID)
+		return "", operatorInput(fmt.Errorf("provider: external_company_id must be 1-%d characters", maxExternalCompanyID))
 	}
 	for _, r := range id {
 		if unicode.IsControl(r) {
-			return "", errors.New("provider: external_company_id must not contain control characters")
+			return "", operatorInput(errors.New("provider: external_company_id must not contain control characters"))
 		}
 	}
 	return id, nil
@@ -497,7 +497,7 @@ func (s *Service) RequestTenantRMMAction(ctx context.Context, actor Operator, cu
 	}
 	key := mutationKeyFromContext(ctx)
 	if key == "" {
-		return "", errors.New("provider: Idempotency-Key header is required for mutations")
+		return "", operatorInput(errors.New("provider: Idempotency-Key header is required for mutations"))
 	}
 	return s.rmmActions.QueueRMMAction(ctx, customerID, targetID, deviceID, action, actor.Email, key)
 }

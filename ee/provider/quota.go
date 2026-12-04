@@ -44,7 +44,7 @@ func (s *Service) SetTenantQuota(ctx context.Context, actor Operator, customerID
 		return err
 	}
 	if q.MaxTenants != nil {
-		return errors.New("provider: max_tenants is not a per-customer quota; the licensed managed-customer band is enforced when provisioning customers")
+		return operatorInput(errors.New("provider: max_tenants is not a per-customer quota; the licensed managed-customer band is enforced when provisioning customers"))
 	}
 	if s.quotas == nil {
 		// Fail closed AND say which piece is missing: a provider who wires

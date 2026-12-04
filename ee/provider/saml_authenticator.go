@@ -168,7 +168,7 @@ func (a *SAMLAuthenticator) ServeACS(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxProviderSAMLResponse)
 	if err := r.ParseForm(); err != nil {
-		writeProviderError(w, errors.New("provider: invalid SAML response"))
+		writeProviderError(w, operatorInput(errors.New("provider: invalid SAML response")))
 		return
 	}
 	relayState := strings.TrimSpace(r.Form.Get("RelayState"))
@@ -176,7 +176,7 @@ func (a *SAMLAuthenticator) ServeACS(w http.ResponseWriter, r *http.Request) {
 	requestCookie, requestErr := r.Cookie(providerSAMLRequestIDCookie)
 	if relayState == "" || stateErr != nil || requestErr != nil || stateCookie.Value == "" || requestCookie.Value == "" ||
 		!crypto.ConstantTimeEqual([]byte(stateCookie.Value), []byte(relayState)) {
-		writeProviderError(w, errors.New("provider: invalid SAML state"))
+		writeProviderError(w, operatorInput(errors.New("provider: invalid SAML state")))
 		return
 	}
 	possibleRequestIDs := []string{requestCookie.Value}

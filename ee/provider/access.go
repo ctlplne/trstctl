@@ -248,7 +248,7 @@ func normalizeOperations(operations []Operation) ([]Operation, error) {
 	for _, operation := range operations {
 		operation = Operation(strings.TrimSpace(string(operation)))
 		if !known[operation] {
-			return nil, errors.New("provider: delegation contains an unknown operation")
+			return nil, operatorInput(errors.New("provider: delegation contains an unknown operation"))
 		}
 		if !seen[operation] {
 			seen[operation] = true
@@ -256,7 +256,7 @@ func normalizeOperations(operations []Operation) ([]Operation, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("provider: at least one delegation operation is required")
+		return nil, operatorInput(errors.New("provider: at least one delegation operation is required"))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil

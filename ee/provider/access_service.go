@@ -94,7 +94,7 @@ func (s *Service) grantDelegationsFenced(
 	}
 	operatorID, customerID = strings.TrimSpace(operatorID), strings.TrimSpace(customerID)
 	if operatorID == "" || customerID == "" {
-		return OperatorAccess{}, errors.New("provider: operator_id and customer_id are required")
+		return OperatorAccess{}, operatorInput(errors.New("provider: operator_id and customer_id are required"))
 	}
 	identity, err := s.access.ResolveOperator(ctx, operatorID)
 	if err != nil {
@@ -123,7 +123,7 @@ func (s *Service) grantDelegationsFenced(
 	if !expiresAt.IsZero() {
 		expiresAt = expiresAt.UTC()
 		if !expiresAt.After(now) {
-			return OperatorAccess{}, errors.New("provider: delegation expiry must be in the future")
+			return OperatorAccess{}, operatorInput(errors.New("provider: delegation expiry must be in the future"))
 		}
 	}
 	delegations := make([]DelegationMutation, 0, len(operations))
@@ -159,7 +159,7 @@ func (s *Service) RevokeDelegations(
 	}
 	operatorID, customerID = strings.TrimSpace(operatorID), strings.TrimSpace(customerID)
 	if operatorID == "" || customerID == "" {
-		return OperatorAccess{}, errors.New("provider: operator_id and customer_id are required")
+		return OperatorAccess{}, operatorInput(errors.New("provider: operator_id and customer_id are required"))
 	}
 	identity, err := s.access.ResolveOperator(ctx, operatorID)
 	if err != nil {

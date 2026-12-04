@@ -20,7 +20,7 @@ func (h *handler) recordTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req TemplateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	tmpl, err := h.svc.RecordTemplate(r.Context(), op, req)
@@ -76,7 +76,7 @@ func (h *handler) templateRollout(w http.ResponseWriter, r *http.Request, previe
 	templateID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/provider/v1/templates/"), suffix)
 	var req RolloutRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	if preview {
@@ -109,7 +109,7 @@ func (h *handler) applyTemplate(w http.ResponseWriter, r *http.Request) {
 	customerID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/provider/v1/tenants/"), "/template")
 	var req TemplateApplyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	app, err := h.svc.ApplyTemplate(r.Context(), op, customerID, req)

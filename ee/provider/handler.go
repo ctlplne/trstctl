@@ -302,7 +302,7 @@ func (h *handler) listActivity(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed <= 0 {
-			writeProviderError(w, errors.New("provider: activity limit must be a positive integer"))
+			writeProviderError(w, operatorInput(errors.New("provider: activity limit must be a positive integer")))
 			return
 		}
 		limit = parsed
@@ -365,7 +365,7 @@ func (c *providerResponseCapture) Write(body []byte) (int, error) {
 func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
-		writeProviderError(w, errors.New("provider: Idempotency-Key header is required for mutations"))
+		writeProviderError(w, operatorInput(errors.New("provider: Idempotency-Key header is required for mutations")))
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxProviderMutationBody+1))
@@ -374,7 +374,7 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if len(body) > maxProviderMutationBody {
-		writeProviderError(w, errors.New("provider: mutation body exceeds 2 MiB"))
+		writeProviderError(w, operatorInput(errors.New("provider: mutation body exceeds 2 MiB")))
 		return
 	}
 	op, ok := h.operatorForMutation(r)
@@ -610,14 +610,14 @@ func (h *handler) grantOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	operatorID := providerOperatorPathID(r.URL.Path, "/delegations")
 	var body providerDelegationRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	var expiresAt time.Time
 	if strings.TrimSpace(body.ExpiresAt) != "" {
 		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(body.ExpiresAt))
 		if err != nil {
-			writeProviderError(w, errors.New("provider: expires_at must be RFC3339"))
+			writeProviderError(w, operatorInput(errors.New("provider: expires_at must be RFC3339")))
 			return
 		}
 		expiresAt = parsed
@@ -643,7 +643,7 @@ func (h *handler) revokeOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	operatorID := providerOperatorPathID(r.URL.Path, "/revocations")
 	var body providerDelegationRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	access, err := h.svc.RevokeDelegations(r.Context(), op, operatorID, body.CustomerID, body.Operations, body.Reason)
@@ -672,7 +672,7 @@ func (h *handler) setOperatorRole(w http.ResponseWriter, r *http.Request) {
 		Role OperatorRole `json:"role"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	access, err := h.svc.SetOperatorRole(r.Context(), op, providerOperatorPathID(r.URL.Path, "/role"), body.Role)
@@ -723,7 +723,7 @@ func (h *handler) createTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	var req ProvisionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	tenant, err := h.svc.Provision(r.Context(), op, req)
@@ -793,12 +793,12 @@ func (h *handler) updateTenant(w http.ResponseWriter, r *http.Request, status Te
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if decodeErr := decoder.Decode(&input); decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
-			writeProviderError(w, decodeErr)
+			writeProviderError(w, operatorInput(decodeErr))
 			return
 		}
 		var trailing any
 		if decodeErr := decoder.Decode(&trailing); !errors.Is(decodeErr, io.EOF) {
-			writeProviderError(w, errors.New("provider: offboard expects one JSON object"))
+			writeProviderError(w, operatorInput(errors.New("provider: offboard expects one JSON object")))
 			return
 		}
 		if input.RequestEventID != "" {
@@ -841,16 +841,16 @@ func (h *handler) setQuota(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	if len(input.MaxTenants) != 0 {
-		writeProviderError(w, errors.New("max_tenants is not a per-customer quota; the licensed managed-customer band is enforced when provisioning customers"))
+		writeProviderError(w, operatorInput(errors.New("max_tenants is not a per-customer quota; the licensed managed-customer band is enforced when provisioning customers")))
 		return
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		writeProviderError(w, errors.New("quota request must contain exactly one JSON object"))
+		writeProviderError(w, operatorInput(errors.New("quota request must contain exactly one JSON object")))
 		return
 	}
 	q := billing.Quota{MaxAgents: input.MaxAgents, MaxCertificatesStored: input.MaxCertificatesStored,
@@ -892,7 +892,7 @@ func (h *handler) setBrand(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		writeProviderError(w, brandBodyError(err))
+		writeProviderError(w, operatorInput(brandBodyError(err)))
 		return
 	}
 	if err := h.svc.SetTenantBrand(r.Context(), op, customerID, TenantBrand{
@@ -926,11 +926,11 @@ func brandBodyError(err error) error {
 
 func parseBrandIfMatch(header string) (string, error) {
 	if len(header) > 130 {
-		return "", errors.New("brand revision too long")
+		return "", operatorInput(errors.New("brand revision too long"))
 	}
 	revision, err := strconv.Unquote(strings.TrimSpace(header))
 	if err != nil || revision == "" || strings.ContainsAny(revision, "\r\n\x00") {
-		return "", errors.New("brand revision must be one strong ETag")
+		return "", operatorInput(errors.New("brand revision must be one strong ETag"))
 	}
 	return revision, nil
 }
@@ -1073,12 +1073,12 @@ func (h *handler) requestRMMAction(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		writeProviderError(w, errors.New("RMM action request must contain exactly one JSON object"))
+		writeProviderError(w, operatorInput(errors.New("RMM action request must contain exactly one JSON object")))
 		return
 	}
 	id, err := h.svc.RequestTenantRMMAction(r.Context(), op, customerID, targetID, deviceID, body.Action)
@@ -1137,12 +1137,12 @@ func (h *handler) writeBillingCompany(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		writeProviderError(w, errors.New("billing company request must contain exactly one JSON object"))
+		writeProviderError(w, operatorInput(errors.New("billing company request must contain exactly one JSON object")))
 		return
 	}
 	if err := h.svc.SetTenantBillingCompany(r.Context(), op, customerID, targetID, body.ExternalCompanyID); err != nil {
@@ -1168,7 +1168,7 @@ func (h *handler) serveUsageEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	customerID, ok := providerTenantPathID(r.URL.Path, "/usage-evidence")
 	if !ok {
-		writeProviderError(w, errors.New("provider: usage-evidence path must name exactly one customer"))
+		writeProviderError(w, operatorInput(errors.New("provider: usage-evidence path must name exactly one customer")))
 		return
 	}
 	if named := strings.TrimSpace(r.URL.Query().Get("customer_id")); named != "" && named != customerID {
@@ -1198,7 +1198,7 @@ func (h *handler) serveTenantHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	customerID, ok := providerTenantPathID(r.URL.Path, "/health")
 	if !ok {
-		writeProviderError(w, errors.New("provider: health path must name exactly one customer"))
+		writeProviderError(w, operatorInput(errors.New("provider: health path must name exactly one customer")))
 		return
 	}
 	snapshot, err := h.svc.DirectTenantSnapshot(r.Context(), op, customerID)
@@ -1236,7 +1236,7 @@ func (h *handler) serveEvidenceVerificationKeys(w http.ResponseWriter, r *http.R
 		return
 	}
 	if len(h.evidenceVerificationJWKS) == 0 {
-		writeProviderError(w, errors.New("provider: invoice evidence verification keys are not attached"))
+		writeProviderError(w, operatorInput(errors.New("provider: invoice evidence verification keys are not attached")))
 		return
 	}
 	w.Header().Set("Content-Type", "application/jwk-set+json")
@@ -1260,14 +1260,14 @@ func (h *handler) requestBreakGlass(w http.ResponseWriter, r *http.Request) {
 		TTL      string `json:"ttl"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	ttl := time.Duration(0)
 	if body.TTL != "" {
 		parsed, err := time.ParseDuration(body.TTL)
 		if err != nil {
-			writeProviderError(w, err)
+			writeProviderError(w, operatorInput(err))
 			return
 		}
 		ttl = parsed
@@ -1291,7 +1291,7 @@ func (h *handler) listBreakGlassGrants(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil {
-			writeProviderError(w, errors.New("provider: emergency queue limit must be an integer from 1 to 100"))
+			writeProviderError(w, operatorInput(errors.New("provider: emergency queue limit must be an integer from 1 to 100")))
 			return
 		}
 		limit = parsed
@@ -1333,7 +1333,7 @@ func (h *handler) consentBreakGlass(w http.ResponseWriter, r *http.Request) {
 		Approve  *bool  `json:"approve"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	if strings.TrimSpace(body.Subject) != "" {
@@ -1382,7 +1382,7 @@ func (h *handler) withMutationKey(w http.ResponseWriter, r *http.Request) (*http
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
-		writeProviderError(w, errors.New("provider: Idempotency-Key header is required for mutations"))
+		writeProviderError(w, operatorInput(errors.New("provider: Idempotency-Key header is required for mutations")))
 		return r, false
 	}
 	return r.WithContext(ContextWithMutationKey(r.Context(), key)), true
@@ -1511,9 +1511,10 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusBadRequest, "brand_domain_reserved"
 	case errors.Is(err, ErrCustomerIdentifierInvalid):
 		status, code = http.StatusBadRequest, "customer_identifier_invalid"
-	case providerDatabaseError(err):
-		// C0228: a database or datastore error never reaches the operator as a 400
-		// carrying the driver's text (table, constraint, SQLSTATE).
+	case providerDatabaseError(err), !isOperatorInput(err):
+		// C0228: a database or datastore error, or any error not marked as the
+		// operator's own input, never reaches the operator as a 400 carrying
+		// internal text (table, constraint, SQLSTATE, package wrap).
 		status, code = http.StatusInternalServerError, "internal_error"
 	}
 	detail := err.Error()
@@ -1528,6 +1529,26 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		WithExtension("code", code).
 		WithExtension("retry_after_seconds", retryAfterSeconds(err)).
 		Write(w)
+}
+
+// operatorInputError marks an error whose text is written for the operator: a
+// malformed request or a refused field. Only these answer 400 with their text.
+type operatorInputError struct{ err error }
+
+func (e operatorInputError) Error() string { return e.err.Error() }
+func (e operatorInputError) Unwrap() error { return e.err }
+
+// operatorInput marks err as operator input (C0228).
+func operatorInput(err error) error {
+	if err == nil {
+		return nil
+	}
+	return operatorInputError{err: err}
+}
+
+func isOperatorInput(err error) bool {
+	var in operatorInputError
+	return errors.As(err, &in)
 }
 
 // providerDatabaseError reports whether err carries a PostgreSQL driver error.
@@ -1604,7 +1625,7 @@ func (h *handler) putRole(w http.ResponseWriter, r *http.Request) {
 	}
 	var body RoleDefinition
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeProviderError(w, err)
+		writeProviderError(w, operatorInput(err))
 		return
 	}
 	role, err := h.svc.UpsertRole(r.Context(), op, strings.TrimPrefix(r.URL.Path, "/provider/v1/roles/"), body)
@@ -1642,7 +1663,7 @@ func (h *handler) serveTenantIsolation(w http.ResponseWriter, r *http.Request) {
 	}
 	customerID, ok := providerTenantPathID(r.URL.Path, "/isolation")
 	if !ok {
-		writeProviderError(w, errors.New("provider: isolation path must name exactly one customer"))
+		writeProviderError(w, operatorInput(errors.New("provider: isolation path must name exactly one customer")))
 		return
 	}
 	isolation, err := h.svc.CustomerIsolation(r.Context(), op, customerID)

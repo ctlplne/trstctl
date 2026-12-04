@@ -97,15 +97,15 @@ func (s *DelegationSet) Authorize(operator Operator, customerID string, op Opera
 	}
 	id := strings.TrimSpace(operator.ID)
 	if id == "" {
-		return fmt.Errorf("provider: an unidentified operator cannot be delegated anything")
+		return operatorInput(fmt.Errorf("provider: an unidentified operator cannot be delegated anything"))
 	}
 	cust := strings.TrimSpace(customerID)
 	if cust == "" {
-		return fmt.Errorf("provider: no customer named; a provider action must say which tenancy it touches")
+		return operatorInput(fmt.Errorf("provider: no customer named; a provider action must say which tenancy it touches"))
 	}
 	perCustomer, ok := s.byOperator[id]
 	if !ok {
-		return fmt.Errorf("provider: operator %s has no customer delegations at all", operator.Email)
+		return operatorInput(fmt.Errorf("provider: operator %s has no customer delegations at all", operator.Email))
 	}
 	granted, ok := perCustomer[cust]
 	if !ok {
