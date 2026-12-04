@@ -257,7 +257,9 @@ trstctl-cli audit verify --artifact later.ndjson --audit-jwks audit.jwks.json \
 ```
 
 `anchor_log_from` is the earlier head's `tree_size`; the export then proves the
-anchor log extends it.
+anchor log extends it. The check fails when more than two of the export's newest
+anchors are outside its log (a signed head older than the export covers none of
+them); `--max-unlogged-anchors` changes that bound.
 
 Exports also carry the issuing CA's OCSP answer for every TSA certificate their
 timestamps rely on; the receipt's `tsa_revocation` lists each certificate's

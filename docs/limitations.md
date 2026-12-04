@@ -2203,7 +2203,9 @@ never live in the API process. What you can do end to end against the running bi
   limits: the head is signed by the deployment's own audit key, so a split view
   is caught only by an auditor who keeps and compares heads — there is no
   external witness or gossip; and the newest anchors a lagging projection has
-  not logged yet are reported as an unlogged tail, not refused.
+  not logged yet are reported as an unlogged tail; with
+  `--previous-anchor-log` more than two unlogged anchors fail the check
+  (`--max-unlogged-anchors` changes the bound).
 - Signed invoice evidence (L2): `GET /api/v1/provider/usage-evidence` (`trstctl
   usage evidence`, Platform console panel) serves a per-customer, per-period
   document that states its own completeness and carries THREE attestation
@@ -2627,7 +2629,8 @@ via `--workload-cosign-approval-state-dir`, and the isolated signer's successor-
 public key via `--workload-cosign-signer-attestation-key`; it refuses to start without all three.
 It verifies and consumes the request-bound approval before returning a signature.
 Register the identity's genesis with `predecessor_custody: "workload"` and the
-agent key's public half (`public_key_pem`); the anchor records that key instead of
+agent key's public half (`public_key_pem`) with its proof of possession
+(`proof_of_possession`); the anchor records that key instead of
 minting one in the signer. Configure the agent's endpoint under
 `pcas.workload_cosigners` (`unix:/path` for a co-located agent, or `host:port` with
 the control plane's client certificate, the agent's CA, its SPKI pin and server

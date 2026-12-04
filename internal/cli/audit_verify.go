@@ -35,6 +35,7 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	tsaCRLPath := fs.String("tsa-crl", "", "a current CRL (PEM or DER) from the TSA's issuer, the pinned TSA root; the fresher of it and the export's own evidence decides each TSA certificate's status")
 	requireTSARevocation := fs.Bool("require-tsa-revocation", false, "refuse the export unless every TSA certificate's revocation status is established from evidence issued after its newest timestamp; needs --tsa-root")
 	refuseSuperseded := fs.Bool("refuse-superseded-anchors", false, "fail when any anchor's chain head was superseded by a later subject erasure (the anchor's content binding cannot be checked)")
+	maxUnlogged := fs.Int("max-unlogged-anchors", -1, "fail when more than this many of the export's newest anchors are not in its anchor log; with --previous-anchor-log the default is 2, otherwise no limit")
 	allowSuperseded := fs.Bool("allow-superseded-anchors", false, "with --anchor-cadence, accept anchors superseded by a later subject erasure instead of failing")
 	previousAnchorLog := fs.String("previous-anchor-log", "", "file holding the anchor log signed_head kept from an earlier receipt; the export must prove its anchor log extends it (needs --audit-jwks)")
 	fs.Usage = func() { auditVerifyUsage(stderr) }
@@ -188,6 +189,9 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	if err := supersededAnchorsRefusal(result, *anchorCadence > 0, *refuseSuperseded, *allowSuperseded); err != nil {
 		return auditVerifyFailure(stderr, err)
 	}
+	if err := unloggedAnchorsRefusal(result, earlierAnchorLog != "", *maxUnlogged); err != nil {
+		return auditVerifyFailure(stderr, err)
+	}
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return auditVerifyFailure(stderr, fmt.Errorf("encode verification receipt: %w", err))
@@ -195,6 +199,31 @@ func runAuditVerify(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	_, _ = stdout.Write(encoded)
 	_, _ = fmt.Fprintln(stdout)
 	return 0
+}
+
+// defaultMaxUnloggedAnchors is how many newest anchors a lagging log may be
+// missing before a consistency check against an earlier head fails.
+const defaultMaxUnloggedAnchors = 2
+
+// unloggedAnchorsRefusal implements N0113's exit code: an export that pairs a
+// replayed older signed head with many anchors outside the log proves nothing
+// about those anchors, so a consistency check must not pass on it. limit < 0
+// means the default when an earlier head was supplied and no limit otherwise.
+func unloggedAnchorsRefusal(result auditanchor.VerificationResult, comparedWithEarlierHead bool, limit int) error {
+	if result.AnchorLog == nil {
+		return nil
+	}
+	if limit < 0 {
+		if !comparedWithEarlierHead {
+			return nil
+		}
+		limit = defaultMaxUnloggedAnchors
+	}
+	if result.AnchorLog.UnloggedTail > limit {
+		return fmt.Errorf("%d anchor(s) in this export are not in its anchor log (limit %d): the signed head is older than the export, so the log check does not cover them (take a fresh export, or raise --max-unlogged-anchors)",
+			result.AnchorLog.UnloggedTail, limit)
+	}
+	return nil
 }
 
 // supersededAnchorsRefusal implements C0386: an anchor whose head no longer
