@@ -46,6 +46,10 @@ func (h *caHierarchyService) EvaluateLeaf(ctx context.Context, tenantID, caID st
 		return api.CALeafEvaluation{}, err
 	}
 	profile.ClampTTLToIssuer = true
+	if profile, err = narrowProfileToUsages(profile, req.Usages); err != nil {
+		out.Reason = strings.TrimPrefix(err.Error(), api.ErrCAHierarchyInvalid.Error()+": ")
+		return out, nil
+	}
 	if err := refuseCompromisedLeafKey(ctx, h.store, tenantID, req.CSRDER); err != nil {
 		if !errors.Is(err, api.ErrCAHierarchyInvalid) {
 			return api.CALeafEvaluation{}, err

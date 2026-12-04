@@ -227,7 +227,7 @@ func (b *Bridge) fulfilWithCapResult(ctx context.Context, namespace string, cr m
 	if ttlCap > 0 && ttl > ttlCap {
 		ttl = ttlCap
 	}
-	chainPEM, err := b.signer.Sign(ctx, block.Bytes, ttl)
+	chainPEM, err := b.signer.Sign(withCSRUsages(ctx, specUsages(spec)), block.Bytes, ttl)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: sign CertificateRequest: %w", err)
 	}

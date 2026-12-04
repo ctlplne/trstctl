@@ -217,6 +217,7 @@ type CAImportOfflineIntermediateRequest struct {
 type CAIssueLeafRequest struct {
 	CSRDER            []byte
 	TTLSeconds        int64
+	Usages            []string // requested key usages (Kubernetes spec.usages); narrows the issued EKUs
 	Approval          *store.OperationApprovalUse
 	ApprovedCAID      string
 	ProfileName       string
@@ -333,8 +334,9 @@ type CAIssueIntermediateRequest struct {
 }
 
 type caIssueLeafJSON struct {
-	CSRPem     string `json:"csr_pem"`
-	TTLSeconds int64  `json:"ttl_seconds"`
+	CSRPem     string   `json:"csr_pem"`
+	TTLSeconds int64    `json:"ttl_seconds"`
+	Usages     []string `json:"usages,omitempty"`
 }
 
 type caIssueIntermediateJSON struct {
@@ -843,7 +845,7 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds,
+		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -890,7 +892,7 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		}
 		csrDigest := crypto.SHA256Hex(block.Bytes)
 		evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
-			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds,
+			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
 		})
 		if err != nil {
 			return 0, nil, err
@@ -932,6 +934,7 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		issueRequest := CAIssueLeafRequest{
 			CSRDER:     block.Bytes,
 			TTLSeconds: req.TTLSeconds,
+			Usages:     req.Usages,
 		}
 		if authority != nil {
 			issueRequest.ApprovedCAID = evaluation.CAID

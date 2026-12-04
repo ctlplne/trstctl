@@ -112,7 +112,7 @@ func (c *IssuerController) decideKubernetesCSR(ctx context.Context, csr map[stri
 		decision.Reason = "spec.request is not a readable certificate request"
 	} else if ttl, err := kubernetesCSRRequestedTTL(spec); err != nil {
 		decision.Reason = "spec.expirationSeconds is not a positive whole number of seconds"
-	} else if decision, err = c.approver.Evaluate(ctx, csrDER, config.limitTTL(ttl)); err != nil {
+	} else if decision, err = c.approver.Evaluate(withCSRUsages(ctx, specUsages(spec)), csrDER, config.limitTTL(ttl)); err != nil {
 		return nil, fmt.Errorf("k8s: evaluate CertificateSigningRequest: %w", err)
 	}
 	condition := map[string]any{

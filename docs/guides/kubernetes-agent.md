@@ -87,7 +87,7 @@ agent asks the issuing CA whether it would issue it — the CA authority's
 `Approved`, or `Denied` with the CA's reason, both with condition reason
 `TrstctlProfilePolicy`. A request from anyone else, or whose `spec.usages` name more than
 server auth, client auth, digital signature and key encipherment, is denied without
-asking the CA. A request whose annotations pick a namespaced `Issuer` is left for a Kubernetes approver, because the requester chooses that namespace. An approved request is signed in the same pass. Without
+asking the CA. The request's `spec.usages` also go to the CA: one naming only `client auth` (or only `server auth`) is issued only that extended key usage, and a usage the CA profile does not grant is refused. A request whose annotations pick a namespaced `Issuer` is left for a Kubernetes approver, because the requester chooses that namespace. An approved request is signed in the same pass. Without
 the flag a Kubernetes approver decides, as before. Put the same exact HTTPS
 issuance endpoint in the operator-owned `Secret/trstctl-cert-manager-issuer`'s
 `signer-url` value and in the Issuer's `spec.signerURL`. A mismatch, an invalid

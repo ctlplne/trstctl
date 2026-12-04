@@ -1020,6 +1020,9 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	if err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
+	if profile, err = narrowProfileToUsages(profile, req.Usages); err != nil {
+		return api.CAIssuedLeaf{}, err
+	}
 	// The TTL clamp happens inside the signer, which already parses the issuer
 	// certificate — one parse per issuance (E2/V34). An expired issuer surfaces
 	// as a profile violation and keeps the invalid-hierarchy error surface.
@@ -1890,6 +1893,40 @@ func (h *caHierarchyService) leafProfileForAuthority(tenantID string, ca store.C
 	base := strings.TrimRight(h.revocationBaseURL, "/")
 	profile.CRLDistributionPoints = []string{base + "/crl/" + tenantID + "/authorities/" + ca.ID}
 	profile.OCSPServers = []string{base + "/ocsp/" + tenantID + "/authorities/" + ca.ID}
+	return profile, nil
+}
+
+// narrowProfileToUsages limits the issued extended key usages to the ones a
+// request named (C0048). Kubernetes spec.usages "server auth" and "client auth"
+// pick the matching EKUs; a request naming only key-use entries keeps the
+// profile as is. A request for a usage the profile does not grant is refused.
+func narrowProfileToUsages(profile crypto.LeafProfile, usages []string) (crypto.LeafProfile, error) {
+	var want []string
+	for _, u := range usages {
+		switch u {
+		case "server auth":
+			want = append(want, "serverAuth")
+		case "client auth":
+			want = append(want, "clientAuth")
+		}
+	}
+	if len(want) == 0 {
+		return profile, nil
+	}
+	granted := profile.AllowedExtKeyUsage
+	if len(granted) == 0 {
+		granted = []string{"serverAuth", "clientAuth"}
+	}
+	var narrowed []string
+	for _, eku := range want {
+		if !slices.Contains(granted, eku) {
+			return crypto.LeafProfile{}, fmt.Errorf("%w: the requested usage %s is not granted by the issuing profile", api.ErrCAHierarchyInvalid, eku)
+		}
+		if !slices.Contains(narrowed, eku) {
+			narrowed = append(narrowed, eku)
+		}
+	}
+	profile.AllowedExtKeyUsage = narrowed
 	return profile, nil
 }
 

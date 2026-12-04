@@ -80,11 +80,11 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return nil, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(withUsages(ctx, map[string]any{
 		"csr":         base64.StdEncoding.EncodeToString(csrDER),
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", signerIdempotencyKey(s.url, csrDER, ttl))
+	req.Header.Set("Idempotency-Key", signerIdempotencyKey(s.url, csrDER, ttl, csrUsagesFromContext(ctx)))
 	if len(s.bearerToken) > 0 {
 		req.Header.Set("Authorization", "Bearer "+string(s.bearerToken))
 	}
@@ -137,10 +137,10 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return ApprovalDecision{}, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(withUsages(ctx, map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	})
+	}))
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
@@ -177,11 +177,51 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 	return ApprovalDecision{Allowed: out.Allowed, Reason: out.Reason}, nil
 }
 
-func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration) string {
+type csrUsagesKey struct{}
+
+// withCSRUsages carries a request's spec.usages to the signer calls made with
+// the returned context, so the CA can issue only the extended key usages the
+// requester asked for (C0048).
+func withCSRUsages(ctx context.Context, usages []string) context.Context {
+	if len(usages) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, csrUsagesKey{}, append([]string(nil), usages...))
+}
+
+func csrUsagesFromContext(ctx context.Context) []string {
+	u, _ := ctx.Value(csrUsagesKey{}).([]string)
+	return u
+}
+
+// withUsages adds the context's usages to a request body.
+func withUsages(ctx context.Context, body map[string]any) map[string]any {
+	if u := csrUsagesFromContext(ctx); len(u) > 0 {
+		body["usages"] = u
+	}
+	return body
+}
+
+// specUsages reads spec.usages as strings.
+func specUsages(spec map[string]any) []string {
+	raw, _ := spec["usages"].([]any)
+	var out []string
+	for _, u := range raw {
+		if name, _ := u.(string); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration, usages []string) string {
 	// Idempotency is scoped by tenant, not by CA endpoint. Bind the selected
 	// authority as well as the CSR and lifetime to prevent a retry against a
 	// different CA from receiving the original authority's certificate.
 	identity := endpoint + "\x00" + crypto.SHA256Hex(csrDER) + "\x00" + strconv.FormatInt(int64(ttl/time.Second), 10)
+	if len(usages) > 0 {
+		identity += "\x00" + strings.Join(usages, ",")
+	}
 	return "k8s-cert-manager-" + crypto.SHA256Hex([]byte(identity))
 }
 

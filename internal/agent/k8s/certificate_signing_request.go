@@ -192,7 +192,7 @@ func (c *IssuerController) signKubernetesCSR(ctx context.Context, csr map[string
 	if err != nil {
 		return nil, err
 	}
-	chainPEM, err := c.signer.Sign(ctx, csrDER, config.limitTTL(ttl))
+	chainPEM, err := c.signer.Sign(withCSRUsages(ctx, specUsages(spec)), csrDER, config.limitTTL(ttl))
 	if err != nil {
 		return nil, fmt.Errorf("k8s: sign CertificateSigningRequest: %w", err)
 	}
