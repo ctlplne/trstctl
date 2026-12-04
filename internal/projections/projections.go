@@ -7057,6 +7057,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			schedule.JamfClientID = jc.ClientID
 		}
 		schedule.JamfMobileDevices = pl.JamfMobileDevices && pl.MDM == "jamf"
+		// C0376: the event's actor is whose read authority each redemption
+		// of the token re-checks.
+		if e.Actor != nil {
+			schedule.ConfiguredBy = e.Actor.Subject
+		}
 		return p.store.ApplyMDMPollConfiguredTx(ctx, tx, e.TenantID, schedule)
 	case EventMDMDeviceCorrelated:
 		var pl MDMDeviceCorrelated
@@ -8148,10 +8153,17 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
+		// C0376: the event's actor is whose read authority a relay's
+		// redemption of the source's credentials re-checks.
+		sourceConfiguredBy := ""
+		if e.Actor != nil {
+			sourceConfiguredBy = e.Actor.Subject
+		}
 		if err := p.store.ApplyDiscoverySourceUpsertedTx(ctx, tx, store.DiscoverySource{
 			ID: pl.ID, TenantID: e.TenantID, Kind: pl.Kind, Name: pl.Name,
 			Config: pl.Config, PreparationAuthorized: pl.PreparationAuthorized,
-			CreatedAt: e.Time, UpdatedAt: e.Time,
+			ConfiguredBy: sourceConfiguredBy,
+			CreatedAt:    e.Time, UpdatedAt: e.Time,
 			ProjectionEventID: e.ID, ProjectionEventSequence: e.Sequence,
 		}); err != nil {
 			return err

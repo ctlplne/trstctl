@@ -109,12 +109,19 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		if err != nil {
 			return redeemedMaterial{}, err
 		}
-		return r.resolveReferenceNames(ctx, tenantID, command.CredentialRefs())
+		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, command.CredentialRefs())
 	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe":
 		// F1: an AD CS inventory redeems a directory bind credential. Its
 		// payload is not a sealed connector deploy, so it resolves the
-		// secret:// references named in the job payload directly.
-		return r.resolveJobReferences(ctx, tenantID, job)
+		// secret:// references named in the job payload, under the source's
+		// configurer (C0376).
+		var intent struct {
+			SourceID string `json:"source_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &intent); err != nil {
+			return redeemedMaterial{}, err
+		}
+		return r.resolveSourceReferenceNames(ctx, tenantID, intent.SourceID, collectSecretRefs(job.Payload))
 	case revocationhealth.JobKind:
 		// A107: a batch of LDAP distribution points redeems the bind
 		// credential its AD CS binding names; an HTTP batch names no
@@ -131,7 +138,7 @@ func (r *relayCredentialResolver) resolveJobCredential(
 	case "mdm.sync", relay.KindMDMCheckIn:
 		// I5: identical custody for the MDM token; N9's check-in redeems the
 		// same schedule's token for its one call.
-		return r.resolveSingleTokenReference(ctx, tenantID, job)
+		return r.resolveMDMTokenReference(ctx, tenantID, job)
 	case "ticket.status":
 		return r.resolveTicketStatusReferences(ctx, tenantID, job)
 	case relay.KindTicketNote:
@@ -271,6 +278,83 @@ func (r *relayCredentialResolver) resolveSingleTokenReference(
 ) (redeemedMaterial, error) {
 	refs, err := singleTokenReference(job.Payload)
 	if err != nil {
+		return redeemedMaterial{}, err
+	}
+	return r.resolveReferenceNames(ctx, tenantID, refs)
+}
+
+// resolveSourceReferenceNames opens the credentials a discovery source's job
+// names for one relay attempt (C0376). Each reference must still be in the
+// source's saved configuration, and the member who saved it must still be able
+// to read the secret. A source with no recorded configurer redeems nothing.
+func (r *relayCredentialResolver) resolveSourceReferenceNames(
+	ctx context.Context, tenantID, sourceID string, refs []string,
+) (redeemedMaterial, error) {
+	if len(refs) == 0 {
+		return r.resolveReferenceNames(ctx, tenantID, refs)
+	}
+	if r == nil || r.store == nil || strings.TrimSpace(sourceID) == "" {
+		return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+	}
+	configuredBy, config, err := r.store.DiscoverySourceReferenceAuthority(ctx, tenantID, sourceID)
+	if store.IsNotFound(err) || (err == nil && configuredBy == "") {
+		return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+	}
+	if err != nil {
+		return redeemedMaterial{}, err
+	}
+	saved := map[string]bool{}
+	for _, ref := range collectSecretRefs(config) {
+		saved[ref] = true
+	}
+	authority := integrationCredentialResolver{store: r.store}
+	for _, ref := range refs {
+		if !saved[ref] {
+			return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+		}
+		if err := authority.requireCurrentSecretReferenceRead(ctx, tenantID, ref, configuredBy); err != nil {
+			return redeemedMaterial{}, err
+		}
+	}
+	return r.resolveReferenceNames(ctx, tenantID, refs)
+}
+
+// resolveMDMTokenReference opens an MDM schedule's token for one relay attempt
+// (C0376). The queued job must still name the schedule as it stands — enabled,
+// same endpoint, token reference and relay — and the member who saved it must
+// still be able to read the secret. A schedule with no recorded configurer
+// redeems nothing.
+func (r *relayCredentialResolver) resolveMDMTokenReference(
+	ctx context.Context,
+	tenantID string,
+	job store.AgentJobForRedemption,
+) (redeemedMaterial, error) {
+	refs, err := singleTokenReference(job.Payload)
+	if err != nil {
+		return redeemedMaterial{}, err
+	}
+	var intent struct {
+		MDM             string `json:"mdm"`
+		BaseURL         string `json:"base_url"`
+		TokenRef        string `json:"token_ref"`
+		RequiredAgentID string `json:"required_agent_id"`
+	}
+	if err := json.Unmarshal(job.Payload, &intent); err != nil {
+		return redeemedMaterial{}, fmt.Errorf("%w: %v", errRelayJobReferenceShape, err)
+	}
+	if r == nil || r.store == nil {
+		return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+	}
+	schedule, found, err := r.store.GetMDMPollSchedule(ctx, tenantID, intent.MDM)
+	if err != nil {
+		return redeemedMaterial{}, err
+	}
+	if !found || !schedule.Enabled || schedule.ConfiguredBy == "" || schedule.BaseURL != intent.BaseURL ||
+		schedule.TokenRef != refs[0] || schedule.RequiredAgentID != intent.RequiredAgentID {
+		return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+	}
+	authority := integrationCredentialResolver{store: r.store}
+	if err := authority.requireCurrentSecretReferenceRead(ctx, tenantID, refs[0], schedule.ConfiguredBy); err != nil {
 		return redeemedMaterial{}, err
 	}
 	return r.resolveReferenceNames(ctx, tenantID, refs)

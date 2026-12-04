@@ -183,6 +183,13 @@ func (s *Server) dispatchMDMSyncJob(ctx context.Context, tenantID string, sched 
 			"MDM read disabled: select one exact enrolled network relay before any bearer can be redeemed")
 		return
 	}
+	if strings.TrimSpace(sched.ConfiguredBy) == "" {
+		// C0376: no recorded configurer means nobody's read authority can be
+		// re-checked, so no token is redeemed for this schedule.
+		_ = s.store.MarkMDMPollRun(ctx, tenantID, sched.MDM, time.Now().UTC(),
+			"MDM read paused: this schedule was saved before trstctl recorded who configured it; save it again so its token can be redeemed under that member's read authority")
+		return
+	}
 	pending, err := s.store.HasPendingMDMSyncJob(ctx, tenantID, sched.MDM)
 	if err != nil {
 		s.logger.Warn("mdm relay dispatch: pending check failed",

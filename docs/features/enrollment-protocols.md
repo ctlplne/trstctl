@@ -505,7 +505,12 @@ is `trstctl-cli mdm poll-schedule set --body-file schedule.json`; the readback i
 The JSON body sets `required_agent_id` to the enrolled agent UUID shown in
 `GET /api/v1/agents` or `trstctl-cli agents list`.
 `certs:write` is required to save; read-only operators can still inspect the
-schedule, last run and last error. A saved schedule is configuration, not a
+schedule, last run and last error. trstctl records the member who saved the
+schedule, and every relay attempt (a sync or a device check-in) re-checks that the
+schedule is still enabled and unchanged and that this member can still read the
+token's secret before the token is opened; if not, the attempt gets nothing. A
+schedule saved before this was recorded is paused with a last error asking for
+it to be saved again. A saved schedule is configuration, not a
 completed relay read or proof that any certificate was installed. Check the last
 run and each device trace before treating the MDM estate as observed.
 

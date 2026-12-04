@@ -966,6 +966,17 @@ exclusion lists. They reject a CIDR or address range whose addresses multiplied
 by unique ports would exceed the 10,000-target command budget before building
 the target list. Exclusion rules do not increase that budget.
 
+### Who a source's credentials are read as
+
+A source that names `secret://` references (an SSH collection credential, an AD CS
+bind password) records the member who last saved it. When a network relay asks for
+those credentials, trstctl checks that each reference is still in the saved
+configuration and that this member can still read the secret; if they have lost
+`secrets:read`, their role or a restricted-environment grant, the relay gets nothing
+and the run fails. A member who can read the secrets saves the source again to
+resume. A source saved before trstctl recorded this redeems no credential until it
+is saved again.
+
 ### Discovery source kinds, one shape
 
 Eight more source kinds follow an identical pattern: create a source with a `kind` and

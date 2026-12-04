@@ -21,12 +21,16 @@ import (
 // JSON so source-specific connectors can carry references without the store
 // learning secret shapes; API validation forbids inline secret values.
 type DiscoverySource struct {
-	ID                      string
-	TenantID                string
-	Kind                    string
-	Name                    string
-	Config                  json.RawMessage
-	PreparationAuthorized   bool
+	ID                    string
+	TenantID              string
+	Kind                  string
+	Name                  string
+	Config                json.RawMessage
+	PreparationAuthorized bool
+	// ConfiguredBy is the member whose save the current declaration is
+	// (C0376). It is written by the projector and read only through
+	// DiscoverySourceReferenceAuthority.
+	ConfiguredBy            string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 	ProjectionEventID       string
@@ -223,8 +227,8 @@ func (s *Store) ApplyDiscoverySourceUpsertedTx(ctx context.Context, tx pgx.Tx, s
 	err := tx.QueryRow(ctx,
 		`INSERT INTO discovery_sources
 		      (id, tenant_id, kind, name, config, preparation_authorized, created_at, updated_at,
-		       projection_event_id, projection_event_sequence)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
+		       projection_event_id, projection_event_sequence, configured_by)
+		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $12)
 		 ON CONFLICT ON CONSTRAINT discovery_sources_pkey DO UPDATE
 		      SET kind = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
@@ -242,6 +246,10 @@ func (s *Store) ApplyDiscoverySourceUpsertedTx(ctx context.Context, tx pgx.Tx, s
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
 		          ) THEN EXCLUDED.preparation_authorized ELSE discovery_sources.preparation_authorized END,
+		          configured_by = CASE WHEN $11 OR (
+		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
+		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
+		          ) THEN EXCLUDED.configured_by ELSE discovery_sources.configured_by END,
 		          updated_at = CASE WHEN $11 OR (
 		              EXCLUDED.projection_event_sequence > discovery_sources.projection_event_sequence
 		              AND discovery_sources.projection_event_id IS DISTINCT FROM EXCLUDED.projection_event_id
@@ -258,7 +266,7 @@ func (s *Store) ApplyDiscoverySourceUpsertedTx(ctx context.Context, tx pgx.Tx, s
 		 RETURNING id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at,
 		           COALESCE(projection_event_id, ''), projection_event_sequence`,
 		src.ID, src.TenantID, src.Kind, src.Name, normalizeJSON(src.Config), src.PreparationAuthorized, src.CreatedAt, src.UpdatedAt,
-		src.ProjectionEventID, eventSequence, manualWrite).
+		src.ProjectionEventID, eventSequence, manualWrite, src.ConfiguredBy).
 		Scan(&applied.ID, &applied.TenantID, &applied.Kind, &applied.Name, &applied.Config, &applied.PreparationAuthorized,
 			&applied.CreatedAt, &applied.UpdatedAt, &applied.ProjectionEventID, &appliedSequence)
 	if err != nil {
@@ -828,6 +836,19 @@ func (s *Store) GetDiscoverySource(ctx context.Context, tenantID, id string) (Di
 			   FROM discovery_sources WHERE tenant_id = $1 AND id = $2`, tenantID, id), &out)
 	})
 	return out, err
+}
+
+// DiscoverySourceReferenceAuthority returns the member who last saved a
+// source and the configuration they saved (C0376): a relay redeems a
+// credential the source names only while that member can still read it.
+func (s *Store) DiscoverySourceReferenceAuthority(ctx context.Context, tenantID, id string) (string, json.RawMessage, error) {
+	var configuredBy string
+	var config json.RawMessage
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT configured_by, config FROM discovery_sources WHERE tenant_id = $1 AND id = $2`,
+			tenantID, id).Scan(&configuredBy, &config)
+	})
+	return configuredBy, config, err
 }
 
 // GetDiscoverySourceByName loads the tenant-local identity used by the
