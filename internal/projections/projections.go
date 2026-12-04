@@ -8088,6 +8088,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			if err := p.store.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
 				TenantID: e.TenantID, AgentID: pl.ID, Serial: pl.NewSerial,
 				Fingerprint: pl.NewFingerprint, NotAfter: *pl.NotAfter, EventSeq: e.Sequence,
+				ParentSerial: pl.OldSerial,
 			}); err != nil {
 				return err
 			}

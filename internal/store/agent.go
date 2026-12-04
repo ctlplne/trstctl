@@ -525,6 +525,32 @@ func (s *Store) AgentCertRevoked(ctx context.Context, tenantID, agentID, serial,
 			       AND ((($3 <> '') AND (serial = $3 OR
 			             COALESCE(NULLIF(LTRIM(serial, '0'), ''), '0') = $3)) OR
 			            (fingerprint = $4 AND $4 <> ''))
+			) OR EXISTS (
+			    -- C0296: a certificate renewed from a revoked one is revoked too.
+			    WITH RECURSIVE lineage(serial, fingerprint, parent_serial, depth) AS (
+			        SELECT b.serial, b.fingerprint, b.parent_serial, 0
+			          FROM agent_certificate_bindings b
+			         WHERE b.tenant_id = $1 AND b.agent_id = $2
+			           AND (($3 <> '' AND b.serial = $3) OR ($4 <> '' AND b.fingerprint = $4))
+			        UNION ALL
+			        SELECT p.serial, p.fingerprint, p.parent_serial, l.depth + 1
+			          FROM lineage l
+			          JOIN agent_certificate_bindings p
+			            ON p.tenant_id = $1 AND p.agent_id = $2 AND p.serial = l.parent_serial
+			         WHERE l.parent_serial <> '' AND l.depth < 256
+			    )
+			    SELECT 1 FROM lineage l
+			     WHERE l.depth > 0 AND (
+			        EXISTS (SELECT 1 FROM agent_cert_revocations r
+			                 WHERE r.tenant_id = $1 AND r.agent_id = $2
+			                   AND ((r.selector_type = 'serial' AND
+			                         (r.selector = l.serial OR COALESCE(NULLIF(LTRIM(r.selector, '0'), ''), '0') = l.serial))
+			                     OR (r.selector_type = 'fingerprint' AND r.selector = l.fingerprint)))
+			        OR EXISTS (SELECT 1 FROM agent_removal_commands c
+			                    WHERE c.tenant_id = $1 AND c.agent_id = $2 AND c.kind = 'cert'
+			                      AND (c.serial = l.serial OR COALESCE(NULLIF(LTRIM(c.serial, '0'), ''), '0') = l.serial
+			                           OR c.fingerprint = l.fingerprint))
+			     )
 			)`,
 			tenantID, agentID, serial, fingerprint).Scan(&revoked)
 	})

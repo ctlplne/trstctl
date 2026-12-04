@@ -1159,6 +1159,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	504: true, // TestMigrationDataContentBackfills/0504_ticket_intake_source_starts_unattributed
 	500: true, // TestMigrationDataContentBackfills/0500_api_token_minter_starts_unattributed
 	554: true, // TestMigrationDataContentBackfills/0554_api_token_minted_via_starts_empty
+	558: true, // TestMigrationDataContentBackfills/0558_agent_certificate_binding_parent_starts_empty
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2601,6 +2602,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0505_notification_channels_start_unattributed", testMigration0505NotificationChannelsStartUnattributed)
 	t.Run("0504_ticket_intake_source_starts_unattributed", testMigration0504TicketIntakeSourceStartsUnattributed)
 	t.Run("0554_api_token_minted_via_starts_empty", testMigration0554APITokenMintedViaStartsEmpty)
+	t.Run("0558_agent_certificate_binding_parent_starts_empty", testMigration0558AgentCertificateBindingParentStartsEmpty)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -4088,6 +4090,35 @@ func testMigration0554APITokenMintedViaStartsEmpty(t *testing.T) {
 			}
 			if rows != want || !empty {
 				t.Fatalf("0554 invented historical minting credentials: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+func testMigration0558AgentCertificateBindingParentStartsEmpty(t *testing.T) {
+	const stable = `SELECT tenant_id::text, agent_id::text, serial, fingerprint,
+		not_after::text, event_seq::text
+		FROM agent_certificate_bindings ORDER BY tenant_id, agent_id, serial`
+	runPopulatedDefaultMigrationHarness(t, 558, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO agent_certificate_bindings
+					(tenant_id, agent_id, serial, fingerprint, not_after, event_seq)
+					VALUES ($1,$2,$3,$4,'2026-12-01T00:00:00Z'::timestamptz,$5)`,
+					tenantID, fmt.Sprintf("55800000-0000-4000-8000-%012d", i+1),
+					fmt.Sprintf("0%d", i+1), strings.Repeat(fmt.Sprintf("%x", i+1), 64), i+1); err != nil {
+					t.Fatalf("seed pre-0558 binding for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(parent_serial = '')
+				FROM agent_certificate_bindings WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !empty {
+				t.Fatalf("0558 invented certificate lineage: rows=%d want=%d empty=%t", rows, want, empty)
 			}
 		})
 }
