@@ -95,6 +95,7 @@ func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 
 func (e *Enumerator) listARNs(ctx context.Context) ([]string, error) {
 	var arns []string
+	var guard cloudcert.PageGuard
 	next := ""
 	for {
 		payload := map[string]any{"MaxItems": 100}
@@ -116,6 +117,9 @@ func (e *Enumerator) listARNs(ctx context.Context) ([]string, error) {
 		}
 		for _, s := range resp.CertificateSummaryList {
 			arns = append(arns, s.CertificateArn)
+		}
+		if err := guard.Next(len(resp.CertificateSummaryList), resp.NextToken); err != nil {
+			return nil, err
 		}
 		if resp.NextToken == "" {
 			break

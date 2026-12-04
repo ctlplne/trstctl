@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -39,14 +40,17 @@ import (
 // stdin, and nothing it runs may read the rest of it.
 
 // sshAccountInventoryScript prints framed sections; a file it cannot read is
-// named as unreadable rather than skipped.
+// named as unreadable rather than skipped. C0401: the content of sudoers and
+// authorized keys files is written by host users, so every content line is
+// bounded (head -c, cut -b) and prefixed "| "; the parser reads a line
+// without the prefix as framing and a prefixed one only as content.
 const sshAccountInventoryScript = `LC_ALL=C; export LC_ALL
 echo '=== passwd'; getent passwd
 echo '=== group'; getent group
 echo '=== sudoers'
 for f in /etc/sudoers /etc/sudoers.d/*; do
   [ -f "$f" ] || continue
-  if [ -r "$f" ]; then echo "--- $f"; cat "$f"; echo; else echo "--- $f unreadable"; fi
+  if [ -r "$f" ]; then echo "--- $f"; head -c 262144 "$f" | cut -b1-16384 | sed 's/^/| /'; echo; else echo "--- $f unreadable"; fi
 done
 sshd_config_lines() {
   [ -r /etc/ssh/sshd_config ] || return 0
@@ -115,7 +119,7 @@ echo '=== keys'
     { for (i = 1; i <= NF; i++) { f = expand($i); if (!(f in seen)) { seen[f] = 1; print f } } }' |
   while IFS= read -r f; do
     [ -e "$f" ] || continue
-    if [ -r "$f" ]; then echo "--- $name"; cat "$f"; echo; else echo "--- $name unreadable"; fi
+    if [ -r "$f" ]; then echo "--- $name"; head -c 65536 "$f" | cut -b1-16384 | sed 's/^/| /'; echo; else echo "--- $name unreadable"; fi
   done
 done
 echo '=== sudo-list'
@@ -231,18 +235,44 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return l.buf.Write(p)
 }
 
+// sshInventorySectionOrder is the fixed order of the script's sections; the
+// parser accepts each once and in this order (C0401).
+var sshInventorySectionOrder = map[string]int{"passwd": 1, "group": 2, "sudoers": 3, "sshd": 4, "keys": 5, "sudo-list": 6, "end": 7}
+
+// sshInventoryContentPrefix marks a line of a host file's content (C0401).
+const sshInventoryContentPrefix = "| "
+
+// sshInventoryMaxLine bounds one line; a longer one is skipped, not fatal.
+const sshInventoryMaxLine = 64 << 10
+
 // parseSSHAccountInventory reads the framed sections; authorized keys are
 // reduced to type and fingerprint here and their bytes dropped.
 func parseSSHAccountInventory(raw []byte) (SSHAccountInventory, error) {
 	var inv SSHAccountInventory
 	section, ended, listed := "", false, ""
+	last := 0
+	accounts := map[string]bool{}
 	var sudoers *SSHSudoersFile
 	var keys *SSHAccountKeys
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 64<<10), 64<<10)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if name, ok := strings.CutPrefix(line, "=== "); ok {
+	reader := bufio.NewReaderSize(bytes.NewReader(raw), sshInventoryMaxLine)
+	for !ended {
+		line, err := readInventoryLine(reader)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return SSHAccountInventory{}, errors.New("account inventory output is malformed")
+		}
+		if line == nil {
+			continue // an over-long line is skipped, not a failed scan
+		}
+		text := string(line)
+		if name, ok := strings.CutPrefix(text, "=== "); ok {
+			order, known := sshInventorySectionOrder[name]
+			if !known || order <= last {
+				return SSHAccountInventory{}, errors.New("account inventory output is malformed")
+			}
+			last = order
 			section, sudoers, keys, listed = name, nil, nil, ""
 			if name == "end" {
 				ended = true
@@ -251,7 +281,7 @@ func parseSSHAccountInventory(raw []byte) (SSHAccountInventory, error) {
 		}
 		switch section {
 		case "sudo-list":
-			if account, ok := strings.CutPrefix(line, "--- "); ok {
+			if account, ok := strings.CutPrefix(text, "--- "); ok {
 				if inv.SudoList == nil {
 					inv.SudoList = map[string][]string{}
 				}
@@ -262,55 +292,85 @@ func parseSSHAccountInventory(raw []byte) (SSHAccountInventory, error) {
 				}
 				continue
 			}
-			if listed != "" && strings.TrimSpace(line) != "" {
-				inv.SudoList[listed] = append(inv.SudoList[listed], line)
+			if listed != "" && strings.TrimSpace(text) != "" {
+				inv.SudoList[listed] = append(inv.SudoList[listed], text)
 			}
 		case "sshd":
-			if files, ok := strings.CutPrefix(line, "files "); ok {
+			if files, ok := strings.CutPrefix(text, "files "); ok {
 				inv.KeyFiles = strings.Fields(files)
-			} else if line == "command" {
+			} else if text == "command" {
 				inv.KeysCommand = true
 			}
 		case "passwd":
-			if line != "" {
-				inv.Passwd = append(inv.Passwd, line)
+			if text != "" {
+				inv.Passwd = append(inv.Passwd, text)
+				name, _, _ := strings.Cut(text, ":")
+				accounts[name] = true
 			}
 		case "group":
-			if line != "" {
-				inv.Group = append(inv.Group, line)
+			if text != "" {
+				inv.Group = append(inv.Group, text)
 			}
 		case "sudoers":
-			if path, ok := strings.CutPrefix(line, "--- "); ok {
+			if content, ok := strings.CutPrefix(text, sshInventoryContentPrefix); ok {
+				if sudoers != nil && content != "" {
+					sudoers.Lines = append(sudoers.Lines, content)
+				}
+				continue
+			}
+			if path, ok := strings.CutPrefix(text, "--- "); ok {
 				readable := !strings.HasSuffix(path, " unreadable")
 				inv.Sudoers = append(inv.Sudoers, SSHSudoersFile{Path: strings.TrimSuffix(path, " unreadable"), Readable: readable})
 				sudoers = &inv.Sudoers[len(inv.Sudoers)-1]
-				continue
-			}
-			if sudoers != nil && line != "" {
-				sudoers.Lines = append(sudoers.Lines, line)
 			}
 		case "keys":
-			if account, ok := strings.CutPrefix(line, "--- "); ok {
+			if content, ok := strings.CutPrefix(text, sshInventoryContentPrefix); ok {
+				if keys == nil || strings.TrimSpace(content) == "" || strings.HasPrefix(strings.TrimSpace(content), "#") {
+					continue
+				}
+				public, _, options, _, err := ssh.ParseAuthorizedKey([]byte(content))
+				if err != nil {
+					continue
+				}
+				keys.Keys = append(keys.Keys, SSHAuthorizedKey{Type: public.Type(), Fingerprint: ssh.FingerprintSHA256(public), Restricted: len(options) > 0})
+				continue
+			}
+			if account, ok := strings.CutPrefix(text, "--- "); ok {
 				readable := !strings.HasSuffix(account, " unreadable")
-				inv.Keys = append(inv.Keys, SSHAccountKeys{Account: strings.TrimSuffix(account, " unreadable"), Readable: readable})
+				name := strings.TrimSuffix(account, " unreadable")
+				if !accounts[name] {
+					keys = nil // a record for an account the host does not have
+					continue
+				}
+				inv.Keys = append(inv.Keys, SSHAccountKeys{Account: name, Readable: readable})
 				keys = &inv.Keys[len(inv.Keys)-1]
-				continue
 			}
-			if keys == nil || strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
-				continue
-			}
-			public, _, options, _, err := ssh.ParseAuthorizedKey([]byte(line))
-			if err != nil {
-				continue
-			}
-			keys.Keys = append(keys.Keys, SSHAuthorizedKey{Type: public.Type(), Fingerprint: ssh.FingerprintSHA256(public), Restricted: len(options) > 0})
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return SSHAccountInventory{}, errors.New("account inventory output is malformed")
 	}
 	if !ended {
 		return SSHAccountInventory{}, errors.New("account inventory output is incomplete")
 	}
 	return inv, nil
+}
+
+// readInventoryLine returns the next line without its newline, or nil for a
+// line longer than the bound (consumed and dropped).
+func readInventoryLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		for errors.Is(err, bufio.ErrBufferFull) {
+			_, err = r.ReadSlice('\n')
+		}
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if err == io.EOF && len(line) == 0 {
+		return nil, io.EOF
+	}
+	return bytes.TrimSuffix(line, []byte("\n")), nil
 }

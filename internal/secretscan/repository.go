@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -309,6 +312,90 @@ func credentialGitConfig(cloneURL string, cred *RepositoryCredential) ([]string,
 // GIT_CONFIG_COUNT/KEY/VALUE, which keeps values out of its arguments (OD-1:
 // the clone credential's header travels that way, never in argv).
 func runGit(ctx context.Context, dir string, config []string, args ...string) error {
+	// N0244: a clone or fetch that grows its checkout past the bound is
+	// stopped; the remote chooses how much data it sends.
+	if watch := gitGrowthDir(dir, args); watch != "" {
+		var stop func() bool
+		ctx, stop = watchDirGrowth(ctx, watch, maxRepositoryCheckoutBytes, repositoryGrowthPoll)
+		defer func() { stop() }()
+		err := runGitUnbounded(ctx, dir, config, args...)
+		if err != nil && stop() {
+			return ErrRepositoryTooLarge
+		}
+		return err
+	}
+	return runGitUnbounded(ctx, dir, config, args...)
+}
+
+// maxRepositoryCheckoutBytes bounds what one clone or fetch may write.
+const maxRepositoryCheckoutBytes int64 = 2 << 30
+
+const repositoryGrowthPoll = 500 * time.Millisecond
+
+// ErrRepositoryTooLarge is a clone or fetch that outgrew its disk bound.
+var ErrRepositoryTooLarge = errors.New("secretscan: the repository is larger than the scan checkout bound")
+
+// gitGrowthDir names the directory a git command fills, if it fills one.
+func gitGrowthDir(dir string, args []string) string {
+	switch {
+	case len(args) > 0 && args[0] == "clone":
+		return args[len(args)-1]
+	case len(args) > 0 && args[0] == "fetch":
+		return dir
+	}
+	return ""
+}
+
+// watchDirGrowth cancels the returned context when dir holds more than limit
+// bytes. stop ends the watch and reports whether the limit was hit.
+func watchDirGrowth(ctx context.Context, dir string, limit int64, every time.Duration) (context.Context, func() bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var tripped atomic.Bool
+	var once sync.Once
+	go func() {
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if dirBytesExceed(dir, limit) {
+					tripped.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() bool {
+		once.Do(func() { close(done); cancel() })
+		return tripped.Load()
+	}
+}
+
+// dirBytesExceed reports whether the files under dir total more than limit.
+func dirBytesExceed(dir string, limit int64) bool {
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, infoErr := d.Info(); infoErr == nil {
+			total += info.Size()
+		}
+		if total > limit {
+			return errors.New("over")
+		}
+		return nil
+	})
+	return total > limit
+}
+
+func runGitUnbounded(ctx context.Context, dir string, config []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git/gitleaks binaries over the operator's own repository (CWE-78)
 	// A terminated Git process may have left stdout or stderr open in a child.
 	cmd.WaitDelay = 2 * time.Second

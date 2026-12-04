@@ -748,6 +748,10 @@ func (sp *ServiceProvider) ParseResponse(req *http.Request, possibleRequestIDs [
 	return sp.parseResponseHTTP(req, possibleRequestIDs)
 }
 
+// MaxArtifactResponseBytes bounds the SOAP reply an artifact resolution
+// accepts (C0418), the size of an inbound SAMLResponse.
+const MaxArtifactResponseBytes = 2 << 20
+
 func (sp *ServiceProvider) handleArtifactRequest(ctx context.Context, artifactID string, possibleRequestIDs []string) (*Assertion, error) {
 	retErr := &InvalidResponseError{Now: TimeNow()}
 
@@ -789,9 +793,14 @@ func (sp *ServiceProvider) handleArtifactRequest(ctx context.Context, artifactID
 		retErr.PrivateErr = fmt.Errorf("Error during artifact resolution: HTTP status %d (%s)", response.StatusCode, response.Status)
 		return nil, retErr
 	}
-	responseBody, err := io.ReadAll(response.Body)
+	// C0418: the IdP's reply is bounded like an inbound SAMLResponse.
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, MaxArtifactResponseBytes+1))
 	if err != nil {
 		retErr.PrivateErr = fmt.Errorf("Error during artifact resolution: %s", err)
+		return nil, retErr
+	}
+	if len(responseBody) > MaxArtifactResponseBytes {
+		retErr.PrivateErr = fmt.Errorf("Error during artifact resolution: the reply exceeds %d bytes", MaxArtifactResponseBytes)
 		return nil, retErr
 	}
 	assertion, err := sp.ParseXMLArtifactResponse(responseBody, possibleRequestIDs, artifactResolveRequest.ID, *req.URL)

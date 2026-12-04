@@ -139,6 +139,7 @@ func (e *Enumerator) matches(s secretSummary) bool {
 func (e *Enumerator) listSecrets(ctx context.Context) ([]secretSummary, error) {
 	next := e.withAPIVersion(e.cfg.VaultURL + "/secrets")
 	var out []secretSummary
+	var guard cloudcert.PageGuard // N0163
 	for next != "" {
 		raw, err := e.get(ctx, next)
 		if err != nil {
@@ -165,6 +166,9 @@ func (e *Enumerator) listSecrets(ctx context.Context) ([]secretSummary, error) {
 				ID: s.ID, Name: shortName(s.ID), Tags: s.Tags, Enabled: s.Attributes.Enabled,
 				CreatedAt: s.Attributes.Created, UpdatedAt: s.Attributes.Updated, ContentType: s.ContentType,
 			})
+		}
+		if err := guard.Next(len(resp.Value), resp.NextLink); err != nil {
+			return nil, err
 		}
 		next = resp.NextLink
 	}

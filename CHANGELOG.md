@@ -3774,6 +3774,15 @@
 
 
 
+- Privileged account discovery marks every line of a host's authorized keys and sudoers files as content and accepts each report section once, in order, so a host user's file can no longer forge accounts, key records or sudo rights, and one over-long line no longer fails the scan. (C0401)
+- Bypass detection counts only sshd-tagged log lines, reads the journal for the sshd processes, and fails the run when a report is truncated or no sign-in source on the host is readable, instead of reporting none. (C0402, N0144)
+- Reconcile flags a delegated edge CA leaf that carries an otherName or directoryName identity; the delegated CA's constraints still cover DNS, IP, email and URI names only. (C0404)
+- The SSH CLI output reader used for network devices and the vCenter shell stops when the session ends instead of staying blocked on unread output. (C0405)
+- A recovered CMS decoder panic no longer carries a stack trace into error messages and audit events, and CMS signer chains are verified at the current time, not at the signer's chosen signing time. (N0143, M0037)
+- ACME orders whose authorizations do not match the requested names are refused or not recorded. (C0407)
+- SAML artifact replies are limited to 2 MiB and a future-dated IdP logout request is refused; a replay record for logout request IDs still needs a table. (C0418, M0042)
+- A scanned repository's gitleaks config can no longer drop default rules or add a global allowlist; a repository clone is stopped above 2 GiB; oversized service account keys are not parsed for validity checks; a verified third-party artifact can be re-hashed after the scan. (N0060, N0244, N0245, M0055)
+- Certificate Transparency monitoring passes over an unparseable entry, matches a parent wildcard, bounds the entries and bytes it reads, and reports closed failure reasons; sweeps judge a resolved hostname by the reserved-range rules; cloud, secret-store, key, KMS and load-balancer enumerations stop at page, item and depth bounds; OAuth grants refuse dot-segment identifiers. (N0164, N0166, N0167, M0046, C0553, N0158, N0160, N0163, N0168, N0171)
 - A factory device's first boot over ACME is checked again at finalize, and a first-boot record for a device that already enrolled with another request no longer replaces its operational certificate. (C0455)
 - Turning on `protocols.acme_eab.required` now also stops accounts registered earlier without a binding: they are refused new orders and finalization until they register again with one. (C0454)
 - Subject erasure now also covers events stored under another spelling of the tenant's UUID (for example upper-case), and attestation audit events are stored under the canonical spelling. (N0188)

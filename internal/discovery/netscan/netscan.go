@@ -344,7 +344,7 @@ func New(sink Sink, opts ...Option) *Scanner {
 		o(&cfg)
 	}
 	if cfg.dialControl != nil && !cfg.injected {
-		dial := tlsprobe.WithDialControl(cfg.dialControl)
+		dial := tlsprobe.WithDialControl(reservedRangeControl(cfg.allowRFC1918, cfg.allowLoopback, cfg.dialControl))
 		cfg.prober = func(ctx context.Context, addr string) (certinfo.Info, error) { return leafProbe(ctx, addr, dial) }
 		cfg.chainProber = func(ctx context.Context, addr string) (certinfo.Info, KeyObservation, error) {
 			return chainProbe(ctx, addr, dial)
@@ -504,4 +504,25 @@ func (m *MemorySink) All() []Found {
 	out := make([]Found, len(m.found))
 	copy(out, m.found)
 	return out
+}
+
+// reservedRangeControl applies the scan's reserved-range policy to the address
+// a dial actually resolved to (C0553): a hostname target is judged like a
+// literal IP, with the same RFC1918 and loopback toggles, and the ranges no
+// toggle lifts stay blocked. next, the caller's control, runs after it.
+func reservedRangeControl(allowRFC1918, allowLoopback bool, next func(network, address string, c syscall.RawConn) error) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return errors.New("scan: unreadable dial address")
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !(allowLoopback && ip.IsLoopback()) && netsec.BlockedIPWithOptions(ip, netsec.BlockedIPOptions{AllowRFC1918: allowRFC1918}) {
+			return fmt.Errorf("scan: resolved address is in a blocked reserved range")
+		}
+		if next != nil {
+			return next(network, address, c)
+		}
+		return nil
+	}
 }

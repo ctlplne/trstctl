@@ -73,13 +73,44 @@ func TestScanConfigUsesBoundedRepositorySnapshot(t *testing.T) {
 		t.Fatal("scanner config has no repository snapshot")
 	}
 	got, err := os.ReadFile(snapshot) // #nosec G304,G703 -- reads the snapshot created by this test
-	if err != nil || !bytes.Equal(got, content) {
+	// N0060: the snapshot is the sanitized admitted config.
+	if err != nil || !bytes.Equal(got, sanitizeRepositoryGitleaksConfig(content)) || !strings.Contains(string(got), "id = 'sample'") {
 		t.Fatalf("snapshot = %q, %v; want admitted config", got, err)
 	}
 	cleanup()
 	for _, removed := range []string{path, snapshot} {
 		if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) { // #nosec G703 -- checks the test-owned temporary files
 			t.Fatalf("temporary scanner config still exists: %q, %v", removed, err)
+		}
+	}
+}
+
+// N0060: a repository's config cannot drop the default rules or allowlist the
+// run: its snapshot always extends the defaults and carries no global
+// allowlist or disabledRules, while its own rules and their allowlists stay.
+func TestN0060RepositoryConfigCannotWeakenTheScan(t *testing.T) {
+	repo := t.TempDir()
+	content := "title = 'mine'\n\n[allowlist]\npaths = ['x']\n\n[[allowlists]]\nregexes = ['x']\n\n" +
+		"[extend]\nuseDefault = false\n\n[[rules]]\nid = 'sample'\nregex = 'x'\n\n[[rules.allowlists]]\nregexes = ['y']\n"
+	if err := os.WriteFile(filepath.Join(repo, ".gitleaks.toml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := loadRepositoryGitleaksConfig(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.HasPrefix(got, "[extend]\nuseDefault = true\n") {
+		t.Fatalf("the snapshot does not extend the defaults:\n%s", got)
+	}
+	for _, banned := range []string{"[allowlist]", "[[allowlists]]", "useDefault = false"} {
+		if strings.Contains(got, banned) {
+			t.Fatalf("the snapshot keeps %q:\n%s", banned, got)
+		}
+	}
+	for _, kept := range []string{"title = 'mine'", "id = 'sample'", "[[rules.allowlists]]"} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("the snapshot lost %q:\n%s", kept, got)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -105,19 +106,10 @@ func runCLI(ctx context.Context, target SSHAccountTarget, user string, auth []ss
 		return nil, errors.New("network device CLI: the device refused a shell")
 	}
 	chunks := make(chan []byte, 16)
-	go func() {
-		defer close(chunks)
-		for {
-			buf := make([]byte, 4096)
-			n, err := stdout.Read(buf)
-			if n > 0 {
-				chunks <- buf[:n]
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	// C0405: the reader stops when runCLI returns, even with output unread.
+	done := make(chan struct{})
+	defer close(done)
+	go pumpCLIOutput(stdout, chunks, done)
 	var transcript bytes.Buffer
 	if err := awaitPrompt(ctx, chunks, &transcript, initialPrompt); err != nil {
 		secret.Wipe(transcript.Bytes())
@@ -170,6 +162,27 @@ func awaitPrompt(ctx context.Context, chunks <-chan []byte, transcript *bytes.Bu
 			}
 			transcript.Write(chunk)
 			secret.Wipe(chunk)
+		}
+	}
+}
+
+// pumpCLIOutput copies r to chunks until r ends or done closes (C0405);
+// a send nobody receives no longer pins the goroutine and its buffer.
+func pumpCLIOutput(r io.Reader, chunks chan<- []byte, done <-chan struct{}) {
+	defer close(chunks)
+	for {
+		buf := make([]byte, 4096)
+		n, err := r.Read(buf)
+		if n > 0 {
+			select {
+			case chunks <- buf[:n]:
+			case <-done:
+				secret.Wipe(buf[:n])
+				return
+			}
+		}
+		if err != nil {
+			return
 		}
 	}
 }

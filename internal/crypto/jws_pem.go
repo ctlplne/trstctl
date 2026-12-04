@@ -16,7 +16,7 @@ import (
 // (RS256). The key is held locked while it signs and destroyed afterwards; the
 // JOSE alg follows the key (RS256 for RSA, ES256/384/512 for EC).
 func SignJWTWithPEMKey(privateKeyPEM []byte, kid string, claims any) (string, error) {
-	block, rest := pem.Decode(bytes.TrimSpace(privateKeyPEM))
+	block, rest := decodeBoundedPEMKey(privateKeyPEM)
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 || len(block.Headers) != 0 {
 		return "", errors.New("crypto: the JWT signing key must be one unencrypted PEM block")
 	}
@@ -33,7 +33,7 @@ func SignJWTWithPEMKey(privateKeyPEM []byte, kid string, claims any) (string, er
 // given as one unencrypted PEM block, for an API that names the signing key by
 // its public key's fingerprint (Snowflake's key-pair JWT issuer).
 func PublicKeyDERFromPEMKey(privateKeyPEM []byte) ([]byte, error) {
-	block, rest := pem.Decode(bytes.TrimSpace(privateKeyPEM))
+	block, rest := decodeBoundedPEMKey(privateKeyPEM)
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 || len(block.Headers) != 0 {
 		return nil, errors.New("crypto: the private key must be one unencrypted PEM block")
 	}
@@ -52,7 +52,7 @@ func PublicKeyDERFromPEMKey(privateKeyPEM []byte) ([]byte, error) {
 // held locked while it signs and destroyed afterwards; a non-RSA key is
 // refused.
 func SignRSASHA256WithPEMKey(privateKeyPEM, message []byte) ([]byte, error) {
-	block, rest := pem.Decode(bytes.TrimSpace(privateKeyPEM))
+	block, rest := decodeBoundedPEMKey(privateKeyPEM)
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 || len(block.Headers) != 0 {
 		return nil, errors.New("crypto: the signing key must be one unencrypted PEM block")
 	}
@@ -73,7 +73,7 @@ func SignRSASHA256WithPEMKey(privateKeyPEM, message []byte) ([]byte, error) {
 // SignJWTWithPEMKeyBytes is the byte-backed API for gateway authentication.
 // The parsed private key is locked during signing and destroyed before return.
 func SignJWTWithPEMKeyBytes(privateKeyPEM []byte, kid string, claims any) ([]byte, error) {
-	block, rest := pem.Decode(bytes.TrimSpace(privateKeyPEM))
+	block, rest := decodeBoundedPEMKey(privateKeyPEM)
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 || len(block.Headers) != 0 {
 		return nil, errors.New("crypto: the JWT signing key must be one unencrypted PEM block")
 	}
@@ -91,7 +91,7 @@ func SignJWTWithPEMKeyBytes(privateKeyPEM []byte, kid string, claims any) ([]byt
 // key it reads from a reference without holding it (P15-L2: trstctl
 // DKIM-signs its own ACME challenge mail).
 func WithPEMKeySigner(privateKeyPEM []byte, use func(DigestSigner) error) error {
-	block, rest := pem.Decode(bytes.TrimSpace(privateKeyPEM))
+	block, rest := decodeBoundedPEMKey(privateKeyPEM)
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 || len(block.Headers) != 0 {
 		return errors.New("crypto: the signing key must be one unencrypted PEM block")
 	}
@@ -102,4 +102,19 @@ func WithPEMKeySigner(privateKeyPEM []byte, use func(DigestSigner) error) error 
 	}
 	defer signer.Destroy()
 	return use(signer)
+}
+
+// maxPEMKeyBytes bounds a private key PEM before it is parsed (N0245): an
+// RSA-4096 PKCS#8 key is under 4 KiB, and a scanned or tenant-supplied file
+// chooses its own size.
+const maxPEMKeyBytes = 16 << 10
+
+// decodeBoundedPEMKey is pem.Decode over the trimmed input, refusing one
+// larger than maxPEMKeyBytes as no block.
+func decodeBoundedPEMKey(privateKeyPEM []byte) (*pem.Block, []byte) {
+	trimmed := bytes.TrimSpace(privateKeyPEM)
+	if len(trimmed) > maxPEMKeyBytes {
+		return nil, nil
+	}
+	return pem.Decode(trimmed)
 }

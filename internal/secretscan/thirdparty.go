@@ -68,6 +68,36 @@ type ThirdPartyScanConfig struct {
 type ArtifactSignatureEvidence struct {
 	Verified        bool   `json:"signature_verified"`
 	SignerKeySHA256 string `json:"signer_key_sha256,omitempty"`
+
+	// artifactDigest is the SHA-256 the signature was verified over (M0055).
+	artifactDigest []byte
+}
+
+// ErrArtifactChangedDuringScan reports an artifact whose bytes are no longer
+// the ones its signature was verified over.
+var ErrArtifactChangedDuringScan = errors.New("secretscan: the artifact changed after its signature was verified")
+
+// ConfirmUnchanged re-hashes the artifact after the scan and refuses the run
+// if it is no longer what the signature covered (M0055). Evidence that
+// verified nothing has nothing to confirm. An artifact swapped and swapped
+// back between the two hashes is not detected; copying the verified bytes
+// into a private directory before scanning closes that and needs the caller
+// to scan the copy.
+func (e ArtifactSignatureEvidence) ConfirmUnchanged(ctx context.Context, artifactPath string, files ThirdPartyArtifactAccess) error {
+	if !e.Verified || len(e.artifactDigest) == 0 {
+		return nil
+	}
+	if files == nil {
+		return errors.New("secretscan: root-confined artifact file access is unavailable")
+	}
+	digest, err := files.HashLocalRegular(ctx, artifactPath, maxSignedArtifactBytes)
+	if err != nil {
+		return fmt.Errorf("secretscan: re-read regular artifact: %w", err)
+	}
+	if !bytes.Equal(digest, e.artifactDigest) {
+		return ErrArtifactChangedDuringScan
+	}
+	return nil
 }
 
 // ErrArtifactSignatureRequired reports a source that requires a provider
@@ -123,7 +153,7 @@ func VerifyThirdPartyArtifactSignature(ctx context.Context, cfg ThirdPartyScanCo
 	if err := verifyDetachedArtifactDigest(pub, digest, sigRaw); err != nil {
 		return ArtifactSignatureEvidence{}, fmt.Errorf("secretscan: artifact signature verification failed: %w", err)
 	}
-	return ArtifactSignatureEvidence{Verified: true, SignerKeySHA256: boundarycrypto.SHA256Hex(pub.DER)}, nil
+	return ArtifactSignatureEvidence{Verified: true, SignerKeySHA256: boundarycrypto.SHA256Hex(pub.DER), artifactDigest: append([]byte(nil), digest...)}, nil
 }
 
 // verifyDetachedArtifactSignature accepts base64 text or the exact binary

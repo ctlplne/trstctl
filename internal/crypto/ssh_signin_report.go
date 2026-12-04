@@ -33,16 +33,22 @@ var signInAccount = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@\\-]{0,127}$`)
 // sshSignInScript is the Linux and Unix script: the host's UTC offset, then
 // sshd's "Accepted" lines for the named accounts from the journal (since the
 // given time) and from the auth log files, then an end marker. %s is the
-// fixed-string filter arguments, %d the time in Unix seconds.
+// fixed-string filter arguments, %d the time in Unix seconds. C0402: only
+// lines whose syslog tag is sshd count (anchored), the journal is read only
+// for the sshd processes (_COMM), and more than 5000 matches print a
+// "=== truncated N" marker that fails the report instead of being dropped.
 const sshSignInScript = `LC_ALL=C; export LC_ALL
 echo "=== tz $(date +%%z)"
-signins() { grep -E 'sshd(-session)?\[[0-9]+\]: Accepted ' | grep -F %s | tail -n 5000; }
+signins() { grep -E '^([^ ]+|[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}) [^ ]+ sshd(-session)?\[[0-9]+\]: Accepted ' | grep -F %s | awk '{ n++; if (n <= 5000) print } END { if (n > 5000) print "=== truncated " n }'; }
 echo '=== journal'
 if command -v journalctl >/dev/null 2>&1; then
-  journalctl -q --no-pager -o short-iso-precise --since '@%d' 2>/dev/null | signins
+  if journalctl -q --no-pager --system -n 1 -o cat 2>/dev/null | head -c 1 | grep -q .; then echo '=== readable journal'; else echo '=== unreadable journal'; fi
+  journalctl -q --no-pager -o short-iso-precise --since '@%d' _COMM=sshd _COMM=sshd-session 2>/dev/null | signins
 fi
 for f in /var/log/auth.log /var/log/secure; do
-  [ -r "$f" ] || continue
+  [ -e "$f" ] || continue
+  if [ ! -r "$f" ]; then echo "=== unreadable file $f"; continue; fi
+  echo "=== readable file $f"
   echo "=== file $f"
   signins < "$f"
 done
@@ -57,7 +63,10 @@ const sshWindowsSignInScript = "$ErrorActionPreference = 'Stop'\n" +
 	"$accounts = @(%s)\n" +
 	"$since = [DateTime]::Parse('%s', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)\n" +
 	"Write-Output '=== windows'\n" +
-	"Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=$since.ToLocalTime()} -ErrorAction SilentlyContinue | ForEach-Object {\n" +
+	"try { $events = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=$since.ToLocalTime()} -ErrorAction Stop) }\n" +
+	"catch { $events = @(); if ($_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*') { Write-Output '=== unreadable security'; Write-Output '=== end'; exit 0 } }\n" +
+	"Write-Output '=== readable security'\n" +
+	"$events | ForEach-Object {\n" +
 	"  $x = [xml]$_.ToXml(); $d = @{}\n" +
 	"  foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = [string]$n.'#text' }\n" +
 	"  if ($accounts -contains $d['TargetUserName']) {\n" +
@@ -134,8 +143,29 @@ func ReadSSHSignInReport(ctx context.Context, target SSHAccountTarget, adminPKCS
 	if err := session.Run(command); err != nil {
 		return nil, errors.New("the sign-in report failed on the host")
 	}
+	// N0144: a host whose sign-in sources could not be read is a failed
+	// read, not an empty one.
+	if target.Windows {
+		if bytes.Contains(out.Bytes(), []byte("=== unreadable security")) {
+			return nil, ErrSignInNotReadable
+		}
+	} else if !bytes.Contains(out.Bytes(), []byte("=== readable ")) {
+		return nil, ErrSignInNotReadable
+	}
+	if sshSignInTruncated.Match(out.Bytes()) {
+		return nil, errors.New("the sign-in report was truncated: more sign-ins than one report carries")
+	}
 	return out.Bytes(), nil
 }
+
+// ErrSignInNotReadable is a host whose administrator could read none of its
+// sign-in sources (system journal, auth log, Windows Security log) (N0144).
+var ErrSignInNotReadable = errors.New("the sign-in report could not read any sign-in source on the host: the administrator needs read access to the system journal, the auth log or the Security log")
+
+// sshSignInTruncated is the marker the script prints when it dropped matches
+// (C0402); a log line cannot equal it, since every printed line is an sshd
+// "Accepted" line.
+var sshSignInTruncated = regexp.MustCompile(`(?m)^=== truncated [0-9]+\r?$`)
 
 type signInLimitedBuffer struct {
 	buf   *bytes.Buffer

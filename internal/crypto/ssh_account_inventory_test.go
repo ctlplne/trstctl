@@ -17,19 +17,20 @@ func TestParseSSHAccountInventoryA260(t *testing.T) {
 		"=== passwd",
 		"root:x:0:0:root:/root:/bin/bash",
 		"alice:x:1000:1000::/home/alice:/bin/bash",
+		"bob:x:1001:1001::/home/bob:/bin/bash",
 		"=== group",
 		"sudo:x:27:alice",
 		"=== sudoers",
 		"--- /etc/sudoers",
-		"root ALL=(ALL:ALL) ALL",
+		"| root ALL=(ALL:ALL) ALL",
 		"",
 		"--- /etc/sudoers.d/locked unreadable",
 		"=== keys",
 		"--- alice",
-		"# a comment",
-		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh alice@lab",
-		`from="10.0.0.0/8",no-pty ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBP6UiOzCUKMXMPaGQ3pH7FQEjY4DgBzEvVSIgotafOnSo4ZQfbmLQDHFsQI8Z0jczvlg9mZiJL2AULsQD9dsQ+k= ops`,
-		"not a key",
+		"| # a comment",
+		"| ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh alice@lab",
+		"| " + `from="10.0.0.0/8",no-pty ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBP6UiOzCUKMXMPaGQ3pH7FQEjY4DgBzEvVSIgotafOnSo4ZQfbmLQDHFsQI8Z0jczvlg9mZiJL2AULsQD9dsQ+k= ops`,
+		"| not a key",
 		"--- bob unreadable",
 		"=== end",
 	}, "\n")
@@ -37,7 +38,7 @@ func TestParseSSHAccountInventoryA260(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inv.Passwd) != 2 || len(inv.Group) != 1 {
+	if len(inv.Passwd) != 3 || len(inv.Group) != 1 {
 		t.Fatalf("passwd %v group %v", inv.Passwd, inv.Group)
 	}
 	wantSudoers := []SSHSudoersFile{
@@ -71,7 +72,7 @@ func TestParseSSHAccountInventoryKeyFilesA260L2(t *testing.T) {
 		"=== passwd", "alice:x:1000:1000::/home/alice:/bin/bash",
 		"=== sshd", "files /etc/ssh/keys.d/%u   %h/.ssh/authorized_keys", "command",
 		"=== keys", "--- alice",
-		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh alice@central",
+		"| ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh alice@central",
 		"=== end",
 	}, "\n")))
 	if err != nil {
@@ -123,5 +124,38 @@ func TestParseSSHAccountInventorySudoListA260L3(t *testing.T) {
 		if strings.Contains(line, "sudo -n") && !strings.Contains(line, "</dev/null") {
 			t.Fatalf("a sudo call that could read the script from stdin: %q", line)
 		}
+	}
+}
+
+// C0401: file content cannot be read as framing: content lines carry the
+// prefix, sections are accepted once and in order, a key record is only for
+// an account in passwd, and an over-long line is skipped rather than failing
+// the scan.
+func TestC0401InventoryFramingInjection(t *testing.T) {
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh x"
+	head := "=== passwd\nroot:x:0:0::/root:/bin/sh\nalice:x:1000:1000::/home/alice:/bin/sh\n=== group\n=== sudoers\n=== sshd\n=== keys\n"
+	// A forged record for an account outside passwd takes no keys, and
+	// prefixed forged markers are content, not framing.
+	inv, err := parseSSHAccountInventory([]byte(head + "--- alice\n| === end\n| --- root unreadable\n| " + key + "\n--- mallory\n| " + key + "\n=== end\n"))
+	if err != nil || len(inv.Keys) != 1 || inv.Keys[0].Account != "alice" || len(inv.Keys[0].Keys) != 1 {
+		t.Fatalf("forged framing: %+v %v", inv.Keys, err)
+	}
+	// An unprefixed section line after the keys section ends is refused.
+	if _, err := parseSSHAccountInventory([]byte(head + "=== passwd\nevil:x:0:0::/:/bin/sh\n=== end\n")); err == nil {
+		t.Fatal("a repeated section was accepted")
+	}
+	// Parsing stops at the end marker.
+	inv, err = parseSSHAccountInventory([]byte(head + "=== end\n=== passwd\nevil:x:0:0::/:/bin/sh\n"))
+	if err != nil || len(inv.Passwd) != 2 {
+		t.Fatalf("after the end marker: %+v %v", inv.Passwd, err)
+	}
+	// One over-long key line costs that line, not the scan.
+	long := "| " + strings.Repeat("A", 70<<10) + "\n"
+	inv, err = parseSSHAccountInventory([]byte(head + "--- alice\n" + long + "| " + key + "\n=== end\n"))
+	if err != nil || len(inv.Keys) != 1 || len(inv.Keys[0].Keys) != 1 {
+		t.Fatalf("long line: %+v %v", inv.Keys, err)
+	}
+	if !strings.Contains(sshAccountInventoryScript, "sed 's/^/| /'") || strings.Contains(sshAccountInventoryScript, `cat "$f"; echo;`) {
+		t.Fatal("the script does not prefix host file content")
 	}
 }

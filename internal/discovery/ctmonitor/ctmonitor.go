@@ -408,6 +408,17 @@ func DomainMatch(certName, watched string) bool {
 	if name == "" || w == "" {
 		return false
 	}
+	wildcard := strings.HasPrefix(name, "*.")
 	name = strings.TrimPrefix(name, "*.")
-	return name == w || strings.HasSuffix(name, "."+w)
+	if name == w || strings.HasSuffix(name, "."+w) {
+		return true
+	}
+	// N0166: *.example.com also covers the watched host api.example.com,
+	// exactly one label below the wildcard's base.
+	if wildcard {
+		if label, ok := strings.CutSuffix(w, "."+name); ok && label != "" && !strings.Contains(label, ".") {
+			return true
+		}
+	}
+	return false
 }

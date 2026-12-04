@@ -65,6 +65,7 @@ func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 	base := fmt.Sprintf("%s/v1/projects/%s/locations/%s/certificates", e.cfg.Endpoint, e.cfg.Project, e.cfg.Location)
 	pageToken := ""
 	var out []cloudcert.Found
+	var guard cloudcert.PageGuard
 	for {
 		u := base
 		if pageToken != "" {
@@ -97,6 +98,9 @@ func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 				return nil, fmt.Errorf("gcmdisc: inspect %s: %w", c.Name, err)
 			}
 			out = append(out, cloudcert.Found{Provider: e.Name(), ResourceID: c.Name, Location: e.cfg.Location, Cert: info, Raw: []byte(c.PemCertificate)})
+		}
+		if err := guard.Next(len(page.Certificates), page.NextPageToken); err != nil {
+			return nil, err
 		}
 		if page.NextPageToken == "" {
 			break

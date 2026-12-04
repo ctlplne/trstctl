@@ -20,9 +20,9 @@ package crypto
 // error instead of crashing the process. The parser must not panic on any input.
 
 import (
+	"crypto/x509"
 	"errors"
-	"fmt"
-	"runtime/debug"
+	"time"
 
 	"github.com/smallstep/pkcs7"
 )
@@ -42,13 +42,28 @@ var errPKCS7Panic = errors.New("crypto: CMS/PKCS7 decoder panicked on malformed 
 func safeParsePKCS7(der []byte) (p7 *pkcs7.PKCS7, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			// Capture the stack into the structured error so a recovered
-			// dependency panic is still diagnosable, without leaking the raw
-			// (attacker-controlled) input. The stack is dropped by callers that
-			// only inspect err.Error()/errors.Is; %+v surfaces it when needed.
+			// N0143: the error carries the sentinel only. The panic value and
+			// stack can name library internals and travel to API problem
+			// details and audit events, so neither is put in the error.
 			p7 = nil
-			err = fmt.Errorf("%w: %v\n%s", errPKCS7Panic, r, debug.Stack())
+			err = errPKCS7Panic
 		}
 	}()
 	return pkcs7.Parse(der)
+}
+
+// cmsVerifyNow is the time a CMS signer chain is verified at (M0037); tests
+// replace it.
+var cmsVerifyNow = time.Now
+
+// safeVerifyWithChain verifies p7 against pool at the current time, never at
+// the signer-chosen signingTime (M0037), converting a panic in the CMS
+// verifier into the same sentinel (N0143).
+func safeVerifyWithChain(p7 *pkcs7.PKCS7, pool *x509.CertPool) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errPKCS7Panic
+		}
+	}()
+	return p7.VerifyWithChainAtTime(pool, cmsVerifyNow())
 }

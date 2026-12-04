@@ -152,7 +152,11 @@ func New(cfg Config) (*Reader, error) {
 func (r *Reader) Keys(ctx context.Context) ([]Key, error) {
 	var ids []string
 	marker := ""
-	for {
+	// N0160: stop at a page bound and at a repeated marker, so a page with no
+	// keys that claims to be truncated cannot spin the loop.
+	const maxListPages = 1000
+	seenMarkers := map[string]struct{}{}
+	for pages := 1; ; pages++ {
 		in := map[string]any{"Limit": 1000}
 		if marker != "" {
 			in["Marker"] = marker
@@ -177,6 +181,10 @@ func (r *Reader) Keys(ctx context.Context) ([]Key, error) {
 		if !page.Truncated || page.NextMarker == "" {
 			break
 		}
+		if _, repeated := seenMarkers[page.NextMarker]; repeated || pages >= maxListPages {
+			return nil, fmt.Errorf("awskms: ListKeys did not end within its bounds")
+		}
+		seenMarkers[page.NextMarker] = struct{}{}
 		marker = page.NextMarker
 	}
 	sort.Strings(ids)

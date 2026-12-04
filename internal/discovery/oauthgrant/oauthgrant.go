@@ -203,6 +203,13 @@ func normalizeGrant(grant Grant) (Finding, error) {
 	}
 
 	principal := strings.TrimSpace(grant.Principal)
+	// N0171: app_id and principal end up as path segments of a provider API
+	// call, where "." and ".." and control characters change the target.
+	for _, id := range []string{appID, principal} {
+		if id == "." || id == ".." || strings.IndexFunc(id, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			return Finding{}, errors.New("app_id and principal must not be a dot segment or contain control characters")
+		}
+	}
 	ref := principal
 	if ref == "" {
 		ref = provider + "/" + appID + "/" + resource

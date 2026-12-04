@@ -382,7 +382,7 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		// out for every identifier at once when the window closes. Recording
 		// nothing for it meant the console showed an empty panel, which reads
 		// as "no problems" and is the opposite of the truth.
-		d.observeReusedOrder(ctx, req.TenantID, order)
+		d.observeReusedOrder(ctx, req.TenantID, order, dnsNames)
 	}
 	finalizationStarted = true
 	der, _, err := d.client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
@@ -441,7 +441,7 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 	}
 	orderURL := order.URI
 	if order.Status == acme.StatusReady || order.Status == acme.StatusValid {
-		d.observeReusedOrder(ctx, tenantID, order)
+		d.observeReusedOrder(ctx, tenantID, order, dnsNames)
 		return nil
 	}
 	if err := d.fulfill(ctx, tenantID, order, dnsNames); err != nil {
@@ -463,13 +463,25 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 // authority has already approved because a follow-up read failed would trade a
 // working certificate for a log line. A fetch that fails records nothing, which
 // is honest — absence of an observation, not a fabricated one.
-func (d *Driver) observeReusedOrder(ctx context.Context, tenantID string, order *acme.Order) {
+func (d *Driver) observeReusedOrder(ctx context.Context, tenantID string, order *acme.Order, requested []string) {
 	if d.observer == nil {
+		return
+	}
+	// C0407: only authorizations for the names this order asked for are
+	// recorded; the authority's own list does not name the identifiers.
+	asked := make(map[string]struct{}, len(requested))
+	for _, name := range requested {
+		asked[canonicalIdentifier(name)] = struct{}{}
+	}
+	if len(order.AuthzURLs) > len(asked) {
 		return
 	}
 	for _, authzURL := range order.AuthzURLs {
 		authz, err := d.client.GetAuthorization(ctx, authzURL)
 		if err != nil {
+			continue
+		}
+		if _, ok := asked[canonicalIdentifier(identifierOf(authz))]; !ok {
 			continue
 		}
 		d.observe(ctx, tenantID, DVOutcome{
@@ -489,6 +501,9 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 	asked := make(map[string]struct{}, len(requested))
 	for _, name := range requested {
 		asked[canonicalIdentifier(name)] = struct{}{}
+	}
+	if len(order.AuthzURLs) > len(asked) {
+		return fmt.Errorf("acmekey: the authority listed %d authorizations for an order of %d names", len(order.AuthzURLs), len(asked))
 	}
 	for _, authzURL := range order.AuthzURLs {
 		authz, err := d.client.GetAuthorization(ctx, authzURL)

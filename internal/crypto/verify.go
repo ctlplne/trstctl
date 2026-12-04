@@ -332,7 +332,7 @@ func verifyCMSSignature(p7DER []byte, rootsDER [][]byte) (content []byte, signer
 		}
 		pool.AddCert(c)
 	}
-	if err := p7.VerifyWithChain(pool); err != nil {
+	if err := safeVerifyWithChain(p7, pool); err != nil {
 		return nil, nil, fmt.Errorf("crypto: CMS verification failed: %w", err)
 	}
 	signer = p7.GetOnlySigner()

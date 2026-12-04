@@ -83,7 +83,8 @@ func (e *Enumerator) Name() string { return "hashicorp-vault" }
 // Enumerate recursively inventories KV v2 metadata. It reads the value-bearing
 // data path only when InspectContent was explicitly enabled.
 func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudsecret.Found, error) {
-	paths, err := e.listRecursive(ctx, e.cfg.PathPrefix)
+	budget := &listBudget{}
+	paths, err := e.listRecursive(ctx, e.cfg.PathPrefix, 0, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -147,16 +148,45 @@ func (e *Enumerator) readMetadata(ctx context.Context, path string) (secretMetad
 	}, nil
 }
 
-func (e *Enumerator) listRecursive(ctx context.Context, prefix string) ([]string, error) {
+// listBudget bounds one recursive listing (N0163): the server chooses how deep
+// and how wide its key tree is.
+type listBudget struct {
+	lists, keys int
+	visited     map[string]struct{}
+}
+
+const (
+	maxVaultListDepth = 32
+	maxVaultLists     = 5000
+	maxVaultKeys      = 50000
+)
+
+func (e *Enumerator) listRecursive(ctx context.Context, prefix string, depth int, budget *listBudget) ([]string, error) {
+	if depth > maxVaultListDepth {
+		return nil, fmt.Errorf("vaultkv: the key tree is deeper than %d levels; narrow the path prefix", maxVaultListDepth)
+	}
+	if budget.visited == nil {
+		budget.visited = map[string]struct{}{}
+	}
+	if _, seen := budget.visited[prefix]; seen {
+		return nil, fmt.Errorf("vaultkv: the key tree lists a path twice; narrow the path prefix")
+	}
+	budget.visited[prefix] = struct{}{}
+	if budget.lists++; budget.lists > maxVaultLists {
+		return nil, fmt.Errorf("vaultkv: the key tree needs more than %d list calls; narrow the path prefix", maxVaultLists)
+	}
 	keys, err := e.listKeys(ctx, prefix)
 	if err != nil {
 		return nil, err
+	}
+	if budget.keys += len(keys); budget.keys > maxVaultKeys {
+		return nil, fmt.Errorf("vaultkv: the key tree holds more than %d keys; narrow the path prefix", maxVaultKeys)
 	}
 	var out []string
 	for _, key := range keys {
 		if strings.HasSuffix(key, "/") {
 			childPrefix := joinVaultPath(prefix, strings.TrimSuffix(key, "/"))
-			child, err := e.listRecursive(ctx, childPrefix)
+			child, err := e.listRecursive(ctx, childPrefix, depth+1, budget)
 			if err != nil {
 				return nil, err
 			}

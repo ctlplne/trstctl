@@ -158,6 +158,7 @@ func (e *Enumerator) matches(s secretSummary) bool {
 
 func (e *Enumerator) listSecrets(ctx context.Context) ([]secretSummary, error) {
 	var out []secretSummary
+	var guard cloudcert.PageGuard // N0163
 	next := ""
 	for {
 		payload := map[string]any{"MaxResults": 100}
@@ -194,6 +195,9 @@ func (e *Enumerator) listSecrets(ctx context.Context) ([]secretSummary, error) {
 				Name: s.Name, ARN: s.ARN, Tags: tags, CreatedAt: string(s.CreatedDate),
 				UpdatedAt: string(s.LastChangedDate), RotationEnabled: s.RotationEnabled,
 			})
+		}
+		if err := guard.Next(len(resp.SecretList), resp.NextToken); err != nil {
+			return nil, err
 		}
 		if resp.NextToken == "" {
 			break

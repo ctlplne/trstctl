@@ -68,6 +68,7 @@ func (e *Enumerator) Name() string { return "azure-keyvault" }
 func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 	next := e.cfg.VaultURL + "/certificates?api-version=" + e.cfg.APIVersion
 	var ids []string
+	var guard cloudcert.PageGuard
 	for next != "" {
 		raw, err := e.get(ctx, next)
 		if err != nil {
@@ -84,6 +85,9 @@ func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 		}
 		for _, v := range page.Value {
 			ids = append(ids, v.ID)
+		}
+		if err := guard.Next(len(page.Value), page.NextLink); err != nil {
+			return nil, err
 		}
 		next = page.NextLink
 	}

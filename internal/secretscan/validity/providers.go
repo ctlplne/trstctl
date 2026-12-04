@@ -435,6 +435,10 @@ var (
 	gcpKey            = regexp.MustCompile(`"private_key"\s*:\s*"(-----BEGIN PRIVATE KEY-----[A-Za-z0-9+/=\\ ]+-----END PRIVATE KEY-----(?:\\n)?)"`)
 )
 
+// maxGCPKeyBytes bounds a service account key read from scanned content before
+// it is parsed (N0245); an RSA-2048 key in JSON escaping is about 2 KiB.
+const maxGCPKeyBytes = 16 << 10
+
 // GCPServiceAccountKey finds a Google service-account key file's account and
 // its private key (PEM, the JSON's \n escapes undone) in text; the key is a
 // fresh buffer the caller wipes.
@@ -450,6 +454,9 @@ func GCPServiceAccountKey(text []byte) (email, keyID string, keyPEM []byte, ok b
 		keyID = string(id[1])
 	}
 	escaped := text[k[2]:k[3]]
+	if len(escaped) > maxGCPKeyBytes {
+		return "", "", nil, false
+	}
 	keyPEM = make([]byte, 0, len(escaped))
 	for i := 0; i < len(escaped); i++ {
 		if escaped[i] == '\\' && i+1 < len(escaped) && escaped[i+1] == 'n' {

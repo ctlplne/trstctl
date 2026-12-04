@@ -140,6 +140,9 @@ func (p *ServiceProvider) VerifyLogoutRequest(r *http.Request) (LogoutRequest, e
 		return LogoutRequest{}, errors.New("samlsp: logout request issuer is not the configured IdP")
 	case req.IssueInstant.Add(saml.MaxIssueDelay).Before(now):
 		return LogoutRequest{}, errors.New("samlsp: logout request IssueInstant is too old")
+	case req.IssueInstant.After(now.Add(saml.MaxClockSkew)):
+		// M0042: a future-dated request would stay replayable past the window.
+		return LogoutRequest{}, errors.New("samlsp: logout request IssueInstant is in the future")
 	case req.NotOnOrAfter != nil && !now.Before(*req.NotOnOrAfter):
 		return LogoutRequest{}, errors.New("samlsp: logout request has expired")
 	case req.NameID == nil || strings.TrimSpace(req.NameID.Value) == "":

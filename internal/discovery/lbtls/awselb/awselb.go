@@ -96,6 +96,9 @@ type sslPolicy struct {
 	} `xml:"Ciphers>member"`
 }
 
+// maxLoadBalancers bounds the load balancers one read keeps (N0168).
+const maxLoadBalancers = 10000
+
 // Listeners lists every HTTPS and TLS listener in the Region with its
 // security policy's versions and ciphers, in listener ARN order, at most
 // lbtls.MaxListeners. A listener whose policy is not described is an error:
@@ -111,6 +114,9 @@ func (r *Reader) Listeners(ctx context.Context) ([]lbtls.Listener, error) {
 			return "", err
 		}
 		lbs = append(lbs, page.LoadBalancers...)
+		if len(lbs) > maxLoadBalancers {
+			return "", fmt.Errorf("more than %d load balancers", maxLoadBalancers)
+		}
 		return page.NextMarker, nil
 	}); err != nil {
 		return nil, err
@@ -122,6 +128,10 @@ func (r *Reader) Listeners(ctx context.Context) ([]lbtls.Listener, error) {
 	var tlsListeners []found
 	policyNames := map[string]bool{}
 	for _, lb := range lbs {
+		// N0168: the listener budget is spent; further calls cannot add any.
+		if len(tlsListeners) >= lbtls.MaxListeners {
+			break
+		}
 		if err := r.paged(ctx, url.Values{"Action": {"DescribeListeners"}, "LoadBalancerArn": {lb.ARN}, "PageSize": {"400"}}, func(raw []byte) (string, error) {
 			var page struct {
 				Listeners  []listener `xml:"DescribeListenersResult>Listeners>member"`

@@ -115,7 +115,11 @@ func (r *Reader) Keys(ctx context.Context) ([]Key, error) {
 	var users []string
 	arns := map[string]string{}
 	marker := ""
-	for {
+	// N0160: a bound endpoint chooses how many pages it serves, so the loop
+	// stops at a page bound, a user bound and a repeated marker.
+	const maxListPages = 1000
+	seenMarkers := map[string]struct{}{}
+	for pages := 1; ; pages++ {
 		params := url.Values{"Action": {"ListUsers"}, "MaxItems": {"1000"}}
 		if marker != "" {
 			params.Set("Marker", marker)
@@ -131,6 +135,10 @@ func (r *Reader) Keys(ctx context.Context) ([]Key, error) {
 		if !page.IsTruncated || page.Marker == "" {
 			break
 		}
+		if _, repeated := seenMarkers[page.Marker]; repeated || pages >= maxListPages || len(users) > MaxKeys*10 {
+			return nil, fmt.Errorf("awsiamkeys: ListUsers did not end within its bounds")
+		}
+		seenMarkers[page.Marker] = struct{}{}
 		marker = page.Marker
 	}
 	sort.Strings(users)

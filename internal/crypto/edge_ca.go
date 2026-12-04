@@ -4,7 +4,9 @@ package crypto
 
 import (
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -57,10 +59,16 @@ type EdgeReportedLeaf struct {
 	IPSANs                []net.IP
 	EmailSANs             []string
 	URISANs               []string
-	ExtKeyUsages          []string
-	NotBefore             time.Time
-	NotAfter              time.Time
-	DER                   []byte
+	// OtherSANTags are the GeneralName tags in the subject alternative name
+	// that are not dNSName, iPAddress, rfc822Name or URI: otherName (0),
+	// x400Address (3), directoryName (4), ediPartyName (5), registeredID (8)
+	// (C0404). Go's parser drops them, and the delegated CA's name
+	// constraints cannot bound them.
+	OtherSANTags []int
+	ExtKeyUsages []string
+	NotBefore    time.Time
+	NotAfter     time.Time
+	DER          []byte
 }
 
 // InspectEdgeReportedLeaf parses a reported leaf and verifies its signature
@@ -96,7 +104,12 @@ func InspectEdgeReportedLeaf(delegationCertDER, leafDER []byte) (EdgeReportedLea
 			onlyCN = false
 		}
 	}
+	otherTags, err := otherSANTags(leaf.Extensions)
+	if err != nil {
+		return EdgeReportedLeaf{}, fmt.Errorf("crypto: parse reported leaf subject alternative names: %w", err)
+	}
 	return EdgeReportedLeaf{
+		OtherSANTags:          otherTags,
 		SerialHex:             leaf.SerialNumber.Text(16),
 		Subject:               leaf.Subject.String(),
 		CommonName:            leaf.Subject.CommonName,
@@ -133,6 +146,9 @@ func CheckEdgeReportedLeaf(c EdgeConstraints, leaf EdgeReportedLeaf) error {
 	}
 	if len(leaf.EmailSANs) != 0 {
 		return edgeError{fmt.Sprintf("crypto: reported edge leaf carries email identities outside the DNS delegation: %v", leaf.EmailSANs)}
+	}
+	if len(leaf.OtherSANTags) != 0 {
+		return edgeError{fmt.Sprintf("crypto: reported edge leaf carries non-DNS name forms (GeneralName tags %v) outside the DNS delegation", leaf.OtherSANTags)}
 	}
 	if len(leaf.ExtKeyUsages) == 0 {
 		return edgeError{"crypto: reported edge leaf has no bounded TLS extended key usage"}
@@ -250,4 +266,37 @@ func MintDelegatedEdgeCA(parentCertDER []byte, parentSigner DigestSigner, childP
 		EKUs:       []string{"serverAuth", "clientAuth"},
 		TTL:        ttl,
 	})
+}
+
+// otherSANTags returns the GeneralName tags of the raw subjectAltName that
+// are none of dNSName (2), iPAddress (7), rfc822Name (1) or URI (6).
+func otherSANTags(exts []pkix.Extension) ([]int, error) {
+	var tags []int
+	for _, ext := range exts {
+		if !ext.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
+			continue
+		}
+		var seq asn1.RawValue
+		if rest, err := asn1.Unmarshal(ext.Value, &seq); err != nil || len(rest) != 0 || !seq.IsCompound || seq.Tag != asn1.TagSequence {
+			return nil, errors.New("malformed subjectAltName")
+		}
+		body := seq.Bytes
+		for len(body) > 0 {
+			var name asn1.RawValue
+			rest, err := asn1.Unmarshal(body, &name)
+			if err != nil {
+				return nil, errors.New("malformed subjectAltName")
+			}
+			body = rest
+			if name.Class != asn1.ClassContextSpecific {
+				return nil, errors.New("malformed subjectAltName")
+			}
+			switch name.Tag {
+			case 1, 2, 6, 7:
+			default:
+				tags = append(tags, name.Tag)
+			}
+		}
+	}
+	return tags, nil
 }

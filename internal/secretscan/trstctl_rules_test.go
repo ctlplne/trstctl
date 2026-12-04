@@ -238,9 +238,11 @@ func TestPinnedGitleaksAloneAndWithTrstctlRulesOverTheTokenCorpusP14L4(t *testin
 	for _, f := range got.Findings {
 		files[strings.TrimSuffix(filepath.Base(f.File), ".env")] = true
 	}
-	if files["trstctl-api-token"] || !files["trstctl-vault-wrapping-token"] || !files["infisical-service-token"] ||
+	// N0060: the repository's global allowlist is dropped, so the token it names
+	// is still found.
+	if !files["trstctl-api-token"] || !files["trstctl-vault-wrapping-token"] || !files["infisical-service-token"] ||
 		got.RulesActive != GitleaksDefaultRulesActive+TrstctlRulesActive {
-		t.Fatalf("with the repository's own config: %d rules, files %v; want its allowlist kept and trstctl's rules applied", got.RulesActive, files)
+		t.Fatalf("with the repository's own config: %d rules, files %v; want its global allowlist ignored and trstctl's rules applied", got.RulesActive, files)
 	}
 	t.Log("P14L4_OK")
 }

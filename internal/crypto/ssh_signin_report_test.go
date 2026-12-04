@@ -57,3 +57,45 @@ func TestSSHSignInScriptA274(t *testing.T) {
 		}
 	}
 }
+
+// C0402: the Linux script counts only lines whose syslog tag is sshd, reads
+// the journal only for the sshd processes, and reports truncation instead of
+// silently keeping the tail.
+func TestC0402SignInScriptAnchored(t *testing.T) {
+	script, err := SSHSignInScript(false, []string{"orders-single"}, time.Unix(1794074400, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"grep -E '^(", "_COMM=sshd _COMM=sshd-session", "=== truncated"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("the script lacks %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "tail -n 5000") {
+		t.Fatal("the script silently keeps only the last 5000 lines")
+	}
+	if !sshSignInTruncated.MatchString("=== journal\n=== truncated 6000\n=== end\n") ||
+		sshSignInTruncated.MatchString("2026-11-07T18:00:00+0000 h sshd[1]: Accepted publickey for a from 1.2.3.4 port 1 ssh2\n") {
+		t.Fatal("the truncation marker is not recognized exactly")
+	}
+}
+
+// N0144: the Linux script marks each source readable or unreadable, and the
+// Windows script stops treating an access error as "no events".
+func TestN0144SignInScriptReportsUnreadableSources(t *testing.T) {
+	script, err := SSHSignInScript(false, []string{"a"}, time.Unix(1794074400, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"=== readable journal", "=== unreadable journal", "=== unreadable file $f", "=== readable file $f"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("the script lacks %q", want)
+		}
+	}
+	if strings.Contains(sshWindowsSignInScript, "SilentlyContinue") || !strings.Contains(sshWindowsSignInScript, "=== unreadable security") {
+		t.Fatal("the Windows script hides an unreadable Security log")
+	}
+	if ErrSignInNotReadable == nil {
+		t.Fatal("no not-readable error")
+	}
+}

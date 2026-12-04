@@ -125,6 +125,7 @@ func (e *Enumerator) listSecrets(ctx context.Context) ([]secretEntry, error) {
 	base := e.cfg.Endpoint + "/v1/projects/" + url.PathEscape(e.cfg.Project) + "/secrets"
 	pageToken := ""
 	var out []secretEntry
+	var guard cloudcert.PageGuard // N0163
 	for {
 		u, err := url.Parse(base)
 		if err != nil {
@@ -156,6 +157,9 @@ func (e *Enumerator) listSecrets(ctx context.Context) ([]secretEntry, error) {
 		}
 		for _, s := range resp.Secrets {
 			out = append(out, secretEntry{Name: s.Name, Labels: s.Labels, CreatedAt: s.CreateTime, ExpiresAt: s.ExpireTime})
+		}
+		if err := guard.Next(len(resp.Secrets), resp.NextPageToken); err != nil {
+			return nil, err
 		}
 		if resp.NextPageToken == "" {
 			break

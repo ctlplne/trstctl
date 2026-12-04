@@ -867,7 +867,45 @@ func loadRepositoryGitleaksConfig(ctx context.Context, targetPath string) (strin
 	if err := validateRepositoryGitleaksConfig(data); err != nil {
 		return "", nil, err
 	}
-	return path, data, nil
+	return path, sanitizeRepositoryGitleaksConfig(data), nil
+}
+
+// sanitizeRepositoryGitleaksConfig keeps what a scanned repository may add to
+// a scan (N0060): its own rules and their own allowlists. The result always
+// extends the pinned defaults, and its global allowlists, its [extend] table
+// and its disabledRules are dropped, so repository content cannot switch off
+// a default rule or hide a finding of the default or trstctl rules.
+func sanitizeRepositoryGitleaksConfig(data []byte) []byte {
+	var out strings.Builder
+	out.WriteString("[extend]\nuseDefault = true\n\n")
+	table, drop := "", false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") {
+			header := strings.Map(func(r rune) rune {
+				if r == ' ' || r == '\t' || r == '\r' {
+					return -1
+				}
+				return r
+			}, strings.TrimSpace(strings.SplitN(line, "#", 2)[0]))
+			table = strings.ToLower(strings.Trim(header, "[]"))
+			drop = table == "extend" || table == "allowlist" || table == "allowlists" ||
+				strings.HasPrefix(table, "allowlist.") || strings.HasPrefix(table, "allowlists.") ||
+				strings.HasPrefix(table, "extend.")
+		}
+		if !drop && table == "" {
+			key := strings.ToLower(strings.TrimSpace(strings.SplitN(line, "=", 2)[0]))
+			if strings.HasPrefix(key, "allowlist") || strings.HasPrefix(key, "extend") || strings.HasPrefix(key, "disabledrules") {
+				continue
+			}
+		}
+		if drop {
+			continue
+		}
+		out.WriteString(raw)
+		out.WriteByte('\n')
+	}
+	return []byte(out.String())
 }
 
 func validateRepositoryGitleaksConfig(data []byte) error {

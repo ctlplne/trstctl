@@ -54,6 +54,9 @@ type Entry struct {
 	// keeps (Part 4); neither is stored.
 	AuthorityKeyID string
 	DER            []byte
+	// Unparsed marks an entry the log served that this parser could not read
+	// (N0164): it carries only its index, so a monitor can step over it.
+	Unparsed bool
 }
 
 // ParseSTH parses a get-sth response body.
@@ -73,6 +76,19 @@ func ParseSTH(body []byte) (STH, error) {
 // ParseEntries parses a get-entries response body. start is the log index of the
 // first entry, so each returned Entry carries its absolute index.
 func ParseEntries(start int64, body []byte) ([]Entry, error) {
+	return parseEntries(start, body, 0, false)
+}
+
+// ParseEntriesWindow parses a get-entries body for a window of at most max
+// entries (N0167: more is refused before any entry is decoded) and tolerates a
+// single bad entry (N0164): one the parser cannot read comes back as an Entry
+// with Unparsed set, so a monitor can pass it instead of failing its whole
+// batch. A body that is not a get-entries document is still an error.
+func ParseEntriesWindow(start int64, body []byte, max int) ([]Entry, error) {
+	return parseEntries(start, body, max, true)
+}
+
+func parseEntries(start int64, body []byte, max int, lenient bool) ([]Entry, error) {
 	var raw struct {
 		Entries []struct {
 			LeafInput string `json:"leaf_input"`
@@ -83,26 +99,44 @@ func ParseEntries(start int64, body []byte) ([]Entry, error) {
 		return nil, fmt.Errorf("ctlog: parse entries: %w", err)
 	}
 
+	if max > 0 && len(raw.Entries) > max {
+		return nil, fmt.Errorf("ctlog: the log returned %d entries for a window of %d", len(raw.Entries), max)
+	}
 	out := make([]Entry, 0, len(raw.Entries))
 	for i, je := range raw.Entries {
 		index := start + int64(i)
-		leaf, err := base64.StdEncoding.DecodeString(je.LeafInput)
+		entry, err := decodeEntry(index, je.LeafInput, je.ExtraData)
 		if err != nil {
-			return nil, fmt.Errorf("ctlog: entry %d: decode leaf_input: %w", index, err)
+			if lenient {
+				out = append(out, Entry{Index: index, Unparsed: true})
+				continue
+			}
+			return nil, err
 		}
-		extra, err := base64.StdEncoding.DecodeString(je.ExtraData)
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+func decodeEntry(index int64, leafInput, extraData string) (Entry, error) {
+	{
+		leaf, err := base64.StdEncoding.DecodeString(leafInput)
 		if err != nil {
-			return nil, fmt.Errorf("ctlog: entry %d: decode extra_data: %w", index, err)
+			return Entry{}, fmt.Errorf("ctlog: entry %d: decode leaf_input: %w", index, err)
+		}
+		extra, err := base64.StdEncoding.DecodeString(extraData)
+		if err != nil {
+			return Entry{}, fmt.Errorf("ctlog: entry %d: decode extra_data: %w", index, err)
 		}
 		der, precert, err := leafCertDER(leaf, extra)
 		if err != nil {
-			return nil, fmt.Errorf("ctlog: entry %d: %w", index, err)
+			return Entry{}, fmt.Errorf("ctlog: entry %d: %w", index, err)
 		}
 		info, err := certinfo.Inspect(der)
 		if err != nil {
-			return nil, fmt.Errorf("ctlog: entry %d: inspect certificate: %w", index, err)
+			return Entry{}, fmt.Errorf("ctlog: entry %d: inspect certificate: %w", index, err)
 		}
-		out = append(out, Entry{
+		return Entry{
 			Index:             index,
 			Subject:           info.Subject,
 			Issuer:            info.Issuer,
@@ -115,9 +149,8 @@ func ParseEntries(start int64, body []byte) ([]Entry, error) {
 			Precert:           precert,
 			AuthorityKeyID:    info.AuthorityKeyID,
 			DER:               der,
-		})
+		}, nil
 	}
-	return out, nil
 }
 
 // leafCertDER decodes a MerkleTreeLeaf and returns the DER of the certificate it

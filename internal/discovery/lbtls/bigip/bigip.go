@@ -81,6 +81,9 @@ type virtual struct {
 	} `json:"profilesReference"`
 }
 
+// maxProfiles bounds the client SSL profiles one read keeps (N0168).
+const maxProfiles = 20000
+
 // Listeners lists every virtual server that presents a client SSL profile,
 // one entry per virtual server and profile, in reference order, at most
 // lbtls.MaxListeners.
@@ -96,6 +99,9 @@ func (r *Reader) Listeners(ctx context.Context) ([]lbtls.Listener, error) {
 		}
 		for _, p := range page.Items {
 			profiles[p.FullPath] = p
+		}
+		if len(profiles) > maxProfiles {
+			return "", fmt.Errorf("more than %d client SSL profiles", maxProfiles)
 		}
 		return page.NextLink, nil
 	}); err != nil {
@@ -120,6 +126,9 @@ func (r *Reader) Listeners(ctx context.Context) ([]lbtls.Listener, error) {
 					Port: destinationPort(v.Destination), Protocol: "clientside", Policy: p.FullPath,
 					Protocols: AllowedProtocols(p.TMOptions), Ciphers: cipherString(p)})
 			}
+		}
+		if len(out) >= lbtls.MaxListeners {
+			return "", nil // N0168: the listener budget is spent; stop paging
 		}
 		return page.NextLink, nil
 	}); err != nil {
