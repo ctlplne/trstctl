@@ -53,10 +53,13 @@ func (v TLSALPN01Validator) Validate(ctx context.Context, challengeType, domain,
 	if err != nil {
 		return tlsALPNValidationError{cause: err}
 	}
-	if res.NegotiatedProtocol != tlsprobe.ACMETLSALPNProto {
-		return fmt.Errorf("acme: tls-alpn-01: server did not negotiate %q", tlsprobe.ACMETLSALPNProto)
+	// C0449 (RFC 8737 section 3): acme-tls/1 over TLS 1.2 or newer, a leaf
+	// whose only SAN is the identifier, and one critical acmeIdentifier.
+	digest, err := res.CheckACMETLSALPN01(domain)
+	if err != nil {
+		return fmt.Errorf("acme: tls-alpn-01: %w", err)
 	}
-	if !bytes.Equal(res.ACMEIdentifier, crypto.SHA256Sum([]byte(keyAuth))) {
+	if !bytes.Equal(digest, crypto.SHA256Sum([]byte(keyAuth))) {
 		return fmt.Errorf("acme: tls-alpn-01: acmeIdentifier mismatch")
 	}
 	return nil

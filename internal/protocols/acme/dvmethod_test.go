@@ -93,7 +93,7 @@ func TestDNS01ValidatorFailsClosed(t *testing.T) {
 func TestTLSALPN01ValidatorAcceptsRealHandshake(t *testing.T) {
 	const domain, keyAuth = "host.example", "tok.thumbprint"
 	digest := crypto.SHA256Sum([]byte(keyAuth))
-	srvAddr, closeFn, err := tlsprobe.NewACMEALPNTestServer(digest)
+	srvAddr, closeFn, err := tlsprobe.NewACMEALPNTestServerFor(digest, domain, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestTLSALPN01ValidatorAcceptsRealHandshake(t *testing.T) {
 func TestTLSALPN01ValidatorRejectsWrongDigest(t *testing.T) {
 	const keyAuth = "tok.thumbprint"
 	// Responder presents the digest of a DIFFERENT key authorization.
-	srvAddr, closeFn, err := tlsprobe.NewACMEALPNTestServer(crypto.SHA256Sum([]byte("attacker.thumbprint")))
+	srvAddr, closeFn, err := tlsprobe.NewACMEALPNTestServerFor(crypto.SHA256Sum([]byte("attacker.thumbprint")), "host.example", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +133,36 @@ func TestTLSALPN01ValidatorRejectsMissingALPN(t *testing.T) {
 	}}
 	if err := v.Validate(context.Background(), acmesrv.ChallengeTLSALPN01, "host", "tok", keyAuth); err == nil {
 		t.Fatal("expected rejection when acme-tls/1 was not negotiated, got nil")
+	}
+}
+
+// C0449: RFC 8737 section 3 requires the validation certificate to name only
+// the identifier and to mark acmeIdentifier critical. A responder that holds
+// the right digest but presents another name, or a non-critical extension,
+// is refused.
+func TestTLSALPN01ValidatorRejectsNonConformingCertificateC0449(t *testing.T) {
+	const domain, keyAuth = "host.example", "tok.thumbprint"
+	digest := crypto.SHA256Sum([]byte(keyAuth))
+	for name, tc := range map[string]struct {
+		san      string
+		critical bool
+	}{
+		"other name":   {"other.example", true},
+		"not critical": {domain, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srvAddr, closeFn, err := tlsprobe.NewACMEALPNTestServerFor(digest, tc.san, tc.critical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(closeFn)
+			v := acmesrv.TLSALPN01Validator{Prober: func(ctx context.Context, _ string) (tlsprobe.Result, error) {
+				return tlsprobe.Probe(ctx, srvAddr, tlsprobe.WithALPN(tlsprobe.ACMETLSALPNProto))
+			}}
+			if err := v.Validate(context.Background(), acmesrv.ChallengeTLSALPN01, domain, "tok", keyAuth); err == nil {
+				t.Fatal("expected a non-conforming validation certificate to be refused, got nil")
+			}
+		})
 	}
 }
 
