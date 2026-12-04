@@ -6542,6 +6542,15 @@ effect. The gate is tenant-scoped under per-tenant database isolation,
 recorded as immutable events, and runs on its own bounded worker lane so a
 policy flood fast-rejects rather than starving other subsystems.
 
+Tenant-authored Rego is compiled and evaluated inside the control-plane
+process. Each compile and evaluation has a deadline, a source and input size
+limit, a per-tenant concurrency cap and a restricted set of built-ins (no
+network, no runtime introspection, no range generators), but there is no hard
+memory ceiling per evaluation: a policy that builds very large values inside
+its deadline is bounded by the process's own memory limit. Run the control
+plane under a container or service memory limit, and grant `policy:write` only
+to operators you would trust with that.
+
 Registration-authority (RA) separation and dual-control approval are served.
 The gate enforces the RA scope split: a privileged issue/revoke transition
 requires the `certs:issue` authority, so a `certs:request`-only requester (the
