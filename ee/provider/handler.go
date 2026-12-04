@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/ee/billing"
@@ -1516,6 +1518,7 @@ func writeProviderError(w http.ResponseWriter, err error) {
 	}
 	detail := err.Error()
 	if status == http.StatusInternalServerError {
+		slog.Warn("provider request failed", "code", code, "error", err)
 		// Projection and database diagnostics belong in server logs. A Provider
 		// response must never disclose table names, constraints or credentials.
 		detail = "Provider mutation could not be completed; retry the same command with its original idempotency key."
@@ -1542,9 +1545,25 @@ func providerDatabaseError(err error) bool {
 	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
+	// A canceled request, a closed transaction or connection, and a pgx
+	// sentinel are internal states too, not operator input (C0228).
+	if errors.Is(err, context.Canceled) || errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTxClosed) ||
+		pgconn.Timeout(err) {
+		return true
+	}
 	text := err.Error()
-	return strings.HasPrefix(text, "store: ") || strings.HasPrefix(text, "orchestrator: ") ||
-		strings.Contains(text, "connection refused") || strings.Contains(text, "dial tcp")
+	if strings.HasPrefix(text, "store: ") || strings.HasPrefix(text, "orchestrator: ") {
+		return true
+	}
+	// A datastore error wrapped under this package's own prefix still carries
+	// the datastore's text after the colon.
+	for _, marker := range []string{": store: ", ": orchestrator: ", "connection refused", "dial tcp", "conn closed",
+		"tls: ", "pgx", "SQLSTATE", "violates ", "relation \"", "column \""} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func retryAfterSeconds(err error) int {
