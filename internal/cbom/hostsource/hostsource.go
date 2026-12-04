@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -174,6 +175,9 @@ func parseConfig(path string, data []byte) []cbom.Finding {
 					if c == "" || strings.HasPrefix(c, "!") || strings.HasPrefix(c, "-") || strings.HasPrefix(c, "@") {
 						continue // OpenSSL exclusion/macro, not a cipher in use
 					}
+					if !validCipherName(c) {
+						continue
+					}
 					out = append(out, cbom.Finding{Kind: cbom.AssetHostConfig, Location: path, Cipher: c, Library: "tls-config"})
 				}
 			}
@@ -229,6 +233,13 @@ func configuredProtocols(directive string, tokens []string) []string {
 }
 
 // splitList splits an OpenSSL/nginx cipher or protocol list on ':' and ','.
+// cipherNamePattern is what a cipher or cipher-string name can look like. A
+// token outside it is not reported, so a scan cannot echo arbitrary file text
+// back to the caller (N0100).
+var cipherNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.+=-]{1,128}$`)
+
+func validCipherName(c string) bool { return cipherNamePattern.MatchString(c) }
+
 func splitList(tok string) []string {
 	return strings.FieldsFunc(tok, func(r rune) bool { return r == ':' || r == ',' })
 }

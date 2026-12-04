@@ -182,7 +182,7 @@ func cipherFindings(path, library, list string) []cbom.Finding {
 	var out []cbom.Finding
 	for _, c := range splitList(strings.Trim(list, `"'[] `)) {
 		c = strings.Trim(strings.TrimSpace(c), `"'`)
-		if c == "" || strings.HasPrefix(c, "!") || strings.HasPrefix(c, "-") || strings.HasPrefix(c, "@") {
+		if c == "" || strings.HasPrefix(c, "!") || strings.HasPrefix(c, "-") || strings.HasPrefix(c, "@") || !validCipherName(c) {
 			continue
 		}
 		out = append(out, cbom.Finding{Kind: cbom.AssetHostConfig, Location: path, Cipher: c, Library: library})
