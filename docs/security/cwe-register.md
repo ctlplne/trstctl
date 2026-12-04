@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3774 annotated sites across 35 rules. Each row is
+3782 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (949 sites)
+### G101 — CWE-798 Use of hardcoded credentials (951 sites)
 
 | Location | Reason |
 |---|---|
@@ -405,7 +405,7 @@ not this file.
 | `internal/dns/akamai/akamai_test.go:26` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/dns/cloudflare/cloudflare_test.go:24` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/dns/googledns/googledns_test.go:267` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/dns/ns1/ns1.go:47` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/dns/ns1/ns1.go:48` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/dns/ns1/ns1_test.go:22` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/dns/ultradns/ultradns_test.go:22` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/docsys/hudu/hudu_test.go:18` | a test-only value (CWE-798) |
@@ -610,6 +610,7 @@ not this file.
 | `internal/server/aws_honeytoken_trail_queue_served_test.go:127` | the test's own stand-in session values, not credentials (CWE-798) |
 | `internal/server/azure_keyvault_rollback_served_test.go:32` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/server/azure_workload_identity_served_test.go:26` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/c0164_n0283_ticket_binding_served_test.go:26` | the name of a test-only secret, not a credential (CWE-798) |
 | `internal/server/cloud_access_keys_azure_served_test.go:75` | a credential reference only; no credential value enters the config (CWE-798) |
 | `internal/server/cloud_access_keys_gcp_served_test.go:83` | a credential reference only; no credential value enters the config (CWE-798) |
 | `internal/server/cloud_access_keys_served_test.go:82` | credential references only; no credential value enters the config (CWE-798) |
@@ -752,6 +753,7 @@ not this file.
 | `internal/server/load_balancer_tls_served_test.go:74` | credential references only; no credential value enters the config (CWE-798) |
 | `internal/server/load_balancer_tls_served_test.go:75` | credential references only; no credential value enters the config (CWE-798) |
 | `internal/server/load_balancer_tls_served_test.go:77` | credential references only; no credential value enters the config (CWE-798) |
+| `internal/server/m0055_third_party_swap_served_test.go:41` | fabricated fixture (CWE-798) |
 | `internal/server/managedkeys_cloudkms_served_test.go:30` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/mcp_inventory_validity_served_test.go:218` | closed-shape test metadata naming fields and verdicts, no credential (CWE-798) |
 | `internal/server/mcp_inventory_validity_served_test.go:219` | closed-shape test metadata naming fields and verdicts, no credential (CWE-798) |
@@ -833,7 +835,7 @@ not this file.
 | `internal/server/response_integrations_served_test.go:54` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/review_v2_c2_l2_verify_test.go:32` | test-only fixture value, not a credential (CWE-798) |
 | `internal/server/review_v2_c2_l2_verify_test.go:65` | name of a test-only secret (CWE-798) |
-| `internal/server/review_v2_c2_l2_verify_test.go:218` | test-only secret name (CWE-798) |
+| `internal/server/review_v2_c2_l2_verify_test.go:219` | test-only secret name (CWE-798) |
 | `internal/server/revocation_ldap_served_test.go:37` | a logical fixture name, not secret material (CWE-798). |
 | `internal/server/revocation_ldap_served_test.go:38` | a non-secret reference, not secret material (CWE-798). |
 | `internal/server/rewrap_pending_sync_served_test.go:193` | this is a fixed non-secret idempotency marker in an isolated test |
@@ -939,11 +941,11 @@ not this file.
 | `internal/server/service_account_rotation_native_ad_test.go:37` | protected lab credential-file reference only, never a credential value (CWE-798) |
 | `internal/server/servicenow_binding_rematch_test.go:25` | fabricated fixture reference; no value is real (CWE-798) |
 | `internal/server/servicenow_binding_rematch_test.go:26` | fabricated fixture reference; no value is real (CWE-798) |
-| `internal/server/servicenow_catalog_approvals_served_test.go:63` | the name of a test-only secret, not a credential (CWE-798) |
-| `internal/server/servicenow_two_way_served_test.go:103` | the name of a test-only secret, not a credential (CWE-798) |
-| `internal/server/servicenow_two_way_served_test.go:204` | an env: reference to a test-only value (CWE-798) |
-| `internal/server/servicenow_two_way_served_test.go:221` | an env: reference to a test-only value (CWE-798) |
-| `internal/server/servicenow_two_way_served_test.go:235` | an env: reference to a test-only value (CWE-798) |
+| `internal/server/servicenow_catalog_approvals_served_test.go:66` | the name of a test-only secret, not a credential (CWE-798) |
+| `internal/server/servicenow_two_way_served_test.go:109` | the name of a test-only secret, not a credential (CWE-798) |
+| `internal/server/servicenow_two_way_served_test.go:210` | an env: reference to a test-only value (CWE-798) |
+| `internal/server/servicenow_two_way_served_test.go:227` | an env: reference to a test-only value (CWE-798) |
+| `internal/server/servicenow_two_way_served_test.go:241` | an env: reference to a test-only value (CWE-798) |
 | `internal/server/servicenow_work_notes_served_test.go:70` | the name of a test-only secret, not a credential (CWE-798) |
 | `internal/server/slack_annotation_retry_served_test.go:25` | fabricated fixture credential (CWE-798) |
 | `internal/server/slack_annotation_retry_served_test.go:85` | a credential reference to a fabricated fixture (CWE-798) |
@@ -1171,7 +1173,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (583 sites)
+### G115 — CWE-190 Integer overflow or wraparound (586 sites)
 
 | Location | Reason |
 |---|---|
@@ -1496,7 +1498,7 @@ not this file.
 | `internal/query/adversarial_test.go:52` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/reconcile/stepcasource_test.go:50` | a TCP port from the kernel (CWE-190) |
 | `internal/scancollect/cilogs.go:245` | bounded by maxLogArchiveExpanded above |
-| `internal/secretmigrate/assess.go:354` | bounded by MaxValueBytes (CWE-190) |
+| `internal/secretmigrate/assess.go:361` | bounded by MaxValueBytes (CWE-190) |
 | `internal/server/agentchannel_served_test.go:900` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/audit_archive_download_served_test.go:69` | a test fixture count (CWE-190) |
@@ -1723,6 +1725,9 @@ not this file.
 | `internal/store/upsert_arbiter_race_test.go:94` | small fixture counters (CWE-190) |
 | `internal/store/upsert_arbiter_race_test.go:105` | small fixture counter (CWE-190) |
 | `internal/store/upsert_arbiter_race_test.go:220` | small fixture counter (CWE-190) |
+| `internal/store/workload_attester_trust.go:489` | bounded above (CWE-190) |
+| `internal/store/workload_attester_trust.go:498` | bounded above (CWE-190) |
+| `internal/store/workload_attester_trust.go:510` | bounded above (CWE-190) |
 | `internal/store/workload_jwt_keys.go:36` | bounded to int64 above (CWE-190) |
 | `internal/succession/background/workers_retirement_legacy_test.go:89` | TCP port was checked against [0, 65535] above. |
 | `internal/succession/conformance/int20_fullstack_test.go:559` | source sequence was checked against MaxInt64 above (CWE-190). |
@@ -1937,7 +1942,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:4746` | closed test table list above |
+| `internal/store/migration_content_test.go:4781` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2590,7 +2595,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (880 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (881 sites)
 
 | Location | Reason |
 |---|---|
@@ -3239,6 +3244,7 @@ not this file.
 | `internal/server/idempotency_protection_wiring_test.go:61` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/kmip_client_registration_served_test.go:232` | test-generated TLS material in the test's temp dir (CWE-22) |
 | `internal/server/lab_openldap_test.go:71` | the test's own temp file (CWE-22) |
+| `internal/server/m0055_third_party_swap_served_test.go:47` | test reads its own tempdir path (CWE-22) |
 | `internal/server/machine_session_self_end_served_test.go:207` | the test's own temp file (CWE-22) |
 | `internal/server/mcp_authorization_keycloak_test.go:141` | the test's own TempDir audit log (CWE-22) |
 | `internal/server/outbound_credential_env_census_test.go:294` | the census reads this package's own source files by glob (CWE-22) |
@@ -3295,8 +3301,8 @@ not this file.
 | `internal/server/sdk_registry_install_served_test.go:330` | the test reads what it downloaded under its own temp dir (CWE-22) |
 | `internal/server/sdk_registry_install_served_test.go:348` | the test reads what it installed under its own temp dir (CWE-22) |
 | `internal/server/sdk_registry_install_served_test.go:352` | the test reads what it installed under its own temp dir (CWE-22) |
-| `internal/server/secret_csi_restart_served_test.go:143` | the test's own temp file (CWE-22) |
-| `internal/server/secret_csi_restart_served_test.go:153` | the test's own temp file (CWE-22) |
+| `internal/server/secret_csi_restart_served_test.go:145` | the test's own temp file (CWE-22) |
+| `internal/server/secret_csi_restart_served_test.go:155` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_lease_renew_served_test.go:82` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_lease_renew_served_test.go:105` | the test's own temp file (CWE-22) |
 | `internal/server/secret_render_lease_renew_served_test.go:135` | the test's own temp file (CWE-22) |
@@ -3861,7 +3867,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1439` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:991` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (188 sites)
+### G703 — CWE-22 Path traversal (taint) (190 sites)
 
 | Location | Reason |
 |---|---|
@@ -3977,6 +3983,8 @@ not this file.
 | `internal/server/decoy_files_container_lab_q6o1_test.go:50` | the lab runner's build output (CWE-22) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:70` | disposable lab configuration the kind node reads (CWE-22) |
 | `internal/server/enrollment_relay_served_test.go:54` | the parent test supplies a freshly created public-CA fixture path to this helper process (CWE-22). |
+| `internal/server/m0055_third_party_swap_served_test.go:31` | test-owned temp path |
+| `internal/server/m0055_third_party_swap_served_test.go:56` | test-owned temp path |
 | `internal/server/pam_agent_launcher_served_test.go:38` | the launched agent writes beside the path its own test named (CWE-22) |
 | `internal/server/pam_agent_launcher_served_test.go:47` | the launched agent writes beside the path its own test named (CWE-22) |
 | `internal/server/pam_desktop_served_test.go:187` | one of two fixed owned native fixture credential paths, selected by the test (CWE-22) |
