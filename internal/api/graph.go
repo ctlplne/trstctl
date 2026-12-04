@@ -129,7 +129,10 @@ func (a *API) buildGraph(w http.ResponseWriter, r *http.Request) (*graph.Graph, 
 		a.writeProblem(w, problemUnauthorized())
 		return nil, false
 	}
-	g, err := graph.BuildWith(r.Context(), a.store, tenantID, a.graphOptions(tenantID, graph.BuildOptions{
+	// N0224: the whole-inventory build runs under a deadline.
+	ctx, cancel := context.WithTimeout(r.Context(), costlyReadTimeout)
+	defer cancel()
+	g, err := graph.BuildWith(ctx, a.store, tenantID, a.graphOptions(tenantID, graph.BuildOptions{
 		OmitAccess: graphOmitsAccess(r, tenantID), IncludeSecrets: graphIncludesSecrets(r, tenantID)}))
 	if err != nil {
 		a.writeError(w, err)

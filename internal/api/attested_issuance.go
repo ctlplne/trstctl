@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -235,11 +236,29 @@ func (a *API) writeAttestedIssuanceError(w http.ResponseWriter, err error) bool 
 	case errors.Is(err, ErrAttestedIssuanceUnavailable):
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "attested issuance is not enabled"))
 	case errors.Is(err, ErrAttestedIssuanceInvalid):
-		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrAttestedIssuanceInvalid.Error()+": ")))
+		// N0143: the wrapped text (verifier and parser errors) stays in the log.
+		slog.Warn("attested issuance request invalid", slog.String("error", err.Error()))
+		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, attestedInvalidReason(err)))
 	case errors.Is(err, ErrAttestedIssuanceRejected):
-		a.writeProblem(w, problem.New(http.StatusForbidden, strings.TrimPrefix(err.Error(), ErrAttestedIssuanceRejected.Error()+": ")))
+		slog.Warn("attested issuance rejected", slog.String("error", err.Error()))
+		a.writeProblem(w, problem.New(http.StatusForbidden, "attestation rejected"))
 	default:
 		return false
 	}
 	return true
+}
+
+// attestedInvalidReason maps an invalid-request error to a closed reason.
+func attestedInvalidReason(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "unknown attestation method"):
+		return "the attestation method is not supported"
+	case strings.Contains(msg, "no enabled trust source"):
+		return "no trust source is enabled for the attestation method"
+	case strings.Contains(msg, "public key"):
+		return "the workload public key is invalid"
+	default:
+		return "the attested issuance request is invalid"
+	}
 }

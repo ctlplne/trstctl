@@ -100,6 +100,11 @@ func (a *API) getCustomerAssuranceReport(w http.ResponseWriter, r *http.Request)
 		}
 		days = n
 	}
+	r, done, admitted := a.admitCostlyRead(w, r, "assurance-report", tenantID)
+	if !admitted {
+		return
+	}
+	defer done()
 	now := time.Now().UTC()
 	previous, note := a.previousCustomerAssuranceReport(r.Context(), tenantID, "", time.Time{})
 	report, err := a.customerAssuranceReport(r.Context(), tenantID, now, now.Add(-time.Duration(days)*24*time.Hour), now, previous, note)

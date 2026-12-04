@@ -53,5 +53,20 @@ func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APIToke
 			add(permission)
 		}
 	}
-	return auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: effective, Delegated: rec.Delegated}.Principal(), nil
+	out := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: effective, Delegated: rec.Delegated}.Principal()
+	return withMemberRoleNames(out, roles), nil
+}
+
+// withMemberRoleNames lists the minter's current role names on a token
+// principal as permission-less grants (M0031), so overlay rules keyed on a
+// member's role (ABAC actor_attrs.roles, Vault ACL policies) see the member's
+// tokens too. The grants add no permission; RBAC still rests on the scopes.
+func withMemberRoleNames(p authz.Principal, names []string) authz.Principal {
+	for _, name := range names {
+		if name == "" || name == "api-token" {
+			continue
+		}
+		p.Grants = append(p.Grants, authz.Grant{Role: authz.Role{Name: name}, Scope: authz.Scope{TenantID: p.TenantID}})
+	}
+	return p
 }

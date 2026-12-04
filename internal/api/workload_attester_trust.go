@@ -758,10 +758,12 @@ func validateWorkloadAttesterTrustMaterial(method string, jwks json.RawMessage, 
 		if err := validatePublicCertPEMList(roots); err != nil {
 			return err
 		}
-		if expectedNonce != "" {
-			if _, err := base64.StdEncoding.DecodeString(expectedNonce); err != nil {
-				return errStatus(http.StatusBadRequest, "expected_nonce_base64 must be standard base64")
-			}
+		// C0385: the attestor refuses every quote without a nonce.
+		if expectedNonce == "" {
+			return errStatus(http.StatusBadRequest, "expected_nonce_base64 is required for tpm")
+		}
+		if raw, err := base64.StdEncoding.DecodeString(expectedNonce); err != nil || len(raw) == 0 {
+			return errStatus(http.StatusBadRequest, "expected_nonce_base64 must be non-empty standard base64")
 		}
 	default:
 		return errStatus(http.StatusBadRequest, "method must be one of aws_iid, azure_imds, gcp_iit, github_oidc, k8s_sat, or tpm")

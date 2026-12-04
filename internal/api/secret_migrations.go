@@ -537,6 +537,20 @@ func (a *API) sealSecretMigration(
 	return items, creates, versions, nil
 }
 
+// migrationGrantValid re-checks a staged grant the way putSecretProjectMember
+// does: a bounded subject and only environments that exist in the project.
+func migrationGrantValid(subject string, environments []string, known map[string]bool) bool {
+	if subject = strings.TrimSpace(subject); subject == "" || len(subject) > 256 {
+		return false
+	}
+	for _, env := range environments {
+		if !known[env] {
+			return false
+		}
+	}
+	return true
+}
+
 //trstctl:mutation
 func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Request) {
 	if a.store == nil || a.orch == nil {
@@ -556,9 +570,13 @@ func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Req
 		if err := json.Unmarshal(run.Plan, &plan); err != nil {
 			return 0, nil, err
 		}
-		_, _, members, err := a.store.GetSecretProject(ctx, tenantID, run.Project)
+		_, envs, members, err := a.store.GetSecretProject(ctx, tenantID, run.Project)
 		if err != nil {
 			return 0, nil, err
+		}
+		known := map[string]bool{}
+		for _, env := range envs {
+			known[env.Slug] = true
 		}
 		existing := map[string]bool{}
 		for _, m := range members {
@@ -572,6 +590,11 @@ func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Req
 			// membership yet: one that gained one since the assessment is left
 			// for review rather than overwritten.
 			if perm.Status != secretmigrate.PermissionTranslated || seen[perm.Subject] || existing[perm.Subject] {
+				continue
+			}
+			// N0241: the direct member-grant route's checks apply to a staged
+			// grant too; an invalid one is held, not applied.
+			if !migrationGrantValid(perm.Subject, perm.Environments, known) {
 				continue
 			}
 			seen[perm.Subject] = true

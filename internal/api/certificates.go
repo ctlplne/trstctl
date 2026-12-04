@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/usage"
 )
 
 type certificateIngestRequest struct {
@@ -329,22 +330,44 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 		// the request's owner, location and source label never replace what the
 		// issuance recorded.
 		deploymentLocation := req.DeploymentLocation
+		isNew := true
 		if existing, err := a.store.CertificatesByFingerprints(ctx, tenantID, []string{info.SHA256Fingerprint}); err != nil {
 			return 0, nil, err
 		} else if prior, ok := existing[info.SHA256Fingerprint]; ok {
+			isNew = false
 			ownerID, deploymentLocation, source = preserveIssuedProvenance(prior, ownerID, deploymentLocation, source)
 		}
 		notBefore, notAfter := info.NotBefore, info.NotAfter
 		// Per-feature telemetry (COVER-009): time the served inventory ingest and record
 		// a non-sensitive feature/action/outcome signal (no subject/serial/tenant labels).
 		start := time.Now()
-		c, err := a.orch.RecordCertificate(ctx, tenantID, store.Certificate{
-			OwnerID: ownerID, Subject: info.Subject, SANs: sansOf(info),
-			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
-			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
-			DeploymentLocation: deploymentLocation, Source: source, ObservationOnly: true,
-			CertificateDER: leafDER,
-		})
+		record := func(ctx context.Context) (store.Certificate, error) {
+			return a.orch.RecordCertificate(ctx, tenantID, store.Certificate{
+				OwnerID: ownerID, Subject: info.Subject, SANs: sansOf(info),
+				Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
+				KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
+				DeploymentLocation: deploymentLocation, Source: source, ObservationOnly: true,
+				CertificateDER: leafDER,
+			})
+		}
+		// C0206: a new, unexpired import counts against the tenant's current
+		// certificates, checked and recorded inside the creation fence.
+		var c store.Certificate
+		if isNew && notAfter.After(time.Now()) {
+			err = usage.WithCreationFence(ctx, tenantID, usage.MeterCertificatesCurrent, func(work context.Context) error {
+				if err := usage.AllowCreate(work, tenantID, usage.MeterCertificatesCurrent); err != nil {
+					if errors.Is(err, usage.ErrQuotaExhausted) {
+						return errStatusFrom(http.StatusTooManyRequests, err)
+					}
+					return err
+				}
+				var rerr error
+				c, rerr = record(work)
+				return rerr
+			})
+		} else {
+			c, err = record(ctx)
+		}
 		a.observeFeature("inventory", "ingest", start, err)
 		if err != nil {
 			return 0, nil, err

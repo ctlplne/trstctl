@@ -121,6 +121,11 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r, done, admitted := a.admitCostlyRead(w, r, "risk-scores", tenantID)
+	if !admitted {
+		return
+	}
+	defer done()
 	scores, err := risk.ScoreInventory(r.Context(), a.store, tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -151,6 +156,11 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	r, done, admitted := a.admitCostlyRead(w, r, "risk-contextual", tenantID)
+	if !admitted {
+		return
+	}
+	defer done()
 	priorities, err := risk.ContextualPriorities(r.Context(), a.store, tenantID)
 	if err != nil {
 		a.writeError(w, err)

@@ -134,6 +134,8 @@ type API struct {
 	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
 	migrationAssessActive    map[string]int
+	costlyReadMu             sync.Mutex
+	costlyReadActive         map[string]int
 	denialAudit              *authzDenialAudit
 	gate                     MutationGate
 	abac                     ABACDenyEvaluator
