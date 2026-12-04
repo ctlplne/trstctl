@@ -155,7 +155,18 @@ func TestServedSecretMigrationJourneyA243(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("a secrets:write token applied memberships: %d %v", status, out)
 	}
-	status, out = call(admin, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms", nil)
+	// C0346: the apply names the reviewed plan; a stale digest changes nothing.
+	status, out = call(admin, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms-stale",
+		map[string]any{"plan_digest": strings.Repeat("0", 64)})
+	if status != http.StatusConflict || !strings.Contains(toJSON(out), "plan_stale") {
+		t.Fatalf("a stale digest applied permissions: %d %v", status, out)
+	}
+	status, out = call(admin, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms-nodigest", map[string]any{})
+	if status != http.StatusBadRequest {
+		t.Fatalf("permissions without a digest = %d %v, want 400", status, out)
+	}
+	status, out = call(admin, http.MethodPost, "/api/v1/secrets/migrations/"+id+"/permissions", "a243-perms",
+		map[string]any{"plan_digest": digest})
 	mustStatus(http.StatusOK, status, out, "apply permissions")
 	if applied := toJSON(out["permissions_applied"]); !strings.Contains(applied, "orders-api") || strings.Contains(applied, "billing-batch") {
 		t.Fatalf("applied grants = %s", applied)

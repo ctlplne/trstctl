@@ -267,7 +267,7 @@ export function SecretProjectMigrations({ project }: { project: SecretProject })
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void act(() => api.applySecretMigrationPermissions(run.id), t("secrets.migrate.permissionsFailed"))}
+                onClick={() => void act(() => api.applySecretMigrationPermissions(run.id, run.digest), t("secrets.migrate.permissionsFailed"))}
               >
                 {t("secrets.migrate.applyPermissions")}
               </Button>

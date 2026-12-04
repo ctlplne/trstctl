@@ -108,7 +108,7 @@ func (a *API) secretMigrationRoutes() []route {
 			successCode: "200", mutation: true, perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/migrations/{id}/permissions", opID: "applySecretMigrationPermissions",
 			summary: "Apply the run's translated permissions as project memberships; held ones stay for review",
-			handler: a.applySecretMigrationPermissions, pathParams: id, resSchema: "SecretMigration",
+			handler: a.applySecretMigrationPermissions, pathParams: id, reqSchema: "SecretMigrationPermissionsRequest", resSchema: "SecretMigration",
 			successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "POST", path: "/api/v1/secrets/migrations/{id}/cutover", opID: "cutOverSecretMigration",
 			summary: "Hand the staged secrets' writing to the store once every consumer has read them from it",
@@ -155,8 +155,9 @@ func secretMigrationSchemas() map[string]*Schema {
 			"project": str(), "sources": {Type: "array", Items: source},
 			"permissions": {Type: "array", Items: permission}, "consumers": {Type: "array", Items: consumer},
 		}, "project", "sources"),
-		"SecretMigrationCutOverRequest": object(map[string]*Schema{"no_consumers": {Type: "boolean"}}),
-		"SecretMigrationReissueRequest": object(map[string]*Schema{"names": strs}, "names"),
+		"SecretMigrationPermissionsRequest": object(map[string]*Schema{"plan_digest": str()}, "plan_digest"),
+		"SecretMigrationCutOverRequest":     object(map[string]*Schema{"no_consumers": {Type: "boolean"}}),
+		"SecretMigrationReissueRequest":     object(map[string]*Schema{"names": strs}, "names"),
 		"SecretMigration": object(map[string]*Schema{
 			"id": str(), "project": str(),
 			"state":  {Type: "string", Enum: []string{store.SecretMigrationAssessed, store.SecretMigrationStaged, store.SecretMigrationCutOver, store.SecretMigrationRolledBack}},
@@ -553,18 +554,59 @@ func migrationGrantValid(subject string, environments []string, known map[string
 
 //trstctl:mutation
 func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Request) {
-	if a.store == nil || a.orch == nil {
+	if a.secrets == nil || a.store == nil || a.orch == nil {
 		a.writeProblem(w, secretsDisabledProblem())
 		return
 	}
 	id := r.PathValue("id")
-	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
+		return
+	}
+	// C0346: the grants applied are the plan the reviewer saw, named by its
+	// digest, so a re-assessment between review and apply cannot swap them.
+	var req struct {
+		Digest string `json:"plan_digest"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	if _, err := hex.DecodeString(req.Digest); err != nil || len(req.Digest) != 64 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "plan_digest from the run's assessment is required"))
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	_, binding, err := a.applicationSecretRequestBinding(tenantID, idempotencyKey, principal, r.Method,
+		r.URL.EscapedPath(), "migrate-permissions", "native", id, struct {
+			Digest string `json:"plan_digest"`
+		}{req.Digest})
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutateBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		run, err := a.store.GetSecretMigration(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, secretMigrationLookupError(err)
 		}
 		if run.State == store.SecretMigrationRolledBack {
 			return 0, nil, errStatus(http.StatusConflict, "the run was rolled back")
+		}
+		if req.Digest != run.Digest {
+			return 0, nil, &apiError{status: http.StatusConflict,
+				detail: "the plan digest is not this run's current assessment: review the run again and apply its digest",
+				ext:    map[string]any{"code": "plan_stale"}}
 		}
 		var plan secretmigrate.Assessment
 		if err := json.Unmarshal(run.Plan, &plan); err != nil {
@@ -582,7 +624,6 @@ func (a *API) applySecretMigrationPermissions(w http.ResponseWriter, r *http.Req
 		for _, m := range members {
 			existing[m.Subject] = true
 		}
-		principal, _ := requestPrincipalSubject(ctx)
 		var grants []projections.SecretMigrationGrant
 		seen := map[string]bool{}
 		for _, perm := range plan.Permissions {

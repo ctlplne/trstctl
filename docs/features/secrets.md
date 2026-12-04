@@ -382,8 +382,9 @@ chain and resolves on read.
    environments, or a subject that already has a different membership is held
    for review. An environment the export restricted that is open in the project
    blocks its secrets unless you accept that explicitly
-   (`accept_open_environments`). `secrets migrate permissions <id>` applies the
-   translated grants and needs `access:write`.
+   (`accept_open_environments`). `secrets migrate permissions <id> -f body.json` applies the
+   translated grants and needs `access:write`; the body is `{"plan_digest": ...}` from
+   the run you reviewed, and a run re-assessed since is refused as `plan_stale`.
 3. **Stage** (`secrets migrate stage <id> -f bundle.json` with `plan_digest`)
    imports by the digest as new versions; a stale digest is refused. From now
    until cutover the export's system is each secret's one writer: a write,

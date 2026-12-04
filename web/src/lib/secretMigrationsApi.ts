@@ -15,8 +15,8 @@ export const assessSecretMigration = (input: SecretMigrationRequest, idempotency
 export const stageSecretMigration = (id: string, input: SecretMigrationRequest, idempotencyKey?: string) =>
   mutate<SecretMigration>("POST", `/api/v1/secrets/migrations/${encodeURIComponent(id)}/stage`, input, idempotencyKey);
 
-export const applySecretMigrationPermissions = (id: string, idempotencyKey?: string) =>
-  mutate<SecretMigration>("POST", `/api/v1/secrets/migrations/${encodeURIComponent(id)}/permissions`, undefined, idempotencyKey);
+export const applySecretMigrationPermissions = (id: string, planDigest: string, idempotencyKey?: string) =>
+  mutate<SecretMigration>("POST", `/api/v1/secrets/migrations/${encodeURIComponent(id)}/permissions`, { plan_digest: planDigest }, idempotencyKey);
 
 export const cutOverSecretMigration = (id: string, noConsumers: boolean, idempotencyKey?: string) =>
   mutate<SecretMigration>("POST", `/api/v1/secrets/migrations/${encodeURIComponent(id)}/cutover`, { no_consumers: noConsumers }, idempotencyKey);

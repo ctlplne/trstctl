@@ -34,3 +34,22 @@ func TestC0346OnlyCreatorOrAccessAdminReassessesAMigration(t *testing.T) {
 		t.Fatal("an empty subject matched an empty creator")
 	}
 }
+
+// TestC0346PermissionsRouteRequiresThePlanDigest proves the apply route's
+// contract names the reviewed plan and the CLI sends a body for it.
+func TestC0346PermissionsRouteRequiresThePlanDigest(t *testing.T) {
+	var apply *route
+	routes := (&API{}).secretMigrationRoutes()
+	for i := range routes {
+		if routes[i].opID == "applySecretMigrationPermissions" {
+			apply = &routes[i]
+		}
+	}
+	if apply == nil || apply.reqSchema != "SecretMigrationPermissionsRequest" {
+		t.Fatalf("apply route = %+v, want a SecretMigrationPermissionsRequest body", apply)
+	}
+	schema := secretMigrationSchemas()["SecretMigrationPermissionsRequest"]
+	if schema == nil || len(schema.Required) != 1 || schema.Required[0] != "plan_digest" {
+		t.Fatalf("schema = %+v, want plan_digest required", schema)
+	}
+}

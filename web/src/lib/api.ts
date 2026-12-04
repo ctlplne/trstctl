@@ -3165,7 +3165,7 @@ export interface Api {
   getSecretMigration(id: string): Promise<SecretMigration>;
   assessSecretMigration(input: SecretMigrationRequest, idempotencyKey?: string): Promise<SecretMigration>;
   stageSecretMigration(id: string, input: SecretMigrationRequest, idempotencyKey?: string): Promise<SecretMigration>;
-  applySecretMigrationPermissions(id: string, idempotencyKey?: string): Promise<SecretMigration>;
+  applySecretMigrationPermissions(id: string, planDigest: string, idempotencyKey?: string): Promise<SecretMigration>;
   cutOverSecretMigration(id: string, noConsumers: boolean, idempotencyKey?: string): Promise<SecretMigration>;
   reissueSecretMigrationCredentials(id: string, names: string[], idempotencyKey?: string): Promise<SecretMigration>;
   rollBackSecretMigration(id: string, idempotencyKey?: string): Promise<SecretMigration>;
