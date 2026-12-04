@@ -48,7 +48,7 @@ func TestC0466BackupDirIsTightened(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil { // #nosec G301 -- the test plants a looser directory to prove it is tightened (CWE-276)
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- as above (CWE-276)
+	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- the test loosens the directory to prove it is tightened (CWE-276)
 		t.Fatal(err)
 	}
 	if err := tightenBackupDir(dir); err != nil {
