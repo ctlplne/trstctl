@@ -842,6 +842,9 @@ func seedRecoveredFromPostgresTables(
 			// M4: a machine login token's single use. A restore that lost it
 			// would re-admit the still-valid token once.
 			{`INSERT INTO machine_credential_replays (tenant_id, method, key_digest, expires_at, used_at) VALUES ($1, $2, $3, $4, $5)`, []any{tenantA, "oidc", "jti:" + strings.Repeat("b", 64), now.Add(10 * time.Minute), now}},
+			// C0093: an attested workload's first-key binding. A restore that
+			// lost it would let the same static proof bind a second key.
+			{`INSERT INTO attested_proof_bindings (tenant_id, route, proof_key, key_binding, method) VALUES ($1, $2, $3, $4, $5)`, []any{tenantA, "broker", strings.Repeat("d", 64), strings.Repeat("e", 64), "aws_iid"}},
 			// N8: a Slack link code survives a full restore, so a code issued
 			// before the backup is still single-use after it.
 			{`INSERT INTO slack_one_time_codes (tenant_id, code_digest, purpose, subject, expires_at) VALUES ($1, $2, $3, $4, $5)`, []any{tenantA, strings.Repeat("c", 64), "link", "dr-operator", now.Add(10 * time.Minute)}},
