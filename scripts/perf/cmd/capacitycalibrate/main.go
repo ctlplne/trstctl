@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,7 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
@@ -213,23 +212,16 @@ func startEmbeddedPostgres() (string, func(), error) {
 		_ = os.RemoveAll(dir)
 		return "", func() {}, err
 	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).
-		Port(uint32(port)). // #nosec G115 -- bounded value packing in a developer tool, not a served binary (CWE-190)
-		RuntimePath(filepath.Join(dir, "rt")).
-		DataPath(filepath.Join(dir, "data")).
-		BinariesPath(filepath.Join(dir, "bin")).
-		Logger(io.Discard).
-		StartTimeout(60 * time.Second))
-	if err := pg.Start(); err != nil {
+	dsn, stopPG, err := server.StartPinnedBundledPostgres(filepath.Join(dir, "data"), port)
+	if err != nil {
 		_ = os.RemoveAll(dir)
 		return "", func() {}, err
 	}
 	cleanup := func() {
-		_ = pg.Stop()
+		_ = stopPG()
 		_ = os.RemoveAll(dir)
 	}
-	return fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres", port), cleanup, nil
+	return dsn, cleanup, nil
 }
 
 func relationBytes(ctx context.Context, s *store.Store, table string) (int64, error) {

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
@@ -339,15 +338,8 @@ func startEmbeddedPostgres(ctx context.Context) (*store.Store, func(), error) {
 
 	var lastErr error
 	for _, port := range ports {
-		pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-			Version(embeddedpostgres.V16).
-			Port(uint32(port)). // #nosec G115 -- bounded value packing in a developer tool, not a served binary (CWE-190)
-			RuntimePath(filepath.Join(dir, fmt.Sprintf("rt-%d", port))).
-			DataPath(filepath.Join(dir, fmt.Sprintf("data-%d", port))).
-			BinariesPath(filepath.Join(dir, "bin")).
-			Logger(io.Discard).
-			StartTimeout(60 * time.Second))
-		if err := pg.Start(); err != nil {
+		dsn, stopPG, err := server.StartPinnedBundledPostgres(filepath.Join(dir, fmt.Sprintf("data-%d", port)), port)
+		if err != nil {
 			lastErr = err
 			if strings.Contains(err.Error(), "already listening") || strings.Contains(err.Error(), "address already in use") {
 				continue
@@ -355,22 +347,21 @@ func startEmbeddedPostgres(ctx context.Context) (*store.Store, func(), error) {
 			_ = os.RemoveAll(dir)
 			return nil, func() {}, err
 		}
-		dsn := fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres", port)
 		st, err := store.Open(ctx, dsn)
 		if err != nil {
-			_ = pg.Stop()
+			_ = stopPG()
 			_ = os.RemoveAll(dir)
 			return nil, func() {}, err
 		}
 		if err := st.Migrate(ctx); err != nil {
 			st.Close()
-			_ = pg.Stop()
+			_ = stopPG()
 			_ = os.RemoveAll(dir)
 			return nil, func() {}, err
 		}
 		cleanup := func() {
 			st.Close()
-			_ = pg.Stop()
+			_ = stopPG()
 			_ = os.RemoveAll(dir)
 		}
 		return st, cleanup, nil

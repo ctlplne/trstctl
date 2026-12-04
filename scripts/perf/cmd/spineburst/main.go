@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
+	"trstctl.com/trstctl/internal/server"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
@@ -475,34 +475,26 @@ func startEmbeddedPostgres(ctx context.Context) (*store.Store, func(), error) {
 		_ = os.RemoveAll(dir)
 		return nil, func() {}, err
 	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).
-		Port(uint32(port)). // #nosec G115 -- bounded value packing in a developer tool, not a served binary (CWE-190)
-		RuntimePath(filepath.Join(dir, "rt")).
-		DataPath(filepath.Join(dir, "data")).
-		BinariesPath(filepath.Join(dir, "bin")).
-		Logger(io.Discard).
-		StartTimeout(60 * time.Second))
-	if err := pg.Start(); err != nil {
+	dsn, stopPG, err := server.StartPinnedBundledPostgres(filepath.Join(dir, "data"), port)
+	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, func() {}, err
 	}
-	dsn := fmt.Sprintf("postgres://postgres:postgres@localhost:%d/postgres", port)
 	st, err := store.Open(ctx, dsn)
 	if err != nil {
-		_ = pg.Stop()
+		_ = stopPG()
 		_ = os.RemoveAll(dir)
 		return nil, func() {}, err
 	}
 	if err := st.Migrate(ctx); err != nil {
 		st.Close()
-		_ = pg.Stop()
+		_ = stopPG()
 		_ = os.RemoveAll(dir)
 		return nil, func() {}, err
 	}
 	cleanup := func() {
 		st.Close()
-		_ = pg.Stop()
+		_ = stopPG()
 		_ = os.RemoveAll(dir)
 	}
 	return st, cleanup, nil
