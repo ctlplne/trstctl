@@ -1572,6 +1572,13 @@ func discoveryTriageError(err error) error {
 // source config must not be able to assert them (N0038).
 var reservedFindingKinds = map[string]bool{"cloud_access_key": true, "secret_store_api_key": true}
 
+// ReservedManualFindingKind reports whether kind is one only a native
+// collector records. The server-side recorder uses it so a source row stored
+// before the API refused these kinds cannot still assert them (N0038).
+func ReservedManualFindingKind(kind string) bool {
+	return reservedFindingKinds[strings.ToLower(strings.TrimSpace(kind))]
+}
+
 // refuseReservedManualFindingKinds rejects a source config whose findings list
 // names a collector-owned finding kind.
 func refuseReservedManualFindingKinds(obj map[string]json.RawMessage) error {

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/drift"
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cloudentitlements/assessment"
 	"trstctl.com/trstctl/internal/cloudentitlements/azureiam"
 	"trstctl.com/trstctl/internal/cloudentitlements/gcpiam"
@@ -1424,7 +1425,9 @@ func (d *issuanceDispatcher) recordManualDiscoveryFindings(ctx context.Context, 
 	for _, f := range cfg.Findings {
 		f.Kind = strings.TrimSpace(f.Kind)
 		f.Ref = strings.TrimSpace(f.Ref)
-		if f.Kind == "" || f.Ref == "" {
+		if f.Kind == "" || f.Ref == "" || api.ReservedManualFindingKind(f.Kind) {
+			// N0038: collector-owned kinds are never recorded from a manual
+			// config, including one saved before the API refused them.
 			rep.Failed++
 			continue
 		}
