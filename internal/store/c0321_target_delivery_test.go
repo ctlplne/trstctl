@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package store_test
+
+import (
+	"testing"
+	"time"
+
+	googleuuid "github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// TestC0321TargetDeliveryProofForRebind proves a re-bind rollback is allowed
+// only for a certificate a connector delivered to that exact target for that
+// identity: another target, another identity, a failed deploy and an unknown
+// fingerprint are all refused.
+func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	owner, err := s.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "c0321 owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkIdentity := func(name string) store.Identity {
+		id, err := s.CreateIdentity(ctx, store.Identity{TenantID: tenantA, OwnerID: owner.ID, Kind: store.KindX509Certificate, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	mine, other := mkIdentity("mine.example"), mkIdentity("other.example")
+	targetID, otherTargetID := googleuuid.NewString(), googleuuid.NewString()
+	for _, d := range []store.DeploymentTarget{
+		{ID: targetID, TenantID: tenantA, Name: "listener-a", Type: "aws-acm", Config: []byte(`{"listener_arn":"arn:a"}`), Enabled: true, EnabledSet: true},
+		{ID: otherTargetID, TenantID: tenantA, Name: "listener-b", Type: "aws-acm", Config: []byte(`{"listener_arn":"arn:b"}`), Enabled: true, EnabledSet: true},
+	} {
+		if err := s.UpsertDeploymentTarget(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	record := func(n int, identity string, target, status, fp string) {
+		t.Helper()
+		err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{
+				ID: googleuuid.NewString(), TenantID: tenantA, IdentityID: &identity, Destination: "connector.deploy",
+				Connector: "aws-acm", Target: target, Fingerprint: fp, Status: status,
+				IdempotencyKey: "c0321-" + fp + status + target, CreatedAt: now.Add(time.Duration(n) * time.Second), UpdatedAt: now.Add(time.Duration(n) * time.Second),
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(1, mine.ID, "listener-a", "verified", "fp-delivered")
+	record(2, mine.ID, "listener-a", "failed", "fp-failed")
+	record(3, other.ID, "listener-a", "verified", "fp-other-identity")
+	record(4, mine.ID, "listener-b", "verified", "fp-other-target")
+	for _, tc := range []struct {
+		name, identity, target, fp string
+		want                       bool
+	}{
+		{"delivered to this target", mine.ID, targetID, "fp-delivered", true},
+		{"failed deploy", mine.ID, targetID, "fp-failed", false},
+		{"another identity's delivery", mine.ID, targetID, "fp-other-identity", false},
+		{"delivered to another target", mine.ID, targetID, "fp-other-target", false},
+		{"never delivered", mine.ID, targetID, "fp-unknown", false},
+	} {
+		got, err := s.TargetDeliveredFingerprint(ctx, tenantA, tc.target, tc.identity, tc.fp)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v err %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}

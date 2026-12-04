@@ -1055,6 +1055,18 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusConflict,
 				"this target has no predecessor certificate to restore; no rollback receipt was recorded")
 		}
+		if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) && identityID != nil {
+			// C0321: issuance ancestry is not delivery history. A re-bind
+			// restores only a certificate a connector delivered to this target.
+			delivered, err := a.store.TargetDeliveredFingerprint(ctx, tenantID, target.ID, *identityID, predecessor.Fingerprint)
+			if err != nil {
+				return 0, nil, err
+			}
+			if !delivered {
+				return 0, nil, errStatus(http.StatusConflict,
+					"no successful delivery of the predecessor certificate to this target is recorded for this identity; no rollback was queued or recorded")
+			}
+		}
 
 		// Execution uses the configured route; receipt text names the destination.
 		rollbackTarget := orchestrator.DeploymentRoute(target)

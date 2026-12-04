@@ -141,7 +141,60 @@ func (s *Store) checkConnectorRollbackPayloadTx(ctx context.Context, tx pgx.Tx, 
 		}
 		return nil
 	}
-	return s.CheckConnectorRollbackTx(ctx, tx, tenantID, in.IdentityID, in.PredecessorFingerprint)
+	if err := s.CheckConnectorRollbackTx(ctx, tx, tenantID, in.IdentityID, in.PredecessorFingerprint); err != nil {
+		return err
+	}
+	// C0321: a network re-bind restores only what a connector delivered to this
+	// exact target for this identity, not whatever the identity's issuance
+	// ancestry names. Host rollbacks (a required agent) prove it from the
+	// host's own ledger instead.
+	if in.TargetID != "" && in.IdentityID != "" && in.RequiredAgentID == "" {
+		delivered, err := s.targetDeliveredFingerprintTx(ctx, tx, tenantID, in.TargetID, in.IdentityID, in.PredecessorFingerprint)
+		if err != nil {
+			return err
+		}
+		if !delivered {
+			return ErrUnsafeRollback
+		}
+	}
+	return nil
+}
+
+// TargetDeliveredFingerprint reports whether a connector delivered the exact
+// certificate to this deployment target for this identity (a delivered or
+// verified deploy, or a completed rollback to it) with no failed verification
+// recorded against that deploy (C0321).
+func (s *Store) TargetDeliveredFingerprint(ctx context.Context, tenantID, targetID, identityID, fingerprint string) (bool, error) {
+	var ok bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		ok, err = s.targetDeliveredFingerprintTx(ctx, tx, tenantID, targetID, identityID, fingerprint)
+		return err
+	})
+	return ok, err
+}
+
+func (s *Store) targetDeliveredFingerprintTx(ctx context.Context, tx pgx.Tx, tenantID, targetID, identityID, fingerprint string) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM connector_delivery_receipts r
+		  JOIN deployment_targets t ON t.tenant_id = r.tenant_id AND t.id = $2::uuid
+		 WHERE r.tenant_id = $1 AND r.identity_id = $3::uuid AND r.fingerprint = $4
+		   AND r.connector = t.type
+		   AND r.target IN (t.name,
+		         coalesce(nullif(btrim(t.config->>'target'), ''), nullif(btrim(t.config->>'route'), ''),
+		                  nullif(btrim(t.config->>'deployment_route'), ''), nullif(btrim(t.config->>'object'), ''),
+		                  nullif(btrim(t.config->>'virtual_service'), ''), t.name))
+		   AND ((r.destination = 'connector.deploy' AND r.status IN ('delivered', 'verified')
+		         AND r.reason <> 'agent_delivered_verification_failed'
+		         AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+		               WHERE failed.tenant_id = r.tenant_id AND failed.identity_id = r.identity_id
+		                 AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
+		                 AND failed.idempotency_key = r.idempotency_key || ':verified'))
+		     OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back')))`,
+		tenantID, targetID, identityID, fingerprint).Scan(&ok)
+	return ok, err
 }
 
 // RequeueFailedPQCConnectorRollbackTx is an explicit operator recovery for one
