@@ -406,8 +406,12 @@ signer:
   # /data/audit/audit-signing.key into the sealed audit-export handle. Leave it off on
   # every normal install; the control plane can write that volume, so a permanent flag
   # would let a planted file block signer restarts. Enable for one rollout, then disable.
+  # The PEM is read from a Secret mounted only into the signer container, never from the
+  # control-plane-writable data volume: set existingSecret (key existingSecretKey) when enabled.
   legacyAuditKeyMigration:
     enabled: false
+    existingSecret: ""
+    existingSecretKey: audit-signing.key
   # The signer's OWN key-encryption Secret (C0032). Empty keeps the legacy shared
   # deployment KEK (kek.existingSecret), which the control-plane container also mounts:
   # control-plane code execution plus a copy of the sealed keystore could then unseal it

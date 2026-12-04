@@ -279,7 +279,7 @@ func TestC0204LegacyAuditKeyFlagIsOptIn(t *testing.T) {
 		signer = map[string]any{}
 		v["signer"] = signer
 	}
-	signer["legacyAuditKeyMigration"] = map[string]any{"enabled": true}
+	signer["legacyAuditKeyMigration"] = map[string]any{"enabled": true, "existingSecret": "legacy-audit"}
 	if on := renderChartFile(t, "deployment.yaml", v); !strings.Contains(on, "--legacy-audit-key") {
 		t.Fatalf("opt-in render omits --legacy-audit-key")
 	}
@@ -309,5 +309,37 @@ func TestC0032SignerKekSecretIsNotMountedIntoControlPlane(t *testing.T) {
 	}
 	if !strings.Contains(out, "name: signer-kek") {
 		t.Fatalf("signer container does not use the signer-kek volume")
+	}
+}
+
+// TestC0204LegacyAuditKeyComesFromSignerOnlySecret: the opt-in import reads the PEM from a
+// Secret mounted only into the signer container, never from the control-plane-writable
+// data volume. Enabling it without the Secret renders no import flag.
+func TestC0204LegacyAuditKeyComesFromSignerOnlySecret(t *testing.T) {
+	v := defaultishValues()
+	signer, _ := v["signer"].(map[string]any)
+	if signer == nil {
+		signer = map[string]any{}
+		v["signer"] = signer
+	}
+	signer["legacyAuditKeyMigration"] = map[string]any{"enabled": true, "existingSecret": "legacy-audit"}
+	for _, file := range []string{"deployment.yaml"} {
+		out := renderChartFile(t, file, v)
+		if strings.Contains(out, "/data/audit/audit-signing.key") {
+			t.Fatalf("%s still reads the legacy key from the shared data volume", file)
+		}
+		if !strings.Contains(out, "--legacy-audit-key=/etc/trstctl/legacy-audit/audit-signing.key") ||
+			strings.Count(out, "name: legacy-audit-key") != 2 {
+			t.Fatalf("%s must mount the legacy-audit Secret (one mount, one volume):\n%s", file, out)
+		}
+	}
+	signer["legacyAuditKeyMigration"] = map[string]any{"enabled": true}
+	if out := renderChartFile(t, "deployment.yaml", v); strings.Contains(out, "--legacy-audit-key") {
+		t.Fatalf("migration without a Secret still renders the import flag")
+	}
+	for _, name := range []string{"deployment.yaml", "signer-deployment.yaml"} {
+		if body := read(t, "templates", name); strings.Contains(body, "/data/audit/audit-signing.key") {
+			t.Fatalf("%s still names the shared-volume legacy key path", name)
+		}
 	}
 }

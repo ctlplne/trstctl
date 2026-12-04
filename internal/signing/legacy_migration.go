@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -119,12 +120,23 @@ func (s *Server) MigrateLegacySigningKeyFile(path, handle string, allowedPurpose
 	}
 
 	if err := os.Remove(path); err != nil {
+		// A Secret mounted into the signer is read-only and cannot be removed
+		// (C0204). The key is already sealed; the operator deletes the Secret.
+		if legacyRemoveBenign(err) {
+			return true, nil
+		}
 		return true, fmt.Errorf("signing: remove migrated legacy key: %w", err)
 	}
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
 		return true, fmt.Errorf("signing: sync legacy key directory: %w", err)
 	}
 	return true, nil
+}
+
+// legacyRemoveBenign reports a remove failure that only means the legacy file
+// sits on a read-only or mounted path (C0204).
+func legacyRemoveBenign(err error) bool {
+	return errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EBUSY)
 }
 
 func sameKeyConstraints(a, b keyConstraints) bool {

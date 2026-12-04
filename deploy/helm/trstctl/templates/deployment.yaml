@@ -94,8 +94,8 @@ spec:
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
-            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled }}
-            - "--legacy-audit-key=/data/audit/audit-signing.key"
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            - "--legacy-audit-key=/etc/trstctl/legacy-audit/audit-signing.key"
             {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -110,6 +110,12 @@ spec:
               mountPath: /data/signer
             - name: cp-data
               mountPath: /data
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            - name: legacy-audit-key
+              mountPath: /etc/trstctl/legacy-audit/audit-signing.key
+              subPath: {{ .Values.signer.legacyAuditKeyMigration.existingSecretKey | default "audit-signing.key" }}
+              readOnly: true
+            {{- end }}
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
             - name: {{ if and .Values.signer .Values.signer.kek .Values.signer.kek.existingSecret }}signer-kek{{ else }}kek{{ end }}
               mountPath: /etc/trstctl/kek
@@ -299,6 +305,12 @@ spec:
             defaultMode: 0440
         {{- end }}
         {{- if eq .Values.signer.mode "sidecar" }}
+        {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+        - name: legacy-audit-key
+          secret:
+            secretName: {{ .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            defaultMode: 0400
+        {{- end }}
         - name: signer-auth
           secret:
             secretName: {{ include "trstctl.signerAuthSecretName" . }}

@@ -67,8 +67,8 @@ spec:
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
-            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled }}
-            - "--legacy-audit-key=/data/audit/audit-signing.key"
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            - "--legacy-audit-key=/etc/trstctl/legacy-audit/audit-signing.key"
             {{- end }}
           env:
             {{- with .Values.fips }}{{- if .required }}
@@ -95,6 +95,12 @@ spec:
               mountPath: /data/signer
             - name: cp-data
               mountPath: /data
+            {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            - name: legacy-audit-key
+              mountPath: /etc/trstctl/legacy-audit/audit-signing.key
+              subPath: {{ .Values.signer.legacyAuditKeyMigration.existingSecretKey | default "audit-signing.key" }}
+              readOnly: true
+            {{- end }}
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
             - name: kek
               mountPath: /etc/trstctl/kek
@@ -150,6 +156,12 @@ spec:
               - key: {{ .Values.signer.kek.existingSecretKey | default "kek.bin" }}
                 path: kek.bin
             {{- end }}
+        {{- end }}
+        {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
+        - name: legacy-audit-key
+          secret:
+            secretName: {{ .Values.signer.legacyAuditKeyMigration.existingSecret }}
+            defaultMode: 0400
         {{- end }}
         - name: signer-auth
           secret:
