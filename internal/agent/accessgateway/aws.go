@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -98,7 +99,34 @@ func recordAWS(rec *connRecorder, material *awsGatewayMaterial, kind string, hea
 // maskAWSHead copies only a bounded recording head. Returned bytes contain no
 // complete injected credential or truncated suffix that could finish one.
 func maskAWSHead(credential awssignin.Credentials, head []byte, size int) []byte {
-	return maskCredentialHead(head, size, credential.AccessKeyID, credential.SecretAccessKey, credential.SessionToken)
+	masked := maskCredentialHead(head, size, credential.AccessKeyID, credential.SecretAccessKey, credential.SessionToken)
+	return maskIssuedCredentialFields(masked)
+}
+
+// issuedCredentialFields matches the secret key and session token of a
+// credential an STS response carries, in its XML or JSON form, to the end of
+// the value or of the bounded head when the value is cut off (C0239).
+var issuedCredentialFields = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	{regexp.MustCompile(`(?s)<SecretAccessKey>[^<]*(</SecretAccessKey>)?`), "<SecretAccessKey>[masked:credential]</SecretAccessKey>"},
+	{regexp.MustCompile(`(?s)<SessionToken>[^<]*(</SessionToken>)?`), "<SessionToken>[masked:credential]</SessionToken>"},
+	{regexp.MustCompile(`(?is)"(secret_?access_?key|session_?token)"\s*:\s*"[^"]*("|$)`), `"$1":"[masked:credential]"`},
+}
+
+// maskIssuedCredentialFields hides a newly issued secret key and session token
+// in a recorded response, so a credential the target hands back never reaches a
+// recording even though it is not one of the injected literals.
+func maskIssuedCredentialFields(b []byte) []byte {
+	for _, f := range issuedCredentialFields {
+		if f.re.Match(b) {
+			next := f.re.ReplaceAll(b, []byte(f.with))
+			secret.Wipe(b)
+			b = next
+		}
+	}
+	return b
 }
 
 func maskCredentialHead(head []byte, size int, literals ...[]byte) []byte {
