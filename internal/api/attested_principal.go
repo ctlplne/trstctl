@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 
+	googleuuid "github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -78,6 +80,13 @@ func (a *API) resolveAttestationBearer(r *http.Request, proof []byte) (authz.Pri
 	if tenantID == "" {
 		return authz.Principal{}, errAttestationBearerNeedsTenant
 	}
+	// N0188: the principal carries the canonical spelling of the tenant, so
+	// everything recorded for this request is found again by that spelling.
+	parsed, err := googleuuid.Parse(tenantID)
+	if err != nil || parsed == googleuuid.Nil {
+		return authz.Principal{}, errAttestationBearerNeedsTenant
+	}
+	tenantID = parsed.String()
 	resolved, err := a.attestationPrincipals.ResolveAttestedPrincipal(r.Context(), tenantID, proof)
 	if err != nil {
 		return authz.Principal{}, err
@@ -115,4 +124,13 @@ func requireAttestationBearerIsPayload(r *http.Request, payload []byte) error {
 		return errStatus(http.StatusForbidden, "a self-authenticating workflow must send the same OIDC token as the bearer credential and as payload_base64")
 	}
 	return nil
+}
+
+// canonicalTenantSpelling is the one spelling of a UUID tenant; any other
+// value is returned unchanged.
+func canonicalTenantSpelling(tenantID string) string {
+	if parsed, err := googleuuid.Parse(tenantID); err == nil && parsed != googleuuid.Nil {
+		return parsed.String()
+	}
+	return tenantID
 }

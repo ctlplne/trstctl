@@ -1992,7 +1992,7 @@ func (a *API) tenant(r *http.Request) (string, bool) {
 func tenantHeaderMatchesPrincipal(r *http.Request, principal authz.Principal) bool {
 	for _, supplied := range r.Header.Values("X-Tenant-ID") {
 		supplied = strings.TrimSpace(supplied)
-		if supplied != "" && supplied != principal.TenantID {
+		if supplied != "" && canonicalTenantSpelling(supplied) != canonicalTenantSpelling(principal.TenantID) {
 			return false
 		}
 	}
