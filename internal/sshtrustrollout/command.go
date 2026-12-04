@@ -139,6 +139,11 @@ func CanonicalPublicCAKey(raw []byte) ([]byte, string, error) {
 	if len(fields) < 2 {
 		return nil, "", errors.New("SSH public CA line is incomplete")
 	}
+	// N0263: the parser skips the first token but OpenSSH rejects a line whose
+	// token disagrees with the key blob, so require them to match.
+	if string(fields[0]) != keys[0].Type {
+		return nil, "", errors.New("SSH public CA line's key type does not match its key")
+	}
 	canonical := append(append(append([]byte(nil), fields[0]...), ' '), fields[1]...)
 	canonical = append(canonical, '\n')
 	return canonical, keys[0].FingerprintSHA256, nil

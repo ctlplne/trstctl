@@ -70,3 +70,16 @@ type fuzzFixtureTB interface {
 	Fatal(args ...any)
 	Fatalf(format string, args ...any)
 }
+
+// N0263: a CA line whose key-type token disagrees with the blob is refused.
+func TestN0263CanonicalPublicCAKeyRefusesMismatchedKeyType(t *testing.T) {
+	const blob = "AAAAC3NzaC1lZDI1NTE5AAAAIEONBEKOQaw/bt2mEQDmf9AQ68I5RY375vL/1Fe94Slh"
+	if _, _, err := CanonicalPublicCAKey([]byte("ssh-ed25519 " + blob + " ca\n")); err != nil {
+		t.Fatalf("genuine line: %v", err)
+	}
+	for _, line := range []string{"ssh-rsa " + blob, "anything " + blob, "x\x07y " + blob} {
+		if _, _, err := CanonicalPublicCAKey([]byte(line)); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}
