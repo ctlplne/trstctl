@@ -608,18 +608,6 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
-		// C0359: the synthetic key follows the secret's head version, so writing
-		// an earlier value again after an intervening write is a new command
-		// rather than a replay of the old receipt.
-		if tenantID, ok := a.tenant(r); ok && a.store != nil {
-			head := 0
-			if rec, err := a.store.GetSecret(r.Context(), tenantID, name); err == nil {
-				head = rec.Version
-			}
-			idempotencyKey = vaultKVKeyAtHead(idempotencyKey, head)
-		}
-	}
 	var req vaultKVWriteRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
@@ -642,6 +630,27 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	synthetic := strings.TrimSpace(r.Header.Get("Idempotency-Key")) == ""
+	if synthetic {
+		// C0359: the synthetic key follows the secret's head version, so writing
+		// an earlier value again after an intervening write is a new command
+		// rather than a replay of the old receipt. An exact retry of the write
+		// that produced the current head still replays that write's receipt.
+		if tenantID, ok := a.tenant(r); ok && a.store != nil {
+			head := 0
+			if rec, err := a.store.GetSecret(r.Context(), tenantID, name); err == nil {
+				head = rec.Version
+			}
+			base := idempotencyKey
+			idempotencyKey = vaultKVKeyAtHead(base, head)
+			if head > 0 {
+				if prev := vaultKVKeyAtHead(base, head-1); a.vaultKVWriteProducedHead(
+					r, tenantID, name, prev, head, req) {
+					idempotencyKey = prev
+				}
+			}
+		}
 	}
 	bindingTenantID, ok := a.tenant(r)
 	if !ok {
@@ -671,6 +680,31 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 			Custom:       nil,
 		}), nil
 	})
+}
+
+// vaultKVWriteProducedHead reports whether the same command under prevKey already
+// produced the secret's current head version, so a stock-CLI retry replays it.
+func (a *API) vaultKVWriteProducedHead(r *http.Request, tenantID, name, prevKey string, head int, req vaultKVWriteRequest) bool {
+	if a.secrets == nil {
+		return false
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		return false
+	}
+	keyDigest, binding, err := a.applicationSecretRequestBinding(
+		tenantID, prevKey, principal, r.Method, r.URL.EscapedPath(), "write", "vault", name, req)
+	if err != nil {
+		return false
+	}
+	epoch, err := a.applicationSecretTenantEpoch(r.Context(), tenantID)
+	if err != nil {
+		return false
+	}
+	eventID := applicationSecretMutationEventID(tenantID, epoch, name, "vault-write", keyDigest)
+	receipt, ok, err := a.applicationSecretMaterializedResult(
+		r.Context(), tenantID, eventID, binding, name, "create", "rotate")
+	return err == nil && ok && receipt.ResultVersion == head
 }
 
 func (a *API) upsertVaultKVSecret(
