@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3817 annotated sites across 35 rules. Each row is
+3822 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (962 sites)
+### G101 — CWE-798 Use of hardcoded credentials (966 sites)
 
 | Location | Reason |
 |---|---|
@@ -180,6 +180,8 @@ not this file.
 | `internal/agent/relay/takedown_test.go:80` | a secret:// reference name, not a credential (CWE-798) |
 | `internal/agent/relay/ticketnote_test.go:22` | credential reference, no credential value present (CWE-798) |
 | `internal/agent/relay/ticketnote_test.go:23` | a stand-in fixture value, not a credential (CWE-798) |
+| `internal/agent/relay/ticketnote_test.go:87` | credential reference, no credential value present (CWE-798) |
+| `internal/agent/relay/ticketnote_test.go:88` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/agent/relay/ticketsync_test.go:66` | TokenRef is a non-secret locator in a deterministic test fixture (CWE-798). |
 | `internal/agent/secretrender/secretrender_test.go:126` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/agent/transport/agentservice.go:965` | an RPC method name, not a credential. The material this |
@@ -782,6 +784,7 @@ not this file.
 | `internal/server/migration_cloud_store_lb_served_test.go:61` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/migration_cloud_store_relay_midrun_served_test.go:35` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/migration_cloud_store_served_test.go:41` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
+| `internal/server/n0026_configurer_authority_served_test.go:27` | the name of a test-only secret, not a credential (CWE-798) |
 | `internal/server/native_connectors_served_test.go:46` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/native_connectors_served_test.go:48` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/native_connectors_served_test.go:130` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798). |
@@ -1024,6 +1027,7 @@ not this file.
 | `internal/ticketintake/intake_test.go:163` | TokenRef is a non-secret locator in a deterministic fixture (CWE-798). |
 | `internal/ticketintake/note_test.go:19` | credential reference, no credential value present (CWE-798) |
 | `internal/ticketintake/note_test.go:50` | a refused non-reference, not a credential (CWE-798) |
+| `internal/ticketintake/note_test.go:90` | credential reference, no credential value present (CWE-798) |
 | `internal/ticketintake/status_catalog_test.go:16` | credential reference, no credential value present (CWE-798) |
 | `internal/ticketintake/status_catalog_test.go:30` | credential reference, no credential value present (CWE-798) |
 | `tools/dodcensus/claims.go:165` | developer-tool constant matching the secret-name heuristic; no credential value (CWE-798) |
@@ -1184,7 +1188,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (595 sites)
+### G115 — CWE-190 Integer overflow or wraparound (596 sites)
 
 | Location | Reason |
 |---|---|
@@ -1208,7 +1212,7 @@ not this file.
 | `ee/governance/misuse/policy.go:122` | bounded by MaxInt64 above. |
 | `ee/managedkeys/provider_dates_e2e_test.go:270` | port is checked to be 1..65535 above (CWE-190) |
 | `ee/silo/lanedrill_test.go:97` | bounds-checked to [1, MaxUint16] above (CWE-190) |
-| `internal/accessrules/risk.go:789` | v is at most unicode.MaxRune, checked on the line above (CWE-190) |
+| `internal/accessrules/risk.go:840` | v is at most unicode.MaxRune, checked on the line above (CWE-190) |
 | `internal/agent/accessgateway/cr004_pg_encoding_test.go:84` | fixed test packet is well below the PostgreSQL wire length limit |
 | `internal/agent/accessgateway/kubernetes.go:254` | bounded by len(p) (CWE-190) |
 | `internal/agent/accessgateway/kubernetes.go:262` | take is non-negative (CWE-190) |
@@ -1745,8 +1749,9 @@ not this file.
 | `internal/store/upsert_arbiter_race_test.go:105` | small fixture counter (CWE-190) |
 | `internal/store/upsert_arbiter_race_test.go:220` | small fixture counter (CWE-190) |
 | `internal/store/workload_attester_trust.go:497` | bounded above (CWE-190) |
-| `internal/store/workload_attester_trust.go:506` | bounded above (CWE-190) |
-| `internal/store/workload_attester_trust.go:518` | bounded above (CWE-190) |
+| `internal/store/workload_attester_trust.go:510` | bounded above (CWE-190) |
+| `internal/store/workload_attester_trust.go:522` | bounded above (CWE-190) |
+| `internal/store/workload_attester_trust_commands.go:362` | bounded above (CWE-190) |
 | `internal/store/workload_jwt_keys.go:36` | bounded to int64 above (CWE-190) |
 | `internal/succession/api/service.go:1557` | bounded to MaxInt64 by min above (CWE-190) |
 | `internal/succession/background/workers_retirement_legacy_test.go:89` | TCP port was checked against [0, 65535] above. |
@@ -1962,7 +1967,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5036` | closed test table list above |
+| `internal/store/migration_content_test.go:5040` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -3204,7 +3209,7 @@ not this file.
 | `internal/server/agent_roles_served_test.go:548` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
 | `internal/server/agentchannel.go:156` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:181` | the test's own archive (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:186` | the test's own archive (CWE-22) |
 | `internal/server/audit_feed_index_template_lab_test.go:50` | the repository's own shipped content (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:35` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:107` | the runner's mounted rsyslog output (CWE-22) |
@@ -3987,8 +3992,8 @@ not this file.
 | `internal/secretscan/thirdparty_signature_test.go:54` | test-owned temp path |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
 | `internal/server/agent_workload_api_darwin_path_test.go:56` | test copies its own executable fixture (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:187` | the test's own archive under its t.TempDir (CWE-22) |
-| `internal/server/audit_archive_download_served_test.go:193` | the test's own archive under its t.TempDir (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:192` | the test's own archive under its t.TempDir (CWE-22) |
+| `internal/server/audit_archive_download_served_test.go:198` | the test's own archive under its t.TempDir (CWE-22) |
 | `internal/server/audit_feed_index_template_lab_test.go:50` | the repository's own shipped content (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:35` | the runner's lab CA (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:107` | the runner's mounted rsyslog output (CWE-22) |
