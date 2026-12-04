@@ -749,15 +749,17 @@ func (a *slackAppServer) postApproval(ctx context.Context, tenantID string, aler
 			return false, err
 		}
 	}
+	// C0440: the detail names requester-chosen text; show it literally.
+	detail := notify.EscapeSlackMrkdwn(alert.Detail)
 	blocks := []any{
-		map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Approval requested*\n" + alert.Detail}},
+		map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Approval requested*\n" + detail}},
 		map[string]any{"type": "actions", "elements": []any{
 			map[string]any{"type": "button", "action_id": "approve", "style": "primary", "value": values["approve"], "text": map[string]any{"type": "plain_text", "text": "Approve"}},
 			map[string]any{"type": "button", "action_id": "deny", "style": "danger", "value": values["deny"], "text": map[string]any{"type": "plain_text", "text": "Deny"}},
 		}},
 	}
 	blocks = append(blocks, slackPoweredBy(ctx, tenantID)...)
-	msg, err := a.client.PostTagged(ctx, token, in.ApprovalChannelID, "Approval requested: "+alert.Detail, blocks, tag)
+	msg, err := a.client.PostTagged(ctx, token, in.ApprovalChannelID, "Approval requested: "+detail, blocks, tag)
 	if err != nil {
 		return false, err
 	}

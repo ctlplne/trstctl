@@ -92,7 +92,8 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 			return fmt.Errorf("slack: validate webhook endpoint: %w", err)
 		}
 	}
-	text := notify.FormatMessage(alert)
+	// C0303: alert fields are untrusted text, shown literally.
+	text := notify.EscapeSlackMrkdwn(notify.FormatMessage(alert))
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's message says so on its own line.
 		text += "\n" + alert.PoweredBy

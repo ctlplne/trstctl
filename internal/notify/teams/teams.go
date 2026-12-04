@@ -94,7 +94,8 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 			return fmt.Errorf("msteams: validate webhook endpoint: %w", err)
 		}
 	}
-	text := notify.FormatMessage(alert)
+	// C0303: alert fields are untrusted text, shown literally.
+	text := notify.EscapeTeamsMarkdown(notify.FormatMessage(alert))
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's card says so on its own line (a
 		// MessageCard's text needs a blank line to break).
