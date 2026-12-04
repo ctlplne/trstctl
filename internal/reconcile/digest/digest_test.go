@@ -142,7 +142,7 @@ func TestTree_DomainSeparationLeafNode(t *testing.T) {
 	if !ok {
 		t.Fatal("target unexpectedly present")
 	}
-	if !absence.VerifyAbsence(tree.Root) {
+	if !absence.VerifyAbsence(tree.Root, uint64(len(tree.Leaves))) {
 		t.Fatal("absence proof did not verify")
 	}
 	empty, err := digest.BuildTree(nil)
@@ -150,7 +150,7 @@ func TestTree_DomainSeparationLeafNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	emptyAbsence, ok := empty.AbsenceProof([]byte("tenant-a\x00key\x00missing"))
-	if !ok || !emptyAbsence.VerifyAbsence(empty.Root) {
+	if !ok || !emptyAbsence.VerifyAbsence(empty.Root, 0) {
 		t.Fatal("empty-tree absence proof did not verify")
 	}
 }

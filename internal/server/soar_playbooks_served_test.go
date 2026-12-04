@@ -268,6 +268,7 @@ func TestServedSOARPlaybookPackN7(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(raw, &doc) != nil {
 		t.Fatalf("openapi: HTTP %d", status)
 	}
+	needed := map[string]bool{}
 	for _, pb := range playbooks {
 		bound := map[string]bool{}
 		for name := range pb.Inputs {
@@ -287,6 +288,7 @@ func TestServedSOARPlaybookPackN7(t *testing.T) {
 				if !slices.Contains(pack.API.Scopes, op.Permission) {
 					t.Fatalf("%s/%s needs %s, which the pack's scopes %v do not hold", pb.ID, step.Name, op.Permission, pack.API.Scopes)
 				}
+				needed[op.Permission] = true
 				found = true
 			}
 			if !found {
@@ -303,6 +305,16 @@ func TestServedSOARPlaybookPackN7(t *testing.T) {
 			for name := range step.Outputs {
 				bound["steps."+step.Name+"."+name] = true
 			}
+		}
+	}
+
+	// N0083: the pack asks for exactly the permissions its steps use, no more.
+	for _, scope := range pack.API.Scopes {
+		// certs:issue is the one scope the documented permission of a step
+		// does not show: revokeCertificatesAs also demands it in its handler
+		// (N0083 remains until a revoke permission exists).
+		if !needed[scope] && scope != "certs:issue" {
+			t.Errorf("N0083: the pack's scope %s is used by no playbook step", scope)
 		}
 	}
 

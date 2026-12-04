@@ -68,6 +68,9 @@ const (
 
 // NewRoot creates a self-signed root CA.
 func NewRoot(spec CASpec) (*CA, error) {
+	if err := validateEKUNames(spec.EKUs); err != nil {
+		return nil, err
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -109,17 +112,39 @@ func (c *CA) CreateIntermediate(spec CASpec) (*CA, error) {
 	if c.maxPathLen > 0 {
 		childPathLen = c.maxPathLen - 1
 	}
+	if err := validateEKUNames(spec.EKUs); err != nil {
+		return nil, err
+	}
+	// M0077: a child may only narrow its parent's lane. Name constraints are
+	// intersected (an empty intersection is refused), EKUs must be a subset of a
+	// restricted parent's, and validity never outlives the parent.
 	permitted := spec.PermittedDNSDomains
 	if len(permitted) == 0 {
 		permitted = c.permittedDNS
+	} else if len(c.permittedDNS) > 0 {
+		permitted = intersectDNS(permitted, c.permittedDNS)
+		if len(permitted) == 0 {
+			return nil, fmt.Errorf("ca: intermediate %q name constraints do not overlap its parent's", spec.CommonName)
+		}
 	}
 	ekus := spec.EKUs
 	if len(ekus) == 0 {
 		ekus = ekuStrings(c.ekus)
+	} else if parent := ekuStrings(c.ekus); len(parent) > 0 && !slices.Contains(parent, "any") {
+		for _, e := range ekus {
+			if !slices.Contains(parent, e) {
+				return nil, fmt.Errorf("ca: intermediate %q extended key usage %q is not permitted by its parent", spec.CommonName, e)
+			}
+		}
 	}
 	ttl := spec.TTL
 	if ttl <= 0 {
 		ttl = defaultCATTL
+	}
+	if remaining := time.Until(c.cert.NotAfter); remaining <= 0 {
+		return nil, fmt.Errorf("ca: parent %q has expired", c.cert.Subject.CommonName)
+	} else if ttl > remaining {
+		ttl = remaining
 	}
 	locked, err := newLockedKey(key)
 	if err != nil {
@@ -169,7 +194,10 @@ func (c *CA) IssueLeaf(csrDER []byte, ttl time.Duration) (Issued, error) {
 // the CA's EKU policy supplies the allowed-EKU set when the profile names none.
 // The returned PEM is the leaf followed by this CA's chain to the root.
 func (c *CA) IssueLeafWithProfile(csrDER []byte, ttl time.Duration, prof boundarycrypto.LeafProfile) (Issued, error) {
-	prof = c.applyCALane(prof)
+	prof, err := c.applyCALane(prof)
+	if err != nil {
+		return Issued{}, err
+	}
 	signer, err := c.digestSigner()
 	if err != nil {
 		return Issued{}, err
@@ -192,12 +220,17 @@ func (c *CA) IssueLeafWithProfile(csrDER []byte, ttl time.Duration, prof boundar
 // issued leaf is clamped to the CA's lane regardless of the caller-supplied
 // profile. A CA that permits no DNS domains and no EKUs imposes no extra clamp
 // (the profile governs alone); a CA with constraints narrows the profile to them.
-func (c *CA) applyCALane(prof boundarycrypto.LeafProfile) boundarycrypto.LeafProfile {
+func (c *CA) applyCALane(prof boundarycrypto.LeafProfile) (boundarycrypto.LeafProfile, error) {
 	if len(c.permittedDNS) > 0 {
 		if len(prof.PermittedDNSSuffixes) == 0 {
 			prof.PermittedDNSSuffixes = append([]string(nil), c.permittedDNS...)
 		} else {
 			prof.PermittedDNSSuffixes = intersectDNS(prof.PermittedDNSSuffixes, c.permittedDNS)
+			if len(prof.PermittedDNSSuffixes) == 0 {
+				// M0077: a disjoint profile must not clear the clamp (an empty
+				// list means "no DNS policy" downstream); refuse instead.
+				return prof, errors.New("ca: profile DNS suffixes do not overlap the CA's name constraints")
+			}
 		}
 	}
 	if len(prof.AllowedExtKeyUsage) == 0 {
@@ -207,7 +240,7 @@ func (c *CA) applyCALane(prof boundarycrypto.LeafProfile) boundarycrypto.LeafPro
 			prof.AllowedExtKeyUsage = ekus
 		}
 	}
-	return prof
+	return prof, nil
 }
 
 // digestSigner reconstructs a boundary DigestSigner over this CA's locked PKCS#8
@@ -398,6 +431,19 @@ func dnsPermitted(name string, permitted []string) bool {
 		}
 	}
 	return false
+}
+
+// validateEKUNames rejects an EKU name this package does not know, so a typo
+// cannot silently drop a restriction and leave the CA unrestricted (M0077).
+func validateEKUNames(names []string) error {
+	for _, n := range names {
+		switch n {
+		case "serverAuth", "clientAuth", "codeSigning", "emailProtection", "any":
+		default:
+			return fmt.Errorf("ca: unknown extended key usage %q", n)
+		}
+	}
+	return nil
 }
 
 func ekusFromStrings(names []string) []x509.ExtKeyUsage {

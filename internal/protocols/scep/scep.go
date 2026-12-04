@@ -259,7 +259,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	s.emitAttempt(r.Context(), EventRequestObserved, requestEvidence)
 	allowed, err := s.allowDeviceEnrollment(r.Context(), req.CSRDER, profile)
 	if err != nil {
-		s.auditProfile(r.Context(), "deny", "invalid csr", req.TransactionID, profile)
+		_ = s.auditProfile(r.Context(), "deny", "invalid csr", req.TransactionID, profile)
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The certificate request did not satisfy the device enrollment checks."
@@ -270,7 +270,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed {
-		s.auditProfile(r.Context(), "shed", "device rate limit", req.TransactionID, profile)
+		_ = s.auditProfile(r.Context(), "shed", "device rate limit", req.TransactionID, profile)
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The per-device SCEP rate limit refused this attempt; wait for the configured window before retrying."
@@ -300,7 +300,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):
-		s.auditProfile(r.Context(), "shed", "bulkhead full", req.TransactionID, profile)
+		_ = s.auditProfile(r.Context(), "shed", "bulkhead full", req.TransactionID, profile)
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The bounded SCEP worker pool was full; retry this same transaction."
@@ -309,7 +309,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 	case rerr != nil:
-		s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
+		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The signer-backed issuance path refused this request; inspect the profile and signer evidence before retrying."
@@ -321,7 +321,12 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	default:
-		s.auditProfile(r.Context(), "allow", "", req.TransactionID, profile)
+		// M0085: like EST, withhold the reply when the allow decision cannot be
+		// recorded. The device retries the same transaction.
+		if err := s.auditProfile(r.Context(), "allow", "", req.TransactionID, profile); err != nil {
+			http.Error(w, "scep: audit unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		s.emitAttempt(r.Context(), EventIssuanceObserved, issuedEvidence)
 		w.Header().Set("Content-Type", "application/x-pki-message")
 		_, _ = w.Write(reply)
@@ -444,12 +449,12 @@ func (s *Server) allowDeviceEnrollment(ctx context.Context, csrDER []byte, profi
 }
 
 func (s *Server) audit(ctx context.Context, decision, reason, txid string) {
-	s.auditProfile(ctx, decision, reason, txid, s.profile)
+	_ = s.auditProfile(ctx, decision, reason, txid, s.profile)
 }
 
-func (s *Server) auditProfile(ctx context.Context, decision, reason, txid, profile string) {
+func (s *Server) auditProfile(ctx context.Context, decision, reason, txid, profile string) error {
 	if s.log == nil {
-		return
+		return nil
 	}
 	payload, _ := json.Marshal(struct {
 		Op            string `json:"op"`
@@ -460,7 +465,7 @@ func (s *Server) auditProfile(ctx context.Context, decision, reason, txid, profi
 	}{"scep-enroll", decision, reason, txid, profile})
 	// CORRECT-004: account for a dropped audit emit (metric + WARN) instead of
 	// swallowing the append error with `_, _ =`.
-	_ = auditsink.Emit(ctx, auditsink.AuditorFunc(func(ctx context.Context, et, tid string, d []byte) error {
+	return auditsink.Emit(ctx, auditsink.AuditorFunc(func(ctx context.Context, et, tid string, d []byte) error {
 		_, err := s.log.Append(ctx, events.Event{Type: et, TenantID: tid, Data: d})
 		return err
 	}), nil, "protocol.scep.enroll", tenantFromCtx(ctx), payload)

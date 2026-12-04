@@ -154,7 +154,9 @@ const (
 const BundledNonProductionDeployments = 3
 
 // DeploymentEntitlement is signed into a version 2 license. Explicit IDs make
-// the offline allowance mechanically bounded without a phone-home counter.
+// the offline allowance auditable without a phone-home counter. The bound is
+// contractual and audit-visible, not tamper-proof: the running deployment ID is
+// operator-configured, so a copied license file can be reused under the same ID.
 type DeploymentEntitlement struct {
 	ProductionDeploymentID     string   `json:"production_deployment_id"`
 	NonProductionDeploymentIDs []string `json:"non_production_deployment_ids,omitempty"`

@@ -274,6 +274,15 @@ type dns01CAAPolicy interface {
 	CheckDNS01CAA(ctx context.Context, tenantID, domain string) error
 }
 
+// checkManagedCAA runs the tenant CAA policy, when the domain policy supplies
+// one, for validation methods other than client-published DNS-01 (M0084).
+func (s *Server) checkManagedCAA(ctx context.Context, domain string) error {
+	if policy, ok := s.dvPolicy.(dns01CAAPolicy); ok {
+		return policy.CheckDNS01CAA(ctx, s.stateTenantID, domain)
+	}
+	return nil
+}
+
 type challenge struct {
 	id      string
 	typ     string
@@ -1641,12 +1650,24 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			return
 		}
 	case ChallengeDNSPersist01:
+		if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
+			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+			return
+		}
 		if err := s.validateDNSPersist(r.Context(), az.domain, acct); err != nil {
 			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
 			return
 		}
 	default:
 		keyAuth := ch.token + "." + acct.key.Thumbprint()
+		if ch.typ != ChallengeDNS01 {
+			// M0084: the tenant CAA policy applies to every validation method
+			// for a managed domain, not only DNS-01.
+			if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
+				s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+				return
+			}
+		}
 		if ch.typ == ChallengeDNS01 {
 			var err error
 			if s.dns01Automation != nil && s.eabAllowsDNS01Publication(acct, az.domain) {

@@ -1272,6 +1272,11 @@ func validateBackupLiveRecord(record BackupHistoryRecord) error {
 			record.Sequence, record.MessageID, event.ID,
 		)
 	}
+	// M0082: the subject is derived from the envelope's type (events.[lane.]type);
+	// a record filed under another type's subject is refused.
+	if !strings.HasPrefix(record.Subject, subjectPrefix+".") || !strings.HasSuffix(record.Subject, "."+event.Type) {
+		return fmt.Errorf("events: backup live record %d subject does not match its envelope type", record.Sequence)
+	}
 	return nil
 }
 

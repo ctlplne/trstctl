@@ -277,18 +277,64 @@ func (t *Tree) AbsenceProof(target []byte) (AbsenceProof, bool) {
 	return proof, true
 }
 
-// VerifyAbsence verifies this absence proof against root.
-func (p AbsenceProof) VerifyAbsence(root []byte) bool {
+// LeafIndex returns the position of the proven leaf among the recordCount
+// sorted leaves, derived from the proof's sibling directions and the tree shape
+// (odd nodes are promoted, so a promoted level carries no sibling). It reports
+// false when the proof does not fit a tree of that size.
+func (p InclusionProof) LeafIndex(recordCount uint64) (uint64, bool) {
+	if recordCount == 0 {
+		return 0, false
+	}
+	widths := []uint64{recordCount}
+	for w := recordCount; w > 1; {
+		w = (w + 1) / 2
+		widths = append(widths, w)
+	}
+	remaining := len(p.Siblings)
+	var pos uint64
+	for l := len(widths) - 2; l >= 0; l-- {
+		if 2*pos+1 < widths[l] {
+			if remaining == 0 {
+				return 0, false
+			}
+			remaining--
+			pos *= 2
+			if p.Siblings[remaining].Left {
+				pos++
+			}
+		} else {
+			pos *= 2
+		}
+	}
+	if remaining != 0 || pos >= recordCount {
+		return 0, false
+	}
+	return pos, true
+}
+
+// VerifyAbsence verifies this absence proof against root for a tree of
+// recordCount leaves (the signed digest's RecordCount). Bracketing leaves must be
+// adjacent (N0236): upper = lower + 1, a lone lower must be the last leaf and a
+// lone upper the first, so two non-adjacent real leaves cannot forge absence.
+func (p AbsenceProof) VerifyAbsence(root []byte, recordCount uint64) bool {
 	if len(p.TargetKeyBytes) == 0 {
 		return false
 	}
 	if p.Lower == nil && p.Upper == nil {
-		return bytes.Equal(root, EmptyRoot())
+		return recordCount == 0 && bytes.Equal(root, EmptyRoot())
+	}
+	if recordCount == 0 {
+		return false
 	}
 	// N0050: the key compared with the target must be the key the inclusion
 	// proof commits to, or the compared key is free.
+	var lowerIdx, upperIdx uint64
+	var ok bool
 	if p.Lower != nil {
 		if !p.Lower.keysBound() || bytes.Compare(p.Lower.RecordKeyBytes, p.TargetKeyBytes) >= 0 || !p.Lower.Proof.VerifyInclusion(root) {
+			return false
+		}
+		if lowerIdx, ok = p.Lower.Proof.LeafIndex(recordCount); !ok {
 			return false
 		}
 	}
@@ -296,11 +342,18 @@ func (p AbsenceProof) VerifyAbsence(root []byte) bool {
 		if !p.Upper.keysBound() || bytes.Compare(p.TargetKeyBytes, p.Upper.RecordKeyBytes) >= 0 || !p.Upper.Proof.VerifyInclusion(root) {
 			return false
 		}
+		if upperIdx, ok = p.Upper.Proof.LeafIndex(recordCount); !ok {
+			return false
+		}
 	}
-	if p.Lower != nil && p.Upper != nil && bytes.Compare(p.Lower.RecordKeyBytes, p.Upper.RecordKeyBytes) >= 0 {
-		return false
+	switch {
+	case p.Lower != nil && p.Upper != nil:
+		return bytes.Compare(p.Lower.RecordKeyBytes, p.Upper.RecordKeyBytes) < 0 && upperIdx == lowerIdx+1
+	case p.Lower != nil:
+		return lowerIdx == recordCount-1
+	default:
+		return upperIdx == 0
 	}
-	return true
 }
 
 // keysBound reports whether the leaf's compared key and record are the ones

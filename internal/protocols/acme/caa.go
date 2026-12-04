@@ -139,6 +139,12 @@ func (c CAAChecker) authorizes(value string) bool {
 	if field == "" {
 		return false
 	}
+	// RFC 8657 accounturi/validationmethods restrict a record to one ACME account
+	// or challenge method. The checker is not told either, so it cannot prove the
+	// restriction is met and fails closed (M0052).
+	if caaHasRFC8657Params(value) {
+		return false
+	}
 	return strings.EqualFold(field, c.IssuerDomain)
 }
 
@@ -148,6 +154,21 @@ func caaIssuer(value string) string {
 		field = strings.TrimSpace(field[:i])
 	}
 	return field
+}
+
+func caaHasRFC8657Params(value string) bool {
+	_, params, ok := strings.Cut(value, ";")
+	if !ok {
+		return false
+	}
+	for _, p := range strings.Split(params, ";") {
+		tag, _, _ := strings.Cut(strings.TrimSpace(p), "=")
+		switch strings.ToLower(strings.TrimSpace(tag)) {
+		case "accounturi", "validationmethods":
+			return true
+		}
+	}
+	return false
 }
 
 func appendUniqueFold(values []string, candidate string) []string {

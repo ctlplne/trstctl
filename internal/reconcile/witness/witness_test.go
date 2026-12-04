@@ -150,7 +150,7 @@ func TestWitness_AbsenceProofBracketing(t *testing.T) {
 	if !inc.Verify(left.State.Digest.Body.MerkleRoot) {
 		t.Fatal("containing-tree inclusion proof did not verify")
 	}
-	if entry.Absence == nil || !entry.Absence.Verify(right.State.Digest.Body.MerkleRoot) {
+	if entry.Absence == nil || !entry.Absence.Verify(right.State.Digest.Body.MerkleRoot, right.State.Digest.Body.RecordCount) {
 		t.Fatal("bracketing absence proof did not verify")
 	}
 	lowerKey, err := digest.RecordKeyBytes(right.RecordByID["a"].RecordKey)

@@ -110,44 +110,99 @@ func verifyEntry(entry Entry, digests map[string]digest.SignedDigest) error {
 		if entry.PresentAuthority == "" || entry.Absence == nil {
 			return ErrInvalidWitness
 		}
-		presentProven := false
-		for _, inc := range entry.Inclusions {
-			if err := verifyInclusionRef(inc, digests); err != nil {
-				return err
-			}
-			presentProven = presentProven || inc.AuthorityID == entry.PresentAuthority
+		keyBytes, err := digest.RecordKeyBytes(entry.RecordKey)
+		if err != nil {
+			return fmt.Errorf("%w: presence entry record key: %v", ErrInvalidWitness, err)
 		}
-		if !presentProven {
-			return fmt.Errorf("%w: presence entry has no inclusion proof from %s", ErrInvalidWitness, entry.PresentAuthority)
+		// N0236: exactly one inclusion, from the present authority, for the
+		// entry's own record.
+		if len(entry.Inclusions) != 1 || entry.Inclusions[0].AuthorityID != entry.PresentAuthority {
+			return fmt.Errorf("%w: presence entry needs exactly one inclusion proof from %s", ErrInvalidWitness, entry.PresentAuthority)
+		}
+		if err := verifyInclusionRef(entry.Inclusions[0], digests); err != nil {
+			return err
+		}
+		if !bytes.Equal(entry.Inclusions[0].Proof.RecordKeyBytes, keyBytes) {
+			return fmt.Errorf("%w: inclusion proof does not name the entry's record", ErrInvalidWitness)
 		}
 		absentAuthority, ok := otherAuthority(digests, entry.PresentAuthority)
 		if !ok {
 			return fmt.Errorf("%w: no absent authority for presence proof", ErrInvalidWitness)
 		}
-		if keyBytes, err := digest.RecordKeyBytes(entry.RecordKey); err != nil || !bytes.Equal(keyBytes, entry.Absence.TargetKeyBytes) {
+		if !bytes.Equal(keyBytes, entry.Absence.TargetKeyBytes) {
 			return fmt.Errorf("%w: absence proof does not name the entry's record", ErrInvalidWitness)
 		}
-		if !entry.Absence.Verify(digests[absentAuthority].Body.MerkleRoot) {
+		absent := digests[absentAuthority].Body
+		if !entry.Absence.Verify(absent.MerkleRoot, absent.RecordCount) {
 			return fmt.Errorf("%w: absence proof failed", ErrInvalidWitness)
 		}
-	case ClassAttributeConflict, ClassPolicyViolation:
-		if len(entry.Inclusions) == 0 {
-			return ErrInvalidWitness
+		return verifyDisclosed(entry)
+	case ClassAttributeConflict:
+		keyBytes, err := digest.RecordKeyBytes(entry.RecordKey)
+		if err != nil {
+			return fmt.Errorf("%w: attribute entry record key: %v", ErrInvalidWitness, err)
+		}
+		if len(entry.Inclusions) != 2 || entry.Inclusions[0].AuthorityID == entry.Inclusions[1].AuthorityID {
+			return fmt.Errorf("%w: attribute conflict needs one inclusion from each of two authorities", ErrInvalidWitness)
 		}
 		for _, inc := range entry.Inclusions {
 			if err := verifyInclusionRef(inc, digests); err != nil {
 				return err
 			}
+			if !bytes.Equal(inc.Proof.RecordKeyBytes, keyBytes) {
+				return fmt.Errorf("%w: inclusion proof does not name the entry's record", ErrInvalidWitness)
+			}
 		}
-		if entry.Class == ClassPolicyViolation && entry.Policy == nil {
+		if bytes.Equal(entry.Inclusions[0].Proof.CanonicalRecordBytes, entry.Inclusions[1].Proof.CanonicalRecordBytes) {
+			return fmt.Errorf("%w: attribute conflict records do not differ", ErrInvalidWitness)
+		}
+		return verifyDisclosed(entry)
+	case ClassPolicyViolation:
+		keyBytes, err := digest.RecordKeyBytes(entry.RecordKey)
+		if err != nil {
+			return fmt.Errorf("%w: policy entry record key: %v", ErrInvalidWitness, err)
+		}
+		if len(entry.Inclusions) != 1 || entry.Policy == nil {
 			return ErrInvalidWitness
 		}
+		inc := entry.Inclusions[0]
+		if err := verifyInclusionRef(inc, digests); err != nil {
+			return err
+		}
+		if !bytes.Equal(inc.Proof.RecordKeyBytes, keyBytes) ||
+			entry.Policy.AuthorityID != inc.AuthorityID || entry.Policy.RecordKey != entry.RecordKey {
+			return fmt.Errorf("%w: policy evidence does not match its inclusion proof", ErrInvalidWitness)
+		}
+		return verifyDisclosed(entry)
 	case ClassStaleness:
 		if entry.Staleness == nil {
 			return ErrInvalidWitness
 		}
 	default:
 		return fmt.Errorf("%w: unknown class %q", ErrInvalidWitness, entry.Class)
+	}
+	return nil
+}
+
+// verifyDisclosed requires every disclosed record to be the exact record an
+// already verified inclusion proof of the same authority commits to (N0236).
+func verifyDisclosed(entry Entry) error {
+	for _, rec := range entry.DisclosedRecords {
+		keyBytes, err := digest.RecordKeyBytes(rec.RecordKey)
+		if err != nil {
+			return fmt.Errorf("%w: disclosed record key: %v", ErrInvalidWitness, err)
+		}
+		proven := false
+		for _, inc := range entry.Inclusions {
+			if inc.AuthorityID == rec.AuthorityID && bytes.Equal(inc.Proof.RecordKeyBytes, keyBytes) &&
+				bytes.Equal(inc.Proof.CanonicalRecordBytes, rec.CanonicalRecordBytes) {
+				proven = true
+				break
+			}
+		}
+		if !proven {
+			return fmt.Errorf("%w: disclosed record is not the record its inclusion proof commits to", ErrInvalidWitness)
+		}
 	}
 	return nil
 }

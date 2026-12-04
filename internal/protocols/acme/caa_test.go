@@ -114,7 +114,7 @@ func TestCAAInspectExplainsGoverningPolicyAndIssuerParameters(t *testing.T) {
 	records := []acme.CAARecord{
 		{Flag: 0, Tag: "iodef", Value: "mailto:pki@example.com"},
 		{Flag: 0, Tag: "issue", Value: "other.ca; account=123"},
-		{Flag: 0, Tag: "issue", Value: "CA.TEST; validationmethods=dns-01"},
+		{Flag: 0, Tag: "issue", Value: "CA.TEST; comment=dns"},
 		{Flag: 0, Tag: "issue", Value: ";"},
 	}
 	c := acme.CAAChecker{

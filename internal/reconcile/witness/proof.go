@@ -19,6 +19,9 @@ type InclusionProof struct {
 	Siblings             []ProofNode `json:"siblings,omitempty"`
 }
 
+// BracketProof is one bracketing leaf of an absence proof. It carries the
+// leaf hash, not the neighbor record's body, so the key label is not bound to
+// the leaf by this format (N0236 remaining decision); adjacency is enforced.
 type BracketProof struct {
 	RecordKeyBytes []byte      `json:"record_key_bytes"`
 	LeafHash       []byte      `json:"leaf_hash"`
@@ -57,15 +60,31 @@ func (p BracketProof) Verify(root []byte) bool {
 	return bytes.Equal(cur, root)
 }
 
-func (p AbsenceProof) Verify(root []byte) bool {
+// index derives the bracket's leaf position in a tree of recordCount leaves.
+func (p BracketProof) index(recordCount uint64) (uint64, bool) {
+	return digest.InclusionProof{Siblings: digestNodes(p.Siblings)}.LeafIndex(recordCount)
+}
+
+// Verify checks the absence proof against root for a tree of recordCount
+// leaves (the signed digest's RecordCount). The brackets must be adjacent, a
+// lone lower bracket must be the last leaf and a lone upper the first (N0236).
+func (p AbsenceProof) Verify(root []byte, recordCount uint64) bool {
 	if len(p.TargetKeyBytes) == 0 {
 		return false
 	}
 	if p.Lower == nil && p.Upper == nil {
-		return bytes.Equal(root, digest.EmptyRoot())
+		return recordCount == 0 && bytes.Equal(root, digest.EmptyRoot())
 	}
+	if recordCount == 0 {
+		return false
+	}
+	var lowerIdx, upperIdx uint64
+	var ok bool
 	if p.Lower != nil {
 		if bytes.Compare(p.Lower.RecordKeyBytes, p.TargetKeyBytes) >= 0 || !p.Lower.Verify(root) {
+			return false
+		}
+		if lowerIdx, ok = p.Lower.index(recordCount); !ok {
 			return false
 		}
 	}
@@ -73,11 +92,18 @@ func (p AbsenceProof) Verify(root []byte) bool {
 		if bytes.Compare(p.TargetKeyBytes, p.Upper.RecordKeyBytes) >= 0 || !p.Upper.Verify(root) {
 			return false
 		}
+		if upperIdx, ok = p.Upper.index(recordCount); !ok {
+			return false
+		}
 	}
-	if p.Lower != nil && p.Upper != nil && bytes.Compare(p.Lower.RecordKeyBytes, p.Upper.RecordKeyBytes) >= 0 {
-		return false
+	switch {
+	case p.Lower != nil && p.Upper != nil:
+		return bytes.Compare(p.Lower.RecordKeyBytes, p.Upper.RecordKeyBytes) < 0 && upperIdx == lowerIdx+1
+	case p.Lower != nil:
+		return lowerIdx == recordCount-1
+	default:
+		return upperIdx == 0
 	}
-	return true
 }
 
 func inclusionFromDigest(p digest.InclusionProof) InclusionProof {

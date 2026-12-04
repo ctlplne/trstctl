@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/credentials"
 
@@ -1094,8 +1096,25 @@ func ValidateNewAgentCommonName(cn string) error {
 	if strings.Contains(cn, ":") {
 		return fmt.Errorf("mtls: agent common name %q contains ':', which inventory keys use as a separator", cn)
 	}
+	// C0414: a new name is bounded and carries no invisible or bidirectional
+	// formatting code points, so it cannot look like another host's name in
+	// operator views. Names enrolled earlier keep working.
+	if len(cn) > maxNewAgentCommonNameBytes {
+		return fmt.Errorf("mtls: agent common name is longer than %d bytes", maxNewAgentCommonNameBytes)
+	}
+	if !utf8.ValidString(cn) {
+		return errors.New("mtls: agent common name is not valid UTF-8")
+	}
+	for _, r := range cn {
+		if unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) {
+			return fmt.Errorf("mtls: agent common name %q contains an invisible or formatting character (U+%04X)", cn, r)
+		}
+	}
 	return nil
 }
+
+// maxNewAgentCommonNameBytes is the longest DNS name; a new agent name needs no more.
+const maxNewAgentCommonNameBytes = 253
 
 // ValidateAgentCommonName rejects an agent subject that would change the STRUCTURE
 // of the SPIFFE ID built from it, rather than merely naming the agent.

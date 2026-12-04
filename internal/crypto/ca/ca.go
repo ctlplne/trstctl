@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"time"
@@ -113,6 +114,13 @@ func (a *Authority) IssueFromCSR(csrDER []byte, ttl time.Duration) (Issued, erro
 	}
 	now := time.Now()
 	notAfter := now.Add(ttl)
+	// M0077: a leaf never outlives the CA that signs it.
+	if a.cert.NotAfter.Before(notAfter) {
+		notAfter = a.cert.NotAfter
+	}
+	if !notAfter.After(now) {
+		return Issued{}, errors.New("ca: issuing CA has expired")
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               csr.Subject,
