@@ -121,7 +121,12 @@ func TestMSSQLContainedUserAndCleanupA239(t *testing.T) {
 		t.Fatalf("contained statements %+v", exec.calls)
 	}
 	exec.calls = nil
-	if err := b.Revoke(context.Background(), user); err != nil || len(exec.calls) != 2 || exec.calls[0].args["contained"] != 1 {
+	// N0182: sign-in is blocked first, then sessions are killed, the user is
+	// dropped and a final sweep kills anything that slipped in.
+	if err := b.Revoke(context.Background(), user); err != nil || len(exec.calls) != 4 ||
+		exec.calls[0].args["statement"] != mssqlScrambleContainedUser ||
+		exec.calls[1].query != mssqlEndSessions || exec.calls[1].args["contained"] != 1 ||
+		exec.calls[2].args["statement"] != mssqlDropUser || exec.calls[3].query != mssqlKillSessions {
 		t.Fatalf("contained revocation %v %+v", err, exec.calls)
 	}
 	// A failed membership removes the new principal again, and the error names
@@ -131,7 +136,11 @@ func TestMSSQLContainedUserAndCleanupA239(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "SQL Server error 15151") || strings.Contains(err.Error(), "Secret-Statement-Text") {
 		t.Fatalf("failed membership: %v", err)
 	}
-	if last := exec.calls[len(exec.calls)-1]; last.args["statement"] != mssqlDropUser {
+	dropped := false
+	for _, call := range exec.calls {
+		dropped = dropped || call.args["statement"] == mssqlDropUser
+	}
+	if last := exec.calls[len(exec.calls)-1]; !dropped || last.query != mssqlKillSessions {
 		t.Fatalf("the new user was not dropped after the failed membership: %+v", exec.calls)
 	}
 	if got := mssqlErrorNumber(errors.New("dial tcp 10.0.0.5:1433: password=hunter2")); got != "connection error" {
@@ -267,5 +276,35 @@ func TestMSSQLConnectionsAreBoundedA240(t *testing.T) {
 	}
 	if query := b.verifyURL.Query(); query.Get("connection timeout") != "15" || query.Get("dial timeout") != "10" {
 		t.Fatalf("the verification URL is unbounded: %s", b.verifyURL.Redacted())
+	}
+}
+
+// N0182: a contained user's password is scrambled before any session is killed,
+// so no new sign-in can start between the kill and the drop.
+func TestN0182ContainedRevokeBlocksSignInBeforeKilling(t *testing.T) {
+	exec := &recordingMSSQL{}
+	b, err := NewMSSQLBackend(exec, MSSQLConfig{Contained: true, Database: "orders-db", RoleBindings: map[string]string{"reader": "db_datareader"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-0182", PrincipalSuffix: testPrincipalSuffix("lease-0182")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec.calls = nil
+	if err := b.Revoke(context.Background(), user); err != nil {
+		t.Fatal(err)
+	}
+	scrambled, killed := -1, -1
+	for i, call := range exec.calls {
+		if call.args["statement"] == mssqlScrambleContainedUser && scrambled < 0 {
+			scrambled = i
+		}
+		if call.query == mssqlEndSessions && killed < 0 {
+			killed = i
+		}
+	}
+	if scrambled < 0 || killed < 0 || scrambled > killed {
+		t.Fatalf("sign-in was not blocked before the sessions were killed: %+v", exec.calls)
 	}
 }

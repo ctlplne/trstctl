@@ -4,6 +4,7 @@ package reconcile
 
 import (
 	"context"
+	"encoding/pem"
 	"fmt"
 	"time"
 
@@ -63,12 +64,20 @@ type storeInventorySource struct {
 	// external ledgers this view is compared with do.
 	unexpiredOnly bool
 	watermark     string
+	// anchors, when set, maps each jurisdiction issuer name to the DER of the
+	// CA certificates that carry it. A row is admitted only when its signature
+	// verifies under one of them (N0048): the issuer NAME is attacker-chosen
+	// bytes in a scanned or imported certificate and proves nothing.
+	anchors func(ctx context.Context, tenantID string) (map[string][][]byte, error)
 }
 
 func newStoreInventorySource(store *corestore.Store) *storeInventorySource {
 	s := &storeInventorySource{store: store, watermark: "inventory"}
 	s.issuers = func(ctx context.Context, tenantID string) (map[string]struct{}, error) {
 		return internalCAIssuers(ctx, s.store, tenantID)
+	}
+	s.anchors = func(ctx context.Context, tenantID string) (map[string][][]byte, error) {
+		return internalCAAnchors(ctx, s.store, tenantID)
 	}
 	return s
 }
@@ -80,6 +89,12 @@ func (s *storeInventorySource) SelfSnapshot(ctx context.Context, tenantID string
 	issuers, err := s.issuers(ctx, tenantID)
 	if err != nil {
 		return reducers.SelfSnapshot{}, err
+	}
+	var anchors map[string][][]byte
+	if s.anchors != nil {
+		if anchors, err = s.anchors(ctx, tenantID); err != nil {
+			return reducers.SelfSnapshot{}, err
+		}
 	}
 	now := time.Now().UTC()
 	snap := reducers.SelfSnapshot{Watermark: storeWatermark(s.watermark, now)}
@@ -110,6 +125,11 @@ func (s *storeInventorySource) SelfSnapshot(ctx context.Context, tenantID string
 				// foreign cert). The ledger makes no claim about it.
 				continue
 			}
+			if anchors != nil && !signedByAnyAnchor(row.CertificateDER, anchors[string(issuerDER)]) {
+				// Claims an internal CA's name but was not signed by it: a
+				// foreign or forged certificate, not an issuance (N0048).
+				continue
+			}
 			if s.unexpiredOnly && facts.NotAfter.Before(now) {
 				continue
 			}
@@ -125,10 +145,52 @@ func (s *storeInventorySource) SelfSnapshot(ctx context.Context, tenantID string
 			})
 		}
 		if len(page) < storeSourcePageSize {
+			snap.Certificates = collapseDuplicateSelfCertificates(snap.Certificates)
 			return snap, nil
 		}
 		afterID = page[len(page)-1].ID
 	}
+}
+
+// signedByAnyAnchor reports whether leafDER verifies under one of caDERs.
+func signedByAnyAnchor(leafDER []byte, caDERs [][]byte) bool {
+	for _, ca := range caDERs {
+		if crypto.VerifyLeafSignedByCA(leafDER, ca) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// collapseDuplicateSelfCertificates keeps one record per issuer and serial,
+// deterministically (the smallest native id, an active record over a revoked
+// one), so a second certificate carrying an already-used issuer and serial
+// cannot make the reduction refuse the whole observation (N0048).
+func collapseDuplicateSelfCertificates(in []reducers.SelfCertificate) []reducers.SelfCertificate {
+	best := make(map[string]int, len(in))
+	for i, c := range in {
+		key := string(c.IssuerNameDER) + "\x00" + c.SerialHex
+		j, seen := best[key]
+		if !seen {
+			best[key] = i
+			continue
+		}
+		cur := in[j]
+		if (c.Status == canonStatusActive && cur.Status != canonStatusActive) ||
+			(c.Status == cur.Status && c.NativeID < cur.NativeID) {
+			best[key] = i
+		}
+	}
+	if len(best) == len(in) {
+		return in
+	}
+	out := make([]reducers.SelfCertificate, 0, len(best))
+	for i, c := range in {
+		if best[string(c.IssuerNameDER)+"\x00"+c.SerialHex] == i {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // storeCALedgerSource is the "trstctl-ca" authority: the internal CA issuance
@@ -213,6 +275,28 @@ func internalCAIssuers(ctx context.Context, store *corestore.Store, tenantID str
 	out := make(map[string]struct{}, len(byID))
 	for _, subject := range byID {
 		out[string(subject)] = struct{}{}
+	}
+	return out, nil
+}
+
+// internalCAAnchors maps each internal CA's subject name to the DER of every
+// CA certificate that carries it.
+func internalCAAnchors(ctx context.Context, store *corestore.Store, tenantID string) (map[string][][]byte, error) {
+	cas, err := store.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("xrec store source: list CAs: %w", err)
+	}
+	out := make(map[string][][]byte, len(cas))
+	for _, ca := range cas {
+		block, _ := pem.Decode([]byte(ca.CertificatePEM))
+		if block == nil || block.Type != "CERTIFICATE" {
+			continue
+		}
+		subject, err := crypto.CertificateSubjectNameDERFromPEM([]byte(ca.CertificatePEM))
+		if err != nil {
+			continue
+		}
+		out[string(subject)] = append(out[string(subject)], block.Bytes)
 	}
 	return out, nil
 }

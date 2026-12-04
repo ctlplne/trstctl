@@ -267,3 +267,24 @@ func executeContainmentWithPolicy(ctx context.Context, intent ContainmentIntent,
 	}
 	return report, nil
 }
+
+// refuseContainmentReloadAction keeps a tenant-chosen java-keystore
+// reload_action from naming a containment stop or recovery action of this host
+// profile (C0259). Those actions run only through runContainment, after the
+// per-target binding and the live-fingerprint check, and report a signed
+// before/after account; a deploy job must not reach them by label.
+func refuseContainmentReloadAction(profile connector.LocalOpsConfig, connectorName string, target HostTargetConfig) error {
+	if connectorName != "java-keystore" {
+		return nil
+	}
+	name := strings.TrimSpace(target.ReloadAction)
+	if name == "" {
+		return nil
+	}
+	for _, binding := range profile.Containments {
+		if name == binding.Action || (binding.RecoveryAction != "" && name == binding.RecoveryAction) {
+			return errors.New("relay: reload_action names a containment action and cannot be used by a deploy")
+		}
+	}
+	return nil
+}

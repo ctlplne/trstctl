@@ -144,3 +144,29 @@ func TestGraphRevokesTheTenantWideAdminConsentA170L1(t *testing.T) {
 		}
 	}
 }
+
+// N0171: dot segments and control characters never reach a provider path.
+func TestN0171RefusesDotSegmentsAndControlCharactersBeforeAnyPath(t *testing.T) {
+	ctx := context.Background()
+	s := oauthrevoketest.New(a170Token)
+	t.Cleanup(s.Close)
+	for _, name := range []string{"okta", "graph", "google"} {
+		p := provider(t, s, name, a170Token)
+		for _, bad := range []string{".", "..", "a\nb", "a\x00b", "a\x7fb", ""} {
+			if _, err := p.RevokeGrant(ctx, oauthrevoke.Grant{Principal: bad, AppID: "app"}); !errors.Is(err, oauthrevoke.ErrInvalidIdentifier) {
+				t.Fatalf("%s revoke principal %q: %v", name, bad, err)
+			}
+			if _, err := p.RevokeGrant(ctx, oauthrevoke.Grant{Principal: "user", AppID: bad}); !errors.Is(err, oauthrevoke.ErrInvalidIdentifier) {
+				t.Fatalf("%s revoke app %q: %v", name, bad, err)
+			}
+			if name != "google" {
+				if _, err := p.BlockApp(ctx, bad); !errors.Is(err, oauthrevoke.ErrInvalidIdentifier) {
+					t.Fatalf("%s block %q: %v", name, bad, err)
+				}
+				if _, err := p.UnblockApp(ctx, bad); !errors.Is(err, oauthrevoke.ErrInvalidIdentifier) {
+					t.Fatalf("%s unblock %q: %v", name, bad, err)
+				}
+			}
+		}
+	}
+}

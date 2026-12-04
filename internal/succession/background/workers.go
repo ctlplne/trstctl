@@ -249,49 +249,50 @@ func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 		if len(records) < 2 {
 			continue
 		}
-		det, ok, err := monitor.New(map[string][]byte{}, nil).Scan(ctx, records)
+		detections, err := monitor.New(map[string][]byte{}, nil).ScanAll(ctx, records)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			continue
-		}
-		a, err := succession.Commit(det.Proof.RecordA.Fields)
-		if err != nil {
-			return err
-		}
-		b, err := succession.Commit(det.Proof.RecordB.Fields)
-		if err != nil {
-			return err
-		}
-		if exists, err := w.misissuanceExists(ctx, t.TenantID, det.Proof.RecordA.Fields.IdentityID, det.Proof.RecordA.Fields.Epoch, a, b); err != nil || exists {
-			if err != nil {
+		for _, det := range detections {
+			if err := w.saveDetection(ctx, t.TenantID, det); err != nil {
 				return err
 			}
-			continue
-		}
-		proof, err := json.Marshal(det.Proof)
-		if err != nil {
-			return err
-		}
-		if det.Event.Type != "" && w.log != nil {
-			if _, err := w.log.Append(ctx, det.Event); err != nil {
-				return fmt.Errorf("pcas misissuance worker: append event: %w", err)
-			}
-		}
-		if err := w.repo.SaveMisissuance(ctx, t.TenantID, pcasstore.Misissuance{
-			IdentityID:    det.Proof.RecordA.Fields.IdentityID,
-			Epoch:         det.Proof.RecordA.Fields.Epoch,
-			RecordADigest: a,
-			RecordBDigest: b,
-			SignerA:       det.SignerA,
-			SignerB:       det.SignerB,
-			ProofJSON:     proof,
-		}); err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+// saveDetection records one detected equivocation once.
+func (w *misissuanceWorker) saveDetection(ctx context.Context, tenantID string, det monitor.Detection) error {
+	a, err := succession.Commit(det.Proof.RecordA.Fields)
+	if err != nil {
+		return err
+	}
+	b, err := succession.Commit(det.Proof.RecordB.Fields)
+	if err != nil {
+		return err
+	}
+	if exists, err := w.misissuanceExists(ctx, tenantID, det.Proof.RecordA.Fields.IdentityID, det.Proof.RecordA.Fields.Epoch, a, b); err != nil || exists {
+		return err
+	}
+	proof, err := json.Marshal(det.Proof)
+	if err != nil {
+		return err
+	}
+	if det.Event.Type != "" && w.log != nil {
+		if _, err := w.log.Append(ctx, det.Event); err != nil {
+			return fmt.Errorf("pcas misissuance worker: append event: %w", err)
+		}
+	}
+	return w.repo.SaveMisissuance(ctx, tenantID, pcasstore.Misissuance{
+		IdentityID:    det.Proof.RecordA.Fields.IdentityID,
+		Epoch:         det.Proof.RecordA.Fields.Epoch,
+		RecordADigest: a,
+		RecordBDigest: b,
+		SignerA:       det.SignerA,
+		SignerB:       det.SignerB,
+		ProofJSON:     proof,
+	})
 }
 
 func (w *misissuanceWorker) misissuanceExists(ctx context.Context, tenantID, identityID string, epoch uint64, a, b []byte) (bool, error) {

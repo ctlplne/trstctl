@@ -21,6 +21,7 @@ func TestCADependencyEventVersionsFailClosed(t *testing.T) {
 		{EventCAAuthorityRekeyed, []int{0, 1}},
 		{EventCAIntermediateCSRIssued, []int{0, 1}},
 		{EventCACrossSigned, []int{0, 1}},
+		{EventEdgeDelegationIssued, []int{0, 1, 2}}, // N0123
 	}
 	for _, tc := range cases {
 		if !IsDependencyEvent(tc.eventType) {

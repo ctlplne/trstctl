@@ -272,3 +272,25 @@ func containsDNS(names []string, want string) bool {
 	}
 	return false
 }
+
+// N0122: a DNS name carrying the comma Vault splits alt_names on never reaches
+// Vault, so the profile check and the CA see the same set of names.
+func TestN0122VaultRefusesNamesThatSplitIntoMoreNames(t *testing.T) {
+	stub := newVaultStub(t, "vault-token-sensitive")
+	defer stub.Close()
+	p := vaultpki.New(vaultpki.Config{
+		Name: "vault-pki", BaseURL: stub.URL(), Token: []byte("vault-token-sensitive"), Mount: "pki", Role: "web",
+	}, vaultpki.WithHTTPClient(stub.Client()))
+	for _, name := range []string{"evil.example,host.allowed.example", "a.example b.example", "a.example\nb.example"} {
+		_, err := p.Issue(context.Background(), ca.IssueRequest{
+			TenantID: "tenant-a", CSR: vaultCSR(t, "svc.vault.test", []string{"svc.vault.test"}),
+			DNSNames: []string{"svc.vault.test", name}, TTL: time.Hour,
+		})
+		if err == nil {
+			t.Fatalf("a name %q was sent to Vault", name)
+		}
+	}
+	if got := stub.LastRequest(); got.method != "" {
+		t.Fatalf("Vault was called: %+v", got)
+	}
+}

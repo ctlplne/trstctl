@@ -343,6 +343,9 @@ func ExecuteOnHost(
 			return connector.Stats{}, fmt.Errorf("relay: decode host target config: %w", err)
 		}
 	}
+	if err := refuseContainmentReloadAction(profile, intent.Connector, target); err != nil {
+		return connector.Stats{}, err
+	}
 	if intent.Connector == "haproxy" {
 		if err := requirePinnedHAProxyConfig(profile, target.ConfigPath); err != nil {
 			return connector.Stats{}, err
@@ -518,6 +521,12 @@ func DryRunOnHost(
 	}
 	target, err := hostTargetForKeyCustody(intent, target)
 	if err != nil {
+		plan.Steps = append(plan.Steps, PlanStep{
+			Name: "target-config", Status: StepFailed, Detail: err.Error(),
+		})
+		return plan, nil
+	}
+	if err := refuseContainmentReloadAction(profile, intent.Connector, target); err != nil {
 		plan.Steps = append(plan.Steps, PlanStep{
 			Name: "target-config", Status: StepFailed, Detail: err.Error(),
 		})
@@ -870,6 +879,9 @@ func preflightJavaRenewal(profile connector.LocalOpsConfig, intent DeployIntent,
 	var target HostTargetConfig
 	if err := json.Unmarshal(intent.TargetConfig, &target); err != nil {
 		return errors.New("java target configuration did not decode")
+	}
+	if err := refuseContainmentReloadAction(profile, "java-keystore", target); err != nil {
+		return err
 	}
 	actions, err := hostPreflightActions("java-keystore", target)
 	if err != nil {

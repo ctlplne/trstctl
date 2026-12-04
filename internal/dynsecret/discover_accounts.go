@@ -68,7 +68,7 @@ func (b *PostgresBackend) DiscoverPrivilegedAccounts(ctx context.Context) ([]pam
 			return nil, errors.New("dynsecret postgres: unexpected discovery row")
 		}
 		name := string(row[0])
-		if b.usernamePrefix != "" && strings.HasPrefix(name, b.usernamePrefix) {
+		if discoveryHidesIssuedPrincipal(b.usernamePrefix, name) {
 			continue
 		}
 		var privileges []string
@@ -199,7 +199,7 @@ func (b *MySQLBackend) DiscoverPrivilegedAccounts(ctx context.Context) ([]pamdis
 	for _, key := range order {
 		a := byKey[key]
 		user := strings.TrimPrefix(strings.SplitN(a.Name, "@", 2)[0], "")
-		if len(a.Privileges) == 0 || (b.usernamePrefix != "" && strings.HasPrefix(user, b.usernamePrefix)) ||
+		if len(a.Privileges) == 0 || discoveryHidesIssuedPrincipal(b.usernamePrefix, user) ||
 			strings.HasPrefix(user, "mysql.") {
 			continue
 		}
@@ -291,7 +291,7 @@ func (b *MSSQLBackend) DiscoverPrivilegedAccounts(ctx context.Context) ([]pamdis
 		if err := rows.Scan(&name, &kind, &disabled, &roles, &control); err != nil {
 			return nil, err
 		}
-		if b.prefix != "" && strings.HasPrefix(name, b.prefix) {
+		if discoveryHidesIssuedPrincipal(b.prefix, name) {
 			continue
 		}
 		var privileges []string
@@ -316,4 +316,13 @@ func (b *MSSQLBackend) DiscoverPrivilegedAccounts(ctx context.Context) ([]pamdis
 		return nil, err
 	}
 	return pamdiscovery.Normalize(accounts), nil
+}
+
+// discoveryHidesIssuedPrincipal reports whether privileged-account discovery
+// leaves name out because trstctl issued it (N0177). Only the issued-principal
+// shape counts - the sanitized prefix, a separator and a hex lease suffix - so
+// a standing account that merely starts with the prefix (trstctl_admin) is
+// still discovered and reviewed.
+func discoveryHidesIssuedPrincipal(prefix, name string) bool {
+	return issuedPrincipalName(prefix, name)
 }

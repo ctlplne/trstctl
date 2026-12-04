@@ -170,6 +170,9 @@ func (b *backend) enroll(ctx context.Context, req ca.IssueRequest) (int, error) 
 	if term < 1 {
 		term = defaultTermDays
 	}
+	if err := ca.ValidateRequestedDNSNames(req.DNSNames); err != nil {
+		return 0, err
+	}
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: req.CSR})
 	payload := map[string]any{
 		"orgId":         b.cfg.OrgID,

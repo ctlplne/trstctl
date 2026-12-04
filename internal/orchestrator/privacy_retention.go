@@ -4,6 +4,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -50,21 +51,47 @@ func (w *PrivacyRetentionWorker) RunOnce(ctx context.Context) (PrivacyRetentionS
 		return sum, fmt.Errorf("privacy retention: list tenants: %w", err)
 	}
 	now := w.now().UTC()
+	ids := make([]string, 0, len(tenants))
 	for _, tenant := range tenants {
-		policy, err := privacy.ResolveRetentionPolicy(ctx, w.source, tenant.TenantID, w.policy)
+		ids = append(ids, tenant.TenantID)
+	}
+	return w.runTenants(ctx, ids, func(ctx context.Context, tenantID string) (map[string]int, error) {
+		policy, err := privacy.ResolveRetentionPolicy(ctx, w.source, tenantID, w.policy)
 		if err != nil {
-			return sum, fmt.Errorf("privacy retention: tenant %s policy: %w", tenant.TenantID, err)
+			return nil, fmt.Errorf("policy: %w", err)
 		}
-		run, err := w.orch.EnforcePrivacyRetention(ctx, tenant.TenantID, policy, now)
+		run, err := w.orch.EnforcePrivacyRetention(ctx, tenantID, policy, now)
 		if err != nil {
-			return sum, fmt.Errorf("privacy retention: tenant %s: %w", tenant.TenantID, err)
+			return nil, err
+		}
+		return run.Counts, nil
+	})
+}
+
+// runTenants applies enforce to each tenant. One tenant's failure is recorded
+// and the pass goes on to the next (N0215): a tenant whose rows break its own
+// retention command must not stop the tenants after it, chosen only by id
+// order. The errors come back joined; a canceled context stops the pass.
+func (w *PrivacyRetentionWorker) runTenants(ctx context.Context, tenantIDs []string,
+	enforce func(ctx context.Context, tenantID string) (map[string]int, error)) (PrivacyRetentionSummary, error) {
+	sum := PrivacyRetentionSummary{Counts: map[string]int{}}
+	var failures []error
+	for _, tenantID := range tenantIDs {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
+			break
+		}
+		counts, err := enforce(ctx, tenantID)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("privacy retention: tenant %s: %w", tenantID, err))
+			continue
 		}
 		sum.TenantsProcessed++
 		sum.RunsRecorded++
-		for k, v := range run.Counts {
+		for k, v := range counts {
 			sum.Counts[k] += v
 			sum.RowsAnonymized += v
 		}
 	}
-	return sum, nil
+	return sum, errors.Join(failures...)
 }

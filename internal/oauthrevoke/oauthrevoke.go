@@ -319,11 +319,35 @@ func Retryable(err error) bool {
 	return err != nil && !errors.Is(err, ErrUnsupported)
 }
 
+// ErrInvalidIdentifier is an app_id, principal or provider-returned id that
+// cannot safely be placed in a provider API path (N0171).
+var ErrInvalidIdentifier = errors.New("oauthrevoke: identifier is empty, a dot segment or has control characters")
+
+// validSegment refuses "." and "..", which survive url.PathEscape as a whole
+// path segment and may be normalized away by the provider's edge, and control
+// characters, before any path is built.
+func validSegment(values ...string) error {
+	for _, v := range values {
+		if v == "" || v == "." || v == ".." {
+			return ErrInvalidIdentifier
+		}
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+				return ErrInvalidIdentifier
+			}
+		}
+	}
+	return nil
+}
+
 type okta struct{ client }
 
 func (o okta) RevokeGrant(ctx context.Context, g Grant) (Result, error) {
 	if g.TenantWide {
 		return Result{}, ErrUnsupported
+	}
+	if err := validSegment(g.Principal, g.AppID); err != nil {
+		return Result{}, err
 	}
 	user, app := url.PathEscape(g.Principal), url.PathEscape(g.AppID)
 	removed := 0
@@ -368,6 +392,9 @@ func (o okta) RevokeGrant(ctx context.Context, g Grant) (Result, error) {
 }
 
 func (o okta) BlockApp(ctx context.Context, appID string) (Result, error) {
+	if err := validSegment(appID); err != nil {
+		return Result{}, err
+	}
 	status, _, err := o.do(ctx, http.MethodPost, "/api/v1/apps/"+url.PathEscape(appID)+"/lifecycle/deactivate", nil)
 	switch {
 	case err != nil:
@@ -404,6 +431,9 @@ func (o okta) BlockApp(ctx context.Context, appID string) (Result, error) {
 
 // UnblockApp reactivates the Okta application (A171-L1).
 func (o okta) UnblockApp(ctx context.Context, appID string) (Result, error) {
+	if err := validSegment(appID); err != nil {
+		return Result{}, err
+	}
 	status, _, err := o.do(ctx, http.MethodPost, "/api/v1/apps/"+url.PathEscape(appID)+"/lifecycle/activate", nil)
 	switch {
 	case err != nil:
@@ -439,6 +469,14 @@ func (o okta) UnblockApp(ctx context.Context, appID string) (Result, error) {
 type graph struct{ client }
 
 func (m graph) RevokeGrant(ctx context.Context, g Grant) (Result, error) {
+	if err := validSegment(g.AppID); err != nil {
+		return Result{}, err
+	}
+	if !g.TenantWide {
+		if err := validSegment(g.Principal); err != nil {
+			return Result{}, err
+		}
+	}
 	who := "this user"
 	filter := url.QueryEscape("clientId eq '" + odataQuote(g.AppID) + "' and principalId eq '" + odataQuote(g.Principal) + "'")
 	if g.TenantWide {
@@ -464,6 +502,9 @@ func (m graph) RevokeGrant(ctx context.Context, g Grant) (Result, error) {
 	}
 	removed := 0
 	for _, grant := range listed.Value {
+		if err := validSegment(grant.ID); err != nil {
+			return Result{}, fmt.Errorf("oauthrevoke: graph list grants: %w", err)
+		}
 		status, _, err := m.do(ctx, http.MethodDelete, "/v1.0/oauth2PermissionGrants/"+url.PathEscape(grant.ID), nil)
 		switch {
 		case err != nil:
@@ -497,6 +538,9 @@ func (m graph) RevokeGrant(ctx context.Context, g Grant) (Result, error) {
 }
 
 func (m graph) BlockApp(ctx context.Context, appID string) (Result, error) {
+	if err := validSegment(appID); err != nil {
+		return Result{}, err
+	}
 	status, _, err := m.do(ctx, http.MethodPatch, "/v1.0/servicePrincipals/"+url.PathEscape(appID), map[string]any{"accountEnabled": false})
 	switch {
 	case err != nil:
@@ -533,6 +577,9 @@ func (m graph) BlockApp(ctx context.Context, appID string) (Result, error) {
 
 // UnblockApp re-enables the Entra service principal (A171-L1).
 func (m graph) UnblockApp(ctx context.Context, appID string) (Result, error) {
+	if err := validSegment(appID); err != nil {
+		return Result{}, err
+	}
 	status, _, err := m.do(ctx, http.MethodPatch, "/v1.0/servicePrincipals/"+url.PathEscape(appID), map[string]any{"accountEnabled": true})
 	switch {
 	case err != nil:
@@ -573,6 +620,9 @@ type google struct{ client }
 func (g google) RevokeGrant(ctx context.Context, grant Grant) (Result, error) {
 	if grant.TenantWide {
 		return Result{}, ErrUnsupported
+	}
+	if err := validSegment(grant.Principal, grant.AppID); err != nil {
+		return Result{}, err
 	}
 	path := "/admin/directory/v1/users/" + url.PathEscape(grant.Principal) + "/tokens/" + url.PathEscape(grant.AppID)
 	status, _, err := g.do(ctx, http.MethodDelete, path, nil)

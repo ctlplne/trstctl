@@ -3,6 +3,7 @@
 package pamsignin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +182,30 @@ func TestSettledLeavesRecentDatedSignInsA274L1(t *testing.T) {
 	}
 	if judged, deferred := Settled(signIns, now.Add(time.Minute), 30*time.Second); len(judged) != 4 || deferred != 0 {
 		t.Fatalf("a minute later: judged %d, deferred %d", len(judged), deferred)
+	}
+}
+
+// C0402: the sshd match is anchored to the start of the line, and lines that
+// name an acceptance but cannot be read are counted and make the run fail.
+func TestC0402SSHAcceptedAnchoredAndUnparsedCounted(t *testing.T) {
+	now := time.Date(2026, 11, 7, 18, 30, 0, 0, time.UTC)
+	forged := "2026-11-07T18:00:01+00:00 lab logger[9]: sshd[1]: Accepted password for orders-single from 203.0.113.9 port 1 ssh2"
+	got, err := ParseSSHReport([]byte("=== tz +0000\n"+forged+"\n=== end\n"), now, []string{"orders-single"}, time.Time{})
+	if len(got) != 0 {
+		t.Fatalf("a quoted acceptance counted as a sign-in: %+v", got)
+	}
+	var unparsed *UnparsedError
+	if !errors.Is(err, ErrUnparsedLines) || !errors.As(err, &unparsed) || unparsed.Lines != 1 {
+		t.Fatalf("unparsed line not counted: %v", err)
+	}
+	real := "2026-11-07T18:00:01+00:00 lab sshd[2]: Accepted password for orders-single from 192.0.2.4 port 2 ssh2"
+	got, err = ParseSSHReport([]byte("=== tz +0000\n"+real+"\n=== end\n"), now, []string{"orders-single"}, time.Time{})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("a real sign-in: %+v %v", got, err)
+	}
+	// A real line the parent cannot date is counted too.
+	_, err = ParseSSHReport([]byte("=== tz +0000\nnot-a-date lab sshd[3]: Accepted password for orders-single from 192.0.2.4 port 3 ssh2\n=== end\n"), now, []string{"orders-single"}, time.Time{})
+	if !errors.Is(err, ErrUnparsedLines) {
+		t.Fatalf("an undatable acceptance: %v", err)
 	}
 }

@@ -14,7 +14,11 @@ import (
 
 // sshdAccepted is the message sshd logs for every successful sign-in, from
 // OpenSSH's sshd and, since 9.8, its per-session sshd-session.
-var sshdAccepted = regexp.MustCompile(`\bsshd(?:-session)?\[(\d+)\]: Accepted (\S+) for (\S+) from (\S+) port (\d+)(?: \S+)?(?:: (.*))?$`)
+//
+// The match is anchored to the start of the line (C0402): a timestamp, the
+// host name, then sshd's own tag. An "Accepted" sentence quoted inside some
+// other program's message therefore does not count as a sign-in.
+var sshdAccepted = regexp.MustCompile(`^(?:[A-Z][a-z]{2} [ \d]\d [\d:]{8}|\S+) \S+ sshd(?:-session)?\[(\d+)\]: Accepted (\S+) for (\S+) from (\S+) port (\d+)(?: \S+)?(?:: (.*))?$`)
 
 // sshdCertificate is the certificate an sshd sign-in names: its key ID and
 // serial (a gateway session's certificate names the session).
@@ -27,6 +31,22 @@ var (
 	rfc3339Prefix     = regexp.MustCompile(`^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)) `)
 	traditionalPrefix = regexp.MustCompile(`^([A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) `)
 )
+
+// ErrUnparsedLines is returned, with the sign-ins that did parse, when lines
+// that name an sshd acceptance could not be read as one (C0402): such lines are
+// counted, never skipped silently, so a run that cannot vouch for what it read
+// is visible as failed.
+var ErrUnparsedLines = errors.New("pamsignin: sshd acceptance lines in the host's report could not be read")
+
+// UnparsedError carries how many lines were left unread.
+type UnparsedError struct{ Lines int }
+
+func (e *UnparsedError) Error() string {
+	return ErrUnparsedLines.Error() + " (" + strconv.Itoa(e.Lines) + ")"
+}
+
+// Is makes errors.Is(err, ErrUnparsedLines) true.
+func (e *UnparsedError) Is(target error) bool { return target == ErrUnparsedLines }
 
 // ErrIncomplete is a collection whose output did not reach its end marker.
 var ErrIncomplete = errors.New("pamsignin: the host's sign-in report was cut short")
@@ -43,6 +63,7 @@ func ParseSSHReport(raw []byte, now time.Time, accounts []string, since time.Tim
 	loc := time.UTC
 	ended := false
 	var out []SignIn
+	unparsed := 0
 	lines := bufio.NewScanner(bytes.NewReader(raw))
 	lines.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for lines.Scan() {
@@ -60,6 +81,9 @@ func ParseSSHReport(raw []byte, now time.Time, accounts []string, since time.Tim
 			continue
 		}
 		s, ok := parseSSHDLine(line, now, loc)
+		if !ok && strings.Contains(line, "Accepted ") {
+			unparsed++
+		}
 		if !ok || !managed[s.Account] || s.At.Before(since) {
 			continue
 		}
@@ -67,6 +91,9 @@ func ParseSSHReport(raw []byte, now time.Time, accounts []string, since time.Tim
 	}
 	if !ended {
 		return nil, ErrIncomplete
+	}
+	if unparsed > 0 {
+		return Dedupe(out), &UnparsedError{Lines: unparsed}
 	}
 	return Dedupe(out), nil
 }

@@ -55,3 +55,29 @@ func TestIdleClosedCircuitsArePruned(t *testing.T) {
 		}
 	}
 }
+
+// C0438: a lane that failed and never succeeded again is forgotten after the
+// failure retention, whatever state it was left in; a recent failure, a probe in
+// flight and a future open window are kept.
+func TestC0438StaleFailedCircuitsArePruned(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0).UTC()
+	old := now.Add(-2 * circuitFailureRetention)
+	o := &Outbox{circuits: map[circuitKey]*outboxCircuit{
+		{tenantID: "t1", destination: "lane-open"}:    {state: CircuitOpen, failures: 3, failedAt: old, updatedAt: now, openUntil: now},
+		{tenantID: "t2", destination: "lane-closed"}:  {state: CircuitClosed, failures: 2, failedAt: old, updatedAt: old},
+		{tenantID: "t3", destination: "lane-recent"}:  {state: CircuitOpen, failures: 3, failedAt: now.Add(-time.Minute), updatedAt: now, openUntil: now},
+		{tenantID: "t4", destination: "lane-probe"}:   {state: CircuitHalfOpen, failures: 3, failedAt: old, updatedAt: now, probe: &circuitProbe{}},
+		{tenantID: "t5", destination: "lane-waiting"}: {state: CircuitOpen, failures: 3, failedAt: old, updatedAt: now, openUntil: now.Add(time.Minute)},
+	}}
+	o.pruneIdleCircuitsLocked(now)
+	for _, gone := range []circuitKey{{"t1", "lane-open"}, {"t2", "lane-closed"}} {
+		if _, still := o.circuits[gone]; still {
+			t.Errorf("stale failed circuit %v was kept", gone)
+		}
+	}
+	for _, kept := range []circuitKey{{"t3", "lane-recent"}, {"t4", "lane-probe"}, {"t5", "lane-waiting"}} {
+		if _, still := o.circuits[kept]; !still {
+			t.Errorf("circuit %v was pruned but is live", kept)
+		}
+	}
+}

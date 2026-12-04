@@ -97,3 +97,18 @@ func TestSecretScopesShowWhoMayReadG1L4(t *testing.T) {
 		}
 	}
 }
+
+// N0193: the names hidden from the graph come from every restricted
+// environment, not only those of the projects the bounded listing returned.
+func TestN0193HiddenPrefixesUnionBoundedAndUnbounded(t *testing.T) {
+	got := mergeHiddenPrefixes([]string{"a/prod/", "b/prod/"}, []string{"b/prod/", "zz501/prod/"})
+	want := []string{"a/prod/", "b/prod/", "zz501/prod/"}
+	if len(got) != len(want) {
+		t.Fatalf("hidden = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hidden = %v, want %v", got, want)
+		}
+	}
+}

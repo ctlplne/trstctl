@@ -63,6 +63,22 @@ func readsSecrets(perms []string) bool {
 	return role.Allows(authz.SecretsRead)
 }
 
+// mergeHiddenPrefixes is the union of two prefix lists, in a stable order.
+func mergeHiddenPrefixes(a, b []string) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, p := range list {
+			if _, dup := seen[p]; !dup {
+				seen[p] = struct{}{}
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func loadSecretReaders(ctx context.Context, st *store.Store, tenantID string, now time.Time) (secretReaders, error) {
 	in := secretReaders{readerRoles: map[string]bool{}, members: map[string][]store.SecretProjectMember{}}
 	for name, role := range authz.BuiltinRoles() {
@@ -97,6 +113,16 @@ func loadSecretReaders(ctx context.Context, st *store.Store, tenantID string, no
 			}
 		}
 	}
+	// The project list above is bounded; the restricted environments are read
+	// again without that bound, so a project past it cannot leave its names
+	// listed (N0193). A subject of "" is nobody's grant: every restricted
+	// environment comes back.
+	every, err := st.RestrictedSecretPrefixes(ctx, tenantID, "")
+	if err != nil {
+		return in, err
+	}
+	hidden = mergeHiddenPrefixes(hidden, every)
+	projectsCut := len(projects) == maxGraphSecretProjects
 	for after := ""; ; {
 		page, err := st.ListSecretNamesAfter(ctx, tenantID, after, hidden, pageSize)
 		if err != nil {
@@ -113,6 +139,11 @@ func loadSecretReaders(ctx context.Context, st *store.Store, tenantID string, no
 			break
 		}
 		after = page[len(page)-1].Name
+	}
+	if projectsCut {
+		// Projects past the bound have no scope node or members here, so the
+		// graph says it was cut short rather than imply it is complete.
+		in.truncated = true
 	}
 	for after := store.ZeroUUID; ; {
 		page, err := st.ListAPITokensPage(ctx, tenantID, after, "", false, pageSize)

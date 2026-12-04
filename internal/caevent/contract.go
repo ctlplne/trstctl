@@ -23,6 +23,11 @@ const (
 	EventCAIntermediateCSRIssued = "ca.intermediate_csr.issued"
 	EventCAEndEntityIssued       = "ca.endentity.issued"
 	EventCACrossSigned           = "ca.cross_signed"
+	// EventEdgeDelegationIssued mints a CA-flagged sub-CA signed by the managed
+	// CA key (B6, N0123): a dependent of that key until it expires.
+	EventEdgeDelegationIssued = "edge.delegation.issued"
+	// EdgeDelegationEventSchemaVersion is the current payload shape.
+	EdgeDelegationEventSchemaVersion = 2
 	// EventCACertificateInventoryRecovered gives a historical PKI-secret leaf
 	// the inventory row its v1/v2 mint never projected (A111). It is not a
 	// mint: the original event stays the issuance authority.
@@ -69,7 +74,8 @@ var ErrUnknownSchemaVersion = errors.New("caevent: unknown event schema version"
 func IsDependencyEvent(eventType string) bool {
 	switch eventType {
 	case EventCAIssuedCertificate, EventCAAuthorityImported, EventCAAuthorityRekeyed,
-		EventCAIntermediateCreated, EventCAIntermediateCSRIssued, EventCAEndEntityIssued, EventCACrossSigned:
+		EventCAIntermediateCreated, EventCAIntermediateCSRIssued, EventCAEndEntityIssued, EventCACrossSigned,
+		EventEdgeDelegationIssued:
 		return true
 	default:
 		return false
@@ -96,6 +102,8 @@ func ValidateSchemaVersion(e eventspec.Event) error {
 		accepted = version == 1 || version == CAAuthorityCreatedEventSchemaVersion
 	case EventCAAuthorityRekeyed, EventCAIntermediateCSRIssued, EventCACrossSigned:
 		accepted = version == 1
+	case EventEdgeDelegationIssued:
+		accepted = version == 1 || version == EdgeDelegationEventSchemaVersion
 	default:
 		return nil
 	}

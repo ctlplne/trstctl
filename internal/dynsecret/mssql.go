@@ -92,6 +92,17 @@ EXEC (@stmt);`
 DECLARE @stmt nvarchar(max) = N'ALTER USER ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@pw, N'''');
 SET @pw = NULL;
 EXEC (@stmt);`
+	// mssqlScrambleContainedUser gives a contained user a password nobody
+	// holds, before its sessions are killed: a contained user has no login to
+	// disable, so without this the lease's own password keeps signing in until
+	// the drop (N0182). A user already gone is not an error.
+	mssqlScrambleContainedUser = `IF DATABASE_PRINCIPAL_ID(@login) IS NOT NULL
+BEGIN
+	DECLARE @pw nvarchar(128) = CONVERT(nvarchar(128), CONVERT(varchar(128), @password));
+	DECLARE @stmt nvarchar(max) = N'ALTER USER ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@pw, N'''');
+	SET @pw = NULL;
+	EXEC (@stmt);
+END`
 	// mssqlKillSessions ends a retired account's open sessions without
 	// disabling it, so the next cycle only sets a password.
 	mssqlKillSessions = `DECLARE @kill nvarchar(max) = N'';
@@ -296,11 +307,31 @@ func (b *MSSQLBackend) Revoke(ctx context.Context, ref string) error {
 	if b.contained {
 		contained = 1
 	}
+	if b.contained {
+		// Make sign-in impossible before the sessions are listed and killed
+		// (N0182): a holder who keeps reconnecting cannot get a new session
+		// between the kill and the drop.
+		scrambled, err := randomPolicyPassword(32)
+		if err != nil {
+			return err
+		}
+		defer secret.Wipe(scrambled)
+		if err := b.inDatabase(ctx, mssqlScrambleContainedUser, "@login sysname, @password varbinary(256)", login, sql.Named("password", scrambled)); err != nil {
+			return fmt.Errorf("dynsecret mssql: block sign-in of %s failed (%s)", ref, mssqlErrorNumber(err))
+		}
+	}
 	if _, err := b.exec.ExecContext(ctx, mssqlEndSessions, login, sql.Named("contained", contained)); err != nil {
 		return fmt.Errorf("dynsecret mssql: end the sessions of %s failed (%s)", ref, mssqlErrorNumber(err))
 	}
 	if err := b.inDatabase(ctx, mssqlDropUser, "@login sysname", login); err != nil {
 		return fmt.Errorf("dynsecret mssql: drop user %s failed (%s)", ref, mssqlErrorNumber(err))
+	}
+	if b.contained {
+		// A session that finished signing in during the first kill is ended by
+		// a second sweep once the user can no longer sign in.
+		if _, err := b.exec.ExecContext(ctx, mssqlKillSessions, login); err != nil {
+			return fmt.Errorf("dynsecret mssql: end the sessions of %s failed (%s)", ref, mssqlErrorNumber(err))
+		}
 	}
 	if !b.contained {
 		if _, err := b.exec.ExecContext(ctx, mssqlDropLogin, login); err != nil {

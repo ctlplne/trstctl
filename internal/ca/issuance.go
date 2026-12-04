@@ -130,8 +130,20 @@ var ErrExternalIssuePending = errors.New("ca: external CA issuance is still pend
 
 const (
 	externalIssueResultPollInterval = 10 * time.Millisecond
-	externalIssueResultWaitTimeout  = 30 * time.Second
+	// externalIssueResultPollMax caps the backoff between polls (N0120): a
+	// waiter that has not seen its result after a few polls is waiting on a
+	// slow CA or a backlogged dispatcher, and keeps asking more slowly.
+	externalIssueResultPollMax     = time.Second
+	externalIssueResultWaitTimeout = 30 * time.Second
 )
+
+// nextExternalIssuePoll doubles the poll delay up to the cap.
+func nextExternalIssuePoll(d time.Duration) time.Duration {
+	if d *= 2; d > externalIssueResultPollMax {
+		return externalIssueResultPollMax
+	}
+	return d
+}
 
 // An intent pins the tenant profile version and its canonical specification digest.
 type externalProfileRevision struct {
@@ -229,6 +241,25 @@ func ProviderIdempotencyKey(idempotencyKey string) string {
 // orchestrator.DefiniteNoEffect, which proves that no receiver I/O began.
 var ErrIssuanceNotSubmitted = errors.New("ca: certificate signing was not submitted")
 
+// ValidateRequestedDNSNames refuses a requested DNS name that an upstream CA
+// adapter could read as more than one name or as something other than a name
+// (N0122): adapters join the names with commas, so a name holding a comma, a
+// space or a control character would be checked by the profile as one value and
+// interpreted by the CA as several.
+func ValidateRequestedDNSNames(names []string) error {
+	for _, name := range names {
+		if name == "" || len(name) > 253 {
+			return fmt.Errorf("%w: a requested DNS name is empty or too long", ErrExternalProfileRefused)
+		}
+		for _, r := range name {
+			if r <= ' ' || r == 0x7f || r == ',' || r == ';' {
+				return fmt.Errorf("%w: a requested DNS name holds a separator or control character", ErrExternalProfileRefused)
+			}
+		}
+	}
+	return nil
+}
+
 // Issue signs the request under idempotencyKey: the first call mints the
 // certificate and records the issuance in the outbox; a replay with the same key
 // returns the original certificate without minting again.
@@ -243,6 +274,9 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 		if err := crypto.RefuseWeakSubjectKey(inspected.RawSubjectPublicKeyInfo); err != nil {
 			return Certificate{}, err
 		}
+	}
+	if err := ValidateRequestedDNSNames(req.DNSNames); err != nil {
+		return Certificate{}, err
 	}
 	if req.ProviderIdempotencyKey == "" {
 		req.ProviderIdempotencyKey = ProviderIdempotencyKey(idempotencyKey)
@@ -352,8 +386,9 @@ func (s *IssuanceService) waitForExternalIssue(ctx context.Context, tenantID, id
 			resultErr = ErrExternalIssuePending
 		}
 	}()
-	ticker := time.NewTicker(externalIssueResultPollInterval)
-	defer ticker.Stop()
+	delay := externalIssueResultPollInterval
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		if cert, found, err := s.recoverExternalIssue(waitCtx, tenantID, idempotencyKey, requestBinding); err != nil {
 			return Certificate{}, err
@@ -397,8 +432,10 @@ func (s *IssuanceService) waitForExternalIssue(ctx context.Context, tenantID, id
 		select {
 		case <-waitCtx.Done():
 			return Certificate{}, waitCtx.Err()
-		case <-ticker.C:
+		case <-timer.C:
 		}
+		delay = nextExternalIssuePoll(delay)
+		timer.Reset(delay)
 	}
 }
 

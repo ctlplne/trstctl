@@ -168,6 +168,12 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	if len(req.DNSNames) == 0 {
 		return nil, fmt.Errorf("vaultpki: at least one DNS name is required")
 	}
+	for _, name := range req.DNSNames {
+		// alt_names is comma separated: one name must stay one name (N0122).
+		if strings.ContainsAny(name, ", \t\r\n;") {
+			return nil, fmt.Errorf("vaultpki: a DNS name holds a separator")
+		}
+	}
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: req.CSR})
 	defer secret.Wipe(csrPEM)
 	payload := map[string]any{

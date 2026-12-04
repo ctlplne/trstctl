@@ -145,7 +145,7 @@ func (b *LDAPBackend) discoverDirectoryAccounts(ctx context.Context, search ldap
 			}
 			return nil
 		}
-		if !b.activeDirectory && b.usernamePrefix != "" && strings.HasPrefix(name, b.usernamePrefix) {
+		if !b.activeDirectory && discoveryHidesIssuedPrincipal(b.usernamePrefix, name) {
 			return nil
 		}
 		key := strings.ToLower(name)

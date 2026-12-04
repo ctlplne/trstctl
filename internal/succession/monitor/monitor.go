@@ -54,12 +54,35 @@ type Detection struct {
 // With no equivocation it emits nothing and returns ok=false, so it is safe to run
 // repeatedly over an append-only stream.
 func (m *MisissuanceMonitor) Scan(ctx context.Context, records []succession.SuccessionRecord) (Detection, bool, error) {
+	found, err := m.scan(ctx, records, 1)
+	if err != nil || len(found) == 0 {
+		return Detection{}, false, err
+	}
+	return found[0], true, nil
+}
+
+// ScanAll is Scan for every equivocation in records (N0271): each identity and
+// epoch with conflicting records yields one detection per distinct conflicting
+// record, against the first record seen at that epoch, so a second equivocation
+// is not masked by the first.
+func (m *MisissuanceMonitor) ScanAll(ctx context.Context, records []succession.SuccessionRecord) ([]Detection, error) {
+	return m.scan(ctx, records, 0)
+}
+
+// scan returns up to limit detections (all when limit is 0).
+func (m *MisissuanceMonitor) scan(ctx context.Context, records []succession.SuccessionRecord, limit int) ([]Detection, error) {
 	type key struct {
 		id    string
 		epoch uint64
 	}
+	type conflict struct {
+		k      key
+		commit string
+	}
 	firstRecord := map[key]succession.SuccessionRecord{}
 	firstCommit := map[key][]byte{}
+	reported := map[conflict]bool{}
+	var out []Detection
 
 	for _, rec := range records {
 		k := key{rec.Fields.IdentityID, rec.Fields.Epoch}
@@ -73,14 +96,14 @@ func (m *MisissuanceMonitor) Scan(ctx context.Context, records []succession.Succ
 			firstCommit[k] = c
 			continue
 		}
-		if bytes.Equal(prevCommit, c) {
+		if bytes.Equal(prevCommit, c) || reported[conflict{k, string(c)}] {
 			continue // identical content at the same epoch: a duplicate, not an equivocation
 		}
 
 		// Equivocation: two distinct records for one identity at one epoch.
 		proof, err := translog.BuildMisissuanceProof(firstRecord[k], rec)
 		if err != nil {
-			return Detection{}, false, fmt.Errorf("monitor: build misissuance proof: %w", err)
+			return nil, fmt.Errorf("monitor: build misissuance proof: %w", err)
 		}
 		det := Detection{Proof: proof}
 		if sa, sb, nerr := proof.NamesMintingSigners(m.roster); nerr == nil {
@@ -88,12 +111,16 @@ func (m *MisissuanceMonitor) Scan(ctx context.Context, records []succession.Succ
 		}
 		ev, err := m.emit(ctx, proof, det)
 		if err != nil {
-			return Detection{}, false, err
+			return nil, err
 		}
 		det.Event = ev
-		return det, true, nil
+		reported[conflict{k, string(c)}] = true
+		out = append(out, det)
+		if limit > 0 && len(out) >= limit {
+			return out, nil
+		}
 	}
-	return Detection{}, false, nil
+	return out, nil
 }
 
 func (m *MisissuanceMonitor) emit(ctx context.Context, proof translog.MisissuanceProof, det Detection) (events.Event, error) {

@@ -156,7 +156,11 @@ func addAIAgents(g *Graph, certs []store.Certificate, principals principalIndex,
 				"attestation_method": issuance.Method, "owner_id": issuance.OwnerID,
 			}})
 		}
-		for _, subject := range []string{issuance.AgentID, issuance.Subject} {
+		// Only the attested subject names this agent as a principal. The
+		// agent_id is a free-form request field, so aliasing it would let an
+		// issuer claim another principal's tokens and sessions (N0194); the
+		// agent's own entry is the namespaced key.
+		for _, subject := range []string{"agent:" + issuance.AgentID, issuance.Subject} {
 			if _, taken := principals[subject]; subject != "" && !taken {
 				principals[subject] = id
 			}

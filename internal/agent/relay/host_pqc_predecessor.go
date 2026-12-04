@@ -83,6 +83,9 @@ func adoptPQCPredecessor(ctx context.Context, profile connector.LocalOpsConfig, 
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if err := egress().CheckHostPort(probeCtx, intent.VerifyAddress); err != nil {
+		return fmt.Errorf("verify served predecessor: %w", err)
+	}
 	observed, err := tlsprobe.ProbeWithNativeFallback(probeCtx, profile.TLSProbeOpenSSL, intent.VerifyAddress,
 		tlsprobe.WithTimeout(10*time.Second), tlsprobe.WithServerName(intent.VerifyServerName))
 	if err != nil {

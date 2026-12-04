@@ -187,6 +187,10 @@ type outboxCircuit struct {
 	failures  int
 	openUntil time.Time
 	updatedAt time.Time
+	// failedAt is the last recorded delivery failure; unlike updatedAt it is
+	// not moved by probe reservation, so a lane whose failures stopped (its
+	// rows dead-lettered or its object deleted) can be forgotten (C0438).
+	failedAt  time.Time
 	lastError string
 }
 
@@ -1520,6 +1524,7 @@ func (o *Outbox) recordCircuitFailure(m Message, err error, now time.Time) {
 	circuit.failures++
 	circuit.lastError = persistedDeliveryError(err)
 	circuit.updatedAt = now
+	circuit.failedAt = now
 	if circuit.state == CircuitHalfOpen || circuit.failures >= o.circuitFailureThreshold {
 		circuit.probe = nil
 		circuit.state = CircuitOpen
@@ -1652,6 +1657,10 @@ func (o *Outbox) Get(ctx context.Context, tenantID string, id int64) (Record, er
 // update before it is forgotten.
 const circuitIdleRetention = time.Hour
 
+// circuitFailureRetention is how long a circuit that holds failures, and has
+// seen none since, is kept before it is forgotten.
+const circuitFailureRetention = 24 * time.Hour
+
 // pruneIdleCircuitsLocked drops closed circuits that have been idle.
 //
 // The map is keyed by (tenant, destination) and nothing ever deleted from it, so
@@ -1666,6 +1675,20 @@ func (o *Outbox) pruneIdleCircuitsLocked(now time.Time) {
 	for key, circuit := range o.circuits {
 		if circuit == nil {
 			delete(o.circuits, key)
+			continue
+		}
+		if circuit.state != CircuitHalfOpen && circuit.probe == nil && circuit.failures != 0 {
+			// A lane that failed and never succeeded again (its rows
+			// dead-lettered, its channel deleted) would otherwise stay in the
+			// map, be scanned on every claim and flap Open/HalfOpen forever.
+			// A missing key already means closed (C0438).
+			last := circuit.failedAt
+			if last.IsZero() {
+				last = circuit.updatedAt
+			}
+			if !last.IsZero() && now.Sub(last) >= circuitFailureRetention && !now.Before(circuit.openUntil) {
+				delete(o.circuits, key)
+			}
 			continue
 		}
 		if circuit.state != CircuitClosed || circuit.failures != 0 {

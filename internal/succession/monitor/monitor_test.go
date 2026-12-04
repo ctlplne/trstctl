@@ -133,3 +133,24 @@ func TestINT19_MisissuanceMonitorDetectsAndEmits(t *testing.T) {
 		t.Fatal("monitor treated a duplicate record as an equivocation")
 	}
 }
+
+// N0271: ScanAll reports every equivocation, not only the first, once each.
+func TestN0271ScanAllReportsEveryEquivocation(t *testing.T) {
+	be := crypto.NewSoftwareBackend()
+	signer, _ := be.GenerateKey(crypto.ECDSAP256)
+	m := monitor.New(map[string][]byte{}, nil)
+	a1 := attested(t, "spiffe://d/a", 1, signer, "s")
+	a2 := attested(t, "spiffe://d/a", 1, signer, "s")
+	b1 := attested(t, "spiffe://d/b", 3, signer, "s")
+	b2 := attested(t, "spiffe://d/b", 3, signer, "s")
+	got, err := m.ScanAll(context.Background(), []succession.SuccessionRecord{a1, a2, b1, b2, a2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("ScanAll found %d equivocations, want 2", len(got))
+	}
+	if _, ok, _ := m.Scan(context.Background(), []succession.SuccessionRecord{a1, a2, b1, b2}); !ok {
+		t.Fatal("Scan lost the first equivocation")
+	}
+}

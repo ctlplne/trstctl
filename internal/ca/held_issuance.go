@@ -123,7 +123,7 @@ func (s *IssuanceService) validateHeldCertificate(ctx context.Context, tenantID 
 		return fmt.Errorf("%w: the held request predates durable profile binding", ErrExternalProfileRefused)
 	}
 	if held.ProfileName == "" {
-		return nil
+		return checkUnprofiledExternalLeaf(cert, held.SubjectSPKISHA256)
 	}
 	if held.ProfileVersion <= 0 || held.ProfileDigest == "" {
 		return fmt.Errorf("%w: the held request has no complete pinned profile", ErrExternalProfileRefused)
@@ -192,9 +192,31 @@ func (s *IssuanceService) validateHeldCertificate(ctx context.Context, tenantID 
 	return nil
 }
 
+// checkUnprofiledExternalLeaf is the profile-independent part of validating
+// what an external CA returned (N0119): the certificate must be a non-CA leaf
+// that binds the public key of the request. An empty wantSPKI (a held request
+// stored before the key was recorded) skips only the key comparison.
+func checkUnprofiledExternalLeaf(cert Certificate, wantSPKI string) error {
+	info, err := certinfo.Inspect(cert.CertificatePEM)
+	if err != nil {
+		return fmt.Errorf("%w: the CA returned an invalid certificate", ErrExternalProfileRefused)
+	}
+	if info.IsCA || info.KeyUsageCertSign {
+		return fmt.Errorf("%w: the CA returned a CA certificate for a leaf request", ErrExternalProfileRefused)
+	}
+	if wantSPKI != "" && info.SPKISHA256 != wantSPKI {
+		return fmt.Errorf("%w: CA returned a certificate for a different subject public key", ErrExternalProfileRefused)
+	}
+	return nil
+}
+
 func (s *IssuanceService) validateIssuedCertificate(ctx context.Context, req IssueRequest, cert Certificate) error {
 	if req.ProfileName == "" {
-		return nil
+		info, err := crypto.InspectCSR(req.CSR)
+		if err != nil {
+			return fmt.Errorf("%w: the issued certificate's CSR cannot be inspected", ErrExternalProfileRefused)
+		}
+		return checkUnprofiledExternalLeaf(cert, info.SPKISHA256)
 	}
 	if req.profileRevision == nil {
 		return fmt.Errorf("%w: the issued certificate has no pinned profile revision", ErrExternalProfileRefused)

@@ -79,6 +79,13 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 
 	probeCtx, cancel := context.WithTimeout(ctx, verify.DefaultTimeout+2*time.Second)
 	defer cancel()
+	// The probe may fall back to the system OpenSSL, which dials outside the
+	// agent, so the destination is checked against the agent's egress policy
+	// first (C0263), as the dry-run and posture probes already do.
+	if err := egress().CheckHostPort(probeCtx, intent.VerifyAddress); err != nil {
+		return transport.OutcomeVerifyFailed,
+			"verification address refused by the agent egress policy", ""
+	}
 	handshakeTimeout := time.Second
 	if intent.KeyCustody == HostKeyCustodyTPM {
 		// A TPM may serialize key operations while the listener is under load.
