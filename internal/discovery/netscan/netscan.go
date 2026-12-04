@@ -421,7 +421,12 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Report {
 			if err == nil {
 				err = s.sink.Record(ctx, Found{Address: addr, Cert: info, Keys: keys})
 			}
-			if err != nil {
+			if errors.Is(err, ErrReservedRange) {
+				if s.blockedHook != nil {
+					s.blockedHook(ctx, BlockedTarget{Address: addr, Reason: err.Error()})
+				}
+				outcome(addr, TargetBlocked, err.Error())
+			} else if err != nil {
 				outcome(addr, TargetFailed, err.Error())
 			} else {
 				outcome(addr, TargetSucceeded, "")
@@ -506,6 +511,10 @@ func (m *MemorySink) All() []Found {
 	return out
 }
 
+// ErrReservedRange is returned by the dial control when a hostname resolved
+// into a range the scan may not probe; match it with errors.Is (C0553).
+var ErrReservedRange = errors.New("scan: resolved address is in a blocked reserved range")
+
 // reservedRangeControl applies the scan's reserved-range policy to the address
 // a dial actually resolved to (C0553): a hostname target is judged like a
 // literal IP, with the same RFC1918 and loopback toggles, and the ranges no
@@ -518,7 +527,7 @@ func reservedRangeControl(allowRFC1918, allowLoopback bool, next func(network, a
 		}
 		ip := net.ParseIP(host)
 		if ip == nil || !(allowLoopback && ip.IsLoopback()) && netsec.BlockedIPWithOptions(ip, netsec.BlockedIPOptions{AllowRFC1918: allowRFC1918}) {
-			return fmt.Errorf("scan: resolved address is in a blocked reserved range")
+			return ErrReservedRange
 		}
 		if next != nil {
 			return next(network, address, c)

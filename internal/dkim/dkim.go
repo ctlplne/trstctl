@@ -31,6 +31,15 @@ const MaxMessageBytes = 1 << 20
 // maxSignatures bounds the DKIM-Signature fields one message may make us check.
 const maxSignatures = 5
 
+// maxSignatureFieldBytes and maxSignatureTags bound one DKIM-Signature field
+// before it is parsed (N0173). A real signature is under 4 KiB with a few
+// dozen signed headers and about a dozen tags; 16 KiB and 64 tags leave wide
+// room for both while keeping every per-tag pass cheap.
+const (
+	maxSignatureFieldBytes = 16 << 10
+	maxSignatureTags       = 64
+)
+
 var (
 	// ErrNoValidSignature: no DKIM signature on the message verifies for the
 	// required domain.
@@ -115,6 +124,9 @@ type signature struct {
 
 // parseSignature reads a DKIM-Signature field (RFC 6376 §3.5).
 func parseSignature(raw []byte) (signature, error) {
+	if len(raw) > maxSignatureFieldBytes || bytes.Count(raw, []byte(";")) >= maxSignatureTags {
+		return signature{}, fmt.Errorf("%w: signature field exceeds %d bytes or %d tags", ErrMalformed, maxSignatureFieldBytes, maxSignatureTags)
+	}
 	_, value, ok := bytes.Cut(raw, []byte(":"))
 	if !ok {
 		return signature{}, ErrMalformed

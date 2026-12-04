@@ -175,6 +175,13 @@ func Fold(seq []eventspec.Event) (Projection, error) {
 			}
 			b.advance(ledgerPosition(e, position))
 		}
+		if keyID, dep, ok, err := edgeDelegationRelease(e); err != nil {
+			return nil, fmt.Errorf("depstate: fold edge revocation event %d: %w", i, err)
+		} else if ok {
+			b := builderFor(builders, e.TenantID, keyID)
+			b.release(dep)
+			b.advance(ledgerPosition(e, position))
+		}
 		if err := rememberRevokedManagedLeaves(e, func(keyID, certID, serial, digest string) error {
 			b := builderFor(builders, e.TenantID, keyID)
 			return b.rememberRevocation(e, certID, serial, digest)
@@ -251,6 +258,13 @@ func (f *KeyFolder) Apply(e eventspec.Event) error {
 			f.builder.advance(ledgerPosition(e, f.position))
 			f.touched = true
 		}
+	}
+	if keyID, dep, ok, err := edgeDelegationRelease(e); err != nil {
+		return err
+	} else if ok && e.TenantID == f.tenantID && keyID == f.keyID {
+		f.builder.release(dep)
+		f.builder.advance(ledgerPosition(e, f.position))
+		f.touched = true
 	}
 	if err := rememberRevokedManagedLeaves(e, func(keyID, certID, serial, digest string) error {
 		if e.TenantID != f.tenantID || keyID != f.keyID {

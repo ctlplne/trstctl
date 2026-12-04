@@ -44,6 +44,7 @@ import (
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/dns/egress"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -149,6 +150,11 @@ func New(zone string, creds Credentials, opts ...Option) *Provider {
 }
 
 func (p *Provider) setEndpoint(endpoint string) {
+	if err := egress.CheckEndpointScheme(endpoint); err != nil {
+		// Fail closed: an empty base makes every request fail before dialing.
+		p.endpoint, p.host = "", ""
+		return
+	}
 	p.endpoint = strings.TrimRight(endpoint, "/")
 	if u, err := url.Parse(endpoint); err == nil {
 		p.host = u.Host

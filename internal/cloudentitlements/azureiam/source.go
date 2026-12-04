@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"trstctl.com/trstctl/internal/cloudentitlements/bearerhttp"
@@ -62,12 +63,34 @@ func DecodeConfig(raw []byte) (Config, error) {
 		}
 	}
 	cfg = Defaults(cfg)
+	// N0130: a tenant-chosen trust anchor replaces the system roots for the
+	// connection that carries the operator-bound token, so it is allowed only
+	// for an explicitly private endpoint and never for Microsoft's public hosts.
+	if cfg.CAPEM != "" {
+		if !cfg.AllowPrivateEndpoint {
+			return cfg, errors.New("ca_pem requires explicit private endpoint opt-in")
+		}
+		for _, endpoint := range Endpoints(cfg) {
+			if u, err := url.Parse(endpoint); err != nil || publicAzureHost(u.Hostname()) {
+				return cfg, errors.New("ca_pem is not accepted for Microsoft cloud endpoints")
+			}
+		}
+	}
 	for _, endpoint := range Endpoints(cfg) {
 		if _, err := bearerhttp.New(bearerhttp.Config{Endpoint: endpoint, AllowInsecureLoopback: cfg.AllowPrivateEndpoint, UseToken: func(context.Context, func([]byte) error) error { return errors.New("validation only") }}); err != nil {
 			return cfg, err
 		}
 	}
 	return cfg, nil
+}
+func publicAzureHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, suffix := range []string{"microsoft.com", "azure.com", "microsoftonline.com", "windows.net", "azure.net", "microsoft.us", "azure.us", "chinacloudapi.cn", "microsoftonline.cn"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
 }
 func Defaults(cfg Config) Config {
 	if cfg.GraphEndpoint == "" {

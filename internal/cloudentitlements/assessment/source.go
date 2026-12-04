@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 
 	"trstctl.com/trstctl/internal/cloudentitlements/awsiam"
@@ -64,6 +65,27 @@ func DecodeSource(raw []byte) (SourceConfig, error) {
 	}
 	if err := Validate(cfg.Input); err != nil {
 		return cfg, err
+	}
+	// N0130: a tenant-chosen trust anchor replaces the system roots for the
+	// connection that carries the session credentials, so it is allowed only
+	// for an explicitly private endpoint and never for the AWS public hosts.
+	if cfg.CAPEM != "" {
+		if !cfg.AllowPrivateEndpoint {
+			return cfg, errors.New("ca_pem requires explicit private endpoint opt-in")
+		}
+		host := "iam.amazonaws.com"
+		if cfg.Endpoint != "" {
+			u, err := url.Parse(cfg.Endpoint)
+			if err != nil {
+				return cfg, errors.New("invalid endpoint")
+			}
+			host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		}
+		for _, suffix := range []string{"amazonaws.com", "amazonaws.com.cn", "aws.amazon.com", "api.aws"} {
+			if host == suffix || strings.HasSuffix(host, "."+suffix) {
+				return cfg, errors.New("ca_pem is not accepted for AWS endpoints")
+			}
+		}
 	}
 	// New performs only endpoint validation. No credentials or sockets are used.
 	endpoint := cfg.Endpoint

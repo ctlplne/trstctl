@@ -769,7 +769,7 @@ func (s *Server) writeDVPolicyProblem(w http.ResponseWriter, r *http.Request, er
 		s.problem(w, r, http.StatusBadRequest, "unauthorized", err.Error())
 		return
 	}
-	s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+	s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the DV policy lookup is unavailable", err)
 }
 
 // ServeHTTP implements http.Handler.
@@ -1223,7 +1223,7 @@ func (s *Server) newAccount(w http.ResponseWriter, r *http.Request, msg *jose.AC
 		if pressured {
 			if err := s.reclaimIdleAccountsLocked(r.Context(), now); err != nil {
 				s.mu.Unlock()
-				s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+				s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the account store is unavailable", err)
 				return
 			}
 		}
@@ -1296,7 +1296,7 @@ func (s *Server) newAccount(w http.ResponseWriter, r *http.Request, msg *jose.AC
 		}
 		if err := s.appendStateEventLocked(r.Context(), acmeEventAccountUpserted, accountEventFrom(acct, s.seq)); err != nil {
 			s.mu.Unlock()
-			s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the account store is unavailable", err)
 			return
 		}
 		s.byKey[thumb] = acct
@@ -1511,7 +1511,7 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	denial, err := s.appendOrderWithEABQuotaLocked(r.Context(), orderCreatedEventFrom(o, authzs, s.seq), acct, req, pinnedProfile)
 	if err != nil {
 		s.mu.Unlock()
-		s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the order store is unavailable", err)
 		return
 	}
 	if denial != "" {
@@ -1723,7 +1723,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 	}
 	if err := s.appendStateEventLocked(r.Context(), acmeEventChallengeValidated, event); err != nil {
 		s.mu.Unlock()
-		s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the challenge state store is unavailable", err)
 		return
 	}
 	ch.status = statusValid
@@ -1960,14 +1960,14 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 			s.problemWithError(w, r, http.StatusBadRequest, problem, refusal.Error(), err)
 			return
 		}
-		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "issuance failed: "+err.Error(), err)
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "issuance failed", err)
 		return
 	}
 	// P12-L2: a factory device's first boot over ACME is recorded as its EST
 	// first boot is, against the birth certificate that answered the order.
 	if o.factoryBirth != nil {
 		if err := s.recordFactoryFirstBoot(r.Context(), *o.factoryBirth, csr, cert.CertificatePEM); err != nil {
-			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "record the device's first boot: "+err.Error(), err)
+			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "recording the device's first boot failed", err)
 			return
 		}
 	}
@@ -1977,12 +1977,12 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	payload := certificateIssuedEventFrom(o.id, certID, acct.url, cert.CertificatePEM, cert.Serial, s.seq)
 	if err := s.appendStateEventLocked(r.Context(), acmeEventCertificateIssued, payload); err != nil {
 		s.mu.Unlock()
-		s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the certificate state store is unavailable", err)
 		return
 	}
 	if err := s.applyCertificateIssuedEventLocked(payload); err != nil {
 		s.mu.Unlock()
-		s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the certificate state store is unavailable", err)
 		return
 	}
 	authzURLs := s.orderAuthzURLs(base, o)
@@ -2091,7 +2091,7 @@ func (s *Server) keyChange(w http.ResponseWriter, r *http.Request, msg *jose.ACM
 	updated.jwk = copyRawMessage(inner.Protected.JWK)
 	if err := s.appendStateEventLocked(r.Context(), acmeEventAccountUpserted, accountEventFrom(&updated, 0)); err != nil {
 		s.mu.Unlock()
-		s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the account store is unavailable", err)
 		return
 	}
 	delete(s.byKey, acct.key.Thumbprint())
@@ -2165,7 +2165,7 @@ func (s *Server) revokeCert(w http.ResponseWriter, r *http.Request, msg *jose.AC
 				s.problem(w, r, http.StatusForbidden, "unauthorized", err.Error())
 				return
 			}
-			s.problem(w, r, http.StatusInternalServerError, "serverInternal", "revocation failed: "+err.Error())
+			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "revocation failed", err)
 			return
 		}
 	}
@@ -2175,7 +2175,7 @@ func (s *Server) revokeCert(w http.ResponseWriter, r *http.Request, msg *jose.AC
 		payload := acmeCertificateRevokedEvent{Fingerprint: fp, Serial: ic.serial, Reason: req.Reason, At: revokedAt}
 		if err := s.appendStateEventLocked(r.Context(), acmeEventCertificateRevoked, payload); err != nil {
 			s.mu.Unlock()
-			s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the revocation state store is unavailable", err)
 			return
 		}
 		s.revoked[fp] = revocation{serial: ic.serial, reason: req.Reason, at: revokedAt}

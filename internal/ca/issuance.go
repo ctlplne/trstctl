@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,6 +53,10 @@ type IssuanceService struct {
 	// lifetime policy", not "renewal is broken".
 	lifetimeLogger    *slog.Logger
 	lifetimeWarnBelow time.Duration
+
+	// waitMu guards waiting, the count of result polls each tenant has open.
+	waitMu  sync.Mutex
+	waiting map[string]int
 }
 
 // ExternalIssueReplaySafety is the audited upstream crash contract. The default
@@ -136,6 +141,34 @@ const (
 	externalIssueResultPollMax     = time.Second
 	externalIssueResultWaitTimeout = 30 * time.Second
 )
+
+// maxExternalIssueWaitersPerTenant bounds the result polls one tenant may hold
+// open at once (N0120). A poll holds a goroutine and a database round trip
+// every second for up to the wait timeout, so a burst of slow external issues
+// must not grow that without limit. A request over the cap is already enqueued;
+// it returns ErrExternalIssuePending and its caller polls again with the same
+// CSR and key.
+const maxExternalIssueWaitersPerTenant = 16
+
+// acquireExternalIssueWait reserves one of the tenant's wait slots.
+func (s *IssuanceService) acquireExternalIssueWait(tenantID string) (release func(), ok bool) {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	if s.waiting == nil {
+		s.waiting = make(map[string]int)
+	}
+	if s.waiting[tenantID] >= maxExternalIssueWaitersPerTenant {
+		return nil, false
+	}
+	s.waiting[tenantID]++
+	return func() {
+		s.waitMu.Lock()
+		defer s.waitMu.Unlock()
+		if s.waiting[tenantID]--; s.waiting[tenantID] <= 0 {
+			delete(s.waiting, tenantID)
+		}
+	}, true
+}
 
 // nextExternalIssuePoll doubles the poll delay up to the cap.
 func nextExternalIssuePoll(d time.Duration) time.Duration {
@@ -377,6 +410,11 @@ func (s *IssuanceService) issueViaOutbox(ctx context.Context, req IssueRequest, 
 }
 
 func (s *IssuanceService) waitForExternalIssue(ctx context.Context, tenantID, idempotencyKey, requestBinding string, outboxID int64, initialAttempts int) (result Certificate, resultErr error) {
+	release, ok := s.acquireExternalIssueWait(tenantID)
+	if !ok {
+		return Certificate{}, fmt.Errorf("%w: too many issue results are being awaited for this tenant; retry with the same request", ErrExternalIssuePending)
+	}
+	defer release()
 	waitCtx, cancel := context.WithTimeout(ctx, externalIssueResultWaitTimeout)
 	defer cancel()
 	defer func() {

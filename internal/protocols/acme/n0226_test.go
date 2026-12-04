@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/events"
 )
 
 type failingOrderLimiter struct{}
@@ -33,6 +35,33 @@ func TestN0226NewOrderDoesNotLeakLimiterError(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	for _, leak := range []string{"SQLSTATE", "search_path", "10.1.2.3", "trstctl_app"} {
+		if strings.Contains(rec.Body.String(), leak) {
+			t.Fatalf("response leaks %q: %s", leak, rec.Body.String())
+		}
+	}
+}
+
+type failingStateLog struct{}
+
+func (failingStateLog) Append(context.Context, events.Event) (events.Event, error) {
+	return events.Event{}, errors.New(`pq host=10.1.2.3 user=trstctl_app SQLSTATE 57P01`)
+}
+
+func (failingStateLog) Replay(context.Context, uint64, func(events.Event) error) error { return nil }
+
+// N0226: the other 5xx paths (state-log append here) keep driver text out of
+// the problem detail too.
+func TestN0226OrderStateAppendFailureDoesNotLeakStoreError(t *testing.T) {
+	srv, err := New(nil, AcceptAll{}).WithStateLog(t.Context(), "11111111-1111-4111-8111-111111111111", failingStateLog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct := &account{url: "http://ca.test/acme/acct/a", status: statusValid}
+	rec := createQuotaOrder(t, srv, acct, "leak.example.test")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, leak := range []string{"SQLSTATE", "10.1.2.3", "trstctl_app", "append"} {
 		if strings.Contains(rec.Body.String(), leak) {
 			t.Fatalf("response leaks %q: %s", leak, rec.Body.String())
 		}

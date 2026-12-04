@@ -67,3 +67,36 @@ func TestN0122RequestedDNSNamesAreValidated(t *testing.T) {
 		t.Fatalf("valid names refused: %v", err)
 	}
 }
+
+// N0119: an unprofiled external result may name only what was requested.
+func TestN0119UnprofiledExternalResultSANsWithinRequest(t *testing.T) {
+	caKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(caKey.Destroy)
+	caDER, err := crypto.SelfSignedCACert(caKey, "Upstream CA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: "a.example", DNSNames: []string{"a.example", "extra.example"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := crypto.SignLeafFromCSR(caDER, caKey, csr, 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := Certificate{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf})}
+	if err := checkUnprofiledExternalResult(cert, "", []string{"a.example", "EXTRA.example."}, nil, nil, nil); err != nil {
+		t.Fatalf("exactly the requested names refused: %v", err)
+	}
+	if err := checkUnprofiledExternalResult(cert, "", []string{"a.example"}, nil, nil, nil); !errors.Is(err, ErrExternalProfileRefused) {
+		t.Fatalf("an unrequested SAN was accepted: %v", err)
+	}
+}

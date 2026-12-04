@@ -19,3 +19,20 @@ func TestN0173EmptyBIsLinear(t *testing.T) {
 		t.Fatalf("emptyB = %q", got)
 	}
 }
+
+// N0173: an oversized or tag-flooded DKIM-Signature field is refused before
+// the tag list is parsed.
+func TestN0173SignatureFieldBounded(t *testing.T) {
+	head := "DKIM-Signature: v=1; a=ed25519-sha256; d=x.example; s=s; h=from; bh=AAAA; b=BBBB"
+	for name, raw := range map[string]string{
+		"long":   head + "; z=" + strings.Repeat("a", 17<<10),
+		"floods": head + strings.Repeat(";x=1", 100),
+	} {
+		if _, err := parseSignature([]byte(raw)); err == nil || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := parseSignature([]byte(head)); err != nil {
+		t.Fatalf("ordinary signature refused: %v", err)
+	}
+}

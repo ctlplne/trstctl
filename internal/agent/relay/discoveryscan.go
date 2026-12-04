@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"sort"
-	"strings"
 	"sync"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -160,11 +159,10 @@ func Sweep(ctx context.Context, intent DiscoveryScanIntent) (DiscoveryReport, er
 		for _, r := range rep.TargetResults {
 			results = append(results, segmentscan.TargetResult{Target: r.Target, Status: r.Status, Error: r.Error})
 		}
-		failed, blocked := reclassifyReservedRangeRefusals(results, rep.Failed, rep.Blocked)
 		out := DiscoveryReport{
 			Mode: DiscoveryModeTLS, Findings: sortFindings(sink.findings),
 			Targets: rep.Targets, Discovered: rep.Discovered,
-			Failed: failed, Rejected: rep.Rejected, Blocked: blocked,
+			Failed: rep.Failed, Rejected: rep.Rejected, Blocked: rep.Blocked,
 			TargetResults: results,
 		}
 		if intent.MCP {
@@ -186,34 +184,15 @@ func Sweep(ctx context.Context, intent DiscoveryScanIntent) (DiscoveryReport, er
 		for _, r := range rep.TargetResults {
 			results = append(results, segmentscan.TargetResult{Target: r.Target, Status: r.Status, Error: r.Error})
 		}
-		failed, blocked := reclassifyReservedRangeRefusals(results, rep.Failed, rep.Blocked)
 		return DiscoveryReport{
 			Mode: DiscoveryModeSSH, Findings: sortFindings(sink.findings),
 			Targets: rep.Targets, Discovered: rep.Discovered,
-			Failed: failed, Rejected: rep.Rejected, Blocked: blocked,
+			Failed: rep.Failed, Rejected: rep.Rejected, Blocked: rep.Blocked,
 			TargetResults: results,
 		}, nil
 	default:
 		return DiscoveryReport{}, fmt.Errorf("relay: unknown discovery mode %q", intent.Mode)
 	}
-}
-
-// reservedRangeRefusal is the text the scanners' reserved-range dial control
-// returns when a host name resolved into a range the sweep may not probe.
-const reservedRangeRefusal = "scan: resolved address is in a blocked reserved range"
-
-// reclassifyReservedRangeRefusals reports a dial refused by the reserved-range
-// control as blocked, the same outcome a literal reserved IP gets before any
-// dial, instead of as a probe failure (C0553). It returns the adjusted counts.
-func reclassifyReservedRangeRefusals(results []segmentscan.TargetResult, failed, blocked int) (int, int) {
-	for i := range results {
-		if results[i].Status == segmentscan.TargetFailed && strings.Contains(results[i].Error, reservedRangeRefusal) {
-			results[i].Status = segmentscan.TargetBlocked
-			failed--
-			blocked++
-		}
-	}
-	return failed, blocked
 }
 
 // sweepMCP looks for MCP endpoints on the sweep's targets (P7's network probe):

@@ -56,6 +56,21 @@ func CARegistrations(e eventspec.Event) ([]DependencyRegisteredV1, error) {
 		default:
 			dependentID = "serial:" + leaf.Serial
 		}
+	case caevent.EventEdgeDelegationIssued:
+		if err := caevent.ValidateSchemaVersion(e); err != nil {
+			return nil, err
+		}
+		var del struct {
+			ID   string `json:"id"`
+			CAID string `json:"ca_id"`
+		}
+		if err := json.Unmarshal(e.Data, &del); err != nil {
+			return nil, fmt.Errorf("depstate: decode %s: %w", e.Type, err)
+		}
+		if del.CAID == "" || del.ID == "" {
+			return nil, fmt.Errorf("depstate: %s requires ca_id and id", e.Type)
+		}
+		keyID, dependentID = del.CAID, EdgeDelegationDependentID(del.ID)
 	case caevent.EventCAIntermediateCreated, caevent.EventCAAuthorityImported:
 		if err := caevent.ValidateSchemaVersion(e); err != nil {
 			return nil, err
@@ -150,5 +165,34 @@ func CARegistrationEventTypes() []string {
 		caevent.EventCAAuthorityImported,
 		caevent.EventCAAuthorityRekeyed,
 		caevent.EventCACrossSigned,
+		caevent.EventEdgeDelegationIssued,
 	}
+}
+
+const eventEdgeDelegationRevoked = "edge.delegation.revoked"
+
+// EdgeDelegationDependentID names the delegated edge sub-CA as a dependent of
+// the CA key that signed it (N0123).
+func EdgeDelegationDependentID(delegationID string) string {
+	return "edge-delegation:" + delegationID
+}
+
+// edgeDelegationRelease returns the CA key and dependent that a delegation
+// revocation accounts for. Only a revoked delegation stops chaining to the CA
+// key; expiry needs the existing release ceremony because folds have no clock.
+func edgeDelegationRelease(e eventspec.Event) (keyID string, dep Dependent, ok bool, err error) {
+	if e.Type != eventEdgeDelegationRevoked {
+		return "", Dependent{}, false, nil
+	}
+	var rev struct {
+		ID   string `json:"id"`
+		CAID string `json:"ca_id"`
+	}
+	if err := json.Unmarshal(e.Data, &rev); err != nil {
+		return "", Dependent{}, false, fmt.Errorf("depstate: decode %s: %w", e.Type, err)
+	}
+	if rev.ID == "" || rev.CAID == "" {
+		return "", Dependent{}, false, nil
+	}
+	return rev.CAID, Dependent{Class: DependentCredential, ID: EdgeDelegationDependentID(rev.ID)}, true, nil
 }

@@ -123,7 +123,7 @@ func (s *IssuanceService) validateHeldCertificate(ctx context.Context, tenantID 
 		return fmt.Errorf("%w: the held request predates durable profile binding", ErrExternalProfileRefused)
 	}
 	if held.ProfileName == "" {
-		return checkUnprofiledExternalLeaf(cert, held.SubjectSPKISHA256)
+		return checkUnprofiledExternalResult(cert, held.SubjectSPKISHA256, held.DNSNames, held.IPAddresses, held.EmailAddresses, held.URIs)
 	}
 	if held.ProfileVersion <= 0 || held.ProfileDigest == "" {
 		return fmt.Errorf("%w: the held request has no complete pinned profile", ErrExternalProfileRefused)
@@ -156,6 +156,24 @@ func (s *IssuanceService) validateHeldCertificate(ctx context.Context, tenantID 
 			}
 		}
 	}
+	if err := checkExternalSANsWithinRequest(info, held.DNSNames, held.IPAddresses, held.EmailAddresses, held.URIs); err != nil {
+		return err
+	}
+	if err := crypto.CheckExternalCertificateSubject(cert.CertificatePEM, held.DNSNames, held.IPAddresses, held.EmailAddresses, held.URIs); err != nil {
+		return fmt.Errorf("%w: %w", ErrExternalProfileRefused, err)
+	}
+	if err := prof.Validate(profile.Request{KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.PublicKeyBits,
+		RequestedEKUs: info.ExtKeyUsages, TTL: info.NotAfter.Sub(info.NotBefore), DNSNames: info.DNSNames,
+		IPAddresses: info.IPAddresses, EmailAddresses: append(slices.Clone(info.EmailAddresses), info.SmtpUTF8Mailboxes...),
+		URIs: info.URIs, Protocol: held.Protocol}); err != nil {
+		return fmt.Errorf("%w: CA output violates pinned profile: %w", ErrExternalProfileRefused, err)
+	}
+	return nil
+}
+
+// checkExternalSANsWithinRequest refuses a certificate naming an identity the
+// request did not ask for: every SAN the CA returned must be one requested.
+func checkExternalSANsWithinRequest(info certinfo.Info, dnsNames, ipAddresses, emails, uris []string) error {
 	allowedName := func(got string, allowed []string, equalFold bool) bool {
 		for _, want := range allowed {
 			if equalFold && strings.EqualFold(strings.TrimSuffix(got, "."), strings.TrimSuffix(want, ".")) || !equalFold && got == want {
@@ -169,25 +187,16 @@ func (s *IssuanceService) validateHeldCertificate(ctx context.Context, tenantID 
 		got, want []string
 		fold      bool
 	}{
-		{"DNS", info.DNSNames, held.DNSNames, true},
-		{"IP", info.IPAddresses, held.IPAddresses, false},
-		{"email", append(slices.Clone(info.EmailAddresses), info.SmtpUTF8Mailboxes...), held.EmailAddresses, false},
-		{"URI", info.URIs, held.URIs, false},
+		{"DNS", info.DNSNames, dnsNames, true},
+		{"IP", info.IPAddresses, ipAddresses, false},
+		{"email", append(slices.Clone(info.EmailAddresses), info.SmtpUTF8Mailboxes...), emails, false},
+		{"URI", info.URIs, uris, false},
 	} {
 		for _, name := range group.got {
 			if !allowedName(name, group.want, group.fold) {
-				return fmt.Errorf("%w: CA returned %s identity outside the held request", ErrExternalProfileRefused, group.label)
+				return fmt.Errorf("%w: CA returned %s identity outside the request", ErrExternalProfileRefused, group.label)
 			}
 		}
-	}
-	if err := crypto.CheckExternalCertificateSubject(cert.CertificatePEM, held.DNSNames, held.IPAddresses, held.EmailAddresses, held.URIs); err != nil {
-		return fmt.Errorf("%w: %w", ErrExternalProfileRefused, err)
-	}
-	if err := prof.Validate(profile.Request{KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.PublicKeyBits,
-		RequestedEKUs: info.ExtKeyUsages, TTL: info.NotAfter.Sub(info.NotBefore), DNSNames: info.DNSNames,
-		IPAddresses: info.IPAddresses, EmailAddresses: append(slices.Clone(info.EmailAddresses), info.SmtpUTF8Mailboxes...),
-		URIs: info.URIs, Protocol: held.Protocol}); err != nil {
-		return fmt.Errorf("%w: CA output violates pinned profile: %w", ErrExternalProfileRefused, err)
 	}
 	return nil
 }
@@ -210,13 +219,26 @@ func checkUnprofiledExternalLeaf(cert Certificate, wantSPKI string) error {
 	return nil
 }
 
+// checkUnprofiledExternalResult adds the requested-names check to the leaf and
+// key checks: without a profile nothing else limits the SANs the CA signed.
+func checkUnprofiledExternalResult(cert Certificate, wantSPKI string, dnsNames, ipAddresses, emails, uris []string) error {
+	if err := checkUnprofiledExternalLeaf(cert, wantSPKI); err != nil {
+		return err
+	}
+	info, err := certinfo.Inspect(cert.CertificatePEM)
+	if err != nil {
+		return fmt.Errorf("%w: the CA returned an invalid certificate", ErrExternalProfileRefused)
+	}
+	return checkExternalSANsWithinRequest(info, dnsNames, ipAddresses, emails, uris)
+}
+
 func (s *IssuanceService) validateIssuedCertificate(ctx context.Context, req IssueRequest, cert Certificate) error {
 	if req.ProfileName == "" {
 		info, err := crypto.InspectCSR(req.CSR)
 		if err != nil {
 			return fmt.Errorf("%w: the issued certificate's CSR cannot be inspected", ErrExternalProfileRefused)
 		}
-		return checkUnprofiledExternalLeaf(cert, info.SPKISHA256)
+		return checkUnprofiledExternalResult(cert, info.SPKISHA256, profileDNSNames(info, req.DNSNames), info.IPAddresses, info.EmailAddresses, info.URIs)
 	}
 	if req.profileRevision == nil {
 		return fmt.Errorf("%w: the issued certificate has no pinned profile revision", ErrExternalProfileRefused)
