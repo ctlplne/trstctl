@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,23 @@ func checkCVCRoles(root, dica, device cvCertificate) error {
 	return nil
 }
 
+// maxCVCReference is the longest holder or authority reference ISO 7816-8 allows.
+const maxCVCReference = 16
+
+// checkCVCReference holds a holder or authority reference to its format
+// (C0479): 1 to 16 printable ASCII bytes.
+func checkCVCReference(name, ref string) error {
+	if len(ref) == 0 || len(ref) > maxCVCReference {
+		return fmt.Errorf("the %s reference must be 1 to %d bytes", name, maxCVCReference)
+	}
+	for i := 0; i < len(ref); i++ {
+		if ref[i] < 0x20 || ref[i] > 0x7E {
+			return fmt.Errorf("the %s reference holds a byte that is not printable ASCII", name)
+		}
+	}
+	return nil
+}
+
 // parseCVCertificate decodes a 7F21 CV certificate (or request).
 func parseCVCertificate(b []byte) (cvCertificate, error) {
 	if len(b) == 0 || len(b) > maxCVCBytes {
@@ -238,6 +256,14 @@ func parseCVCertificate(b []byte) (cvCertificate, error) {
 	}
 	if !sawKey || !sawCHR {
 		return cvCertificate{}, errors.New("a CV certificate names its holder and public key")
+	}
+	if err := checkCVCReference("holder", c.chr); err != nil {
+		return cvCertificate{}, err
+	}
+	if c.car != "" {
+		if err := checkCVCReference("authority", c.car); err != nil {
+			return cvCertificate{}, err
+		}
 	}
 	return c, nil
 }
@@ -480,6 +506,7 @@ func VerifySmartCardHSMKeyAttestation(ev SmartCardHSMAttestation, rootsPEM [][]b
 		return TokenAttestation{}, &EdgeAttestationError{kind: ErrTokenAttestationRefused, msg: "SmartCard-HSM attestation: " + fmt.Sprintf(format, args...)}
 	}
 	roots := map[string]cvCertificate{}
+	var pinned []cvCertificate
 	for _, raw := range rootsPEM {
 		for rest := raw; ; {
 			var block *pem.Block
@@ -495,6 +522,7 @@ func VerifySmartCardHSMKeyAttestation(ev SmartCardHSMAttestation, rootsPEM [][]b
 				return refuse("pinned root: %v", err)
 			}
 			roots[root.chr] = root
+			pinned = append(pinned, root)
 		}
 	}
 	if len(roots) == 0 {
@@ -503,6 +531,18 @@ func VerifySmartCardHSMKeyAttestation(ev SmartCardHSMAttestation, rootsPEM [][]b
 	dica, err := parseCVCertificate(ev.DICACVC)
 	if err != nil {
 		return refuse("device issuer CA certificate: %v", err)
+	}
+	// A pinned bundle may also carry the device issuer CA certificate itself
+	// (C0479): any pinned certificate issued by another pinned one is a pinned
+	// issuer reference, and the presented DICA must then be one of them.
+	var pinnedDICA []string
+	for _, c := range pinned {
+		if _, issuedByPinned := roots[c.car]; issuedByPinned && c.car != c.chr {
+			pinnedDICA = append(pinnedDICA, c.chr)
+		}
+	}
+	if len(pinnedDICA) > 0 && !slices.Contains(pinnedDICA, dica.chr) {
+		return refuse("the device issuer CA %q is not one the segment pinned", dica.chr)
 	}
 	root, ok := roots[dica.car]
 	if !ok {

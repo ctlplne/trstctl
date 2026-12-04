@@ -3,8 +3,15 @@
 package deviceattest
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/pem"
 	"strings"
 	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/crypto/deviceattesttest"
 )
 
 // C0479: where a CV certificate states its role, the chain must read
@@ -39,5 +46,42 @@ func TestC0479CVChainRolesAreEnforced(t *testing.T) {
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
 		}
+	}
+}
+
+// TestC0479PinnedDICAAndReferenceFormat covers the pinned device-issuer
+// reference and the holder-reference format.
+func TestC0479PinnedDICAAndReferenceFormat(t *testing.T) {
+	if checkCVCReference("holder", "DECC0175") != nil || checkCVCReference("holder", "") == nil ||
+		checkCVCReference("holder", strings.Repeat("A", 17)) == nil || checkCVCReference("holder", "A\x00B") == nil {
+		t.Fatal("reference format check is wrong")
+	}
+	card, err := deviceattesttest.NewSmartCardHSM("DECC0175")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := card.Attest(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := SmartCardHSMAttestation{AuthenticatedRequest: request, DeviceCVC: card.DeviceCVC, DICACVC: card.DICACVC}
+	dicaPEM := pem.EncodeToMemory(&pem.Block{Type: PEMTypeCVCertificate, Bytes: card.DICACVC})
+	// The segment pinned this card's DICA next to the root: accepted.
+	if _, err := VerifySmartCardHSMKeyAttestation(ev, [][]byte{card.RootPEM(), dicaPEM}, a175l3CSR(t, key), time.Now().UTC()); err != nil {
+		t.Fatalf("pinned DICA refused: %v", err)
+	}
+	// A different DICA pinned under the same root: this card's DICA is refused.
+	other, err := deviceattesttest.NewSmartCardHSM("DECC0999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDICA := pem.EncodeToMemory(&pem.Block{Type: PEMTypeCVCertificate, Bytes: other.DICACVC})
+	_, err = VerifySmartCardHSMKeyAttestation(ev, [][]byte{card.RootPEM(), other.RootPEM(), otherDICA}, a175l3CSR(t, key), time.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), "not one the segment pinned") {
+		t.Fatalf("unpinned DICA = %v", err)
 	}
 }
