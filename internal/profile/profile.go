@@ -445,6 +445,9 @@ func (p CertificateProfile) ValidateRequestMetadata(r Request) error {
 			}
 			continue
 		}
+		if !crypto.HostnameSyntaxOK(dns) {
+			return refuse(true, "%s does not permit DNS SAN %q (not a valid hostname)", id, dns)
+		}
 		if !suffixAllowed(dns, p.AllowedDNSSuffixes) {
 			return refuse(true, "%s does not permit DNS SAN %q (allowed suffixes: %s)", id, dns, strings.Join(p.AllowedDNSSuffixes, ", "))
 		}

@@ -792,6 +792,9 @@ func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) e
 			}
 			continue
 		}
+		if !HostnameSyntaxOK(name) {
+			return &leafProfileError{fmt.Sprintf("DNS SAN %q is not a valid hostname", name)}
+		}
 		if !dnsSuffixPermitted(name, prof.PermittedDNSSuffixes) {
 			return &leafProfileError{fmt.Sprintf("DNS SAN %q is outside the permitted DNS suffixes %v", name, prof.PermittedDNSSuffixes)}
 		}
@@ -1112,4 +1115,31 @@ func containsString(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// HostnameSyntaxOK reports whether name is a dot-separated sequence of LDH
+// labels (letters, digits, hyphen, underscore; 1-63 bytes; no leading or
+// trailing hyphen), allowing one leading "*" label, within 253 bytes. A
+// suffix match alone is not a syntax check (C0461).
+func HostnameSyntaxOK(name string) bool {
+	name = strings.TrimSuffix(name, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	for i, label := range labels {
+		if i == 0 && label == "*" && len(labels) > 1 {
+			continue
+		}
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for j := 0; j < len(label); j++ {
+			c := label[j]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }

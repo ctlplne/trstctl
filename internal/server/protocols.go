@@ -598,29 +598,7 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 // hostnameSyntaxOK reports whether name is a dot-separated sequence of LDH labels
 // (letters, digits, hyphen; 1-63 bytes; no leading or trailing hyphen), allowing
 // one leading "*" label, within 253 bytes.
-func hostnameSyntaxOK(name string) bool {
-	name = strings.TrimSuffix(name, ".")
-	if name == "" || len(name) > 253 {
-		return false
-	}
-	labels := strings.Split(name, ".")
-	for i, label := range labels {
-		if i == 0 && label == "*" && len(labels) > 1 {
-			continue
-		}
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for j := 0; j < len(label); j++ {
-			c := label[j]
-			allowed := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
-			if !allowed {
-				return false
-			}
-		}
-	}
-	return true
-}
+func hostnameSyntaxOK(name string) bool { return crypto.HostnameSyntaxOK(name) }
 
 // protocolDNSNames is what a protocol CSR asks for as DNS names: its DNS SANs,
 // or, for a legacy CSR with none, its common name. A common name that is a
