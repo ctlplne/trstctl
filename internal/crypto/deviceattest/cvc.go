@@ -155,6 +155,38 @@ type cvCertificate struct {
 	// other value a certification authority. A certificate may carry none.
 	hasRole bool
 	role    byte
+	// hasExtensions records that the certificate carried a well-formed
+	// extensions element (C0479).
+	hasExtensions bool
+}
+
+// cvcTagExtensionEntry is one certificate extension: a discretionary data
+// template holding an object identifier and its value.
+const cvcTagExtensionEntry = 0x73
+
+// checkCVCExtensions holds the extensions element to its shape: one or more
+// discretionary data templates, each an object identifier and a value, with no
+// object identifier repeated (C0479).
+func checkCVCExtensions(value []byte) error {
+	entries, err := readCVCElements(value)
+	if err != nil || len(entries) == 0 {
+		return errors.New("unreadable CV certificate extensions")
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.tag != cvcTagExtensionEntry {
+			return errors.New("a CV certificate extension is a discretionary data template")
+		}
+		parts, err := readCVCElements(e.value)
+		if err != nil || len(parts) < 1 || parts[0].tag != cvcTagOID || len(parts[0].value) == 0 {
+			return errors.New("a CV certificate extension starts with its object identifier")
+		}
+		if seen[string(parts[0].value)] {
+			return errors.New("a CV certificate extension is repeated")
+		}
+		seen[string(parts[0].value)] = true
+	}
+	return nil
 }
 
 // cvcTagAuthorization is the discretionary data inside a holder authorization
@@ -198,6 +230,17 @@ func checkCVCReference(name, ref string) error {
 	for i := 0; i < len(ref); i++ {
 		if ref[i] < 0x20 || ref[i] > 0x7E {
 			return fmt.Errorf("the %s reference holds a byte that is not printable ASCII", name)
+		}
+	}
+	// The scheme's holder reference form (ISO 7816-4 / BSI TR-03110): a two
+	// letter upper-case country code, then the holder mnemonic and sequence.
+	if len(ref) < 3 || ref[0] < 'A' || ref[0] > 'Z' || ref[1] < 'A' || ref[1] > 'Z' {
+		return fmt.Errorf("the %s reference must start with a two letter country code and name a holder", name)
+	}
+	for i := 2; i < len(ref); i++ {
+		b := ref[i]
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.') {
+			return fmt.Errorf("the %s reference holds a character the scheme does not allow", name)
 		}
 	}
 	return nil
@@ -250,6 +293,13 @@ func parseCVCertificate(b []byte) (cvCertificate, error) {
 			}
 			c.hasRole = true
 		case cvcTagExtensions:
+			if c.hasExtensions {
+				return cvCertificate{}, errors.New("a CV certificate carries one extensions element")
+			}
+			if err := checkCVCExtensions(f.value); err != nil {
+				return cvCertificate{}, err
+			}
+			c.hasExtensions = true
 		default:
 			return cvCertificate{}, fmt.Errorf("unexpected CV certificate field %X", f.tag)
 		}

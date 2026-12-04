@@ -85,3 +85,31 @@ func TestC0479PinnedDICAAndReferenceFormat(t *testing.T) {
 		t.Fatalf("unpinned DICA = %v", err)
 	}
 }
+
+// TestC0479ExtensionsAndHolderNaming covers the extensions shape and the
+// scheme's holder naming rule.
+func TestC0479ExtensionsAndHolderNaming(t *testing.T) {
+	oid := []byte{0x06, 0x03, 0x2A, 0x03, 0x04}
+	entry := func(extra ...byte) []byte {
+		body := append(append([]byte{}, oid...), extra...)
+		return append([]byte{cvcTagExtensionEntry, byte(len(body))}, body...)
+	}
+	if err := checkCVCExtensions(entry(0x80, 0x01, 0x01)); err != nil {
+		t.Fatalf("well-formed extension refused: %v", err)
+	}
+	for name, v := range map[string][]byte{
+		"empty":     nil,
+		"wrong tag": {0x53, 0x02, 0x01, 0x02},
+		"no oid":    {cvcTagExtensionEntry, 0x02, 0x80, 0x00},
+		"repeated":  append(entry(), entry()...),
+	} {
+		if checkCVCExtensions(v) == nil {
+			t.Errorf("%s extensions accepted", name)
+		}
+	}
+	for ref, ok := range map[string]bool{"DECC0175": true, "UTSRCACC100001": true, "decc0175": false, "D1CC0175": false, "DE": false, "DE CC": false} {
+		if got := checkCVCReference("holder", ref) == nil; got != ok {
+			t.Errorf("reference %q accepted=%v want %v", ref, got, ok)
+		}
+	}
+}
