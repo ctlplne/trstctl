@@ -700,6 +700,17 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
 		return
 	}
+	// C0292: the assertion ID is single-use too, so a re-wrapped copy of a
+	// used assertion (different bytes, same signed assertion) is refused.
+	if claims.SAMLAssertionID != "" {
+		if first, err := a.firstSAMLAssertion(r.Context(), tenantID, claims); err != nil {
+			a.writeError(w, err)
+			return
+		} else if !first {
+			a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+			return
+		}
+	}
 	a.issueLoginSessionWithBindings(w, r, claims, tenantID, roles, returnTo, nil, &auth.SAMLSessionBinding{NameID: claims.SAMLNameID, SessionIndex: claims.SAMLSessionIndex}, clearCookies...)
 }
 
@@ -1211,6 +1222,16 @@ func (a *API) firstSAMLResponse(ctx context.Context, tenantID, response string) 
 	}
 	key := crypto.SHA256Hex([]byte(response))
 	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-acs", key, time.Now().Add(samlReplayTTL), 0)
+}
+
+// firstSAMLAssertion records the assertion ID per tenant and IdP and reports
+// whether it had not been used (C0292).
+func (a *API) firstSAMLAssertion(ctx context.Context, tenantID string, claims auth.Claims) (bool, error) {
+	key := crypto.SHA256Hex([]byte(claims.Issuer + "\x00" + claims.SAMLAssertionID))
+	if a.store == nil {
+		return a.samlReplay.firstUse("saml-assertion\x00"+tenantID+"\x00"+key, time.Now()), nil
+	}
+	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-assertion", key, time.Now().Add(samlReplayTTL), 0)
 }
 
 // samlLogoutReplayTTL outlives the verifier's IssueInstant window plus its

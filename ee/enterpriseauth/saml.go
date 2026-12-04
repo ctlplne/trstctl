@@ -80,6 +80,7 @@ func (v SAMLVerifier) Verify(r *http.Request, possibleRequestIDs []string) (auth
 		Groups:           attributeValues(assertion.Attributes, v.GroupsClaim),
 		SAMLNameID:       assertion.Subject,
 		SAMLSessionIndex: assertion.SessionIndex,
+		SAMLAssertionID:  assertion.ID,
 	}, nil
 }
 

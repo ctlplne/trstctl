@@ -26,12 +26,14 @@ type Claims struct {
 	// AuthnStatement's SessionIndex, so sign-out can name the IdP session.
 	SAMLNameID       string
 	SAMLSessionIndex string
-	Email            string
-	Issuer           string
-	Audience         string
-	Nonce            string
-	ExpiresAt        int64
-	IssuedAt         int64
+	// SAMLAssertionID is the verified assertion's ID (C0292), for single use.
+	SAMLAssertionID string
+	Email           string
+	Issuer          string
+	Audience        string
+	Nonce           string
+	ExpiresAt       int64
+	IssuedAt        int64
 	// Tenant is the value of the verifier's configured tenant claim
 	// (OIDCVerifier.TenantClaim), extracted from the id_token during Verify, or ""
 	// when no tenant claim is configured or the token does not carry it. It is the

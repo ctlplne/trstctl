@@ -82,6 +82,9 @@ type Redirect struct {
 // Assertion is the verified, normalized subset of a SAML assertion that callers
 // may use for session issuance and tenant mapping.
 type Assertion struct {
+	// ID is the assertion's own identifier (C0292), recorded so a re-wrapped
+	// copy of a used assertion is refused as well as the same bytes.
+	ID         string
 	Subject    string
 	Issuer     string
 	Attributes map[string][]string
@@ -306,6 +309,12 @@ func parseAbsoluteURL(raw, name string) (url.URL, error) {
 
 func validateRequestIDWhenPresent(response saml.Response, possibleRequestIDs []string) error {
 	if len(possibleRequestIDs) == 0 {
+		// C0292: a response that answers an AuthnRequest is never treated as
+		// unsolicited. Only a response with no InResponseTo (IdP-initiated)
+		// passes without a request ID from this browser.
+		if response.InResponseTo != "" {
+			return fmt.Errorf("samlsp: InResponseTo %q has no request ID from this browser", response.InResponseTo)
+		}
 		return nil
 	}
 	for _, id := range possibleRequestIDs {
@@ -329,7 +338,7 @@ func validateRequiredRequestID(response saml.Response, possibleRequestIDs []stri
 }
 
 func normalizeAssertion(a *saml.Assertion) Assertion {
-	out := Assertion{Issuer: a.Issuer.Value, Attributes: map[string][]string{}}
+	out := Assertion{ID: a.ID, Issuer: a.Issuer.Value, Attributes: map[string][]string{}}
 	if a.Subject != nil && a.Subject.NameID != nil {
 		out.Subject = a.Subject.NameID.Value
 	}

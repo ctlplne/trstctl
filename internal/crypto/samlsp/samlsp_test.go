@@ -84,3 +84,18 @@ func mustAUD58URL(t samlTestingT, raw string) url.URL {
 	}
 	return *u
 }
+
+// C0292: a response that answers an AuthnRequest is not accepted as unsolicited
+// when this browser holds no request ID; a response with no InResponseTo
+// (IdP-initiated) still is.
+func TestC0292InResponseToNeedsARequestIDFromThisBrowser(t *testing.T) {
+	if err := validateRequestIDWhenPresent(saml.Response{InResponseTo: "request-1"}, nil); err == nil {
+		t.Fatal("an SP-initiated response with no request ID from this browser was accepted")
+	}
+	if err := validateRequestIDWhenPresent(saml.Response{}, nil); err != nil {
+		t.Fatalf("an IdP-initiated response was refused: %v", err)
+	}
+	if err := validateRequestIDWhenPresent(saml.Response{InResponseTo: "request-1"}, []string{"request-1"}); err != nil {
+		t.Fatalf("a matching request ID was refused: %v", err)
+	}
+}

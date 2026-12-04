@@ -154,3 +154,30 @@ func TestC0292SAMLResponseIsRefusedByAnotherInstanceSharingTheStore(t *testing.T
 		t.Fatalf("replay on a second instance = %d, want 401", code)
 	}
 }
+
+// C0292: the assertion ID is single-use, so a re-wrapped copy of a used
+// assertion (different response bytes) is refused.
+func TestC0292SAMLAssertionIDIsAcceptedOnce(t *testing.T) {
+	cfg, _ := authConfig()
+	cfg.VerifySAMLResponse = func(*http.Request, []string) (auth.Claims, error) {
+		return auth.Claims{Subject: "saml-user", Email: "saml@example.test", Issuer: "idp", SAMLAssertionID: "_assertion-1"}, nil
+	}
+	cfg.ResolveSAMLTenant = func(auth.Claims) (string, []string, error) {
+		return testTenant, []string{"viewer"}, nil
+	}
+	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	post := func(response string) int {
+		form := url.Values{"SAMLResponse": {response}}
+		req := httptest.NewRequest(http.MethodPost, "/auth/saml/acs", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := post("wrapper-one"); code != http.StatusFound {
+		t.Fatalf("first post = %d, want 302", code)
+	}
+	if code := post("wrapper-two"); code != http.StatusUnauthorized {
+		t.Fatalf("same assertion in other bytes = %d, want 401", code)
+	}
+}
