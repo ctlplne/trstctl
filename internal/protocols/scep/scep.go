@@ -283,7 +283,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	issuedEvidence := baseEvidence
 	reply, rerr := s.runBounded(r.Context(), func(ctx context.Context) ([]byte, error) {
 		// The transaction id makes a retried enrollment idempotent (AN-5).
-		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, profile, "scep", "scep:"+req.TransactionID)
+		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, profile, "scep", scepIdempotencyKey(req))
 		if err != nil {
 			return nil, err
 		}
@@ -425,8 +425,14 @@ func (s *Server) runBounded(ctx context.Context, fn func(context.Context) ([]byt
 	}); err != nil {
 		return nil, bulkhead.ErrRejected
 	}
-	r := <-done
-	return r.der, r.err
+	// C0149: a caller that is gone stops waiting; done is buffered so the
+	// worker never blocks delivering.
+	select {
+	case r := <-done:
+		return r.der, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Server) allowDeviceEnrollment(ctx context.Context, csrDER []byte, profile string) (bool, error) {
@@ -497,4 +503,11 @@ func tenantFromCtx(ctx context.Context) string {
 // WithTenant tags ctx with the tenant a SCEP request serves (used by the live mount).
 func WithTenant(ctx context.Context, tenant string) context.Context {
 	return context.WithValue(ctx, tenantKey{}, tenant)
+}
+
+// scepIdempotencyKey is the issuance dedup key. The transactionID is chosen by
+// the client, so it also binds the exact CSR: a retry still collapses, while a
+// different request that reuses the ID gets its own issuance (C0403).
+func scepIdempotencyKey(req *crypto.SCEPRequest) string {
+	return "scep:" + req.TransactionID + ":" + crypto.SHA256Hex(req.CSRDER)
 }

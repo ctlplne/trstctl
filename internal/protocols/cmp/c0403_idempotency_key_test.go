@@ -62,3 +62,38 @@ func TestC0403IssuanceKeyBindsTheRequestNotJustTheTransactionID(t *testing.T) {
 		t.Fatalf("two different requests with one transactionID share the key %q", keys[0])
 	}
 }
+
+// C0403: an absent or tiny transactionID is refused before any issuance.
+func TestC0403RefusesMissingOrShortTransactionID(t *testing.T) {
+	ca := newRSACA(t)
+	calls := 0
+	srv := cmpsrv.New(cmpsrv.Config{
+		Enroller: enrollerFunc(func(_ context.Context, csrDER []byte, _, _, _ string) ([]byte, error) {
+			calls++
+			return crypto.SignLeafFromCSR(ca.certDER, ca.signer, csrDER, time.Hour)
+		}),
+		CACertDER: ca.certDER, CAKeyPKCS8: ca.keyPKCS8, ProfileName: "device",
+	})
+	srv.AllowUnauthenticatedClientsForTest()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	certA, keyA, csrA := newClient(t)
+	nonce, _ := crypto.RandomBytes(16)
+	for _, txid := range [][]byte{nil, []byte("abc")} {
+		reqDER, err := crypto.BuildCMPRequest(csrA, certA, keyA, txid, nonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.Post(ts.URL+"/cmp", "application/pkixcmp", bytes.NewReader(reqDER))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("transactionID %q: status %d, want 400", txid, resp.StatusCode)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("enroller ran %d times for refused requests", calls)
+	}
+}

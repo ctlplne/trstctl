@@ -90,15 +90,15 @@ func TestCR057ServedCMPExternalAnchorNeedsCurrentIssuerCRL(t *testing.T) {
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
 		return rec.Code
 	}
-	if status := request("good", served); status != http.StatusOK {
+	if status := request("cr057-good", served); status != http.StatusOK {
 		t.Fatalf("current issuer CRL rejected good external protection certificate: HTTP %d", status)
 	}
 	writeCRL([]crypto.RevokedSerial{{Serial: deviceInfo.SerialNumber, RevokedAt: now, Reason: 1}}, now.Add(-time.Minute), now.Add(time.Hour))
-	if status := request("revoked", served); status != http.StatusForbidden {
+	if status := request("cr057-revoked", served); status != http.StatusForbidden {
 		t.Fatalf("issuer-revoked external protection certificate: HTTP %d, want 403", status)
 	}
 	writeCRL(nil, now.Add(-2*time.Hour), now.Add(-time.Hour))
-	if status := request("stale", served); status != http.StatusForbidden {
+	if status := request("cr057-stale", served); status != http.StatusForbidden {
 		t.Fatalf("stale issuer CRL: HTTP %d, want 403", status)
 	}
 	sp := &servedProtocols{}
@@ -108,7 +108,7 @@ func TestCR057ServedCMPExternalAnchorNeedsCurrentIssuerCRL(t *testing.T) {
 		t.Fatal(err)
 	}
 	missingCRL := tenantCtxHandler(sp.cmp, func(ctx context.Context) context.Context { return cmp.WithTenant(ctx, sp.cmpTenant) })
-	if status := request("missing", missingCRL); status != http.StatusForbidden {
+	if status := request("cr057-missing", missingCRL); status != http.StatusForbidden {
 		t.Fatalf("missing issuer CRL: HTTP %d, want 403", status)
 	}
 }

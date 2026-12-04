@@ -197,6 +197,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cmp: bad request", http.StatusBadRequest)
 		return
 	}
+	// C0403: the transactionID is part of the issuance key, so an absent or
+	// tiny one is refused rather than letting requests collapse onto it.
+	if len(req.TransactionID) < minTransactionIDBytes {
+		s.audit(r.Context(), "deny", "transactionID missing or too short", "")
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, errors.New("cmp: transactionID missing or too short")),
+			cmpMessageRef(body), "")
+		http.Error(w, "cmp: bad request", http.StatusBadRequest)
+		return
+	}
 	txid := hex.EncodeToString(req.TransactionID)
 	reply, rerr := s.runBounded(r.Context(), func(ctx context.Context) ([]byte, error) {
 		if s.checkProtectionCertificate != nil {
@@ -295,8 +304,14 @@ func (s *Server) runBounded(ctx context.Context, fn func(context.Context) ([]byt
 	}); err != nil {
 		return nil, bulkhead.ErrRejected
 	}
-	r := <-done
-	return r.der, r.err
+	// C0149: a caller that is gone stops waiting; done is buffered so the
+	// worker never blocks delivering.
+	select {
+	case r := <-done:
+		return r.der, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Server) audit(ctx context.Context, decision, reason, txid string) {
@@ -331,6 +346,9 @@ func tenantFromCtx(ctx context.Context) string {
 func WithTenant(ctx context.Context, tenant string) context.Context {
 	return context.WithValue(ctx, tenantKey{}, tenant)
 }
+
+// minTransactionIDBytes is the shortest transactionID a request may carry.
+const minTransactionIDBytes = 8
 
 // cmpIdempotencyKey is the issuance dedup key. The transactionID is chosen by
 // the client and optional, so it cannot be the key alone: two devices (or one
