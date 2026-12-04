@@ -3774,6 +3774,7 @@
 
 
 
+- A retried dynamic secret request no longer returns the stored credential of a lease that has since passed its deadline; the retry is refused instead. (C0493)
 - `trstctl-license gen-key` now creates the private key as a new owner-only file and refuses an existing file or a link at that path. (C0201)
 - An offline break-glass policy in which two custodian names hold the same public key is refused. (C0202)
 - The OIDC back-channel logout route reads at most 64 KiB of request body. (C0314)

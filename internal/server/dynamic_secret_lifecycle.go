@@ -136,6 +136,11 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 			return dynsecret.Lease{}, nil, dynamicSecretIdempotencyConflict()
 		}
 		if record.State == store.DynamicSecretLeaseActive {
+			// C0493: the replay of an issue is held to the same rule as its
+			// first delivery.
+			if err := dynamicLeaseDeliverable(record, time.Now()); err != nil {
+				return dynsecret.Lease{}, nil, err
+			}
 			credential, err := l.openCredential(ctx, record)
 			return dynamicLeaseFromStore(record), credential, err
 		}
@@ -224,12 +229,8 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 		}
 		switch record.State {
 		case store.DynamicSecretLeaseActive:
-			if !time.Now().Before(record.ExpiresAt) {
-				// A slow provider can finish after the requested lease deadline.
-				// Keep its backend reference in the read model so the expiry
-				// worker can revoke it, but never reveal an already expired
-				// credential to an API caller or idempotent replay.
-				return dynsecret.Lease{}, nil, errors.New("dynsecret: issued credential expired before delivery; wait for provider revocation and issue a new lease")
+			if err := dynamicLeaseDeliverable(record, time.Now()); err != nil {
+				return dynsecret.Lease{}, nil, err
 			}
 			credential, openErr := l.openCredential(waitCtx, record)
 			return dynamicLeaseFromStore(record), credential, openErr
@@ -944,4 +945,16 @@ func leaseStoreError(err error, leaseID string) error {
 		return fmt.Errorf("%w %q", dynsecret.ErrLeaseNotFound, leaseID)
 	}
 	return err
+}
+
+// dynamicLeaseDeliverable refuses a lease whose deadline has passed. A slow
+// provider can finish after the requested deadline, and the expiry worker
+// revokes on its own schedule: the backend reference stays in the read model
+// for that worker, but an expired credential is never revealed to an API
+// caller or an idempotent replay.
+func dynamicLeaseDeliverable(record store.DynamicSecretLease, now time.Time) error {
+	if !now.Before(record.ExpiresAt) {
+		return errors.New("dynsecret: issued credential expired before delivery; wait for provider revocation and issue a new lease")
+	}
+	return nil
 }
