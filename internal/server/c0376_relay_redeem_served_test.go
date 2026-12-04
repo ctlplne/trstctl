@@ -46,7 +46,7 @@ func TestC0376RelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	call(leaver, http.MethodPost, "/api/v1/secrets/store", "c0376-secret", map[string]any{
 		"name": "mdmvault/prod/token", "value": "mdm-canary-v1",
 	}, http.StatusCreated)
-	body := map[string]any{
+	body := map[string]any{ // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
 		"mdm": "jamf", "base_url": "https://mdm.example.test", "token_ref": "secret://mdmvault/prod/token",
 		"interval_seconds": 3600, "enabled": true, "execution": "relay", "required_agent_id": relayID,
 	}
@@ -77,7 +77,7 @@ func TestC0376RelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 		}
 	}
 	// The same rule holds for a discovery source's bind credential.
-	sourceBody := map[string]any{"name": "c0376-adcs", "kind": "adcs", "config": map[string]any{
+	sourceBody := map[string]any{"name": "c0376-adcs", "kind": "adcs", "config": map[string]any{ // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
 		"url": "ldaps://dc.example.test", "configuration_dn": "CN=Configuration,DC=example", "bind_dn": "CN=reader,DC=example",
 		"password_ref": "secret://mdmvault/prod/token", "relay_agent_id": relayID}}
 	status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/discovery/sources", leaver, "c0376-source", sourceBody)
@@ -87,11 +87,11 @@ func TestC0376RelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	if status != http.StatusCreated || json.Unmarshal(raw, &source) != nil || source.ID == "" {
 		t.Fatalf("create AD CS source: HTTP %d %s", status, raw)
 	}
-	inventory := map[string]any{"source_id": source.ID, "password_ref": "secret://mdmvault/prod/token"}
+	inventory := map[string]any{"source_id": source.ID, "password_ref": "secret://mdmvault/prod/token"} // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
 	if err := redeem("adcs.inventory", inventory); err != nil {
 		t.Fatalf("authorized adcs.inventory could not redeem: %v", err)
 	}
-	if err := redeem("adcs.inventory", map[string]any{"source_id": source.ID, "password_ref": "secret://mdmvault/prod/other"}); !errors.Is(err, credref.ErrReadAuthorityRevoked) {
+	if err := redeem("adcs.inventory", map[string]any{"source_id": source.ID, "password_ref": "secret://mdmvault/prod/other"}); !errors.Is(err, credref.ErrReadAuthorityRevoked) { // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
 		t.Fatalf("an inventory job naming a reference its source does not hold redeemed: %v", err)
 	}
 	elsewhere := sync

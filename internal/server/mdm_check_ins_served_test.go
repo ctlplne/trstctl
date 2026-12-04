@@ -208,7 +208,7 @@ func TestServedMDMDeviceCheckInBehindApprovalN9(t *testing.T) {
 	// route is restored.
 	reroute := func(base, key string) {
 		t.Helper()
-		call(requester, http.MethodPut, "/api/v1/mdm/poll-schedule", key, map[string]any{
+		call(requester, http.MethodPut, "/api/v1/mdm/poll-schedule", key, map[string]any{ // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
 			"mdm": mdm.MDMIntune, "base_url": base, "token_ref": "secret://n9-graph-token", "interval_seconds": 3600,
 			"enabled": true, "execution": "relay", "required_agent_id": agentRowID(h.tenant, h.agent),
 		}, http.StatusOK)

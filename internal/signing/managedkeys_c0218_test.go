@@ -19,7 +19,7 @@ import (
 func TestC0218ManagedKeyRuntimeRefusesAKeystoreAnotherProcessHolds(t *testing.T) {
 	root := t.TempDir()
 	// A separate open file description stands in for the other signer process.
-	other, err := os.OpenFile(filepath.Join(root, "managed-key-runtime.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	other, err := os.OpenFile(filepath.Join(root, "managed-key-runtime.lock"), os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the path is inside the test's own temporary directory (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}

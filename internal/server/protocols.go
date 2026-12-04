@@ -613,7 +613,8 @@ func hostnameSyntaxOK(name string) bool {
 		}
 		for j := 0; j < len(label); j++ {
 			c := label[j]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			allowed := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+			if !allowed {
 				return false
 			}
 		}

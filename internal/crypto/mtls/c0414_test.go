@@ -11,9 +11,9 @@ import (
 // invisible formatting code points.
 func TestC0414NewAgentCommonNameRefusesLookalikeFormatting(t *testing.T) {
 	for _, cn := range []string{
-		"web01‮",                 // right-to-left override
-		"we​b01",                 // zero-width space
-		"web⁦" + "01",            // isolate
+		"web01\u202e",            // right-to-left override
+		"we\u200bb01",            // zero-width space
+		"web\u2066" + "01",       // isolate
 		strings.Repeat("a", 254), // longer than a DNS name
 	} {
 		if err := ValidateNewAgentCommonName(cn); err == nil {
