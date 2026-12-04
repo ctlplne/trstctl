@@ -51,7 +51,7 @@ function intakeSchema() {
       query: z.string().trim(),
       subject_field: field,
       profile_field: field,
-      requester_field: optionalField,
+      requester_field: field,
       justification_field: optionalField,
       owner_field: optionalField,
       interval_seconds: z.string().regex(/^\d+$/, invalid).transform(Number).pipe(z.number().int().min(300, invalid)),

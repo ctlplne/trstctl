@@ -8,6 +8,11 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/policy"
 )
 
 // Code-signing key certificates (P9): the certificate chain that names a
@@ -125,6 +130,10 @@ func (a *API) createCodeSigningKeyCSR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keyID := strings.TrimSpace(r.PathValue("key_id"))
+	if err := a.gateCodeSigningKeyAdmin(r, keyID, "csr", map[string]any{"common_name": req.CommonName}); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	// Signing a certificate request is a use of the key: the service records it
 	// before the request is returned, and a replayed Idempotency-Key returns the
 	// same request without signing again.
@@ -170,6 +179,12 @@ func (a *API) attachCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	keyID := strings.TrimSpace(r.PathValue("key_id"))
+	if err := a.gateCodeSigningKeyAdmin(r, keyID, "attach_certificate", map[string]any{
+		"chain_sha256": crypto.SHA256Hex([]byte(req.ChainPEM)),
+	}); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		cert, err := svc.AttachKeyCertificate(ctx, tenantID, principal, keyID, req.ChainPEM, idempotencyKey)
 		switch {
@@ -182,4 +197,46 @@ func (a *API) attachCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Req
 		}
 		return http.StatusOK, cert, nil
 	})
+}
+
+// gateCodeSigningKeyAdmin applies the code-signing mutation gate to the two
+// key-administration routes that use the key without signing an artifact:
+// the certificate request and the certificate-chain attach (C0374). The tenant
+// policy sees action code_sign with an "operation" attribute, and where dual
+// control is on, the caller must also hold keys:approve, because these routes
+// have no exact single-use approval of their own.
+func (a *API) gateCodeSigningKeyAdmin(r *http.Request, keyID, operation string, attrs map[string]any) error {
+	p, ok := a.principalFor(r)
+	if !ok {
+		return errStatus(http.StatusUnauthorized, "an authenticated principal is required")
+	}
+	tenantID := p.TenantID
+	if a.gate.RequireApproval && !p.Can(authz.KeysApprove, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, "forbidden: with dual control on, code-signing key "+operation+" requires the "+string(authz.KeysApprove)+" authority")
+	}
+	if a.gate.Policy == nil {
+		return nil
+	}
+	in := map[string]any{"key_id": keyID, "operation": operation}
+	for k, v := range attrs {
+		in[k] = v
+	}
+	d, err := a.gate.Policy.Evaluate(r.Context(), policy.Input{
+		Action: policy.ActionCodeSign, TenantID: tenantID, Subject: keyID, Actor: p.Subject, Attrs: in,
+	})
+	switch {
+	case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
+		return errStatus(http.StatusServiceUnavailable, "policy engine busy; retry")
+	case errors.Is(err, policy.ErrDecisionAuditUnavailable):
+		return errStatus(http.StatusServiceUnavailable, "policy decision audit unavailable; retry")
+	case err != nil:
+		return errStatus(http.StatusForbidden, "denied by policy (evaluation error)")
+	case !d.Allow:
+		reason := d.Reason
+		if reason == "" {
+			reason = "denied by policy"
+		}
+		return errStatus(http.StatusForbidden, "denied by policy: "+reason)
+	}
+	return nil
 }

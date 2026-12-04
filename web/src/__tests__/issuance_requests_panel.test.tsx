@@ -72,6 +72,7 @@ describe("ticket-intake relay visibility", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(screen.getByLabelText("Subject field"), "summary");
     await user.type(screen.getByLabelText("Profile field"), "customfield_profile");
+    await user.type(screen.getByLabelText("Requester field"), "reporter");
     await user.type(screen.getByLabelText("Owner email field"), "assignee.emailAddress");
     await user.click(screen.getByRole("button", { name: "Review ticket intake schedule" }));
     expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "Jira project key: QA")).toBeInTheDocument();
@@ -92,6 +93,7 @@ describe("ticket-intake relay visibility", () => {
       jira_project: "QA",
       subject_field: "summary",
       profile_field: "customfield_profile",
+      requester_field: "reporter",
       interval_seconds: 3600,
       enabled: false,
     });
@@ -141,6 +143,7 @@ describe("ticket-intake relay visibility", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(screen.getByLabelText("Subject field"), "short_description");
     await user.type(screen.getByLabelText("Profile field"), "u_certificate_profile");
+    await user.type(screen.getByLabelText("Requester field"), "opened_by");
     await user.click(screen.getByRole("button", { name: "Review ticket intake schedule" }));
     expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "ServiceNow ticket table: sc_req_item")).toBeInTheDocument();
     expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "Subject field: short_description")).toBeInTheDocument();

@@ -1142,7 +1142,7 @@ func (a *API) observeMigratedSecretRead(r *http.Request, tenantID, name string, 
 	}
 	if err != nil {
 		slog.Warn("api: a migrated secret's consumer read was not recorded",
-			slog.String("types", errorTypeChain(err)), slog.String("error", redactQuoted(truncateForLog(err.Error(), 240))))
+			slog.String("types", errorTypeChain(err)), slog.String("error", truncateForLog(redactQuoted(err.Error()), 240)))
 	}
 }
 

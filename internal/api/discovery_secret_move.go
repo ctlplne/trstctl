@@ -232,6 +232,6 @@ func (a *API) observeMovedSecretReadBy(ctx context.Context, tenantID, name strin
 	}
 	if err != nil {
 		slog.Warn("api: a moved secret's consumer read was not recorded",
-			slog.String("types", errorTypeChain(err)), slog.String("error", redactQuoted(truncateForLog(err.Error(), 240))))
+			slog.String("types", errorTypeChain(err)), slog.String("error", truncateForLog(redactQuoted(err.Error()), 240)))
 	}
 }

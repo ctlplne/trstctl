@@ -159,6 +159,14 @@ func (a *API) putTicketIntakeSchedule(w http.ResponseWriter, r *http.Request) {
 				"subject_field and profile_field are required; an intake that guessed which ticket "+
 					"field holds the certificate subject would open requests for prose")
 		}
+		// M0026: without a requester field the request is filed under a
+		// synthetic requester that never matches a member, so the
+		// requester-is-not-decider rule could not tell who filed the ticket.
+		if strings.TrimSpace(body.RequesterField) == "" {
+			return 0, nil, errStatus(http.StatusBadRequest,
+				"requester_field is required: name the ticket field that holds the person who filed it "+
+					"(ServiceNow opened_by or Jira reporter), so the requester cannot approve their own request")
+		}
 		if body.IntervalSeconds < minCMDBInterval {
 			return 0, nil, errStatus(http.StatusBadRequest,
 				"interval_seconds must be at least 300")

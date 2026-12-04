@@ -101,12 +101,32 @@ func (a *API) onDemandCryptoRiskReport(r *http.Request, limit int) (cryptorisk.R
 		return cryptorisk.Report{}, err
 	}
 	in.Previous, in.PreviousNote = a.previousCryptoRiskReport(r.Context(), tenantID, "", time.Time{})
+	if !withCertificates {
+		in.Previous = withoutCertificateItems(in.Previous)
+	}
 	in.Limit = limit
 	report := cryptorisk.Build(in)
 	if !withCertificates {
 		report.Coverage += " Certificates are not listed: this token may not read certificates."
 	}
 	return report, nil
+}
+
+// withoutCertificateItems drops certificate items from a previous report so a
+// caller who may not read certificates is not shown them as "resolved" (C0366):
+// their absence from this caller's current set is a coverage limit, not a fix.
+func withoutCertificateItems(previous *cryptorisk.Report) *cryptorisk.Report {
+	if previous == nil {
+		return nil
+	}
+	trimmed := *previous
+	trimmed.Items = make([]cryptorisk.Item, 0, len(previous.Items))
+	for _, it := range previous.Items {
+		if it.Kind != "certificate" {
+			trimmed.Items = append(trimmed.Items, it)
+		}
+	}
+	return &trimmed
 }
 
 // cryptoRiskInputs reads the report's inputs under the tenant.

@@ -34859,8 +34859,8 @@ export const messages = {
     description: "I3: source field that names the certificate profile.",
   },
   "ticket.intake.setup.requester_field": {
-    defaultMessage: "Requester field (optional)",
-    description: "I3: optional provider field identifying the original ticket requester.",
+    defaultMessage: "Requester field",
+    description: "I3: required provider field identifying the original ticket requester.",
   },
   "ticket.intake.setup.justification_field": {
     defaultMessage: "Justification field (optional)",

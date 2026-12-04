@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -35,12 +36,15 @@ func (a *API) logInternalError(w http.ResponseWriter, err error) {
 			slog.String("pg_constraint", pgErr.ConstraintName),
 			slog.String("pg_table", pgErr.TableName))
 	} else {
-		attrs = append(attrs, slog.String("error", redactQuoted(truncateForLog(err.Error(), 240))))
+		attrs = append(attrs, slog.String("error", truncateForLog(redactQuoted(err.Error()), 240)))
 	}
 	slog.Error("api: internal error answered as 500", attrs...)
 }
 
-var quotedLiteral = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+// quotedLiteral matches an escape-aware double- or single-quoted segment, and
+// an opening quote with no closing one (masked to the end of the string), so a
+// value that is cut off or carries an escaped quote is not left in the clear.
+var quotedLiteral = regexp.MustCompile(`"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)`)
 
 // redactQuoted masks every double- or single-quoted segment: PostgreSQL and
 // most Go errors quote the offending value, and the value is what must not be
@@ -53,7 +57,11 @@ func truncateForLog(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // errorTypeChain names the concrete error types along the Unwrap chain (first

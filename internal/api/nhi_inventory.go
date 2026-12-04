@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/discovery"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -290,7 +291,7 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			Provenance:   finding.Provenance,
 			Fingerprint:  finding.Fingerprint,
 			RiskScore:    finding.RiskScore,
-			Metadata:     sanitizeNHIInventoryMetadata(finding.Metadata),
+			Metadata:     nhiInventoryFindingMetadata(finding),
 			DiscoveredAt: &finding.DiscoveredAt,
 			CreatedAt:    finding.DiscoveredAt,
 		})
@@ -452,6 +453,18 @@ func decodeNHIInventoryMetadata(raw json.RawMessage) map[string]any {
 		return map[string]any{}
 	}
 	return out
+}
+
+// nhiInventoryFindingMetadata is the inventory's view of a finding's stored
+// metadata. Rows recorded by older builds may hold a raw provider failure
+// string or a refused origin on an attack-path finding; show the same
+// class-only view the findings and exposure-posture routes show (C0338).
+func nhiInventoryFindingMetadata(finding store.DiscoveryFinding) json.RawMessage {
+	metadata := finding.Metadata
+	if finding.Kind == orchestrator.AttackPathFindingKind {
+		metadata = attackPathFindingMetadataView(metadata, finding.AttackPathRefusedOrigin)
+	}
+	return sanitizeNHIInventoryMetadata(metadata)
 }
 
 func sanitizeNHIInventoryMetadata(raw json.RawMessage) json.RawMessage {
