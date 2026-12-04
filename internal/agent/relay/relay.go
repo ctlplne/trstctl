@@ -30,7 +30,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -382,6 +384,31 @@ func RollbackExecutableKinds() []string {
 	sort.Strings(out)
 	return out
 }
+// requireApplianceHTTPS (N0020) refuses a cleartext appliance management
+// endpoint on every relay path (execute, rollback, readback, renew, takedown):
+// the credential and the private key go to it. http is allowed only for a
+// literal loopback host.
+func requireApplianceHTTPS(target TargetConfig) error {
+	for _, raw := range []string{target.Endpoint, target.PeerEndpoint} {
+		raw = strings.TrimSpace(raw)
+		if !strings.Contains(raw, "://") {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			return errors.New("relay: appliance endpoint is not a valid URL")
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			continue
+		}
+		ip := net.ParseIP(u.Hostname())
+		if strings.EqualFold(u.Scheme, "http") && (strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()) {
+			continue
+		}
+		return errors.New("relay: appliance endpoint must use https")
+	}
+	return nil
+}
 
 // buildRelayConnector constructs the named appliance or cloud connector from the
 // target's routing fields and the credentials the relay redeemed for this
@@ -391,8 +418,11 @@ func RollbackExecutableKinds() []string {
 // runs in the WASM connector sandbox.
 func buildRelayConnector(name string, target TargetConfig, material Material) (connector.Connector, error) {
 	switch name {
-	case "f5", "netscaler", "a10", "kemp", "cisco", "fortigate", "paloalto",
-		"aws-acm", "azure-keyvault", "gcp-certificate-manager":
+	case "f5", "netscaler", "a10", "kemp", "cisco", "fortigate", "paloalto":
+		if err := requireApplianceHTTPS(target); err != nil {
+			return nil, err
+		}
+	case "aws-acm", "azure-keyvault", "gcp-certificate-manager":
 	case "envoy":
 		// A61: only reached for a target that declared the relay as its
 		// executor; the host agent keeps the co-resident loopback path.
