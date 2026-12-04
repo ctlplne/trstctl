@@ -9405,6 +9405,14 @@ as the default, a default-deny `NetworkPolicy`, and TLS.
   resolver — keep one writable region for a tenant at a time, stop or fence
   primary writes before promotion, and use `TRSTCTL_FEDERATION_RPO` /
   `TRSTCTL_FEDERATION_RTO` as measured runbook targets.
+- Federation does not carry sealed events. When a tenant on the source
+  cluster turns on event-field protection, the passive cluster cannot open
+  that tenant's events and the import from that peer stops at the first one,
+  for every tenant of that peer. Other peers keep importing. The worker logs
+  `federation peer import is stalled` at error level with the peer, the
+  source position and `cause=sealed_event`, and again when the stall
+  outlasts `TRSTCTL_FEDERATION_RPO`. Do not combine federation with
+  event-field protection on a source cluster today.
 
 ## Non-functional targets: what is measured vs. aspirational
 

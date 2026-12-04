@@ -578,7 +578,10 @@ they depend on how often you back up and how fast your datastores restore.
   passive region, the passive-region RPO is bounded by the peer import interval
   (`TRSTCTL_FEDERATION_INTERVAL`) plus source JetStream health; use
   `TRSTCTL_FEDERATION_RPO` as the runbook target and do not promote until the peer
-  cursor and projection lag are inside that target.
+  cursor and projection lag are inside that target. A peer whose import cannot
+  move logs `federation peer import is stalled` at error level, naming the
+  source position and cause; alert on that line, and treat the passive
+  region's state for that peer as stale from that position.
 - **RTO (time to recover):** restore the datastores, run `trstctl --full-restore-dir`, and
   start serving. The rebuild is a single pass over the log (tens of milliseconds
   for thousands of events; minutes for very large logs). Plan an RTO that covers

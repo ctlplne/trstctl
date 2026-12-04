@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/events"
@@ -58,6 +59,84 @@ type Worker struct {
 	checkpoints CheckpointStore
 	cfg         Config
 	logger      *slog.Logger
+
+	statusMu sync.Mutex
+	stalls   map[string]PeerStall
+}
+
+// PeerStall describes a peer whose import cannot move past one source event
+// (C0428). Events after Sequence from that peer are not on this cluster.
+type PeerStall struct {
+	PeerID string
+	// Sequence is the first source sequence that could not be imported.
+	Sequence uint64
+	// Cause is "sealed_event" when the source stores that event under a
+	// tenant's event-protection key this cluster cannot open, else "import".
+	Cause string
+	Since time.Time
+	// RPOBreached reports that the stall has lasted longer than the
+	// configured recovery point objective.
+	RPOBreached bool
+	Detail      string
+}
+
+// Stalls returns the peers that are currently stalled, in configuration order.
+func (w *Worker) Stalls() []PeerStall {
+	if w == nil {
+		return nil
+	}
+	w.statusMu.Lock()
+	defer w.statusMu.Unlock()
+	out := make([]PeerStall, 0, len(w.stalls))
+	for _, peer := range w.cfg.Peers {
+		if stall, ok := w.stalls[peer.ID]; ok {
+			stall.RPOBreached = time.Since(stall.Since) > w.cfg.RPO
+			out = append(out, stall)
+		}
+	}
+	return out
+}
+
+// noteStall records a failed pass. It logs at error level when the stall is
+// new and when it first outlasts the recovery point objective, not on every
+// retry.
+func (w *Worker) noteStall(peer Peer, checkpoint uint64, err error) {
+	cause := "import"
+	if errors.Is(err, events.ErrEventProtectionUnavailable) {
+		cause = "sealed_event"
+	}
+	w.statusMu.Lock()
+	if w.stalls == nil {
+		w.stalls = map[string]PeerStall{}
+	}
+	prior, had := w.stalls[peer.ID]
+	stall := PeerStall{PeerID: peer.ID, Sequence: checkpoint + 1, Cause: cause, Since: time.Now(), Detail: err.Error()}
+	if had && prior.Sequence == stall.Sequence {
+		stall.Since = prior.Since
+		stall.RPOBreached = prior.RPOBreached
+	}
+	breached := time.Since(stall.Since) > w.cfg.RPO
+	announce := !had || prior.Sequence != stall.Sequence || (breached && !stall.RPOBreached)
+	stall.RPOBreached = breached
+	w.stalls[peer.ID] = stall
+	w.statusMu.Unlock()
+	if !announce || w.logger == nil {
+		return
+	}
+	hint := "the event after the checkpoint was refused on import or projection"
+	if cause == "sealed_event" {
+		hint = "a source tenant uses event-field protection; this cluster cannot open its sealed events, so this peer's import is stopped for every tenant"
+	}
+	w.logger.Error("federation peer import is stalled",
+		slog.String("peer_id", peer.ID), slog.Uint64("after_source_sequence", checkpoint),
+		slog.String("cause", cause), slog.Bool("rpo_breached", breached),
+		slog.String("meaning", hint), slog.String("error", err.Error()))
+}
+
+func (w *Worker) clearStall(peerID string) {
+	w.statusMu.Lock()
+	delete(w.stalls, peerID)
+	w.statusMu.Unlock()
 }
 
 // Option customizes a Worker.
@@ -146,12 +225,18 @@ func (w *Worker) RunOnce(ctx context.Context) error {
 	if w == nil {
 		return nil
 	}
+	// C0428: every peer gets its pass. One peer that cannot move must not
+	// starve the peers configured after it.
+	var errs []error
 	for _, peer := range w.cfg.Peers {
 		if err := w.replicatePeer(ctx, peer); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (w *Worker) replicatePeer(ctx context.Context, peer Peer) error {
@@ -180,8 +265,16 @@ func (w *Worker) replicatePeer(ctx context.Context, peer Peer) error {
 		return nil
 	})
 	if err != nil {
+		if ctx.Err() == nil {
+			at, cerr := w.checkpoints.FederationCheckpoint(ctx, peer.ID)
+			if cerr != nil {
+				at = checkpoint
+			}
+			w.noteStall(peer, at, err)
+		}
 		return err
 	}
+	w.clearStall(peer.ID)
 	if imported > 0 && w.logger != nil {
 		w.logger.Info("federation peer import applied",
 			slog.String("peer_id", peer.ID), slog.String("peer_region", peer.Region), slog.Int("events", imported))
