@@ -97,6 +97,12 @@ func (v Verifier) VerifyDomain(ctx context.Context, msg []byte, domain string) e
 		if domain == "" || aLabels(sig.domain) != domain {
 			continue
 		}
+		// C0462: every From field in the message must be covered by h=, so a
+		// second, unsigned From cannot ride along (RFC 6376 §8.15).
+		if countFields(fields, "From") > countHeaderNames(sig.headers, "From") {
+			last = fmt.Errorf("%w: a From field is not covered by h=", ErrMalformed)
+			continue
+		}
 		if err := v.verify(ctx, sig, fields, f, body); err != nil {
 			last = err
 			continue
@@ -311,6 +317,13 @@ func splitMessage(msg []byte) ([]field, []byte, error) {
 		return nil, nil, fmt.Errorf("%w: no header/body boundary", ErrMalformed)
 	}
 	head, body := msg[:end+2], msg[end+4:]
+	// C0462: a bare LF or CR in the header block would make another parser
+	// (net/mail) see different fields than the ones hashed here.
+	for i := 0; i < len(head); i++ {
+		if (head[i] == '\n' && (i == 0 || head[i-1] != '\r')) || (head[i] == '\r' && (i+1 >= len(head) || head[i+1] != '\n')) {
+			return nil, nil, fmt.Errorf("%w: bare CR or LF in the header block", ErrMalformed)
+		}
+	}
 	var fields []field
 	for len(head) > 0 {
 		lineEnd := bytes.Index(head, []byte("\r\n"))
@@ -327,7 +340,7 @@ func splitMessage(msg []byte) ([]field, []byte, error) {
 			continue
 		}
 		name, _, ok := bytes.Cut(line, []byte(":"))
-		if !ok || len(bytes.TrimSpace(name)) == 0 || bytes.ContainsAny(name, " \t") {
+		if !ok || len(bytes.TrimSpace(name)) == 0 || bytes.ContainsAny(name, " \t") || bytes.IndexFunc(name, func(r rune) bool { return r < 0x21 || r == 0x7f }) >= 0 {
 			return nil, nil, fmt.Errorf("%w: header line without a field name", ErrMalformed)
 		}
 		fields = append(fields, field{name: string(name), raw: append([]byte(nil), line...)})
@@ -474,4 +487,24 @@ func Sign(msg []byte, domain, selector string, headers []string, signer crypto.D
 	}
 	signed := append([]byte("DKIM-Signature:"+value+base64.StdEncoding.EncodeToString(b)+"\r\n"), msg...)
 	return signed, nil
+}
+
+func countFields(fields []field, name string) int {
+	n := 0
+	for _, f := range fields {
+		if strings.EqualFold(f.name, name) {
+			n++
+		}
+	}
+	return n
+}
+
+func countHeaderNames(names []string, name string) int {
+	n := 0
+	for _, h := range names {
+		if strings.EqualFold(h, name) {
+			n++
+		}
+	}
+	return n
 }
