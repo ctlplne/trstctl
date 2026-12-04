@@ -227,13 +227,32 @@ func (s *Store) withRestoreAdmission(ctx context.Context, exclusive bool, fn fun
 	return tx.Commit(ctx)
 }
 
-func (s *Store) restoreMarkerPresentTx(ctx context.Context, tx pgx.Tx) (bool, error) {
-	if err := s.SetTenantGUCTx(ctx, tx, RestoreControlTenantID); err != nil {
-		return false, err
+// runTxBatch sends queued statements in the caller's transaction as one round
+// trip. The statements keep their order and their transaction, so every
+// tenant-GUC setting and lock still runs before the statement that follows it.
+func runTxBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch, read func(pgx.BatchResults) error) error {
+	results := tx.SendBatch(ctx, batch)
+	err := read(results)
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
 	}
+	return err
+}
+
+const restoreMarkerPresentSQL = `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_markers
+		WHERE tenant_id=$1)`
+
+func (s *Store) restoreMarkerPresentTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 	var present bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_markers
-		WHERE tenant_id=$1)`, RestoreControlTenantID).Scan(&present)
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
+	batch.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
+	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			return err
+		}
+		return r.QueryRow().Scan(&present)
+	})
 	return present, err
 }
 
@@ -560,14 +579,26 @@ func (s *Store) RequireRestoreProjectionTx(ctx context.Context, tx pgx.Tx, tenan
 		}
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey); err != nil {
+	// One round trip: the shared commit lock, the marker probe under the
+	// restore-control partition, then the caller's tenant partition again.
+	var present bool
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
+	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
+	batch.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
+	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		for i := 0; i < 2; i++ {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
+		}
+		if err := r.QueryRow().Scan(&present); err != nil {
+			return err
+		}
+		_, err := r.Exec()
 		return err
-	}
-	present, err := s.restoreMarkerPresentTx(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if err := s.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
+	}); err != nil {
 		return err
 	}
 	if present {
@@ -647,14 +678,19 @@ func (s *Store) NeedsCanonicalCommandProjectionTx(ctx context.Context, tx pgx.Tx
 		}
 		owner.mu.Unlock()
 	}
-	if err := s.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
-		return false, err
-	}
 	var pending bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+	batch.Queue(`SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
 		WHERE tenant_id=$1 AND event_id=$2 AND activity_kind='projection'
 		AND lane='command-apply' AND phase='started' AND operation_id<>$3)`,
-		tenantID, eventID, currentOperationID).Scan(&pending)
+		tenantID, eventID, currentOperationID)
+	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			return err
+		}
+		return r.QueryRow().Scan(&pending)
+	})
 	return pending, err
 }
 
@@ -815,37 +851,68 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey); err != nil {
-		return err
-	}
-	if !terminal {
-		present, err := s.restoreMarkerPresentTx(ctx, tx)
-		if err != nil {
+	if terminal {
+		// Lock, tenant partition and settlement in one round trip.
+		batch := &pgx.Batch{}
+		batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
+		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+		batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
+			SET phase='terminal',terminal_at=now()
+			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
+			tenantID, operationID, kind, lane, eventID)
+		var rows int64
+		if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+			for i := 0; i < 2; i++ {
+				if _, err := r.Exec(); err != nil {
+					return err
+				}
+			}
+			tag, err := r.Exec()
+			rows = tag.RowsAffected()
+			return err
+		}); err != nil {
+			return err
+		}
+		if rows != 1 {
+			return ErrRestoreActivityUnresolved
+		}
+	} else {
+		// The marker decision stays before the token insert. The lock, the
+		// restore-control probe, then the tenant partition and the insert each
+		// travel together.
+		var present bool
+		probe := &pgx.Batch{}
+		probe.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
+		probe.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
+		probe.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
+		if err := runTxBatch(ctx, tx, probe, func(r pgx.BatchResults) error {
+			for i := 0; i < 2; i++ {
+				if _, err := r.Exec(); err != nil {
+					return err
+				}
+			}
+			return r.QueryRow().Scan(&present)
+		}); err != nil {
 			return err
 		}
 		if present {
 			return ErrRestoreInProgress
 		}
-	}
-	if err := s.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
-		return err
-	}
-	if terminal {
-		tag, err := tx.Exec(ctx, `UPDATE trstctl_recovery.restore_activity_tokens
-			SET phase='terminal',terminal_at=now()
-			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
-			tenantID, operationID, kind, lane, eventID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrRestoreActivityUnresolved
-		}
-	} else {
-		if _, err := tx.Exec(ctx, `INSERT INTO trstctl_recovery.restore_activity_tokens
+		insert := &pgx.Batch{}
+		insert.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+		insert.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
 			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
-			tenantID, operationID, kind, lane, eventID); err != nil {
-			return fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
+			tenantID, operationID, kind, lane, eventID)
+		if err := runTxBatch(ctx, tx, insert, func(r pgx.BatchResults) error {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
+			if _, err := r.Exec(); err != nil {
+				return fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	if _, err := conn.Exec(ctx, `SELECT 1`); err != nil {

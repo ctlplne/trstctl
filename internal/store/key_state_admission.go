@@ -137,6 +137,13 @@ func (s *Store) WithGlobalKeyStateAdmission(
 // The caller owns tx and must keep it open through its final apply/commit. The
 // distinct advisory key makes it safe to hold A and B on separate connections.
 func (s *Store) LockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode KeyStateAdmissionMode) error {
+	return s.lockGlobalKeyStateCommitTx(ctx, tx, mode, "")
+}
+
+// lockGlobalKeyStateCommitTx takes the commit lock and, when marker is set,
+// writes the transaction-local owner marker in the same round trip. The outer
+// session is then proven alive once, after both statements.
+func (s *Store) lockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode KeyStateAdmissionMode, marker string) error {
 	if s == nil || tx == nil || mode != KeyStateShared && mode != KeyStateExclusive {
 		return ErrKeyStateAdmissionUnavailable
 	}
@@ -151,8 +158,25 @@ func (s *Store) LockGlobalKeyStateCommitTx(ctx context.Context, tx pgx.Tx, mode 
 	if mode == KeyStateExclusive {
 		query = `SELECT pg_advisory_xact_lock($1)`
 	}
-	if _, err := tx.Exec(ctx, query, keyStateCommitLockKey); err != nil {
-		return fmt.Errorf("store: acquire key-state commit lock: %w", err)
+	if marker == "" {
+		if _, err := tx.Exec(ctx, query, keyStateCommitLockKey); err != nil {
+			return fmt.Errorf("store: acquire key-state commit lock: %w", err)
+		}
+	} else {
+		batch := &pgx.Batch{}
+		batch.Queue(query, keyStateCommitLockKey)
+		batch.Queue(`SELECT set_config('trstctl.key_state_owner', $1, true)`, marker)
+		if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+			if _, err := r.Exec(); err != nil {
+				return fmt.Errorf("store: acquire key-state commit lock: %w", err)
+			}
+			if _, err := r.Exec(); err != nil {
+				return fmt.Errorf("%w: set transaction marker: %v", ErrKeyStateOwnerUnavailable, err)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	if err := grant.check(ctx); err != nil {
 		return fmt.Errorf("%w: outer session ended before transaction admission: %v", ErrKeyStateAdmissionUnavailable, err)
@@ -186,14 +210,8 @@ func (s *Store) BindKeyStateOwnerTx(
 	if s == nil || tx == nil || tenantID == "" {
 		return nil, ErrKeyStateOwnerUnavailable
 	}
-	if err := s.LockGlobalKeyStateCommitTx(ctx, tx, mode); err != nil {
-		return nil, err
-	}
 	marker := uuid.NewString()
-	if _, err := tx.Exec(ctx, `SELECT set_config('trstctl.key_state_owner', $1, true)`, marker); err != nil {
-		return nil, fmt.Errorf("%w: set transaction marker: %v", ErrKeyStateOwnerUnavailable, err)
-	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+	if err := s.lockGlobalKeyStateCommitTx(ctx, tx, mode, marker); err != nil {
 		return nil, err
 	}
 	owner := &keyStateOwner{store: s, tx: tx, tenantID: tenantID, mode: mode, marker: marker}
