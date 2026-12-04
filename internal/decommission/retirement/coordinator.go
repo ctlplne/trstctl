@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/decommission/gate"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
@@ -298,12 +299,11 @@ func (c *Coordinator) Retry(ctx context.Context, tenantID, keyID string, request
 			return ErrRetryUnavailable
 		}
 		var outboxStatus, destination, outboxKey string
-		var outboxID int64
 		var payload []byte
 		var attempts, retryLimit int
-		if err := tx.QueryRow(ctx, `SELECT id,destination,idempotency_key,payload,status,attempts,retry_attempt_limit
+		if err := tx.QueryRow(ctx, `SELECT destination,idempotency_key,payload,status,attempts,retry_attempt_limit
 		    FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2 FOR UPDATE`, tenantID, command.ID).
-			Scan(&outboxID, &destination, &outboxKey, &payload, &outboxStatus, &attempts, &retryLimit); err != nil {
+			Scan(&destination, &outboxKey, &payload, &outboxStatus, &attempts, &retryLimit); err != nil {
 			return err
 		}
 		if destination != DestinationRetirement || outboxKey != command.ID || !bytes.Equal(payload, expectedPayload) {
@@ -324,7 +324,9 @@ func (c *Coordinator) Retry(ctx context.Context, tenantID, keyID string, request
 			return ErrRetryUnavailable
 		}
 		grant := RetryRequestedV1{
-			TenantID: tenantID, KeyID: keyID, CommandEventID: command.ID, OutboxID: outboxID,
+			TenantID: tenantID, KeyID: keyID, CommandEventID: command.ID,
+			// M0067: an opaque handle, never the deployment-global outbox id.
+			OutboxID:      orchestrator.OpaqueOutboxHandle(tenantID, outboxKey),
 			PayloadSHA256: crypto.SHA256Hex(payload), Attempts: attempts,
 			RequestKey: request.RequestKey, Reason: request.Reason, Actor: actor.Subject,
 			RequestedAt: time.Now().UTC(),

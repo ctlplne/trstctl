@@ -1085,15 +1085,22 @@ func (a *servedACMEDNS01Automation) secretRefString(ctx context.Context, tenantI
 }
 
 func (a *servedACMEDNS01Automation) appendRecordEvent(ctx context.Context, m orchestrator.Message, payload acmeDNS01OutboxPayload, eventType string) error {
-	body, err := json.Marshal(acmeDNS01RecordEvent{
-		ConfigID: payload.ConfigID, Provider: payload.Provider, Domain: payload.Domain,
-		RecordName: payload.RecordName, OutboxID: m.ID, QualificationID: payload.QualificationID,
-	})
+	body, err := json.Marshal(newACMEDNS01RecordEvent(m, payload))
 	if err != nil {
 		return err
 	}
 	_, err = a.log.Append(ctx, events.Event{Type: eventType, TenantID: m.TenantID, Data: body})
 	return err
+}
+
+// newACMEDNS01RecordEvent builds the tenant-visible record event. M0067: its
+// outbox_id is an opaque handle, never the deployment-global outbox identity.
+func newACMEDNS01RecordEvent(m orchestrator.Message, payload acmeDNS01OutboxPayload) acmeDNS01RecordEvent {
+	return acmeDNS01RecordEvent{
+		ConfigID: payload.ConfigID, Provider: payload.Provider, Domain: payload.Domain,
+		RecordName: payload.RecordName, OutboxID: orchestrator.OpaqueOutboxHandle(m.TenantID, m.IdempotencyKey),
+		QualificationID: payload.QualificationID,
+	}
 }
 
 func acmeDNS01IdempotencyKey(destination, configID, recordName, value string) string {

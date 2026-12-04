@@ -129,7 +129,8 @@ func (p *Projection) applyRetryRequestedTx(ctx context.Context, tx pgx.Tx, ev ev
 	var payload []byte
 	var attempts, retryLimit int
 	if err := tx.QueryRow(ctx, `SELECT destination,idempotency_key,payload,status,attempts,retry_attempt_limit
-	    FROM outbox WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, retry.TenantID, retry.OutboxID).
+	    FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2 AND destination=$3 FOR UPDATE`,
+		retry.TenantID, retry.CommandEventID, DestinationRetirement).
 		Scan(&destination, &outboxKey, &payload, &outboxStatus, &attempts, &retryLimit); err != nil {
 		return fmt.Errorf("vdec retirement: load retry outbox row: %w", err)
 	}
@@ -154,8 +155,8 @@ func (p *Projection) applyRetryRequestedTx(ctx context.Context, tx pgx.Tx, ev ev
 	}
 	tag, err := tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,
 	    worker_id=NULL,lease_until=NULL,retry_attempt_limit=$3+1
-	    WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='failed'`,
-		retry.TenantID, retry.OutboxID, retry.Attempts, retry.RequestedAt)
+	    WHERE tenant_id=$1 AND idempotency_key=$2 AND destination=$5 AND attempts=$3 AND status='failed'`,
+		retry.TenantID, retry.CommandEventID, retry.Attempts, retry.RequestedAt, DestinationRetirement)
 	if err != nil {
 		return fmt.Errorf("vdec retirement: project bounded retry: %w", err)
 	}

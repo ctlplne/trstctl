@@ -336,6 +336,17 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	if err := json.Unmarshal(retryResponse.Body.Bytes(), &firstGrant); err != nil || firstGrant.GrantEventID == "" {
 		t.Fatalf("decode bounded retry receipt: %+v err=%v", firstGrant, err)
 	}
+	// M0067: the receipt carries an opaque handle, never the deployment-global
+	// outbox identity.
+	var realOutboxID int64
+	if err := h.store.SystemPool().QueryRow(h.ctx, `SELECT id FROM outbox
+	    WHERE tenant_id=$1 AND idempotency_key=$2 AND destination=$3`,
+		h.tenant, firstReceipt.CommandEventID, retirement.DestinationRetirement).Scan(&realOutboxID); err != nil {
+		t.Fatal(err)
+	}
+	if firstGrant.OutboxID == realOutboxID || firstGrant.OutboxID != orchestrator.OpaqueOutboxHandle(h.tenant, firstReceipt.CommandEventID) {
+		t.Fatalf("M0067: retry receipt outbox_id %d is not the opaque handle (row id %d)", firstGrant.OutboxID, realOutboxID)
+	}
 	// Simulate append success followed by a lost PostgreSQL commit. The same
 	// authenticated caller recovers from the retained grant without appending
 	// another event or adding a second receiver attempt.
