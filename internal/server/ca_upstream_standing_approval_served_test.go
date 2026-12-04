@@ -204,7 +204,8 @@ ttl_seconds = 3600
 		}
 		leafDER, err := crypto.SignLeafFromCSR(spireCA, spireKey, leafCSR, 30*time.Minute)
 		if err != nil {
-			t.Fatal(err)
+			// The signing path refuses a name outside the CA's constraints up front.
+			return err
 		}
 		keyPEM, err := leafKey.PrivateKeyPEM()
 		if err != nil {

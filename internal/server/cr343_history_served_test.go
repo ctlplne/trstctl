@@ -6,13 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantseal"
 )
 
 func TestCR343RetainedSecondRevokeDoesNotBlockCrossTenantCatchup(t *testing.T) {
@@ -82,7 +86,38 @@ func TestCR343RetainedSecondRevokeDoesNotBlockCrossTenantCatchup(t *testing.T) {
 func TestCR343RecoveryChoosesFirstRetainedRevokeIntent(t *testing.T) {
 	const tenant = "11111111-1111-4111-8111-111111111345"
 	ctx := context.Background()
-	st, log, kek, outbox, provider, dispatcher := newDynamicSecretOutboxTestStack(t, tenant)
+	// The production ingress projects a revoke request in the append's own
+	// transaction, which closes the window this test recovers from. While
+	// retainOnly is set the log retains revoke requests without staging them, so
+	// the recovery path sees the same history a crash between the canonical
+	// append and its projection leaves behind.
+	var retainOnly atomic.Bool
+	st, log, kek, outbox, provider, dispatcher := newDynamicSecretOutboxTestStackWithLog(t, tenant,
+		func(t *testing.T, ctx context.Context, st *store.Store, kek seal.KeyWrapper, options ...events.OpenOption) *events.Log {
+			t.Helper()
+			registry, err := tenantseal.NewLocalWrapperRegistry(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			access, err := tenantseal.NewAccess(st, kek, registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			production := restoreEventIngressAdmissionWithCustody(st, func() tenantseal.Access { return access })
+			admit := func(admitCtx context.Context, event events.Event, publish func(context.Context) (events.Event, error)) (events.Event, error) {
+				if !retainOnly.Load() || event.Type != projections.EventDynamicSecretLeaseRevocationRequested {
+					return production(admitCtx, event, publish)
+				}
+				var published events.Event
+				err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type, func(ownerCtx context.Context) error {
+					var publishErr error
+					published, publishErr = publish(ownerCtx)
+					return publishErr
+				})
+				return published, err
+			}
+			return openDynamicSecretValidatedTestLog(t, ctx, st, kek, append(options, events.WithAppendAdmission(admit))...)
+		})
 	srv, stop := startSecretIntegrationDispatcher(t, st, outbox, dispatcher)
 	defer stop()
 	lifecycle, err := newDurableDynamicSecretLifecycle(tenant, []dynsecret.Provider{provider}, st, log, kek, outbox, srv.wakeOutbox)
@@ -95,6 +130,7 @@ func TestCR343RecoveryChoosesFirstRetainedRevokeIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
+	retainOnly.Store(true)
 	lifecycle.afterCanonicalAppend = func(event events.Event) error {
 		if event.Type == projections.EventDynamicSecretLeaseRevocationRequested {
 			return errors.New("injected: first revocation retained before projection")

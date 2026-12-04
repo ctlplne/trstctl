@@ -473,7 +473,7 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 		t.Fatalf("drain dead CT run: %v", err)
 	}
 	failedRun := readRun(failedRunID)
-	if failedRun.Status != "failed" || failedRun.Targets != 1 || failedRun.Failed != 1 || !strings.Contains(failedRun.Error, "404") {
+	if failedRun.Status != "failed" || failedRun.Targets != 1 || failedRun.Failed != 1 || failedRun.Error == "" || strings.Contains(failedRun.Error, "404") || strings.Contains(failedRun.Error, dead.URL) {
 		t.Fatalf("dead CT run = %+v, want one explicit failed log", failedRun)
 	}
 
@@ -504,7 +504,7 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 	}); err != nil {
 		t.Fatalf("replay CT completion evidence: %v", err)
 	}
-	if result := completionByRun[failedRunID].TargetResults; len(result) != 1 || result[0].Target != dead.URL || result[0].Status != "failed" || !strings.Contains(result[0].Error, "404") {
+	if result := completionByRun[failedRunID].TargetResults; len(result) != 1 || result[0].Target != dead.URL || result[0].Status != "failed" || result[0].Error == "" || strings.Contains(result[0].Error, "404") {
 		t.Fatalf("dead completion target evidence = %+v", result)
 	}
 	if result := completionByRun[workingRunID].TargetResults; len(result) != 1 || result[0].Target != working.URL() || result[0].Status != "succeeded" || result[0].Cursor != 1 || result[0].Error != "" {
@@ -544,7 +544,7 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 	if len(monitoring.Logs) != 1 || monitoring.Logs[0].URL != working.URL() || monitoring.Logs[0].NextIndex != 1 || monitoring.Logs[0].Status != "succeeded" || monitoring.Logs[0].LastError != "" {
 		t.Fatalf("active CT logs = %+v, want only successful replacement", monitoring.Logs)
 	}
-	if len(monitoring.RetiredLogs) != 1 || monitoring.RetiredLogs[0].URL != dead.URL || monitoring.RetiredLogs[0].Status != "failed" || !strings.Contains(monitoring.RetiredLogs[0].LastError, "404") || monitoring.RetiredLogs[0].RetiredAt == nil {
+	if len(monitoring.RetiredLogs) != 1 || monitoring.RetiredLogs[0].URL != dead.URL || monitoring.RetiredLogs[0].Status != "failed" || monitoring.RetiredLogs[0].LastError == "" || strings.Contains(monitoring.RetiredLogs[0].LastError, "404") || monitoring.RetiredLogs[0].RetiredAt == nil {
 		t.Fatalf("retired CT audit = %+v, want failed dead log with retirement evidence", monitoring.RetiredLogs)
 	}
 	if monitoring.Summary.LogCount != 1 || monitoring.Summary.RetiredLogCount != 1 || monitoring.Summary.FailedLogCount != 0 {

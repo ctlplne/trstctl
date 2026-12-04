@@ -53,8 +53,10 @@ func TestServedSecretFolderRestoreIsAtomicAndRefusesRetiredCredentialsA236(t *te
 	dir := t.TempDir()
 	cliRun := func(token string, args ...string) (int, string) {
 		var stdout, stderr bytes.Buffer
-		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--token", token, "--tenant", h.tenant}, args...),
-			cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr)
+		// The token travels in Env, as the CLI recommends; --token would add its
+		// warning to the captured output.
+		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--tenant", h.tenant}, args...),
+			cli.Env{HTTPClient: h.ts.Client(), Token: token}, nil, &stdout, &stderr)
 		return code, stdout.String() + stderr.String()
 	}
 	bodyFile := func(name string, body any) string {

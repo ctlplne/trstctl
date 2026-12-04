@@ -187,6 +187,9 @@ func TestCodeSigningGitHubOIDCAttestorsLoadInlineAndFileJWKS(t *testing.T) {
 func TestCodeSigningCompositionBindsPurposeConstrainedIsolatedKeys(t *testing.T) {
 	authorizer := testSignAuthorizer(t)
 	client := serveSignerWithAuthorizer(t, authorizer)
+	// Destroying a dual-control key needs a bound lifecycle authorization, as the
+	// production server attaches to its signer client.
+	client.SetLifecycleTokenProvider(authorizer)
 	logKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)

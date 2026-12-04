@@ -1450,6 +1450,13 @@ func TestDynamicSecretRequestCannotDriveGlobalOutbox(t *testing.T) {
 
 func newDynamicSecretOutboxTestStack(t *testing.T, tenant string) (*store.Store, *events.Log, seal.KeyWrapper, *orchestrator.Outbox, *issueOutboxProvider, *secretIntegrationOutboxDispatcher) {
 	t.Helper()
+	return newDynamicSecretOutboxTestStackWithLog(t, tenant, openDynamicSecretValidatedTestLog)
+}
+
+func newDynamicSecretOutboxTestStackWithLog(t *testing.T, tenant string,
+	openLog func(*testing.T, context.Context, *store.Store, seal.KeyWrapper, ...events.OpenOption) *events.Log,
+) (*store.Store, *events.Log, seal.KeyWrapper, *orchestrator.Outbox, *issueOutboxProvider, *secretIntegrationOutboxDispatcher) {
+	t.Helper()
 	ctx := context.Background()
 	st := newServerTestStore(t)
 	kek, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x62}, 32))
@@ -1457,7 +1464,7 @@ func newDynamicSecretOutboxTestStack(t *testing.T, tenant string) (*store.Store,
 		t.Fatal(err)
 	}
 	t.Cleanup(kek.Destroy)
-	log := openDynamicSecretValidatedTestLog(t, ctx, st, kek)
+	log := openLog(t, ctx, st, kek)
 	projector := secretIntegrationProjector(st, log, nil, nil)
 	tenantData, err := json.Marshal(map[string]string{"name": "Dynamic Secret Request Isolation Test"})
 	if err != nil {

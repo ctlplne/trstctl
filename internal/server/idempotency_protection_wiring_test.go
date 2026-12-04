@@ -43,7 +43,7 @@ func TestProductionIdempotencyConstructorsAttachTenantResultProtector(t *testing
 	assertSourceContains(t, filepath.Join(serverDir, "server.go"),
 		"api.WithTenantKeyDomainLifecycle(d.TenantKeyDomains)")
 	assertSourceContains(t, filepath.Join(serverDir, "secrets.go"),
-		"TenantCrypto:        d.TenantCrypto")
+		"TenantCrypto:       d.TenantCrypto")
 	assertSourceContains(t, filepath.Join(serverDir, "..", "api", "secrets.go"),
 		"TenantCrypto tenantseal.Access")
 	assertSourceContains(t, filepath.Join(serverDir, "bootstrap.go"),
