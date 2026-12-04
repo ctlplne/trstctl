@@ -1831,6 +1831,43 @@ func PrivacyFreeTextContainsSubject(value, subject string) bool {
 	return stringContainsUnprotectedSubjectToken(value, subject)
 }
 
+// PseudonymizeTextForSubject replaces the subject in one free-text field of a
+// typed record, only where it stands as a whole identity token (N0189).
+func PseudonymizeTextForSubject(value, tenantID, subject string) (string, bool) {
+	return replaceSubjectTokens(value, subject, subjectPrivacyPlaceholder(tenantID, subject))
+}
+
+// PrivacyJSONContainsSubject reports whether any string value of a JSON
+// document holds the subject as a whole identity token. Object keys are not
+// identities and never match; a non-JSON document is matched as free text.
+func PrivacyJSONContainsSubject(data []byte, subject string) bool {
+	var document any
+	if err := json.Unmarshal(data, &document); err != nil {
+		return stringContainsUnprotectedSubjectToken(string(data), subject)
+	}
+	var walk func(any) bool
+	walk = func(value any) bool {
+		switch typed := value.(type) {
+		case string:
+			return stringContainsUnprotectedSubjectToken(typed, subject)
+		case []any:
+			for _, item := range typed {
+				if walk(item) {
+					return true
+				}
+			}
+		case map[string]any:
+			for _, item := range typed {
+				if walk(item) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(document)
+}
+
 func stringContainsUnprotectedSubjectToken(value, subject string) bool {
 	if subject == "" {
 		return false

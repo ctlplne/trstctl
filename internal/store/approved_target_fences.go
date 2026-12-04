@@ -359,7 +359,10 @@ func (s *Store) PseudonymizeApprovedTargetFences(ctx context.Context, tenantID, 
 			if err != nil {
 				return fmt.Errorf("store: pseudonymize approved target payload %s/%s: %w", item.targetKind, item.commandKey, err)
 			}
-			rewrittenApproval, approvalChanged := events.PseudonymizeDataForSubject(item.approval, tenantID, subject)
+			rewrittenApproval, approvalChanged, err := pseudonymizeFenceApproval(item.approval, tenantID, subject)
+			if err != nil {
+				return fmt.Errorf("store: pseudonymize approved target approval %s/%s: %w", item.targetKind, item.commandKey, err)
+			}
 			var rewrittenActor []byte
 			actorChanged := false
 			if len(item.actor) != 0 {
@@ -864,4 +867,35 @@ func approvedTargetFenceTimesMatch(fence ApprovedTargetFence, eventTime time.Tim
 		return fence.EventTime.Equal(eventTime.UTC().Truncate(time.Microsecond))
 	}
 	return fence.EventTime.Equal(eventTime.UTC())
+}
+
+// pseudonymizeFenceApproval rewrites only the free-text fields of a stored
+// approval. The request ID, intent digest, resource, action, states and JSON
+// keys are the command's identity: a short erasure subject that happens to
+// occur inside them must not change them (N0189).
+func pseudonymizeFenceApproval(raw []byte, tenantID, subject string) ([]byte, bool, error) {
+	if len(raw) == 0 {
+		return raw, false, nil
+	}
+	var approval ApprovedTargetFenceApproval
+	if err := json.Unmarshal(raw, &approval); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	if next, ok := events.PseudonymizeTextForSubject(approval.Reason, tenantID, subject); ok {
+		approval.Reason, changed = next, true
+	}
+	for i, ref := range approval.EvidenceRefs {
+		if next, ok := events.PseudonymizeTextForSubject(ref, tenantID, subject); ok {
+			approval.EvidenceRefs[i], changed = next, true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	rewritten, err := json.Marshal(approval)
+	if err != nil {
+		return nil, false, err
+	}
+	return rewritten, true, nil
 }

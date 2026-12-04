@@ -234,8 +234,11 @@ func (l *Log) PseudonymizeSubjectWithPreparationAndCompletion(
 	opts.externalPreparation = preparation
 	opts.externalKind = rewriteExternalPreparationPrivacySubjectErasure
 
+	// N0188: an event stored under another spelling of the tenant's UUID is
+	// still that tenant's event and must lose the subject too.
+	tenantScope := normalizedTenantScope(tenantID)
 	transform := func(before storedEvent) (storedEvent, bool, error) {
-		if before.TenantID != tenantID {
+		if normalizedTenantScope(before.TenantID) != tenantScope {
 			return before, false, nil
 		}
 		after := cloneStoredEvent(before)
@@ -249,7 +252,7 @@ func (l *Log) PseudonymizeSubjectWithPreparationAndCompletion(
 		return after, true, nil
 	}
 	validate := func(before, after storedEvent) error {
-		if before.TenantID != tenantID {
+		if normalizedTenantScope(before.TenantID) != tenantScope {
 			return errors.New("subject pseudonymization changed a non-target tenant")
 		}
 		expected := cloneStoredEvent(before)
@@ -323,7 +326,7 @@ func (l *Log) preflightStoredSubjectRewrite(
 		if err := json.Unmarshal(raw.Data, &event); err != nil {
 			return fmt.Errorf("events: decode subject rewrite preflight seq %d: %w", seq, err)
 		}
-		if event.TenantID != tenantID {
+		if normalizedTenantScope(event.TenantID) != normalizedTenantScope(tenantID) {
 			continue
 		}
 		if _, _, err := transform(event); err != nil {

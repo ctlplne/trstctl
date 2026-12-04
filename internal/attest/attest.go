@@ -19,6 +19,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/graph"
@@ -82,7 +84,13 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
 	}
-	return &Verifier{attestors: m, audit: cfg.Audit, graph: cfg.Graph, tenantID: cfg.TenantID, clock: cfg.Clock}, nil
+	// N0188: audit events are stored under the canonical spelling of a UUID
+	// tenant, whatever spelling the caller sent.
+	tenantID := cfg.TenantID
+	if parsed, err := uuid.Parse(tenantID); err == nil && parsed != uuid.Nil {
+		tenantID = parsed.String()
+	}
+	return &Verifier{attestors: m, audit: cfg.Audit, graph: cfg.Graph, tenantID: tenantID, clock: cfg.Clock}, nil
 }
 
 // Verify selects the attestor for method, verifies payload, normalizes the

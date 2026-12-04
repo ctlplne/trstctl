@@ -29,7 +29,7 @@ func selectAttesterTrustReceiptPrivacyRows(ctx context.Context, tx pgx.Tx, tenan
 		if err := rows.Scan(&eventID, &snapshot); err != nil {
 			return nil, err
 		}
-		if _, changed := events.PseudonymizeDataForSubject(snapshot, tenantID, subject); changed {
+		if events.PrivacyJSONContainsSubject(snapshot, subject) {
 			selected = append(selected, PrivacyReadModelSelector{Table: "workload_attester_trust_receipts", ID: eventID})
 		}
 	}

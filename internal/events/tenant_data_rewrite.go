@@ -565,8 +565,9 @@ func (l *Log) RewriteTenantData(
 	var changed int
 	err := l.withRewriteOperation(ctx, func(ctx context.Context) error {
 		var err error
+		tenantScope := normalizedTenantScope(tenantID)
 		storedTransform := func(before storedEvent) (storedEvent, bool, error) {
-			if before.TenantID != tenantID {
+			if normalizedTenantScope(before.TenantID) != tenantScope {
 				return before, false, nil
 			}
 			next, changed, err := transform(
@@ -584,7 +585,7 @@ func (l *Log) RewriteTenantData(
 			return after, true, nil
 		}
 		storedValidate := func(before, after storedEvent) error {
-			if before.TenantID != tenantID {
+			if normalizedTenantScope(before.TenantID) != tenantScope {
 				return errors.New("tenant data rewrite changed a non-target tenant")
 			}
 			if !actorsEqual(before.Actor, after.Actor) {
