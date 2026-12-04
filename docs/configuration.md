@@ -1309,6 +1309,7 @@ match that binding exactly; callers cannot send the ServiceNow token to an arbit
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_SERVICENOW_INSTANCE_URL` | — | Approved ServiceNow instance base URL, for example `https://example.service-now.com`. |
+| `TRSTCTL_SERVICENOW_TENANT_ID` | — | Tenant UUID the binding is limited to. Set it on a multi-tenant deployment so no other tenant can aim the ticket credential at this instance; empty leaves the binding open to every tenant. |
 | `TRSTCTL_SERVICENOW_TOKEN_REF` | `env:TRSTCTL_SERVICENOW_TOKEN` when an instance URL is set | Credential reference resolved by the outbox worker. This is a reference, not the token value. |
 | `TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT` | `false` | Allows an approved `http://` or private endpoint binding for lab/private ServiceNow gateways. Leave false for normal hosted ServiceNow. |
 | `TRSTCTL_SERVICENOW_PRIVATE_EGRESS_CIDRS` | — | Comma-separated CIDR grants for a private ServiceNow binding. Required when `TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT=true`. |

@@ -4896,13 +4896,15 @@ func setServiceNowEnv(getenv func(string) string, sn *ServiceNowITSM) {
 	tokenRef := strings.TrimSpace(getenv("TRSTCTL_SERVICENOW_TOKEN_REF"))
 	allowPrivateRaw := strings.TrimSpace(getenv("TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT"))
 	privateCIDRsRaw := strings.TrimSpace(getenv("TRSTCTL_SERVICENOW_PRIVATE_EGRESS_CIDRS"))
-	if instanceURL == "" && tokenRef == "" && allowPrivateRaw == "" && privateCIDRsRaw == "" {
+	tenantID := strings.TrimSpace(getenv("TRSTCTL_SERVICENOW_TENANT_ID"))
+	if instanceURL == "" && tokenRef == "" && allowPrivateRaw == "" && privateCIDRsRaw == "" && tenantID == "" {
 		return
 	}
 	if tokenRef == "" {
 		tokenRef = "env:TRSTCTL_SERVICENOW_TOKEN" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 	}
-	binding := ServiceNowBinding{InstanceURL: instanceURL, TokenRef: tokenRef}
+	// C0091: the environment-configured binding can be bound to one tenant too.
+	binding := ServiceNowBinding{TenantID: tenantID, InstanceURL: instanceURL, TokenRef: tokenRef}
 	if allowPrivateRaw != "" {
 		if b, err := strconv.ParseBool(allowPrivateRaw); err == nil {
 			binding.AllowPrivateEndpoint = b
