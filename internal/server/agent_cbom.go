@@ -21,6 +21,14 @@ import (
 // every CBOM fact. Each report is the agent's whole inventory of its kind, so
 // a library or key it no longer reports is retired by cbom.source.reconciled.
 
+// agentCBOMOwner is the agent's name as it appears in a CBOM location. A ':' is
+// written "%3A" ('%' cannot occur in an agent name), so no name is a
+// ':'-separated prefix of another and one agent's reconciliation cannot match
+// another's assets (C0416). Names without a colon are unchanged.
+func agentCBOMOwner(agent string) string {
+	return strings.ReplaceAll(agent, ":", "%3A")
+}
+
 // agentCBOMFindings turns a host agent's recorded findings into CBOM
 // findings, and names the reconciliation source; ok is false for a source
 // that has none.
@@ -36,6 +44,7 @@ func agentCBOMFindings(agent, sourceKind string, findings []store.DiscoveryFindi
 	default:
 		return nil, "", false
 	}
+	agent = agentCBOMOwner(agent)
 	policy := cbom.DefaultPolicy()
 	for _, f := range findings {
 		ref := strings.TrimSpace(f.Ref)
@@ -109,5 +118,5 @@ func (a *agentService) recordAgentCBOM(ctx context.Context, tenantID, agent, sou
 			return err
 		}
 	}
-	return sink.Reconcile(ctx, reconcile, agent)
+	return sink.Reconcile(ctx, reconcile, agentCBOMOwner(agent))
 }
