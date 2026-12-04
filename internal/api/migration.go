@@ -1104,6 +1104,15 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 				return 0, nil, err
 			}
 		}
+		// C0330: an incident run is mutated through its incident routes, which
+		// enforce incidents:write, the game-day check and the evidence mirror.
+		held, err := a.store.GetMigrationRun(ctx, tenantID, runID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := refuseIncidentMigrationMutation(held.Run); err != nil {
+			return 0, nil, err
+		}
 		updated, err := a.orch.UpdateMigrationRun(ctx, tenantID, runID,
 			orchestrator.MigrationEventID(tenantID, runID, operation+":"+idempotencyKey),
 			func(current migration.Run) (migration.Run, []migration.Action, error) {
@@ -1124,6 +1133,15 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 		}
 		return http.StatusOK, updated.Run, nil
 	})
+}
+
+// refuseIncidentMigrationMutation answers 409 for a run an incident drives.
+func refuseIncidentMigrationMutation(run migration.Run) error {
+	if run.Incident == nil {
+		return nil
+	}
+	return errStatus(http.StatusConflict,
+		"this migration run belongs to an incident fleet reissuance; pause, resume or roll it back through /api/v1/incidents/fleet-reissuance-runs/{id}/...")
 }
 
 func requireMigrationIssuePermission(ctx context.Context, tenantID string) error {

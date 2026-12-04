@@ -288,7 +288,11 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 	}
 	issuer, err := a.resolveEndpointIssuer(ctx, tenantID, issuerRequest)
 	if err != nil {
-		preview.Blockers = append(preview.Blockers, issuanceRequestBlocker(err))
+		blocker, ok := issuerPreviewBlocker(err)
+		if !ok {
+			return issuanceRequestPreviewResponse{}, err // C0331: internal failures are not blockers
+		}
+		preview.Blockers = append(preview.Blockers, blocker)
 	} else {
 		preview.Issuer = &issuer
 	}
@@ -357,6 +361,20 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 	}
 	preview.Ready = len(preview.Blockers) == 0
 	return preview, nil
+}
+
+// issuerPreviewBlocker is the blocker text for an issuer resolution error that
+// is the request's fault or a known unavailable authority, and false for any
+// internal failure.
+func issuerPreviewBlocker(err error) (string, bool) {
+	var ae *apiError
+	switch {
+	case errors.As(err, &ae) && ae.status >= 400 && ae.status < 500:
+		return ae.detail, true
+	case errors.Is(err, ErrCAHierarchyUnavailable), errors.Is(err, ErrExternalCAUnavailable):
+		return issuanceRequestBlocker(err), true
+	}
+	return "", false
 }
 
 func issuanceRequestBlocker(err error) string {

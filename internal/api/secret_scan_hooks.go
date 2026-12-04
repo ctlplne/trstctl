@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
@@ -97,6 +98,17 @@ func secretScanHookIdempotencyKey(provider string, r *http.Request) string {
 		return ""
 	}
 	return provider + "-delivery:" + delivery
+}
+
+// secretScanHookProofCoversDelivery reports whether the provider's proof signs
+// the delivery ID as well as the body: only the Standard Webhooks scheme does.
+func secretScanHookProofCoversDelivery(provider string, key []byte) bool {
+	return provider == "gitlab" && bytes.HasPrefix(key, []byte("whsec_"))
+}
+
+// secretScanHookBodyKey keys a delivery by its hook and exact signed body.
+func secretScanHookBodyKey(provider, hookID string, body []byte) string {
+	return provider + "-body:" + crypto.SHA256Hex([]byte(hookID+"\x00"+crypto.SHA256Hex(body)))
 }
 
 // Why a delivery's signature was refused (P6-L3).
@@ -190,7 +202,13 @@ func (a *API) auditSecretScanHookRefused(ctx context.Context, tenantID, hookID, 
 	if delivery = strings.TrimSpace(delivery); len(delivery) > 128 {
 		delivery = ""
 	}
-	payload, err := json.Marshal(map[string]string{"hook_id": hookID, "delivery": delivery, "reason": reason})
+	// C0353: one record per hook and reason per window; the next record carries
+	// how many refusals the window held back.
+	suppressed, emit := scanHookRefusals.admit(tenantID+"\x00"+hookID+"\x00"+reason, time.Now())
+	if !emit {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"hook_id": hookID, "delivery": delivery, "reason": reason, "coalesced": strconv.Itoa(suppressed)})
 	if err != nil {
 		return
 	}
@@ -417,6 +435,11 @@ func (a *API) receiveSecretScanHook(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, deliveryHeader+" is required"))
 		return
 	}
+	if !secretScanHookProofCoversDelivery(provider, key.Bytes()) {
+		// C0353: a body-only proof does not cover the delivery ID, so the same
+		// signed body replayed under a fresh ID must still be the same command.
+		idempotencyKey = secretScanHookBodyKey(provider, hookID, body)
+	}
 	push, status, reply, err := secretScanHookEvent(provider, r.Header, body)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
@@ -455,4 +478,48 @@ func (a *API) receiveSecretScanHook(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusAccepted, receipt, nil
 	})
+}
+
+// scanHookRefusalWindow and scanHookRefusalKeys bound the refused-delivery audit
+// trail an unsigned sender can write (C0353).
+const (
+	scanHookRefusalWindow = time.Minute
+	scanHookRefusalKeys   = 4096
+)
+
+type scanHookRefusalLimiter struct {
+	mu   sync.Mutex
+	seen map[string]scanHookRefusalState
+}
+
+type scanHookRefusalState struct {
+	at         time.Time
+	suppressed int
+}
+
+var scanHookRefusals = &scanHookRefusalLimiter{seen: map[string]scanHookRefusalState{}}
+
+// admit reports whether to record this refusal and how many were held back
+// since the last record for the same key.
+func (l *scanHookRefusalLimiter) admit(key string, now time.Time) (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	state, ok := l.seen[key]
+	if ok && now.Sub(state.at) < scanHookRefusalWindow {
+		state.suppressed++
+		l.seen[key] = state
+		return 0, false
+	}
+	if !ok && len(l.seen) >= scanHookRefusalKeys {
+		for k, v := range l.seen {
+			if now.Sub(v.at) >= scanHookRefusalWindow {
+				delete(l.seen, k)
+			}
+		}
+		if len(l.seen) >= scanHookRefusalKeys {
+			return 0, false // a full table of live windows: hold this one back
+		}
+	}
+	l.seen[key] = scanHookRefusalState{at: now}
+	return state.suppressed, true
 }

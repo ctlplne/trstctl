@@ -558,7 +558,24 @@ func (a *API) getSecretSyncJob(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.requireSecretSyncJobScope(r.Context(), tenantID, job.SecretName, false); err != nil {
+		a.writeError(w, scopedSecretMissing(err, "secret sync job not found"))
+		return
+	}
 	a.writeJSON(w, http.StatusOK, a.secretSyncJobResponseFor(r.Context(), tenantID, job))
+}
+
+// requireSecretSyncJobScope holds a sync job to the restricted-environment rule
+// of the secret it delivers: a non-member sees the job as missing, and
+// reconciling needs write access too (C0384).
+func (a *API) requireSecretSyncJobScope(ctx context.Context, tenantID, secretName string, write bool) error {
+	if err := a.requireSecretRead(ctx, tenantID, secretName); err != nil {
+		return err
+	}
+	if write {
+		return a.requireSecretWrite(ctx, tenantID, secretName)
+	}
+	return nil
 }
 
 func secretSyncRequestBinding(principal string, req secretSyncRequest) (string, error) {

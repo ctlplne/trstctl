@@ -97,9 +97,16 @@ func (a *API) importOwnership(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxOwnershipImportRows bounds the rows of one import: each row appends a
+// permanent ownership.reconciled event (C0339).
+const maxOwnershipImportRows = 5000
+
 // planOwnershipImport builds and bounds the complete response before the first
 // event is emitted, so a rejected import cannot leave partial read state.
 func planOwnershipImport(records []ownership.Record, owners []store.Owner, now time.Time) (ownershipImportResponse, []projections.OwnershipReconciled, error) {
+	if len(records) > maxOwnershipImportRows {
+		return ownershipImportResponse{}, nil, fmt.Errorf("ownership: an import carries at most %d rows; split the file", maxOwnershipImportRows)
+	}
 	byName := make(map[string]store.Owner, len(owners))
 	for _, owner := range owners {
 		byName[owner.Name] = owner

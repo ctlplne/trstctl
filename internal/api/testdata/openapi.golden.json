@@ -69525,6 +69525,15 @@
         "operationId": "runPAMWindowsLocalAccountInventory",
         "parameters": [
           {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "agent_id",
             "required": true,
@@ -87315,6 +87324,12 @@
           }
         ],
         "summary": "Link a leaked-secret finding to the native secret version its value moved into",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "secrets:read",
+            "when": "always; without it the move is refused with 403 before the secret is looked up"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       }
     },
@@ -112107,6 +112122,12 @@
           }
         ],
         "summary": "Apply a reviewed promotion plan by its digest as one batch of new versions; a secret changed since the preview makes it stale",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "secrets:read",
+            "when": "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"
+          }
+        ],
         "x-trstctl-permission": "secrets:write"
       }
     },
@@ -113929,6 +113950,12 @@
           }
         ],
         "summary": "Apply a reviewed scoped sync plan by its digest; a changed source or destination makes it stale",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "secrets:read",
+            "when": "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"
+          }
+        ],
         "x-trstctl-permission": "secrets:write"
       }
     },
@@ -117266,7 +117293,13 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Apply a previewed export: record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest",
+        "summary": "Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "owners:write",
+            "when": "the preview lists an owner to create; without it the apply is refused with 403"
+          }
+        ],
         "x-trstctl-permission": "certs:write"
       }
     },

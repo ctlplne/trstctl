@@ -723,7 +723,33 @@ func (a *API) secretProjectView(ctx context.Context, tenantID, slug string) (sec
 			}
 		}
 	}
+	if principal, ok := ctx.Value(principalCtxKey).(authz.Principal); ok {
+		redactSecretProjectView(&resp, principal, authz.Scope{TenantID: tenantID})
+	}
 	return resp, nil
+}
+
+// redactSecretProjectView (C0383) keeps the cross-domain parts of a project view
+// for callers who hold the matching read permission: the owner's name needs
+// owners:read, the owner's certificate and identity inventory needs certs:read
+// and identities:read, and the member list needs access:read or the caller's own
+// membership of the project.
+func redactSecretProjectView(resp *secretProjectResponse, principal authz.Principal, scope authz.Scope) {
+	if !principal.Can(authz.OwnersRead, scope) && resp.Owner != secretOwnerUnknown {
+		resp.Owner = secretOwnerUnknown
+	}
+	if !principal.Can(authz.CertsRead, scope) || !principal.Can(authz.IdentitiesRead, scope) {
+		resp.OwnerResources = nil
+	}
+	if principal.Can(authz.AccessRead, scope) || resp.CanManageMembers {
+		return
+	}
+	for _, m := range resp.Members {
+		if m.Subject == principal.Subject {
+			return
+		}
+	}
+	resp.Members = nil
 }
 
 // ownerName is an owner's name, or "unknown" when there is none or it no

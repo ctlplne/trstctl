@@ -13,8 +13,8 @@ import (
 // C0481: a silent peer's read times out at the idle window, not the ceiling.
 func TestC0481SilentPeerReadTimesOutAtIdleWindow(t *testing.T) {
 	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
+	defer func() { _ = a.Close() }()
+	defer func() { _ = b.Close() }()
 	c := &idleReadConn{Conn: a, hard: time.Now().Add(time.Minute), idle: 50 * time.Millisecond}
 	start := time.Now()
 	_, err := c.Read(make([]byte, 8))

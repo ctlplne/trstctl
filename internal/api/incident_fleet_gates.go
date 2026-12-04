@@ -97,6 +97,10 @@ func evaluateFleetComputedGate(gates []store.FleetReissuanceHealthGate, operator
 	return append(gates, store.FleetReissuanceHealthGate{Name: name, Status: verdict})
 }
 
+// maxFleetEnumerationIdentities bounds the identities one read of a run
+// walks to re-enumerate the issuer's estate.
+const maxFleetEnumerationIdentities = 5000
+
 // fleetEnumerationOracle re-enumerates the compromised issuer's live leaves.
 func (a *API) fleetEnumerationOracle(ctx context.Context, tenantID, issuerID string, affected []string) fleetEnumerationOutcome {
 	if a.store == nil || strings.TrimSpace(issuerID) == "" {
@@ -114,12 +118,20 @@ func (a *API) fleetEnumerationOracle(ctx context.Context, tenantID, issuerID str
 	if err != nil {
 		return fleetEnumerationOutcome{}
 	}
+	if len(candidates) > maxFleetEnumerationIdentities {
+		// C0332: past the cap the read does not walk the estate; the gate
+		// reports not evaluated rather than proving completeness.
+		return fleetEnumerationOutcome{}
+	}
 	covered := make(map[string]bool, len(affected))
 	for _, id := range affected {
 		covered[id] = true
 	}
 	out := fleetEnumerationOutcome{Evaluated: true}
 	for _, identity := range candidates {
+		if ctx.Err() != nil {
+			return fleetEnumerationOutcome{} // the read deadline passed: not evaluated
+		}
 		active, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
 		if err != nil {
 			// A read that fails mid-enumeration cannot prove completeness.

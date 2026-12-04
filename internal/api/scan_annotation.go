@@ -157,6 +157,11 @@ func (a *API) requireAnnotationAllowed(ctx context.Context, tenantID, kind strin
 	if ann == nil {
 		return nil
 	}
+	// C0382: a provider write-back is a connector write, whether the manual
+	// annotate route or an automatic annotation on ingest asks for it.
+	if err := requireConnectorsWriteForAnnotation(ctx, tenantID); err != nil {
+		return err
+	}
 	return a.requireConnectionAllowed(ctx, tenantID, kind, ann)
 }
 
@@ -203,4 +208,12 @@ func (a *API) requireConnectionAllowed(ctx context.Context, tenantID, kind strin
 		}
 	}
 	return a.requireDiscoveryCredentialRefsBound(tenantID, kind, raw)
+}
+
+func requireConnectorsWriteForAnnotation(ctx context.Context, tenantID string) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if !p.Can(authz.ConnectorsWrite, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, "writing findings back at a provider needs connectors:write as well as secrets:write; nothing was changed")
+	}
+	return nil
 }

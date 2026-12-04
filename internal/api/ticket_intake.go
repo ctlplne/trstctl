@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -106,6 +107,9 @@ func (a *API) putTicketIntakeSchedule(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "system must be servicenow or jira")
 		}
 		if err := requireAbsoluteURL(body.InstanceURL, "instance_url"); err != nil {
+			return 0, nil, err
+		}
+		if err := requireHTTPSInstanceURL(body.InstanceURL); err != nil {
 			return 0, nil, err
 		}
 		if _, err := ticketintake.SourceIdentity(system, name, body.InstanceURL); err != nil {
@@ -287,4 +291,14 @@ func (a *API) deleteTicketIntakeSchedule(w http.ResponseWriter, r *http.Request)
 		}
 		return http.StatusNoContent, nil, err
 	})
+}
+
+// requireHTTPSInstanceURL refuses a cleartext instance_url: the relay sends the
+// ITSM bearer token to it (C0358).
+func requireHTTPSInstanceURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return errStatus(http.StatusBadRequest, "instance_url must use https because the relay sends the token to it")
+	}
+	return nil
 }

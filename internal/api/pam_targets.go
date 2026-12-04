@@ -48,13 +48,8 @@ func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 		if principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "authenticated registrar required")
 		}
-		if strings.TrimSpace(body.TargetType) == "webconsole" && strings.TrimSpace(body.AccountSecret) != "" {
-			// The gateway redeems this account after registration. A target
-			// writer may choose the route, so selecting the account is a read
-			// of that secret even when this request returns no secret bytes.
-			if err := a.requireSecretReferencesRead(ctx, tenantID, "account_secret", "secret://"+strings.TrimSpace(body.AccountSecret)); err != nil {
-				return 0, nil, err
-			}
+		if err := a.requirePAMTargetSecretScope(ctx, tenantID, body); err != nil {
+			return 0, nil, err
 		}
 		created, err := a.pam.RegisterPAMTarget(ctx, tenantID, principal.Subject, PAMTarget{
 			ID: strings.TrimSpace(body.ID), TargetType: strings.TrimSpace(body.TargetType),
@@ -69,6 +64,25 @@ func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusCreated, created, nil
 	})
+}
+
+// requirePAMTargetSecretScope (C0341): a target of any type that names an
+// account secret binds that secret, and the provider that vaults it, for later
+// check-outs, so the registrar must be able to read the secret and write the
+// provider where either sits in a restricted environment. Selecting the account
+// is a read of that secret even though this request returns no secret bytes.
+func (a *API) requirePAMTargetSecretScope(ctx context.Context, tenantID string, body pamTargetRequest) error {
+	if secret := strings.TrimSpace(body.AccountSecret); secret != "" {
+		if err := a.requireSecretReferencesRead(ctx, tenantID, "account_secret", "secret://"+secret); err != nil {
+			return err
+		}
+	}
+	if provider := strings.TrimSpace(body.ProviderID); provider != "" && a.secrets != nil {
+		if err := a.requireStaticRotationProviderWrite(ctx, tenantID, provider); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *API) listPAMTargets(w http.ResponseWriter, r *http.Request) {

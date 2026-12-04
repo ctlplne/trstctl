@@ -544,6 +544,8 @@ use a private file, or `-f -` for standard input, and do not log its content.
 
 ### Dynamic secrets (F65) and PKI-as-a-secrets-engine (F67)
 
+A lease for a name-based provider (ClickHouse, Snowflake, ElastiCache and MemoryDB, SAP HANA, Oracle) records the server it was issued on, and revoking it against a provider re-pointed at another server is refused rather than reported as done.
+
 Instead of a long-lived secret to steal, dynamic secrets are minted on demand, scoped,
 and time-limited by a [lease](../glossary.md); on expiry trstctl revokes the credential
 automatically where the provider supports native revocation, even across a restart, since the revocation intent is journaled first to
@@ -3335,6 +3337,7 @@ curl -fsS -H "Authorization: Bearer $TRSTCTL_TOKEN" \
 
 ## Pitfalls & limits
 
+- **Scope and bounds (C0347, C0349, C0355, C0356, C0359, C0384):** restricted environments also hide rotation commands, secret-sync jobs and scoped-sync definitions from non-members, applying a promotion or scoped sync needs secrets:read as well as secrets:write, served scans run at most four at a time, and Vault-compatible stock-client writes key off the secret's head version.
 - **Serving status:** rotation serves worker-queued connector-backed manual and
   scheduled variants and durable static-provider commands for PostgreSQL, MySQL and
   AWS IAM providers that opt in with `allow_static_rotation` (AWS IAM verification
@@ -3895,3 +3898,5 @@ the human author becomes a pseudonym. A seal is a reviewed-data commitment,
 not evidence of a native password change or completed rotation.
 
 A consumer label in a delivery report belongs to the subject that first reported under it, so another `secrets:read` holder cannot report `verified` under it and open a rotation's retirement gate; lease-opening Vault-compatible GETs need the CSRF double-submit for a console session, and every secret-bearing response carries `Cache-Control: no-store`.
+
+Linking a leaked-secret finding to a stored secret needs `secrets:read` as well as `discovery:write`, a lease whose dynamic-secret provider is no longer configured answers as missing unless the caller holds `access:write`, a secret-migration assessment never looks up a secret the caller cannot read, only the creator of a migration run or an `access:write` holder may re-assess it, and a translated grant into a restricted environment the assessor cannot write is held for review.

@@ -441,7 +441,7 @@ func (c *idleReadConn) Read(p []byte) (int, error) {
 	if d.After(c.hard) {
 		d = c.hard
 	}
-	_ = c.Conn.SetReadDeadline(d)
+	_ = c.SetReadDeadline(d)
 	if !c.read {
 		c.read, c.idle = true, acmeEmailIntakeIdleTimeout
 	}

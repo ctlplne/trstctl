@@ -30,6 +30,10 @@ import (
 const (
 	rehearsalListLimit = 100
 	rehearsalStepLimit = 32
+	// rehearsalDataSetLimit bounds the identities and secret refs one scenario
+	// names; rehearsalTextLimit bounds each free-text field (C0344).
+	rehearsalDataSetLimit = 100
+	rehearsalTextLimit    = 256
 )
 
 // rehearsalCandidateKinds are what a scenario can test.
@@ -99,15 +103,49 @@ func (req *rehearsalScenarioRequest) validate() error {
 		if strings.TrimSpace(s.Action) == "" || strings.TrimSpace(s.Expect) == "" {
 			return fmt.Errorf("step %d needs an action and an expected effect", i+1)
 		}
+		if len(s.Action) > rehearsalTextLimit || len(s.Expect) > rehearsalTextLimit || len(s.Target) > rehearsalTextLimit {
+			return fmt.Errorf("step %d has a field over %d bytes", i+1, rehearsalTextLimit)
+		}
+		if s.Action == "repeat_request_with_same_key" && s.Target != "" {
+			if _, err := googleuuid.Parse(s.Target); err != nil {
+				return fmt.Errorf("step %d: target must be a deployment target UUID", i+1)
+			}
+		}
 	}
 	if !rehearsalCandidateKinds[req.Candidate.Kind] || strings.TrimSpace(req.Candidate.Ref) == "" {
 		return errors.New("candidate needs a kind (identity, issuer, profile, target or binary) and a ref")
+	}
+	if len(req.Candidate.Ref) > rehearsalTextLimit || len(req.Candidate.Revision) > rehearsalTextLimit {
+		return fmt.Errorf("candidate ref and revision are at most %d bytes", rehearsalTextLimit)
+	}
+	if len(req.DataSet.SecretRefs) > rehearsalDataSetLimit {
+		return fmt.Errorf("a data set names at most %d secret refs", rehearsalDataSetLimit)
+	}
+	for _, ref := range req.DataSet.SecretRefs {
+		if len(ref) > rehearsalTextLimit {
+			return fmt.Errorf("a secret ref is at most %d bytes", rehearsalTextLimit)
+		}
 	}
 	switch req.DataSet.Kind {
 	case "identities":
 		if req.DataSet.Failure != nil {
 			return errors.New("an identities data set carries no failure")
 		}
+		if len(req.DataSet.IdentityIDs) > rehearsalDataSetLimit {
+			return fmt.Errorf("a data set names at most %d identities", rehearsalDataSetLimit)
+		}
+		seen := make(map[string]bool, len(req.DataSet.IdentityIDs))
+		unique := make([]string, 0, len(req.DataSet.IdentityIDs))
+		for _, id := range req.DataSet.IdentityIDs {
+			if _, err := googleuuid.Parse(id); err != nil {
+				return errors.New("identity_ids must be identity UUIDs")
+			}
+			if !seen[id] {
+				seen[id] = true
+				unique = append(unique, id)
+			}
+		}
+		req.DataSet.IdentityIDs = unique
 	case "scrubbed_failure":
 		if req.DataSet.Failure == nil || req.DataSet.Failure.Source == "" || req.DataSet.Failure.Ref == "" {
 			return errors.New("a scrubbed_failure data set needs the failure's source and ref")
@@ -241,6 +279,17 @@ var rehearsalModes = map[rehearsal.Mode]bool{
 	rehearsal.ModeSandboxExecution: true, rehearsal.ModeLiveObservation: true,
 }
 
+// requireSandboxConnectorAuthority holds a sandbox run to connectors:write and
+// the ABAC overlay on that permission, as the direct connector test route is.
+func (a *API) requireSandboxConnectorAuthority(ctx context.Context, r *http.Request, tenantID string) error {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	if !principal.Can(authz.ConnectorsWrite, scope) {
+		return errStatus(http.StatusForbidden, "a sandbox execution runs a connector target's dry-run and needs connectors:write as well as incidents:game-day")
+	}
+	return a.checkABAC(ctx, r, principal, authz.ConnectorsWrite, scope)
+}
+
 //trstctl:mutation
 func (a *API) startRehearsalRun(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
@@ -264,6 +313,13 @@ func (a *API) startRehearsalRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := rehearsal.Guard(mode, sc.Steps, sc.DataSet, a.rehearsalEnvironments(ctx, tenantID)); err != nil {
 			return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
+		}
+		if mode == rehearsal.ModeSandboxExecution {
+			// C0344: a sandbox step runs a connector target's dry-run, so the
+			// caller needs what the direct route needs, and its ABAC overlay.
+			if err := a.requireSandboxConnectorAuthority(ctx, r, tenantID); err != nil {
+				return 0, nil, err
+			}
 		}
 		digest, err := rehearsal.DataSetDigest(sc.DataSet)
 		if err != nil {

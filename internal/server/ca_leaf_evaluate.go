@@ -30,7 +30,7 @@ func (h *caHierarchyService) EvaluateLeaf(ctx context.Context, tenantID, caID st
 	out := api.CALeafEvaluation{CAID: caID}
 	_, ca, err := h.issuingAuthority(ctx, tenantID, caID)
 	if errors.Is(err, api.ErrCAHierarchyConflict) {
-		out.Reason = strings.TrimPrefix(err.Error(), api.ErrCAHierarchyConflict.Error()+": ")
+		out.Reason, out.StateConflict = strings.TrimPrefix(err.Error(), api.ErrCAHierarchyConflict.Error()+": "), true
 		return out, nil
 	}
 	if err != nil {

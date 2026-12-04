@@ -276,6 +276,16 @@ func (a *API) getIdentityApplicationView(w http.ResponseWriter, r *http.Request)
 	a.writeJSON(w, http.StatusOK, view)
 }
 
+// applicationSectionAllowed (C0328) says whether the caller holds the
+// permission of the dedicated route a view section repeats, so a caller with
+// identities:read alone does not read owner, profile, destination, approval,
+// renewal or notification data. It fails closed when the context carries no
+// principal.
+func applicationSectionAllowed(ctx context.Context, tenantID string, perm authz.Permission) bool {
+	p, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	return ok && p.Can(perm, authz.Scope{TenantID: tenantID})
+}
+
 // identityApplicationView is the whole view: its core, then the newest
 // approvals and alerts, the renewal, the actions and the review plan.
 func (a *API) identityApplicationView(ctx context.Context, tenantID, id string) (identityApplicationView, error) {
@@ -313,7 +323,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if view.Issuer.Source == "" {
 		view.Issuer.Source, view.Issuer.ID = store.PlatformIssuerSource, store.PlatformIssuerID
 	}
-	if identity.OwnerID != "" {
+	if identity.OwnerID != "" && applicationSectionAllowed(ctx, tenantID, authz.OwnersRead) {
 		if owner, err := a.store.GetOwner(ctx, tenantID, identity.OwnerID); err == nil {
 			view.Owner = &applicationOwner{ID: owner.ID, Name: owner.Name, Kind: string(owner.Kind),
 				Application: owner.ApplicationID, Service: owner.Service, Environment: owner.Environment}
@@ -340,7 +350,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			return identityApplicationView{}, store.Identity{}, err
 		}
 	}
-	if profileName != "" {
+	if profileName != "" && applicationSectionAllowed(ctx, tenantID, authz.ProfilesRead) {
 		if rec, err := a.store.GetActiveProfile(ctx, tenantID, profileName); err == nil {
 			var spec struct {
 				RequiresApproval bool     `json:"requires_approval"`
@@ -377,7 +387,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		}
 		view.Enrollment.FirstMethod, view.Enrollment.FirstCertificateID = firstMethod, firstID
 	}
-	if attrs.Target != "" {
+	if attrs.Target != "" && applicationSectionAllowed(ctx, tenantID, authz.ConnectorsRead) {
 		if target, err := a.store.GetDeploymentTarget(ctx, tenantID, attrs.Target); err == nil {
 			view.Destination = &applicationDestination{TargetID: target.ID, Name: target.Name, Connector: target.Type,
 				Revision: target.RevisionID, Enabled: target.Enabled, VerifyAddress: targetVerifyAddress(target.Config)}
@@ -427,6 +437,9 @@ const (
 // requests after cursor, each naming what changed since it was asked, and
 // the cursor that continues it (empty when none are older).
 func (a *API) applicationApprovals(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity, after *store.IdentityApprovalCursor) ([]applicationApproval, string, error) {
+	if !applicationSectionAllowed(ctx, tenantID, authz.ApprovalsReview) {
+		return []applicationApproval{}, "", nil // C0328: the approval queue's own permission
+	}
 	requests, err := a.store.IdentityApprovalsPage(ctx, tenantID, identity.ID, after, applicationListPage+1)
 	if err != nil {
 		return nil, "", err
@@ -504,7 +517,7 @@ func (a *API) identityAlertsPage(ctx context.Context, tenantID, id string, befor
 // alerts, the actions and the review plan with its preview.
 func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity) (identityApplicationView, error) {
 	id := identity.ID
-	if a.lifecycleAutomationPlan != nil {
+	if a.lifecycleAutomationPlan != nil && applicationSectionAllowed(ctx, tenantID, authz.LifecycleRead) {
 		plan, err := a.lifecycleAutomationPlan.LifecycleAutomationPlan(ctx, tenantID, time.Now().UTC())
 		if err != nil {
 			return identityApplicationView{}, err
@@ -519,11 +532,13 @@ func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view
 		}
 	}
 	view.Renewal.NextAction = nextAutomatedAction(identity.Status, view.Renewal)
-	alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
-	if err != nil {
-		return identityApplicationView{}, err
+	if applicationSectionAllowed(ctx, tenantID, authz.NotificationsRead) {
+		alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
+		if err != nil {
+			return identityApplicationView{}, err
+		}
+		view.Alerts, view.AlertsNextCursor = alerts, next
 	}
-	view.Alerts, view.AlertsNextCursor = alerts, next
 	view.Actions = applicationActions(identity)
 	view.ReviewPlan = applicationReviewPlan(identity.Status, view)
 	if err := a.previewApplicationPlan(ctx, tenantID, identity.ID, identity.Status, view, view.ReviewPlan); err != nil {
@@ -822,6 +837,10 @@ func (a *API) listIdentityApplicationApprovals(w http.ResponseWriter, r *http.Re
 		a.writeError(w, err)
 		return
 	}
+	if !applicationSectionAllowed(r.Context(), tenantID, authz.ApprovalsReview) {
+		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's approval requests needs approvals:review"))
+		return
+	}
 	items, next, err := a.applicationApprovals(r.Context(), tenantID, view, identity, after)
 	if err != nil {
 		a.writeError(w, err)
@@ -848,6 +867,10 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 	id := r.PathValue("id")
 	if _, err := a.store.GetIdentity(r.Context(), tenantID, id); err != nil {
 		a.writeError(w, err)
+		return
+	}
+	if !applicationSectionAllowed(r.Context(), tenantID, authz.NotificationsRead) {
+		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's alerts needs notifications:read"))
 		return
 	}
 	items, next, err := a.identityAlertsPage(r.Context(), tenantID, id, before)

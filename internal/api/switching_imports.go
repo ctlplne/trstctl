@@ -40,7 +40,7 @@ func (a *API) switchingImportRoutes() []route {
 	idPath := []param{pathUUID("id")}
 	return []route{
 		{method: "POST", path: "/api/v1/switching/imports/preview", opID: "previewSwitchingImport", summary: "Map another certificate-management product's export (CSV or JSON, with a column map) without changing state: every row's outcome, the folders, owners and application groups it carries, and the digest an import applies", handler: a.previewSwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImportPreview", successCode: "200", readOnly: true, perm: authz.CertsWrite},
-		{method: "POST", path: "/api/v1/switching/imports", opID: "applySwitchingImport", summary: "Apply a previewed export: record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest", handler: a.applySwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImport", successCode: "201", mutation: true, perm: authz.CertsWrite},
+		{method: "POST", path: "/api/v1/switching/imports", opID: "applySwitchingImport", summary: "Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest", handler: a.applySwitchingImport, reqSchema: "SwitchingImportRequest", resSchema: "SwitchingImport", successCode: "201", mutation: true, perm: authz.CertsWrite, alsoRequires: []conditionalPermission{{Permission: authz.OwnersWrite, When: "the preview lists an owner to create; without it the apply is refused with 403"}}},
 		{method: "GET", path: "/api/v1/switching/imports", opID: "listSwitchingImports", summary: "List switching imports, newest first, with their counts and progress", handler: a.listSwitchingImports, query: []param{{name: "limit", typ: "integer", desc: "maximum imports (1-100, default 20)"}}, resSchema: "SwitchingImportList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/imports/{id}", opID: "getSwitchingImport", summary: "Get one switching import: its counts, gaps and progress", handler: a.getSwitchingImport, pathParams: idPath, resSchema: "SwitchingImport", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/switching/imports/{id}/watch", opID: "watchSwitchingImport", summary: "Start a watch round of a completed import: read what every imported certificate's endpoints serve, from the control plane under its egress rules (private ranges only through the CIDRs granted here), and flag each row matched, serves_other, unreachable or no_endpoint; the round repeats daily", handler: a.watchSwitchingImport, pathParams: idPath, reqSchema: "SwitchingWatchRequest", reqOptional: true, resSchema: "SwitchingImport", successCode: "200", mutation: true, perm: authz.CertsWrite},
@@ -269,6 +269,9 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 		if report.Digest != req.PreviewDigest {
 			return 0, nil, errStatus(http.StatusConflict,
 				"the export, its column map, the owners or the inventory changed since the preview; preview again and apply the new digest")
+		}
+		if err := requireOwnersWriteForSwitchingOwners(ctx, tenantID, report.Owners); err != nil {
+			return 0, nil, err
 		}
 		subject, err := requestPrincipalSubject(ctx)
 		if err != nil {
@@ -542,4 +545,20 @@ func switchingImportSchemas() map[string]*Schema {
 		"SwitchingImportList":    object(map[string]*Schema{"items": list(imp)}, "items"),
 		"SwitchingImportRowList": object(map[string]*Schema{"items": list(row), "next_after": str()}, "items", "next_after"),
 	}
+}
+
+// requireOwnersWriteForSwitchingOwners (C0357): an import that would create
+// owner records needs owners:write, as the direct and change-set paths do.
+func requireOwnersWriteForSwitchingOwners(ctx context.Context, tenantID string, owners []switchkit.OwnerMatch) error {
+	for _, o := range owners {
+		if !o.Create {
+			continue
+		}
+		p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		if !p.Can(authz.OwnersWrite, authz.Scope{TenantID: tenantID}) {
+			return errStatus(http.StatusForbidden, "this import would create owner records, which needs owners:write as well as certs:write; nothing was changed")
+		}
+		return nil
+	}
+	return nil
 }

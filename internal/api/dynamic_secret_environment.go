@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 	"slices"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // A235-L2: an operator can place a dynamic-secret provider in a secrets
@@ -82,14 +84,27 @@ func (a *API) requireDynamicProviderWrite(ctx context.Context, tenantID string, 
 	return nil
 }
 
+// orphanedLeaseAdmin reports the caller may manage a lease whose provider is
+// gone from the configuration: it holds access:write for the tenant.
+func orphanedLeaseAdmin(ctx context.Context, tenantID string) bool {
+	p, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	return ok && p.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID})
+}
+
 // requireDynamicLeaseProvider checks a lease's provider by ID: a lease of a
 // provider the caller may not see is "no such dynamic secret lease".
 func (a *API) requireDynamicLeaseProvider(ctx context.Context, tenantID, providerID string, write bool) error {
 	provider, found := a.secrets.configuredDynamicSecretProvider(tenantID, providerID)
-	if !found {
-		return nil
-	}
 	missing := errStatus(http.StatusNotFound, "no such dynamic secret lease")
+	if !found {
+		// C0326: a lease whose provider is no longer configured has no
+		// environment to check, so it fails closed, as the Vault-compatible
+		// path does. Cleaning up an orphaned lease is for access:write holders.
+		if orphanedLeaseAdmin(ctx, tenantID) {
+			return nil
+		}
+		return missing
+	}
 	if write {
 		return a.requireDynamicProviderWrite(ctx, tenantID, provider, missing)
 	}

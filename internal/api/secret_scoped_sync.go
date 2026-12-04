@@ -181,7 +181,8 @@ func (a *API) secretScopedSyncRoutes() []route {
 		{method: "POST", path: "/api/v1/secrets/scoped-syncs/{id}/apply", opID: "applySecretScopedSync",
 			summary: "Apply a reviewed scoped sync plan by its digest; a changed source or destination makes it stale",
 			handler: a.applySecretScopedSync, pathParams: id, reqSchema: "SecretScopedSyncApplyRequest",
-			resSchema: "SecretScopedSyncReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite},
+			resSchema: "SecretScopedSyncReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite,
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"}}},
 	}
 }
 
@@ -386,6 +387,15 @@ func (a *API) checkScopedSyncDefinition(ctx context.Context, tenantID string, re
 		if d.Name == req.Name && d.ID != self {
 			return store.SecretScopedSync{}, errStatus(http.StatusConflict, "a scoped sync named "+req.Name+" already exists")
 		}
+		// C0351: the approval gate belongs to the destination, so a definition
+		// that reaches an approved one's destination without being approved
+		// itself needs the same authority as leaving the approved mode.
+		if d.ID != self && d.Mode == scopedSyncModeApproved && req.Mode != scopedSyncModeApproved &&
+			scopedSyncDestinationsOverlap(d, req.Target, dest) {
+			if err := requireScopedSyncGateAuthority(ctx, tenantID, "a scoped sync that reaches the destination of approval-gated sync "+d.Name+" without approval"); err != nil {
+				return store.SecretScopedSync{}, err
+			}
+		}
 	}
 	return store.SecretScopedSync{
 		Name: req.Name, SourcePrefix: source + "/", Target: req.Target, DestinationPrefix: dest,
@@ -415,6 +425,9 @@ func (a *API) replaceSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		}
 		current, err := a.loadScopedSync(ctx, tenantID, r.PathValue("id"))
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.requireScopedSyncSourceScope(ctx, tenantID, current, true); err != nil {
 			return 0, nil, err
 		}
 		next, err := a.checkScopedSyncDefinition(ctx, tenantID, req, current.ID)
@@ -480,6 +493,14 @@ func (a *API) listSecretScopedSyncs(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]secretScopedSyncResponse, 0, len(defs))
 	for _, d := range defs {
+		if err := a.requireScopedSyncSourceScope(r.Context(), tenantID, d, false); err != nil {
+			var ae *apiError
+			if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+				continue // C0349: a restricted source environment is not the caller's to see
+			}
+			a.writeError(w, err)
+			return
+		}
 		items = append(items, scopedSyncView(d))
 	}
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
@@ -508,12 +529,48 @@ func (a *API) getSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.requireScopedSyncSourceScope(r.Context(), tenantID, d, false); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	view, err := a.scopedSyncViewWithKeys(r.Context(), tenantID, d)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, view)
+}
+
+func hiddenByAnyPrefix(name string, hidden []string) bool {
+	for _, p := range hidden {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// requireScopedSyncSourceScope holds a definition to the restricted-environment
+// rule of its source: a non-member sees it as missing; for a change, a member
+// without write access is refused (C0349, C0350).
+func (a *API) requireScopedSyncSourceScope(ctx context.Context, tenantID string, d store.SecretScopedSync, write bool) error {
+	ok, err := a.secretScopeAllows(ctx, tenantID, d.SourcePrefix, false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errStatus(http.StatusNotFound, "no such scoped sync")
+	}
+	if write {
+		ok, err := a.secretScopeAllows(ctx, tenantID, d.SourcePrefix, true)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errStatus(http.StatusForbidden, "the source is a restricted environment you are not a member of with write access")
+		}
+	}
+	return nil
 }
 
 // scopedSyncViewWithKeys is the definition with the destination keys it
@@ -524,7 +581,14 @@ func (a *API) scopedSyncViewWithKeys(ctx context.Context, tenantID string, d sto
 		return secretScopedSyncResponse{}, err
 	}
 	view := scopedSyncView(d)
+	hidden, err := a.hiddenSecretPrefixes(ctx, tenantID)
+	if err != nil {
+		return secretScopedSyncResponse{}, err
+	}
 	for _, k := range keys {
+		if hiddenByAnyPrefix(k.SourceName, hidden) {
+			continue // C0349: a restricted environment's names stay out of the view
+		}
 		item := secretScopedSyncKeyResponse{Key: k.RemoteKey, SourceName: k.SourceName, SourceVersion: k.SourceVersion, State: k.State, JobID: k.JobID}
 		if k.JobID != "" {
 			if job, err := a.secrets.be.Store.GetSecretSyncJob(ctx, tenantID, k.JobID); err == nil {
@@ -547,6 +611,9 @@ func (a *API) removeSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		d, err := a.loadScopedSync(ctx, tenantID, r.PathValue("id"))
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.requireScopedSyncSourceScope(ctx, tenantID, d, true); err != nil {
 			return 0, nil, err
 		}
 		// A237-L1: an approval-gated definition is not removed (and then
@@ -583,6 +650,9 @@ func (a *API) setSecretScopedSyncMode(w http.ResponseWriter, r *http.Request) {
 		}
 		d, err := a.loadScopedSync(ctx, tenantID, r.PathValue("id"))
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.requireScopedSyncSourceScope(ctx, tenantID, d, true); err != nil {
 			return 0, nil, err
 		}
 		// A237-L1: leaving approval-gated convergence is the tenant
@@ -903,6 +973,11 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 		}
 		return "update", nil
 	}
+	if managed.RemoteKey == "" {
+		// C0352: a key this sync never wrote is adopted by overwriting it; its
+		// stored value is not read back, so the answer cannot confirm a guess.
+		return "update", nil
+	}
 	_, current, err := scoped.ReadDigest(ctx, key)
 	if err != nil {
 		return "", errStatus(http.StatusBadGateway, "the target's key "+key+" could not be read back")
@@ -928,6 +1003,12 @@ func (a *API) applySecretScopedSync(w http.ResponseWriter, r *http.Request) {
 	if a.secrets == nil || a.store == nil {
 		a.writeProblem(w, secretsDisabledProblem())
 		return
+	}
+	if tenantID, ok := a.tenant(r); ok {
+		if err := requireSecretsReadForPlanApply(r.Context(), tenantID, "applying a scoped sync"); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	var req secretScopedSyncApplyRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -1278,3 +1359,16 @@ func (a *API) authorizeScopedSyncApply(ctx context.Context, tenantID string, d s
 // definition's source prefix, which the approval routes check the approver's
 // grant against.
 const scopedSyncSourceEvidence = "source:"
+
+// scopedSyncDestinationsOverlap reports whether a destination (target and
+// prefix) is the same as, or nested in or around, an existing definition's.
+func scopedSyncDestinationsOverlap(d store.SecretScopedSync, target, prefix string) bool {
+	if d.Target != target {
+		return false
+	}
+	a, b := strings.Trim(d.DestinationPrefix, "/"), strings.Trim(prefix, "/")
+	if a == "" || b == "" || a == b {
+		return true
+	}
+	return strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}

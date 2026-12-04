@@ -99,6 +99,7 @@ type pqcCampaignClosurePayload struct {
 	CreatedAt             time.Time                    `json:"created_at"`
 	ClosedAt              time.Time                    `json:"closed_at"`
 	ClosedBy              string                       `json:"closed_by"`
+	ClosedOnBehalfOf      string                       `json:"closed_on_behalf_of,omitempty"`
 	Findings              []pqcCampaignFindingResponse `json:"findings"`
 }
 
@@ -220,6 +221,32 @@ func (a *API) dispositionPQCMigrationFinding(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+// maxPQCClosureLabel bounds the display label a closing caller may add.
+const maxPQCClosureLabel = 128
+
+// pqcClosureActors returns the authenticated subject to record as the closer
+// and the caller's bounded label (empty when none or when it equals the
+// subject).
+func pqcClosureActors(ctx context.Context, requested string) (closedBy, onBehalfOf string, err error) {
+	closedBy = strings.TrimSpace(principalSubject(ctx))
+	if closedBy == "" {
+		if actor, ok := events.ActorFromContext(ctx); ok {
+			closedBy = strings.TrimSpace(actor.Subject)
+		}
+	}
+	if closedBy == "" {
+		return "", "", errStatus(http.StatusUnauthorized, "closing a campaign needs an authenticated subject")
+	}
+	label := strings.TrimSpace(requested)
+	if len(label) > maxPQCClosureLabel {
+		return "", "", errStatus(http.StatusBadRequest, "closed_by is at most 128 bytes")
+	}
+	if label == closedBy {
+		label = ""
+	}
+	return closedBy, label, nil
+}
+
 //trstctl:mutation
 func (a *API) closePQCMigrationCampaign(w http.ResponseWriter, r *http.Request) {
 	campaignID := r.PathValue("id")
@@ -234,14 +261,11 @@ func (a *API) closePQCMigrationCampaign(w http.ResponseWriter, r *http.Request) 
 		if err := decodeOptionalPQCCampaignRequest(r, &req); err != nil {
 			return 0, nil, err
 		}
-		closedBy := strings.TrimSpace(req.ClosedBy)
-		if closedBy == "" {
-			if actor, ok := events.ActorFromContext(ctx); ok {
-				closedBy = strings.TrimSpace(actor.Subject)
-			}
-		}
-		if closedBy == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "closed_by is required")
+		// C0342: the signed closure names the authenticated subject. A
+		// caller-supplied label rides in its own bounded field.
+		closedBy, onBehalfOf, err := pqcClosureActors(ctx, req.ClosedBy)
+		if err != nil {
+			return 0, nil, err
 		}
 		campaign, err := a.orch.ClosePQCMigrationCampaign(ctx, tenantID, campaignID, func(campaign store.PQCMigrationCampaign) (projections.PQCMigrationCampaignClosed, error) {
 			closedAt := time.Now().UTC()
@@ -250,7 +274,7 @@ func (a *API) closePQCMigrationCampaign(w http.ResponseWriter, r *http.Request) 
 				Name: campaign.Name, Owner: campaign.OwnerRef, Deadline: campaign.Deadline,
 				Wave: campaign.Wave, ReadinessStatus: campaign.ReadinessStatus,
 				ReadinessEvidenceRefs: append([]string(nil), campaign.ReadinessEvidenceRefs...),
-				CreatedAt:             campaign.CreatedAt, ClosedAt: closedAt, ClosedBy: closedBy,
+				CreatedAt:             campaign.CreatedAt, ClosedAt: closedAt, ClosedBy: closedBy, ClosedOnBehalfOf: onBehalfOf,
 				Findings: toPQCCampaignFindings(campaign.Findings),
 			}
 			payload, err := json.Marshal(closurePayload)

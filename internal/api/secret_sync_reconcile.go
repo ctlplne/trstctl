@@ -67,7 +67,11 @@ func (a *API) secretSyncJobResponseFor(ctx context.Context, tenantID string, job
 	}
 	if job.Status == store.SecretSyncJobPending {
 		if predecessor, found, err := a.secrets.be.Store.SecretSyncBlockingPredecessor(ctx, tenantID, job.ID); err == nil && found {
-			response.BlockedByJobID = predecessor
+			// C0384: name the blocker only when its secret is the caller's to see.
+			if blocker, err := a.secrets.be.Store.GetSecretSyncJob(ctx, tenantID, predecessor); err == nil &&
+				a.requireSecretRead(ctx, tenantID, blocker.SecretName) == nil {
+				response.BlockedByJobID = predecessor
+			}
 		}
 	}
 	if a.secrets.be.SecretSyncTargetsForTenant != nil {
@@ -127,6 +131,16 @@ func (a *API) reconcileSecretSync(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			if a.secrets.be.ReconcileSecretSync == nil {
 				return 0, nil, errStatus(http.StatusServiceUnavailable, "secret-sync reconciliation is not configured on this control plane")
+			}
+			job, err := a.secrets.be.Store.GetSecretSyncJob(ctx, tenantID, jobID)
+			if store.IsNotFound(err) {
+				return 0, nil, errStatus(http.StatusNotFound, "secret sync job not found")
+			}
+			if err != nil {
+				return 0, nil, err
+			}
+			if err := a.requireSecretSyncJobScope(ctx, tenantID, job.SecretName, true); err != nil {
+				return 0, nil, scopedSecretMissing(err, "secret sync job not found")
 			}
 			out, err := a.secrets.be.ReconcileSecretSync(ctx, tenantID, jobID, request.OperatorVerified, request.Observed, principal.Subject)
 			if store.IsNotFound(err) {

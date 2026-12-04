@@ -334,7 +334,7 @@ func validMemberSourceLabel(source string) bool {
 // member on source scim (C0307). Only a full administrator who explicitly asks
 // for source manual may detach one, so IdP deprovisioning keeps offboarding it.
 func memberKeepsSCIMSource(existingSource, requestedSource string, admin bool) bool {
-	return existingSource == "scim" && !(requestedSource == "manual" && admin)
+	return existingSource == "scim" && (requestedSource != "manual" || !admin)
 }
 
 func (a *API) authorizeRoleAssignment(ctx context.Context, tenantID, subject string, roles []string, rolesProvided bool) error {

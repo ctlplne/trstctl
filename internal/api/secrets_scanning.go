@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	gouuid "github.com/google/uuid"
@@ -459,6 +460,14 @@ func (a *API) scanSecrets(w http.ResponseWriter, r *http.Request) {
 		}
 		opts := secretscan.ScanOptions{Mode: plan.Mode, CustomRulesPath: plan.CustomRulesPath}
 
+		release, admitted := secretScanBulkhead.acquire(tenantID)
+		if !admitted {
+			// C0355: a scan runs a subprocess for up to two minutes; only a few
+			// may run at once, and fewer per tenant.
+			return 0, nil, &apiError{status: http.StatusTooManyRequests,
+				detail: "too many secret scans are running; retry shortly", ext: map[string]any{"retry_after_seconds": 5}}
+		}
+		defer release()
 		start := time.Now()
 		report, err := runSecretScanner(ctx, scanner, plan.TargetPath, opts)
 		a.observeFeature("secrets", "scan", start, err)
@@ -1157,4 +1166,40 @@ func firstNonEmptyString(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// Concurrent served scans: a small global cap and a smaller per-tenant cap
+// (C0355).
+const (
+	secretScanMaxGlobal    = 4
+	secretScanMaxPerTenant = 2
+)
+
+type secretScanGate struct {
+	mu        sync.Mutex
+	global    int
+	perTenant map[string]int
+}
+
+var secretScanBulkhead = &secretScanGate{perTenant: map[string]int{}}
+
+func (g *secretScanGate) acquire(tenantID string) (release func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.global >= secretScanMaxGlobal || g.perTenant[tenantID] >= secretScanMaxPerTenant {
+		return nil, false
+	}
+	g.global++
+	g.perTenant[tenantID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.global--
+			if g.perTenant[tenantID]--; g.perTenant[tenantID] <= 0 {
+				delete(g.perTenant, tenantID)
+			}
+		})
+	}, true
 }

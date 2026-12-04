@@ -2034,3 +2034,5 @@ web sign-in from the template table. Request the session from the privileged ses
 (type **Web admin console**); once it is approved and activated, the dialog shows the
 `trstctl access sessions connect` command and, on request, the one-time gateway ticket to
 save for it. The dialog requests every gateway session type the same way.
+
+The generic migration pause, resume and rollback routes refuse a run an incident owns, resuming a legacy fleet-reissuance run needs `certs:issue`, a sandbox rehearsal run needs `connectors:write` and its ABAC check, a PAM target of any type that names an account secret needs `secrets:read` on it, and a signed post-quantum campaign closure names the authenticated subject.

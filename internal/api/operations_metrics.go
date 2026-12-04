@@ -5,6 +5,7 @@ package api
 import (
 	"net/http"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
 )
 
@@ -49,6 +50,27 @@ func toBulkheadPoolStats(stats bulkhead.Stats) bulkheadPoolStats {
 	}
 }
 
+// bulkheadExactCountersAllowed (C0340): the counters are process-wide, not
+// tenant data, so exact values go only to a caller holding the all-permission
+// admin role; every other tenant principal sees coarse pressure.
+func bulkheadExactCountersAllowed(r *http.Request) bool {
+	p, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+	return ok && p.Can(authz.Wildcard, authz.Scope{TenantID: p.TenantID})
+}
+
+// coarseBulkheadPoolStats leaves a pool's name, size and a banded saturation
+// (0 ok, 50 pressured, 100 saturated) and drops every cumulative counter.
+func coarseBulkheadPoolStats(p bulkheadPoolStats) bulkheadPoolStats {
+	band := 0
+	switch {
+	case p.Saturation >= 90:
+		band = 100
+	case p.Saturation >= 50:
+		band = 50
+	}
+	return bulkheadPoolStats{Name: p.Name, Workers: p.Workers, Capacity: p.Capacity, Saturation: band}
+}
+
 // listBulkheadStats reports every bounded worker pool's live pressure. When no
 // pool set is wired (a server assembled without the bulkheaded surfaces) it
 // answers served=false with an empty list rather than 404 — the question "is
@@ -63,8 +85,13 @@ func (a *API) listBulkheadStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pools := []bulkheadPoolStats{}
+	exact := bulkheadExactCountersAllowed(r)
 	for _, stats := range a.bulkheadStats() {
-		pools = append(pools, toBulkheadPoolStats(stats))
+		pool := toBulkheadPoolStats(stats)
+		if !exact {
+			pool = coarseBulkheadPoolStats(pool)
+		}
+		pools = append(pools, pool)
 	}
 	a.writeJSON(w, http.StatusOK, bulkheadStatsResponse{Served: true, Pools: pools})
 }

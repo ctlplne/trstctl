@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	googleuuid "github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/store"
@@ -317,7 +319,7 @@ func (a *API) issueBreakglass(w http.ResponseWriter, r *http.Request) {
 		}
 		bundle, reconciled, err := a.breakglassIssuer.IssueBreakglass(ctx, tenantID, emergency, ttl)
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return 0, nil, breakglassExecutionError(http.StatusUnprocessableEntity, err)
 		}
 		return http.StatusCreated, breakglassIssueResponse{
 			Bundle: bundle, Reconciled: reconciled, AuditEventType: "breakglass.issued",
@@ -384,15 +386,15 @@ func (a *API) rotateBreakglass(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		if strings.TrimSpace(req.CeremonyID) == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "ceremony_id is required")
+		if err := requireBreakglassCeremonyID(req.CeremonyID); err != nil {
+			return 0, nil, err
 		}
 		if err := validateBreakglassRotationIntent(BreakglassRotationIntent{Reason: req.Reason, TTLSeconds: req.TTLSeconds}); err != nil {
 			return 0, nil, err
 		}
 		result, err := a.breakglassRotation.RotateBreakglass(ctx, tenantID, req)
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusConflict, err)
+			return 0, nil, breakglassExecutionError(http.StatusConflict, err)
 		}
 		return http.StatusCreated, result, nil
 	})
@@ -435,15 +437,15 @@ func (a *API) crossSignBreakglass(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		if strings.TrimSpace(req.CeremonyID) == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "ceremony_id is required")
+		if err := requireBreakglassCeremonyID(req.CeremonyID); err != nil {
+			return 0, nil, err
 		}
 		if _, err := breakglassCertificateDER(req.CertificatePEM); err != nil {
 			return 0, nil, err
 		}
 		result, err := a.breakglassRotation.CrossSignBreakglass(ctx, tenantID, req)
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusConflict, err)
+			return 0, nil, breakglassExecutionError(http.StatusConflict, err)
 		}
 		return http.StatusCreated, result, nil
 	})
@@ -573,4 +575,46 @@ func validateBreakglassBundle(i int, b breakglass.Bundle) error {
 
 func breakglassBundleError(i int, detail string) error {
 	return errStatus(http.StatusBadRequest, fmt.Sprintf("bundles[%d].%s", i, detail))
+}
+
+// breakglassTenantMismatchDetail is the fixed answer for a request tenant that
+// is not the configured online break-glass tenant.
+const breakglassTenantMismatchDetail = "request tenant is not the configured online break-glass tenant"
+
+// requireBreakglassCeremonyID refuses a ceremony id that is not a UUID before
+// any datastore call can echo it back inside an error.
+func requireBreakglassCeremonyID(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errStatus(http.StatusBadRequest, "ceremony_id is required")
+	}
+	if _, err := googleuuid.Parse(id); err != nil {
+		return errStatus(http.StatusBadRequest, "ceremony_id must be a UUID")
+	}
+	return nil
+}
+
+// breakglassExecutionError maps only the known domain failures of the
+// break-glass execution routes to a client status with fixed text. Every other
+// error (datastore, event log, signer transport) is returned unwrapped so
+// writeError logs it for the operator and answers a generic 500.
+func breakglassExecutionError(status int, err error) error {
+	var ae *apiError
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.Is(err, store.ErrKeyCeremonyNotPending):
+		return errStatus(status, "break-glass ceremony is not pending")
+	case errors.Is(err, store.ErrKeyCeremonyPurposeMismatch):
+		return errStatus(status, "break-glass ceremony does not match this operation")
+	case errors.Is(err, store.ErrKeyCeremonyQuorumNotMet):
+		return errStatus(status, "break-glass ceremony quorum not met")
+	case errors.Is(err, ErrBreakglassInvalidBundle):
+		return errStatus(status, "break-glass bundle did not verify")
+	case store.IsNotFound(err):
+		return errStatus(http.StatusNotFound, "break-glass ceremony not found")
+	case strings.HasSuffix(err.Error(), breakglassTenantMismatchDetail):
+		return errStatus(status, breakglassTenantMismatchDetail)
+	}
+	return err
 }

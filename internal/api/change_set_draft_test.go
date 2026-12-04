@@ -34,13 +34,13 @@ func TestDraftPromptCarriesNamesAndTheRequestOnly(t *testing.T) {
 		"profiles": {"web"},
 		"owners":   {"platform (team)"},
 	}, "onboard the billing team")
-	for _, want := range []string{"owners: platform (team)\nprofiles: web\nroles: auditor, viewer\n", "Request: onboard the billing team\n",
-		"Never write a secret value", "never with a pattern"} {
+	for _, want := range []string{`{"owners":["platform (team)"],"profiles":["web"],"roles":["auditor","viewer"]}`, "Request: onboard the billing team\n",
+		"Never write a secret value", "never with a pattern", "<catalog>\n", "\n</catalog>\n"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("the prompt lacks %q:\n%s", want, prompt)
 		}
 	}
-	if strings.Index(prompt, "owners:") > strings.Index(prompt, "roles:") {
+	if strings.Index(prompt, `"owners":["`) > strings.Index(prompt, `"roles":["`) {
 		t.Fatal("the catalog's kinds are not in a fixed order")
 	}
 }

@@ -322,6 +322,18 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 		if source == "" {
 			source = "import"
 		}
+		if err := validateIngestSource(source); err != nil {
+			return 0, nil, err
+		}
+		// C0317: an import is an observation. For a fingerprint trstctl issued,
+		// the request's owner, location and source label never replace what the
+		// issuance recorded.
+		deploymentLocation := req.DeploymentLocation
+		if existing, err := a.store.CertificatesByFingerprints(ctx, tenantID, []string{info.SHA256Fingerprint}); err != nil {
+			return 0, nil, err
+		} else if prior, ok := existing[info.SHA256Fingerprint]; ok {
+			ownerID, deploymentLocation, source = preserveIssuedProvenance(prior, ownerID, deploymentLocation, source)
+		}
 		notBefore, notAfter := info.NotBefore, info.NotAfter
 		// Per-feature telemetry (COVER-009): time the served inventory ingest and record
 		// a non-sensitive feature/action/outcome signal (no subject/serial/tenant labels).
@@ -330,7 +342,7 @@ func (a *API) ingestCertificate(w http.ResponseWriter, r *http.Request) {
 			OwnerID: ownerID, Subject: info.Subject, SANs: sansOf(info),
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
-			DeploymentLocation: req.DeploymentLocation, Source: source, ObservationOnly: true,
+			DeploymentLocation: deploymentLocation, Source: source, ObservationOnly: true,
 			CertificateDER: leafDER,
 		})
 		a.observeFeature("inventory", "ingest", start, err)
@@ -571,4 +583,37 @@ func (a *API) certificateKeyObservations(ctx context.Context, tenantID string, c
 		})
 	}
 	return out, nil
+}
+
+// maxIngestSourceLength bounds the free-text provenance label of an import.
+const maxIngestSourceLength = 64
+
+// validateIngestSource keeps an import's provenance label inside the import
+// vocabulary: it can never claim trstctl issued the certificate or pose as a
+// discovery, cloud, protocol, secret-store or inventory-export observation.
+func validateIngestSource(source string) error {
+	if len(source) > maxIngestSourceLength {
+		return errStatus(http.StatusBadRequest, "source must be at most 64 bytes")
+	}
+	for _, r := range source {
+		if r < 0x20 || r == 0x7f {
+			return errStatus(http.StatusBadRequest, "source must not contain control characters")
+		}
+	}
+	s := strings.ToLower(strings.TrimSpace(source))
+	if s == "issued" || s == "pkisecret" ||
+		strings.HasPrefix(s, "discovery:") || strings.HasPrefix(s, "cloud-") ||
+		strings.HasPrefix(s, "protocol:") || strings.HasPrefix(s, "cbom:") {
+		return errStatus(http.StatusBadRequest, "source is a label trstctl reserves for its own observations; use another label")
+	}
+	return nil
+}
+
+// preserveIssuedProvenance keeps the recorded owner, location and source of a
+// certificate trstctl issued when an import of the same fingerprint arrives.
+func preserveIssuedProvenance(prior store.Certificate, owner *string, location, source string) (*string, string, string) {
+	if prior.IssuanceEventID == "" && prior.IssuanceIdempotencyKey == "" {
+		return owner, location, source
+	}
+	return prior.OwnerID, prior.DeploymentLocation, prior.Source
 }

@@ -619,6 +619,9 @@ func vaultACLPathMatch(pattern, requestPath string) bool {
 func vaultRequestCapability(r *http.Request) string {
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("list") == "true" {
+			return "list"
+		}
 		return "read"
 	case "LIST":
 		return "list"

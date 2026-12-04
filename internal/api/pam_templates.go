@@ -11,6 +11,8 @@ import (
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/accessweb"
 	"trstctl.com/trstctl/internal/api/problem"
+	"unicode"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
@@ -314,6 +316,9 @@ func (a *API) openPAMEmergencySession(w http.ResponseWriter, r *http.Request) {
 		case principal.Delegated:
 			return 0, nil, errStatus(http.StatusForbidden, "a token minted for another principal cannot open emergency access")
 		}
+		if err := validateEmergencyReason(req.Reason); err != nil {
+			return 0, nil, err
+		}
 		req.SignedInAt = principal.AuthTime
 		session, err := svc.OpenPAMEmergencySession(ctx, tenantID, r.Header.Get("Idempotency-Key"), principal.Subject, req)
 		if err != nil {
@@ -369,4 +374,22 @@ func (a *API) reviewPAMEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, grant, nil
 	})
+}
+
+// emergencyReasonMax bounds the reason an emergency session records; the text
+// is copied into the critical approver notice (C0375).
+const emergencyReasonMax = 512
+
+// validateEmergencyReason keeps the emergency reason to one printable line so
+// it cannot forge extra lines in a chat, e-mail, SMS or pager notice.
+func validateEmergencyReason(reason string) error {
+	if utf8.RuneCountInString(reason) > emergencyReasonMax {
+		return errStatus(http.StatusBadRequest, "reason must be at most 512 characters")
+	}
+	for _, r := range reason {
+		if unicode.IsControl(r) {
+			return errStatus(http.StatusBadRequest, "reason must be one line without control characters")
+		}
+	}
+	return nil
 }

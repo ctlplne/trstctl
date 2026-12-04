@@ -13,6 +13,7 @@ import (
 
 	googleuuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretscan"
 	"trstctl.com/trstctl/internal/store"
@@ -88,6 +89,17 @@ func (req *discoveryFindingSecretMoveRequest) validate() error {
 	return nil
 }
 
+// requireSecretsReadForMove (C0325): the move tells the caller whether a
+// secret name and version exist, so it needs secrets:read as well as
+// discovery:write.
+func requireSecretsReadForMove(ctx context.Context, tenantID string) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if !p.Can(authz.SecretsRead, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, "linking a finding to a stored secret needs secrets:read as well as discovery:write; nothing was changed")
+	}
+	return nil
+}
+
 // moveDiscoveryFindingSecret links a leaked-secret finding to the native
 // secret version its value moved into.
 //
@@ -105,6 +117,9 @@ func (a *API) moveDiscoveryFindingSecret(w http.ResponseWriter, r *http.Request)
 		}
 		if err := req.validate(); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if err := requireSecretsReadForMove(ctx, tenantID); err != nil {
+			return 0, nil, err
 		}
 		f, err := a.store.GetDiscoveryFinding(ctx, tenantID, id)
 		if err != nil {

@@ -115,8 +115,20 @@ func (a *API) secretPromotionRoutes() []route {
 		{method: "POST", path: "/api/v1/secrets/projects/{project}/promotions", opID: "applySecretPromotion",
 			summary: "Apply a reviewed promotion plan by its digest as one batch of new versions; a secret changed since the preview makes it stale",
 			handler: a.applySecretPromotion, pathParams: project, reqSchema: "SecretPromotionRequest",
-			resSchema: "SecretVersionBatchReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite},
+			resSchema: "SecretVersionBatchReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite,
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"}}},
 	}
+}
+
+// requireSecretsReadForPlanApply (C0347): a stale or blocked apply answers with
+// the whole plan (names, versions, owners), so it needs secrets:read as well
+// as secrets:write.
+func requireSecretsReadForPlanApply(ctx context.Context, tenantID, what string) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if !p.Can(authz.SecretsRead, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, what+" needs secrets:read as well as secrets:write; nothing was changed")
+	}
+	return nil
 }
 
 func secretVersionBatchSchemas() map[string]*Schema {
@@ -180,6 +192,12 @@ func (a *API) applySecretPromotion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("project")
+	if tenantID, ok := a.tenant(r); ok {
+		if err := requireSecretsReadForPlanApply(r.Context(), tenantID, "applying a promotion"); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	if idempotencyKey == "" {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))

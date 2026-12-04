@@ -100,6 +100,21 @@ func (a *API) putProviderAccessPolicy(w http.ResponseWriter, r *http.Request) {
 		if body.Approvals < 0 || body.Approvals > 10 {
 			return 0, nil, errStatus(http.StatusBadRequest, "approvals must be between 1 and 10")
 		}
+		current, found, err := a.store.ProviderAccessPolicyFor(ctx, tenantID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if providerAccessPolicyWeakens(current, found, body.RequireTenantConsent, body.Approvals) {
+			// C0370: a pending grant is not released by lowering the bar it
+			// was requested under.
+			pending, err := a.store.ProviderAccessRequestsFor(ctx, tenantID, time.Now().UTC())
+			if err != nil {
+				return 0, nil, err
+			}
+			if len(pending) > 0 {
+				return 0, nil, errStatus(http.StatusConflict, "a Provider emergency request is pending; the consent rule cannot be switched off or lowered until it is decided or expires")
+			}
+		}
 		set, err := a.orch.SetProviderAccessPolicy(ctx, tenantID, body.RequireTenantConsent, body.Approvals, principalSubject(ctx))
 		if err != nil {
 			return 0, nil, err
@@ -179,4 +194,19 @@ func (a *API) consentProviderAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusCreated, providerAccessConsentResponse{GrantID: decided.GrantID, Subject: decided.Subject, Approve: decided.Approve, Reason: decided.Reason, DecidedAt: decided.DecidedAt.UTC().Format(time.RFC3339)}, nil
 	})
+}
+
+// providerAccessPolicyWeakens reports whether the new rule is easier to satisfy
+// than the one in force: consent switched off, or fewer approvals required.
+func providerAccessPolicyWeakens(current store.ProviderAccessPolicy, found, requireNew bool, approvalsNew int) bool {
+	if !found || !current.RequireTenantConsent {
+		return false
+	}
+	if !requireNew {
+		return true
+	}
+	if approvalsNew <= 0 {
+		approvalsNew = 2
+	}
+	return approvalsNew < current.Approvals
 }

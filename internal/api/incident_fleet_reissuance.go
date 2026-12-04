@@ -3,6 +3,8 @@
 package api
 
 import (
+	googleuuid "github.com/google/uuid"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -240,7 +243,14 @@ func (a *API) previewFleetReissuance(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
-		response.Blockers = append(response.Blockers, err.Error())
+		blocker, ok := fleetPreviewBlocker(err)
+		if !ok {
+			// C0331: datastore, graph and other internal failures are not
+			// blockers; they answer through the redacted error path.
+			a.writeError(w, err)
+			return
+		}
+		response.Blockers = append(response.Blockers, blocker)
 	}
 	if response.ExactTrustStoreIDs == nil {
 		response.ExactTrustStoreIDs = []string{}
@@ -260,6 +270,19 @@ func (a *API) previewFleetReissuance(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, response)
 }
 
+// fleetPreviewBlocker returns the text a preview shows for err and whether err
+// is a client-facing refusal at all: a handler 4xx or a missing record.
+func fleetPreviewBlocker(err error) (string, bool) {
+	var apiErr *apiError
+	switch {
+	case errors.As(err, &apiErr) && apiErr.status >= 400 && apiErr.status < 500:
+		return apiErr.detail, true
+	case store.IsNotFound(err):
+		return "the issuer or replacement authority was not found", true
+	}
+	return "", false
+}
+
 // prepareFleetReissuance reads the current tenant estate and validates the
 // executable H2 plan without appending an event, queuing a job, or signing.
 // Returning the partial public scope lets preview explain an H1 blocker.
@@ -272,6 +295,11 @@ func (a *API) prepareFleetReissuance(ctx context.Context, tenantID, idempotencyK
 	}
 	if req.Mode != migration.IncidentModeLive && req.Mode != migration.IncidentModeGameDay {
 		return plan, errStatus(http.StatusBadRequest, "mode must be live or game_day")
+	}
+	for field, id := range map[string]string{"issuer_id": req.IssuerID, "replacement_authority_id": req.ReplacementAuthorityID} {
+		if _, err := googleuuid.Parse(id); err != nil {
+			return plan, errStatus(http.StatusBadRequest, field+" must be a UUID")
+		}
 	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	if !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
@@ -502,7 +530,18 @@ func (a *API) getFleetReissuanceRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := toFleetReissuanceRunResponse(run)
-	a.hydrateFleetReissuanceResponse(r.Context(), tenantID, &resp)
+	// C0332: hydration re-enumerates the issuer's estate. One tenant holds at
+	// most two such reads at once, and each has a deadline.
+	release, ok := a.fleetHydration.acquire(tenantID)
+	if !ok {
+		w.Header().Set("Retry-After", "1")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "this tenant is already reading fleet reissuance runs; retry shortly"))
+		return
+	}
+	defer release()
+	hydrateCtx, cancel := context.WithTimeout(r.Context(), fleetHydrationDeadline)
+	defer cancel()
+	a.hydrateFleetReissuanceResponse(hydrateCtx, tenantID, &resp)
 	a.writeJSON(w, http.StatusOK, resp)
 }
 
@@ -535,6 +574,16 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 		if err != nil {
 			return 0, nil, err
 		}
+		// C0333: resuming mints successors on both lanes, so it needs
+		// certs:issue whether or not the run is migration-backed.
+		if status == "running" {
+			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
+				return 0, nil, err
+			}
+			if err := requireFleetRunResumable(run); err != nil {
+				return 0, nil, err
+			}
+		}
 		if run.MigrationRunID != "" {
 			principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 			if run.Mode == string(migration.IncidentModeGameDay) &&
@@ -545,9 +594,6 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 			switch status {
 			case "running":
 				operation = "resume"
-				if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
-					return 0, nil, err
-				}
 			case "rollback_recorded":
 				operation = "rollback"
 			}
@@ -627,6 +673,20 @@ func (a *API) fleetReissuanceStateMutation(r *http.Request, idempotencyKey, stat
 		a.hydrateFleetReissuanceResponse(ctx, tenantID, &resp)
 		return http.StatusOK, resp, nil
 	}
+}
+
+// requireFleetRunResumable refuses to resume a legacy-lane run that already
+// finished or is already running. A migration-backed run's own state machine
+// refuses its invalid transitions.
+func requireFleetRunResumable(run store.IncidentFleetReissuanceRun) error {
+	if run.MigrationRunID != "" {
+		return nil
+	}
+	switch run.Status {
+	case "running", "executed", "rolled_back", "rollback_recorded":
+		return errStatus(http.StatusConflict, "fleet reissuance is "+run.Status+" and cannot be resumed")
+	}
+	return nil
 }
 
 func (a *API) exportFleetReissuanceEvidence(w http.ResponseWriter, r *http.Request) {

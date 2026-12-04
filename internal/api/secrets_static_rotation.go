@@ -974,6 +974,12 @@ func (a *API) getStaticSecretRotation(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	// C0356: a command for a secret in a restricted environment reads as missing
+	// to a caller who is not a member of it.
+	if err := a.requireSecretRead(r.Context(), tenantID, cmd.Key); err != nil {
+		a.writeError(w, scopedSecretMissing(err, "resource not found"))
+		return
+	}
 	view, err := a.staticRotationView(r.Context(), cmd)
 	if err != nil {
 		a.writeError(w, err)
@@ -1007,6 +1013,12 @@ func (a *API) listStaticSecretRotations(w http.ResponseWriter, r *http.Request) 
 		a.writeError(w, err)
 		return
 	}
+	page := rows
+	rows, err = a.readableStaticRotationCommands(r.Context(), tenantID, page)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]secretStaticRotationView, 0, len(rows))
 	for _, row := range rows {
 		view, err := a.staticRotationView(r.Context(), row)
@@ -1017,10 +1029,26 @@ func (a *API) listStaticSecretRotations(w http.ResponseWriter, r *http.Request) 
 		items = append(items, view)
 	}
 	next := ""
-	if len(rows) == limit {
-		next = encodeCursor(rows[len(rows)-1].ID)
+	if len(page) == limit {
+		next = encodeCursor(page[len(page)-1].ID)
 	}
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+}
+
+// readableStaticRotationCommands leaves out commands for secrets in a restricted
+// environment the caller is not a member of (C0356).
+func (a *API) readableStaticRotationCommands(ctx context.Context, tenantID string, rows []store.SecretStaticRotationCommand) ([]store.SecretStaticRotationCommand, error) {
+	out := make([]store.SecretStaticRotationCommand, 0, len(rows))
+	for _, row := range rows {
+		if err := a.requireSecretRead(ctx, tenantID, row.Key); err != nil {
+			if errors.Is(err, errSecretScopeRead) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // staticRotationLiveRef names the provider credential a terminal command left

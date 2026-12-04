@@ -608,6 +608,18 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
+		// C0359: the synthetic key follows the secret's head version, so writing
+		// an earlier value again after an intervening write is a new command
+		// rather than a replay of the old receipt.
+		if tenantID, ok := a.tenant(r); ok && a.store != nil {
+			head := 0
+			if rec, err := a.store.GetSecret(r.Context(), tenantID, name); err == nil {
+				head = rec.Version
+			}
+			idempotencyKey = vaultKVKeyAtHead(idempotencyKey, head)
+		}
+	}
 	var req vaultKVWriteRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
@@ -1122,6 +1134,12 @@ func vaultMutationKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 // putting a low-entropy secret body's plain hash in the event log. Repeating the
 // same command with the same token replays its result; a caller that wants a new
 // PKI issue for identical input must supply a fresh explicit key.
+// vaultKVKeyAtHead binds a synthetic KV write key to the secret's head version
+// (C0359).
+func vaultKVKeyAtHead(key string, head int) string {
+	return key + "-h" + strconv.Itoa(head)
+}
+
 func vaultStockCLIKey(w http.ResponseWriter, r *http.Request, body []byte) (string, bool) {
 	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
 		return key, true

@@ -384,7 +384,11 @@ func ownerDigest(o store.Owner) string {
 // how it reads and applies, what its plan item discloses, and (A248-L3) how
 // its rollback puts back the state the plan read.
 type changeStep struct {
-	perm     authz.Permission
+	perm authz.Permission
+	// alsoPerm is a second permission the object's own route requires (empty
+	// when perm alone does): a member needs access:write as well as
+	// access:role.assign (C0319).
+	alsoPerm authz.Permission
 	step     baselineStep
 	disclose func(ctx context.Context, state BaselineObjectState, current any, item *ChangePlanItem) error
 	// restore adds to rb the entry that puts the object back as current
@@ -613,7 +617,7 @@ func (a *API) changeMemberStep(tenantID string, x BaselineMember) changeStep {
 		}
 		return createdOrUpdated(current), "", nil
 	}
-	return changeStep{perm: authz.AccessRoleAssign, step: base,
+	return changeStep{perm: authz.AccessRoleAssign, alsoPerm: authz.AccessWrite, step: base,
 		disclose: func(ctx context.Context, state BaselineObjectState, current any, item *ChangePlanItem) error {
 			item.Identities = []string{"member " + subject}
 			grant := "roles " + strings.Join(x.Roles, ", ")
@@ -722,6 +726,9 @@ func (a *API) planChangeSet(ctx context.Context, principal authz.Principal, tena
 	for _, st := range a.changeSteps(tenantID, cs) {
 		if !principal.Can(st.perm, scope) {
 			return ChangePlan{}, nil, errStatus(http.StatusForbidden, fmt.Sprintf("the change set writes objects that need %s, which you do not hold", st.perm))
+		}
+		if st.alsoPerm != "" && !principal.Can(st.alsoPerm, scope) {
+			return ChangePlan{}, nil, errStatus(http.StatusForbidden, fmt.Sprintf("the change set writes objects that need %s, which you do not hold", st.alsoPerm))
 		}
 		state, current, err := st.step.read(ctx)
 		if err != nil {

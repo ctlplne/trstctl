@@ -485,6 +485,13 @@ func validateIdentityRequest(req identityRequest) error {
 		if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
 			return errStatus(http.StatusBadRequest, "identity attributes must be an object")
 		}
+		// C0368: replacement lineage is written only by the reviewed endpoint
+		// replacement flow, never by a caller-supplied attribute.
+		for _, reserved := range []string{"endpoint_replaces_identity_id", "endpoint_original_version", "endpoint_original_sha256", "endpoint_preview_sha256"} {
+			if _, supplied := attributes[reserved]; supplied {
+				return errStatus(http.StatusUnprocessableEntity, reserved+" is reserved for the reviewed endpoint replacement flow")
+			}
+		}
 		if _, supplied := attributes["observed_state_inputs"]; supplied {
 			return errStatus(http.StatusBadRequest, "observed_state_inputs is reserved for server-established authority")
 		}

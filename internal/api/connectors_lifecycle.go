@@ -420,6 +420,17 @@ func requireIdentityConnectorCompatible(identity store.Identity, target store.De
 		"identity is intended for "+intended+", but the selected destination uses "+connectorName+"; choose a matching destination; nothing was queued or changed")
 }
 
+// requireIdentityBoundForRollback (C0321): a re-bind restores a predecessor
+// from the identity's own delivery history, so the identity must be the one
+// bound to this target. A host target is bound by its agent's deploy evidence.
+func requireIdentityBoundForRollback(identity store.Identity, target store.DeploymentTarget) error {
+	if connector.CanRollbackOnHost(target.Type) || identityDeploymentTargetID(identity) == target.ID {
+		return nil
+	}
+	return errStatus(http.StatusConflict,
+		"this identity is not bound to this deployment target, so its certificates were never delivered here; no rollback was queued or recorded")
+}
+
 func identityDeploymentTargetID(identity store.Identity) string {
 	if len(identity.Attributes) == 0 {
 		return ""
@@ -890,6 +901,9 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, err
 			}
 			if err := requireIdentityConnectorCompatible(identity, target); err != nil {
+				return 0, nil, err
+			}
+			if err := requireIdentityBoundForRollback(identity, target); err != nil {
 				return 0, nil, err
 			}
 			certs, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)

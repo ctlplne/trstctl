@@ -170,6 +170,12 @@ func kubernetesDecoyAuditRules(h store.HoneyToken) string {
   - group: ""
     resources: ["secrets"]
   namespaces: ["%[1]s"]
+- level: Metadata
+  verbs: ["list", "watch"]
+  resources:
+  - group: ""
+    resources: ["secrets"]
+  namespaces: [""]
 `, h.K8sNamespace, h.K8sServiceAccount)
 }
 
@@ -307,7 +313,13 @@ func matchKubernetesDecoyEvents(decoys []store.HoneyToken, events []kubernetesAu
 				continue
 			}
 			ref := e.ObjectRef
-			if ref == nil || ref.Resource != "secrets" || ref.APIGroup != "" || ref.Namespace != d.K8sNamespace {
+			if ref == nil || ref.Resource != "secrets" || ref.APIGroup != "" {
+				continue
+			}
+			// C0323: a list or watch of Secrets across every namespace reads
+			// every decoy's token Secret too.
+			clusterWide := ref.Namespace == "" && ref.Name == "" && (e.Verb == "list" || e.Verb == "watch")
+			if ref.Namespace != d.K8sNamespace && !clusterWide {
 				continue
 			}
 			if e.ResponseStatus != nil && e.ResponseStatus.Code == http.StatusNotFound {
@@ -331,6 +343,22 @@ func matchKubernetesDecoyEvents(decoys []store.HoneyToken, events []kubernetesAu
 		}
 	}
 	return hits
+}
+
+// coalesceKubernetesDecoyHits keeps the first hit for each decoy and reader.
+func coalesceKubernetesDecoyHits(hits []kubernetesDecoyHit) []kubernetesDecoyHit {
+	type key struct{ decoy, reader string }
+	seen := map[key]bool{}
+	out := make([]kubernetesDecoyHit, 0, len(hits))
+	for _, h := range hits {
+		k := key{h.decoyID, h.reader}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, h)
+	}
+	return out
 }
 
 // boundedAuditText keeps at most n bytes of printable text from an audit
@@ -379,8 +407,11 @@ func (a *API) reportKubernetesAuditEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	report := kubernetesAuditReport{Events: len(batch.Items)}
-	for _, hit := range matchKubernetesDecoyEvents(decoys, batch.Items) {
-		report.Matched++
+	hits := matchKubernetesDecoyEvents(decoys, batch.Items)
+	report.Matched = len(hits)
+	// C0324: one recorded event per decoy and reader in a batch, so a client
+	// repeating refused reads cannot append one event per audit event.
+	for _, hit := range coalesceKubernetesDecoyHits(hits) {
 		if err := a.orch.RecordKubernetesDecoyEvent(r.Context(), tenantID, hit.decoyID, hit.reader, hit.method, hit.requestURI); err != nil {
 			// The API server sends the batch again on an error; an alert
 			// already queued for a reader is not queued twice.

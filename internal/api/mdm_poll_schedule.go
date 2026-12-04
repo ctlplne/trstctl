@@ -4,7 +4,9 @@ package api
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -112,7 +114,7 @@ func (a *API) putMDMPollSchedule(w http.ResponseWriter, r *http.Request) {
 		if which != mdm.MDMIntune && which != mdm.MDMJamf {
 			return 0, nil, errStatus(http.StatusBadRequest, "mdm must be intune or jamf")
 		}
-		if err := requireAbsoluteURL(body.BaseURL, "base_url"); err != nil {
+		if err := requireMDMBaseURL(body.BaseURL); err != nil {
 			return 0, nil, err
 		}
 		if !strings.HasPrefix(strings.TrimSpace(body.TokenRef), "secret://") {
@@ -271,4 +273,30 @@ func mdmPollScheduleFrom(s store.MDMPollSchedule, found bool) mdmPollScheduleRes
 		out.LastRunAt = s.LastRunAt.UTC().Format(time.RFC3339)
 	}
 	return out
+}
+
+// requireMDMBaseURL (C0334): the relay sends the MDM bearer, or the token it
+// exchanges for Microsoft Graph, to base_url on every poll, so the URL must be
+// https with a host and no userinfo, query or fragment. A literal loopback host
+// may use http as a local stand-in.
+func requireMDMBaseURL(value string) error {
+	if err := requireAbsoluteURL(value, "base_url"); err != nil {
+		return err
+	}
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || u.Hostname() == "" {
+		return errStatus(http.StatusBadRequest, "base_url must be an absolute URL with a host")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return errStatus(http.StatusBadRequest, "base_url must not carry credentials, a query or a fragment")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if host := u.Hostname(); host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback() {
+			return nil
+		}
+	}
+	return errStatus(http.StatusBadRequest, "base_url must use https: the relay sends the MDM token with every poll")
 }

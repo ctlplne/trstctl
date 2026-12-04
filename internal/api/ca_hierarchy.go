@@ -462,6 +462,10 @@ type CALeafEvaluation struct {
 	Reason              string `json:"reason,omitempty"`
 	CAID                string `json:"ca_id"`
 	EffectiveTTLSeconds int64  `json:"effective_ttl_seconds,omitempty"`
+	// StateConflict marks a refusal that comes from the authority's state (a
+	// revoked or retired CA) rather than from the request: issuance answers
+	// 409 for it, not 400.
+	StateConflict bool `json:"-"`
 }
 
 type CAIssuedIntermediate struct {
@@ -892,6 +896,9 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		if !evaluation.Allowed {
+			if evaluation.StateConflict {
+				return 0, nil, errStatus(http.StatusConflict, evaluation.Reason)
+			}
 			return 0, nil, errStatus(http.StatusBadRequest, evaluation.Reason)
 		}
 		intent := &ApprovalIntent{

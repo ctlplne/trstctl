@@ -383,6 +383,11 @@ func (a *API) createComplianceReportSchedule(w http.ResponseWriter, r *http.Requ
 		if blockers := a.complianceReportDispatchBlockers(ctx, tenantID, normalized.Dispatch); len(blockers) != 0 {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, strings.Join(blockers, " "))
 		}
+		if *normalized.Enabled {
+			if err := a.requireReportScheduleCapacity(ctx, tenantID, normalized.ReportType); err != nil {
+				return 0, nil, err
+			}
+		}
 		sched, err := a.orch.UpsertComplianceReportSchedule(ctx, tenantID, store.ComplianceReportSchedule{
 			Framework: normalized.Framework, Name: normalized.Name, ReportType: normalized.ReportType,
 			IntervalSeconds: normalized.IntervalSeconds, Enabled: *normalized.Enabled,
@@ -575,6 +580,9 @@ func (a *API) setComplianceReportScheduleEnabled(w http.ResponseWriter, r *http.
 			if blockers := a.complianceReportBlockers(); len(blockers) != 0 {
 				return 0, nil, errStatus(http.StatusServiceUnavailable, strings.Join(blockers, " "))
 			}
+			if err := a.requireReportScheduleCapacity(ctx, tenantID, current.ReportType); err != nil {
+				return 0, nil, err
+			}
 		}
 		current.Enabled = enabled
 		updated, err := a.orch.UpsertComplianceReportSchedule(ctx, tenantID, current)
@@ -719,4 +727,52 @@ func toComplianceReportScheduleResponse(s store.ComplianceReportSchedule) compli
 		Delivery: s.Delivery, RecipientRef: s.RecipientRef, Dispatch: s.Dispatch, NextRunAt: s.NextRunAt,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
+}
+
+// Per-tenant caps on enabled report schedules (C0322). An audit_summary run
+// replays the event stream, so it has the tighter cap.
+const (
+	maxEnabledReportSchedulesPerTenant = 100
+	maxEnabledAuditSummarySchedules    = 10
+)
+
+// reportScheduleCapExceeded reports whether enabling one more schedule of
+// reportType would pass a cap, given the tenant's current schedules.
+func reportScheduleCapExceeded(existing []store.ComplianceReportSchedule, reportType string) bool {
+	total, sameType := 0, 0
+	for _, s := range existing {
+		if !s.Enabled {
+			continue
+		}
+		total++
+		if s.ReportType == reportType {
+			sameType++
+		}
+	}
+	if total >= maxEnabledReportSchedulesPerTenant {
+		return true
+	}
+	return reportType == "audit_summary" && sameType >= maxEnabledAuditSummarySchedules
+}
+
+func (a *API) requireReportScheduleCapacity(ctx context.Context, tenantID, reportType string) error {
+	var all []store.ComplianceReportSchedule
+	after := store.ZeroUUID
+	for page := 0; page < 20; page++ {
+		got, err := a.store.ListComplianceReportSchedulesPage(ctx, tenantID, after, 200)
+		if err != nil {
+			return err
+		}
+		all = append(all, got...)
+		if len(got) < 200 {
+			break
+		}
+		after = got[len(got)-1].ID
+	}
+	if reportScheduleCapExceeded(all, reportType) {
+		return errStatus(http.StatusConflict, fmt.Sprintf(
+			"this tenant already runs the most enabled report schedules allowed (%d in all, %d audit_summary); pause one before enabling another",
+			maxEnabledReportSchedulesPerTenant, maxEnabledAuditSummarySchedules))
+	}
+	return nil
 }

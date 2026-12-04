@@ -209,11 +209,20 @@ func (a *API) planSecretMigration(ctx context.Context, tenantID string, req *sec
 		dest.Members[m.Subject] = secretmigrate.Member{Role: m.Role, Environments: m.Environments}
 	}
 	for _, o := range parsed.Objects {
-		if rec, err := a.secrets.be.Store.GetSecret(ctx, tenantID, o.Name); err == nil {
-			dest.Versions[o.Name] = rec.Version
-		} else if !errors.Is(err, store.ErrSecretNotFound) {
+		// C0345: a secret the caller may not read is not looked up, so its
+		// existence and version never reach the assessment.
+		version, found, err := existingSecretVersion(o.Name,
+			func(name string) (bool, error) { return a.secretScopeAllows(ctx, tenantID, name, false) },
+			func(name string) (int, error) {
+				rec, err := a.secrets.be.Store.GetSecret(ctx, tenantID, name)
+				return rec.Version, err
+			})
+		if err != nil {
 			parsed.Wipe()
 			return nil, secretmigrate.Assessment{}, "", err
+		}
+		if found {
+			dest.Versions[o.Name] = version
 		}
 	}
 	dest.Exists = func(name string) bool {
@@ -247,6 +256,33 @@ func (a *API) planSecretMigration(ctx context.Context, tenantID string, req *sec
 			blockObject(&plan, i, "migration "+writer+" still has its export's system writing this secret")
 		}
 	}
+	// C0346: a translated grant into a restricted environment the assessor
+	// could not grant directly is held for review, so re-assessing a run
+	// cannot smuggle membership past the environment's own gate.
+	for i := range plan.Permissions {
+		perm := &plan.Permissions[i]
+		if perm.Status != secretmigrate.PermissionTranslated {
+			continue
+		}
+		envs := append([]string{perm.Environment}, perm.Environments...)
+		for _, env := range envs {
+			if env == "" || !dest.Environments[env].Restricted {
+				continue
+			}
+			ok, err := a.secretScopeAllows(ctx, tenantID, req.Project+"/"+env+"/__migration_scope__", true)
+			if err != nil {
+				parsed.Wipe()
+				return nil, secretmigrate.Assessment{}, "", err
+			}
+			if !ok {
+				perm.Status, perm.Role, perm.Environments = secretmigrate.PermissionHeld, "", nil
+				perm.Reason = "the assessor may not grant access to restricted environment " + env + "; review it"
+				plan.Counts.Translated--
+				plan.Counts.Held++
+				break
+			}
+		}
+	}
 	input := secretmigrate.DigestInput(plan, parsed)
 	defer secret.Wipe(input)
 	mac, err := a.secrets.be.CommandMAC([]byte("trstctl.api.secret-migration-plan.v1"), append([]byte(tenantID+"\x00"), input...))
@@ -257,6 +293,37 @@ func (a *API) planSecretMigration(ctx context.Context, tenantID string, req *sec
 	digest := hex.EncodeToString(mac)
 	secret.Wipe(mac)
 	return parsed, plan, digest, nil
+}
+
+// existingSecretVersion returns the stored version of name when the caller may
+// read it, and found=false (without a lookup) when it may not.
+func existingSecretVersion(name string, canRead func(string) (bool, error), get func(string) (int, error)) (version int, found bool, err error) {
+	allowed, err := canRead(name)
+	if err != nil || !allowed {
+		return 0, false, err
+	}
+	version, err = get(name)
+	if errors.Is(err, store.ErrSecretNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return version, true, nil
+}
+
+// requireMigrationReassessor (C0346): replacing a run's assessment replaces the
+// grants an access:write admin will later apply, so only the run's creator or
+// an access:write holder may re-assess it.
+func requireMigrationReassessor(ctx context.Context, tenantID string, run store.SecretMigration) error {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if principal.Subject != "" && principal.Subject == run.CreatedBy {
+		return nil
+	}
+	if principal.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "only the run's creator or an access:write holder may re-assess it")
 }
 
 func blockObject(plan *secretmigrate.Assessment, i int, reason string) {
@@ -293,6 +360,9 @@ func (a *API) assessSecretMigration(w http.ResponseWriter, r *http.Request) {
 			}
 			if run.Project != req.Project || (run.State != store.SecretMigrationAssessed && run.State != store.SecretMigrationStaged) {
 				return 0, nil, errStatus(http.StatusConflict, "a run is re-assessed for the same project while it is assessed or staged")
+			}
+			if err := requireMigrationReassessor(ctx, tenantID, run); err != nil {
+				return 0, nil, err
 			}
 			status = http.StatusOK
 		} else {
