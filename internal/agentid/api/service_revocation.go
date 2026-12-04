@@ -59,6 +59,7 @@ func (s *service) RevocationEvidence(ctx context.Context, tenantID, directiveID 
 		return RevocationEvidenceResponse{}, err
 	}
 	resp.JobCount = len(jobs)
+	resp.NoMatch = revocationNoMatch(dir.Terminal, len(jobs))
 	for _, j := range jobs {
 		eff, found, err := s.repo.FetchEffect(ctx, tenantID, directiveID, j.IdempotencyKey)
 		if err != nil {
@@ -103,4 +104,11 @@ func (s *service) RevocationEvidence(ctx context.Context, tenantID, directiveID 
 		return RevocationEvidenceResponse{}, fmt.Errorf("%w: event log is unavailable", ErrEvidenceUnverifiable)
 	}
 	return resp, nil
+}
+
+// revocationNoMatch reports a recorded directive that enqueued no job and is
+// not terminal: its subject matched nothing, so the operator holds a receipt
+// that revoked nothing (C0054).
+func revocationNoMatch(terminal bool, jobCount int) bool {
+	return !terminal && jobCount == 0
 }

@@ -176,9 +176,13 @@ type IncompleteJobsResponse struct {
 // is still draining. The Artifact is the encoded AggregateEvidence a relying party verifies
 // offline with VerifyAggregateOffline and the separately published evidence-key pin.
 type RevocationEvidenceResponse struct {
-	DirectiveID     string   `json:"directive_id"`
-	Terminal        bool     `json:"terminal"`
-	JobCount        int      `json:"job_count"`
+	DirectiveID string `json:"directive_id"`
+	Terminal    bool   `json:"terminal"`
+	JobCount    int    `json:"job_count"`
+	// NoMatch is true when the directive found no credential to revoke: its
+	// subject matched no delegator, delegate, credential or record, so
+	// "revoked" would be vacuous (C0054). Re-check the subject.
+	NoMatch         bool     `json:"no_match,omitempty"`
 	Missing         []string `json:"missing,omitempty"`
 	EvidenceDigests [][]byte `json:"evidence_digests,omitempty"`
 	Artifact        []byte   `json:"artifact,omitempty"`
@@ -932,6 +936,7 @@ func baseSchemas() map[string]*api.Schema {
 			"directive_id":     api.StringSchema(),
 			"terminal":         api.BooleanSchema(),
 			"job_count":        api.IntegerSchema(),
+			"no_match":         api.BooleanSchema(),
 			"missing":          api.ArraySchema(api.StringSchema()),
 			"evidence_digests": api.ArraySchema(api.StringSchema()),
 			"artifact":         api.StringSchema(), // base64-encoded aggregate evidence artifact
