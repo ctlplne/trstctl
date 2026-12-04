@@ -169,6 +169,13 @@ func attachAgentDelegation(cfg *config.Config, log *slog.Logger, deps *server.De
 		// (INV-A10 zero removal); this only adds seams, removes nothing.
 		deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory, agentapi.NewAPIOptionsFactory())
 		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, agentorch.NewLicensedOutboxFactory())
+		// C0284: the periodic follow-on sweep re-chases every recent revocation
+		// directive, including zero-job and terminal ones.
+		if sweeper, err := agentorch.NewFollowOnSweeper(deps.Store, deps.Log, 0, log); err == nil {
+			deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, sweeper)
+		} else if log != nil {
+			log.Warn("agent delegation follow-on sweep not attached", "error", err)
+		}
 		if log != nil {
 			log.Info("agent delegation attached")
 		}

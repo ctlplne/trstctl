@@ -353,16 +353,17 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
 - The offline relying-party verifier requires an expiry on every carriage form: a signed
   token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,
   and a caller-supplied window can only narrow the credential's own.
-- Chain-bound issuance is evaluated by the built-in default-allow policy engine unless the server supplies a lifecycle policy engine in the licensed outbox dependencies (`LicensedOutboxDeps.PolicyEngine`, C0052), and not by tenant policy versions otherwise, and the broker policy now also sees the attested subject, selectors and requester (C0052, N0252). A credential recorded while a revocation directive was being written gets its own revocation job once its events are appended (C0284).
+- Chain-bound issuance is evaluated by the built-in default-allow policy engine unless the server supplies a lifecycle policy engine in the licensed outbox dependencies (`LicensedOutboxDeps.PolicyEngine`, C0052), and not by tenant policy versions otherwise, and the broker policy now also sees the attested subject, selectors and requester (C0052, N0252). A credential recorded while a revocation directive was being written gets its own revocation job once its events are appended (C0284). A revocation request also records a pending-revocation marker in the same transaction that queues the cascade, so new issuance for that subject is refused as soon as the request returns, before the cascade worker has run; the marker is permanent. A background sweep, once a minute, re-checks every revocation made within the last hour (the longest an agent credential can live), including ones with no jobs or already finished, and gives any credential recorded since its own revocation job (C0284).
 - Provisioning-gated: the routes attach in every build, but a chain-bound request
   is refused until the signer trust floors above are provisioned.
 - A chain-bound request must name the head record's delegate as `agent_id`, and any
   `resource_values` must equal the head authority's resource selectors (omit them to use
   the head's). A revocation `subject` may be a party id, a credential id or a delegation
   record digest; one that matches nothing is still acknowledged with no credentials
-  revoked. Two limits remain today: chain-bound issuance runs the built-in policy default
-  rather than a tenant policy module, and a credential minted while a revocation directive
-  is still being written can stay active until its short expiry.
+  revoked. One limit remains today: chain-bound issuance runs the built-in policy default
+  rather than a tenant policy module. A credential minted at the instant of a revocation is
+  caught by the follow-on passes and the periodic sweep, and new issuance is refused as
+  soon as the revocation request returns.
 - The TTL ceiling is sub-hour by design and also ends at the earliest record or
   conferred-authority expiry. A request above it or already expired is refused.
   A request without an explicit expiry receives a conservative lifetime within

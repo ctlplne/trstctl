@@ -902,7 +902,9 @@ func (r *Repo) RecordDigestUnderRevocationDirective(ctx context.Context, tenantI
 			`SELECT EXISTS (
 			     SELECT 1
 			       FROM agent_delegation_records r
-			       JOIN agent_revocation_directives d
+			       JOIN (SELECT tenant_id, subject_id FROM agent_revocation_directives
+			             UNION
+			             SELECT tenant_id, subject_id FROM agent_revocation_pending) d
 			         ON d.tenant_id = r.tenant_id
 			        AND d.subject_id IN (r.delegator_id, r.delegate_id)
 			      WHERE r.tenant_id = current_setting('trstctl.tenant_id')::uuid
@@ -917,12 +919,18 @@ func (r *Repo) RecordDigestUnderRevocationDirective(ctx context.Context, tenantI
 
 // SubjectHasRevocationDirective checks the signed subject independently of record
 // projection timing. It stays true after cascade terminal and is tenant scoped by RLS.
+// A pending marker written by the revoke API (C0284) counts the same as a directive,
+// so issuance is refused as soon as the API accepts the revocation.
 func (r *Repo) SubjectHasRevocationDirective(ctx context.Context, tenantID, subjectID string) (bool, error) {
 	var active bool
 	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT EXISTS (
 			     SELECT 1 FROM agent_revocation_directives
+			      WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
+			        AND subject_id = $1
+			     UNION ALL
+			     SELECT 1 FROM agent_revocation_pending
 			      WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
 			        AND subject_id = $1
 			 )`, subjectID).Scan(&active)
@@ -981,7 +989,9 @@ func (r *Repo) RevokedSubjectRecords(ctx context.Context, tenantID string) ([]Re
 	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT DISTINCT d.subject_id, r.delegator_id, r.delegate_id, r.encoded
-			   FROM agent_revocation_directives d
+			   FROM (SELECT tenant_id, subject_id FROM agent_revocation_directives
+			         UNION
+			         SELECT tenant_id, subject_id FROM agent_revocation_pending) d
 			   JOIN agent_delegation_records r
 			     ON r.tenant_id = d.tenant_id
 			    AND d.subject_id IN (r.delegator_id, r.delegate_id)
@@ -1001,6 +1011,61 @@ func (r *Repo) RevokedSubjectRecords(ctx context.Context, tenantID string) ([]Re
 	})
 	if err != nil {
 		return nil, fmt.Errorf("agid store: revoked subject key read: %w", err)
+	}
+	return out, nil
+}
+
+// InsertPendingRevocationTx records, inside the caller's tenant transaction, that a
+// revocation of subjectID was accepted but its cascade directive may not exist yet
+// (C0284). The revoke API calls it in the same transaction as the outbox enqueue.
+// It is idempotent on the directive id. The marker is permanent: it is never deleted,
+// because revoking a subject is permanent and the gate answer must not change when
+// the cascade later writes its own directive row.
+func (r *Repo) InsertPendingRevocationTx(ctx context.Context, tx pgx.Tx, directiveID, subjectID, reason string) error {
+	if directiveID == "" || subjectID == "" {
+		return errors.New("agid store: pending revocation requires a directive id and subject")
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO agent_revocation_pending (tenant_id, directive_id, subject_id, reason)
+		 VALUES (current_setting('trstctl.tenant_id')::uuid, $1, $2, $3)
+		 ON CONFLICT (tenant_id, directive_id) DO NOTHING`,
+		directiveID, subjectID, reason); err != nil {
+		return fmt.Errorf("agid store: insert pending revocation: %w", err)
+	}
+	return nil
+}
+
+// RecentRevocationDirectiveIDs returns up to limit directive ids created at or after
+// since, newest first, tenant scoped by RLS. It includes terminal and zero-job
+// directives: the periodic follow-on sweep (C0284) must keep covering them for the
+// maximum credential lifetime.
+func (r *Repo) RecentRevocationDirectiveIDs(ctx context.Context, tenantID string, since time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	var out []string
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT directive_id FROM agent_revocation_directives
+			  WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
+			    AND created_at >= $1
+			  ORDER BY created_at DESC, directive_id DESC
+			  LIMIT $2`, since, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("agid store: recent revocation directives: %w", err)
 	}
 	return out, nil
 }

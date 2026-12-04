@@ -363,6 +363,14 @@ func (s *service) Revoke(ctx context.Context, tenantID string, req RevokeRequest
 	}
 	if s.store != nil && s.outbox != nil {
 		if err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			// C0284: the pending marker commits with the outbox job, so the issuance
+			// gate refuses this subject as soon as the API returns, not when the
+			// cascade worker later writes its directive row.
+			if s.repo != nil {
+				if err := s.repo.InsertPendingRevocationTx(ctx, tx, directiveID, req.Subject, req.Reason); err != nil {
+					return err
+				}
+			}
 			_, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 				TenantID: tenantID, Destination: RevocationDirectiveDestination,
 				IdempotencyKey: directiveID, Payload: payload,

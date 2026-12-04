@@ -215,6 +215,8 @@ var Inventory = []Constructor{
 	{Pkg: "internal/agentid/revoke", Name: "NewDirectiveRevocationReader", File: "internal/agentid/revoke/refuse_active.go", Tier: TierRequired, SeededVia: "orchestrator issuance worker (per-hop non-revocation reader)"},
 	{Pkg: "internal/agentid/revoke", Name: "NewTerminalTransition", File: "internal/agentid/revoke/terminal.go", Tier: TierRequired, SeededVia: "orchestrator revocation worker (terminal transition)"},
 
+	{Pkg: "internal/agentid/orchestrator", Name: "NewFollowOnSweeper", File: "internal/agentid/orchestrator/sweep.go", Tier: TierRequired, SeededVia: "cmd/trstctl attachAgentDelegation (periodic follow-on sweep background worker)"},
+
 	// ---- verify (AGID-09): DEFERRED external RP SDK (AGID-claim-28) --------------------
 	{Pkg: "internal/agentid/verify", Name: "NewLocalPolicy", File: "internal/agentid/verify/helpers.go", Tier: TierDeferred, SeededVia: "external relying-party SDK (no in-repo control-plane caller by design)"},
 }
