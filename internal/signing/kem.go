@@ -159,6 +159,9 @@ func (s *Server) ZeroizeKey(ctx context.Context, req *signerpb.ZeroizeKeyRequest
 	if err := refuseReservedAttestationHandle(req.GetHandle()); err != nil {
 		return nil, err
 	}
+	if err := s.authorizeLifecycle(ctx, req.GetHandle(), lifecycleZeroize, ""); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	custody := s.kemCustody
 	s.mu.Unlock()
@@ -167,8 +170,7 @@ func (s *Server) ZeroizeKey(ctx context.Context, req *signerpb.ZeroizeKeyRequest
 			return nil, status.Errorf(codes.Internal, "zeroize KEM key: %v", err)
 		}
 	}
-	_, err := s.DestroyKey(ctx, &signerpb.DestroyKeyRequest{Handle: &signerpb.KeyHandle{Id: req.GetHandle()}})
-	if err != nil {
+	if err := s.destroyKeyHandle(ctx, req.GetHandle()); err != nil {
 		return nil, err
 	}
 	return &signerpb.ZeroizeKeyResponse{}, nil
@@ -220,6 +222,10 @@ func (c *Client) VerifyDataKey(ctx context.Context, handle string, kemCiphertext
 // ZeroizeKey asks the signer to zeroize a KEM or signing key handle. It is
 // idempotent for unknown handles.
 func (c *Client) ZeroizeKey(ctx context.Context, handle string) error {
-	_, err := c.svc.ZeroizeKey(ctx, &signerpb.ZeroizeKeyRequest{Handle: handle})
+	ctx, err := c.withLifecycleToken(ctx, handle, lifecycleZeroize, "")
+	if err != nil {
+		return err
+	}
+	_, err = c.svc.ZeroizeKey(ctx, &signerpb.ZeroizeKeyRequest{Handle: handle})
 	return err
 }

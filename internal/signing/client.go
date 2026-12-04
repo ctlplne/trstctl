@@ -33,6 +33,8 @@ type Client struct {
 	// signer's own work, its journal fsyncs included (measurement only: the
 	// perf harness's per-request breakdown, CI-L37).
 	rpcObserver atomic.Pointer[func(method string, d time.Duration)]
+	// lifecycle mints the destroy/zeroize/revoke authorization (C0518).
+	lifecycle atomic.Pointer[SignTokenProvider]
 }
 
 // ObserveRPCs has every later RPC on this connection report its method and wall
@@ -591,6 +593,10 @@ func (c *Client) SignerForHandleWithPurpose(ctx context.Context, handle string, 
 // the revocation that holds, which is the first one for the handle, and the
 // revoked key's PKIX public key.
 func (c *Client) RevokeKey(ctx context.Context, handle, operationID, reason string) (KeyRevocation, []byte, error) {
+	ctx, err := c.withLifecycleToken(ctx, handle, lifecycleRevoke, operationID)
+	if err != nil {
+		return KeyRevocation{}, nil, err
+	}
 	resp, err := c.svc.RevokeKey(ctx, &signerpb.RevokeKeyRequest{
 		Handle: &signerpb.KeyHandle{Id: handle}, OperationId: operationID, Reason: reason,
 	})
@@ -777,6 +783,10 @@ func (r *RemoteSigner) signDigest(operationID string, message, digest []byte, op
 
 // Destroy asks the signer to zeroize and forget the key.
 func (r *RemoteSigner) Destroy(ctx context.Context) error {
-	_, err := r.client.svc.DestroyKey(ctx, &signerpb.DestroyKeyRequest{Handle: r.handle})
+	ctx, err := r.client.withLifecycleToken(ctx, r.handle.GetId(), lifecycleDestroy, "")
+	if err != nil {
+		return err
+	}
+	_, err = r.client.svc.DestroyKey(ctx, &signerpb.DestroyKeyRequest{Handle: r.handle})
 	return err
 }

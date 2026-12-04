@@ -41,3 +41,18 @@ func (s *Server) InsertPlainKeyForTest(handle string, alg crypto.Algorithm) (cry
 	s.mu.Unlock()
 	return ls.Public(), nil
 }
+
+type replayProvider struct {
+	inner SignTokenProvider
+	tuple crypto.SignIntent
+}
+
+func (r replayProvider) Authorize(crypto.SignIntent) ([]byte, error) {
+	return r.inner.Authorize(r.tuple)
+}
+
+// LifecycleReplayForTest returns a provider that always mints the token for one fixed
+// (handle, operation, operation id), whatever the call asks for (C0518).
+func LifecycleReplayForTest(inner SignTokenProvider, handle, operation, operationID string) SignTokenProvider {
+	return replayProvider{inner: inner, tuple: lifecycleIntent(handle, operation, operationID)}
+}

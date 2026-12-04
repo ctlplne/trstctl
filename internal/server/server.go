@@ -1353,6 +1353,13 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		return nil, fmt.Errorf("server: %w", err)
 	}
 	warnRetiredOutboundEnvCredentialRefs(d.Logger, d.LegacyOutboundEnvCredentialRefs, outboundCredentials)
+	if tp := resolveSignTokenProvider(d); tp != nil && d.Signer != nil {
+		if c := d.Signer.Client(); c != nil {
+			// The signer wants this authorization to destroy, zeroize or revoke a
+			// dual-control or hierarchy key (C0518).
+			c.SetLifecycleTokenProvider(tp)
+		}
+	}
 	s = &Server{
 		metricsTokenDigest:        append([]byte(nil), d.MetricsTokenDigest...),
 		tenantServiceCheck:        d.TenantServiceCheck,

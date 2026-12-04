@@ -157,7 +157,7 @@ func (ks *KeyStore) IsRevoked(handle string) (bool, error) {
 
 // RevokeKey revokes a key handle. The first revocation holds: a redelivered or
 // repeated request reads back the original operation, reason and time.
-func (s *Server) RevokeKey(_ context.Context, req *signerpb.RevokeKeyRequest) (*signerpb.RevokeKeyResponse, error) {
+func (s *Server) RevokeKey(ctx context.Context, req *signerpb.RevokeKeyRequest) (*signerpb.RevokeKeyResponse, error) {
 	if req.GetHandle() == nil || req.GetHandle().GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing key handle")
 	}
@@ -166,6 +166,9 @@ func (s *Server) RevokeKey(_ context.Context, req *signerpb.RevokeKeyRequest) (*
 	}
 	handle := req.GetHandle().GetId()
 	if err := refuseReservedAttestationHandle(handle); err != nil {
+		return nil, err
+	}
+	if err := s.authorizeLifecycle(ctx, handle, lifecycleRevoke, req.GetOperationId()); err != nil {
 		return nil, err
 	}
 	record := KeyRevocation{OperationID: req.GetOperationId(), Reason: req.GetReason(), RevokedAt: time.Now().UTC().Unix()}

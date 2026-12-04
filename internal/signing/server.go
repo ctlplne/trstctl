@@ -534,6 +534,12 @@ func (s *Server) DestroyKey(ctx context.Context, req *signerpb.DestroyKeyRequest
 	if h == nil || h.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "missing key handle")
 	}
+	if err := refuseReservedAttestationHandle(h.GetId()); err != nil {
+		return nil, err
+	}
+	if err := s.authorizeLifecycle(ctx, h.GetId(), lifecycleDestroy, ""); err != nil {
+		return nil, err
+	}
 	if err := s.destroyKeyHandle(ctx, h.GetId()); err != nil {
 		return nil, err
 	}

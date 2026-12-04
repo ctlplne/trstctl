@@ -4,6 +4,7 @@ package signing
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -151,7 +153,7 @@ func TestDestructionFencesAStagedImportBeforeAnyKeyIsPublished(t *testing.T) {
 		t.Fatalf("expected an interrupted import, got %v", err)
 	}
 	f.store.beforeHierarchyFileSync = nil
-	if _, err := f.signer.DestroyKey(t.Context(), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
+	if _, err := f.signer.DestroyKey(f.lifecycleCtx(t, handle.Id, lifecycleDestroy, ""), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
 		t.Fatal(err)
 	}
 	assertImportName(t, f.store, handle.Id+destroyedKeyFileExt, true)
@@ -187,7 +189,7 @@ func TestFirstRevocationFencesAnInterruptedImportWithoutUnsealingIt(t *testing.T
 	trap := &custodyReadTrap{KeyWrapper: f.store.wrapper}
 	f.store.wrapper = trap
 	revoke := &signerpb.RevokeKeyRequest{Handle: handle, OperationId: "first", Reason: "key_compromise"}
-	response, err := f.signer.RevokeKey(t.Context(), revoke)
+	response, err := f.signer.RevokeKey(f.lifecycleCtx(t, revoke.GetHandle().GetId(), lifecycleRevoke, revoke.GetOperationId()), revoke)
 	if err != nil || trap.opens != 0 || !bytes.Equal(response.GetPublicKey(), f.policy.ExpectedPublicKey) {
 		t.Fatalf("revocation failed to fence and read public state without opening a private key: calls=%d, err=%v", trap.opens, err)
 	}
@@ -215,11 +217,11 @@ func TestAnUnavailableImportPublicHeaderDoesNotBlockRevocation(t *testing.T) {
 	trap := &custodyReadTrap{KeyWrapper: f.store.wrapper}
 	f.store.wrapper = trap
 	revoke := &signerpb.RevokeKeyRequest{Handle: handle, OperationId: "first", Reason: "key_compromise"}
-	result, err := f.signer.RevokeKey(t.Context(), revoke)
+	result, err := f.signer.RevokeKey(f.lifecycleCtx(t, revoke.GetHandle().GetId(), lifecycleRevoke, revoke.GetOperationId()), revoke)
 	if err != nil || result.GetOperationId() != "first" || len(result.GetPublicKey()) != 0 || trap.opens != 0 {
 		t.Fatalf("failed to fence unreadable key, private opens=%d: %v", trap.opens, err)
 	}
-	if retry, err := f.signer.RevokeKey(t.Context(), revoke); err != nil || !proto.Equal(retry, result) || trap.opens != 0 {
+	if retry, err := f.signer.RevokeKey(f.lifecycleCtx(t, revoke.GetHandle().GetId(), lifecycleRevoke, revoke.GetOperationId()), revoke); err != nil || !proto.Equal(retry, result) || trap.opens != 0 {
 		t.Fatalf("could not recover first revoke without a private read: %v", err)
 	}
 	if _, err := f.signer.ImportWrappedKeyV2(t.Context(), req); status.Code(err) != codes.FailedPrecondition {
@@ -630,20 +632,20 @@ func TestHierarchyPublicationGuardOrdersDestructionAcrossReplicas(t *testing.T) 
 	case <-time.After(10 * time.Second):
 		t.Fatal("publisher did not reach the guarded boundary")
 	}
-	if _, err := replica.DestroyKey(t.Context(), &signerpb.DestroyKeyRequest{Handle: handle}); status.Code(err) != codes.Unavailable {
+	if _, err := replica.DestroyKey(f.lifecycleCtx(t, handle.Id, lifecycleDestroy, ""), &signerpb.DestroyKeyRequest{Handle: handle}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("destruction did not defer to the active publisher: %v", err)
 	}
 	if _, err := replica.GenerateKey(t.Context(), &signerpb.GenerateKeyRequest{RequestedId: handle.Id, Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("generic generation did not defer to the active publisher: %v", err)
 	}
-	if _, err := replica.RevokeKey(t.Context(), &signerpb.RevokeKeyRequest{Handle: handle, OperationId: "revoke", Reason: "key_compromise"}); status.Code(err) != codes.Unavailable {
+	if _, err := replica.RevokeKey(f.lifecycleCtx(t, handle.Id, lifecycleRevoke, "revoke"), &signerpb.RevokeKeyRequest{Handle: handle, OperationId: "revoke", Reason: "key_compromise"}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("revocation did not defer to the active publisher: %v", err)
 	}
 	release <- struct{}{}
 	if err := <-result; status.Code(err) != codes.Internal {
 		t.Fatalf("interrupted publisher returned %v", err)
 	}
-	if _, err := replica.DestroyKey(t.Context(), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
+	if _, err := replica.DestroyKey(f.lifecycleCtx(t, handle.Id, lifecycleDestroy, ""), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
 		t.Fatal(err)
 	}
 	assertImportName(t, f.store, handle.Id+keyFileExt, false)
@@ -673,7 +675,7 @@ func TestTerminalHierarchyMarkersCompleteInterruptedCleanup(t *testing.T) {
 			t.Fatalf("import acknowledged before retiring its staged preparation: %v", err)
 		}
 		revoke := &signerpb.RevokeKeyRequest{Handle: handle, OperationId: "first", Reason: "key_compromise"}
-		if result, err := f.signer.RevokeKey(t.Context(), revoke); result != nil || status.Code(err) != codes.Internal {
+		if result, err := f.signer.RevokeKey(f.lifecycleCtx(t, revoke.GetHandle().GetId(), lifecycleRevoke, revoke.GetOperationId()), revoke); result != nil || status.Code(err) != codes.Internal {
 			t.Fatalf("revocation acknowledged before retiring the staged preparation: %v", err)
 		}
 		mark, found, err := f.store.Revocation(handle.Id)
@@ -688,7 +690,7 @@ func TestTerminalHierarchyMarkersCompleteInterruptedCleanup(t *testing.T) {
 		}
 		f.store.beforeHierarchyUnlink = nil
 		revoke.OperationId, revoke.Reason = "second", "cessation_of_operation"
-		result, err := f.signer.RevokeKey(t.Context(), revoke)
+		result, err := f.signer.RevokeKey(f.lifecycleCtx(t, revoke.GetHandle().GetId(), lifecycleRevoke, revoke.GetOperationId()), revoke)
 		if err != nil || result.GetOperationId() != mark.OperationID || result.GetReason() != mark.Reason ||
 			result.GetRevokedAtUnix() != mark.RevokedAt || !bytes.Equal(result.GetPublicKey(), f.policy.ExpectedPublicKey) {
 			t.Fatal("revocation retry lost the first result", err)
@@ -707,7 +709,7 @@ func TestTerminalHierarchyMarkersCompleteInterruptedCleanup(t *testing.T) {
 		if err := os.WriteFile(marker, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.signer.DestroyKey(t.Context(), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
+		if _, err := f.signer.DestroyKey(f.lifecycleCtx(t, handle.Id, lifecycleDestroy, ""), &signerpb.DestroyKeyRequest{Handle: handle}); err != nil {
 			t.Fatal(err)
 		}
 		root, err := os.OpenRoot(f.store.dir)
@@ -725,4 +727,15 @@ func TestTerminalHierarchyMarkersCompleteInterruptedCleanup(t *testing.T) {
 			t.Fatalf("import passed a destroyed handle fence: %v", err)
 		}
 	})
+}
+
+// lifecycleCtx carries the control plane's bound lifecycle token (C0518): an
+// imported CA key is dual-control, so a bare destroy or revoke is refused.
+func (f *importRecoveryFixture) lifecycleCtx(t *testing.T, handle, operation, operationID string) context.Context {
+	t.Helper()
+	token, err := f.authorizer.Authorize(lifecycleIntent(handle, operation, operationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return metadata.NewIncomingContext(t.Context(), metadata.Pairs(mdLifecycleAuth, string(token)))
 }
