@@ -224,7 +224,7 @@ func (c *TicketCloser) Sweep(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	share := (limit + len(pairs) - 1) / len(pairs)
-	start := int((c.cursor.Add(1) - 1) % uint64(len(pairs)))
+	start := int((c.cursor.Add(1) - 1) % uint64(len(pairs))) // #nosec G115 -- the remainder is below len(pairs), which is an int (CWE-190)
 	closed := 0
 	var firstErr error
 	for n := 0; n < len(pairs); n++ {

@@ -59,7 +59,7 @@ func rotateStart(n int, cursor uint64) []int {
 	if n <= 0 {
 		return nil
 	}
-	start := int(cursor % uint64(n))
+	start := int(cursor % uint64(n)) // #nosec G115 -- the remainder is below n, which is an int (CWE-190)
 	out := make([]int, 0, n)
 	for i := 0; i < n; i++ {
 		out = append(out, (start+i)%n)
