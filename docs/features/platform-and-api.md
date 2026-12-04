@@ -495,6 +495,11 @@ export TRSTCTL_FEDERATION_RPO=5s
 export TRSTCTL_FEDERATION_RTO=30s
 ```
 
+Each event is checked against the peer's event-authentication key before it is
+imported. Set `TRSTCTL_FEDERATION_PEER_TENANTS` to the tenant ids the peer is
+the source for; an event for any other tenant is then passed over and logged,
+and never reaches this cluster's log.
+
 The RPO target is the maximum import polling gap plus the health of the peer's
 replicated JetStream stream. The RTO target is the time for the passive region to finish
 local projection and accept traffic after you move clients or ingress. See

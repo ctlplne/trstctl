@@ -63,7 +63,7 @@ func ConfigFromConfig(ctx context.Context, cfg config.Federation) (Config, error
 		}
 		out.Peers = append(out.Peers, Peer{
 			ID: p.ID, Region: p.Region, SourceNATSURL: p.NATSURL,
-			SourceLog: source, OwnsSourceLog: true,
+			SourceLog: source, OwnsSourceLog: true, Tenants: append([]string(nil), p.Tenants...),
 		})
 	}
 	return out, nil

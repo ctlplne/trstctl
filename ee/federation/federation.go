@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trstctl.com/trstctl/internal/events"
@@ -30,6 +32,9 @@ type Peer struct {
 	SourceNATSURL string
 	SourceLog     *events.Log
 	OwnsSourceLog bool
+	// Tenants, when set, is every tenant this peer may supply events for
+	// (C0124). An event for another tenant is passed over, never imported.
+	Tenants []string
 }
 
 // Config is the resolved federation configuration. Server.Run fills SourceLog for
@@ -58,7 +63,9 @@ type Worker struct {
 	projector   *projections.Projector
 	checkpoints CheckpointStore
 	cfg         Config
-	logger      *slog.Logger
+	// refused counts peer events passed over by a peer's tenant list.
+	refused atomic.Uint64
+	logger  *slog.Logger
 
 	statusMu sync.Mutex
 	stalls   map[string]PeerStall
@@ -244,9 +251,20 @@ func (w *Worker) replicatePeer(ctx context.Context, peer Peer) error {
 	if err != nil {
 		return err
 	}
-	imported := 0
+	imported, refused := 0, 0
 	err = peer.SourceLog.Replay(ctx, checkpoint+1, func(source events.Event) error {
 		sourceSeq := source.Sequence
+		if len(peer.Tenants) > 0 && !slices.Contains(peer.Tenants, source.TenantID) {
+			// C0124: the peer has no authority for this tenant here. Its
+			// event is passed over and the cursor moves on, so one such
+			// event does not stall the peer's own tenants.
+			if err := w.checkpoints.AdvanceFederationCheckpoint(ctx, peer.ID, sourceSeq); err != nil {
+				return err
+			}
+			refused++
+			w.refused.Add(1)
+			return nil
+		}
 		local, err := w.dstLog.Import(ctx, source)
 		if err != nil {
 			return fmt.Errorf("federation: import peer %q seq %d: %w", peer.ID, sourceSeq, err)
@@ -275,12 +293,22 @@ func (w *Worker) replicatePeer(ctx context.Context, peer Peer) error {
 		return err
 	}
 	w.clearStall(peer.ID)
+	if refused > 0 {
+		if w.logger != nil {
+			w.logger.Warn("federation peer events outside its tenant list were not imported",
+				slog.String("peer_id", peer.ID), slog.String("peer_region", peer.Region), slog.Int("events", refused))
+		}
+	}
 	if imported > 0 && w.logger != nil {
 		w.logger.Info("federation peer import applied",
 			slog.String("peer_id", peer.ID), slog.String("peer_region", peer.Region), slog.Int("events", imported))
 	}
 	return nil
 }
+
+// RefusedEvents reports how many peer events this worker passed over because
+// their tenant was outside the supplying peer's tenant list.
+func (w *Worker) RefusedEvents() uint64 { return w.refused.Load() }
 
 // Close releases any source logs this worker opened from configuration.
 func (w *Worker) Close() error {

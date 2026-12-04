@@ -230,6 +230,10 @@ type FederationPeer struct {
 	NATSTLSCertFile      string `json:"nats_tls_cert_file,omitempty"`
 	NATSTLSKeyFile       string `json:"nats_tls_key_file,omitempty"`
 	AllowPlaintextDev    bool   `json:"allow_plaintext_dev,omitempty"`
+	// Tenants, when set, is the list of tenant ids this peer may supply
+	// events for (C0124). An event for any other tenant is not imported.
+	// Empty means every tenant the peer serves.
+	Tenants []string `json:"tenants,omitempty"`
 }
 
 // PCAS configures optional workers for core credential algorithm succession.
@@ -4277,6 +4281,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_FEDERATION_PEER_NATS_TLS_CERT_FILE", &peer.NATSTLSCertFile)
 	setString(getenv, "TRSTCTL_FEDERATION_PEER_NATS_TLS_KEY_FILE", &peer.NATSTLSKeyFile)
 	setBool(getenv, "TRSTCTL_FEDERATION_PEER_ALLOW_PLAINTEXT_DEV", &peer.AllowPlaintextDev)
+	setCSV(getenv, "TRSTCTL_FEDERATION_PEER_TENANTS", &peer.Tenants)
 	if peer.ID != "" || peer.Region != "" || peer.NATSURL != "" {
 		c.Federation.Peers = []FederationPeer{peer}
 	}
@@ -6777,6 +6782,14 @@ func validateFederationConfig(c *Config) []error {
 		}
 		if peer.ID == c.Federation.ClusterID {
 			errs = append(errs, fmt.Errorf("federation.peers[%d].id must not equal federation.cluster_id", i))
+		}
+		seenTenants := map[string]bool{}
+		for _, tenant := range peer.Tenants {
+			if strings.TrimSpace(tenant) == "" || tenant != strings.TrimSpace(tenant) || seenTenants[tenant] {
+				errs = append(errs, fmt.Errorf("federation.peers[%d].tenants must list each tenant id once, with no blank entry", i))
+				break
+			}
+			seenTenants[tenant] = true
 		}
 		if strings.TrimSpace(peer.NATSURL) == "" {
 			errs = append(errs, fmt.Errorf("federation.peers[%d].nats_url is required", i))
