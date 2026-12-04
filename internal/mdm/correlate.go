@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -115,6 +116,17 @@ func parseAbsolute(base string) (*url.URL, error) {
 	}
 	if u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("mdm: base URL must be absolute")
+	}
+	// C0334: every caller sends a bearer to this URL, so it must be https
+	// (a literal loopback host may use http as a local stand-in).
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if ip := net.ParseIP(u.Hostname()); !(u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()) {
+			return nil, fmt.Errorf("mdm: base URL must use https")
+		}
+	default:
+		return nil, fmt.Errorf("mdm: base URL must use https")
 	}
 	return u, nil
 }
