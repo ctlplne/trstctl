@@ -51,6 +51,9 @@ func (r *cr1015Rig) restart(prev *servedHarness) (*servedHarness, error) {
 	deps := Deps{
 		Store: prev.store, Log: prev.log, Signer: prev.signer, SignAuthorizer: prev.authz,
 		CACertFile: prev.caFile, KEK: prev.kek,
+		// The restarted server keeps the operator's private-egress ceiling the
+		// harness booted with; the feed's loopback collector needs it.
+		TenantPrivateEgressCIDRs: []string{"127.0.0.1/32", "::1/128"}, allowTestLoopbackTenantEgress: true,
 	}
 	r.bind(&deps)
 	srv, err := Build(context.Background(), deps)
