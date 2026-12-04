@@ -161,13 +161,13 @@ function buildDemoHistory() {
   const importedCertificates = [
     { key: "legacy-db", ownerKey: "platform", commonName: "legacy-db.demo.trstctl.local", validDays: 7, deploymentLocation: "legacy-db-01:/etc/tls/server.crt", source: "import:cmdb", observedDaysAgo: 173 },
     { key: "warehouse-scanner", ownerKey: "edge", commonName: "warehouse-scanner.demo.trstctl.local", validDays: 365, deploymentLocation: "warehouse-scanner-17:/opt/device/client.crt", source: "import:field-device", observedDaysAgo: 166 },
-    { key: "retail-pos", ownerKey: "payments", commonName: "retail-pos.demo.trstctl.local", validDays: 21, deploymentLocation: "store-102/pos-03:/tls/client.crt", source: "discovery:agent", observedDaysAgo: 142 },
-    { key: "vendor-idp-saml", ownerKey: "security", commonName: "vendor-idp-saml.demo.trstctl.local", validDays: 12, deploymentLocation: "saml/vendor-idp/signing.crt", source: "discovery:ct_log", observedDaysAgo: 117 },
-    { key: "otel-collector", ownerKey: "platform", commonName: "otel-collector.demo.trstctl.local", validDays: 60, deploymentLocation: "observability/otel-collector:/certs/client.crt", source: "discovery:network", observedDaysAgo: 94 },
-    { key: "partner-mtls", ownerKey: "payments", commonName: "partner-mtls.demo.trstctl.local", validDays: 120, deploymentLocation: "partners/acquirer-a/mtls.crt", source: "discovery:cloud:aws-acm", observedDaysAgo: 78 },
-    { key: "minio-s3", ownerKey: "data", commonName: "minio-s3.demo.trstctl.local", validDays: 14, deploymentLocation: "data/minio/tls/public.crt", source: "discovery:cloud:gcp-secret-manager", observedDaysAgo: 57 },
-    { key: "buildkite-agent", ownerKey: "release", commonName: "buildkite-agent.demo.trstctl.local", validDays: 3, deploymentLocation: "ci/buildkite/agent-12:/var/lib/buildkite/tls.crt", source: "discovery:drift", observedDaysAgo: 29 },
-    { key: "postfix-edge", ownerKey: "edge", commonName: "postfix-edge.demo.trstctl.local", validDays: 45, deploymentLocation: "mail/postfix-edge:/etc/postfix/tls.crt", source: "discovery:manual", observedDaysAgo: 11 },
+    { key: "retail-pos", ownerKey: "payments", commonName: "retail-pos.demo.trstctl.local", validDays: 21, deploymentLocation: "store-102/pos-03:/tls/client.crt", source: "import:agent-report", observedDaysAgo: 142 },
+    { key: "vendor-idp-saml", ownerKey: "security", commonName: "vendor-idp-saml.demo.trstctl.local", validDays: 12, deploymentLocation: "saml/vendor-idp/signing.crt", source: "import:ct-log-export", observedDaysAgo: 117 },
+    { key: "otel-collector", ownerKey: "platform", commonName: "otel-collector.demo.trstctl.local", validDays: 60, deploymentLocation: "observability/otel-collector:/certs/client.crt", source: "import:network-scan", observedDaysAgo: 94 },
+    { key: "partner-mtls", ownerKey: "payments", commonName: "partner-mtls.demo.trstctl.local", validDays: 120, deploymentLocation: "partners/acquirer-a/mtls.crt", source: "import:aws-acm-export", observedDaysAgo: 78 },
+    { key: "minio-s3", ownerKey: "data", commonName: "minio-s3.demo.trstctl.local", validDays: 14, deploymentLocation: "data/minio/tls/public.crt", source: "import:gcp-secret-export", observedDaysAgo: 57 },
+    { key: "buildkite-agent", ownerKey: "release", commonName: "buildkite-agent.demo.trstctl.local", validDays: 3, deploymentLocation: "ci/buildkite/agent-12:/var/lib/buildkite/tls.crt", source: "import:drift-report", observedDaysAgo: 29 },
+    { key: "postfix-edge", ownerKey: "edge", commonName: "postfix-edge.demo.trstctl.local", validDays: 45, deploymentLocation: "mail/postfix-edge:/etc/postfix/tls.crt", source: "import:manual", observedDaysAgo: 11 },
   ];
   const discoverySources = [
     // Network scans are relay-owned. The pre-populated stack deliberately leaves
@@ -594,7 +594,7 @@ async function readSeedCheckpoint(history) {
     return null;
   }
   const manifestDigest = seedInventoryDigest(seedManifest(history));
-  const disposition = checkpointDisposition(checkpoint.source, manifestDigest);
+  const disposition = checkpointDisposition(checkpoint.display_name, manifestDigest);
   if (checkpoint.status !== "active" || disposition.kind === "conflict") {
     throw new Error(
       `preserved demo seed checkpoint conflicts with ${seedVersion}; bump the seed version or reset the demo volumes`,
@@ -611,10 +611,12 @@ async function writeSeedCheckpoint(history, inventory) {
   const manifestDigest = seedInventoryDigest(seedManifest(history));
   const inventoryDigest = seedInventoryDigest(inventory);
   return api("PUT", `/api/v1/access/members/${seedCheckpointSubject}`, {
-    display_name: "trstctl demo seed checkpoint",
+    // The member source is a short lowercase label (32 bytes at most), so the
+    // two 64-hex digests live in display_name, which allows 1024 bytes.
+    display_name: checkpointSource(manifestDigest, inventoryDigest),
     email: "",
     roles: [],
-    source: checkpointSource(manifestDigest, inventoryDigest),
+    source: "demo-seed",
   }, stableKey(`checkpoint-${manifestDigest}-${inventoryDigest}`));
 }
 
