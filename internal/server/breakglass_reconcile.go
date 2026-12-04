@@ -102,7 +102,7 @@ func reconcileVerifiedBreakglassBundle(ctx context.Context, tenantID string, bun
 		}
 		if found {
 			if prior.TenantID != tenantID || prior.Type != projections.EventBreakglassIssued ||
-				prior.SchemaVersion != schemaVersion || !(bytes.Equal(prior.Data, data) || bytes.Equal(prior.Data, legacyData)) {
+				prior.SchemaVersion != schemaVersion || (!bytes.Equal(prior.Data, data) && !bytes.Equal(prior.Data, legacyData)) {
 				return fmt.Errorf("%w: request_id %q has a different reconciliation event", store.ErrIdempotencyConflict, bundle.RequestID)
 			}
 			return nil

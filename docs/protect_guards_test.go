@@ -4067,7 +4067,7 @@ func TestTenantStrengthGuardsStayRequired(t *testing.T) {
 		"func (a *API) tenant(r *http.Request) (string, bool)",
 		"return p.TenantID, p.TenantID != \"\"",
 		"It NEVER trusts client-supplied identity headers",
-		"return auth.APIToken{TenantID: rec.TenantID",
+		"out := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: effective",
 		"Scope: authz.Scope{TenantID: sess.TenantID}",
 		"target := authz.Scope{TenantID: principal.TenantID",
 		"a.rateLimiter.Allow(r.Context(), principal.TenantID)",
