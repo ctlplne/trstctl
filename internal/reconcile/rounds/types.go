@@ -19,6 +19,10 @@ const (
 	// witness could not be produced, so the gap is in the ledger and not only in
 	// a log line (N0051).
 	EventTypeRoundWitnessFailed = "xrec.round.witness_failed"
+	// EventTypeRoundPlaneFailed records a plane whose observation or digest
+	// failed in a round, so the failure is in the ledger and the other planes
+	// still run (N0048).
+	EventTypeRoundPlaneFailed = "xrec.round.plane_failed"
 
 	DivergenceClassStaleness = "staleness"
 
@@ -142,6 +146,23 @@ type WitnessFailure struct {
 	Stage            string `json:"stage"`
 	RecordedAt       string `json:"recorded_at"`
 }
+
+// PlaneFailure is the payload of xrec.round.plane_failed. It names the plane
+// and the step that failed and carries no error text, which an observed plane
+// could choose.
+type PlaneFailure struct {
+	RoundID     string `json:"round_id"`
+	TenantID    string `json:"tenant_id"`
+	AuthorityID string `json:"authority_id"`
+	Stage       string `json:"stage"`
+	RecordedAt  string `json:"recorded_at"`
+}
+
+// Plane failure stages.
+const (
+	PlaneStageObserve = "observe"
+	PlaneStageDigest  = "digest"
+)
 
 // Witness failure stages.
 const (

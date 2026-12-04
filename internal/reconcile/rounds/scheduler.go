@@ -136,19 +136,47 @@ func (s *Scheduler) runRound(ctx context.Context, roundID string, now time.Time)
 		bodies       []digest.Body
 		observations []PlaneObservation
 		retErr       error
+		failedPlanes int
 	)
 	result.RoundID = roundID
 	for _, plane := range s.cfg.Planes {
+		// N0048: one failing plane is recorded and skipped; the other planes
+		// still get observed, and the round cannot report agreement.
+		failPlane := func(stage string, cause error) error {
+			failedPlanes++
+			if retErr == nil {
+				retErr = cause
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			return s.appendEvent(ctx, EventTypeRoundPlaneFailed, PlaneFailure{
+				RoundID:     roundID,
+				TenantID:    s.cfg.TenantID,
+				AuthorityID: plane.AuthorityID,
+				Stage:       stage,
+				RecordedAt:  now.Format(time.RFC3339Nano),
+			})
+		}
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 		observation, err := s.source.DigestForRound(ctx, DigestRequest{
 			RoundID: roundID, TenantID: s.cfg.TenantID, AuthorityID: plane.AuthorityID,
 		})
 		if err != nil {
-			return result, err
+			if aerr := failPlane(PlaneStageObserve, err); aerr != nil {
+				return result, errors.Join(retErr, aerr)
+			}
+			continue
 		}
 		signed := observation.Digest
 		ref, wm, err := digestRef(plane.AuthorityID, signed)
 		if err != nil {
-			return result, err
+			if aerr := failPlane(PlaneStageDigest, err); aerr != nil {
+				return result, errors.Join(retErr, aerr)
+			}
+			continue
 		}
 		result.Digests = append(result.Digests, ref)
 		bodies = append(bodies, signed.Body)
@@ -171,7 +199,7 @@ func (s *Scheduler) runRound(ctx context.Context, roundID string, now time.Time)
 			retErr = derr
 		}
 	}
-	if len(result.Divergences) == 0 && bodiesAgree(bodies) {
+	if failedPlanes == 0 && len(result.Divergences) == 0 && bodiesAgree(bodies) {
 		result.Agreed = true
 		if err := s.appendEvent(ctx, EventTypeRoundAgreement, RoundAgreement{
 			RoundID:    roundID,

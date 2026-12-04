@@ -544,6 +544,8 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 			rejectingTypedLicensedPrivacyPolicy[rounds.StalenessDivergence]()),
 		entry(rounds.EventTypeRoundWitnessFailed, 1,
 			rejectingTypedLicensedPrivacyPolicy[rounds.WitnessFailure]()),
+		entry(rounds.EventTypeRoundPlaneFailed, 1,
+			rejectingTypedLicensedPrivacyPolicy[rounds.PlaneFailure]()),
 		entry(witness.EventTypeWitnessRecorded, 1,
 			rejectingTypedLicensedPrivacyPolicy[witness.WitnessRecorded]()),
 		entry(witness.EventTypeWitnessCountersigned, 1,
