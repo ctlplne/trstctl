@@ -2119,7 +2119,10 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 					if err != nil && !errors.Is(err, store.ErrApprovalRequestNotFound) {
 						return err
 					}
-					if err == nil && request.Status == store.ApprovalStatusConsumed && request.ConsumedEventID != ev.ID {
+					// Only the event that consumed the approval may queue jobs. One
+					// still unconsumed is either mid-request (its own transaction
+					// queues the jobs) or was never accepted.
+					if err == nil && (request.Status != store.ApprovalStatusConsumed || request.ConsumedEventID != ev.ID) {
 						return nil
 					}
 				}
