@@ -425,6 +425,9 @@ func (a *agentService) ReportJobResult(ctx context.Context, req *transport.Repor
 	if req.JobID <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id is required")
 	}
+	if err := checkFailedDetailSize(req); err != nil {
+		return nil, err
+	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
 	now := time.Now().UTC()
 
@@ -2254,6 +2257,17 @@ func leaseRemainingMillis(until time.Time) int64 {
 		return remaining
 	}
 	return 1
+}
+
+// maxFailedDetailBytes bounds the free text of a failed report at the entry,
+// before it is stored, parsed or signed over (C0483).
+const maxFailedDetailBytes = 256 << 10
+
+func checkFailedDetailSize(req *transport.ReportJobResultRequest) error {
+	if req.Outcome == transport.JobOutcomeFailed && len(req.Detail) > maxFailedDetailBytes {
+		return status.Error(codes.InvalidArgument, "failed-job detail is too large")
+	}
+	return nil
 }
 
 // maxTerminalReasonRunes bounds an agent-derived terminal failure reason.
