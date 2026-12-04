@@ -61,6 +61,11 @@ func (v HTTP01Validator) Validate(ctx context.Context, challengeType, domain, to
 	if strings.HasPrefix(domain, "*.") {
 		return errors.New("acme: http-01 cannot validate a wildcard identifier")
 	}
+	// C0450: the identifier is spliced into the URL, so it may carry no path,
+	// query, fragment, userinfo, or whitespace.
+	if domain == "" || strings.ContainsAny(domain, "/?#@\\ \t\r\n%") {
+		return errors.New("acme: http-01 identifier is not a plain host name")
+	}
 	client := v.Client
 	if client == nil {
 		// Default to the SSRF-guarded client (SEC-006). Tests that must reach loopback
