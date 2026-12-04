@@ -1345,7 +1345,7 @@ not this file.
 | `internal/crypto/ctlog/sct.go:267` | byte extraction from a fixed-width value (CWE-190) |
 | `internal/crypto/ctlog/sct.go:277` | bounded to 24 bits above (CWE-190) |
 | `internal/crypto/deviceattest/c0479_cvc_roles_test.go:95` | fixture bodies are a few bytes, far under 128 (CWE-190) |
-| `internal/crypto/deviceattest/cvc.go:331` | oidLen is checked to be 1..127 above (CWE-190) |
+| `internal/crypto/deviceattest/cvc.go:344` | oidLen is checked to be 1..127 above (CWE-190) |
 | `internal/crypto/deviceattesttest/smartcardhsm.go:167` | each value is one decimal digit (CWE-190) |
 | `internal/crypto/deviceattesttest/smartcardhsm.go:173` | a CV tag is at most two bytes (CWE-190) |
 | `internal/crypto/deviceattesttest/smartcardhsm.go:175` | a one-byte tag (CWE-190) |
@@ -1484,16 +1484,16 @@ not this file.
 | `internal/projections/certificate_sct.go:105` | a log timestamp in milliseconds fits int64 (CWE-190) |
 | `internal/projections/discovery_declaration_convergence_test.go:432` | migration 0199 constrains the sequence to non-negative bigint values |
 | `internal/projections/full_dr_test.go:661` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:8264` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8281` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:8294` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:8329` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:8267` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8284` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:8297` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:8332` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:257` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:264` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations_test.go:776` | embedded JetStream fixture sequences are bounded far below MaxInt64 (CWE-190). |
 | `internal/projections/secret_integrations_test.go:929` | fixture sequence is tiny and asserted positive above. |
-| `internal/projections/secret_sync_lifecycle.go:344` | observe checked the explicit PostgreSQL bigint bound. |
+| `internal/projections/secret_sync_lifecycle.go:347` | observe checked the explicit PostgreSQL bigint bound. |
 | `internal/projections/secret_sync_lifecycle_test.go:26` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/projections/tenant_key_domain_test.go:59` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/tenant_key_domain_test.go:341` | bounded fixture/corpus value packing inside a test (CWE-190) |
@@ -1917,10 +1917,10 @@ not this file.
 | `internal/agent/accessgateway/browser_tunnel.go:157` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
 | `internal/agent/accessgateway/webconsole.go:1035` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
 | `internal/agent/accessgateway/webconsole_test.go:79` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
-| `internal/api/auth.go:1338` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
-| `internal/api/auth.go:1349` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:1373` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:1380` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1370` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
+| `internal/api/auth.go:1381` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1405` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:1412` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
 | `internal/api/auth_hardening_test.go:21` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/auth_saml_cookie_test.go:80` | request cookie for the local handler fixture (CWE-1004) |
 | `internal/api/auth_saml_cookie_test.go:83` | request cookie for the local handler fixture (CWE-1004) |
@@ -1958,7 +1958,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:4878` | closed test table list above |
+| `internal/store/migration_content_test.go:4913` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2426,8 +2426,8 @@ not this file.
 | `internal/signing/keyimport_multiprocess_test.go:140` | test reexecutes its exact test binary with a fixed selector (CWE-78) |
 | `internal/signing/rewrap_binary_test.go:56` | the test's own freshly built signer binary (CWE-78) |
 | `internal/signing/static_test.go:41` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/signing/supervisor.go:46` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
-| `internal/signing/supervisor.go:245` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
+| `internal/signing/supervisor.go:48` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
+| `internal/signing/supervisor.go:247` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
 | `internal/succession/conformance/edition_test.go:44` | goBin is derived from runtime.GOROOT and every argument is fixed (CWE-78). |
 | `internal/succession/conformance/edition_test.go:128` | fixed argv, no user input (CWE-78) |
 | `internal/succession/conformance/int20_fullstack_test.go:1433` | executable/argv are fixed and ldflags contain only this test's base64 public key (CWE-78). |
@@ -3676,9 +3676,9 @@ not this file.
 |---|---|
 | `internal/crypto/certinfo/certinfo.go:448` | display/lookup fingerprint in the industry-standard form; not a security control (CWE-328) |
 | `internal/crypto/certinfo/exact_der_test.go:65` | verify the certificate store identifier |
-| `internal/crypto/deviceattest/cvc.go:490` | verifying a CV signature that names SHA-1 (CWE-327) |
+| `internal/crypto/deviceattest/cvc.go:503` | verifying a CV signature that names SHA-1 (CWE-327) |
 | `internal/crypto/jks/jceks.go:68` | the JCEKS integrity digest is SHA-1 by definition; verification only (CWE-328) |
-| `internal/crypto/leafca.go:879` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
+| `internal/crypto/leafca.go:880` | RFC 5280 4.2.1.2 method-1 SKID: an identifier, not integrity (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:22` | MariaDB mysql_native_password's specified account verifier, not a general hash (CWE-328) |
 | `internal/crypto/mysql_native_verifier.go:24` | same MariaDB protocol verifier (CWE-328) |
 | `internal/crypto/mysqlsignin/mysqlsignin.go:409` | mysql_native_password, when the server demands it (CWE-327) |
