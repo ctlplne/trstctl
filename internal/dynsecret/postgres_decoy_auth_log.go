@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Q6-L6: refused sign-ins by a decoy login, read where PostgreSQL writes them.
@@ -60,7 +63,42 @@ func (b *PostgresBackend) DecoyFailedLogins(ctx context.Context, cursor DecoyLog
 	if current == nil || *current == "" {
 		return nil, cursor, ErrDecoyAuthLogUnavailable
 	}
-	return drainDecoyAuthLog(ctx, conn, *current, cursor, roles)
+	return drainDecoyAuthLogTracked(ctx, conn, *current, cursor, roles, &b.decoyStalls)
+}
+
+// decoyStallLimit is how many reads in a row may fail with a server error at one
+// offset before the chunk is skipped (N0183).
+const decoyStallLimit = 3
+
+// decoyStallTracker counts consecutive server errors at one log position, so a
+// chunk the server cannot return does not hold the cursor forever. The zero
+// value is ready to use.
+type decoyStallTracker struct {
+	mu     sync.Mutex
+	file   string
+	offset int64
+	count  int
+}
+
+// failed records a failed read at cursor and reports whether the chunk should
+// now be skipped. Only an error from the server counts: a lost connection says
+// nothing about the chunk.
+func (t *decoyStallTracker) failed(cursor DecoyLogCursor, err error) bool {
+	var pgErr *pgconn.PgError
+	if t == nil || !errors.As(err, &pgErr) {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.file != cursor.File || t.offset != cursor.Offset {
+		t.file, t.offset, t.count = cursor.File, cursor.Offset, 0
+	}
+	t.count++
+	if t.count < decoyStallLimit {
+		return false
+	}
+	t.file, t.offset, t.count = "", 0, 0
+	return true
 }
 
 // decoyAuthLogMaxChunks bounds the chunks one call reads, so a busy log is caught up
@@ -78,6 +116,10 @@ type decoyLogQueryer interface {
 // per tick (about 35 KB/s) let a log busier than that, or a restart with a large
 // current file, fall behind and lose refusals to rotation (C0489).
 func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, cursor DecoyLogCursor, roles map[string]bool) ([]DecoyFailedLogin, DecoyLogCursor, error) {
+	return drainDecoyAuthLogTracked(ctx, q, current, cursor, roles, nil)
+}
+
+func drainDecoyAuthLogTracked(ctx context.Context, q decoyLogQueryer, current string, cursor DecoyLogCursor, roles map[string]bool, stalls *decoyStallTracker) ([]DecoyFailedLogin, DecoyLogCursor, error) {
 	var found []DecoyFailedLogin
 	for chunks := 0; chunks < decoyAuthLogMaxChunks; chunks++ {
 		if ctx.Err() != nil {
@@ -87,6 +129,10 @@ func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, c
 			// A log the server rotated away from is read to its end before the new one.
 			more, next, done, err := readDecoyAuthLog(ctx, q, cursor, roles)
 			if err != nil {
+				if stalls.failed(cursor, err) {
+					cursor = skipStalledChunk(cursor, err)
+					continue
+				}
 				return keepProgress(found, cursor, err)
 			}
 			found = append(found, more...)
@@ -101,6 +147,10 @@ func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, c
 		}
 		more, next, done, err := readDecoyAuthLog(ctx, q, cursor, roles)
 		if err != nil {
+			if stalls.failed(cursor, err) {
+				cursor = skipStalledChunk(cursor, err)
+				continue
+			}
 			return keepProgress(found, cursor, err)
 		}
 		found = append(found, more...)
@@ -110,6 +160,15 @@ func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, c
 		}
 	}
 	return found, cursor, nil
+}
+
+// skipStalledChunk moves the cursor past a chunk the server keeps refusing and
+// says so, so the gap is visible (N0183).
+func skipStalledChunk(cursor DecoyLogCursor, err error) DecoyLogCursor {
+	slog.Warn("decoy sign-in log chunk skipped after repeated server errors",
+		"file", cursor.File, "offset", cursor.Offset, "bytes", decoyAuthLogChunk, "error", err)
+	cursor.Offset += decoyAuthLogChunk
+	return cursor
 }
 
 // keepProgress returns what earlier chunks of the same call already found when a later

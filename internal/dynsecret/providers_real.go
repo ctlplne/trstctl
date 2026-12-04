@@ -156,6 +156,7 @@ type PostgresBackend struct {
 	usernamePrefix   string
 	rotationAccounts map[string][2]string
 	access           DatabaseRoleAccess
+	decoyStalls      decoyStallTracker
 }
 
 // NewPostgresBackend builds a PostgreSQL dynamic-secret backend.

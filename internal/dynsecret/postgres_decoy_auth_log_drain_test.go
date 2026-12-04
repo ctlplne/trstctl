@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // fakeDecoyLog serves pg_read_file(file, offset, length) from in-memory files.
@@ -107,5 +108,43 @@ func TestN0183InvalidEncodingChunkDoesNotStallTheWatcher(t *testing.T) {
 	}
 	if !strings.Contains(fake.sql, "pg_read_binary_file") {
 		t.Fatalf("query %q does not use the binary read", fake.sql)
+	}
+}
+
+// stallingDecoyLog fails every read at its first offset with a server error.
+type stallingDecoyLog struct {
+	fakeDecoyLog
+	failOffset int64
+}
+
+type failingRow struct{}
+
+func (failingRow) Scan(...any) error { return &pgconn.PgError{Code: "XX000", Message: "unreadable"} }
+
+func (f *stallingDecoyLog) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if args[1].(int64) == f.failOffset {
+		f.reads++
+		return failingRow{}
+	}
+	return f.fakeDecoyLog.QueryRow(ctx, sql, args...)
+}
+
+// N0183: a chunk the server keeps refusing at one offset is skipped after a few
+// reads instead of holding the cursor forever.
+func TestN0183RepeatedServerErrorAtOneOffsetAdvancesTheCursor(t *testing.T) {
+	log := decoyRefusalLine("decoy_admin")
+	fake := &stallingDecoyLog{fakeDecoyLog: fakeDecoyLog{files: map[string]string{"log/pg.json": log}}}
+	roles := map[string]bool{"decoy_admin": true}
+	var stalls decoyStallTracker
+	cursor := DecoyLogCursor{}
+	for i := 0; i < decoyStallLimit-1; i++ {
+		_, next, err := drainDecoyAuthLogTracked(t.Context(), fake, "log/pg.json", cursor, roles, &stalls)
+		if err == nil || next.Offset != 0 {
+			t.Fatalf("read %d: err %v offset %d, want the error and an unmoved cursor", i, err, next.Offset)
+		}
+	}
+	_, next, err := drainDecoyAuthLogTracked(t.Context(), fake, "log/pg.json", cursor, roles, &stalls)
+	if err != nil || next.Offset == 0 {
+		t.Fatalf("after %d failures: err %v offset %d, want the chunk skipped", decoyStallLimit, err, next.Offset)
 	}
 }
