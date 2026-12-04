@@ -348,12 +348,18 @@ func TestServedESTMTLSRefusesAnotherTenantsLeafCR059(t *testing.T) {
 	s.nothingIssuedSince(t, "tenant B's leaf enrolling", before, tenants...)
 
 	importer := seedScopedToken(t, s.h.store, servedTestTenant, "certs:write")
+	// An import can no longer claim the protocol's own source label; the
+	// import that is still allowed must not make the leaf an EST credential.
+	if status, raw := secretsReqKey(t, s.h, http.MethodPost, "/api/v1/certificates", importer, "cr059-import-forged-source",
+		map[string]any{"pem": certificatePEM(leafB.der), "source": "protocol:est"}); status != http.StatusBadRequest {
+		t.Fatalf("import claiming the EST source label: %d %s, want 400", status, raw)
+	}
 	if status, raw := secretsReqKey(t, s.h, http.MethodPost, "/api/v1/certificates", importer, "cr059-import-tenant-b-leaf",
-		map[string]any{"pem": certificatePEM(leafB.der), "source": "protocol:est"}); status != http.StatusCreated {
+		map[string]any{"pem": certificatePEM(leafB.der), "source": "import"}); status != http.StatusCreated {
 		t.Fatalf("import tenant B's leaf into tenant A: %d %s", status, raw)
 	}
 	s.issuance(t) // settle the import
-	if row := s.inventoryRow(t, servedTestTenant, leafB); row.Source != "protocol:est" || row.EnrollmentProtocol != "" {
+	if row := s.inventoryRow(t, servedTestTenant, leafB); row.Source != "import" || row.EnrollmentProtocol != "" {
 		t.Fatalf("imported row source=%q enrollment_protocol=%q", row.Source, row.EnrollmentProtocol)
 	}
 	s.refusedRenewal(t, "tenant B's leaf imported into tenant A", leafB, tenants...)
