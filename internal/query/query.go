@@ -373,7 +373,7 @@ func (e *Engine) run(ctx context.Context, p authz.Principal, spec Spec) (*Result
 			}
 			truncated = truncated || scanTruncated
 		case SurfaceGraph:
-			err = e.readGraph(ctx, p.TenantID, eq, add)
+			err = e.readGraph(ctx, p, eq, add)
 		case SurfaceCBOM:
 			var matches int
 			matches, err = e.readCBOM(ctx, p.TenantID, eq, spec.CryptoAssets, add)

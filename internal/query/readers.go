@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/aimodel"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/store"
@@ -116,11 +117,16 @@ func certificateExpiry(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-func (e *Engine) readGraph(ctx context.Context, tenant string, eq map[Field]string, add func(Row) bool) error {
+func (e *Engine) readGraph(ctx context.Context, p authz.Principal, eq map[Field]string, add func(Row) bool) error {
+	tenant := p.TenantID
 	// The graph is built from the tenant's own inventory (per-tenant, under RLS), so
 	// its nodes cannot reference another tenant's rows — a traversal cannot escape
 	// the boundary (design V7).
-	g, err := graph.Build(ctx, e.store, tenant)
+	// N0022: who holds which token, session or lease is access:read data, so a
+	// graph:read caller without it gets the graph without the access side.
+	g, err := graph.BuildWith(ctx, e.store, tenant, graph.BuildOptions{
+		OmitAccess: !p.Can(authz.AccessRead, authz.Scope{TenantID: tenant}),
+	})
 	if err != nil {
 		return err
 	}
