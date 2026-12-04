@@ -67,3 +67,16 @@ func TestC0053ReachabilityStartsFromTheHeadAuthority(t *testing.T) {
 		t.Fatalf("start values = %v, want the head authority's", empty.ResourceValues)
 	}
 }
+
+// TestC0053EmptyHeadAuthorityFailsClosed proves a chain head whose authority names no
+// resource selectors is refused instead of producing a vacuous reachability verdict.
+func TestC0053EmptyHeadAuthorityFailsClosed(t *testing.T) {
+	s := staged("leaf")
+	if err := bindRequestToChainHead(&s, headChain("leaf")); err == nil {
+		t.Fatal("a chain head with an empty resource authority was accepted")
+	}
+	given := staged("leaf", "anything")
+	if err := bindRequestToChainHead(&given, headChain("leaf")); err == nil {
+		t.Fatal("request resources against an empty head authority were accepted")
+	}
+}

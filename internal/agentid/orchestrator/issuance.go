@@ -286,6 +286,11 @@ func bindRequestToChainHead(s *stagedIssuance, body delegation.PreconditionsBody
 	for _, r := range head.Authority.Resources {
 		headValues = append(headValues, r.Value)
 	}
+	if len(headValues) == 0 {
+		// C0053: an authority with no resource selectors has nothing to walk, so the
+		// reachability bound would be vacuous. Refuse rather than approve an empty set.
+		return fmt.Errorf("agentid issuance worker: chain head authority names no resource selectors; refusing chain-bound issuance")
+	}
 	if len(s.ResourceValues) != 0 {
 		given := append([]string(nil), s.ResourceValues...)
 		want := append([]string(nil), headValues...)
