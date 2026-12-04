@@ -51124,6 +51124,13 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "truncated": {
+            "description": "Categories that held more than 1000 rows; only the first 1000 of each are returned.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -57791,6 +57798,17 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "SecretMigrationPermissionsRequest": {
+        "properties": {
+          "plan_digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_digest"
         ],
         "type": "object"
       },
@@ -65027,6 +65045,13 @@
             },
             "type": "array"
           },
+          "allowed_namespaces": {
+            "description": "The Kubernetes namespaces a k8s_sat source serves; empty means any namespace of the cluster. Present in current reads; older replayed responses may omit it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "allowed_owner_ids": {
             "description": "The GitHub owner ID pins configured for this issuer. Present in current reads; older replayed responses may omit it.",
             "items": {
@@ -65170,6 +65195,13 @@
         "properties": {
           "allowed_accounts": {
             "description": "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowed_namespaces": {
+            "description": "Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster.",
             "items": {
               "type": "string"
             },
@@ -111222,6 +111254,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretMigrationPermissionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

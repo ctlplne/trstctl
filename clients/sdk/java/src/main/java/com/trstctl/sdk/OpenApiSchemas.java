@@ -1202,6 +1202,7 @@ public final class OpenApiSchemas {
       "SecretMigration",
       "SecretMigrationCutOverRequest",
       "SecretMigrationList",
+      "SecretMigrationPermissionsRequest",
       "SecretMigrationReissueRequest",
       "SecretMigrationRequest",
       "SecretProject",

@@ -14984,6 +14984,7 @@ PrivacySubjectExport = TypedDict(
         'subject_ref': str,
         'tenant_id': str,
         'tenant_members': list[dict[str, Any]],
+        'truncated': list[str],
     },
     total=False,
 )
@@ -16913,6 +16914,14 @@ SecretMigrationList = TypedDict(
     'SecretMigrationList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+SecretMigrationPermissionsRequest = TypedDict(
+    'SecretMigrationPermissionsRequest',
+    {
+        'plan_digest': str,
     },
     total=False,
 )
@@ -19026,6 +19035,7 @@ WorkloadAttesterTrustSource = TypedDict(
         'account_binding_required': bool,
         'admin_review_required': bool,
         'allowed_accounts': list[str],
+        'allowed_namespaces': list[str],
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
@@ -19066,6 +19076,7 @@ WorkloadAttesterTrustSourceRequest = TypedDict(
     'WorkloadAttesterTrustSourceRequest',
     {
         'allowed_accounts': list[str],
+        'allowed_namespaces': list[str],
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],

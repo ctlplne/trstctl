@@ -26355,6 +26355,8 @@ export interface components {
             subject_ref: string;
             tenant_id: string;
             tenant_members?: Record<string, never>[];
+            /** @description Categories that held more than 1000 rows; only the first 1000 of each are returned. */
+            truncated?: string[];
         };
         PrivacySubjectExportRequest: {
             subject: string;
@@ -28157,6 +28159,9 @@ export interface components {
         };
         SecretMigrationList: {
             items: components["schemas"]["SecretMigration"][];
+        };
+        SecretMigrationPermissionsRequest: {
+            plan_digest: string;
         };
         SecretMigrationReissueRequest: {
             names: string[];
@@ -30155,6 +30160,8 @@ export interface components {
             admin_review_required: boolean;
             /** @description The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it. */
             allowed_accounts?: string[];
+            /** @description The Kubernetes namespaces a k8s_sat source serves; empty means any namespace of the cluster. Present in current reads; older replayed responses may omit it. */
+            allowed_namespaces?: string[];
             /** @description The GitHub owner ID pins configured for this issuer. Present in current reads; older replayed responses may omit it. */
             allowed_owner_ids?: string[];
             /** @description Lower-cased GitHub repository owner names checked alongside immutable pins. */
@@ -30201,6 +30208,8 @@ export interface components {
         WorkloadAttesterTrustSourceRequest: {
             /** @description Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused. */
             allowed_accounts?: string[];
+            /** @description Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster. */
+            allowed_namespaces?: string[];
             /** @description Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source. */
             allowed_owner_ids?: string[];
             /** @description Optional case-insensitive owner names for github_oidc. Requires an owner ID or repository ID pin. */
@@ -61054,7 +61063,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretMigrationPermissionsRequest"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

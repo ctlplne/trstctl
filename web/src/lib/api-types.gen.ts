@@ -10780,6 +10780,7 @@ export interface PrivacySubjectExport {
   subject_ref: string;
   tenant_id: string;
   tenant_members?: Record<string, unknown>[];
+  truncated?: string[];
 }
 
 export interface PrivacySubjectExportRequest {
@@ -12169,6 +12170,10 @@ export interface SecretMigrationCutOverRequest {
 
 export interface SecretMigrationList {
   items: SecretMigration[];
+}
+
+export interface SecretMigrationPermissionsRequest {
+  plan_digest: string;
 }
 
 export interface SecretMigrationReissueRequest {
@@ -13662,6 +13667,7 @@ export interface WorkloadAttesterTrustSource {
   account_binding_required?: boolean;
   admin_review_required: boolean;
   allowed_accounts?: string[];
+  allowed_namespaces?: string[];
   allowed_owner_ids?: string[];
   allowed_owners: string[];
   allowed_repository_ids?: string[];
@@ -13694,6 +13700,7 @@ export interface WorkloadAttesterTrustSourceList {
 
 export interface WorkloadAttesterTrustSourceRequest {
   allowed_accounts?: string[];
+  allowed_namespaces?: string[];
   allowed_owner_ids?: string[];
   allowed_owners?: string[];
   allowed_repository_ids?: string[];

@@ -5582,6 +5582,7 @@ func componentSchemas() map[string]*Schema {
 		"api_tokens":     objArray(),
 		"approvals":      objArray(),
 		"counts":         {Type: "object"},
+		"truncated":      {Type: "array", Items: str(), Description: "Categories that held more than 1000 rows; only the first 1000 of each are returned."},
 		"generated_at":   timestamp(),
 	}, "tenant_id", "subject", "subject_ref", "counts", "generated_at")
 	attestation := object(map[string]*Schema{
@@ -5653,6 +5654,7 @@ func componentSchemas() map[string]*Schema {
 		"allowed_owners":         {Type: "array", Items: str(), Description: "Optional case-insensitive owner names for github_oidc. Requires an owner ID or repository ID pin."},
 		"allowed_owner_ids":      {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source."},
 		"allowed_accounts":       {Type: "array", Items: str(), Description: "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused."},
+		"allowed_namespaces":     {Type: "array", Items: str(), Description: "Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster."},
 		"allowed_repository_ids": {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_id strings in this issuer's namespace. When both ID arrays are populated, both must match. An explicit empty array removes that condition on replacement."},
 	}, "name", "method")
 	workloadAttesterTrustSourceRotateReq := object(map[string]*Schema{
@@ -5682,6 +5684,7 @@ func componentSchemas() map[string]*Schema {
 		"allowed_repository_ids":   {Type: "array", Items: str(), Description: "The GitHub repository ID pins configured for this issuer. Present in current reads; older replayed responses may omit it."},
 		"immutable_pin_required":   {Type: "boolean", Description: "This GitHub source needs an immutable pin to verify proofs. Present in current reads; older replayed responses may omit it."},
 		"allowed_accounts":         {Type: "array", Items: str(), Description: "The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it."},
+		"allowed_namespaces":       {Type: "array", Items: str(), Description: "The Kubernetes namespaces a k8s_sat source serves; empty means any namespace of the cluster. Present in current reads; older replayed responses may omit it."},
 		"account_binding_required": {Type: "boolean", Description: "This cloud source verifies no proof until an update names allowed_accounts (and, for gcp_iit, issuer and audience). Present in current reads; older replayed responses may omit it."},
 		"enabled":                  {Type: "boolean", Description: "Effective enabled state. Pending or issuer-review-required sources are denied even when configured_enabled is true."},
 		"configured_enabled":       {Type: "boolean", Description: "Saved enabled choice, retained while a trust change is pending or issuer review is required."},

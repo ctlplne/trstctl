@@ -3505,6 +3505,9 @@ type WorkloadAttesterTrustSourceUpserted struct {
 	// subscriptions a cloud source serves. Historical events without it remain
 	// replayable; their source verifies no proof until it is updated.
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
+	// AllowedNamespaces limits a k8s_sat source to these namespaces. Events
+	// without it keep the older any-namespace behavior (C0066).
+	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
 }
 
 // WorkloadAttesterTrustSourceRotated is the payload of
@@ -8884,7 +8887,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RotationVersion: pl.RotationVersion, CreatedAt: e.Time, UpdatedAt: e.Time,
 			SelfAuthenticating: pl.SelfAuthenticating, AllowedOwners: pl.AllowedOwners,
 			AllowedOwnerIDs: pl.AllowedOwnerIDs, AllowedRepositoryIDs: pl.AllowedRepositoryIDs,
-			AllowedAccounts: pl.AllowedAccounts,
+			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces,
 		}); err != nil {
 			return err
 		}
