@@ -5,6 +5,8 @@ package secretscan
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -30,5 +32,39 @@ func TestM0055VerifiedArtifactMustNotChangeDuringTheScan(t *testing.T) {
 	}
 	if err := (ArtifactSignatureEvidence{}).ConfirmUnchanged(context.Background(), "a", nil); err != nil {
 		t.Fatalf("unsigned evidence: %v", err)
+	}
+}
+
+// M0055: the signature is verified over a private 0700 copy, so content the
+// drop location holds afterward (an A-B-A swap included) is never what the
+// run scans.
+func TestM0055StagedArtifactIsAPrivateCopyOfTheVerifiedBytes(t *testing.T) {
+	artifact, sigPath, keyPEM := signedArtifact(t)
+	files := servedArtifactFiles(t, artifact)
+	cfg := ThirdPartyScanConfig{SignaturePath: sigPath, SignerPublicKeyPEM: keyPEM, RequireSignature: true}
+	staged, ev, err := StageVerifiedThirdPartyArtifact(context.Background(), cfg, artifact, files)
+	if err != nil || !ev.Verified {
+		t.Fatalf("stage: ev=%+v err=%v", ev, err)
+	}
+	defer staged.Cleanup()
+	if staged.Path == artifact || filepath.Base(staged.Path) != filepath.Base(artifact) {
+		t.Fatalf("staged path %q must be a copy named like the artifact", staged.Path)
+	}
+	info, err := os.Stat(filepath.Dir(staged.Path))
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("staging directory = %v, %v; want 0700", info, err)
+	}
+	// Swap the original, as the drop-location writer would: the copy stays.
+	if err := os.WriteFile(artifact, []byte("swapped\n"), 0o600); err != nil { // #nosec G703 -- test-owned temp path
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(staged.Path) // #nosec G304 -- test-owned temp path
+	if err != nil || string(got) != "step 1 ok\nstep 2 ok\n" {
+		t.Fatalf("staged copy = %q, %v; want the verified bytes", got, err)
+	}
+	// The same signature does not cover swapped content.
+	if s2, _, err := StageVerifiedThirdPartyArtifact(context.Background(), cfg, artifact, files); err == nil {
+		s2.Cleanup()
+		t.Fatal("swapped content staged under the old signature")
 	}
 }

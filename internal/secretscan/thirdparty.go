@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -154,6 +156,79 @@ func VerifyThirdPartyArtifactSignature(ctx context.Context, cfg ThirdPartyScanCo
 		return ArtifactSignatureEvidence{}, fmt.Errorf("secretscan: artifact signature verification failed: %w", err)
 	}
 	return ArtifactSignatureEvidence{Verified: true, SignerKeySHA256: boundarycrypto.SHA256Hex(pub.DER), artifactDigest: append([]byte(nil), digest...)}, nil
+}
+
+// ThirdPartyArtifactStager is the optional file authority that copies one
+// root-confined regular file into a private directory through a single
+// checked descriptor (M0055).
+type ThirdPartyArtifactStager interface {
+	CopyLocalRegular(ctx context.Context, path, dst string, maxBytes int64) (int64, error)
+}
+
+// StagedThirdPartyArtifact is a private copy of an artifact whose signature
+// was verified over exactly these bytes.
+type StagedThirdPartyArtifact struct {
+	// Path is the copy; its directory is a 0700 directory trstctl created.
+	Path    string
+	Cleanup func()
+}
+
+// StageVerifiedThirdPartyArtifact copies the artifact once into a private
+// 0700 directory and verifies the provider signature over that copy. The
+// caller scans and re-reads only the copy, so a writer of the drop location
+// cannot swap content between verification and use, including an A-B-A swap
+// (M0055). The caller must have checked that cfg names both a signature and
+// a signer key.
+func StageVerifiedThirdPartyArtifact(ctx context.Context, cfg ThirdPartyScanConfig, artifactPath string, files ThirdPartyArtifactAccess) (StagedThirdPartyArtifact, ArtifactSignatureEvidence, error) {
+	stager, ok := files.(ThirdPartyArtifactStager)
+	if !ok {
+		return StagedThirdPartyArtifact{}, ArtifactSignatureEvidence{}, errors.New("secretscan: root-confined artifact staging is unavailable")
+	}
+	pub, err := boundarycrypto.ParsePublicKeyPEM([]byte(strings.TrimSpace(cfg.SignerPublicKeyPEM)))
+	if err != nil {
+		return StagedThirdPartyArtifact{}, ArtifactSignatureEvidence{}, fmt.Errorf("secretscan: signer_public_key_pem must be a PEM PUBLIC KEY: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "trstctl-artifact-*") // 0700
+	if err != nil {
+		return StagedThirdPartyArtifact{}, ArtifactSignatureEvidence{}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	fail := func(err error) (StagedThirdPartyArtifact, ArtifactSignatureEvidence, error) {
+		cleanup()
+		return StagedThirdPartyArtifact{}, ArtifactSignatureEvidence{}, err
+	}
+	// The copy keeps the artifact's base name so findings name the same file
+	// and fingerprints do not change.
+	dst := filepath.Join(dir, filepath.Base(filepath.Clean(artifactPath)))
+	if _, err := stager.CopyLocalRegular(ctx, artifactPath, dst, maxSignedArtifactBytes); err != nil {
+		return fail(fmt.Errorf("secretscan: stage regular artifact: %w", err))
+	}
+	digest, err := hashPrivateFile(dst)
+	if err != nil {
+		return fail(fmt.Errorf("secretscan: hash staged artifact: %w", err))
+	}
+	sigRaw, err := files.ReadLocalRegular(ctx, strings.TrimSpace(cfg.SignaturePath), maxThirdPartySignatureBytes)
+	if err != nil {
+		return fail(fmt.Errorf("secretscan: read bounded regular signature: %w", err))
+	}
+	if err := verifyDetachedArtifactDigest(pub, digest, sigRaw); err != nil {
+		return fail(fmt.Errorf("secretscan: artifact signature verification failed: %w", err))
+	}
+	return StagedThirdPartyArtifact{Path: dst, Cleanup: cleanup},
+		ArtifactSignatureEvidence{Verified: true, SignerKeySHA256: boundarycrypto.SHA256Hex(pub.DER), artifactDigest: digest}, nil
+}
+
+func hashPrivateFile(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- file inside the private directory this process just created (CWE-22)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	hexDigest, _, err := boundarycrypto.SHA256ReaderHex(f)
+	if err != nil {
+		return nil, err
+	}
+	return hex.DecodeString(hexDigest)
 }
 
 // verifyDetachedArtifactSignature accepts base64 text or the exact binary

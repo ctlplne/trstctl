@@ -216,6 +216,17 @@ func (r *GitleaksRunner) HashLocalRegular(ctx context.Context, path string, maxB
 	return safefile.SHA256RegularFileNoFollow(ctx, root, rel, maxBytes)
 }
 
+// CopyLocalRegular copies one artifact under an operator scan root into dst
+// through a single checked descriptor (M0055).
+func (r *GitleaksRunner) CopyLocalRegular(ctx context.Context, path, dst string, maxBytes int64) (int64, error) {
+	root, rel, err := r.allowedLocalFile(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	return safefile.CopyRegularFileNoFollow(ctx, root, rel, dst, maxBytes)
+}
+
 // RemoveLocalRegular removes only one file under an operator scan root.
 func (r *GitleaksRunner) RemoveLocalRegular(path string) error {
 	root, rel, err := r.allowedLocalFile(path)

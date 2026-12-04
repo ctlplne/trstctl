@@ -3093,7 +3093,9 @@ every finding with `signature_verified` and the signer key's SHA-256.
 Both local paths must be inside an operator-configured secret scan root when the
 run is queued and when its worker executes. The signature must be a regular file
 of at most 64 KiB; a signed artifact must be one regular file of at most 256 MiB,
-hashed through a checked file descriptor. A refused path or signature cannot
+hashed through a checked file descriptor. trstctl copies it once into a private directory it creates, verifies the
+signature over that copy and scans only that copy, so replacing the original after
+verification, even swapping it and swapping it back, changes nothing the run records. A refused path or signature cannot
 make the worker read a device or a file outside those roots. Set
 `require_signature` on sources that must never scan an unsigned export; the ingest is
 refused with 400 when the signature inputs are missing. Add

@@ -1693,30 +1693,52 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 			}
 		}
 	}
-	signature, sigErr := secretscan.VerifyThirdPartyArtifactSignature(ctx, cfg, target.Path, files)
-	if sigErr != nil {
-		// Nothing was read as scan input: a failing or missing required
-		// signature stops the run before the scanner opens the artifact.
-		return netscan.Report{}, "failed", "artifact signature verification refused the scan: " + sigErr.Error(), nil
+	// scanPath is what the scan and every later read use. A signed artifact is
+	// copied once into a private directory and verified there (M0055), so a
+	// swap of the original cannot change what the findings describe.
+	scanPath := target.Path
+	var (
+		signature secretscan.ArtifactSignatureEvidence
+		staged    bool
+	)
+	if _, canStage := files.(secretscan.ThirdPartyArtifactStager); canStage && target.Mode == "artifact_path" &&
+		strings.TrimSpace(cfg.SignaturePath) != "" && strings.TrimSpace(cfg.SignerPublicKeyPEM) != "" {
+		copyOf, ev, stageErr := secretscan.StageVerifiedThirdPartyArtifact(ctx, cfg, target.Path, files)
+		if stageErr != nil {
+			return netscan.Report{}, "failed", "artifact signature verification refused the scan: " + stageErr.Error(), nil
+		}
+		defer copyOf.Cleanup()
+		scanPath, signature, staged = copyOf.Path, ev, true
+	} else {
+		var sigErr error
+		signature, sigErr = secretscan.VerifyThirdPartyArtifactSignature(ctx, cfg, target.Path, files)
+		if sigErr != nil {
+			// Nothing was read as scan input: a failing or missing required
+			// signature stops the run before the scanner opens the artifact.
+			return netscan.Report{}, "failed", "artifact signature verification refused the scan: " + sigErr.Error(), nil
+		}
 	}
 	scan := scanner.Scan
-	if cloner, ok := scanner.(cloneSecretScanner); ok && target.Mode == "collected" {
-		// A collection sits in a temporary directory trstctl just made, outside
-		// the operator's scan roots; that directory alone is this scan's root.
+	if cloner, ok := scanner.(cloneSecretScanner); ok && (target.Mode == "collected" || staged) {
+		// A collection or a private copy sits in a temporary directory trstctl
+		// just made, outside the operator's scan roots; that path alone is
+		// this scan's root.
 		scan = cloner.ScanClone
 	}
-	report, err := scan(ctx, target.Path)
+	report, err := scan(ctx, scanPath)
 	if err != nil {
 		return netscan.Report{}, "", "", err
 	}
-	// M0055: the signature covered the bytes read before the scan. Re-hash now
-	// and refuse the run, rather than label findings from other content as
-	// signature_verified.
-	if err := signature.ConfirmUnchanged(ctx, target.Path, files); err != nil {
-		if errors.Is(err, secretscan.ErrArtifactChangedDuringScan) {
-			return netscan.Report{}, "failed", "the artifact changed after its signature was verified; the scan was refused", nil
+	// M0055: without a private copy, the signature covered the bytes read
+	// before the scan. Re-hash now and refuse the run, rather than label
+	// findings from other content as signature_verified.
+	if !staged {
+		if err := signature.ConfirmUnchanged(ctx, target.Path, files); err != nil {
+			if errors.Is(err, secretscan.ErrArtifactChangedDuringScan) {
+				return netscan.Report{}, "failed", "the artifact changed after its signature was verified; the scan was refused", nil
+			}
+			return netscan.Report{}, "", "", err
 		}
-		return netscan.Report{}, "", "", err
 	}
 	// Q6-L4: a finding that holds a live decoy's value is the decoy.
 	var known []secretscan.KnownValue
@@ -1757,19 +1779,19 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 		if cfg.Collect != nil {
 			fields["collected_items"], fields["collected_bytes"], fields["collection_truncated"] = collected.Items, collected.Bytes, collected.Truncated
 		}
-		if checked := d.secretValidity(ctx, target.Path, f); checked != nil {
+		if checked := d.secretValidity(ctx, scanPath, f); checked != nil {
 			fields["validity"] = checked
 		}
 		// A172-L1: the same credential stored in a secret store shares this.
-		if c, ok := leakedCredential(target.Path, f); ok {
+		if c, ok := leakedCredential(scanPath, f); ok {
 			fields["credential_fingerprint"], fields["credential_rule"] = c.Fingerprint, c.Rule
 		}
 		risk := 95
-		if decoy, ok := secretscan.MatchKnownValue(target.Path, f.File, f.Line, known); ok {
+		if decoy, ok := secretscan.MatchKnownValue(scanPath, f.File, f.Line, known); ok {
 			fields["known_decoy"] = map[string]string{"id": decoy.ID, "name": decoy.Name}
 			risk = secretscan.KnownDecoyRiskScore
 		}
-		object := thirdPartyFindingObject(cfg, target.Path, f)
+		object := thirdPartyFindingObject(cfg, scanPath, f)
 		if cfg.Collect != nil {
 			// A collected CI log's run or job, or a collected image, is the
 			// finding's object (N6).
