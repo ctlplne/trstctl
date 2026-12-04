@@ -21,6 +21,7 @@ const kemRewrapRequestDomain = "trstctl/pcas/kem-rewrap-request/v1\x00"
 const kemRewrapOperationDomain = "trstctl/pcas/kem-rewrap-operation/v1\x00"
 const kemDataKeyRegisteredDomain = "trstctl/pcas/kem-data-key-registered/v1\x00"
 const kemDataKeyRewrappedDomain = "trstctl/pcas/kem-data-key-rewrapped/v1\x00"
+const rpAckDomain = "trstctl/pcas/rp-ack/v1\x00"
 const kemRewrapStageCompletedDomain = "trstctl/pcas/kem-rewrap-stage-completed/v1\x00"
 const cutoverSuccessionDomain = "trstctl/pcas/cutover-succession/v1\x00"
 const cutoverRetirementDomain = "trstctl/pcas/cutover-retirement/v1\x00"
@@ -143,6 +144,24 @@ func RecoverySuccessorEventID(tenantID, identityID string, epoch uint64) string 
 // The first-writer event IDs use a domain-separated SHA-256 UUIDv8. Keeping
 // this derivation here avoids pulling a general UUID package (and its SQL
 // driver dependency) into the isolated signing process through succession.
+// RPAckEventID is the one ledger event a relying party's acknowledgment may
+// occupy for an identity epoch, roster key and admission slot (N0269). A repeat
+// inside the slot resolves to the event already recorded, so the ledger holds
+// at most one acknowledgment per roster member and slot however often it is
+// submitted.
+func RPAckEventID(tenantID, identityID string, epoch uint64, relyingParty string, rosterKeyDER []byte, slot int64) string {
+	keyDigest := crypto.SHA256Sum(rosterKeyDER)
+	bound, _ := json.Marshal(struct {
+		TenantID     string `json:"tenant_id"`
+		IdentityID   string `json:"identity_id"`
+		Epoch        uint64 `json:"epoch"`
+		RelyingParty string `json:"relying_party"`
+		RosterKey    []byte `json:"roster_key_sha256"`
+		Slot         int64  `json:"slot"`
+	}{tenantID, identityID, epoch, relyingParty, keyDigest[:], slot})
+	return recoveryEventID(rpAckDomain, bound)
+}
+
 func recoveryEventID(domain string, bound []byte) string {
 	message := slices.Concat([]byte(domain), bound)
 	digest := crypto.SHA256Sum(message)

@@ -1540,10 +1540,27 @@ func (s *service) RecordAck(ctx context.Context, tenantID string, req AckRequest
 	if err != nil {
 		return AckResponse{}, err
 	}
+	// N0269: one acknowledgment per roster member and admission slot. A slot
+	// is half the policy's validity window, so a relying party can always
+	// refresh an acknowledgment before it ages out, and a policy with no
+	// window holds exactly one. Repeats inside a slot return the recorded
+	// event instead of growing the ledger.
+	slot := int64(0)
+	if policy.ValidityWindowSeconds > 0 {
+		width := int64(min(policy.ValidityWindowSeconds, uint64(math.MaxInt64)) / 2)
+		slot = time.Now().UTC().Unix() / max(width, 1)
+	}
+	ev.ID = succession.RPAckEventID(tenantID, req.IdentityID, req.Epoch, req.RelyingParty, publicKey, slot)
 	recorded := ev
 	if s.log != nil {
-		recorded, err = s.log.Append(ctx, ev)
-		if err != nil {
+		if prior, found, err := s.log.EventByID(ctx, ev.ID); err != nil {
+			return AckResponse{}, fmt.Errorf("pcas api: record ack: %w", err)
+		} else if found {
+			if prior.TenantID != tenantID || prior.Type != ev.Type {
+				return AckResponse{}, errors.New("pcas api: acknowledgment slot is held by another record")
+			}
+			recorded = prior
+		} else if recorded, err = s.log.Append(ctx, ev); err != nil {
 			return AckResponse{}, fmt.Errorf("pcas api: record ack: %w", err)
 		}
 	} else {

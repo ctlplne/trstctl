@@ -809,7 +809,27 @@ func TestServiceRecordAckRequiresActivePolicyAndVerifiedRosterMember(t *testing.
 	if after, err := log.LastSequence(ctx); err != nil || after != before {
 		t.Fatalf("source head after invalid acknowledgments = %d, err=%v, want %d", after, err, before)
 	}
-	if _, err := svc.RecordAck(ctx, tenantA, req); err != nil {
+	first, err := svc.RecordAck(ctx, tenantA, req)
+	if err != nil {
 		t.Fatalf("verified roster acknowledgment: %v", err)
+	}
+	// N0269: a roster member's repeats resolve to the recorded event and do
+	// not grow the ledger.
+	head, err := log.LastSequence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		fresh, err := retirement.SignAck(rpKey, tenantA, identityID, 1, "rp1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := svc.RecordAck(ctx, tenantA, succapi.AckRequest{IdentityID: identityID, Epoch: 1, RelyingParty: "rp1", Signature: fresh})
+		if err != nil || again.AckID != first.AckID {
+			t.Fatalf("repeated acknowledgment = %q, err=%v, want the recorded %q", again.AckID, err, first.AckID)
+		}
+	}
+	if after, err := log.LastSequence(ctx); err != nil || after != head {
+		t.Fatalf("source head after repeated acknowledgments = %d, err=%v, want %d", after, err, head)
 	}
 }
