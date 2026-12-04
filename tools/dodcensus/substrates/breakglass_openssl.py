@@ -157,8 +157,11 @@ def verify_transcript(state: State, payload: dict[str, object]) -> bytes:
         raise ValueError("altered approved request did not fail exact binding")
     if "not pending" not in str(consumed.get("detail", "")).lower():
         raise ValueError("consumed ceremony replay did not fail single-use enforcement")
+    # The served detail is the fixed text "break-glass ceremony approvals do not
+    # satisfy the operator roster"; the approver's name stays in the log.
     unauthorized_detail = str(unauthorized.get("detail", "")).lower()
-    if "not an authorized break-glass operator" not in unauthorized_detail:
+    if not any(text in unauthorized_detail
+               for text in ("not an authorized break-glass operator", "do not satisfy the operator roster")):
         raise ValueError("authenticated actor outside the configured roster gained quorum authority")
     cross_tenant_wire = json.dumps(cross_tenant, sort_keys=True).lower()
     if (cross_tenant.get("code") != "problem.internal.error" or cross_tenant.get("status") != 500 or
