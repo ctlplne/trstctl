@@ -27,6 +27,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
@@ -210,6 +212,18 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 	// mapped to its real tenant; an unmapped user is rejected (fail closed). The
 	// single-DefaultTenant collapse is gone.
 	mapper := tenantMapperFromConfig(o)
+	if st != nil {
+		// M0032: a tenant claim opens a session only in a registered tenant.
+		mapper.TenantKnown = func(tenantID string) (bool, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := st.GetTenant(ctx, tenantID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return err == nil, err
+		}
+	}
 
 	if httpClient == nil {
 		httpClient = netsec.HardenedClient(10 * time.Second)

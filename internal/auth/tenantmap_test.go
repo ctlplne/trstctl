@@ -4,6 +4,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -67,13 +68,31 @@ func TestTenantMapperResolvesPerUser(t *testing.T) {
 // token), but an empty claim still fails closed.
 func TestTenantMapperClaimIsTenant(t *testing.T) {
 	m := TenantMapper{ClaimIsTenant: true, DefaultRoles: []string{"viewer"}}
-	gotT, gotR, err := m.ResolveTenant(Claims{Subject: "u", Tenant: "tenant-xyz"})
+	const claimed = "7b1f0c7e-2a54-4a0e-9d5c-3f6f2a1b9c10"
+	gotT, gotR, err := m.ResolveTenant(Claims{Subject: "u", Tenant: strings.ToUpper(claimed)})
 	if err != nil {
 		t.Fatalf("claim-is-tenant resolve: %v", err)
 	}
-	if gotT != "tenant-xyz" || !equalStrings(gotR, []string{"viewer"}) {
-		t.Fatalf("got (%q,%v), want (tenant-xyz,[viewer])", gotT, gotR)
+	if gotT != claimed || !equalStrings(gotR, []string{"viewer"}) {
+		t.Fatalf("got (%q,%v), want (%s,[viewer])", gotT, gotR, claimed)
 	}
+	// M0032: free text is not a tenant id, and a never-provisioned or
+	// unverifiable tenant opens no session.
+	if _, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: "tenant-xyz"}); !errors.Is(err, ErrNoTenant) {
+		t.Fatalf("a non-UUID tenant claim must fail closed, got %v", err)
+	}
+	m.TenantKnown = func(id string) (bool, error) { return id == claimed, nil }
+	if gotT, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: claimed}); err != nil || gotT != claimed {
+		t.Fatalf("a registered tenant claim: (%q, %v)", gotT, err)
+	}
+	if _, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: "7b1f0c7e-2a54-4a0e-9d5c-3f6f2a1b9c11"}); !errors.Is(err, ErrNoTenant) {
+		t.Fatalf("an unregistered tenant claim must fail closed, got %v", err)
+	}
+	m.TenantKnown = func(string) (bool, error) { return false, errors.New("datastore down") }
+	if _, _, err := m.ResolveTenant(Claims{Subject: "u", Tenant: claimed}); !errors.Is(err, ErrNoTenant) {
+		t.Fatalf("a failed tenant lookup must fail closed, got %v", err)
+	}
+	m.TenantKnown = nil
 	if _, _, err := m.ResolveTenant(Claims{Subject: "u"}); !errors.Is(err, ErrNoTenant) {
 		t.Fatalf("empty tenant claim must fail closed, got %v", err)
 	}

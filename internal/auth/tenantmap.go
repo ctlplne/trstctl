@@ -63,6 +63,11 @@ type TenantMapper struct {
 	// "configurable claim" mapping mode. A Claim mapping in Mappings still takes
 	// precedence (it can remap or restrict claim values).
 	ClaimIsTenant bool
+	// TenantKnown, when set, reports whether a claimed tenant id names a
+	// registered tenant. Claim-is-tenant mode asks it before a session is
+	// scoped to the claim, so a token cannot open a session in a tenant that
+	// was never provisioned (M0032). An error fails the login closed.
+	TenantKnown func(tenantID string) (bool, error)
 	// DefaultTenant is the fallback tenant for a user that matches no mapping, used
 	// ONLY when AllowDefault is true. It preserves the legacy single-tenant behavior
 	// for a deployment that has not configured mappings yet — but it is opt-in, so a
@@ -127,7 +132,23 @@ func (m TenantMapper) ResolveTenant(c Claims) (tenantID string, roles []string, 
 			if IsReservedTenantID(c.Tenant) {
 				return "", nil, fmt.Errorf("%w (tenant claim names a reserved partition)", ErrNoTenant)
 			}
-			return c.Tenant, m.roles(nil), nil
+			// The claim must be a tenant id, not free text, and it is
+			// returned in canonical form so one tenant has one spelling.
+			parsed, err := uuid.Parse(strings.TrimSpace(c.Tenant))
+			if err != nil {
+				return "", nil, fmt.Errorf("%w (tenant claim is not a tenant id)", ErrNoTenant)
+			}
+			tenantID := parsed.String()
+			if m.TenantKnown != nil {
+				known, err := m.TenantKnown(tenantID)
+				if err != nil {
+					return "", nil, fmt.Errorf("%w (tenant lookup failed: %v)", ErrNoTenant, err)
+				}
+				if !known {
+					return "", nil, fmt.Errorf("%w (tenant claim names no registered tenant)", ErrNoTenant)
+				}
+			}
+			return tenantID, m.roles(nil), nil
 		}
 	}
 	// 3) IdP group mapping.
