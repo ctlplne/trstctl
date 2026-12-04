@@ -1448,7 +1448,35 @@ func (d *issuanceDispatcher) recordManualDiscoveryFindings(ctx context.Context, 
 	return rep, nil
 }
 
+// secretRepositoryRunStatus is partial when findings were rejected or the
+// scanner kept only its first secretscan.MaxFindingsPerRun findings (M0062):
+// the dropped ones were not scanned clean.
+func secretRepositoryRunStatus(rep netscan.Report, truncated bool) string {
+	if rep.Failed > 0 || truncated {
+		return "partial"
+	}
+	return "succeeded"
+}
+
+func secretRepositoryRunMessage(rep netscan.Report, truncated bool) string {
+	switch {
+	case truncated:
+		return fmt.Sprintf("the scan reported more than %d findings; only the first %d were recorded", secretscan.MaxFindingsPerRun, secretscan.MaxFindingsPerRun)
+	case rep.Failed > 0:
+		return "some secret repository findings were rejected"
+	case rep.Discovered == 0:
+		return "secret repository scan completed with no findings"
+	}
+	return ""
+}
+
+// secretRepositoryRunDeadline bounds one secret-repository run end to end:
+// clone, scan and recording up to secretscan.MaxFindingsPerRun findings (M0062).
+const secretRepositoryRunDeadline = 15 * time.Minute
+
 func (d *issuanceDispatcher) executeSecretRepositoryDiscoveryRun(ctx context.Context, tenantID string, src store.DiscoverySource, run projections.DiscoveryRunQueued) (netscan.Report, string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, secretRepositoryRunDeadline)
+	defer cancel()
 	if d.secretRepoScanner == nil {
 		return netscan.Report{}, "failed", "secret repository scanner is not configured", nil
 	}
@@ -1628,16 +1656,7 @@ func (d *issuanceDispatcher) executeSecretRepositoryDiscoveryRun(ctx context.Con
 	// P6-L5: every leak moved out of this source has its history residue
 	// re-checked against this clone.
 	d.recheckMovedSecretResidue(ctx, tenantID, src.ID, run.ID, cfg, cred, target)
-	status := "succeeded"
-	msg := ""
-	if rep.Failed > 0 {
-		status = "partial"
-		msg = "some secret repository findings were rejected"
-	}
-	if rep.Discovered == 0 && rep.Failed == 0 {
-		msg = "secret repository scan completed with no findings"
-	}
-	return rep, status, msg, nil
+	return rep, secretRepositoryRunStatus(rep, report.Truncated), secretRepositoryRunMessage(rep, report.Truncated), nil
 }
 
 func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Context, tenantID string, src store.DiscoverySource, run projections.DiscoveryRunQueued) (netscan.Report, string, string, error) {
