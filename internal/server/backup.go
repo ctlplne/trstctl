@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -417,6 +418,9 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return backup.FullManifest{}, fmt.Errorf("create full backup dir: %w", err)
+	}
+	if err := tightenBackupDir(dir); err != nil {
+		return backup.FullManifest{}, err
 	}
 	enc, err := fullBackupEncryptionForNewBackup(cfg)
 	if err != nil {
@@ -1844,6 +1848,26 @@ func manifestArtifact(m backup.FullManifest, name string) (backup.Artifact, bool
 // createOwnerOnlyFile creates or truncates a backup artifact readable by its
 // owner alone, whatever the umask, and tightens a looser file already there:
 // an event-log backup holds every tenant's history (C0466).
+// tightenBackupDir makes an existing full-backup directory owner-only, or
+// refuses it when that cannot be done, so other local users cannot enter a
+// directory the product did not create (C0466).
+func tightenBackupDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("stat full backup dir: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("full backup dir %s is not a directory", dir)
+	}
+	if runtime.GOOS == "windows" || info.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs the owner execute bit; group and world bits are removed (CWE-276)
+		return fmt.Errorf("full backup dir %s is open to other users and could not be made owner-only: %w", dir, err)
+	}
+	return nil
+}
+
 func createOwnerOnlyFile(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
 	if err != nil {
