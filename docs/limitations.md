@@ -1502,7 +1502,7 @@ never live in the API process. What you can do end to end against the running bi
   gitleaks, stores it as a native secret and links the finding
   (`POST /api/v1/discovery/findings/{id}/secret-move`); no value reaches a finding,
   event or log. The leader closes the finding only on a rotation, a consumer's read of
-  the rotated version and a completed scan that no longer sees the leak; failed scans
+  the rotated version and a completed scan that no longer sees the leak; failed and partial scans
   never close it and the history commits holding the value stay listed, re-checked by
   every later completed scan of the repository (P6-L5); once the finding closes they are
   their own open `secret_history_residue` finding until a scan finds none (P6-L6).

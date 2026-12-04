@@ -133,6 +133,12 @@ func (s *Server) secretMoveClosureEvidence(ctx context.Context, tenantID string,
 		// No completed scan since the rotation, or the latest one still saw the leak.
 		return "", "", "", false, err
 	}
+	// C0378: a partial run (rejected findings, or a scan cut short) did not
+	// look at the whole source, so only a succeeded run is evidence.
+	run, err := s.store.GetDiscoveryRun(ctx, tenantID, runID)
+	if err != nil || !closureRunStatusIsEvidence(run.Status) {
+		return "", "", "", false, err
+	}
 	reason := fmt.Sprintf("moved into %s and rotated past v%d; a consumer read v%d; scan run %s completed %s without seeing the leak",
 		m.SecretName, m.SecretVersion, m.ConsumerReadVersion, runID, completedAt.UTC().Format(time.RFC3339))
 	if n := len(m.Residue); n > 0 {
@@ -141,3 +147,7 @@ func (s *Server) secretMoveClosureEvidence(ctx context.Context, tenantID string,
 	evidence := fmt.Sprintf("secret:%s@v%d;read:v%d;scan:%s", m.SecretName, current.Version, m.ConsumerReadVersion, runID)
 	return reason, evidence, runID, true, nil
 }
+
+// closureRunStatusIsEvidence reports whether a run in this status can show a
+// leak is gone from its source (C0378).
+func closureRunStatusIsEvidence(status string) bool { return status == "succeeded" }
