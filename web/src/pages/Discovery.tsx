@@ -2770,7 +2770,11 @@ function FindingTable({
                   {t("discovery.findings.moreActions")}
                 </summary>
                 {pendingLifecycle?.findingID === selected.id && findingActionIdentityID(selected) ? (
-                  <div role="alertdialog" aria-label={t("discovery.findings.lifecycleConfirmTitle")} className="mb-2 grid gap-2 rounded-control border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                  <div
+                    role="alertdialog"
+                    aria-label={t("discovery.findings.lifecycleConfirmTitle")}
+                    className="mb-2 grid gap-2 rounded-control border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                  >
                     <p>
                       {t("discovery.findings.lifecycleConfirm", {
                         action: pendingLifecycle.action,

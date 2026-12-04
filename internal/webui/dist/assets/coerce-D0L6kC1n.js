@@ -1,1 +1,0 @@
-import{m as s,t}from"./schemas-DLQu4atG.js";function r(r){return s(t,r)}export{r as t};
