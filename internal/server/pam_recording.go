@@ -943,10 +943,15 @@ func (s *pamService) deleteExpiredRecordings(ctx context.Context) {
 	}
 	expired, err := s.store.ListExpiredPAMRecordings(ctx, s.clock().UTC().Add(-s.recordingRetention), 50)
 	if err != nil {
+		slog.Warn("PAM recording retention: listing expired recordings failed", "error", err)
 		return
 	}
+	// C0527: a delete that fails is logged, with ids only, and the next row
+	// still gets its turn.
 	for _, rec := range expired {
-		_ = s.deleteRecording(ctx, rec)
+		if err := s.deleteRecording(ctx, rec); err != nil {
+			slog.Warn("PAM recording retention delete failed", "tenant_id", rec.TenantID, "session_id", rec.SessionID, "error", err)
+		}
 	}
 }
 
