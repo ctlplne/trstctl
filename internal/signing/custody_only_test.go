@@ -243,8 +243,10 @@ func TestC0178FoldedAliasOfCustodyHandleRefusesGenericSign(t *testing.T) {
 			Handle: &signerpb.KeyHandle{Id: alias}, Digest: crypto.SHA256Sum([]byte("alias")),
 			Hash: signerpb.Hash_HASH_SHA256, Purpose: signerpb.KeyPurpose_KEY_PURPOSE_CA_SIGN,
 		})
-		if status.Code(err) != codes.FailedPrecondition {
-			t.Errorf("alias %q generic Sign = %v, want FailedPrecondition", alias, err)
+		// The folded spelling is refused either by the namespace check or, since the
+		// sealed handle is compared on load, as an unknown handle.
+		if c := status.Code(err); c != codes.FailedPrecondition && c != codes.NotFound {
+			t.Errorf("alias %q generic Sign = %v, want a refusal", alias, err)
 		}
 	}
 }
@@ -260,5 +262,45 @@ func TestC0178CaseFoldedAliasesAreCustodyNamespaces(t *testing.T) {
 	}
 	if isCustodyHandleNamespace("issuing-ca") {
 		t.Error("an ordinary handle was treated as custody")
+	}
+}
+
+// TestC0178SealedHandleRefusesFoldedAliasAcrossRestart: a key minted as "ns:key:1"
+// is sealed with that exact handle, so "ns_key_1" (same file stem) neither
+// loads it on demand nor after a restart, while the real handle still works.
+func TestC0178SealedHandleRefusesFoldedAliasAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	wrapper, err := kek.LoadOrCreate(filepath.Join(dir, "kek.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrapper.Destroy()
+	keys := filepath.Join(dir, "keys")
+	first, err := NewPersistentServer(NewKeyStore(keys, wrapper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := first.keyspec.GenerateSigningKeyFromProto(signerpb.Algorithm_ALGORITHM_ECDSA_P256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.mintHeldKey("ns:key:1", &heldKey{signer: key}); err != nil {
+		t.Fatal(err)
+	}
+	first.Shutdown()
+	second, err := NewPersistentServer(NewKeyStore(keys, wrapper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Shutdown()
+	get := func(id string) error {
+		_, err := second.GetPublicKey(context.Background(), &signerpb.GetPublicKeyRequest{Handle: &signerpb.KeyHandle{Id: id}})
+		return err
+	}
+	if err := get("ns:key:1"); err != nil {
+		t.Fatalf("real handle after restart: %v", err)
+	}
+	if err := get("ns_key_1"); status.Code(err) != codes.NotFound {
+		t.Fatalf("folded alias = %v, want NotFound", err)
 	}
 }

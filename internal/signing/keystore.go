@@ -110,6 +110,12 @@ const metaVersion = 3
 const importReceiptMetaVersion = 4
 const ownedCAMetaVersion = 5
 
+// handleMetaVersion is v3 plus the exact handle the key was minted under
+// (C0178). The file name and seal AAD fold every byte outside [A-Za-z0-9_-] to
+// '_', so two handles can open one file; the sealed handle lets the loader tell
+// them apart. Older files carry no handle and keep the folded-name behavior.
+const handleMetaVersion = 6
+
 // flagRequireAuth is bit 0 of the v2 flags byte: the key is dual-control.
 const flagRequireAuth = 1 << 0
 const flagOfflineOnly = 1 << 1
@@ -132,6 +138,9 @@ func encodeConstraintMeta(kc keyConstraints, algorithm signerpb.Algorithm) []byt
 	}
 	if kc.ownerTenantID != "" {
 		version = ownedCAMetaVersion
+	}
+	if version == metaVersion && kc.sealedHandle != "" && len(kc.sealedHandle) <= 0xffff {
+		version = handleMetaVersion
 	}
 	out = append(out, version)
 	out = append(out, byte(len(purposes))) // #nosec G115 -- enum values and set sizes documented bounded <256 in the framing header (CWE-190)
@@ -160,12 +169,16 @@ func encodeConstraintMeta(kc keyConstraints, algorithm signerpb.Algorithm) []byt
 	}
 	out = append(out, flags)
 	out = append(out, byte(algorithm)) // #nosec G115 -- enum values and set sizes documented bounded <256 in the framing header (CWE-190)
-	if version >= importReceiptMetaVersion {
+	if version == importReceiptMetaVersion || version == ownedCAMetaVersion {
 		out = append(out, kc.importReceipt[:]...)
 	}
 	if version == ownedCAMetaVersion {
 		out = append(out, kc.ownerTenantID...)
 		out = append(out, 1) // tenant-ca is the sole importable key class
+	}
+	if version == handleMetaVersion {
+		out = append(out, byte(len(kc.sealedHandle)>>8), byte(len(kc.sealedHandle))) // #nosec G115 -- length bounded to 16 bits above (CWE-190)
+		out = append(out, kc.sealedHandle...)
 	}
 	return out
 }
@@ -185,7 +198,7 @@ func decodeConstraintMeta(plaintext []byte) (keyConstraints, signerpb.Algorithm,
 		return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, errors.New("signing: truncated key metadata (version)")
 	}
 	ver := plaintext[off]
-	if ver < 1 || ver > ownedCAMetaVersion {
+	if ver < 1 || ver > handleMetaVersion {
 		return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, fmt.Errorf("signing: unsupported key metadata version %d", ver)
 	}
 	off++
@@ -246,7 +259,7 @@ func decodeConstraintMeta(plaintext []byte) (keyConstraints, signerpb.Algorithm,
 		alg = signerpb.Algorithm(plaintext[off])
 		off++
 	}
-	if ver >= importReceiptMetaVersion {
+	if ver == importReceiptMetaVersion || ver == ownedCAMetaVersion {
 		if len(plaintext)-off < len(kc.importReceipt) {
 			return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, errors.New("signing: truncated key import receipt")
 		}
@@ -272,6 +285,18 @@ func decodeConstraintMeta(plaintext []byte) (keyConstraints, signerpb.Algorithm,
 		if !canonicalKeyOwnerTenant(kc.ownerTenantID) || !kc.isTenantCAFor(kc.ownerTenantID) {
 			return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, errors.New("signing: invalid tenant CA ownership metadata")
 		}
+	}
+	if ver == handleMetaVersion {
+		if len(plaintext)-off < 2 {
+			return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, errors.New("signing: truncated key handle metadata")
+		}
+		n := int(plaintext[off])<<8 | int(plaintext[off+1])
+		off += 2
+		if n == 0 || len(plaintext)-off < n {
+			return keyConstraints{}, signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, errors.New("signing: truncated key handle metadata")
+		}
+		kc.sealedHandle = string(plaintext[off : off+n])
+		off += n
 	}
 	return kc, alg, plaintext[off:], nil
 }
@@ -317,6 +342,9 @@ type stagedSave struct {
 // concurrent destroy from being resurrected, so commit performs it.
 func (ks *KeyStore) stageSave(handle string, ls signerKey, constraints keyConstraints) (*stagedSave, error) {
 	stem := sanitizeHandle(handle)
+	if stem != handle && constraints.importReceipt == [32]byte{} && constraints.ownerTenantID == "" {
+		constraints.sealedHandle = handle // C0178: remember the spelling the file was minted under
+	}
 	sealed, err := ks.sealHeldKey(stem, ls, constraints)
 	if err != nil {
 		return nil, err
@@ -503,7 +531,7 @@ func (ks *KeyStore) Load() (map[string]*heldKey, error) {
 			}
 			continue
 		}
-		held, err := ks.LoadHandle(stem)
+		held, err := ks.loadHandle(stem, true)
 		if err != nil {
 			for _, loaded := range out {
 				loaded.signer.Destroy()
@@ -511,7 +539,11 @@ func (ks *KeyStore) Load() (map[string]*heldKey, error) {
 			return nil, err
 		}
 		if held != nil {
-			out[stem] = held
+			key := stem
+			if held.constraints.sealedHandle != "" {
+				key = held.constraints.sealedHandle
+			}
+			out[key] = held
 		}
 	}
 	return out, nil
@@ -526,6 +558,12 @@ func (ks *KeyStore) Load() (map[string]*heldKey, error) {
 // rather than reporting the handle missing. It opens only the named handle (not the
 // whole directory) so a runtime miss is a cheap, targeted read.
 func (ks *KeyStore) LoadHandle(handle string) (*heldKey, error) {
+	return ks.loadHandle(handle, false)
+}
+
+// loadHandle is LoadHandle; trustStem is set by the startup scan, which names a
+// file by its stem and learns the real handle from the sealed header.
+func (ks *KeyStore) loadHandle(handle string, trustStem bool) (*heldKey, error) {
 	hierarchy, err := hierarchyCustodySlot(handle)
 	if err != nil {
 		return nil, err
@@ -541,7 +579,16 @@ func (ks *KeyStore) LoadHandle(handle string) (*heldKey, error) {
 		defer unlock()
 		return ks.loadHierarchyKeyLocked(handle)
 	}
-	return ks.loadUnfencedHandle(handle)
+	held, err := ks.loadUnfencedHandle(handle)
+	if err != nil || held == nil || trustStem {
+		return held, err
+	}
+	// A key sealed under 'pcas:v2:x:3' is not reachable as 'pcas_v2_x_3' (C0178).
+	if sealed := held.constraints.sealedHandle; sealed != "" && sealed != handle {
+		held.signer.Destroy()
+		return nil, nil
+	}
+	return held, nil
 }
 
 func (ks *KeyStore) loadUnfencedHandle(handle string) (*heldKey, error) {

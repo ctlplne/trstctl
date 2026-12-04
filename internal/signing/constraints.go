@@ -119,6 +119,9 @@ type keyConstraints struct {
 	// artifactOnly marks a key whose signatures must pass the signer's typed
 	// artifact admission path. Generic Sign cannot assert its own artifact kind.
 	artifactOnly bool
+	// sealedHandle is the exact handle a key was minted under, when it differs
+	// from the folded file stem (C0178). Empty for older files.
+	sealedHandle string
 	// importReceipt binds a v2 imported key to one exact approved request.
 	importReceipt [32]byte
 	// ownerTenantID and keyClass are sealed with an importable tenant CA key.
