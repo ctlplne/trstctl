@@ -86,6 +86,15 @@ type ManifestInput struct {
 	Description string `json:"description,omitempty"`
 }
 
+// The census (internal/plugincensus) refuses what exceeds these, so the
+// manifest is held to the same bounds when it is read (C0442).
+const (
+	maxManifestList = 32
+	maxManifestText = 512
+)
+
+var manifestToken = regexp.MustCompile(`^[A-Za-z0-9:._=/ -]{1,100}$`)
+
 var (
 	manifestName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 	manifestVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
@@ -132,10 +141,20 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	if len(m.Actions) == 0 || !slices.Contains(m.Actions, "deploy") {
 		return Manifest{}, errors.New("pluginhost: manifest actions must include deploy")
 	}
+	if len(m.Actions) > maxManifestList || len(m.Permissions.Capabilities) > maxManifestList ||
+		len(m.Permissions.Credentials) > maxManifestList || len(m.Inputs) > maxManifestList ||
+		len(m.Permissions.Resources) > maxManifestList {
+		return Manifest{}, fmt.Errorf("pluginhost: manifest lists hold at most %d entries", maxManifestList)
+	}
+	seenActions := map[string]bool{}
 	for _, action := range m.Actions {
 		if !manifestActions[action] {
 			return Manifest{}, fmt.Errorf("pluginhost: manifest action %q is not deploy, test, rollback, readback or revoke", action)
 		}
+		if seenActions[action] {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest action %q is listed twice", action)
+		}
+		seenActions[action] = true
 	}
 	if m.Idempotency != "replace-by-name" && !slices.Contains(m.Actions, "readback") {
 		return Manifest{}, fmt.Errorf("pluginhost: a %s module needs a readback action, so a retry can ask whether the earlier attempt landed", m.Idempotency)
@@ -152,9 +171,15 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if len(resources) == 0 {
 			return Manifest{}, fmt.Errorf("pluginhost: manifest resource list for %q has no entries", c)
 		}
+		if len(resources) > maxManifestList {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest resource list for %q holds at most %d entries", c, maxManifestList)
+		}
 		for _, r := range resources {
 			if strings.TrimSpace(r) == "" {
 				return Manifest{}, fmt.Errorf("pluginhost: manifest resource for %q is empty", c)
+			}
+			if len(r) > maxManifestText || strings.ContainsAny(r, "\r\n\x00") {
+				return Manifest{}, fmt.Errorf("pluginhost: manifest resource for %q is over %d bytes or has a control character", c, maxManifestText)
 			}
 		}
 	}
@@ -162,10 +187,21 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		if _, ok := CanonicalCredentialMode(mode); !ok {
 			return Manifest{}, fmt.Errorf("pluginhost: manifest credential %q is not basic, bearer or header:<Name>", mode)
 		}
+		if !manifestToken.MatchString(mode) {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest credential %q is outside the allowed characters or length", mode)
+		}
 	}
+	seenInputs := map[string]bool{}
 	for _, in := range m.Inputs {
 		if !manifestField.MatchString(in.Name) || !inputTypes[in.Type] {
 			return Manifest{}, fmt.Errorf("pluginhost: manifest input %q needs a field name and a type of string, integer or boolean", in.Name)
+		}
+		if seenInputs[in.Name] {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest input %q is listed twice", in.Name)
+		}
+		seenInputs[in.Name] = true
+		if len(in.Description) > maxManifestText || strings.ContainsAny(in.Description, "\r\n\x00") {
+			return Manifest{}, fmt.Errorf("pluginhost: manifest input %q description is over %d bytes or has a control character", in.Name, maxManifestText)
 		}
 	}
 	return m, nil
