@@ -44,6 +44,11 @@ type FactoryBirthAuthority interface {
 	// VerifyFactoryBirth checks that birthDER may enroll identifier on first
 	// boot with a request whose CSR is csrSHA256.
 	VerifyFactoryBirth(ctx context.Context, tenantID, identifier string, birthDER []byte, csrSHA256 string) (FactoryBirthGrant, error)
+	// ConfirmFactoryFirstBoot checks, at finalize, that the grant given when
+	// the challenge was answered still stands for a request whose CSR is
+	// csrSHA256: the device has not enrolled with another request since, and
+	// its birth certificate, batch and station are still good (C0455).
+	ConfirmFactoryFirstBoot(ctx context.Context, tenantID, identifier string, grant FactoryBirthGrant, csrSHA256 string) error
 	// RecordFactoryFirstBoot records the operational certificate issued
 	// against the grant.
 	RecordFactoryFirstBoot(ctx context.Context, tenantID string, grant FactoryBirthGrant, csrSHA256 string, operationalPEM []byte) error
@@ -154,6 +159,13 @@ func FactoryBirthBinding(b DeviceAttestationBinding) ([]byte, error) {
 
 // recordFactoryFirstBoot records a finalized order's certificate as the
 // device's first boot.
+func (s *Server) confirmFactoryFirstBoot(ctx context.Context, identifier string, grant FactoryBirthGrant, csrDER []byte) error {
+	if s.factoryBirth == nil {
+		return errors.New("factory first boot is not enabled on this ACME mount")
+	}
+	return s.factoryBirth.ConfirmFactoryFirstBoot(ctx, s.stateTenantID, identifier, grant, crypto.SHA256Hex(csrDER))
+}
+
 func (s *Server) recordFactoryFirstBoot(ctx context.Context, grant FactoryBirthGrant, csrDER, certificatePEM []byte) error {
 	if s.factoryBirth == nil {
 		return errors.New("factory first boot is not enabled on this ACME mount")

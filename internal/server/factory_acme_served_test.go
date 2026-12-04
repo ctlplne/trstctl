@@ -85,6 +85,9 @@ func TestServedFactoryDeviceFirstBootsOverACMEP12L2(t *testing.T) {
 	if _, err := client.Register(ctx, &xacme.Account{}, xacme.AcceptTOS); err != nil {
 		t.Fatalf("register: %v", err)
 	}
+	// beforeFinalize, when set, runs once between an order becoming ready and
+	// its finalize.
+	var beforeFinalize func()
 	// firstBoot runs one ACME order for d's name, answering device-attest-01
 	// with d's birth certificate signed by signer.
 	firstBoot := func(d born, signer *crypto.LockedSigner) (*certinfo.Info, error) {
@@ -145,6 +148,10 @@ func TestServedFactoryDeviceFirstBootsOverACMEP12L2(t *testing.T) {
 		if order, err = client.WaitOrder(ctx, order.URI); err != nil {
 			return nil, err
 		}
+		if hook := beforeFinalize; hook != nil {
+			beforeFinalize = nil
+			hook()
+		}
 		chain, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
 		if err != nil {
 			return nil, fmt.Errorf("finalize: %w", err)
@@ -164,10 +171,18 @@ func TestServedFactoryDeviceFirstBootsOverACMEP12L2(t *testing.T) {
 		t.Fatalf("a birth past the quota = %v; want refused", err)
 	}
 
-	// First boot over ACME.
-	operational, err := firstBoot(device, device.birthKey)
-	if err != nil {
-		t.Fatalf("first boot over ACME: %v", err)
+	// First boot over ACME. C0455: a second order, answered with the birth key
+	// before the device enrolled, is still ready when the first one finalizes;
+	// its own finalize must then be refused.
+	var operational *certinfo.Info
+	beforeFinalize = func() {
+		var err error
+		if operational, err = firstBoot(device, device.birthKey); err != nil {
+			t.Fatalf("first boot over ACME: %v", err)
+		}
+	}
+	if _, err := firstBoot(device, device.birthKey); err == nil || !strings.Contains(err.Error(), "already enrolled") {
+		t.Fatalf("finalize of an order validated before the device enrolled = %v; want refused (C0455)", err)
 	}
 	if operational.CommonName != device.name && (len(operational.DNSNames) != 1 || operational.DNSNames[0] != device.name) {
 		t.Fatalf("operational certificate = %+v", operational)

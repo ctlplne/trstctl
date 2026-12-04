@@ -3774,6 +3774,7 @@
 
 
 
+- A factory device's first boot over ACME is checked again at finalize, and a first-boot record for a device that already enrolled with another request no longer replaces its operational certificate. (C0455)
 - Turning on `protocols.acme_eab.required` now also stops accounts registered earlier without a binding: they are refused new orders and finalization until they register again with one. (C0454)
 - Subject erasure now also covers events stored under another spelling of the tenant's UUID (for example upper-case), and attestation audit events are stored under the canonical spelling. (N0188)
 - Subject erasure rewrites only the free-text fields of a stored approval and selects attester receipts by whole identity token, so a short subject can no longer change an approved command's digest, action or resource. (N0189)

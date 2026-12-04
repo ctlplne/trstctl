@@ -65,6 +65,31 @@ func (a factoryACMEAuthority) VerifyFactoryBirth(ctx context.Context, tenantID, 
 	return acme.FactoryBirthGrant{BatchID: birth.BatchID, Serial: birth.Serial, PublicKeyDER: public}, nil
 }
 
+// ConfirmFactoryFirstBoot re-reads the device at finalize. An order answered
+// with the birth key stays ready for hours; the device may have enrolled, or
+// its birth, batch or station may have been withdrawn, in between (C0455).
+func (a factoryACMEAuthority) ConfirmFactoryFirstBoot(ctx context.Context, tenantID, identifier string, grant acme.FactoryBirthGrant, csrSHA256 string) error {
+	if a.server == nil || a.server.store == nil {
+		return errors.New("factory first boot is not available")
+	}
+	birth, found, err := a.server.store.FactoryBirthBySerial(ctx, tenantID, grant.BatchID, grant.Serial)
+	if err != nil {
+		return err
+	}
+	if !found || !strings.EqualFold(birth.DeviceName, strings.TrimSpace(identifier)) {
+		return errors.New("the birth certificate that answered this order is no longer the device's")
+	}
+	if birth.Enrolled {
+		return errors.New("this device already enrolled on first boot; renew with its operational certificate")
+	}
+	batch, err := a.server.store.GetFactoryBatch(ctx, tenantID, birth.BatchID)
+	if err != nil {
+		return errors.New("the device's batch could not be read")
+	}
+	_, err = a.server.factoryFirstBootAllowed(ctx, tenantID, birth, batch, csrSHA256, time.Now())
+	return err
+}
+
 // RecordFactoryFirstBoot records the order's certificate as the device's first boot.
 func (a factoryACMEAuthority) RecordFactoryFirstBoot(ctx context.Context, tenantID string, grant acme.FactoryBirthGrant, csrSHA256 string, operationalPEM []byte) error {
 	if a.server == nil || a.server.orch == nil {

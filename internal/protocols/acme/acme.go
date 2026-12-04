@@ -1917,6 +1917,19 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		return
 	}
 
+	// C0455: the factory grant was given when the challenge was answered, up
+	// to a day ago. Ask the factory again before minting.
+	if o.factoryBirth != nil {
+		identifier := ""
+		if len(o.domains) > 0 {
+			identifier = o.domains[0]
+		}
+		if err := s.confirmFactoryFirstBoot(r.Context(), identifier, *o.factoryBirth, csr); err != nil {
+			s.problemWithError(w, r, http.StatusForbidden, "unauthorized", "factory first boot is no longer allowed for this order: "+err.Error(), err)
+			return
+		}
+	}
+
 	cert, err := s.ca.Issue(r.Context(), ca.IssueRequest{
 		CSR: csr, DNSNames: dnsNames, TTL: 90 * 24 * time.Hour,
 		ProviderIdempotencyKey: o.issuanceKey,

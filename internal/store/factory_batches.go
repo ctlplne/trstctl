@@ -121,7 +121,9 @@ func (s *Store) ApplyFactoryBirthRecordedTx(ctx context.Context, tx pgx.Tx, tena
 }
 
 // ApplyFactoryDeviceEnrolledTx records a device's first boot or a renewal: its
-// current operational certificate.
+// current operational certificate. First boot is single-use: a first-boot
+// event for a device already enrolled with another request changes nothing,
+// so it cannot replace the device's operational certificate (C0455).
 func (s *Store) ApplyFactoryDeviceEnrolledTx(ctx context.Context, tx pgx.Tx, tenantID, batchID, serial, csrSHA256,
 	operationalSerial, operationalFingerprint string, operationalDER []byte, renewal bool, at time.Time, sequence uint64) error {
 	seq, err := factorySequence(sequence)
@@ -135,8 +137,9 @@ func (s *Store) ApplyFactoryDeviceEnrolledTx(ctx context.Context, tx pgx.Tx, ten
 	_, err = tx.Exec(ctx, `UPDATE factory_birth_certificates SET enrolled = true, enrolled_at = coalesce(enrolled_at, $3),
 		csr_sha256 = CASE WHEN $4 = '' THEN csr_sha256 ELSE $4 END, operational_serial = $5, operational_fingerprint = $6,
 		operational_der = $7, renewals = renewals + $8, event_sequence = $9
-		WHERE tenant_id = $1 AND serial = $2 AND batch_id = $10`,
-		tenantID, serial, at.UTC(), csrSHA256, operationalSerial, operationalFingerprint, operationalDER, renewals, seq, batchID)
+		WHERE tenant_id = $1 AND serial = $2 AND batch_id = $10
+		  AND ($11::boolean OR enrolled = false OR $4 = '' OR csr_sha256 = $4)`,
+		tenantID, serial, at.UTC(), csrSHA256, operationalSerial, operationalFingerprint, operationalDER, renewals, seq, batchID, renewal)
 	return err
 }
 
@@ -283,6 +286,23 @@ func factoryRoots(roots []string) []string {
 
 // FactoryBirthByDeviceName finds the latest reconciled birth certificate for a
 // device name (P12-L2), so first boot over ACME is offered for that name.
+// FactoryBirthBySerial reads one birth certificate of a batch by its serial.
+func (s *Store) FactoryBirthBySerial(ctx context.Context, tenantID, batchID, serial string) (FactoryBirth, bool, error) {
+	var b FactoryBirth
+	found := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		b, err = scanFactoryBirth(tx.QueryRow(ctx, `SELECT `+factoryBirthColumns+` FROM factory_birth_certificates
+			WHERE tenant_id = $1 AND batch_id = $2 AND serial = $3`, tenantID, batchID, serial))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		found = err == nil
+		return err
+	})
+	return b, found, err
+}
+
 func (s *Store) FactoryBirthByDeviceName(ctx context.Context, tenantID, deviceName string) (FactoryBirth, bool, error) {
 	var b FactoryBirth
 	found := false

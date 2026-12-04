@@ -232,6 +232,8 @@ A factory device (P12) whose birth certificate was reconciled is offered
 signature over the challenge binding, under the factory's first-boot checks; the
 finalized certificate is recorded as its first boot (P12-L2, see
 [factory provisioning](../edge-ca-custody.md#factory-provisioning-p12)).
+The first-boot checks run again at finalize, so an order answered before the
+device enrolled cannot be finalized afterwards.
 
 An explicitly configured, default-off certificate profile may also offer TPM
 `device-attest-01` as a fourth alternative. The running ACME server loads the
