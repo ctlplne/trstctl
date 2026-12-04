@@ -417,3 +417,30 @@ func TestCRDNameFieldsAreDNS1123BoundedC0435(t *testing.T) {
 		}
 	}
 }
+
+// N0091: the operator ships an egress NetworkPolicy that selects its pods and
+// excludes the link-local metadata range.
+func TestN0091OperatorShipsEgressNetworkPolicy(t *testing.T) {
+	b, err := os.ReadFile("operator.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+		if doc["kind"] != "NetworkPolicy" {
+			continue
+		}
+		raw, _ := yaml.Marshal(doc)
+		for _, want := range []string{"app: trstctl-operator", "- Egress", "169.254.0.0/16", "port: 53"} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("operator NetworkPolicy lacks %q", want)
+			}
+		}
+		return
+	}
+	t.Fatal("operator.yaml has no NetworkPolicy")
+}
