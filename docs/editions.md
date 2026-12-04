@@ -266,6 +266,10 @@ every customer-scoped action:
   attempt a cross-customer action.
 - Break-glass is re-checked when the grant is USED, not only when it was
   requested, so revoking a delegation stops access an operator already holds.
+- A grant records the customer's consent rule in force when it was requested,
+  and use applies the stricter of that rule and the current one, so lowering
+  the rule while a grant is pending cannot release it. Grants recorded before
+  this behavior carry no recorded rule.
 - No delegation source, or a delegation source that cannot be read, refuses
   everything. Failing open on a read error would make the plane widest exactly
   when it is least healthy.

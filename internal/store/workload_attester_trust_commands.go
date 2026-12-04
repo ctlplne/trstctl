@@ -352,6 +352,39 @@ func (s *Store) CompleteWorkloadAttesterTrustCommandTx(ctx context.Context, tx p
 	return err
 }
 
+// MarkWorkloadAttesterTrustSourceDeletedTx records the delete event's sequence
+// as a tombstone for the source, creating a completed command row when none
+// exists, so an older replayed upsert cannot re-insert the source (M0066).
+func (s *Store) MarkWorkloadAttesterTrustSourceDeletedTx(ctx context.Context, tx pgx.Tx, sourceID string, event events.Event) error {
+	if event.Sequence == 0 || event.Sequence > math.MaxInt64 {
+		return nil
+	}
+	seq := int64(event.Sequence) // #nosec G115 -- bounded above (CWE-190)
+	tag, err := tx.Exec(ctx, `UPDATE workload_attester_trust_commands
+		SET deleted_sequence = GREATEST(deleted_sequence, $3)
+		WHERE tenant_id = $1 AND source_id = $2`, event.TenantID, sourceID, seq)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	if _, err := uuid.Parse(sourceID); err != nil {
+		return nil // no source row can exist under a non-UUID id
+	}
+	// event_id is a uuid column, but retained events may carry other ids: a
+	// historical delete must still project, so a non-UUID id is folded into a
+	// stable name-based UUID.
+	eventID := event.ID
+	if _, err := uuid.Parse(eventID); err != nil {
+		eventID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl.workload-attester-trust.tombstone\x00"+event.ID)).String()
+	}
+	binding := crypto.SHA256Hex([]byte("tombstone:" + event.ID))
+	_, err = tx.Exec(ctx, `INSERT INTO workload_attester_trust_commands
+		(tenant_id,source_id,event_id,event_type,event_time,binding_sha256,request_binding,
+		 target_disabled,status,projected_sequence,deleted_sequence)
+		VALUES ($1,$2,$3,'workload.attester_trust_source.deleted',$4,$5,$5,true,'completed',$6,$6)
+		ON CONFLICT DO NOTHING`, event.TenantID, sourceID, eventID, event.Time, binding, seq)
+	return err
+}
+
 func (s *Store) WorkloadAttesterTrustCommand(ctx context.Context, tenantID, sourceID string) (WorkloadAttesterTrustCommand, error) {
 	var command WorkloadAttesterTrustCommand
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {

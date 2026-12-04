@@ -524,6 +524,7 @@ func (s *Service) ListBreakGlassGrants(ctx context.Context, actor Operator, cust
 	for _, grant := range grants {
 		view := BreakGlassGrantView{BreakGlassGrant: grant, State: grant.State(now)}
 		if standing, err := s.tenantConsentStanding(ctx, grant.TenantID, grant.ID); err == nil {
+			standing = standing.atLeast(grant)
 			view.TenantConsentRequired, view.TenantApprovals, view.TenantDenied = standing.required, standing.approvals, standing.denied
 		}
 		page.Items = append(page.Items, view)
@@ -641,7 +642,14 @@ func (s *Service) RequestBreakGlass(ctx context.Context, actor Operator, req Bre
 		return BreakGlassGrant{}, err
 	}
 	now := s.clock()
+	// C0370: record the customer's consent rule now; a later downgrade of it
+	// cannot release this grant.
+	standing, err := s.tenantConsentStanding(ctx, req.TenantID, "")
+	if err != nil {
+		return BreakGlassGrant{}, err
+	}
 	grant := BreakGlassGrant{
+		PolicyConsentRequired: standing.required, PolicyConsentApprovals: standing.needed,
 		TenantID:      req.TenantID,
 		OperatorID:    actor.ID,
 		OperatorEmail: actor.Email,
@@ -876,6 +884,7 @@ func (s *Service) authorizeBreakGlassResults(ctx context.Context, actor Operator
 	if err != nil {
 		return BreakGlassGrant{}, err
 	}
+	standing = standing.atLeast(grant)
 	switch {
 	case standing.denied:
 		return BreakGlassGrant{}, ErrBreakGlassTenantDenied
@@ -890,6 +899,18 @@ type tenantConsentStanding struct {
 	needed    int
 	approvals int
 	denied    bool
+}
+
+// atLeast applies the stricter of the live rule and the one recorded when the
+// grant was requested (C0370).
+func (t tenantConsentStanding) atLeast(g BreakGlassGrant) tenantConsentStanding {
+	if g.PolicyConsentRequired {
+		t.required = true
+		if g.PolicyConsentApprovals > t.needed {
+			t.needed = g.PolicyConsentApprovals
+		}
+	}
+	return t
 }
 
 // tenantConsentStanding resolves the customer's policy and distinct decisions

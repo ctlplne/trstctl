@@ -1163,6 +1163,8 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	559: true, // TestMigrationDataContentBackfills/0559_provider_breakglass_approver_email_starts_empty
 	560: true, // TestMigrationDataContentBackfills/0560_browser_session_saml_session_index_starts_empty
 	561: true, // TestMigrationDataContentBackfills/0561_workload_attester_max_age_starts_unlimited
+	563: true, // TestMigrationDataContentBackfills/0563_attester_trust_commands_start_without_tombstone
+	562: true, // TestMigrationDataContentBackfills/0562_provider_breakglass_grants_start_without_recorded_policy
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2609,6 +2611,8 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0559_provider_breakglass_approver_email_starts_empty", testMigration0559ProviderBreakglassApproverEmailStartsEmpty)
 	t.Run("0560_browser_session_saml_session_index_starts_empty", testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty)
 	t.Run("0561_workload_attester_max_age_starts_unlimited", testMigration0561WorkloadAttesterMaxAgeStartsUnlimited)
+	t.Run("0563_attester_trust_commands_start_without_tombstone", testMigration0563AttesterTrustCommandsStartWithoutTombstone)
+	t.Run("0562_provider_breakglass_grants_start_without_recorded_policy", testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -7036,4 +7040,66 @@ func TestMigration0301LeavesExistingTenantsUnmanaged(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE tenants SET managed_offering = true, provider_tenant_id = $2 WHERE tenant_id = $1`, tenantA, "b7100000-0000-4000-8000-000000000002"); err != nil {
 		t.Fatalf("0301 refused the managed marker: %v", err)
 	}
+}
+
+// 0562 (C0370): grants recorded before the policy columns keep today's
+// behavior, so they start with no recorded consent rule.
+func testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy(t *testing.T) {
+	const stable = `SELECT id, tenant_id::text, operator_id, operator_email, reason,
+		requested_at::text, expires_at::text, consented_by
+		FROM provider_breakglass_grants ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 562, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO provider_breakglass_grants
+					(id, tenant_id, operator_id, operator_email, reason, requested_at, expires_at, consented_by)
+					VALUES ($1,$2,'op','op@example.test','legacy',
+					'2026-10-01T00:00:00Z'::timestamptz,'2026-10-01T01:00:00Z'::timestamptz,$3)`,
+					fmt.Sprintf("grant-0562-%d", i+1), tenantID, fmt.Sprintf("approver-%d", i+1)); err != nil {
+					t.Fatalf("seed pre-0562 grant for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var clear bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(NOT tenant_consent_required AND tenant_consent_approvals = 0)
+				FROM provider_breakglass_grants WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &clear); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !clear {
+				t.Fatalf("0562 invented a recorded policy: rows=%d want=%d clear=%t", rows, want, clear)
+			}
+		})
+}
+
+// 0563 (M0066): existing command rows start with no delete tombstone.
+func testMigration0563AttesterTrustCommandsStartWithoutTombstone(t *testing.T) {
+	const stable = `SELECT tenant_id::text, source_id::text, event_id::text, event_type, status,
+			COALESCE(projected_sequence::text, '')
+		FROM workload_attester_trust_commands ORDER BY 1, 2`
+	runPopulatedDefaultMigrationHarness(t, 563, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO workload_attester_trust_commands
+					(tenant_id, source_id, event_id, event_type, event_time, binding_sha256,
+					 request_binding, target_disabled, status, projected_sequence)
+					VALUES ($1,$2,$3,'workload.attester_trust_source.revoked','2026-11-01T00:00:00Z',
+					        repeat('a',64), repeat('b',64), true, 'completed', 7)`,
+					tenantID, fmt.Sprintf("00000000-0000-4000-8563-%012d", i+1),
+					fmt.Sprintf("00000000-0000-4000-8563-%012d", i+101)); err != nil {
+					t.Fatalf("seed pre-0563 command for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows, atZero int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE deleted_sequence = 0)
+				FROM workload_attester_trust_commands WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &atZero); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || atZero != want {
+				t.Fatalf("0563 rows=%d at zero=%d, want %d of each", rows, atZero, want)
+			}
+		})
 }

@@ -180,6 +180,12 @@ type BreakGlassGrant struct {
 	DeniedBy               string    `json:"denied_by,omitempty"`
 	RevokedAt              time.Time `json:"revoked_at,omitempty"`
 	UseCount               int       `json:"use_count"`
+	// PolicyConsentRequired and PolicyConsentApprovals are the customer's
+	// consent rule in force when the grant was requested (C0370). Use applies
+	// the stricter of this and the current rule. Grants recorded before this
+	// field carry the zero value, which adds nothing.
+	PolicyConsentRequired  bool `json:"policy_consent_required,omitempty"`
+	PolicyConsentApprovals int  `json:"policy_consent_approvals,omitempty"`
 }
 
 // BreakGlassGrantView is a stored grant with its state derived at read time.

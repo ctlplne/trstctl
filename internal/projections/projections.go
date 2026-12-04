@@ -8969,7 +8969,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyWorkloadAttesterTrustSourceDeletedTx(ctx, tx, e.TenantID, pl.ID); err != nil {
 			return err
 		}
-		return p.store.CompleteWorkloadAttesterTrustCommandTx(ctx, tx, pl.ID, e)
+		if err := p.store.CompleteWorkloadAttesterTrustCommandTx(ctx, tx, pl.ID, e); err != nil {
+			return err
+		}
+		// M0066: keep the delete as a tombstone so an older replayed upsert
+		// cannot re-insert the source.
+		return p.store.MarkWorkloadAttesterTrustSourceDeletedTx(ctx, tx, pl.ID, e)
 	case EventComplianceReportScheduleUpserted:
 		var pl ComplianceReportScheduleUpserted
 		if err := decode(e, &pl); err != nil {

@@ -499,10 +499,14 @@ func (s *Store) WorkloadAttesterTrustEventStaleTx(ctx context.Context, tx pgx.Tx
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
+	// M0066: the tombstone (deleted_sequence) outlives the row and needs no
+	// completed command; a completed delete command still counts for deletes
+	// recorded before the tombstone existed.
 	var deletedLater bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workload_attester_trust_commands
-		WHERE tenant_id = $1 AND source_id = $2 AND status = 'completed'
-		  AND event_type = 'workload.attester_trust_source.deleted' AND projected_sequence > $3)`,
+		WHERE tenant_id = $1 AND source_id = $2 AND (deleted_sequence > $3 OR
+		  (status = 'completed' AND event_type = 'workload.attester_trust_source.deleted'
+		   AND projected_sequence > $3)))`,
 		tenantID, id, int64(sequence)).Scan(&deletedLater) // #nosec G115 -- bounded above (CWE-190)
 	return deletedLater, err
 }
