@@ -9,6 +9,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/pluginhost"
 )
 
 // A module signature authenticates its code, not the names or tenants for which
@@ -20,9 +21,9 @@ func TestCR073UnboundWASMCAFailsClosedAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	workdir, grant := pluginGrantDir(t)
-	dir := writePluginDir(t, "reference-ca", caWASMFor(workdir), sign)
+	dir := writePluginDirKind(t, pluginhost.KindCA, "reference-ca", caWASMFor(workdir), sign)
 	pm, err := NewPluginManager(context.Background(), PluginConfig{
-		CADir: dir, TrustedKeyPEMs: [][]byte{crypto.MarshalPublicKeyPEM(pubDER)}, CAGrant: grant,
+		HighWaterPath: highWaterPath(t), CADir: dir, TrustedKeyPEMs: [][]byte{crypto.MarshalPublicKeyPEM(pubDER)}, CAGrant: grant,
 	}, nil)
 	if pm != nil {
 		t.Cleanup(func() { _ = pm.Close(context.Background()) })

@@ -55,6 +55,7 @@ const (
 type PluginManager struct {
 	host           *pluginhost.Host
 	trust          *pluginhost.TrustPolicy
+	highWater      *pluginhost.HighWater
 	log            *events.Log
 	connectorGrant pluginhost.Grant
 	caGrant        pluginhost.Grant
@@ -96,6 +97,12 @@ type PluginConfig struct {
 	// PinnedDigestsHex optionally restricts admitted modules to an exact-content
 	// allowlist (lowercase-hex SHA-256 of the `.wasm`).
 	PinnedDigestsHex []string
+	// HighWaterPath is the operator-owned file where the control plane
+	// remembers the newest version and digest it admitted for each module
+	// role and name (C0444). It is required whenever a plugin directory is
+	// configured, and must lie outside every plugin directory. A signed but
+	// older module, or another build at an admitted version, is refused.
+	HighWaterPath string
 	// Grant is the capability grant every loaded connector plugin runs under. The
 	// zero grant permits nothing (the plugin can still run pure compute but no
 	// privileged host op) — operators widen it deliberately.
@@ -146,6 +153,10 @@ func NewPluginManager(ctx context.Context, cfg PluginConfig, log *events.Log) (*
 	if err != nil {
 		return nil, fmt.Errorf("server: plugin trust policy: %w", err)
 	}
+	highWater, err := pluginhost.NewHighWater(cfg.HighWaterPath)
+	if err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
 	var opts []pluginhost.Option
 	if cfg.Pool != nil {
 		opts = append(opts, pluginhost.WithPool(cfg.Pool))
@@ -165,6 +176,7 @@ func NewPluginManager(ctx context.Context, cfg PluginConfig, log *events.Log) (*
 	pm := &PluginManager{
 		host:           pluginhost.New(opts...),
 		trust:          trust,
+		highWater:      highWater,
 		log:            log,
 		connectorGrant: connectorGrant,
 		caGrant:        caGrant,
@@ -177,13 +189,13 @@ func NewPluginManager(ctx context.Context, cfg PluginConfig, log *events.Log) (*
 		caIssuer:       cfg.CAIssuer,
 	}
 	if connectorDir != "" {
-		if err := pm.loadDir(ctx, connectorDir, connectorGrant, pm.addConnectorPlugin); err != nil {
+		if err := pm.loadDir(ctx, pluginhost.KindConnector, connectorDir, connectorGrant, pm.addConnectorPlugin); err != nil {
 			_ = pm.Close(ctx)
 			return nil, err
 		}
 	}
 	if caDir != "" {
-		if err := pm.loadDir(ctx, caDir, caGrant, pm.addCAPlugin); err != nil {
+		if err := pm.loadDir(ctx, pluginhost.KindCA, caDir, caGrant, pm.addCAPlugin); err != nil {
 			_ = pm.Close(ctx)
 			return nil, err
 		}
@@ -195,7 +207,7 @@ func NewPluginManager(ctx context.Context, cfg PluginConfig, log *events.Log) (*
 		}
 	}
 	if dnsDir != "" {
-		if err := pm.loadDir(ctx, dnsDir, dnsGrant, pm.addDNSPlugin); err != nil {
+		if err := pm.loadDir(ctx, pluginhost.KindDNS, dnsDir, dnsGrant, pm.addDNSPlugin); err != nil {
 			_ = pm.Close(ctx)
 			return nil, err
 		}
@@ -207,9 +219,13 @@ func NewPluginManager(ctx context.Context, cfg PluginConfig, log *events.Log) (*
 	return pm, nil
 }
 
-// loadDir loads and verifies every signed module in dir. The set is sorted for a
-// deterministic load order.
-func (pm *PluginManager) loadDir(ctx context.Context, dir string, grant pluginhost.Grant, add func(context.Context, string, *pluginhost.Plugin) error) error {
+// loadDir loads and verifies every signed module in dir in the role kind. The
+// set is sorted for a deterministic load order. A module ships
+// `<name>.wasm`, its detached `<name>.wasm.sig` over the module statement
+// (pluginhost.ModuleStatement) and `<name>.wasm.version`, its MAJOR.MINOR.PATCH
+// version; the version file is not trusted by itself, since the signature
+// names it (C0444). A bare-byte signature is refused.
+func (pm *PluginManager) loadDir(ctx context.Context, kind, dir string, grant pluginhost.Grant, add func(context.Context, string, *pluginhost.Plugin) error) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("server: read plugin dir %q: %w", dir, err)
@@ -233,14 +249,32 @@ func (pm *PluginManager) loadDir(ctx context.Context, dir string, grant pluginho
 			// the served path never instantiates an unsigned plugin.
 			return fmt.Errorf("server: plugin %q has no detached signature (%s.sig); refusing (SUPPLY-004): %w", name, fname, err)
 		}
+		rawVersion, err := os.ReadFile(filepath.Join(dir, fname+".version")) // #nosec G304 -- operator-configured plugin dir; the signature names this version (CWE-22)
+		if err != nil {
+			return fmt.Errorf("server: plugin %q has no version file (%s.version); a signed module names its version (C0444): %w", name, fname, err)
+		}
+		id := pluginhost.ModuleID{Kind: kind, Name: name, Version: strings.TrimSpace(string(rawVersion))}
+		provenance, err := pm.trust.VerifyProvenance(id, wasm, sig)
+		if err != nil {
+			return fmt.Errorf("server: plugin %q failed provenance verification: %w", name, err)
+		}
+		digest := strings.TrimPrefix(provenance.Digest, "sha256:")
+		if err := pm.highWater.Check(id, digest); err != nil {
+			return fmt.Errorf("server: plugin %q: %w", name, err)
+		}
 		// C0465: bounded memory and per-call timeout (zero Limits take the host defaults).
-		p, _, err := pm.host.LoadVerifiedModule(ctx, wasm, sig, pm.trust, grant, pluginhost.Limits{})
+		p, _, err := pm.host.LoadVerifiedModule(ctx, id, wasm, sig, pm.trust, grant, pluginhost.Limits{})
 		if err != nil {
 			return fmt.Errorf("server: plugin %q failed provenance verification: %w", name, err)
 		}
 		if err := add(ctx, name, p); err != nil {
 			_ = p.Close(ctx)
 			return err
+		}
+		// The record is raised only for a module that loaded and was bound;
+		// the caller closes every plugin if this fails.
+		if err := pm.highWater.Admit(id, digest); err != nil {
+			return fmt.Errorf("server: plugin %q: %w", name, err)
 		}
 	}
 	return nil

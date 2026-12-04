@@ -141,26 +141,25 @@ func TestAModuleRunsOnlyUnderItsOperatorsApprovalA242(t *testing.T) {
 
 	// A newer build asking for the same: runs under the approval.
 	upgrade := statusModule(wasmgen.Export{Const: 0}, wasmgen.Export{Const: 1})
-	writeModule(t, dir, "partner", upgrade, sign(upgrade))
-	writeManifest(t, dir, "partner", upgrade, "1.1.0", dialPerms, sign)
+	writeVersion(t, dir, "partner", upgrade, "1.1.0", dialPerms, sign)
 	if st := moduleState(t, loadRuntime(t, dir, keyPEM), "partner"); st.State != relay.ModuleLoaded {
 		t.Fatalf("a same-permission upgrade: %+v", st)
 	}
 	// A newer build asking for a credential: waits, naming it.
-	writeManifest(t, dir, "partner", upgrade, "1.2.0",
+	writeVersion(t, dir, "partner", upgrade, "1.2.0",
 		pluginhost.Permissions{Capabilities: []string{"net.dial"}, Credentials: []string{"bearer"}}, sign)
 	if st := moduleState(t, loadRuntime(t, dir, keyPEM), "partner"); st.State != relay.ModuleAwaitingApproval ||
 		!reflect.DeepEqual(st.Diff, []string{"credential bearer"}) {
 		t.Fatalf("a widening upgrade: %+v", st)
 	}
 	// An older build: waits.
-	writeManifest(t, dir, "partner", upgrade, "0.9.0", dialPerms, sign)
+	writeVersion(t, dir, "partner", upgrade, "0.9.0", dialPerms, sign)
 	if st := moduleState(t, loadRuntime(t, dir, keyPEM), "partner"); st.State != relay.ModuleAwaitingApproval ||
 		!strings.Contains(st.Reason, "older") {
 		t.Fatalf("a downgrade: %+v", st)
 	}
 	// More than the relay's grant: incompatible, and no approval changes that.
-	writeManifest(t, dir, "partner", upgrade, "2.0.0",
+	writeVersion(t, dir, "partner", upgrade, "2.0.0",
 		pluginhost.Permissions{Capabilities: []string{"net.dial", "fs.write"}}, sign)
 	st = moduleState(t, loadRuntime(t, dir, keyPEM), "partner")
 	if st.State != relay.ModuleIncompatible || relay.ApproveModule(approvalsPath(dir), st, time.Now()) == nil {
@@ -175,8 +174,7 @@ func TestASpinningModuleCannotStarveAnotherA242(t *testing.T) {
 	spinner := statusModule(wasmgen.Export{Raw: wasmgen.Spin}, wasmgen.Export{Const: 0})
 	steady := statusModule(wasmgen.Export{Const: 0}, wasmgen.Export{Const: 0})
 	dir, keyPEM, sign := signedPluginDir(t, "spinner", spinner, pluginhost.CapNetDial)
-	writeModule(t, dir, "steady", steady, sign(steady))
-	writeManifest(t, dir, "steady", steady, "1.0.0", dialPerms, sign)
+	writeVersion(t, dir, "steady", steady, "1.0.0", dialPerms, sign)
 	approve(t, dir, "steady", "1.0.0", steady, keyPEM, dialPerms)
 	// The spinner declares a 300 ms call limit.
 	raw := writeManifest(t, dir, "spinner", spinner, "1.0.0", dialPerms, sign)
@@ -184,7 +182,7 @@ func TestASpinningModuleCannotStarveAnotherA242(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "spinner.manifest.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spinner.manifest.json.sig"), sign(raw), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "spinner.manifest.json.sig"), signManifest(sign, "spinner", "1.0.0", spinner, raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rt := loadRuntime(t, dir, keyPEM)
@@ -277,7 +275,7 @@ func TestModuleFailuresKeepTheIntentAndExactEvidenceA242(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "partner.manifest.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "partner.manifest.json.sig"), sign(raw), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "partner.manifest.json.sig"), signManifest(sign, "partner", "1.0.0", module, raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rt := loadRuntime(t, dir, keyPEM)

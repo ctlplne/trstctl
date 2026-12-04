@@ -2,7 +2,7 @@
 
 This directory ships the source contract for the reference deployment connector
 plugin used by the served plugin host. Build `reference-connector.wat` to
-`reference-connector.wasm`, sign the artifact with the operator's Ed25519
+`reference-connector.wasm`, sign the module statement (see below) with the operator's Ed25519
 plugin-signing key, and place the `.wasm` plus `.wasm.sig` in the configured
 `plugins.connector_dir` or legacy `plugins.dir`.
 
@@ -57,6 +57,14 @@ which the relay asks before retrying so a deploy that already landed is not
 repeated. A `readback` export returns 0 when the target serves this deploy's
 certificate, 1 when it binds another, 2 when nothing is installed and 3 when
 the certificate is installed but not bound.
+
+Signatures cover a statement, not bare bytes (C0444): write each with
+`go run ./tools/pluginstatement -kind connector -name <name> -wasm <name>.wasm`
+(add `-manifest <name>.manifest.json` for the manifest's statement; the version
+comes from the manifest) and sign that output with `openssl pkeyutl -sign -rawin`.
+The statement names the role, name, version and SHA-256, so a signature cannot be
+reused under another name or version, and a bare-byte signature is refused. Use the
+module's version in the manifest for both statements.
 
 Sign the manifest with the key that signed the module and place
 `<name>.manifest.json` and `<name>.manifest.json.sig` beside the `.wasm` and

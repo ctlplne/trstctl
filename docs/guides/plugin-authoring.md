@@ -111,15 +111,44 @@ openssl genpkey -algorithm Ed25519 -out plugin-signing.key
 openssl pkey -in plugin-signing.key -pubout -out plugin-signing.pub.pem
 ```
 
-Sign the exact bytes you will ship:
+A signature does not cover the bare module bytes. You sign a short statement that
+names the module's role (`connector`, `ca` or `dns`), its name, its version and its
+SHA-256, so a signature cannot be replayed under another name, role or version, and
+a module signature is never accepted as a manifest signature. The statement is five
+lines of text; `go run ./tools/pluginstatement` writes it, or you can write it by
+hand:
 
 ```bash
+SHA=$(sha256sum dist/example-connector.wasm | cut -d' ' -f1)
+printf 'trstctl-plugin-module-v1\nkind=connector\nname=example-connector\nversion=1.0.0\nmodule_sha256=%s\n' "$SHA" \
+  > dist/example-connector.statement
 openssl pkeyutl -sign -rawin \
   -inkey plugin-signing.key \
-  -in dist/example-connector.wasm \
+  -in dist/example-connector.statement \
   -out dist/example-connector.wasm.sig
+echo 1.0.0 > dist/example-connector.wasm.version
 sha256sum dist/example-connector.wasm
 ```
+
+The name is the `.wasm` filename without the extension (lower-case letters, digits,
+`_` and `-`), and the version is `MAJOR.MINOR.PATCH`. The `.wasm.version` file only
+tells the control plane which version to check; the signature is what makes it true,
+so a wrong version file fails verification. A signature over bare module bytes (the
+format before this change) is refused, with no fallback: sign again with the statement.
+
+A connector module for a relay also ships `<name>.manifest.json` and its `.sig`. The
+manifest signature covers a different statement, with the context
+`trstctl-plugin-manifest-v1`, the same kind, name, version and `module_sha256`
+lines, and a final `manifest_sha256=<SHA-256 of the manifest file>` line
+(`go run ./tools/pluginstatement -manifest <file>` writes it). The version is the
+manifest's `version`.
+
+The control plane also keeps a high-water mark: set `plugins.high_water_file` (or
+`TRSTCTL_PLUGINS_HIGH_WATER_FILE`) to a file you own, outside the plugin
+directories. It records the newest version and digest admitted for each role and
+name. A validly signed older version (a rollback), or a different build at an
+admitted version, is refused at startup. To go back on purpose, edit or remove that
+entry yourself.
 
 Operators place CA modules in `plugins.ca_dir`, connector modules in
 `plugins.connector_dir`, and DNS-provider modules in `plugins.dns_dir` (the older
@@ -151,6 +180,7 @@ TRSTCTL_PLUGINS_CA_DIR=/etc/trstctl/plugins/ca
 TRSTCTL_PLUGINS_CONNECTOR_DIR=/etc/trstctl/plugins/connectors
 TRSTCTL_PLUGINS_DNS_DIR=/etc/trstctl/plugins/dns
 TRSTCTL_PLUGINS_TRUSTED_KEY_FILES=/etc/trstctl/plugin-signing.pub.pem
+TRSTCTL_PLUGINS_HIGH_WATER_FILE=/var/lib/trstctl/plugin-high-water.json
 ```
 
 ## Plugins vs. in-tree connectors

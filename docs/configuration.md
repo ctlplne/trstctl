@@ -5707,12 +5707,13 @@ namespaces. These bindings are set in the config file, not by a tenant API.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_PLUGINS_ENABLED` | `false` | Load signed WASM plugins at startup. |
-| `TRSTCTL_PLUGINS_CA_DIR` | — | Directory containing signed CA plugin pairs: `<name>.wasm` and `<name>.wasm.sig`. |
+| `TRSTCTL_PLUGINS_CA_DIR` | — | Directory containing signed CA plugin modules: `<name>.wasm`, its `<name>.wasm.sig` and its `<name>.wasm.version`. The signature covers a structured statement, not the bare bytes; see the plugin authoring guide. |
 | `TRSTCTL_PLUGINS_DNS_DIR` | — | Directory containing signed DNS-provider plugin pairs. Each module becomes a served ACME DNS-01 provider that tenant provider configs can select. |
 | `TRSTCTL_PLUGINS_CONNECTOR_DIR` | — | Directory containing signed connector plugin pairs. |
 | `TRSTCTL_PLUGINS_DIR` | — | Legacy connector-plugin directory alias. Ignored when `TRSTCTL_PLUGINS_CONNECTOR_DIR` is set. |
 | `TRSTCTL_PLUGINS_TRUSTED_KEY_FILES` | — | Comma-separated PEM Ed25519 public keys trusted to sign plugin artifacts. Required when plugins are enabled. |
 | `TRSTCTL_PLUGINS_PINNED_DIGESTS` | — | Optional comma-separated SHA-256 artifact digests that must match admitted modules exactly. |
+| `TRSTCTL_PLUGINS_HIGH_WATER_FILE` | — | Required when plugins are enabled. A file you own, outside the plugin directories, where the control plane records the newest version and digest it admitted for each module. A signed older module, or a different build at an admitted version, is refused. |
 | `TRSTCTL_PLUGINS_CAPABILITIES` | — | Comma-separated capabilities granted to loaded plugins, such as `fs.write` or `net.dial`. Empty grants no privileged host operation. |
 | `TRSTCTL_PLUGINS_PATH_PREFIXES` | — | Optional comma-separated filesystem prefixes constraining `fs.read` and `fs.write`. |
 

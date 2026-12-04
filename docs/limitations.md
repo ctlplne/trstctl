@@ -6685,12 +6685,15 @@ This is a deliberate, documented trust boundary, not an accident.
   connector families run in the same kind of sandbox (see above); the CA
   integrations still run in process.
 - Served plugins are signature/provenance-verified. The served loader admits
-  a `.wasm` module only after its detached Ed25519 signature verifies
+  a `.wasm` module only after its detached Ed25519 signature over a
+  domain-separated statement (role, name, version and SHA-256) verifies
   (through the single isolated cryptography path) against the
   operator-configured trusted-key set (`plugins.trusted_key_files`), with an
   optional content-digest pin (`plugins.pinned_digests`). An unsigned,
   wrong-key, byte-tampered, or unpinned module is refused and the binary
-  fails closed at startup — it never instantiates an unverified plugin. The raw
+  fails closed at startup — it never instantiates an unverified plugin. A
+  validly signed older version, or another build at an admitted version, is
+  refused against the operator-owned `plugins.high_water_file`. The raw
   `Host.Load`, `Conformance` and `ConformanceUnderGrant` methods exist only in
   builds explicitly tagged `trstctl_conformance` and in package tests. Normal
   and Core production builds cannot compile a call to them. An architecture

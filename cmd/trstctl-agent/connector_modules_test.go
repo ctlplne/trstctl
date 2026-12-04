@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/pluginhost/wasmgen"
 )
 
@@ -43,9 +44,10 @@ func TestConnectorModuleCheckAndApproveCommandsA242(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		id := pluginhost.ModuleID{Kind: pluginhost.KindConnector, Name: name, Version: "1.0.0"}
 		for file, body := range map[string][]byte{
-			name + ".wasm": module, name + ".wasm.sig": sign(module),
-			name + ".manifest.json": manifest, name + ".manifest.json.sig": sign(manifest),
+			name + ".wasm": module, name + ".wasm.sig": sign(pluginhost.ModuleStatement(id, module)),
+			name + ".manifest.json": manifest, name + ".manifest.json.sig": sign(pluginhost.ManifestStatement(id, module, manifest)),
 		} {
 			if err := os.WriteFile(filepath.Join(dir, file), body, 0o600); err != nil {
 				t.Fatal(err)

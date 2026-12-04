@@ -2,8 +2,10 @@
 
 This directory ships the source contract for the reference CA plugin used by the
 served plugin host. Build `reference-ca.wat` to `reference-ca.wasm`, sign the
-artifact with the operator's Ed25519 plugin-signing key, and place the `.wasm`
-plus `.wasm.sig` in the configured `plugins.ca_dir`.
+module statement (`go run ./tools/pluginstatement -kind ca -name reference-ca -version 1.0.0 -wasm reference-ca.wasm`)
+with the operator's Ed25519 plugin-signing key, and place the `.wasm`, its
+`.wasm.sig` and a `.wasm.version` file holding the version in the configured
+`plugins.ca_dir`.
 
 The module exports:
 

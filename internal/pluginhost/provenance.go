@@ -19,8 +19,9 @@ import (
 // A module is admitted only if BOTH hold:
 //
 //   - its detached signature verifies under one of TrustedKeys (an Ed25519
-//     signature over the exact module bytes, checked through internal/crypto so
-//     no crypto/* import lands here — AN-3); and
+//     signature over the module statement of statement.go: a context string,
+//     the module's kind, name and version and its SHA-256, checked through
+//     internal/crypto so no crypto/* import lands here — AN-3); and
 //   - when PinnedDigests is non-empty, the module's SHA-256 is one of the pinned
 //     digests (content pinning, so an operator can additionally require an exact
 //     known-good artifact).
@@ -71,27 +72,33 @@ func NewTrustPolicy(trustedKeyPEMs [][]byte, pinnedDigestsHex []string) (*TrustP
 	return tp, nil
 }
 
-// Verify reports whether wasm is admitted under the policy: a valid detached
-// Ed25519 signature from a trusted key over the exact module bytes, and (if any
-// digests are pinned) a matching content digest. It fails closed — any failure
+// Verify reports whether wasm is admitted under the policy as module id: a
+// valid detached Ed25519 signature from a trusted key over id's module
+// statement, and (if any digests are pinned) a matching content digest. A
+// signature over bare module bytes, or over a manifest statement, does not
+// verify (C0444). It fails closed — any failure
 // (no trusted key, bad signature, unpinned digest) returns a non-nil error and
 // the module must not run.
-func (tp *TrustPolicy) Verify(wasm, signature []byte) error {
-	_, err := tp.VerifyProvenance(wasm, signature)
+func (tp *TrustPolicy) Verify(id ModuleID, wasm, signature []byte) error {
+	_, err := tp.VerifyProvenance(id, wasm, signature)
 	return err
 }
 
 // VerifyProvenance performs Verify and returns the exact digest and trusted
 // publisher key that matched. Callers must retain this result from admission;
 // reconstructing it later from filenames would not describe what was verified.
-func (tp *TrustPolicy) VerifyProvenance(wasm, signature []byte) (Provenance, error) {
+func (tp *TrustPolicy) VerifyProvenance(id ModuleID, wasm, signature []byte) (Provenance, error) {
 	if tp == nil || len(tp.trustedKeys) == 0 {
 		return Provenance{}, fmt.Errorf("pluginhost: no plugin trust policy configured; refusing to load unverified module (fail closed)")
 	}
 	if len(signature) == 0 {
 		return Provenance{}, fmt.Errorf("pluginhost: module has no provenance signature; refusing to load (SUPPLY-004)")
 	}
+	if err := id.Validate(); err != nil {
+		return Provenance{}, err
+	}
 	digest := normalizeHex(crypto.SHA256Hex(wasm))
+	statement := ModuleStatement(id, wasm)
 	// Content pin (when configured) before signature, so a tampered/unknown
 	// artifact is rejected even if it were somehow signed. The match is
 	// constant-time per candidate so digest comparison does not leak via timing.
@@ -108,7 +115,7 @@ func (tp *TrustPolicy) VerifyProvenance(wasm, signature []byte) (Provenance, err
 	}
 	// A signature from ANY configured trusted key admits the module.
 	for _, der := range tp.trustedKeys {
-		if err := crypto.VerifyEd25519(der, wasm, signature); err == nil {
+		if err := crypto.VerifyEd25519(der, statement, signature); err == nil {
 			return Provenance{Digest: "sha256:" + digest, Publisher: "sha256:" + crypto.SHA256Hex(der)}, nil
 		}
 	}
@@ -123,8 +130,8 @@ func (tp *TrustPolicy) VerifyProvenance(wasm, signature []byte) (Provenance, err
 // wazero sandbox still applies as defense-in-depth (AN-7 bulkhead, no ambient
 // capabilities, grant-gated host funcs); provenance is the layer that decides
 // whether code the core team did not write is allowed to execute at all.
-func (h *Host) LoadVerified(ctx context.Context, wasm, signature []byte, tp *TrustPolicy, grant Grant) (*Plugin, error) {
-	if err := tp.Verify(wasm, signature); err != nil {
+func (h *Host) LoadVerified(ctx context.Context, id ModuleID, wasm, signature []byte, tp *TrustPolicy, grant Grant) (*Plugin, error) {
+	if err := tp.Verify(id, wasm, signature); err != nil {
 		return nil, err
 	}
 	return h.instantiateUnverified(ctx, wasm, grant)
@@ -132,8 +139,8 @@ func (h *Host) LoadVerified(ctx context.Context, wasm, signature []byte, tp *Tru
 
 // LoadVerifiedWithProvenance is LoadVerified plus the matched admission
 // metadata. The provenance result is emitted only after the module instantiates.
-func (h *Host) LoadVerifiedWithProvenance(ctx context.Context, wasm, signature []byte, tp *TrustPolicy, grant Grant) (*Plugin, Provenance, error) {
-	provenance, err := tp.VerifyProvenance(wasm, signature)
+func (h *Host) LoadVerifiedWithProvenance(ctx context.Context, id ModuleID, wasm, signature []byte, tp *TrustPolicy, grant Grant) (*Plugin, Provenance, error) {
+	provenance, err := tp.VerifyProvenance(id, wasm, signature)
 	if err != nil {
 		return nil, Provenance{}, err
 	}
@@ -147,12 +154,12 @@ func (h *Host) LoadVerifiedWithProvenance(ctx context.Context, wasm, signature [
 // LoadVerifiedModule is LoadVerifiedWithProvenance under resource limits
 // (A242): the module's memory cannot grow past limits.MemoryPages and each
 // call is interrupted after limits.Timeout.
-func (h *Host) LoadVerifiedModule(ctx context.Context, wasm, signature []byte, tp *TrustPolicy, grant Grant, limits Limits) (*Plugin, Provenance, error) {
+func (h *Host) LoadVerifiedModule(ctx context.Context, id ModuleID, wasm, signature []byte, tp *TrustPolicy, grant Grant, limits Limits) (*Plugin, Provenance, error) {
 	bounded, err := limits.normalize()
 	if err != nil {
 		return nil, Provenance{}, err
 	}
-	provenance, err := tp.VerifyProvenance(wasm, signature)
+	provenance, err := tp.VerifyProvenance(id, wasm, signature)
 	if err != nil {
 		return nil, Provenance{}, err
 	}
@@ -165,8 +172,9 @@ func (h *Host) LoadVerifiedModule(ctx context.Context, wasm, signature []byte, t
 
 // VerifyPublisher reports whether signature over data verifies under the
 // trusted key whose fingerprint is publisher ("sha256:<hex>", as Provenance
-// names it). A module's manifest must be signed by the key that signed the
-// module, so one publisher's manifest can never speak for another's module.
+// names it). data is a ManifestStatement. A module's manifest must be signed by
+// the key that signed the module, so one publisher's manifest can never speak
+// for another's module.
 func (tp *TrustPolicy) VerifyPublisher(publisher string, data, signature []byte) error {
 	if tp == nil || len(signature) == 0 {
 		return fmt.Errorf("pluginhost: no signature to verify (fail closed)")

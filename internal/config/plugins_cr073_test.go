@@ -8,7 +8,7 @@ import (
 )
 
 func TestCR073OperatorConfigRequiresCATenantNames(t *testing.T) {
-	base := Plugins{Enabled: true, CADir: "/fixture/ca", TrustedKeyFiles: []string{"/fixture/trusted.pem"}}
+	base := Plugins{Enabled: true, CADir: "/fixture/ca", TrustedKeyFiles: []string{"/fixture/trusted.pem"}, HighWaterFile: "/fixture/high-water.json"}
 	contains := func(errors []error, fragment string) bool {
 		for _, err := range errors {
 			if strings.Contains(err.Error(), fragment) {

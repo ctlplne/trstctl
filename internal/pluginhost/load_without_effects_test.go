@@ -28,7 +28,7 @@ func TestLoadWithoutEffectsRefusesStartCodeWritesC0195(t *testing.T) {
 		guest := startWriteGuest(target)
 		tp, sign := trustedSigner(t)
 		grant := pluginhost.NewGrant(pluginhost.CapFSWrite).WithPathPrefix(pluginhost.CapFSWrite, dir)
-		p, err := h.LoadVerified(ctx, guest, sign(guest), tp, grant)
+		p, err := h.LoadVerified(ctx, testID, guest, signAs(sign, guest), tp, grant)
 		if err != nil {
 			t.Fatalf("without effects=%v: load: %v", withoutEffects, err)
 		}

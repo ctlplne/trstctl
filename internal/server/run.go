@@ -2024,6 +2024,7 @@ func buildPluginConfig(p config.Plugins) (PluginConfig, error) {
 		ConnectorDir:     p.ConnectorDir,
 		TrustedKeyPEMs:   keys,
 		PinnedDigestsHex: p.PinnedDigests,
+		HighWaterPath:    p.HighWaterFile,
 		Grant:            grant,
 		CAGrant:          grant,
 		DNSGrant:         grant,

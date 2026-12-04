@@ -123,7 +123,11 @@ proof.
 A third-party connector is a signed, versioned module with a manifest. Beside
 `<name>.wasm` and its `.sig`, the publisher ships `<name>.manifest.json` and its
 `.sig`, signed by the same key and naming the module's SHA-256, so a manifest speaks
-for exactly one build. It states the version, the host ABI range, the permissions
+for exactly one build. Each signature covers a short statement, not the bare bytes:
+a context string (different for a module and a manifest), the role, the name, the
+version and the SHA-256. A signature cannot be reused under another name or version,
+a module signature is never accepted for a manifest, and a bare-byte signature is
+refused. `go run ./tools/pluginstatement` writes the statement to sign. It states the version, the host ABI range, the permissions
 (capabilities, `host:port` and path resources, and how the relay may add the target's
 credential: `basic`, `bearer` or `header:<Name>`), the actions (deploy, test,
 readback, rollback, revoke), how a retried deploy converges (`replace-by-name`,
@@ -149,7 +153,8 @@ trstctl-agent --connector-plugin-dir /etc/trstctl/modules --connector-plugin-key
 prints the version, digest, publisher, permissions and what they add over the current
 approval, and records the approval beside the agent's key (`--connector-plugin-approvals`).
 A later version that asks for no more runs under the same approval; one that asks for
-more, is older or comes from another publisher is `awaiting-approval` until reviewed.
+more, is older, comes from another publisher, or is a different build at the approved
+version is `awaiting-approval` until reviewed.
 A signed manifest whose metadata the heartbeat census cannot carry (more than 32 actions,
 a control character in a description, an unsupported header token) is reported as
 `incompatible` with a fixed reason instead of stopping the agent (C0442).

@@ -243,6 +243,7 @@ func (r *PluginRuntime) loadDir(ctx context.Context, dir string, grant pluginhos
 // verifiedModule is a module whose signature and manifest checked out.
 type verifiedModule struct {
 	name       string
+	id         pluginhost.ModuleID
 	wasm, sig  []byte
 	manifest   pluginhost.Manifest
 	provenance pluginhost.Provenance
@@ -264,10 +265,6 @@ func verifyModule(trust *pluginhost.TrustPolicy, dir, name string) (verifiedModu
 		return verifiedModule{}, fmt.Errorf("relay: plugin %q has no signature at %s; unsigned third-party code "+
 			"is refused: %w", name, filepath.Base(sigPath), err)
 	}
-	provenance, err := trust.VerifyProvenance(wasm, sig)
-	if err != nil {
-		return verifiedModule{}, fmt.Errorf("relay: plugin %q failed verification: %w", name, err)
-	}
 	manifestPath := filepath.Join(dir, name+".manifest.json")
 	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- sibling of an operator-configured module (CWE-22)
 	if err != nil {
@@ -278,18 +275,27 @@ func verifyModule(trust *pluginhost.TrustPolicy, dir, name string) (verifiedModu
 	if err != nil {
 		return verifiedModule{}, fmt.Errorf("relay: plugin %q manifest has no signature: %w", name, err)
 	}
-	if err := trust.VerifyPublisher(provenance.Publisher, raw, manifestSig); err != nil {
-		return verifiedModule{}, fmt.Errorf("relay: plugin %q manifest: %w", name, err)
-	}
+	// The manifest is read before anything is trusted only to learn the
+	// version the signatures must name: both statements bind kind, name,
+	// version and digest (C0444), so a version the manifest lies about fails
+	// the module's own signature check below.
 	manifest, err := pluginhost.ParseManifest(raw)
 	if err != nil {
 		return verifiedModule{}, fmt.Errorf("relay: plugin %q: %w", name, err)
+	}
+	id := pluginhost.ModuleID{Kind: pluginhost.KindConnector, Name: name, Version: manifest.Version}
+	provenance, err := trust.VerifyProvenance(id, wasm, sig)
+	if err != nil {
+		return verifiedModule{}, fmt.Errorf("relay: plugin %q failed verification: %w", name, err)
+	}
+	if err := trust.VerifyPublisher(provenance.Publisher, pluginhost.ManifestStatement(id, wasm, raw), manifestSig); err != nil {
+		return verifiedModule{}, fmt.Errorf("relay: plugin %q manifest: %w", name, err)
 	}
 	if manifest.Name != name || "sha256:"+manifest.ModuleSHA256 != provenance.Digest {
 		return verifiedModule{}, fmt.Errorf("relay: plugin %q manifest describes %s (sha256:%s), not this module (%s)",
 			name, manifest.Name, manifest.ModuleSHA256, provenance.Digest)
 	}
-	return verifiedModule{name: name, wasm: wasm, sig: sig, manifest: manifest, provenance: provenance}, nil
+	return verifiedModule{name: name, id: id, wasm: wasm, sig: sig, manifest: manifest, provenance: provenance}, nil
 }
 
 // status decides whether a verified module runs under this relay's grant
@@ -336,7 +342,7 @@ func (v verifiedModule) load(ctx context.Context, trust *pluginhost.TrustPolicy,
 	host := pluginhost.New(pluginhost.WithPool(bulkhead.New(bulkhead.Config{
 		Name: "relay-module-" + v.name, Workers: moduleWorkers, Queue: moduleQueue,
 	})))
-	p, _, err := host.LoadVerifiedModule(ctx, v.wasm, v.sig, trust, effective, v.manifest.ResourceLimits())
+	p, _, err := host.LoadVerifiedModule(ctx, v.id, v.wasm, v.sig, trust, effective, v.manifest.ResourceLimits())
 	if err != nil {
 		_ = host.Close(ctx)
 		return nil, fmt.Errorf("relay: plugin %q does not load under its own limits: %w", v.name, err)

@@ -136,7 +136,7 @@ func TestSupply102PluginProvenanceVerifiesBeforeLoad(t *testing.T) {
 	// fail-closed early return must appear before h.instantiateUnverified(...). If a refactor reorders
 	// them (instantiate, then verify), this anchor breaks.
 	lv := src[strings.Index(src, "func (h *Host) LoadVerified("):]
-	verifyAt := strings.Index(lv, "tp.Verify(wasm, signature)")
+	verifyAt := strings.Index(lv, "tp.Verify(id, wasm, signature)")
 	earlyReturn := strings.Index(lv, "return nil, err")
 	loadAt := strings.Index(lv, "h.instantiateUnverified(ctx, wasm, grant)")
 	if verifyAt < 0 || earlyReturn < 0 || loadAt < 0 {
@@ -149,7 +149,7 @@ func TestSupply102PluginProvenanceVerifiesBeforeLoad(t *testing.T) {
 	// A230: both public verified loaders must reject before guest start code. The
 	// native canary test exercises this ordering independently of these anchors.
 	matched := src[strings.Index(src, "func (h *Host) LoadVerifiedWithProvenance("):]
-	metadataVerify := strings.Index(matched, "tp.VerifyProvenance(wasm, signature)")
+	metadataVerify := strings.Index(matched, "tp.VerifyProvenance(id, wasm, signature)")
 	metadataReturn := strings.Index(matched, "return nil, Provenance{}, err")
 	metadataLoad := strings.Index(matched, "h.instantiateUnverified(ctx, wasm, grant)")
 	if metadataVerify < 0 || metadataReturn < 0 || metadataLoad < 0 || metadataVerify >= metadataReturn || metadataReturn >= metadataLoad {
@@ -165,7 +165,7 @@ func TestSupply102PluginProvenanceVerifiesBeforeLoad(t *testing.T) {
 	// a tampered/unknown artifact is rejected even if it were somehow signed.
 	verifyBody := src[strings.Index(src, "func (tp *TrustPolicy) Verify("):]
 	pinAt := strings.Index(verifyBody, "is not in the pinned allowlist")
-	sigLoopAt := strings.Index(verifyBody, "crypto.VerifyEd25519(der, wasm, signature)")
+	sigLoopAt := strings.Index(verifyBody, "crypto.VerifyEd25519(der, statement, signature)")
 	if pinAt < 0 || sigLoopAt < 0 || pinAt > sigLoopAt {
 		t.Error("SUPPLY-102: Verify must apply the content pin before accepting any signature; pin-after-signature weakens the gate")
 	}

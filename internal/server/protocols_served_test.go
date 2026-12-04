@@ -34,6 +34,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/pluginhost/wasmgen"
 	"trstctl.com/trstctl/internal/pqc"
 	pqccompatlab "trstctl.com/trstctl/internal/pqc/compatlab"
@@ -1275,7 +1276,7 @@ func TestServedACMEDNS01OrderActivatesSignedDNSProviderPluginTRACE013(t *testing
 	}
 	keyPEM := crypto.MarshalPublicKeyPEM(pubDER)
 	dnsWorkdir, dnsGrant := pluginGrantDir(t)
-	dnsDir := writePluginDir(t, "reference-dns", dnsProviderWASMFor(dnsWorkdir), sign)
+	dnsDir := writePluginDirKind(t, pluginhost.KindDNS, "reference-dns", dnsProviderWASMFor(dnsWorkdir), sign)
 
 	h := newServedHarness(t,
 		config.Protocols{ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}},
@@ -1285,6 +1286,7 @@ func TestServedACMEDNS01OrderActivatesSignedDNSProviderPluginTRACE013(t *testing
 			d.ACMEValidators = &validators
 			d.Plugins = PluginConfig{
 				DNSDir:         dnsDir,
+				HighWaterPath:  highWaterPath(t),
 				TrustedKeyPEMs: [][]byte{keyPEM},
 				DNSGrant:       dnsGrant,
 			}

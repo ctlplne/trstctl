@@ -40,7 +40,7 @@ func signedPluginDir(t *testing.T, name string, module []byte, caps ...pluginhos
 		t.Fatalf("generate publisher key: %v", err)
 	}
 	dir = t.TempDir()
-	writeModule(t, dir, name, module, signer(module))
+	writeModule(t, dir, name, module, signModule(signer, name, "1.0.0", module))
 	perms := pluginhost.Permissions{}
 	for _, c := range caps {
 		perms.Capabilities = append(perms.Capabilities, string(c))
@@ -51,6 +51,17 @@ func signedPluginDir(t *testing.T, name string, module []byte, caps ...pluginhos
 	writeManifest(t, dir, name, module, "1.0.0", perms, signer)
 	approve(t, dir, name, "1.0.0", module, crypto.MarshalPublicKeyPEM(pubDER), perms)
 	return dir, crypto.MarshalPublicKeyPEM(pubDER), signer
+}
+
+// signModule signs the module statement for a connector named name at version
+// (C0444): the signature binds role, name, version and digest, not bare bytes.
+func signModule(sign func([]byte) []byte, name, version string, module []byte) []byte {
+	return sign(pluginhost.ModuleStatement(pluginhost.ModuleID{Kind: pluginhost.KindConnector, Name: name, Version: version}, module))
+}
+
+// signManifest signs the manifest statement for raw, which describes module.
+func signManifest(sign func([]byte) []byte, name, version string, module, raw []byte) []byte {
+	return sign(pluginhost.ManifestStatement(pluginhost.ModuleID{Kind: pluginhost.KindConnector, Name: name, Version: version}, module, raw))
 }
 
 // approvalsPath is where signedPluginDir records approvals for dir: beside it,
@@ -72,10 +83,18 @@ func writeManifest(t *testing.T, dir, name string, module []byte, version string
 	if err := os.WriteFile(filepath.Join(dir, name+".manifest.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".manifest.json.sig"), sign(raw), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+".manifest.json.sig"), signManifest(sign, name, version, module, raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// writeVersion writes module and a manifest for it at version, both signed for
+// that version: a signature names the version it ships at (C0444).
+func writeVersion(t *testing.T, dir, name string, module []byte, version string, perms pluginhost.Permissions, sign func([]byte) []byte) {
+	t.Helper()
+	writeModule(t, dir, name, module, signModule(sign, name, version, module))
+	writeManifest(t, dir, name, module, version, perms, sign)
 }
 
 // approve records an operator approval of name at version with perms.
@@ -245,7 +264,7 @@ func TestATamperedModuleIsRefused(t *testing.T) {
 	}
 	dir := t.TempDir()
 	// Sign the original, ship a modified body.
-	sig := sign(module)
+	sig := signModule(sign, "partner", "1.0.0", module)
 	tampered := append([]byte(nil), module...)
 	tampered[len(tampered)-1] ^= 0xff
 	writeModule(t, dir, "partner", tampered, sig)

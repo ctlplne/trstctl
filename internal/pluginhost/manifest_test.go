@@ -263,7 +263,7 @@ func TestModuleLimitsBoundMemoryAndTimeA242(t *testing.T) {
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
 	load := func(limits pluginhost.Limits) *pluginhost.Plugin {
 		t.Helper()
-		p, _, err := h.LoadVerifiedModule(context.Background(), module, sign(module), tp, grant, limits)
+		p, _, err := h.LoadVerifiedModule(context.Background(), testID, module, signAs(sign, module), tp, grant, limits)
 		if err != nil {
 			t.Fatalf("load under %+v: %v", limits, err)
 		}
@@ -293,7 +293,7 @@ func TestModuleLimitsBoundMemoryAndTimeA242(t *testing.T) {
 	if rc, err := h.Invoke(context.Background(), small, "grow"); err != nil || rc != 1 {
 		t.Fatalf("the module did not survive its failures: rc %d, err %v", rc, err)
 	}
-	if _, _, err := h.LoadVerifiedModule(context.Background(), module, sign(module), tp, grant,
+	if _, _, err := h.LoadVerifiedModule(context.Background(), testID, module, signAs(sign, module), tp, grant,
 		pluginhost.Limits{MemoryPages: pluginhost.MaxMemoryPages + 1}); err == nil || !strings.Contains(err.Error(), "at most") {
 		t.Fatalf("limits beyond the host's loaded: %v", err)
 	}
@@ -314,18 +314,20 @@ func TestManifestMustBeSignedByTheModulesPublisherA242(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := wasmgen.DialGuest("api.example:443")
-	provenance, err := tp.VerifyProvenance(module, signA(module))
+	provenance, err := tp.VerifyProvenance(testID, module, signAs(signA, module))
 	if err != nil {
 		t.Fatal(err)
 	}
 	manifest := manifestJSON(t, module, nil)
-	if err := tp.VerifyPublisher(provenance.Publisher, manifest, signA(manifest)); err != nil {
+	statement := pluginhost.ManifestStatement(testID, module, manifest)
+	if err := tp.VerifyPublisher(provenance.Publisher, statement, signA(statement)); err != nil {
 		t.Fatalf("the publisher's own manifest signature refused: %v", err)
 	}
-	if err := tp.VerifyPublisher(provenance.Publisher, manifest, signB(manifest)); err == nil {
+	if err := tp.VerifyPublisher(provenance.Publisher, statement, signB(statement)); err == nil {
 		t.Fatal("another trusted publisher's signature speaks for this module's manifest")
 	}
-	if err := tp.VerifyPublisher(provenance.Publisher, append(manifest, ' '), signA(manifest)); err == nil {
+	edited := pluginhost.ManifestStatement(testID, module, append(manifest, ' '))
+	if err := tp.VerifyPublisher(provenance.Publisher, edited, signA(statement)); err == nil {
 		t.Fatal("an edited manifest verified")
 	}
 }

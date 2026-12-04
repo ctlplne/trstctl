@@ -420,6 +420,12 @@ type Plugins struct {
 	// PinnedDigests optionally restricts admitted modules to an exact-content
 	// allowlist (lowercase-hex SHA-256 of the `.wasm`).
 	PinnedDigests []string `json:"pinned_digests,omitempty"`
+	// HighWaterFile is the operator-owned file where the control plane records
+	// the newest version and digest it admitted for each plugin role and name,
+	// so a signed older module (rollback) or another build at an admitted
+	// version is refused (C0444). Required when Enabled; keep it outside the
+	// plugin directories.
+	HighWaterFile string `json:"high_water_file,omitempty"`
 	// Capabilities are the capability names every loaded plugin runs
 	// under (a subset of fs.read, fs.write, net.dial, process.exec). Empty grants
 	// nothing privileged — operators widen it deliberately. A plugin can never
@@ -4271,6 +4277,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_PLUGINS_CONNECTOR_DIR", &c.Plugins.ConnectorDir)
 	setCSV(getenv, "TRSTCTL_PLUGINS_TRUSTED_KEY_FILES", &c.Plugins.TrustedKeyFiles)
 	setCSV(getenv, "TRSTCTL_PLUGINS_PINNED_DIGESTS", &c.Plugins.PinnedDigests)
+	setString(getenv, "TRSTCTL_PLUGINS_HIGH_WATER_FILE", &c.Plugins.HighWaterFile)
 	setCSV(getenv, "TRSTCTL_PLUGINS_CAPABILITIES", &c.Plugins.Capabilities)
 	setCSV(getenv, "TRSTCTL_PLUGINS_PATH_PREFIXES", &c.Plugins.PathPrefixes)
 	// Multi-replica HA (RESIL-002 / RESIL-004 / SPINE-007). Leader election defaults
@@ -6929,6 +6936,9 @@ func (p Plugins) validate() []error {
 	}
 	if len(p.TrustedKeyFiles) == 0 {
 		errs = append(errs, errors.New("plugins.trusted_key_files requires at least one Ed25519 public key when plugins.enabled is true (SUPPLY-004: a plugin must be provenance-verified)"))
+	}
+	if strings.TrimSpace(p.HighWaterFile) == "" {
+		errs = append(errs, errors.New("plugins.high_water_file is required when plugins.enabled is true (C0444: the control plane remembers the newest admitted module so a signed older one is refused)"))
 	}
 	if strings.TrimSpace(p.CADir) != "" && len(p.CABindings) == 0 {
 		errs = append(errs, errors.New("plugins.ca_bindings requires a tenant and DNS namespace grant for every CA module"))

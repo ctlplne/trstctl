@@ -67,7 +67,7 @@ func TestVerifiedAdmissionRefusesBeforeGuestStart(t *testing.T) {
 					target := filepath.Join(dir, "canary")
 					guest := startWriteGuest(target)
 					tp, sign := trustedSigner(t)
-					signature := sign(guest)
+					signature := signAs(sign, guest)
 					switch kind {
 					case "unsigned":
 						signature = nil
@@ -75,10 +75,10 @@ func TestVerifiedAdmissionRefusesBeforeGuestStart(t *testing.T) {
 						guest[len(guest)-1] = 'X'
 					case "wrong_key":
 						_, other := trustedSigner(t)
-						signature = other(guest)
+						signature = signAs(other, guest)
 					case "unpinned":
 						tp, sign = trustedSigner(t, "0000000000000000000000000000000000000000000000000000000000000000")
-						signature = sign(guest)
+						signature = signAs(sign, guest)
 					case "nil_policy":
 						tp = nil
 					}
@@ -86,9 +86,9 @@ func TestVerifiedAdmissionRefusesBeforeGuestStart(t *testing.T) {
 					var p *pluginhost.Plugin
 					var err error
 					if withProvenance {
-						p, _, err = h.LoadVerifiedWithProvenance(ctx, guest, signature, tp, grant)
+						p, _, err = h.LoadVerifiedWithProvenance(ctx, testID, guest, signature, tp, grant)
 					} else {
-						p, err = h.LoadVerified(ctx, guest, signature, tp, grant)
+						p, err = h.LoadVerified(ctx, testID, guest, signature, tp, grant)
 					}
 					if p != nil {
 						defer func() { _ = p.Close(ctx) }()

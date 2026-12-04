@@ -3595,20 +3595,20 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		"func NewTrustPolicy(",
 		"trusted key",
 		"pinnedDigests",
-		"func (tp *TrustPolicy) Verify(wasm, signature []byte) error",
+		"func (tp *TrustPolicy) Verify(id ModuleID, wasm, signature []byte) error",
 		"len(signature) == 0",
 		"crypto.ConstantTimeEqual",
 		"crypto.VerifyEd25519",
 		"func (h *Host) LoadVerified(",
 		"return h.instantiateUnverified(ctx, wasm, grant)",
 		"func (h *Host) LoadVerifiedModule(",
-		"provenance, err := tp.VerifyProvenance(wasm, signature)",
+		"provenance, err := tp.VerifyProvenance(id, wasm, signature)",
 	)
 	servedPlugins := read(t, "../internal/server/plugins.go")
 	check("internal/server/plugins.go", servedPlugins,
 		"NewTrustPolicy(cfg.TrustedKeyPEMs, cfg.PinnedDigestsHex)",
 		"os.ReadFile(filepath.Join(dir, fname+\".sig\"))",
-		"pm.host.LoadVerifiedModule(ctx, wasm, sig, pm.trust, grant, pluginhost.Limits{})",
+		"pm.host.LoadVerifiedModule(ctx, id, wasm, sig, pm.trust, grant, pluginhost.Limits{})",
 		"refusing (SUPPLY-004)",
 	)
 	pluginGuide := read(t, "guides/plugin-authoring.md")

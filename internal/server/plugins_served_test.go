@@ -76,12 +76,31 @@ func caWASMFor(dir string) []byte {
 // into a fresh temp dir, returning the dir.
 func writePluginDir(t *testing.T, name string, wasm []byte, sign func([]byte) []byte) string {
 	t.Helper()
+	return writePluginDirKind(t, pluginhost.KindConnector, name, wasm, sign)
+}
+
+// signPluginModule signs the C0444 module statement for kind, name and 1.0.0.
+func signPluginModule(sign func([]byte) []byte, kind, name string, wasm []byte) []byte {
+	return sign(pluginhost.ModuleStatement(pluginhost.ModuleID{Kind: kind, Name: name, Version: "1.0.0"}, wasm))
+}
+
+// highWaterPath is a fresh operator-owned high-water record outside the plugin
+// directories.
+func highWaterPath(t *testing.T) string { return filepath.Join(t.TempDir(), "plugin-high-water.json") }
+
+// writePluginDirKind is writePluginDir for a module of the given role: its
+// signature names the role, name and version 1.0.0, kept in name.wasm.version.
+func writePluginDirKind(t *testing.T, kind, name string, wasm []byte, sign func([]byte) []byte) string {
+	t.Helper()
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name+".wasm.version"), []byte("1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, name+".wasm"), wasm, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if sign != nil {
-		if err := os.WriteFile(filepath.Join(dir, name+".wasm.sig"), sign(wasm), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name+".wasm.sig"), signPluginModule(sign, kind, name, wasm), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -148,6 +167,7 @@ func TestServedPluginDeployEndToEnd(t *testing.T) {
 	// wires the plugin deploy path (deployment is not signer-gated).
 	srv, err := Build(ctx, Deps{Store: st, Log: log, Plugins: PluginConfig{
 		Dir:            dir,
+		HighWaterPath:  highWaterPath(t),
 		TrustedKeyPEMs: [][]byte{keyPEM},
 		Grant:          grant,
 	}})
@@ -212,7 +232,7 @@ func TestServedReferenceWASMCAAndConnectorPluginsIssueAndDeploy(t *testing.T) {
 	ctx := context.Background()
 	_, _, keyPEM, sign := servedPluginStack(t)
 	workdir, grant := pluginGrantDir(t)
-	caDir := writePluginDir(t, "reference-ca", caWASMFor(workdir), sign)
+	caDir := writePluginDirKind(t, pluginhost.KindCA, "reference-ca", caWASMFor(workdir), sign)
 	connectorDir := writePluginDir(t, "reference-connector", connectorWASMFor(workdir), sign)
 
 	var restart Deps
@@ -234,6 +254,7 @@ func TestServedReferenceWASMCAAndConnectorPluginsIssueAndDeploy(t *testing.T) {
 	restart.Plugins = PluginConfig{
 		CADir:          caDir,
 		ConnectorDir:   connectorDir,
+		HighWaterPath:  highWaterPath(t),
 		TrustedKeyPEMs: [][]byte{keyPEM},
 		CAGrant:        grant,
 		CABindings: map[string]config.PluginCABinding{
@@ -425,7 +446,8 @@ func TestServedPluginRefusesUnsigned(t *testing.T) {
 	// No .sig written → unsigned.
 	dir := writePluginDir(t, "unsigned-connector", connectorWASMFor(t.TempDir()), nil)
 	_, err := Build(ctx, Deps{Store: st, Log: log, Plugins: PluginConfig{
-		Dir: dir, TrustedKeyPEMs: [][]byte{keyPEM}, Grant: pluginhost.NewGrant(),
+		HighWaterPath: highWaterPath(t),
+		Dir:           dir, TrustedKeyPEMs: [][]byte{keyPEM}, Grant: pluginhost.NewGrant(),
 	}})
 	if err == nil {
 		t.Fatal("Build admitted an UNSIGNED plugin; it must fail closed (SUPPLY-004)")
@@ -442,8 +464,11 @@ func TestServedPluginRefusesTampered(t *testing.T) {
 	// Sign the original, then write a tampered module under the same name so the
 	// detached signature no longer matches the bytes on disk.
 	original := connectorWASMFor(t.TempDir())
-	sig := sign(original)
+	sig := signPluginModule(sign, pluginhost.KindConnector, "tampered-connector", original)
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tampered-connector.wasm.version"), []byte("1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tampered := append([]byte(nil), original...)
 	tampered[len(tampered)-2] ^= 0xFF // flip the i32.const operand
 	if err := os.WriteFile(filepath.Join(dir, "tampered-connector.wasm"), tampered, 0o600); err != nil {
@@ -453,7 +478,8 @@ func TestServedPluginRefusesTampered(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Build(ctx, Deps{Store: st, Log: log, Plugins: PluginConfig{
-		Dir: dir, TrustedKeyPEMs: [][]byte{keyPEM}, Grant: pluginhost.NewGrant(),
+		HighWaterPath: highWaterPath(t),
+		Dir:           dir, TrustedKeyPEMs: [][]byte{keyPEM}, Grant: pluginhost.NewGrant(),
 	}})
 	if err == nil {
 		t.Fatal("Build admitted a BYTE-TAMPERED plugin; it must fail closed (SUPPLY-004)")
@@ -476,7 +502,8 @@ func TestServedPluginOutOfGrantDeployFails(t *testing.T) {
 	grantedDir := t.TempDir()
 	dir := writePluginDir(t, "greedy-connector", connectorWASMFor(wantsDir), sign)
 	srv, err := Build(ctx, Deps{Store: st, Log: log, Plugins: PluginConfig{
-		Dir: dir, TrustedKeyPEMs: [][]byte{keyPEM},
+		HighWaterPath: highWaterPath(t),
+		Dir:           dir, TrustedKeyPEMs: [][]byte{keyPEM},
 		Grant: pluginhost.NewGrant(pluginhost.CapFSWrite).
 			WithPathPrefix(pluginhost.CapFSWrite, grantedDir),
 	}})
@@ -525,9 +552,10 @@ func TestServedDNSProviderPluginRequiresDNSContract(t *testing.T) {
 	st, log, keyPEM, sign := servedPluginStack(t)
 
 	workdir, grant := pluginGrantDir(t)
-	dir := writePluginDir(t, "not-dns", connectorWASMFor(workdir), sign)
+	dir := writePluginDirKind(t, pluginhost.KindDNS, "not-dns", connectorWASMFor(workdir), sign)
 	_, err := Build(ctx, Deps{Store: st, Log: log, Plugins: PluginConfig{
 		DNSDir:         dir,
+		HighWaterPath:  highWaterPath(t),
 		TrustedKeyPEMs: [][]byte{keyPEM},
 		Grant:          grant,
 	}})
