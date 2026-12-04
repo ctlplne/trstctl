@@ -430,6 +430,11 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
+		// M0024: erasure offboards the member and revokes their sessions and
+		// tokens, so it needs the permission that gates member offboarding.
+		if caller, callerErr := requestAuthzPrincipal(ctx); callerErr != nil || !caller.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
+			return 0, nil, errStatus(http.StatusForbidden, "subject erasure also needs access:write, because it offboards the subject and revokes their tokens")
+		}
 		release, admitted := a.privacyErasures.admit(tenantID, idempotencyKey)
 		if !admitted {
 			return 0, nil, errPrivacyErasureBusy

@@ -287,6 +287,9 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, secretsDisabledProblem())
 		return
 	}
+	if !a.requirePKISecretIssuer(w, r) {
+		return
+	}
 	caCertDER, caSigner := a.secrets.resolveCA()
 	if caSigner == nil || len(caCertDER) == 0 {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "dynamic PKI secret issuance unavailable — no issuing CA"))
@@ -1388,4 +1391,17 @@ func (a *API) CurrentApplicationSecret(ctx context.Context, tenantID, name strin
 		return nil, 0, err
 	}
 	return plain, rec.Version, nil
+}
+
+// requirePKISecretIssuer holds the dynamic PKI secret routes to the permission
+// that governs platform-CA issuance elsewhere (N0104): secrets:write alone no
+// longer mints a certificate, so a custom role cannot bypass the certs:request
+// versus certs:issue split.
+func (a *API) requirePKISecretIssuer(w http.ResponseWriter, r *http.Request) bool {
+	principal, err := a.principal(r)
+	if err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
+		a.writeProblem(w, problem.New(http.StatusForbidden, "issuing a PKI secret needs certs:issue as well as secrets:write"))
+		return false
+	}
+	return true
 }

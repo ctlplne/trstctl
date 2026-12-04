@@ -1240,3 +1240,5 @@ glossary: [workload](../glossary.md), [attestation](../glossary.md),
 The token-exchange endpoint rate-limits IPv6 clients per /64 rather than per address, and the OIDC discovery and JWKS documents are served only under the canonical lower-case hyphenated tenant ID.
 
 A workload JWT key rotation is refused within a minute of the previous one and once four keys are published, so rotation cannot grow the published key set without bound.
+
+The key IDs spiffe-jwt and spiffe-jwt-g<N> belong to trstctl's own JWT authority; publishing a SPIRE key under one is refused, and trstctl's key wins any collision in the served set.

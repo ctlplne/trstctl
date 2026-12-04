@@ -290,6 +290,10 @@ func (a *API) issueEphemeralAPIKey(w http.ResponseWriter, r *http.Request) {
 		}
 		ttl := time.Duration(normalized.TTLSeconds) * time.Second
 		expiresAt := time.Now().UTC().Add(ttl)
+		// M0021: a key minted with a short-lived bearer never outlives it.
+		if caller, callerErr := requestAuthzPrincipal(ctx); callerErr == nil {
+			expiresAt = capToCallerExpiry(expiresAt, caller.TokenExpiresAt)
+		}
 		rec, raw, err := a.orch.CreateAPIToken(ctx, tenantID, normalized.Subject, normalized.Scopes, &expiresAt)
 		if err != nil {
 			opErr = err
@@ -442,4 +446,12 @@ func (a *API) writeEphemeralError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// capToCallerExpiry limits a minted credential's expiry to the bearer's own.
+func capToCallerExpiry(expiresAt, callerExpiry time.Time) time.Time {
+	if !callerExpiry.IsZero() && expiresAt.After(callerExpiry) {
+		return callerExpiry.UTC()
+	}
+	return expiresAt
 }

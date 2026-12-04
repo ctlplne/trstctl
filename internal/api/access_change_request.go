@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -69,6 +72,16 @@ func (a *API) createAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 		var req orchestrator.AccessChangeRequestCreateRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change request")
+		}
+		// C0367: a client-supplied ID that already names a request is refused
+		// before any event is appended, so no second "created" event is logged
+		// under an ID whose row the projection would keep unchanged.
+		if id := strings.TrimSpace(req.ID); id != "" && a.store != nil {
+			if _, err := a.store.GetAccessChangeRequest(ctx, tenantID, id); err == nil {
+				return 0, nil, errStatus(http.StatusConflict, "an access change request with this id already exists")
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return 0, nil, err
+			}
 		}
 		created, err := a.orch.CreateAccessChangeRequest(ctx, tenantID, req)
 		if err != nil {

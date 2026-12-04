@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -494,6 +495,7 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 					return 0, nil, errWithStatus(http.StatusBadRequest, err)
 				}
 			}
+			body.Reason = cleanDecisionReason(body.Reason)
 			if to == issuancerequest.StateDenied && strings.TrimSpace(body.Reason) == "" {
 				// A denial with no reason is the thing that makes people stop
 				// using a request queue: the requester learns only that somebody
@@ -584,4 +586,23 @@ func (a *API) completeIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, a.toIssuanceRequestResponse(request), nil
 	})
+}
+
+// cleanDecisionReason makes a decision reason safe to carry into the external
+// ticket's work note (M0025): control characters other than a newline become
+// spaces, so one stray tab cannot make the note fail validation and vanish, and
+// the "[trstctl note" marker the relay uses to find its own notes cannot be
+// planted by a decider.
+func cleanDecisionReason(reason string) string {
+	reason = strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, reason)
+	for strings.Contains(strings.ToLower(reason), "[trstctl note") {
+		i := strings.Index(strings.ToLower(reason), "[trstctl note")
+		reason = reason[:i] + "(trstctl note" + reason[i+len("[trstctl note"):]
+	}
+	return strings.TrimSpace(reason)
 }

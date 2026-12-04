@@ -114,6 +114,7 @@ type API struct {
 	managedOfferingProviderTenantID string
 
 	oidcPreLogin *oidcPreLoginStore
+	samlReplay   *samlReplayCache
 	scim         *SCIMConfig
 
 	agentTokens              BootstrapTokenIssuer
@@ -818,6 +819,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
 		a.oidcPreLogin = newOIDCPreLoginStore(a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
+		a.samlReplay = newSAMLReplayCache()
 	}
 	// The default is the authenticated, fail-closed resolver (bearer token or OIDC
 	// session, else unauthenticated). A custom resolver is honored when given; the

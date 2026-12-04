@@ -1129,7 +1129,14 @@ var secretRepoSourceNamespace = gouuid.MustParse("6eb35ad2-cbda-5a23-ae77-8e6ff6
 var thirdPartySecretScanSourceNamespace = gouuid.MustParse("d673a652-8366-52ab-8a58-b1f0d1d17193")
 
 func secretRepoSourceID(tenantID string, cfg secretscan.RepositoryScanConfig) string {
-	key := strings.Join([]string{tenantID, cfg.Provider, cfg.Repository, cfg.Ref}, "\x00")
+	parts := []string{tenantID, cfg.Provider, cfg.Repository, cfg.Ref}
+	// C0378: the clone origin is part of the identity, so a scan of a different
+	// clone URL or checkout path is a different source and cannot close findings
+	// recorded against another origin's source.
+	if cfg.CloneURL != "" || cfg.CheckoutPath != "" {
+		parts = append(parts, cfg.CloneURL, cfg.CheckoutPath)
+	}
+	key := strings.Join(parts, "\x00")
 	return gouuid.NewSHA1(secretRepoSourceNamespace, []byte(key)).String()
 }
 

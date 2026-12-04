@@ -649,6 +649,12 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
 		return
 	}
+	// C0292: a verified response is accepted once. The replay window is the
+	// verifier's freshness bound, so a second post of the same bytes is refused.
+	if !a.samlReplay.firstUse(r.Form.Get("SAMLResponse"), time.Now()) {
+		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+		return
+	}
 	// A277-O1: a fresh sign-in must be one. An IdP that reused its session
 	// (an AuthnInstant before this sign-in began, or none) did not
 	// authenticate the person again, so no session is minted and the old one

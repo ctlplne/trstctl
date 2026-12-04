@@ -128,6 +128,9 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, secretsDisabledProblem())
 		return
 	}
+	if !a.requirePKISecretIssuer(w, r) {
+		return
+	}
 	var req pkiSecretRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))

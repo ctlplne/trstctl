@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/aimodel"
@@ -117,6 +118,26 @@ type AIModelStatus struct {
 type aiSurface struct {
 	be   AISurfaceBackend
 	rate *mcpserver.RateLimiter
+
+	// tenantRates holds one limiter per tenant so same-named principals in
+	// different tenants never share a budget (C0310).
+	tenantMu    sync.Mutex
+	tenantRates map[string]*mcpserver.RateLimiter
+}
+
+// rateFor returns the tenant's own MCP rate limiter.
+func (s *aiSurface) rateFor(tenantID string) *mcpserver.RateLimiter {
+	s.tenantMu.Lock()
+	defer s.tenantMu.Unlock()
+	if s.tenantRates == nil {
+		s.tenantRates = map[string]*mcpserver.RateLimiter{}
+	}
+	rl, ok := s.tenantRates[tenantID]
+	if !ok {
+		rl = mcpserver.NewRateLimiter(s.be.RateMax, s.be.RateWindow)
+		s.tenantRates[tenantID] = rl
+	}
+	return rl
 }
 
 // WithAISurface wires the served AI/RCA/NL-query/MCP surface (SURFACE-003). The

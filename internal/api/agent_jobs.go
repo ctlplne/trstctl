@@ -117,6 +117,11 @@ func (a *API) getAgentJobPosture(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if tenantID, _ := a.tenant(r); !a.deploymentPostureVisible(tenantID) {
+		// The ledger counts are deployment-wide; other tenants see only which
+		// kinds are claimable (C0289).
+		posture = AgentJobPosture{Served: posture.Served, ClaimableKinds: posture.ClaimableKinds, GeneratedAt: posture.GeneratedAt}
+	}
 	if posture.Queues == nil {
 		posture.Queues = []AgentJobQueue{}
 	}

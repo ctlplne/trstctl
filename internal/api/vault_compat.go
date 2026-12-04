@@ -914,6 +914,10 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
 		return
 	}
+	if principal, err := a.principal(r); err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
+		writeVaultError(w, http.StatusForbidden, "permission denied")
+		return
+	}
 	body, ok := a.captureVaultBody(w, r)
 	if !ok {
 		return
@@ -989,6 +993,10 @@ type vaultPKISignRequest struct {
 func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 	if a.secrets == nil {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
+		return
+	}
+	if principal, err := a.principal(r); err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
+		writeVaultError(w, http.StatusForbidden, "permission denied")
 		return
 	}
 	body, ok := a.captureVaultBody(w, r)

@@ -7,8 +7,29 @@ import (
 	"strconv"
 	"time"
 
+	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/risk"
 )
+
+// requireRiskInventoryReads holds the risk reports to the read permissions of
+// the inventories they are computed from (N0106): risk:read alone no longer
+// lists certificate, identity, discovery or access-side metadata that the
+// inventory routes withhold from the same caller.
+func (a *API) requireRiskInventoryReads(w http.ResponseWriter, r *http.Request, perms ...authz.Permission) bool {
+	principal, err := a.principal(r)
+	if err != nil {
+		a.writeProblem(w, problemUnauthorized())
+		return false
+	}
+	for _, perm := range perms {
+		if !principal.Can(perm, authz.Scope{TenantID: principal.TenantID}) {
+			a.writeProblem(w, problem.New(http.StatusForbidden, "this risk report reads "+string(perm)+" data; the role also needs "+string(perm)))
+			return false
+		}
+	}
+	return true
+}
 
 // riskListResponse is the scored, sorted, filtered credential list.
 type riskListResponse struct {
@@ -53,6 +74,9 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if !a.requireRiskInventoryReads(w, r, authz.CertsRead, authz.IdentitiesRead, authz.DiscoveryRead) {
 		return
 	}
 
@@ -121,6 +145,9 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if !a.requireRiskInventoryReads(w, r, authz.CertsRead, authz.IdentitiesRead, authz.DiscoveryRead, authz.AccessRead) {
 		return
 	}
 

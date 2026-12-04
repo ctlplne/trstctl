@@ -525,6 +525,8 @@ configured; tenant SCIM additionally requires Enterprise SSO. See
 
 ## Pitfalls & limits
 
+SAML artifact resolution reads at most 2 MiB from the identity provider, an IdP-initiated logout request dated in the future is refused, and a CMS attestation from a cloud signing certificate is verified at the current time, so an expired certificate no longer attests.
+
 - **Intake and import authority (C0357, C0358, C0368):** ticket intake accepts only https instance URLs, a switching import that creates owners needs owners:write, and the replacement-lineage identity attributes are reserved for the reviewed endpoint replacement flow.
 - **Federation is passive-read-state replication** — run one writable region for a
   tenant at a time, then promote a passive region during failover after its peer cursor
@@ -591,3 +593,7 @@ glossary: [idempotency](../glossary.md), [mTLS](../glossary.md),
 **Covers:** F10, F11, F12, F13, F14, F15, F40, F41
 
 The identity application view returns its owner, profile, destination, approval, renewal and alert sections only to callers who hold each section's own permission, `GET /api/v1/operations/bulkheads` returns exact worker-pool counters only to the all-permission admin role (other callers see a saturation band), a tenant may enable at most 100 report schedules (10 of them `audit_summary`), an ownership CSV import is limited to 5,000 rows, and the break-glass execution routes answer a fixed message for known ceremony failures and a generic 500 for everything else.
+
+On a deployment with a designated KEK operator or Provider tenant, deployment-wide figures (job-ledger counts, event and projection sequences, KEK rotation progress) are shown only to that tenant; a signed SAML response signs one session in per process, and a client-supplied access-change request ID that already exists is refused with 409.
+
+Subject erasure also needs access:write, because it offboards the subject and revokes their sessions and tokens.

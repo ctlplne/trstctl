@@ -115,6 +115,11 @@ func (a *API) withSPIFFEJWTAuthority(ctx context.Context, tenantID string, items
 		return items, err
 	}
 	for _, key := range keys {
+		// N0108: trstctl's own key wins a key ID collision, so a published key
+		// cannot shadow the authority key in the set a SPIRE server is served.
+		items = slices.DeleteFunc(items, func(item spiffeUpstreamJWTKeyResponse) bool {
+			return item.KeyID == key.KeyID && item.PublishedBy != SPIFFEJWTAuthorityPublisher
+		})
 		if slices.ContainsFunc(items, func(item spiffeUpstreamJWTKeyResponse) bool { return item.KeyID == key.KeyID }) {
 			continue
 		}
@@ -154,6 +159,9 @@ func (a *API) publishSPIFFEUpstreamJWTKey(w http.ResponseWriter, r *http.Request
 		var req spiffeUpstreamJWTKeyRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, err
+		}
+		if reservedWorkloadJWTKeyID(req.KeyID) {
+			return 0, nil, errStatus(http.StatusBadRequest, "key_id is reserved for trstctl's own workload JWT authority keys")
 		}
 		keys, err := a.orch.PublishSPIFFEUpstreamJWTKey(ctx, tenantID, orchestrator.SPIFFEUpstreamJWTKeyInput{
 			CAAuthorityID: req.CAAuthorityID, KeyID: req.KeyID, PublicKeyDER: req.PublicKey, ExpiresAt: req.ExpiresAt, Tainted: req.Tainted,
@@ -223,4 +231,23 @@ func (a *API) listSPIFFEUpstreamJWTKeys(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// reservedWorkloadJWTKeyID reports whether a key ID is in trstctl's own
+// workload JWT authority namespace: "spiffe-jwt" or "spiffe-jwt-g<N>" (N0108).
+func reservedWorkloadJWTKeyID(keyID string) bool {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "spiffe-jwt" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(keyID, "spiffe-jwt-g")
+	if !ok || rest == "" {
+		return false
+	}
+	for _, c := range rest {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }

@@ -33,3 +33,23 @@ func TestProductSecretScanSourceNamesBindEveryIdentityComponent(t *testing.T) {
 		}
 	})
 }
+
+// C0378: the clone origin is part of the repository source identity.
+func TestC0378RepositorySourceIDBindsCloneOrigin(t *testing.T) {
+	const tenantID = "11111111-1111-1111-1111-111111111111"
+	base := secretscan.RepositoryScanConfig{Provider: "github", Repository: "org/app", Ref: "main", CloneURL: "https://github.example/org/app.git"}
+	other := base
+	other.CloneURL = "https://evil.example/org/app.git"
+	if secretRepoSourceID(tenantID, base) == secretRepoSourceID(tenantID, other) {
+		t.Fatal("two clone URLs share one source identity")
+	}
+	moved := base
+	moved.CheckoutPath = "/tmp/other"
+	if secretRepoSourceID(tenantID, base) == secretRepoSourceID(tenantID, moved) {
+		t.Fatal("two checkout paths share one source identity")
+	}
+	plain := secretscan.RepositoryScanConfig{Provider: "github", Repository: "org/app", Ref: "main"}
+	if secretRepoSourceID(tenantID, plain) == secretRepoSourceID(tenantID, base) {
+		t.Fatal("a source without an origin shares identity with one that has an origin")
+	}
+}

@@ -492,3 +492,5 @@ glossary: [event sourcing](../glossary.md), [RLS](../glossary.md)
 **Covers:** F21, F75, F76, F77, F78
 
 The AI query, root-cause and MCP evidence paths apply the same limits as the graph routes: the graph surface needs `access:read` as well as `graph:read`, and an ABAC deny rule on `certs:read`, `owners:read`, `risk:read` or `audit:read` denies that surface (N0022, N0023).
+
+The MCP tool rate limiter keeps one budget per tenant, so same-named principals in different tenants never share a limit.

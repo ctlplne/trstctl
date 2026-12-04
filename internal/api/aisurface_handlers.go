@@ -573,7 +573,7 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 // ABAC, CSRF, idempotency, per-tenant rate limiting, and handler validation in the
 // normal route path; the MCP layer only translates tool arguments to an HTTP request.
 func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, rt mcpserver.RESTTool, req mcpCallRequest) {
-	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
+	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
 			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)
@@ -637,7 +637,7 @@ func mcpRESTResponseSummary(rt mcpserver.RESTTool, status int) string {
 // tenant requires, so an issuance waiting for a distinct approver comes back as a
 // proposal and executes only when the same call is made after the approval.
 func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, req mcpCallRequest) {
-	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
+	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
 			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)
@@ -778,7 +778,7 @@ func (a *API) mcpServerFor(principal authz.Principal, gate ...surfaceGate) *mcps
 	if a.ai.be.MCPWriteTools {
 		opts = append(opts, mcpserver.WithWriteTools())
 	}
-	return mcpserver.New(principal.TenantID, pipeline, synth, a.ai.rate, a.ai.be.Audit, a.ai.be.MCPIdentity, opts...)
+	return mcpserver.New(principal.TenantID, pipeline, synth, a.ai.rateFor(principal.TenantID), a.ai.be.Audit, a.ai.be.MCPIdentity, opts...)
 }
 
 func (a *API) mcpRESTTools() []mcpserver.RESTTool {

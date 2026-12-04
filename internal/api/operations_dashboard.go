@@ -228,6 +228,11 @@ func (a *API) getOperationsDashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.DataFreshness = classifyFreshness(health)
+		if !a.deploymentPostureVisible(tenantID) {
+			// Log and projection sequences are deployment-wide (C0289).
+			out.DataFreshness.EventHead, out.DataFreshness.ProjectionApplied = 0, 0
+			out.DataFreshness.LagEvents, out.DataFreshness.FailedSequence = 0, 0
+		}
 		out.Dependencies = append(out.Dependencies, health.Dependencies...)
 		sort.Slice(out.Dependencies, func(i, j int) bool { return out.Dependencies[i].Name < out.Dependencies[j].Name })
 		for _, dep := range health.Dependencies {

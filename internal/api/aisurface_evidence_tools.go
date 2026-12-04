@@ -70,7 +70,7 @@ type mcpReadError struct {
 func (e *mcpReadError) Error() string { return fmt.Sprintf("mcp: read answered HTTP %d", e.status) }
 
 func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, req mcpCallRequest) {
-	if !a.ai.rate.Allow(principal.Subject + "|" + tool) {
+	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
 			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
 			a.writeError(w, mcpserver.ErrAuditUnavailable)

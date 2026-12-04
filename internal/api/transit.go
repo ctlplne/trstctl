@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/transit"
@@ -377,6 +378,9 @@ func (a *API) createTransitKey(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "name is required")
 		}
+		if !validTransitKeyName(name) {
+			return 0, nil, errStatus(http.StatusBadRequest, "name must be at most 256 bytes of printable characters, with no control characters")
+		}
 		kind := transit.Kind(strings.TrimSpace(req.Kind))
 		if kind == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "kind is required")
@@ -607,4 +611,19 @@ func (a *API) writeTransitPlaintext(w http.ResponseWriter, plaintext []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// validTransitKeyName keeps control and non-printable characters out of a
+// transit key name, so audit payloads that carry it stay well-formed JSON
+// (N0109).
+func validTransitKeyName(name string) bool {
+	if name == "" || len(name) > 256 {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }

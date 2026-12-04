@@ -149,7 +149,36 @@ func (a *API) deploymentKEKAuthority(tenantID string) string {
 	}
 }
 
+// deploymentPostureVisible reports whether tenantID may read deployment-wide
+// aggregates (event sequences, job-ledger counts, KEK rotation progress). When
+// the operator named a deployment KEK operator tenant or a Provider tenant, only
+// those tenants see them; every other tenant gets coarse state without
+// cross-tenant figures. With neither configured the deployment has no
+// designated operator and the figures stay visible (C0289).
+func (a *API) deploymentPostureVisible(tenantID string) bool {
+	operator, provider := a.deploymentKEK.OperatorTenantID, a.managedOfferingProviderTenantID
+	if operator == "" && provider == "" {
+		return true
+	}
+	return tenantID != "" && (tenantID == operator || tenantID == provider)
+}
+
 func (a *API) deploymentKEKStatus(d store.DeploymentKEKDomain, found bool, tenantID string) DeploymentKEKStatus {
+	out := a.deploymentKEKStatusFull(d, found, tenantID)
+	if !a.deploymentPostureVisible(tenantID) {
+		out.WrapperID = ""
+		if out.Rotation != nil {
+			out.Rotation.NextWrapperID = ""
+			out.Rotation.TenantsTotal, out.Rotation.TenantsDone = 0, 0
+			out.Rotation.ContainersRewrapped, out.Rotation.HistoryEventsRewrapped = 0, 0
+			out.Rotation.FilesRewrapped, out.Rotation.ContainersVerified = 0, 0
+			out.Rotation.Failure = ""
+		}
+	}
+	return out
+}
+
+func (a *API) deploymentKEKStatusFull(d store.DeploymentKEKDomain, found bool, tenantID string) DeploymentKEKStatus {
 	authority := a.deploymentKEKAuthority(tenantID)
 	out := DeploymentKEKStatus{
 		Served: true, Custody: deploymentKEKCustodyKeyFile,
