@@ -17,7 +17,7 @@ func TestC0388AWSIAMAuthorizationHeaderIsParsedStrictly(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	date := now.Format("20060102T150405Z")
 	sig := strings.Repeat("a", 64)
-	const cred = "Credential=AKIATEST/20261126/us-east-1/sts/aws4_request"
+	const scopeField = "Credential=AKIATEST/20261126/us-east-1/sts/aws4_request"
 	signed := "SignedHeaders=host;x-amz-date;x-trstctl-aws-iam-server-id"
 	try := func(auth string) error {
 		raw, err := json.Marshal(AWSSignedGetCallerIdentityRequest{
@@ -31,9 +31,9 @@ func TestC0388AWSIAMAuthorizationHeaderIsParsedStrictly(t *testing.T) {
 		return err
 	}
 	for name, auth := range map[string]string{
-		"comma, no space":  "AWS4-HMAC-SHA256 " + cred + "," + signed + ",Signature=" + sig,
-		"comma and space":  "AWS4-HMAC-SHA256 " + cred + ", " + signed + ", Signature=" + sig,
-		"SignedHeaders ws": "AWS4-HMAC-SHA256 " + cred + "," + signed + " SignedHeaders=host;x-other,Signature=" + sig,
+		"comma, no space":  "AWS4-HMAC-SHA256 " + scopeField + "," + signed + ",Signature=" + sig,
+		"comma and space":  "AWS4-HMAC-SHA256 " + scopeField + ", " + signed + ", Signature=" + sig,
+		"SignedHeaders ws": "AWS4-HMAC-SHA256 " + scopeField + "," + signed + " SignedHeaders=host;x-other,Signature=" + sig,
 	} {
 		err := try(auth)
 		if name == "SignedHeaders ws" {
@@ -47,11 +47,11 @@ func TestC0388AWSIAMAuthorizationHeaderIsParsedStrictly(t *testing.T) {
 		}
 	}
 	for name, auth := range map[string]string{
-		"lower-case name":   "AWS4-HMAC-SHA256 " + cred + ",signedheaders=host;x-amz-date;x-trstctl-aws-iam-server-id,Signature=" + sig,
-		"extra parameter":   "AWS4-HMAC-SHA256 " + cred + "," + signed + ",Signature=" + sig + ",Extra=1",
-		"reordered":         "AWS4-HMAC-SHA256 " + cred + ",Signature=" + sig + "," + signed,
-		"tab separator":     "AWS4-HMAC-SHA256 " + cred + ",\t" + signed + ",Signature=" + sig,
-		"equals in headers": "AWS4-HMAC-SHA256 " + cred + ",SignedHeaders=host;x-amz-date;x-trstctl-aws-iam-server-id=x,Signature=" + sig,
+		"lower-case name":   "AWS4-HMAC-SHA256 " + scopeField + ",signedheaders=host;x-amz-date;x-trstctl-aws-iam-server-id,Signature=" + sig,
+		"extra parameter":   "AWS4-HMAC-SHA256 " + scopeField + "," + signed + ",Signature=" + sig + ",Extra=1",
+		"reordered":         "AWS4-HMAC-SHA256 " + scopeField + ",Signature=" + sig + "," + signed,
+		"tab separator":     "AWS4-HMAC-SHA256 " + scopeField + ",\t" + signed + ",Signature=" + sig,
+		"equals in headers": "AWS4-HMAC-SHA256 " + scopeField + ",SignedHeaders=host;x-amz-date;x-trstctl-aws-iam-server-id=x,Signature=" + sig,
 		"bad credential":    "AWS4-HMAC-SHA256 Credential=x y," + signed + ",Signature=" + sig,
 	} {
 		if err := try(auth); err == nil {

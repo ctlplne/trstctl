@@ -17,7 +17,8 @@ func TestC0310MCPRateLimiterIsPerTenant(t *testing.T) {
 	if !s.rateFor("tenant-b").Allow("tenant-b|bootstrap-admin|" + tool) {
 		t.Fatal("tenant B's same-named principal was throttled by tenant A's calls")
 	}
-	if s.rateFor("tenant-a") != s.rateFor("tenant-a") {
+	first, second := s.rateFor("tenant-a"), s.rateFor("tenant-a")
+	if first != second {
 		t.Fatal("a tenant must keep one limiter across calls")
 	}
 }

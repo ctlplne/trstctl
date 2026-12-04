@@ -526,7 +526,7 @@ func reservedRangeControl(allowRFC1918, allowLoopback bool, next func(network, a
 			return errors.New("scan: unreadable dial address")
 		}
 		ip := net.ParseIP(host)
-		if ip == nil || !(allowLoopback && ip.IsLoopback()) && netsec.BlockedIPWithOptions(ip, netsec.BlockedIPOptions{AllowRFC1918: allowRFC1918}) {
+		if ip == nil || (!allowLoopback || !ip.IsLoopback()) && netsec.BlockedIPWithOptions(ip, netsec.BlockedIPOptions{AllowRFC1918: allowRFC1918}) {
 			return ErrReservedRange
 		}
 		if next != nil {
