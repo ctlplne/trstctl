@@ -774,7 +774,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	// release that reservation; the durable outbox lease still owns retry timing.
 	if probe := claim.halfOpenProbe; probe != nil {
 		defer func() {
-			o.releaseUnclaimedHalfOpenProbes(map[circuitKey]*circuitProbe{probe.key: probe}, circuitKey{}, o.clockNow())
+			o.releaseUnclaimedHalfOpenProbes(map[circuitKey]*circuitProbe{probe.key: probe}, circuitKey{}, o.clockNow(), 0)
 		}()
 	}
 	workCtx, release, admissionErr := o.store.BeginTenantService(ctx, claim.msg.TenantID)
@@ -904,7 +904,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		        SELECT 1 FROM unnest($5::text[]) AS excluded(destination)
 		         WHERE o.destination = excluded.destination
 		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations); err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now)
+		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
 	}
 
@@ -1079,15 +1079,15 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations).
 		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit)
 	if errors.Is(err, pgx.ErrNoRows) {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now)
+		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, tx.Commit(ctx)
 	}
 	if err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now)
+		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: claim outbox: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now)
+		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, err
 	}
 	claim.msg.ID = claim.id
@@ -1095,7 +1095,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 	claim.claimedAt = now
 	key := circuitKey{tenantID: claim.msg.TenantID, destination: effectiveOutboxLane(claim.msg.Destination, claim.msg.EffectLane)}
 	claim.halfOpenProbe = reservedHalfOpen[key]
-	o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, key, now)
+	o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, key, now, circuitUnclaimedProbeBackoff)
 	return claim, true, nil
 }
 
@@ -1492,7 +1492,11 @@ func (o *Outbox) reserveHalfOpenProbes(now time.Time, scope DestinationScope) ([
 	return blocked, reserved
 }
 
-func (o *Outbox) releaseUnclaimedHalfOpenProbes(reserved map[circuitKey]*circuitProbe, claimed circuitKey, now time.Time) {
+// releaseUnclaimedHalfOpenProbes returns reserved probes to Open. backoff is
+// zero when a claimed probe ended without effect (the lane may be probed again
+// at once) and circuitUnclaimedProbeBackoff when no row took the probe, so an
+// idle lane is not flipped to half-open on every claim (C0438).
+func (o *Outbox) releaseUnclaimedHalfOpenProbes(reserved map[circuitKey]*circuitProbe, claimed circuitKey, now time.Time, backoff time.Duration) {
 	if len(reserved) == 0 {
 		return
 	}
@@ -1504,7 +1508,7 @@ func (o *Outbox) releaseUnclaimedHalfOpenProbes(reserved map[circuitKey]*circuit
 		if circuit := o.circuits[key]; circuit != nil && circuit.state == CircuitHalfOpen && circuit.probe == probe {
 			circuit.state = CircuitOpen
 			circuit.probe = nil
-			circuit.openUntil = now
+			circuit.openUntil = now.Add(backoff)
 			circuit.updatedAt = now
 			circuit.quietProbe = true
 		}
@@ -1665,6 +1669,10 @@ func (o *Outbox) Get(ctx context.Context, tenantID string, id int64) (Record, er
 // circuitIdleRetention is how long a CLOSED circuit is kept after its last
 // update before it is forgotten.
 const circuitIdleRetention = time.Hour
+
+// circuitUnclaimedProbeBackoff is how long a lane whose reserved probe was not
+// claimed stays open before it can be reserved again.
+const circuitUnclaimedProbeBackoff = time.Second
 
 // circuitFailureRetention is how long a circuit that holds failures, and has
 // seen none since, is kept before it is forgotten.

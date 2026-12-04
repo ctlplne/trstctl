@@ -99,7 +99,7 @@ func TestC0438UnclaimedProbeDoesNotFlapAndTenantCircuitsAreCapped(t *testing.T) 
 	scope := DestinationScope{IncludePrefixes: []string{"webhook"}}
 	for i := 0; i < 5; i++ {
 		_, reserved := o.reserveHalfOpenProbes(now, scope)
-		o.releaseUnclaimedHalfOpenProbes(reserved, circuitKey{}, now)
+		o.releaseUnclaimedHalfOpenProbes(reserved, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 	}
 	if seen != 1 {
 		t.Fatalf("an unclaimed probe reported %d transitions over 5 claims, want 1", seen)
@@ -113,5 +113,27 @@ func TestC0438UnclaimedProbeDoesNotFlapAndTenantCircuitsAreCapped(t *testing.T) 
 	o.pruneIdleCircuitsLocked(now)
 	if got := len(o.circuits); got != maxCircuitsPerTenant {
 		t.Fatalf("tenant holds %d circuits, want the cap %d", got, maxCircuitsPerTenant)
+	}
+}
+
+// C0438: a probe released unclaimed backs off, so the lane is not reserved
+// again by the very next claim.
+func TestC0438UnclaimedProbeBacksOffBeforeNextReservation(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0).UTC()
+	o := NewOutbox(nil, WithCircuitBreaker(1, time.Minute))
+	o.recordCircuitFailure(Message{TenantID: "tenant-a", Destination: "webhook.deliver"}, errors.New("boom"), now)
+	now = now.Add(2 * time.Minute)
+	scope := DestinationScope{IncludePrefixes: []string{"webhook"}}
+	_, reserved := o.reserveHalfOpenProbes(now, scope)
+	if len(reserved) != 1 {
+		t.Fatalf("first claim reserved %d probes, want 1", len(reserved))
+	}
+	o.releaseUnclaimedHalfOpenProbes(reserved, circuitKey{}, now, circuitUnclaimedProbeBackoff)
+	blocked, reserved := o.reserveHalfOpenProbes(now, scope)
+	if len(reserved) != 0 || len(blocked) != 1 {
+		t.Fatalf("immediate re-claim reserved %d, blocked %d; want 0 and 1", len(reserved), len(blocked))
+	}
+	if _, reserved = o.reserveHalfOpenProbes(now.Add(circuitUnclaimedProbeBackoff), scope); len(reserved) != 1 {
+		t.Fatalf("after the backoff reserved %d probes, want 1", len(reserved))
 	}
 }

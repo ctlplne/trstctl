@@ -26,12 +26,12 @@ func TestStaleProbeCleanupCannotReleaseNewerAuthorityProbe(t *testing.T) {
 	if len(current) != 1 {
 		t.Fatal("later probe was not reserved")
 	}
-	o.releaseUnclaimedHalfOpenProbes(old, circuitKey{}, now)
+	o.releaseUnclaimedHalfOpenProbes(old, circuitKey{}, now, 0)
 	blocked, reserved := o.reserveHalfOpenProbes(now, scope)
 	if len(blocked) != 1 || len(reserved) != 0 {
 		t.Fatal("stale cleanup allowed a competing probe against the same authority")
 	}
-	o.releaseUnclaimedHalfOpenProbes(current, circuitKey{}, now)
+	o.releaseUnclaimedHalfOpenProbes(current, circuitKey{}, now, 0)
 	blocked, reserved = o.reserveHalfOpenProbes(now, scope)
 	if len(blocked) != 0 || len(reserved) != 1 {
 		t.Fatal("current owner could not release its probe")
