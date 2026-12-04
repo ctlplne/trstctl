@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/kek"
@@ -71,5 +72,57 @@ func TestProtocolTransportKeyRequiresSealedStore(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "KEK") {
 		t.Fatalf("protocolTransportKey error should explain the missing KEK, got %v", err)
+	}
+}
+
+// C0153/C0156: the RA identity cannot issue, and one that can (minted before
+// the RA became an end-entity) or that is near expiry is replaced at start.
+func TestC0156ProtocolRAIsEndEntityAndLegacyIdentityIsRotated(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "protocol-ra.key")
+	wrapper, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "kek.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wrapper.Destroy)
+
+	legacyKey, err := crypto.GenerateLockedKey(crypto.RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(legacyKey.Destroy)
+	legacyCert, err := crypto.SelfSignedCACert(legacyKey, "trstctl Protocol RA", protocolRATTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPKCS8, err := legacyKey.PKCS8()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveProtocolTransportKey(keyFile, wrapper, legacyCert, legacyPKCS8); err != nil {
+		t.Fatal(err)
+	}
+	if !crypto.TransportCertNeedsRenewal(legacyCert, time.Now(), protocolRARenewBefore) {
+		t.Fatal("a CA-capable RA certificate was not marked for replacement")
+	}
+
+	cert, key, err := (&Server{}).protocolTransportKey(keyFile, wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(cert, legacyCert) || bytes.Equal(key, legacyPKCS8) {
+		t.Fatal("the CA-capable RA identity was kept")
+	}
+	if crypto.TransportCertNeedsRenewal(cert, time.Now(), protocolRARenewBefore) {
+		t.Fatal("the replacement RA certificate can issue or is already near expiry")
+	}
+	if !crypto.TransportCertNeedsRenewal(cert, time.Now().Add(protocolRATTL-protocolRARenewBefore+time.Hour), protocolRARenewBefore) {
+		t.Fatal("an RA certificate inside the renewal window was not marked for replacement")
+	}
+	again, againKey, err := (&Server{}).protocolTransportKey(keyFile, wrapper)
+	if err != nil || !bytes.Equal(again, cert) || !bytes.Equal(againKey, key) {
+		t.Fatalf("the replaced RA identity did not persist: %v", err)
+	}
+	if _, err := os.Lstat(keyFile + ".rotating"); !os.IsNotExist(err) {
+		t.Fatalf("the rotation sibling was left behind: %v", err)
 	}
 }

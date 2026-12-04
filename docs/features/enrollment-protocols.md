@@ -164,7 +164,11 @@ cryptography path, with the SCEP transaction ID as the idempotency key. The SCEP
 **RA transport key** is deliberately separate from the platform CA signing key and
 never enters the isolated signing service: it's sealed at rest under
 `protocols.ra_key_file` and shared across replicas, so a device that cached `GetCACert`
-material can still enroll after a restart or rolling deploy.
+material can still enroll after a restart or rolling deploy. The RA certificate is an
+end-entity certificate: it can receive key transport and sign protocol replies, and it
+cannot issue. It is replaced at start when it is within 30 days of expiry, and an RA
+identity from an earlier build that could issue is replaced at the first start after
+upgrade; clients fetch the new one from `GetCACert`.
 
 When that RA is separate, `GetCACert` is an `application/x-x509-ca-ra-cert` bundle,
 not one misleadingly named certificate. The required stock `sscep` gate accepts its

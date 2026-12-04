@@ -54,6 +54,47 @@ func SelfSignedCACert(signer DigestSigner, commonName string, ttl time.Duration)
 	return der, nil
 }
 
+// SelfSignedTransportCert creates a self-signed end-entity certificate for a
+// protocol transport identity (a SCEP/CMP registration authority, a SAML
+// service provider's encryption key): it can receive key transport and sign
+// protocol replies, and it cannot issue. CA is false and certSign is absent,
+// so a relying party that installs it gains no issuer from it.
+func SelfSignedTransportCert(signer DigestSigner, commonName string, ttl time.Duration) ([]byte, error) {
+	adapter, err := newX509Signer(signer)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             IssuanceNotBefore(now),
+		NotAfter:              now.Add(ttl),
+		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, adapter.Public(), adapter)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: self-sign transport certificate: %w", err)
+	}
+	return der, nil
+}
+
+// TransportCertNeedsRenewal reports whether a stored transport identity should
+// be replaced: it does not parse, it can issue (an identity minted before
+// SelfSignedTransportCert), or it expires within margin of now.
+func TransportCertNeedsRenewal(der []byte, now time.Time, margin time.Duration) bool {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return true
+	}
+	return cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign != 0 || !now.Add(margin).Before(cert.NotAfter)
+}
+
 // LeafProfile carries the served issuing CA's RFC 5280 / CA-Browser-Forum profile
 // for an end-entity certificate: the revocation pointers a relying party needs to
 // check status, the issuer-certificate pointer for chain building, the policy OIDs

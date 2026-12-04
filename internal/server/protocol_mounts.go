@@ -929,22 +929,25 @@ func (s *Server) protocolTransportKey(keyFile string, wrapper sealKeyWrapper) (c
 		return nil, nil, errors.New("protocol RA key requires a KEK")
 	}
 	if certDER, keyPKCS8, err := loadProtocolTransportKey(keyFile, wrapper); err == nil {
+		if !crypto.TransportCertNeedsRenewal(certDER, time.Now(), protocolRARenewBefore) {
+			s.protoRACertDER = certDER
+			s.protoRAKeyPKCS8 = keyPKCS8
+			return certDER, keyPKCS8, nil
+		}
+		// An identity that can issue (minted before the RA became an
+		// end-entity) or that is about to expire is replaced at start.
+		secret.Wipe(keyPKCS8)
+		certDER, keyPKCS8, err = rotateProtocolTransportKey(keyFile, wrapper)
+		if err != nil {
+			return nil, nil, err
+		}
 		s.protoRACertDER = certDER
 		s.protoRAKeyPKCS8 = keyPKCS8
 		return certDER, keyPKCS8, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer signer.Destroy()
-	der, err := crypto.SelfSignedCACert(signer, "trstctl Protocol RA", protocolRATTL)
-	if err != nil {
-		return nil, nil, err
-	}
-	pkcs8, err := signer.PKCS8()
+	der, pkcs8, err := newProtocolTransportIdentity("trstctl Protocol RA")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -958,6 +961,68 @@ func (s *Server) protocolTransportKey(keyFile string, wrapper sealKeyWrapper) (c
 	s.protoRACertDER = der
 	s.protoRAKeyPKCS8 = pkcs8
 	return der, pkcs8, nil
+}
+
+// protocolRARenewBefore is how long before expiry the RA identity is replaced.
+const protocolRARenewBefore = 30 * 24 * time.Hour
+
+// newProtocolTransportIdentity mints an RSA-2048 key under a self-signed
+// end-entity certificate: key transport and reply signing, no issuing.
+func newProtocolTransportIdentity(commonName string) (certDER, keyPKCS8 []byte, err error) {
+	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer signer.Destroy()
+	der, err := crypto.SelfSignedTransportCert(signer, commonName, protocolRATTL)
+	if err != nil {
+		return nil, nil, err
+	}
+	pkcs8, err := signer.PKCS8()
+	if err != nil {
+		return nil, nil, err
+	}
+	return der, pkcs8, nil
+}
+
+// rotateProtocolTransportKey replaces the sealed RA identity. Replicas that
+// start together converge on one file: the replacement is first linked to a
+// fixed sibling name, which only one replica can create, and then renamed over
+// the identity; the others wait for that rename and load its result.
+func rotateProtocolTransportKey(keyFile string, wrapper sealKeyWrapper) (certDER, keyPKCS8 []byte, err error) {
+	pending := keyFile + ".rotating"
+	for attempt := 0; attempt < 50; attempt++ {
+		der, pkcs8, err := newProtocolTransportIdentity("trstctl Protocol RA")
+		if err != nil {
+			return nil, nil, err
+		}
+		err = saveProtocolTransportKey(pending, wrapper, der, pkcs8)
+		if err == nil {
+			if err := os.Rename(pending, keyFile); err != nil {
+				secret.Wipe(pkcs8)
+				_ = os.Remove(pending)
+				return nil, nil, err
+			}
+			return der, pkcs8, nil
+		}
+		secret.Wipe(pkcs8)
+		if !errors.Is(err, os.ErrExist) {
+			return nil, nil, err
+		}
+		// Another replica holds the rotation. Its rename may already be done.
+		time.Sleep(100 * time.Millisecond)
+		if der, pkcs8, err := loadProtocolTransportKey(keyFile, wrapper); err == nil {
+			if !crypto.TransportCertNeedsRenewal(der, time.Now(), protocolRARenewBefore) {
+				return der, pkcs8, nil
+			}
+			secret.Wipe(pkcs8)
+		}
+		// A replica that died between link and rename leaves the sibling behind.
+		if info, statErr := os.Lstat(pending); statErr == nil && time.Since(info.ModTime()) > time.Minute {
+			_ = os.Remove(pending)
+		}
+	}
+	return nil, nil, errors.New("protocol RA identity rotation did not settle")
 }
 
 func loadProtocolTransportKey(path string, wrapper sealKeyWrapper) (certDER, keyPKCS8 []byte, err error) {
@@ -989,16 +1054,7 @@ func SAMLEncryptionIdentity(path string, wrapper sealKeyWrapper) (certDER, keyPK
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer signer.Destroy()
-	der, err := crypto.SelfSignedCACert(signer, "trstctl SAML SP encryption", protocolRATTL)
-	if err != nil {
-		return nil, nil, err
-	}
-	pkcs8, err := signer.PKCS8()
+	der, pkcs8, err := newProtocolTransportIdentity("trstctl SAML SP encryption")
 	if err != nil {
 		return nil, nil, err
 	}
