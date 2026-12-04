@@ -51,11 +51,12 @@ func toBulkheadPoolStats(stats bulkhead.Stats) bulkheadPoolStats {
 }
 
 // bulkheadExactCountersAllowed (C0340): the counters are process-wide, not
-// tenant data, so exact values go only to a caller holding the all-permission
-// admin role; every other tenant principal sees coarse pressure.
+// tenant data, so exact values go only to a caller holding the dedicated
+// operations:platform.read permission (admin holds it through the wildcard);
+// every other tenant principal sees coarse pressure.
 func bulkheadExactCountersAllowed(r *http.Request) bool {
 	p, ok := r.Context().Value(principalCtxKey).(authz.Principal)
-	return ok && p.Can(authz.Wildcard, authz.Scope{TenantID: p.TenantID})
+	return ok && p.Can(authz.OperationsPlatformRead, authz.Scope{TenantID: p.TenantID})
 }
 
 // coarseBulkheadPoolStats leaves a pool's name, size and a banded saturation

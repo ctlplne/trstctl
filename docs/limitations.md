@@ -4035,7 +4035,9 @@ than sending an operator looking for a credential that was never there.
   (and `trstctl-cli operations bulkheads`) reports each bounded pool's
   workers, capacity, queue depth, saturation, and its
   submitted/completed/rejected/panicked counters, so AN-7 pressure is visible
-  without scraping the metrics endpoint. The counters are process-wide
+  without scraping the metrics endpoint. The exact counters need the
+  `operations:platform.read` permission; other callers see a saturation band.
+  The counters are process-wide
   operational telemetry — subsystem names and numbers, never tenant or
   credential data — and a control plane assembled without the bulkheaded
   surfaces answers `served: false` rather than 404.

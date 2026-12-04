@@ -178,6 +178,11 @@ const (
 	// and nothing else: it reads nothing and changes no configuration, so a
 	// leaked webhook token reports events and does no more.
 	DecoyEventsReport Permission = "decoys:events.report"
+	// OperationsPlatformRead reads exact process-wide counters, such as the
+	// worker-pool bulkheads, that every tenant shares (C0340). A tenant that
+	// lacks it sees only coarse pressure bands. It is separate from AccessRead
+	// because those counters describe the whole installation, not one tenant.
+	OperationsPlatformRead Permission = "operations:platform.read"
 	// ProviderTenantsProvision is reserved for the operator of the configured
 	// Provider tenant. Tenant custom roles and default CLI tokens cannot grant it.
 	ProviderTenantsProvision Permission = "provider:tenants.provision"
@@ -201,7 +206,7 @@ func allResourcePermissions() []Permission {
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport,
 		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue,
 		SecretsRead, SecretsWrite, DecoyEventsReport,
-		KeysRead, KeysWrite, KeysApprove,
+		KeysRead, KeysWrite, KeysApprove, OperationsPlatformRead,
 	}
 }
 
@@ -253,7 +258,7 @@ func BuiltinRoles() map[string]Role {
 	// AccessWrite includes it. DecoyEventsReport (Q6-O2) belongs to a cluster's
 	// audit webhook token, not to a person's CLI.
 	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
-		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport), AuditRead)
+		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead), AuditRead)
 	return map[string]Role{
 		"admin":    {Name: "admin", Permissions: []Permission{Wildcard}},
 		"operator": {Name: "operator", Permissions: withPermissions(allResourcePermissions(), ProviderTenantsProvision)},

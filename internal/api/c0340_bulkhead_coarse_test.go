@@ -32,3 +32,26 @@ func TestC0340BulkheadCountersAreCoarseForNonAdmins(t *testing.T) {
 		t.Fatal("the all-permission admin keeps exact counters")
 	}
 }
+
+// TestC0340DedicatedPlatformPermissionSeesExactCounters proves the dedicated
+// permission, not access:read or the cli role, is what opens exact counters.
+func TestC0340DedicatedPlatformPermissionSeesExactCounters(t *testing.T) {
+	const tenant = "11111111-1111-4111-8111-111111111111"
+	req := func(perms ...authz.Permission) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		return r.WithContext(context.WithValue(r.Context(), principalCtxKey, authz.Principal{TenantID: tenant, Subject: "s",
+			Grants: []authz.Grant{{Role: authz.Role{Name: "r", Permissions: perms}, Scope: authz.Scope{TenantID: tenant}}}}))
+	}
+	if !bulkheadExactCountersAllowed(req(authz.AccessRead, authz.OperationsPlatformRead)) {
+		t.Fatal("operations:platform.read must see exact counters")
+	}
+	if bulkheadExactCountersAllowed(req(authz.AccessRead, authz.CertsRead)) {
+		t.Fatal("other permissions must not see exact counters")
+	}
+	if authz.BuiltinRoles()["cli"].Allows(authz.OperationsPlatformRead) {
+		t.Fatal("the machine cli role must not hold the platform permission")
+	}
+	if !authz.BuiltinRoles()["operator"].Allows(authz.OperationsPlatformRead) {
+		t.Fatal("the operator role must hold the platform permission")
+	}
+}
