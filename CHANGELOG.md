@@ -3774,6 +3774,7 @@
 
 
 
+- The emergency-access notice reconciler now looks first at grants whose notice was never queued and interleaves tenants, so one tenant opening many emergency grants cannot delay another tenant's lost notice. (C0528)
 - Privileged account discovery marks every line of a host's authorized keys and sudoers files as content and accepts each report section once, in order, so a host user's file can no longer forge accounts, key records or sudo rights, and one over-long line no longer fails the scan. (C0401)
 - Bypass detection counts only sshd-tagged log lines, reads the journal for the sshd processes, and fails the run when a report is truncated or no sign-in source on the host is readable, instead of reporting none. (C0402, N0144)
 - Reconcile flags a delegated edge CA leaf that carries an otherName or directoryName identity; the delegated CA's constraints still cover DNS, IP, email and URI names only. (C0404)

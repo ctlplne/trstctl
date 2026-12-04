@@ -288,16 +288,25 @@ func (s *Store) ListPAMEmergencyGrants(ctx context.Context, tenantID string, lim
 	return out, err
 }
 
-// ListRecentPAMEmergencyGrants lists every tenant's grants opened since, for
-// the notice reconciler (A258).
+// ListRecentPAMEmergencyGrants lists grants opened since, across tenants, for
+// the notice reconciler (A258). Grants whose notice was never queued come
+// first, and each tenant's grants are interleaved, so one tenant opening many
+// grants cannot push another tenant's lost notice out of the window (C0528).
 func (s *Store) ListRecentPAMEmergencyGrants(ctx context.Context, since time.Time, limit int) ([]PAMEmergencyGrant, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
 	rows, err := s.pool.Query(ctx,
 		//trstctl:system-query — the PAM emergency notice reconciler re-queues, per tenant, the approval-channel notice of each recent emergency grant whose notice a crash left out; each enqueue runs under its own tenant's RLS context.
-		`SELECT tenant_id::text, `+pamEmergencyColumns+` FROM pam_emergency_grants
-		  WHERE opened_at >= $1 ORDER BY opened_at, tenant_id, session_id LIMIT $2`, since.UTC(), limit)
+		`SELECT tenant_id::text, `+pamEmergencyColumns+` FROM (
+		   SELECT g.*, m.missing,
+		          row_number() OVER (PARTITION BY g.tenant_id, m.missing ORDER BY g.opened_at, g.session_id) AS tenant_rank
+		     FROM pam_emergency_grants g
+		     CROSS JOIN LATERAL (SELECT NOT EXISTS (
+		            SELECT 1 FROM outbox o
+		             WHERE o.tenant_id = g.tenant_id AND o.idempotency_key = 'emergency-access:' || g.session_id::text) AS missing) m
+		    WHERE g.opened_at >= $1) ranked
+		  ORDER BY missing DESC, tenant_rank, opened_at, tenant_id, session_id LIMIT $2`, since.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
