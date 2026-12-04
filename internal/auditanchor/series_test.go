@@ -206,11 +206,28 @@ func TestAnchorSeriesReportsAnchorsAnErasureSuperseded(t *testing.T) {
 	c.anchor(seriesStart.Add(time.Hour))
 	c.add(eventledger.EventPrivacySubjectErased, seriesStart.Add(90*time.Minute), "", nil)
 	recs := c.records()
-	recs[0].Actor = &eventspec.Actor{Subject: "erased"}
+	recs[0].Actor = &eventspec.Actor{Subject: "erased:0123456789ab"}
 	auditchain.Seal(recs)
 	result, err := auditanchor.VerifySeries(recs, "", true, exportAt(recs), c.h.rootDER, auditanchor.SeriesPolicy{})
 	if err != nil || result.SupersededByErasure != 1 || result.Verified != 0 {
 		t.Fatalf("an anchor superseded by a later erasure = %+v, %v", result, err)
+	}
+}
+
+// C0386: a later erasure forgives a head mismatch only when the anchored range
+// shows a redaction placeholder; a plain edit plus an erasure-typed record fails.
+func TestC0386ErasureForgivesOnlyAnchorsCoveringARedaction(t *testing.T) {
+	t.Parallel()
+	c := newSeriesChain(t, newHarness(t, seriesStart))
+	c.add("identity.issued", seriesStart.Add(10*time.Minute), "alice", nil)
+	c.anchor(seriesStart.Add(time.Hour))
+	c.add(eventledger.EventPrivacySubjectErased, seriesStart.Add(90*time.Minute), "", nil)
+	recs := c.records()
+	recs[0].Actor = &eventspec.Actor{Subject: "mallory"}
+	auditchain.Seal(recs)
+	_, err := auditanchor.VerifySeries(recs, "", true, exportAt(recs), c.h.rootDER, auditanchor.SeriesPolicy{})
+	if err == nil || !strings.Contains(err.Error(), "changed after they were timestamped") {
+		t.Fatalf("an edit under an erasure-typed record without a placeholder = %v", err)
 	}
 }
 

@@ -3,6 +3,7 @@
 package auditanchor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditchain"
 	"trstctl.com/trstctl/internal/eventledger"
+	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/tsa"
 )
 
@@ -237,6 +239,12 @@ func verifyAnchorRecords(records []auditchain.Record, prevHash string, tsaRootDE
 			erasures = append(erasures, record.Sequence)
 		}
 	}
+	var redacted []uint64
+	for _, record := range records {
+		if recordHasPlaceholder(record) {
+			redacted = append(redacted, record.Sequence)
+		}
+	}
 	var anchors []seriesAnchor
 	for _, record := range records {
 		if record.Type != EventTypeAnchored {
@@ -274,7 +282,7 @@ func verifyAnchorRecords(records []auditchain.Record, prevHash string, tsaRootDE
 						record.Sequence, at.Format(time.RFC3339), covered, newest.UTC().Format(time.RFC3339))
 				}
 			}
-		case erasedLater(erasures, payload.ThroughSequence):
+		case erasedLater(erasures, redacted, payload.ThroughSequence):
 			result.SupersededByErasure++
 		default:
 			return nil, fmt.Errorf("auditanchor: anchor record %d attests chain head %s through record %d, but this export's chain there is %s; "+
@@ -287,11 +295,59 @@ func verifyAnchorRecords(records []auditchain.Record, prevHash string, tsaRootDE
 }
 
 // erasedLater reports whether a subject erasure recorded after the covered
-// record could have changed the redacted records an anchor timestamped.
-func erasedLater(erasures []uint64, covered uint64) bool {
+// record could have changed what an anchor timestamped. The anchored range must
+// also hold a record that shows an erasure placeholder (C0386): without one no
+// redaction explains the mismatch, so it is tampering, not an erasure.
+func erasedLater(erasures, redacted []uint64, covered uint64) bool {
+	later := false
 	for _, sequence := range erasures {
 		if sequence > covered {
+			later = true
+			break
+		}
+	}
+	if !later {
+		return false
+	}
+	for _, sequence := range redacted {
+		if sequence <= covered {
 			return true
+		}
+	}
+	return false
+}
+
+// recordHasPlaceholder reports whether an exported record shows an erasure
+// placeholder in its actor subject or any string of its data.
+func recordHasPlaceholder(record auditchain.Record) bool {
+	if record.Actor != nil && privacyref.IsPlaceholder(record.Actor.Subject) {
+		return true
+	}
+	if len(record.Data) == 0 {
+		return false
+	}
+	var v any
+	if err := json.Unmarshal(record.Data, &v); err != nil {
+		return false
+	}
+	return valueHasPlaceholder(v)
+}
+
+func valueHasPlaceholder(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return privacyref.IsPlaceholder(x)
+	case []any:
+		for _, e := range x {
+			if valueHasPlaceholder(e) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, e := range x {
+			if valueHasPlaceholder(e) {
+				return true
+			}
 		}
 	}
 	return false
