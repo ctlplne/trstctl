@@ -31,6 +31,7 @@ var (
 	ErrInclusionInvalid    = errors.New("rpverify: transparency-log inclusion proof invalid")
 	ErrPreCRQC             = errors.New("rpverify: classical-predecessor record lacks a pre-cryptanalysis-relevance log timestamp")
 	ErrOverlapClosed       = errors.New("rpverify: predecessor credential rejected (overlap window closed / fail-closed)")
+	ErrRevoked             = errors.New("rpverify: the identity's chain ends in a revocation tombstone")
 	ErrStrengthRefusal     = errors.New("rpverify: weaker-class succession rejected (no valid break-glass authorization)")
 )
 
@@ -128,6 +129,12 @@ func Verify(in Input, store EpochStore, opts Options) (Result, error) {
 	// the durable last-accepted epoch (PCAS-04 VerifyChain).
 	if err := succession.VerifyChain(in.Genesis, in.Chain, last); err != nil {
 		return Result{}, err
+	}
+
+	// A chain whose head is a revocation tombstone is a revoked identity: it must
+	// not be returned as a current posture (N0067).
+	if succession.Revoked(in.Chain) {
+		return Result{}, ErrRevoked
 	}
 
 	if opts.RequireInclusion && len(in.Inclusion) != len(in.Chain) {
