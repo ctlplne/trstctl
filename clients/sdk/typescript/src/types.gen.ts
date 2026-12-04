@@ -11875,7 +11875,7 @@ export interface paths {
         /** List switching imports, newest first, with their counts and progress */
         get: operations["listSwitchingImports"];
         put?: never;
-        /** Apply a previewed export: record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest */
+        /** Apply a previewed export (needs owners:write too when it would create owners): record the import and every row's outcome, then record its certificates (watch-only) and owners; a changed export or inventory refuses the stale digest */
         post: operations["applySwitchingImport"];
         delete?: never;
         options?: never;
@@ -32889,7 +32889,10 @@ export interface operations {
     runPAMWindowsLocalAccountInventory: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
             path: {
                 agent_id: string;
             };
