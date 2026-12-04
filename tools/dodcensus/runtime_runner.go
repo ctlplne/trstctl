@@ -545,8 +545,14 @@ func (r *linuxRuntimeExecutor) run(ctx context.Context, repo, cacheDir string, p
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	// Gate-issued values (the expectations carry the broker token) reach the
+	// container through the docker client's own environment: "--env NAME"
+	// forwards the value without putting it in an argument list another local
+	// user can read.
+	forwarded := make([]string, 0, len(keys)+1)
 	for _, key := range keys {
-		dockerArgs = append(dockerArgs, "--env", key+"="+profile.RuntimeEnv[key])
+		dockerArgs = append(dockerArgs, "--env", key)
+		forwarded = append(forwarded, key+"="+profile.RuntimeEnv[key])
 	}
 	if profile.RuntimeBroker == nil || profile.RuntimeBroker.clientEndpoint() == "" || profile.RuntimeBroker.token == "" {
 		return commandResult{Err: fmt.Errorf("pinned runtime has no authenticated parent broker"), ExitCode: -1}
@@ -557,7 +563,7 @@ func (r *linuxRuntimeExecutor) run(ctx context.Context, repo, cacheDir string, p
 		"--env", "TRSTCTL_DOD_PREFLIGHT_RECEIPTS="+receiptDir,
 		"--env", "TRSTCTL_DOD_PREFLIGHT_SHORT_TMP="+dodproof.RuntimeTempDir,
 		"--env", "TRSTCTL_DOD_PREFLIGHT_BROKER="+profile.RuntimeBroker.clientEndpoint()+"/healthz",
-		"--env", "TRSTCTL_DOD_PREFLIGHT_TOKEN="+profile.RuntimeBroker.token,
+		"--env", "TRSTCTL_DOD_PREFLIGHT_TOKEN",
 		"--env", "TRSTCTL_DOD_PREFLIGHT_UID="+strconv.FormatUint(uint64(uid), 10),
 		"--env", "TRSTCTL_DOD_PREFLIGHT_GID="+strconv.FormatUint(uint64(gid), 10),
 		"--env", "TRSTCTL_DOD_PREFLIGHT_SOCKET_GID="+strconv.FormatUint(uint64(socketGID), 10),
@@ -568,7 +574,8 @@ func (r *linuxRuntimeExecutor) run(ctx context.Context, repo, cacheDir string, p
 	)
 	preflightArgs = append(preflightArgs, runtimeRunnerPrivilegeDropArgs(uid, gid, socketGID)...)
 	preflightArgs = append(preflightArgs, "/usr/bin/python3", "-c", runtimeRunnerPreflightProgram())
-	preflight := runHostCommand(ctx, repo, "docker", preflightArgs...)
+	preflightEnv := append(append([]string(nil), forwarded...), "TRSTCTL_DOD_PREFLIGHT_TOKEN="+profile.RuntimeBroker.token)
+	preflight := runHostCommandEnv(ctx, repo, preflightEnv, "docker", preflightArgs...)
 	if preflight.Err != nil {
 		return commandResult{
 			Stdout: preflight.Stdout, Stderr: preflight.Stderr, ExitCode: preflight.ExitCode,
@@ -579,7 +586,7 @@ func (r *linuxRuntimeExecutor) run(ctx context.Context, repo, cacheDir string, p
 	dockerArgs = append(dockerArgs, runtimeRunnerPrivilegeDropArgs(uid, gid, socketGID)...)
 	dockerArgs = append(dockerArgs, "/usr/local/go/bin/go")
 	dockerArgs = append(dockerArgs, args...)
-	return runHostCommand(ctx, repo, "docker", dockerArgs...)
+	return runHostCommandEnv(ctx, repo, forwarded, "docker", dockerArgs...)
 }
 
 func runtimeRunnerIsolationArgs() []string {
@@ -972,11 +979,20 @@ func runtimeDockerSocket(ctx context.Context, repo string) (string, uint32, erro
 }
 
 func runHostCommand(ctx context.Context, dir, name string, args ...string) commandResult {
+	return runHostCommandEnv(ctx, dir, nil, name, args...)
+}
+
+// runHostCommandEnv runs a reviewed host command with extra NAME=value
+// entries in its own environment, for values that must stay out of argv.
+func runHostCommandEnv(ctx context.Context, dir string, extraEnv []string, name string, args ...string) commandResult {
 	if err := validateHostCommand(name, args); err != nil {
 		return commandResult{Err: err, ExitCode: -1}
 	}
 	command := exec.CommandContext(ctx, name, args...) // #nosec G204 G702 -- developer tool running fixed toolchain commands over the repo (CWE-78)
 	command.Dir = dir
+	if len(extraEnv) > 0 {
+		command.Env = append(os.Environ(), extraEnv...)
+	}
 	var stdout, stderr strings.Builder
 	command.Stdout = &stdout
 	command.Stderr = &stderr
