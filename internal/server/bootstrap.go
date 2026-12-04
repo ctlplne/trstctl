@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrets"
@@ -255,7 +256,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		var raw []byte
 		err := st.WithTenantEventProtection(ctx, opts.TenantID, func(protected context.Context) error {
 			entered = true
-			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: "trstctl:local-token-create"})
+			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
 			_, minted, mintErr := orch.CreateAPIToken(mintCtx, opts.TenantID, opts.Subject, scopes, expiresAt)
 			raw = minted
 			return mintErr

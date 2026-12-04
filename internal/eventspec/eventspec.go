@@ -47,6 +47,13 @@ type Event struct {
 	SensitiveErased bool              `json:"sensitive_erased,omitempty"`
 }
 
+// LocalTokenCreateActor is the one system actor that mints API tokens: the
+// custody-bound `trstctl token create` host command. It is a fixed name, not a
+// prefix, so a tenant subject that merely starts with "trstctl:" is never taken
+// for it (C0448).
+// #nosec G101 -- an actor name, not a credential (CWE-798)
+const LocalTokenCreateActor = "trstctl:local-token-create"
+
 // Actor identifies the authenticated caller responsible for an event — the "who" of
 // the who-did-what-when-under-what-authorization audit trail (R2.1, F9). It is
 // recorded on every event appended under a request context that carries it;

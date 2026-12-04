@@ -4886,14 +4886,15 @@ type APITokenCreated struct {
 // apiTokenMintedForAnother reports whether an authenticated person minted a
 // token for a different subject (F262). The flag comes from the event's
 // authenticated actor, so a rebuild recovers it for all retained history. A
-// deployment-local system actor ("trstctl:" prefix, the custody-bound
-// `trstctl token create`) and an absent actor are not delegation.
+// deployment-local system actor (the fixed custody-bound `trstctl token create`
+// name, C0448) and an absent actor are not delegation. A subject that only
+// starts with "trstctl:" is an ordinary minter.
 func apiTokenMintedForAnother(actor *events.Actor, subject string) bool {
 	if actor == nil {
 		return false
 	}
 	minter := strings.TrimSpace(actor.Subject)
-	return minter != "" && !strings.HasPrefix(minter, "trstctl:") && minter != subject
+	return minter != "" && minter != eventspec.LocalTokenCreateActor && minter != subject
 }
 
 func apiTokenMinter(actor *events.Actor) string {
