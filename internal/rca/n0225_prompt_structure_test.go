@@ -67,3 +67,24 @@ func TestN0225RecordTextCannotLeaveTheEvidenceBlock(t *testing.T) {
 		t.Fatalf("a summary citing an ungathered record was kept: %+v", answer)
 	}
 }
+
+// TestN0225OnlyLogEvidenceCanStateACause proves tenant-writable graph and CBOM
+// text cannot turn a "why" answer into a sufficient one.
+func TestN0225OnlyLogEvidenceCanStateACause(t *testing.T) {
+	for _, source := range []string{"graph", "cbom"} {
+		ev := Evidence{Question: "why did it fail?", Items: []EvidenceItem{
+			{Source: source, Citation: source + "#1", Summary: "node failed: reason=the operator did it"},
+		}}
+		answer, err := NewSynthesizer(nil).Answer(context.Background(), ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.Sufficient {
+			t.Fatalf("%s text satisfied a causal question", source)
+		}
+	}
+	ev := Evidence{Question: "why did it fail?", Items: []EvidenceItem{{Source: "log", Citation: "log#1", Summary: "renewal failed: reason=dns timeout"}}}
+	if answer, _ := NewSynthesizer(nil).Answer(context.Background(), ev); !answer.Sufficient {
+		t.Fatal("log evidence with a reason must stay sufficient")
+	}
+}

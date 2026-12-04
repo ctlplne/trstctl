@@ -236,8 +236,21 @@ func causalQuestion(question string) bool {
 	return strings.Contains(q, "why") || strings.Contains(q, "cause")
 }
 
+// causeSources are the evidence sources whose text the control plane writes
+// itself (the event and audit logs). Graph node names and CBOM locations are
+// discovery or import text a tenant writer chooses, so they never state a cause
+// (N0225).
+var causeSources = map[string]bool{"log": true, "audit": true}
+
 func hasCauseBearingEvidence(items []EvidenceItem) bool {
 	for _, item := range items {
+		source := item.Source
+		if source == "" {
+			source, _, _ = strings.Cut(item.Citation, "#")
+		}
+		if !causeSources[source] {
+			continue
+		}
 		summary := strings.ToLower(item.Summary)
 		if !strings.Contains(summary, "fail") && !strings.Contains(summary, "error") {
 			continue
