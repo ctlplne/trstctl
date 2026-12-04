@@ -1178,7 +1178,7 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 		if a.auth.Sessions != nil {
 			// M0042: only sessions that existed when the IdP issued the request
 			// end, so a replay cannot sign out a later sign-in.
-			if err := a.auth.Sessions.RevokeSubjectCreatedBeforeContext(r.Context(), tenantID, logout.NameID, logout.IssueInstant); err != nil {
+			if err := a.auth.Sessions.RevokeSubjectCreatedBeforeContext(r.Context(), tenantID, logout.NameID, logout.SessionIndex, logout.IssueInstant); err != nil {
 				a.writeError(w, errStatus(http.StatusServiceUnavailable, "session revocation is not confirmed; the identity provider may retry"))
 				return
 			}

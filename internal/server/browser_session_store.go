@@ -52,6 +52,7 @@ func (s postgresBrowserSessionStore) Create(ctx context.Context, rec auth.Sessio
 		AuthMethod:  method, OIDCProviderHash: providerHash,
 		OIDCGlobalSubjectHash: oidcGlobalSubjectHash(providerHash, rec.Subject),
 		OIDCSIDHash:           sidHash, OIDCIDTokenIat: issuedAt,
+		SAMLSessionIndexHash: samlSessionIndexHash(rec.TenantID, rec.SAMLSessionIndex),
 	})
 	if errors.Is(err, store.ErrOIDCLoginLoggedOut) {
 		return auth.ErrOIDCSessionLoggedOut
@@ -87,8 +88,18 @@ func (s postgresBrowserSessionStore) RevokeSubject(ctx context.Context, tenantID
 	return s.store.RevokeBrowserSessionsBySubject(ctx, tenantID, browserSessionSubjectHash(tenantID, subject), revokedAt)
 }
 
-func (s postgresBrowserSessionStore) RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error {
-	return s.store.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenantID, browserSessionSubjectHash(tenantID, subject), createdBefore, revokedAt)
+func (s postgresBrowserSessionStore) RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject, sessionIndex string, createdBefore, revokedAt time.Time) error {
+	return s.store.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenantID, browserSessionSubjectHash(tenantID, subject),
+		samlSessionIndexHash(tenantID, sessionIndex), createdBefore, revokedAt)
+}
+
+// samlSessionIndexHash digests a SAML SessionIndex for browser_sessions; the
+// empty index has no digest.
+func samlSessionIndexHash(tenantID, sessionIndex string) string {
+	if sessionIndex == "" {
+		return ""
+	}
+	return crypto.SHA256Hex([]byte(tenantID + "\x00saml-session-index\x00" + sessionIndex))
 }
 
 func (s postgresBrowserSessionStore) RevokeOIDC(ctx context.Context, tenantID string, claims auth.LogoutTokenClaims, revokedAt time.Time) error {

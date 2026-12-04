@@ -64,3 +64,50 @@ func TestM0042ReplayedSAMLLogoutRequestEndsNothingNew(t *testing.T) {
 		t.Fatalf("a replay ended the later session: %v", err)
 	}
 }
+
+// M0042: a LogoutRequest that carries a SessionIndex ends only the session
+// signed in under it; a session with no recorded index is still ended.
+func TestM0042SAMLLogoutRequestNarrowsToSessionIndex(t *testing.T) {
+	cfg, sessions := authConfig()
+	cfg.SAMLEnabled = true
+	cfg.SAMLSingleLogout = true
+	cfg.VerifySAMLLogoutResponse = func(*http.Request, string) error { return nil }
+	cfg.ResolveSAMLTenant = func(auth.Claims) (string, []string, error) { return testTenant, nil, nil }
+	var index string
+	cfg.VerifySAMLLogoutRequest = func(*http.Request) (auth.SAMLLogoutRequest, error) {
+		return auth.SAMLLogoutRequest{ID: "id-" + index, Issuer: "https://idp.example.test", NameID: "saml-user",
+			SessionIndex: index, IssueInstant: time.Now().UTC().Add(time.Minute)}, nil
+	}
+	h := api.New(nil, nil, nil, api.WithAuth(cfg))
+	mint := func(idx string) string {
+		t.Helper()
+		tok, err := sessions.IssueSAMLContext(t.Context(), "saml-user", testTenant, "u@example.test", []string{"viewer"},
+			auth.SAMLSessionBinding{NameID: "saml-user", SessionIndex: idx})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	one, two := mint("idx-1"), mint("idx-2")
+	legacy, err := sessions.IssueContext(t.Context(), "saml-user", testTenant, "u@example.test", []string{"viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index = "idx-1"
+	req := httptest.NewRequest(http.MethodPost, "/auth/saml/slo", strings.NewReader(url.Values{"SAMLRequest": {"m"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code >= 400 {
+		t.Fatalf("logout request = %d", rec.Code)
+	}
+	for name, tc := range map[string]struct {
+		token string
+		ended bool
+	}{"named index": {one, true}, "other index": {two, false}, "no recorded index": {legacy, true}} {
+		_, err := sessions.VerifyContext(t.Context(), tc.token)
+		if (err != nil) != tc.ended {
+			t.Fatalf("%s: ended=%v err=%v, want ended=%v", name, err != nil, err, tc.ended)
+		}
+	}
+}

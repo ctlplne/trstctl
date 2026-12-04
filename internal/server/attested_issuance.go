@@ -433,7 +433,8 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if source.RequiresAccountBinding() {
 			return nil, fmt.Errorf("trust source %s requires allowed_accounts", source.ID)
 		}
-		return &awsiid.Attestor{Roots: roots, AllowedAccounts: trustSourceAccountSet(source)}, nil
+		return &awsiid.Attestor{Roots: roots, AllowedAccounts: trustSourceAccountSet(source),
+			MaxAge: time.Duration(source.MaxAgeSeconds) * time.Second}, nil
 	case "azure_imds":
 		roots, err := trustSourceRootCertDER(source)
 		if err != nil {
@@ -442,7 +443,8 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if source.RequiresAccountBinding() {
 			return nil, fmt.Errorf("trust source %s requires allowed_accounts", source.ID)
 		}
-		return &azureimds.Attestor{Roots: roots, AllowedSubscriptions: trustSourceAccountSet(source)}, nil
+		return &azureimds.Attestor{Roots: roots, AllowedSubscriptions: trustSourceAccountSet(source),
+			MaxAge: time.Duration(source.MaxAgeSeconds) * time.Second}, nil
 	case "tpm":
 		roots, err := trustSourceRootCertDER(source)
 		if err != nil {

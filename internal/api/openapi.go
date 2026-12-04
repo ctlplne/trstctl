@@ -5655,6 +5655,7 @@ func componentSchemas() map[string]*Schema {
 		"allowed_owner_ids":      {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source."},
 		"allowed_accounts":       {Type: "array", Items: str(), Description: "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused."},
 		"allowed_namespaces":     {Type: "array", Items: str(), Description: "Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster."},
+		"max_age_seconds":        {Type: "integer", Description: "Optional for aws_iid and azure_imds: how old, in seconds (60 to 31536000), the signed document may be. AWS measures from the instance launch time (pendingTime) and Azure from the document creation time. Omit or 0 for no age limit."},
 		"allowed_repository_ids": {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_id strings in this issuer's namespace. When both ID arrays are populated, both must match. An explicit empty array removes that condition on replacement."},
 	}, "name", "method")
 	workloadAttesterTrustSourceRotateReq := object(map[string]*Schema{
@@ -5685,6 +5686,7 @@ func componentSchemas() map[string]*Schema {
 		"immutable_pin_required":   {Type: "boolean", Description: "This GitHub source needs an immutable pin to verify proofs. Present in current reads; older replayed responses may omit it."},
 		"allowed_accounts":         {Type: "array", Items: str(), Description: "The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it."},
 		"allowed_namespaces":       {Type: "array", Items: str(), Description: "The Kubernetes namespaces a k8s_sat source serves; empty means any namespace of the cluster. Present in current reads; older replayed responses may omit it."},
+		"max_age_seconds":          {Type: "integer", Description: "The maximum document age in seconds for an aws_iid or azure_imds source; 0 means no age limit. Present in current reads; older replayed responses may omit it."},
 		"account_binding_required": {Type: "boolean", Description: "This cloud source verifies no proof until an update names allowed_accounts (and, for gcp_iit, issuer and audience). Present in current reads; older replayed responses may omit it."},
 		"enabled":                  {Type: "boolean", Description: "Effective enabled state. Pending or issuer-review-required sources are denied even when configured_enabled is true."},
 		"configured_enabled":       {Type: "boolean", Description: "Saved enabled choice, retained while a trust change is pending or issuer review is required."},

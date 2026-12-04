@@ -328,7 +328,7 @@ func (s *Store) CompleteWorkloadAttesterTrustCommandTx(ctx context.Context, tx p
 			        root_certs_pem,expected_nonce_base64,enabled,revoked_at,revoked_reason,
 			        rotation_version,last_rotated_at,created_at,updated_at,
 			        self_authenticating,allowed_owners,allowed_owner_ids,allowed_repository_ids,
-			        allowed_accounts,allowed_namespaces,admin_review_required
+			        allowed_accounts,allowed_namespaces,max_age_seconds,admin_review_required
 			   FROM workload_attester_trust_sources WHERE tenant_id=$1 AND id=$2`,
 			event.TenantID, sourceID), &source); err != nil {
 			return err

@@ -26,6 +26,7 @@ type Document struct {
 	Location          string `json:"location"`
 	Name              string `json:"name"`
 	TimeStamp         struct {
+		CreatedOn string `json:"createdOn"`
 		ExpiresOn string `json:"expiresOn"`
 	} `json:"timeStamp"`
 }
@@ -43,6 +44,10 @@ type Attestor struct {
 	Roots [][]byte
 	// AllowedSubscriptions, if non-empty, restricts attestation to these subscriptions.
 	AllowedSubscriptions map[string]bool
+	// MaxAge, if positive, refuses a document created longer ago than this
+	// (M0037). A document with no readable createdOn is refused then, because
+	// its age cannot be checked. Zero applies no age limit.
+	MaxAge time.Duration
 	// SignerNames are the names the signing certificate must carry when it is
 	// issued under a trusted CA instead of being a trusted certificate itself.
 	// Empty means DefaultSignerNames.
@@ -108,6 +113,9 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 			return attest.Attestation{}, fmt.Errorf("azure_imds: document has expired")
 		}
 	}
+	if err := a.checkCreatedOn(doc.TimeStamp.CreatedOn); err != nil {
+		return attest.Attestation{}, err
+	}
 	if len(a.AllowedSubscriptions) > 0 && !a.AllowedSubscriptions[doc.SubscriptionID] {
 		return attest.Attestation{}, fmt.Errorf("azure_imds: subscription %s is not allowed", doc.SubscriptionID)
 	}
@@ -126,4 +134,31 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 			"vm_id":           doc.VMID,
 		},
 	}, nil
+}
+
+// checkCreatedOn enforces MaxAge on the document's createdOn (M0037). A
+// createdOn ahead of the clock by more than a few minutes is refused.
+func (a *Attestor) checkCreatedOn(raw string) error {
+	if a.MaxAge <= 0 {
+		return nil
+	}
+	if raw == "" {
+		return fmt.Errorf("azure_imds: document has no createdOn to check against the maximum age")
+	}
+	created, err := time.Parse(documentTimeLayout, raw)
+	if err != nil {
+		return fmt.Errorf("azure_imds: document creation time is not readable")
+	}
+	now := time.Now
+	if a.Now != nil {
+		now = a.Now
+	}
+	at := now()
+	if created.After(at.Add(5 * time.Minute)) {
+		return fmt.Errorf("azure_imds: document creation time is in the future")
+	}
+	if at.Sub(created) > a.MaxAge {
+		return fmt.Errorf("azure_imds: document is older than the allowed %s", a.MaxAge)
+	}
+	return nil
 }

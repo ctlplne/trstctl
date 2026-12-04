@@ -1115,6 +1115,15 @@ A `k8s_sat` trust source can also name the namespaces it serves in
 token from any other namespace is refused. Leave it empty to accept any namespace of
 the cluster the issuer and audience name.
 
+### Document age
+
+An `aws_iid` or `azure_imds` trust source can set `max_age_seconds` (60 to
+31,536,000). A signed document older than that is refused: AWS is measured from the
+instance launch time (`pendingTime`) and Azure from the document's `createdOn`. An
+Azure document with no readable `createdOn` is refused when a limit is set. Leave it
+unset (or 0) for no age limit, which keeps long-running instances valid. Other
+methods refuse the field.
+
 ### GitHub OIDC trust pins
 
 Every `github_oidc` source needs an immutable pin: at least one owner ID or

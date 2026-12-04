@@ -30186,6 +30186,8 @@ export interface components {
             jwks: Record<string, never>;
             /** Format: date-time */
             last_rotated_at?: string;
+            /** @description The maximum document age in seconds for an aws_iid or azure_imds source; 0 means no age limit. Present in current reads; older replayed responses may omit it. */
+            max_age_seconds?: number;
             /** @enum {string} */
             method: "aws_iid" | "azure_imds" | "gcp_iit" | "github_oidc" | "k8s_sat" | "tpm";
             name: string;
@@ -30221,6 +30223,8 @@ export interface components {
             expected_nonce_base64?: string;
             issuer?: string;
             jwks?: Record<string, never>;
+            /** @description Optional for aws_iid and azure_imds: how old, in seconds (60 to 31536000), the signed document may be. AWS measures from the instance launch time (pendingTime) and Azure from the document creation time. Omit or 0 for no age limit. */
+            max_age_seconds?: number;
             /** @enum {string} */
             method: "aws_iid" | "azure_imds" | "gcp_iit" | "github_oidc" | "k8s_sat" | "tpm";
             name: string;

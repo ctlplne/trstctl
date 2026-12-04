@@ -25,6 +25,9 @@ type BrowserSession struct {
 	OIDCGlobalSubjectHash string
 	OIDCSIDHash           string
 	OIDCIDTokenIat        int64
+	// SAMLSessionIndexHash is the tenant-scoped digest of the SAML SessionIndex
+	// the session was signed in under (M0042); empty when there is none.
+	SAMLSessionIndexHash string
 }
 
 // CreateBrowserSession records a newly issued session and removes already-expired
@@ -69,12 +72,12 @@ func (s *Store) CreateBrowserSession(ctx context.Context, session BrowserSession
 		_, err := tx.Exec(ctx,
 			`INSERT INTO browser_sessions
 			        (tenant_id, session_hash, subject_hash, expires_at, created_at, last_seen_at, revoked_at,
-			         auth_method, oidc_provider_hash, oidc_sid_hash, oidc_id_token_iat, oidc_locator_generation)
+			         auth_method, oidc_provider_hash, oidc_sid_hash, oidc_id_token_iat, oidc_locator_generation, saml_session_index_hash)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, 0),
-			         CASE WHEN $8 = 'oidc' THEN 1 ELSE 0 END)`,
+			         CASE WHEN $8 = 'oidc' THEN 1 ELSE 0 END, $12)`,
 			session.TenantID, session.SessionHash, session.SubjectHash, session.ExpiresAt,
 			session.CreatedAt, session.LastSeenAt, session.RevokedAt, session.AuthMethod,
-			session.OIDCProviderHash, session.OIDCSIDHash, session.OIDCIDTokenIat)
+			session.OIDCProviderHash, session.OIDCSIDHash, session.OIDCIDTokenIat, session.SAMLSessionIndexHash)
 		if err != nil {
 			return err
 		}
@@ -165,14 +168,18 @@ func (s *Store) RevokeBrowserSessionsBySubject(ctx context.Context, tenantID, su
 }
 
 // RevokeBrowserSessionsBySubjectCreatedBefore revokes the subject's sessions
-// created at or before createdBefore, leaving later ones alone (M0042).
-func (s *Store) RevokeBrowserSessionsBySubjectCreatedBefore(ctx context.Context, tenantID, subjectHash string, createdBefore, revokedAt time.Time) error {
+// created at or before createdBefore, leaving later ones alone (M0042). A
+// non-empty sessionIndexHash narrows it to the session signed in under that
+// SAML SessionIndex; sessions with no recorded index (created before the
+// column, or without one) are still ended, as before.
+func (s *Store) RevokeBrowserSessionsBySubjectCreatedBefore(ctx context.Context, tenantID, subjectHash, sessionIndexHash string, createdBefore, revokedAt time.Time) error {
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
 			`UPDATE browser_sessions
 				    SET revoked_at = coalesce(revoked_at, $3)
-				  WHERE tenant_id = $1 AND subject_hash = $2 AND created_at <= $4`,
-			tenantID, subjectHash, revokedAt, createdBefore)
+				  WHERE tenant_id = $1 AND subject_hash = $2 AND created_at <= $4
+				    AND ($5 = '' OR saml_session_index_hash = '' OR saml_session_index_hash = $5)`,
+			tenantID, subjectHash, revokedAt, createdBefore, sessionIndexHash)
 		return err
 	})
 }

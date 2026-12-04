@@ -1161,6 +1161,8 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	554: true, // TestMigrationDataContentBackfills/0554_api_token_minted_via_starts_empty
 	558: true, // TestMigrationDataContentBackfills/0558_agent_certificate_binding_parent_starts_empty
 	559: true, // TestMigrationDataContentBackfills/0559_provider_breakglass_approver_email_starts_empty
+	560: true, // TestMigrationDataContentBackfills/0560_browser_session_saml_session_index_starts_empty
+	561: true, // TestMigrationDataContentBackfills/0561_workload_attester_max_age_starts_unlimited
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2605,6 +2607,8 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0554_api_token_minted_via_starts_empty", testMigration0554APITokenMintedViaStartsEmpty)
 	t.Run("0558_agent_certificate_binding_parent_starts_empty", testMigration0558AgentCertificateBindingParentStartsEmpty)
 	t.Run("0559_provider_breakglass_approver_email_starts_empty", testMigration0559ProviderBreakglassApproverEmailStartsEmpty)
+	t.Run("0560_browser_session_saml_session_index_starts_empty", testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty)
+	t.Run("0561_workload_attester_max_age_starts_unlimited", testMigration0561WorkloadAttesterMaxAgeStartsUnlimited)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -4150,6 +4154,63 @@ func testMigration0559ProviderBreakglassApproverEmailStartsEmpty(t *testing.T) {
 			}
 			if rows != want || !empty {
 				t.Fatalf("0559 invented approver e-mails: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+func testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty(t *testing.T) {
+	const stable = `SELECT tenant_id::text, session_hash, subject_hash, expires_at::text,
+		created_at::text, auth_method FROM browser_sessions ORDER BY tenant_id, session_hash`
+	runPopulatedDefaultMigrationHarness(t, 560, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO browser_sessions
+					(tenant_id, session_hash, subject_hash, expires_at, created_at, last_seen_at)
+					VALUES ($1,$2,$3,'2026-12-01T01:00:00Z'::timestamptz,'2026-12-01T00:00:00Z'::timestamptz,
+					'2026-12-01T00:00:00Z'::timestamptz)`,
+					tenantID, strings.Repeat(fmt.Sprintf("%x", i+1), 64), strings.Repeat("9", 64)); err != nil {
+					t.Fatalf("seed pre-0560 session for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(saml_session_index_hash = '')
+				FROM browser_sessions WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !empty {
+				t.Fatalf("0560 invented SAML session indexes: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+func testMigration0561WorkloadAttesterMaxAgeStartsUnlimited(t *testing.T) {
+	const stable = `SELECT tenant_id::text, id::text, name, method, issuer, audience,
+			enabled::text, rotation_version::text, created_at::text, updated_at::text
+		FROM workload_attester_trust_sources ORDER BY 1, 2`
+	runPopulatedDefaultMigrationHarness(t, 561, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO workload_attester_trust_sources
+					(id, tenant_id, name, method, issuer, audience, enabled, created_at, updated_at)
+					VALUES ($1,$2,$3,'aws_iid','','',true,'2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')`,
+					fmt.Sprintf("00000000-0000-4000-8561-%012d", i+1), tenantID,
+					fmt.Sprintf("pre-0561-%d", i)); err != nil {
+					t.Fatalf("seed attester trust source for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var unlimited bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(max_age_seconds = 0)
+				FROM workload_attester_trust_sources WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &unlimited); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !unlimited {
+				t.Fatalf("0561 invented document age limits: rows=%d want=%d unlimited=%t", rows, want, unlimited)
 			}
 		})
 }

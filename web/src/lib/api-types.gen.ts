@@ -13682,6 +13682,7 @@ export interface WorkloadAttesterTrustSource {
   issuer?: string;
   jwks: Record<string, unknown>;
   last_rotated_at?: string;
+  max_age_seconds?: number;
   method: "aws_iid" | "azure_imds" | "gcp_iit" | "github_oidc" | "k8s_sat" | "tpm";
   name: string;
   revoked_at?: string;
@@ -13709,6 +13710,7 @@ export interface WorkloadAttesterTrustSourceRequest {
   expected_nonce_base64?: string;
   issuer?: string;
   jwks?: Record<string, unknown>;
+  max_age_seconds?: number;
   method: "aws_iid" | "azure_imds" | "gcp_iit" | "github_oidc" | "k8s_sat" | "tpm";
   name: string;
   root_certs_pem?: string[];

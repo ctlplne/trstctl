@@ -3508,6 +3508,9 @@ type WorkloadAttesterTrustSourceUpserted struct {
 	// AllowedNamespaces limits a k8s_sat source to these namespaces. Events
 	// without it keep the older any-namespace behavior (C0066).
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
+	// MaxAgeSeconds bounds the age of an aws_iid or azure_imds document
+	// (M0037). Events without it keep the older no-age-limit behavior.
+	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
 }
 
 // WorkloadAttesterTrustSourceRotated is the payload of
@@ -8890,6 +8893,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			SelfAuthenticating: pl.SelfAuthenticating, AllowedOwners: pl.AllowedOwners,
 			AllowedOwnerIDs: pl.AllowedOwnerIDs, AllowedRepositoryIDs: pl.AllowedRepositoryIDs,
 			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces,
+			MaxAgeSeconds: pl.MaxAgeSeconds,
 		}); err != nil {
 			return err
 		}

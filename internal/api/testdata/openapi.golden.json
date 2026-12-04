@@ -65113,6 +65113,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "max_age_seconds": {
+            "description": "The maximum document age in seconds for an aws_iid or azure_imds source; 0 means no age limit. Present in current reads; older replayed responses may omit it.",
+            "type": "integer"
+          },
           "method": {
             "enum": [
               "aws_iid",
@@ -65242,6 +65246,10 @@
           },
           "jwks": {
             "type": "object"
+          },
+          "max_age_seconds": {
+            "description": "Optional for aws_iid and azure_imds: how old, in seconds (60 to 31536000), the signed document may be. AWS measures from the instance launch time (pendingTime) and Azure from the document creation time. Omit or 0 for no age limit.",
+            "type": "integer"
           },
           "method": {
             "enum": [

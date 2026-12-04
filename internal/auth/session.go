@@ -93,6 +93,9 @@ type SessionRecord struct {
 	// OIDC is present only for a browser session established from a verified
 	// OIDC ID token. SAML and LDAP sessions must never match an IdP logout.
 	OIDC *OIDCSessionBinding
+	// SAMLSessionIndex is the SessionIndex the SAML sign-in carried (M0042);
+	// empty on every other sign-in.
+	SAMLSessionIndex string
 }
 
 type OIDCSessionBinding struct {
@@ -212,12 +215,14 @@ func (s *MemorySessionStore) RevokeSubject(_ context.Context, tenantID, subject 
 }
 
 // RevokeSubjectCreatedBefore ends the subject's sessions created at or before
-// createdBefore.
-func (s *MemorySessionStore) RevokeSubjectCreatedBefore(_ context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error {
+// createdBefore. A non-empty sessionIndex narrows it to sessions signed in
+// under that SAML SessionIndex; sessions with none recorded are still ended.
+func (s *MemorySessionStore) RevokeSubjectCreatedBefore(_ context.Context, tenantID, subject, sessionIndex string, createdBefore, revokedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, rec := range s.rows {
-		if rec.TenantID == tenantID && rec.Subject == subject && rec.RevokedAt == nil && !rec.CreatedAt.After(createdBefore) {
+		if rec.TenantID == tenantID && rec.Subject == subject && rec.RevokedAt == nil && !rec.CreatedAt.After(createdBefore) &&
+			(sessionIndex == "" || rec.SAMLSessionIndex == "" || rec.SAMLSessionIndex == sessionIndex) {
 			rec.RevokedAt = &revokedAt
 			s.rows[id] = rec
 		}
@@ -363,7 +368,7 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID,
 			ID: stored.ID, Subject: subject, TenantID: tenantID, Email: email, Roles: append([]string(nil), roles...),
 			ExpiresAt: expiresAt.Unix(),
 		},
-		CreatedAt: now, LastSeenAt: now, OIDC: binding,
+		CreatedAt: now, LastSeenAt: now, OIDC: binding, SAMLSessionIndex: session.SAMLSessionIndex,
 	}); err != nil {
 		return "", err
 	}
@@ -459,15 +464,16 @@ func (s *SessionIssuer) RevokeSubjectContext(ctx context.Context, tenantID, subj
 // subjectBeforeRevoker is a session store that can end a subject's sessions
 // created at or before a time.
 type subjectBeforeRevoker interface {
-	RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject string, createdBefore, revokedAt time.Time) error
+	RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject, sessionIndex string, createdBefore, revokedAt time.Time) error
 }
 
 // RevokeSubjectCreatedBeforeContext ends the subject's sessions created at or
 // before createdBefore (M0042: a SAML LogoutRequest names the sessions that
-// existed when the IdP issued it). A store without that support ends them all.
-func (s *SessionIssuer) RevokeSubjectCreatedBeforeContext(ctx context.Context, tenantID, subject string, createdBefore time.Time) error {
+// existed when the IdP issued it, and sessionIndex, when set, the one session).
+// A store without that support ends them all.
+func (s *SessionIssuer) RevokeSubjectCreatedBeforeContext(ctx context.Context, tenantID, subject, sessionIndex string, createdBefore time.Time) error {
 	if r, ok := s.store.(subjectBeforeRevoker); ok && !createdBefore.IsZero() {
-		return r.RevokeSubjectCreatedBefore(ctx, tenantID, subject, createdBefore, s.now())
+		return r.RevokeSubjectCreatedBefore(ctx, tenantID, subject, sessionIndex, createdBefore, s.now())
 	}
 	return s.store.RevokeSubject(ctx, tenantID, subject, s.now())
 }

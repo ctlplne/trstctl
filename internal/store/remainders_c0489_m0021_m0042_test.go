@@ -102,7 +102,7 @@ func TestM0042RevokeSubjectCreatedBeforeKeepsLaterSessions(t *testing.T) {
 	}
 	mk("1", cut.Add(-time.Minute))
 	mk("2", cut.Add(time.Minute))
-	if err := s.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenant, strings.Repeat("9", 64), cut, time.Now().UTC()); err != nil {
+	if err := s.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenant, strings.Repeat("9", 64), "", cut, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	for hash, want := range map[string]bool{"1": true, "2": false} {

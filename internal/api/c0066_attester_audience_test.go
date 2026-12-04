@@ -47,3 +47,25 @@ func TestC0066AllowedNamespacesValidated(t *testing.T) {
 		}
 	}
 }
+
+// TestM0037MaxAgeSecondsValidated proves max_age_seconds is accepted for the
+// cloud document methods within its range and refused elsewhere.
+func TestM0037MaxAgeSecondsValidated(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  workloadAttesterTrustSourceRequest
+		ok   bool
+	}{
+		{"unset", workloadAttesterTrustSourceRequest{Method: "aws_iid"}, true},
+		{"aws in range", workloadAttesterTrustSourceRequest{Method: "aws_iid", MaxAgeSeconds: 3600}, true},
+		{"azure upper bound", workloadAttesterTrustSourceRequest{Method: "azure_imds", MaxAgeSeconds: 365 * 24 * 3600}, true},
+		{"too small", workloadAttesterTrustSourceRequest{Method: "aws_iid", MaxAgeSeconds: 59}, false},
+		{"too large", workloadAttesterTrustSourceRequest{Method: "aws_iid", MaxAgeSeconds: 365*24*3600 + 1}, false},
+		{"negative", workloadAttesterTrustSourceRequest{Method: "azure_imds", MaxAgeSeconds: -1}, false},
+		{"wrong method", workloadAttesterTrustSourceRequest{Method: "k8s_sat", MaxAgeSeconds: 3600}, false},
+	} {
+		if err := validateWorkloadAttesterMaxAge(tc.req); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+}

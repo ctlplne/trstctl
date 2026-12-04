@@ -45,6 +45,9 @@ type workloadAttesterTrustSourceRequest struct {
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 	// AllowedNamespaces optionally limits a k8s_sat source to these namespaces.
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
+	// MaxAgeSeconds bounds how old an aws_iid or azure_imds document may be
+	// (M0037). Zero or absent means no limit.
+	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
 }
 
 type workloadAttesterTrustSourceRotateRequest struct {
@@ -78,6 +81,7 @@ type workloadAttesterTrustSourceResponse struct {
 	AllowedAccounts        []string        `json:"allowed_accounts"`
 	AccountBindingRequired bool            `json:"account_binding_required"`
 	AllowedNamespaces      []string        `json:"allowed_namespaces"`
+	MaxAgeSeconds          int             `json:"max_age_seconds"`
 	Enabled                bool            `json:"enabled"`
 	ConfiguredEnabled      bool            `json:"configured_enabled"`
 	AuthorityPending       bool            `json:"authority_pending"`
@@ -455,6 +459,7 @@ func (a *API) emitWorkloadAttesterTrustSource(ctx context.Context, tenantID, id,
 		SelfAuthenticating: req.SelfAuthenticating, AllowedOwners: req.AllowedOwners,
 		AllowedOwnerIDs: req.AllowedOwnerIDs, AllowedRepositoryIDs: req.AllowedRepositoryIDs,
 		AllowedAccounts: req.AllowedAccounts, AllowedNamespaces: req.AllowedNamespaces,
+		MaxAgeSeconds: req.MaxAgeSeconds,
 	})
 	if err != nil {
 		return err
@@ -590,6 +595,9 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 		return workloadAttesterTrustSourceRequest{}, err
 	}
 	req.AllowedNamespaces = namespaces
+	if err := validateWorkloadAttesterMaxAge(req); err != nil {
+		return workloadAttesterTrustSourceRequest{}, err
+	}
 	req.JWKS = normalizeJWKSForMethod(req.Method, req.JWKS)
 	req.RootCertsPEM = normalizePEMList(req.RootCertsPEM)
 	return req, nil
@@ -615,6 +623,28 @@ func requireWorkloadAttesterAudience(req workloadAttesterTrustSourceRequest) err
 }
 
 const maxWorkloadAttesterAccounts = 256
+
+// Bounds for max_age_seconds (M0037): a minute covers clock skew and a fetch
+// round trip; a year is longer than any useful launch-age policy.
+const (
+	minWorkloadAttesterMaxAgeSeconds = 60
+	maxWorkloadAttesterMaxAgeSeconds = 365 * 24 * 60 * 60
+)
+
+// validateWorkloadAttesterMaxAge accepts max_age_seconds for the cloud
+// document methods only; zero leaves the age unlimited.
+func validateWorkloadAttesterMaxAge(req workloadAttesterTrustSourceRequest) error {
+	if req.MaxAgeSeconds == 0 {
+		return nil
+	}
+	if req.Method != "aws_iid" && req.Method != "azure_imds" {
+		return errStatus(http.StatusBadRequest, "max_age_seconds applies to aws_iid and azure_imds sources only")
+	}
+	if req.MaxAgeSeconds < minWorkloadAttesterMaxAgeSeconds || req.MaxAgeSeconds > maxWorkloadAttesterMaxAgeSeconds {
+		return errStatus(http.StatusBadRequest, "max_age_seconds must be between 60 and 31536000")
+	}
+	return nil
+}
 
 var kubernetesNamespacePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
@@ -894,8 +924,8 @@ func toWorkloadAttesterTrustSourceResponse(rec store.WorkloadAttesterTrustSource
 		namespaces = []string{}
 	}
 	out := workloadAttesterTrustSourceResponse{
-		AllowedNamespaces: namespaces,
-		ID:                rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
+		AllowedNamespaces: namespaces, MaxAgeSeconds: rec.MaxAgeSeconds,
+		ID: rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
 		Issuer: rec.Issuer, Audience: rec.Audience, JWKS: jwks, RootCertsPEM: roots,
 		ExpectedNonceBase64: rec.ExpectedNonceBase64, Enabled: rec.Enabled,
 		ConfiguredEnabled:  rec.ConfiguredEnabled,
