@@ -444,6 +444,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 				"/reason", "/error", "/input_summary/action", "/input_summary/permission",
 				"/input_summary/profile", "/input_summary/subject", "/input_summary/actor",
 			}}), true
+	case "privacy.subject.exported":
+		return shape(`{"caller":"","subject_ref":"","records":1,"truncated":[""]}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/truncated"}}), true
 	case "pkisecret.issued", "secret.imported", "secret.rotation.completed", "secret.rotation.queued",
 		"secret.rotation_schedule.completed", "secret.rotation_schedule.queued", "secret.sync.requested":
 		return shape(`{"name":"","version":1}`), true

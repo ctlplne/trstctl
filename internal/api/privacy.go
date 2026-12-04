@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -719,10 +720,39 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	caller := ""
 	if principal, ok := r.Context().Value(principalCtxKey).(authz.Principal); ok {
+		caller = principal.Subject
 		export = limitPrivacyExportToPrincipal(principal, authz.Scope{TenantID: tenantID}, export)
 	}
+	// The disclosure is recorded before it is returned (C0060). The event holds
+	// the caller, the tenant-bound subject reference and counts, never the raw
+	// subject or any exported value.
+	if err := a.auditPrivacySubjectExport(r.Context(), tenantID, caller, export); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.writeJSON(w, http.StatusOK, export)
+}
+
+// auditPrivacySubjectExport appends privacy.subject.exported for one export.
+func (a *API) auditPrivacySubjectExport(ctx context.Context, tenantID, caller string, export store.PrivacySubjectExport) error {
+	if a.log == nil {
+		return errStatus(http.StatusServiceUnavailable, "privacy export audit is not configured")
+	}
+	records := len(export.Owners) + len(export.Identities) + len(export.Certificates) + len(export.SSHKeys) +
+		len(export.Attestations) + len(export.Members) + len(export.Tokens) + len(export.Approvals) + len(export.ReadModels)
+	payload, err := json.Marshal(struct {
+		Caller     string   `json:"caller"`
+		SubjectRef string   `json:"subject_ref"`
+		Records    int      `json:"records"`
+		Truncated  []string `json:"truncated,omitempty"`
+	}{caller, export.SubjectRef, records, export.Truncated})
+	if err != nil {
+		return err
+	}
+	_, err = a.log.Append(ctx, events.Event{Type: "privacy.subject.exported", TenantID: tenantID, Data: payload})
+	return err
 }
 
 // limitPrivacyExportToPrincipal withholds the categories whose own routes need

@@ -351,7 +351,26 @@ type PrivacySubjectExport struct {
 	Approvals    []PrivacyApprovalRecord    `json:"approvals"`
 	ReadModels   []PrivacyReadModelRecord   `json:"read_models"`
 	Counts       map[string]int             `json:"counts"`
-	GeneratedAt  time.Time                  `json:"generated_at"`
+	// Truncated names each category that held more than PrivacyExportRowCap
+	// rows; only the first rows of it are returned (C0060).
+	Truncated   []string  `json:"truncated,omitempty"`
+	GeneratedAt time.Time `json:"generated_at"`
+}
+
+// PrivacyExportRowCap bounds the rows returned for each export category, so a
+// broad subject cannot turn the export into an unbounded scan and response.
+const PrivacyExportRowCap = 1000
+
+// privacyExportQueryLimit is the SQL LIMIT: one row past the cap shows that the
+// category was cut.
+const privacyExportQueryLimit = "1001"
+
+func capPrivacyExportRows[T any](rows []T, name string, truncated *[]string) []T {
+	if len(rows) > PrivacyExportRowCap {
+		*truncated = append(*truncated, name)
+		return rows[:PrivacyExportRowCap]
+	}
+	return rows
 }
 
 // SelectPrivacySubjectExport gathers every subject-linked record across the privacy
@@ -391,7 +410,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			      OR privacy_subject_text_match(business_unit, $2)
 			      OR escalation_chain @> jsonb_build_array($2::text)
 			      OR coalesce(ownership_verified_by, '') = $2)
-			  ORDER BY id`, tenantID, subject)
+			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -416,7 +435,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			`SELECT id::text, kind, name, status, attributes::text, created_at
 			   FROM identities
 			  WHERE tenant_id = $1 AND (name = $2 OR privacy_subject_json_match(attributes, $2))
-			  ORDER BY id`, tenantID, subject)
+			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -440,7 +459,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 				  WHERE tenant_id = $1
 				    AND (subject = $2 OR subject = 'CN=' || $2 OR $2 = ANY(sans) OR deployment_location = $2 OR source = $2
 				      OR privacy_subject_json_match(broker_issuance, $2))
-				  ORDER BY fingerprint`, tenantID, subject)
+				  ORDER BY fingerprint LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -462,7 +481,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			`SELECT id::text, fingerprint, key_type, comment, location, created_at
 			   FROM ssh_keys
 			  WHERE tenant_id = $1 AND (comment = $2 OR location = $2)
-			  ORDER BY id`, tenantID, subject)
+			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -484,7 +503,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			`SELECT id::text, evidence::text, created_at
 			   FROM attestations
 			  WHERE tenant_id = $1 AND privacy_subject_json_match(evidence, $2)
-			  ORDER BY id`, tenantID, subject)
+			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -507,7 +526,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			   FROM tenant_members
 			  WHERE tenant_id = $1 AND subject_ref = $2
 			    AND subject NOT LIKE 'erased:%'
-			  ORDER BY subject`, tenantID, out.SubjectRef)
+			  ORDER BY subject LIMIT `+privacyExportQueryLimit, tenantID, out.SubjectRef)
 		if err != nil {
 			return err
 		}
@@ -531,7 +550,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			  WHERE tenant_id = $1
 			    AND ((subject_ref = $2 AND subject NOT LIKE 'erased:%')
 			      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%'))
-			  ORDER BY id`, tenantID, out.SubjectRef)
+			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, out.SubjectRef)
 		if err != nil {
 			return err
 		}
@@ -557,7 +576,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			 SELECT resource, action, 'approver' AS role, approved_at AS at
 			   FROM issuance_approvals
 			  WHERE tenant_id = $1 AND approver = $2
-			  ORDER BY at`, tenantID, subject)
+			  ORDER BY at LIMIT `+privacyExportQueryLimit, tenantID, subject)
 		if err != nil {
 			return err
 		}
@@ -599,6 +618,29 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 	if err != nil {
 		return PrivacySubjectExport{}, err
 	}
+	out.Owners = capPrivacyExportRows(out.Owners, "owners", &out.Truncated)
+	out.Identities = capPrivacyExportRows(out.Identities, "identities", &out.Truncated)
+	out.Certificates = capPrivacyExportRows(out.Certificates, "certificates", &out.Truncated)
+	out.SSHKeys = capPrivacyExportRows(out.SSHKeys, "ssh_keys", &out.Truncated)
+	out.Attestations = capPrivacyExportRows(out.Attestations, "attestations", &out.Truncated)
+	out.Members = capPrivacyExportRows(out.Members, "tenant_members", &out.Truncated)
+	out.Tokens = capPrivacyExportRows(out.Tokens, "api_tokens", &out.Truncated)
+	out.Approvals = capPrivacyExportRows(out.Approvals, "approvals", &out.Truncated)
+	perTable := map[string]int{}
+	keptModels := out.ReadModels[:0]
+	cutTables := map[string]bool{}
+	for _, r := range out.ReadModels {
+		perTable[r.Table]++
+		if perTable[r.Table] > PrivacyExportRowCap {
+			if !cutTables[r.Table] {
+				cutTables[r.Table] = true
+				out.Truncated = append(out.Truncated, r.Table)
+			}
+			continue
+		}
+		keptModels = append(keptModels, r)
+	}
+	out.ReadModels = keptModels
 	out.Counts = map[string]int{
 		"owners":         len(out.Owners),
 		"identities":     len(out.Identities),
@@ -2534,7 +2576,12 @@ func appendPrivacyReadModelRecords(ctx context.Context, tx pgx.Tx, out *[]Privac
 		return err
 	}
 	defer rows.Close()
+	n := 0
 	for rows.Next() {
+		// One row past the cap shows the table was cut; stop reading there.
+		if n++; n > PrivacyExportRowCap+1 {
+			break
+		}
 		r := PrivacyReadModelRecord{Table: table}
 		if err := rows.Scan(&r.ID, &r.ParentID, &r.Data, &r.At); err != nil {
 			return err
