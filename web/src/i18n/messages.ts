@@ -16005,6 +16005,22 @@ export const messages = {
     defaultMessage: "Could not queue removal of the distrusted root",
     description: "Error fallback when queuing removal of a distrusted root fails.",
   },
+  "discovery.findings.lifecycleConfirmTitle": {
+    defaultMessage: "Confirm lifecycle action",
+    description: "Accessible name of the confirmation shown before a discovery finding lifecycle action runs.",
+  },
+  "discovery.findings.lifecycleConfirm": {
+    defaultMessage: "Run {action} on managed identity {identity} (claimed from finding {ref})?",
+    description: "Confirmation text naming the managed identity a discovery finding lifecycle action will act on.",
+  },
+  "discovery.findings.lifecycleConfirmButton": {
+    defaultMessage: "Run action",
+    description: "Confirms a discovery finding lifecycle action.",
+  },
+  "discovery.findings.lifecycleConfirmCancel": {
+    defaultMessage: "Cancel",
+    description: "Cancels a discovery finding lifecycle action.",
+  },
   "discovery.findings.identityRequired": {
     defaultMessage: "Claim this finding to a managed identity before running lifecycle actions.",
     description: "Error shown when a discovery finding lacks a managed identity for lifecycle actions.",

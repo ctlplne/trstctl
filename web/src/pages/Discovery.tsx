@@ -2266,6 +2266,7 @@ function FindingTable({
   const [tagText, setTagText] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmRootRemovalID, setConfirmRootRemovalID] = useState<string | null>(null);
+  const [pendingLifecycle, setPendingLifecycle] = useState<{ findingID: string; action: FindingLifecycleAction } | null>(null);
   const selected = selectedID ? (allFindings.find((finding) => finding.id === selectedID) ?? null) : null;
   // M3-L4: an AWS IAM user key's replacement picks from the tenant's AWS
   // dynamic-secret providers, read when such a finding is open.
@@ -2484,6 +2485,7 @@ function FindingTable({
     }
 
     const reason = findingActionReason(finding);
+    setPendingLifecycle(null);
     setActionBusy(true);
     onNotice(null);
     try {
@@ -2767,12 +2769,37 @@ function FindingTable({
                 <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-control border border-border bg-background px-3 text-sm font-medium marker:hidden hover:bg-muted/60">
                   {t("discovery.findings.moreActions")}
                 </summary>
+                {pendingLifecycle?.findingID === selected.id && findingActionIdentityID(selected) ? (
+                  <div role="alertdialog" aria-label={t("discovery.findings.lifecycleConfirmTitle")} className="mb-2 grid gap-2 rounded-control border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                    <p>
+                      {t("discovery.findings.lifecycleConfirm", {
+                        action: pendingLifecycle.action,
+                        identity: findingActionIdentityID(selected),
+                        ref: selected.ref,
+                      })}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => void runFindingLifecycleAction(selected, pendingLifecycle.action)}
+                        disabled={actionBusy}
+                      >
+                        {t("discovery.findings.lifecycleConfirmButton")}
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setPendingLifecycle(null)} disabled={actionBusy}>
+                        {t("discovery.findings.lifecycleConfirmCancel")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="mt-2 flex flex-wrap gap-2 rounded-control border border-border bg-muted/20 p-3">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void runFindingLifecycleAction(selected, "rotate")}
+                    onClick={() => setPendingLifecycle({ findingID: selected.id, action: "rotate" })}
                     disabled={actionBusy || !findingActionIdentityID(selected)}
                   >
                     <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -2782,7 +2809,7 @@ function FindingTable({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void runFindingLifecycleAction(selected, "revoke")}
+                    onClick={() => setPendingLifecycle({ findingID: selected.id, action: "revoke" })}
                     disabled={actionBusy || !findingActionIdentityID(selected)}
                   >
                     <XCircle className="h-4 w-4" aria-hidden="true" />
@@ -2792,7 +2819,7 @@ function FindingTable({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void runFindingLifecycleAction(selected, "decommission")}
+                    onClick={() => setPendingLifecycle({ findingID: selected.id, action: "decommission" })}
                     disabled={actionBusy || !findingActionIdentityID(selected)}
                   >
                     <Activity className="h-4 w-4" aria-hidden="true" />
@@ -2802,7 +2829,7 @@ function FindingTable({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => void runFindingLifecycleAction(selected, "remediate")}
+                    onClick={() => setPendingLifecycle({ findingID: selected.id, action: "remediate" })}
                     disabled={actionBusy || !findingActionIdentityID(selected)}
                   >
                     <ClipboardList className="h-4 w-4" aria-hidden="true" />
@@ -3258,7 +3285,9 @@ function metadataString(metadata: Record<string, unknown>, keys: string[]): stri
 }
 
 function findingActionIdentityID(finding: DiscoveryFinding): string {
-  return finding.managed_identity_id?.trim() || metadataString(finding.metadata, ["managed_identity_id", "identity_id", "nhi_identity_id"]);
+  // N0297: only the server-set managed_identity_id (set by the claim route) names
+  // the target. Agent- or import-supplied metadata is untrusted and never selects it.
+  return finding.managed_identity_id?.trim() ?? "";
 }
 
 function findingActionReason(finding: DiscoveryFinding): string {

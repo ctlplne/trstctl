@@ -15,23 +15,11 @@ export const revocationReasons = [
   "aaCompromise",
 ] as const satisfies readonly BulkRevokeRequest["reason"][];
 
-function stringAttribute(identity: Identity, keys: string[]): string | null {
-  for (const key of keys) {
-    const value = identity.attributes?.[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  return null;
-}
-
-/** Resolve the same certificate graph node used by the Identities and
- * Certificates destructive-action journeys. An explicit server-projected
- * binding wins; the identity id is only the compatibility fallback. */
+/** Resolve the certificate graph node used by the Identities and Certificates
+ * destructive-action journeys. N0296: the node is derived only from the
+ * server-assigned identity id. Free-form identity attributes (graph_node_id,
+ * credential_id, ...) are client-writable at create time, so they never choose
+ * which node the blast-radius evidence describes. */
 export function graphNodeIdForIdentity(identity: Identity): string | null {
-  const explicit = stringAttribute(identity, ["graph_node_id", "graph_node", "graph_id"]);
-  if (explicit) return explicit;
-
-  const credentialID = stringAttribute(identity, ["credential_id", "certificate_id"]);
-  if (credentialID) return credentialID.startsWith("cert:") ? credentialID : `cert:${credentialID}`;
-
   return identity.kind === "x509_certificate" && identity.id ? `id:${identity.id}` : null;
 }

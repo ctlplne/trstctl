@@ -614,7 +614,7 @@ describe("lifecycle actions from the UI", () => {
     expect(within(dialog).getByRole("button", { name: "Revoke" })).toBeInTheDocument();
   });
 
-  it("maps served identity data to graph node IDs conservatively", () => {
+  it("N0296 maps served identity data to graph node IDs from the server id only", () => {
     expect(
       graphNodeIdForIdentity({
         id: "dep-1",
@@ -633,7 +633,17 @@ describe("lifecycle actions from the UI", () => {
         status: "deployed",
         attributes: { graph_node_id: "credential:dep-2" },
       }),
-    ).toBe("credential:dep-2");
+    ).toBe("id:dep-2");
+    expect(
+      graphNodeIdForIdentity({
+        id: "dep-3",
+        name: "tls-api",
+        kind: "x509_certificate",
+        owner_id: "owner-1",
+        status: "deployed",
+        attributes: { graph_node: "cert:other", graph_id: "cert:other", credential_id: "other", certificate_id: "other" },
+      }),
+    ).toBe("id:dep-3");
     expect(
       graphNodeIdForIdentity({
         id: "api-1",

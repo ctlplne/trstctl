@@ -27,6 +27,7 @@ const { apiMock } = vi.hoisted(() => ({
     claimDiscoveryFinding: vi.fn(),
     dismissDiscoveryFinding: vi.fn(),
     removeDistrustedRoot: vi.fn(),
+    transitionIdentity: vi.fn(),
     createDiscoverySource: vi.fn(),
     dynamicSecretProviders: vi.fn(),
     agents: vi.fn(),
@@ -693,6 +694,39 @@ describe("discovery control-plane surface", () => {
       }),
     );
     expect(await screen.findByText("Removal queued for web-01. Receipt receipt-1 shows the host's result.")).toBeInTheDocument();
+  });
+
+  it("N0297 acts only on the server-set managed identity and confirms the target first", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    const planted = {
+      ...seeded.items[0],
+      id: "finding-planted",
+      ref: "planted-ref",
+      managed_identity_id: undefined,
+      metadata: { managed_identity_id: "victim-identity", identity_id: "victim-identity", nhi_identity_id: "victim-identity" },
+    };
+    const claimed = { ...planted, id: "finding-claimed", ref: "claimed-ref", managed_identity_id: "owned-identity", metadata: {} };
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({ items: [planted, claimed] });
+    apiMock.transitionIdentity.mockResolvedValue({ id: "owned-identity", status: "revoked" });
+    const user = userEvent.setup();
+    renderDiscovery();
+
+    let row = (await screen.findByText("planted-ref")).closest("tr");
+    await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
+    let detail = screen.getByRole("heading", { name: "Finding detail" }).closest("aside") as HTMLElement;
+    await user.click(within(detail).getByText("More actions"));
+    expect(within(detail).getByRole("button", { name: "Revoke" })).toBeDisabled();
+    await user.click(within(detail).getByRole("button", { name: "Close" }));
+
+    row = (await screen.findByText("claimed-ref")).closest("tr");
+    await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
+    detail = screen.getByRole("heading", { name: "Finding detail" }).closest("aside") as HTMLElement;
+    await user.click(within(detail).getByText("More actions"));
+    await user.click(within(detail).getByRole("button", { name: "Revoke" }));
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    expect(within(detail).getByText(/Run revoke on managed identity owned-identity/)).toBeInTheDocument();
+    await user.click(within(detail).getByRole("button", { name: "Run action" }));
+    await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledWith("owned-identity", "revoked", expect.any(String)));
   });
 
   // Q6-L4: a scan finding that holds a live decoy's value names the decoy.
