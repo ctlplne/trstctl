@@ -217,7 +217,7 @@ func TestN0035ServedPrivacyErasureInEitherTenantKeepsSSHReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/privacy/subject-erasures", token,
-		"n0035-erase-owner", map[string]string{"subject": subject, "reason": "erase own personal data"}); code != http.StatusCreated {
+		"n0035-erase-owner", reviewedErasure(t, h.ts, token, map[string]string{"subject": subject, "reason": "erase own personal data"})); code != http.StatusCreated {
 		t.Fatalf("other-tenant privacy erasure: %d %s", code, body)
 	}
 	after, err := h.log.Snapshot(t.Context())
@@ -255,7 +255,7 @@ func TestN0035ServedPrivacyErasureInEitherTenantKeepsSSHReady(t *testing.T) {
 		t.Fatalf("key ID revocation before privacy erasure: %v", err)
 	}
 	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/privacy/subject-erasures", ownToken,
-		"n0035-erase-ssh-owner", map[string]string{"subject": ownSubject, "reason": "erase own personal data"}); code != http.StatusCreated {
+		"n0035-erase-ssh-owner", reviewedErasure(t, h.ts, ownToken, map[string]string{"subject": ownSubject, "reason": "erase own personal data"})); code != http.StatusCreated {
 		t.Fatalf("SSH-tenant privacy erasure: %d %s", code, body)
 	}
 	h.srv.protocols.ssh.syncMu.Lock()

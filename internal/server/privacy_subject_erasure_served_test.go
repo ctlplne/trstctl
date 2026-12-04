@@ -115,9 +115,9 @@ func TestServedPrivacySubjectErasureRedactsAuditAndExports(t *testing.T) {
 		t.Fatalf("effect-free preview wrote erasure evidence: status=%d body=%s", code, body)
 	}
 
-	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", subjectToken, "erase-alice", map[string]string{
+	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", subjectToken, "erase-alice", reviewedErasure(t, ts, subjectToken, map[string]string{
 		"subject": subject, "reason": "data subject request",
-	})
+	}))
 	if code != http.StatusCreated {
 		t.Fatalf("erase subject = %d, want 201; body=%s", code, body)
 	}
@@ -669,10 +669,10 @@ func TestServedPrivacySubjectErasureRedactsDiscoveryJSONReadSurfaces(t *testing.
 		if hits := countSubjectErasureDiscoveryJSONHits(t, ctx, st, tenantID, raw); hits == 0 {
 			t.Fatalf("seeded discovery JSON does not contain %q before erasure", raw)
 		}
-		code, body := doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", adminToken, "erase-discovery-json-"+string(rune('a'+i)), map[string]string{
+		code, body := doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", adminToken, "erase-discovery-json-"+string(rune('a'+i)), reviewedErasure(t, ts, adminToken, map[string]string{
 			"subject": raw,
 			"reason":  "data subject request",
-		})
+		}))
 		if code != http.StatusCreated {
 			t.Fatalf("erase discovery JSON subject %q = %d, want 201; body=%s", raw, code, body)
 		}
@@ -745,7 +745,7 @@ func TestServedPrivacyErasureDurableReceiverSurvivesRacesAndIdempotencyGCWithRet
 		t.Fatalf("create owner = %d, want 201; body=%s", code, body)
 	}
 
-	command, err := json.Marshal(map[string]string{"subject": subject, "reason": reason})
+	command, err := json.Marshal(reviewedErasure(t, ts, adminToken, map[string]string{"subject": subject, "reason": reason}))
 	if err != nil {
 		t.Fatal(err)
 	}

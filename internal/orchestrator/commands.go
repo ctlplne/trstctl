@@ -1046,7 +1046,7 @@ func (o *Orchestrator) ErasePrivacySubject(ctx context.Context, tenantID, subjec
 	return o.erasePrivacySubjectBound(
 		ctx, tenantID, subject, reason,
 		"orchestrator-one-shot:"+nonce,
-		PrivacySubjectErasureIdentityFor(tenantID, nonce, "orchestrator-one-shot:"+nonce),
+		PrivacySubjectErasureIdentityFor(tenantID, nonce, "orchestrator-one-shot:"+nonce), nil,
 	)
 }
 
@@ -1063,7 +1063,26 @@ func (o *Orchestrator) ErasePrivacySubjectBound(
 	return o.erasePrivacySubjectBound(
 		ctx, tenantID, subject, reason,
 		requestBinding,
-		PrivacySubjectErasureIdentityFor(tenantID, idempotencyKey, requestBinding),
+		PrivacySubjectErasureIdentityFor(tenantID, idempotencyKey, requestBinding), nil,
+	)
+}
+
+// ErasePrivacySubjectReviewed is ErasePrivacySubjectBound with an admission
+// check (C0116). admit runs after recovery and before any replacement history
+// is staged, only when this command starts a new erasure: a command that
+// already completed, or was finished by recovery, is returned without it.
+func (o *Orchestrator) ErasePrivacySubjectReviewed(
+	ctx context.Context,
+	tenantID, subject, reason, idempotencyKey, requestBinding string,
+	admit func(context.Context) error,
+) (store.PrivacySubjectErasure, error) {
+	if idempotencyKey == "" || requestBinding == "" || admit == nil {
+		return store.PrivacySubjectErasure{}, errors.New("orchestrator: reviewed privacy erasure requires idempotency key, request binding and admission check")
+	}
+	return o.erasePrivacySubjectBound(
+		ctx, tenantID, subject, reason,
+		requestBinding,
+		PrivacySubjectErasureIdentityFor(tenantID, idempotencyKey, requestBinding), admit,
 	)
 }
 
@@ -1072,6 +1091,7 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 	tenantID, subject, reason string,
 	requestBinding string,
 	identity PrivacySubjectErasureIdentity,
+	admit func(context.Context) error,
 ) (store.PrivacySubjectErasure, error) {
 	if err := events.ValidateTenantDataRewriteOptions(o.tenantDataRewrite...); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf("orchestrator: privacy subject erasure proof preflight: %w", err)
@@ -1091,6 +1111,13 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 		return store.PrivacySubjectErasure{}, err
 	} else if found {
 		return authoritative, nil
+	}
+	// C0116: admission runs before any replacement history is staged, so a
+	// refused command leaves nothing behind for recovery to finish.
+	if admit != nil {
+		if err := admit(ctx); err != nil {
+			return store.PrivacySubjectErasure{}, err
+		}
 	}
 
 	// Keep the durable-state recheck, selector read, and deterministic append

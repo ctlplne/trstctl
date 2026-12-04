@@ -174,9 +174,9 @@ func TestServedPrivacyRetentionWorkerPseudonymizesStalePII(t *testing.T) {
 	}); err != nil || historicalFacts != 1 {
 		t.Fatalf("non-audit retention changed its retained certificate facts: count=%d err=%v", historicalFacts, err)
 	}
-	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", adminToken, "retention-audit-subject-erasure", map[string]string{
+	code, body = doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", adminToken, "retention-audit-subject-erasure", reviewedErasure(t, ts, adminToken, map[string]string{
 		"subject": rawSubject, "reason": "explicit removal from retained evidence after operational retention",
-	})
+	}))
 	if code != http.StatusCreated || bytes.Contains(body, []byte(rawSubject)) {
 		t.Fatalf("explicit audit subject erasure: status=%d body=%s", code, body)
 	}

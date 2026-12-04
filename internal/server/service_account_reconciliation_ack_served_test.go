@@ -177,7 +177,7 @@ func eraseAndRecoverDependentClaim(t *testing.T, h *roleHarness, planID string) 
 	ctx := t.Context()
 	const subject = "owned-rotation-operator"
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "owned-privacy-operator", "privacy:read", "privacy:write", "access:read", "access:write", "secrets:read")
-	status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/privacy/subject-erasures", admin, "erase-owned-claimed-command", map[string]string{"subject": subject, "reason": "owned claimed command recovery proof"})
+	status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/privacy/subject-erasures", admin, "erase-owned-claimed-command", reviewedErasure(t, h.ts, admin, map[string]string{"subject": subject, "reason": "owned claimed command recovery proof"}))
 	if status != http.StatusCreated || bytes.Contains(body, []byte(subject)) {
 		t.Fatalf("claimed source erasure failed: status=%d", status)
 	}

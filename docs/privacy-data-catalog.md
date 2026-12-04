@@ -102,7 +102,8 @@ sections and load only when an operator opens them:
   total record counts, archive-attestation and active-legal-hold counts, a
   tenant-bound fingerprint, the later writes, and recovery/verification steps.
   It writes no row or event and makes no external call. Confirmation calls
-  `POST /api/v1/privacy/subject-erasures` and shows the count erased from the
+  `POST /api/v1/privacy/subject-erasures` with the reviewed fingerprint, which
+  is refused if the matched records changed since the review, and shows the count erased from the
   `privacy.subject.erased` projection. Export a
   subject's cataloged record counts through `POST
   /api/v1/privacy/subject-exports`. Secret values and token material are not

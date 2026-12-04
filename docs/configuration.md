@@ -5064,6 +5064,8 @@ holds one block per provider, with credentials only as file paths:
 | `azurekv` | `https://<vault>/keys/<name>[/<version>]` | `wrapkey`/`unwrapkey` with RSA-OAEP-256 for an RSA key, or `A256KW`/`CKM_AES_KEY_WRAP_PAD` for a Managed HSM AES key; without a version the current one wraps, and each data key records the version that wrapped it, so rotating the key's version keeps older ones opening | an access token file for `https://vault.azure.net` you keep fresh |
 | `pkcs11` | the `CKA_LABEL` of a non-extractable AES-256 key on the token | AES-256-GCM on the token, bound to the key store's purpose | the token's user PIN file |
 
+**Azure RSA keys give no integrity.** An RSA-OAEP-256 wrap needs only the key's public half, so someone who can write the wrapped data key can forge one. Unwrap pins the configured algorithm, but for integrity use a Managed HSM AES key with `A256KW`.
+
 **AWS credentials.** `credential_source` says where the AWS adapter's
 credentials come from. `static` (the default) is `access_key_id` with
 `secret_access_key_file` and an optional `session_token_file`. The other
@@ -5483,7 +5485,8 @@ relay reported, and the revocation health scheduler checks each such certificate
 serial at its CRL distribution points and OCSP responders against the served issuer that
 signed it, when the tenant already holds that issuer or it is signed by one the tenant
 holds (a certificate and CA a scanned host made for itself are never probed); up to 256
-scanned certificates per tenant per sweep. A `cloud_certificate`
+scanned certificates per tenant per sweep. The relay fetches the URLs a scanned
+certificate names, so run such a relay with `--relay-egress-allow` (C0474). A `cloud_certificate`
 discovery run keeps the same public bytes under the same rule: the certificate the
 provider returned, only when it hashes to the certificate it listed, and up to four
 issuers returned after it. AWS ACM and GCP Certificate Manager return the chain; Azure

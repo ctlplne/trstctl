@@ -253,7 +253,7 @@ func TestServedDiscoveryRefusedOriginObeysSubjectExportAndErasure(t *testing.T) 
 		t.Errorf("subject export treated a domain substring as the finding's subject, status=%d", exportStatus)
 	}
 	eraseStatus, raw := doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", token, "fixture-erase-origin",
-		map[string]string{"subject": subject, "reason": "data subject request"})
+		reviewedErasure(t, ts, token, map[string]string{"subject": subject, "reason": "data subject request"}))
 	var erased struct {
 		Counts map[string]int `json:"counts"`
 	}
@@ -319,7 +319,7 @@ func TestServedDiscoveryRefusedOriginObeysSubjectExportAndErasure(t *testing.T) 
 		t.Errorf("subject export omitted diagnostics in the completed run, status=%d", exportStatus)
 	}
 	eraseStatus, raw = doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", token, "fixture-erase-run-diagnostic",
-		map[string]string{"subject": runSubject, "reason": "data subject request"})
+		reviewedErasure(t, ts, token, map[string]string{"subject": runSubject, "reason": "data subject request"}))
 	erased.Counts = nil
 	if eraseStatus != http.StatusCreated || json.Unmarshal(raw, &erased) != nil || erased.Counts["discovery_runs"] != 1 {
 		t.Errorf("subject erasure omitted diagnostics in the completed run, status=%d", eraseStatus)

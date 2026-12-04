@@ -1200,7 +1200,11 @@ policy and returns the current cutoffs and eligible counts. Neither preview appe
 event, projects a row, reserves an idempotency key, or calls an outside system.
 `POST /api/v1/privacy/subject-erasures` records a tenant-scoped subject erasure, emits
 `privacy.subject.erased`, and projects pseudonymized or cleared personal data while
-keeping audit evidence verifiable.
+keeping audit evidence verifiable. The erase request must carry the review's
+fingerprint as `reviewed_fingerprint`; the review's `normalized_request` already
+includes it, so post that object unchanged. A request with no fingerprint answers
+`400`. If the matched records, the archive evidence or the request changed since the
+review, the erase answers `409` and nothing is erased; review again.
 
 Do not put personal data in an `Idempotency-Key`. For a legacy (schema v1 or v2)
 code-signing command whose key held the erased subject, the erasure replaces the key
@@ -1399,7 +1403,8 @@ trstctl-cli access reviews decide <campaign-id> <item-id> -f nhi-review-decision
 trstctl-cli --idempotency-key pg-review-1 access reviews generate -f generate.json
 
 # file and review data-subject privacy controls
-trstctl-cli privacy erasures erase -f subject-erasure.json
+trstctl-cli privacy erasures preview -f subject-erasure.json   # copy normalized_request into reviewed-erasure.json
+trstctl-cli privacy erasures erase -f reviewed-erasure.json
 trstctl-cli privacy retention run
 trstctl-cli privacy catalog
 ```

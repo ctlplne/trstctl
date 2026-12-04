@@ -1226,7 +1226,7 @@ func servedDependentRotationScenario(t *testing.T, native *dependentNativeDirect
 	if native == nil && (!injectFailure || scenario.RecoverInverse) && !staleVault && !lateVault {
 		const subject = "owned-rotation-operator"
 		admin := seedScopedTokenSubject(t, h.store, h.tenant, "owned-privacy-operator", "privacy:read", "privacy:write", "access:read", "access:write", "secrets:read")
-		status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/privacy/subject-erasures", admin, "erase-owned-dependent-operator", map[string]string{"subject": subject, "reason": "owned source privacy proof"})
+		status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/privacy/subject-erasures", admin, "erase-owned-dependent-operator", reviewedErasure(t, h.ts, admin, map[string]string{"subject": subject, "reason": "owned source privacy proof"}))
 		if status != http.StatusCreated || bytes.Contains(body, []byte(subject)) {
 			t.Fatalf("dependent actor source erasure failed: status=%d", status)
 		}

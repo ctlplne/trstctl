@@ -21,6 +21,10 @@ import (
 type privacySubjectErasureRequest struct {
 	Subject string `json:"subject"`
 	Reason  string `json:"reason"`
+	// ReviewedFingerprint is the request_fingerprint of the review the
+	// caller read (C0116). The erase route refuses a request without it, or
+	// one whose matched records changed since that review.
+	ReviewedFingerprint string `json:"reviewed_fingerprint,omitempty"`
 }
 
 // privacySubjectExportRequest names the data subject to export (PRIVACY-004
@@ -221,34 +225,28 @@ func normalizePrivacySubjectErasureRequest(req privacySubjectErasureRequest) (pr
 	return req, nil
 }
 
-// previewPrivacySubjectErasure is a structured read. It shows the exact records
-// currently matched by the same tenant-scoped selector used by erasure, plus
-// archive disposition evidence. It emits no event and changes no row.
-func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Request) {
-	tenantID, ok := a.tenant(r)
-	if !ok {
-		a.writeProblem(w, problemUnauthorized())
-		return
-	}
-	var req privacySubjectErasureRequest
-	if err := decodeJSON(r, &req); err != nil {
-		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
-		return
-	}
-	normalized, err := normalizePrivacySubjectErasureRequest(req)
+// privacySubjectErasureReview is what one erasure review saw: the matched
+// records, the archive evidence and the fingerprint over both.
+type privacySubjectErasureReview struct {
+	export           store.PrivacySubjectExport
+	attestations     []store.PrivacyArchiveErasureAttestation
+	activeLegalHolds int
+	fingerprint      string
+}
+
+// reviewPrivacySubjectErasure reads what an erasure of the normalized request
+// would match right now. The preview returns its fingerprint and the erase
+// route recomputes it (C0116), so an erasure runs only over the records its
+// caller reviewed.
+func (a *API) reviewPrivacySubjectErasure(ctx context.Context, tenantID string, normalized privacySubjectErasureRequest) (privacySubjectErasureReview, error) {
+	normalized.ReviewedFingerprint = ""
+	export, err := a.store.SelectPrivacySubjectExport(ctx, tenantID, normalized.Subject)
 	if err != nil {
-		a.writeError(w, err)
-		return
+		return privacySubjectErasureReview{}, err
 	}
-	export, err := a.store.SelectPrivacySubjectExport(r.Context(), tenantID, normalized.Subject)
+	attestations, err := a.listAllPrivacyArchiveAttestations(ctx, tenantID, export.SubjectRef)
 	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	attestations, err := a.listAllPrivacyArchiveAttestations(r.Context(), tenantID, export.SubjectRef)
-	if err != nil {
-		a.writeError(w, err)
-		return
+		return privacySubjectErasureReview{}, err
 	}
 	now := time.Now().UTC()
 	activeLegalHolds := 0
@@ -271,9 +269,43 @@ func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Reques
 		ActiveLegalHolds: activeLegalHolds,
 	})
 	if err != nil {
+		return privacySubjectErasureReview{}, err
+	}
+	return privacySubjectErasureReview{
+		export: export, attestations: attestations, activeLegalHolds: activeLegalHolds,
+		fingerprint: crypto.SHA256Hex(fingerprintBody),
+	}, nil
+}
+
+// previewPrivacySubjectErasure is a structured read. It shows the exact records
+// currently matched by the same tenant-scoped selector used by erasure, plus
+// archive disposition evidence. It emits no event and changes no row.
+func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	var req privacySubjectErasureRequest
+	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		return
+	}
+	normalized, err := normalizePrivacySubjectErasureRequest(req)
+	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	normalized.ReviewedFingerprint = ""
+	review, err := a.reviewPrivacySubjectErasure(r.Context(), tenantID, normalized)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	export, attestations, activeLegalHolds := review.export, review.attestations, review.activeLegalHolds
+	// The echoed request carries the fingerprint, so posting it unchanged to
+	// the erase route binds the erasure to this review.
+	normalized.ReviewedFingerprint = review.fingerprint
 	warnings := []string{"Completed direct-data erasure is irreversible. Export any evidence you are allowed to retain before execution."}
 	if len(attestations) == 0 {
 		warnings = append(warnings, "No backup or signed-audit-archive disposition is recorded for this subject. Direct operational erasure can proceed, but archive removal must be evidenced separately.")
@@ -283,7 +315,7 @@ func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Reques
 	}
 	a.writeJSON(w, http.StatusOK, privacySubjectErasurePreviewResponse{
 		Capability: "F79", Operation: "erase_subject", Ready: true, EffectFree: true,
-		RequestFingerprint: crypto.SHA256Hex(fingerprintBody), RequiredPermission: string(authz.PrivacyWrite),
+		RequestFingerprint: review.fingerprint, RequiredPermission: string(authz.PrivacyWrite),
 		NormalizedRequest: normalized, SubjectRef: export.SubjectRef, Counts: export.Counts,
 		TotalRecords: privacySubjectExportCountTotal(export.Counts), ArchiveAttestations: len(attestations), ActiveLegalHolds: activeLegalHolds,
 		Prerequisites: []string{
@@ -440,8 +472,24 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errPrivacyErasureBusy
 		}
 		defer release()
-		erasure, err := a.orch.ErasePrivacySubjectBound(
+		// C0116: a new erasure runs only over the records its caller
+		// reviewed. The check runs after recovery, so a retry of an erasure
+		// that already ran is not measured against the records it erased.
+		erasure, err := a.orch.ErasePrivacySubjectReviewed(
 			ctx, tenantID, req.Subject, req.Reason, idempotencyKey, binding,
+			func(reviewCtx context.Context) error {
+				if req.ReviewedFingerprint == "" {
+					return errStatus(http.StatusBadRequest, "review the erasure first (POST /api/v1/privacy/subject-erasures/preview) and send its request_fingerprint as reviewed_fingerprint")
+				}
+				review, err := a.reviewPrivacySubjectErasure(reviewCtx, tenantID, req)
+				if err != nil {
+					return err
+				}
+				if !crypto.ConstantTimeEqual([]byte(review.fingerprint), []byte(req.ReviewedFingerprint)) {
+					return errStatus(http.StatusConflict, "the records this erasure matches changed since it was reviewed, or the request differs from the reviewed one; review it again")
+				}
+				return nil
+			},
 		)
 		if err != nil {
 			return 0, nil, err

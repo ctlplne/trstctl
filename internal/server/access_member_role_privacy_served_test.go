@@ -103,7 +103,7 @@ func runServedPendingMemberRolePrivacyCase(t *testing.T, name string, projected,
 		}
 	}
 	if code, body := doBearer(t, ts, http.MethodPost, "/api/v1/privacy/subject-erasures", admin,
-		"qa-member-role-privacy-erasure-"+name, map[string]string{"subject": subject, "reason": "QA subject erasure"}); code != http.StatusCreated {
+		"qa-member-role-privacy-erasure-"+name, reviewedErasure(t, ts, admin, map[string]string{"subject": subject, "reason": "QA subject erasure"})); code != http.StatusCreated {
 		t.Fatalf("privacy erasure = %d body=%s", code, body)
 	}
 	if healed, err := srv.orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil || healed != 1 {

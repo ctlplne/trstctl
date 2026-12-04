@@ -5444,8 +5444,9 @@ func componentSchemas() map[string]*Schema {
 		"state":                 str(),
 	}, "operation_id", "registration_identity", "retention", "state")
 	privacyErasureReq := object(map[string]*Schema{
-		"subject": str(),
-		"reason":  str(),
+		"subject":              str(),
+		"reason":               str(),
+		"reviewed_fingerprint": {Type: "string", Description: "request_fingerprint of the review this erasure was read from. Required by the erase route; the review echoes it in normalized_request."},
 	}, "subject")
 	privacySubjectErasurePreview := object(map[string]*Schema{
 		"capability":               str(),
