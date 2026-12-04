@@ -48,3 +48,30 @@ func TestC0087ConnectorTargetBindNeedsIdentityAndIssueAuthority(t *testing.T) {
 		}
 	}
 }
+
+// TestC0087ConnectorTargetRebindOverExistingRouteRefused proves an issued
+// identity cannot be repointed to a different target through the bind route.
+func TestC0087ConnectorTargetRebindOverExistingRouteRefused(t *testing.T) {
+	bound := store.Identity{ID: "i", Status: "deployed", Attributes: []byte(`{"deployment_target_id":"t1"}`)}
+	for _, tc := range []struct {
+		name   string
+		id     store.Identity
+		target string
+		want   bool
+	}{
+		{"different target on deployed", bound, "t2", true},
+		{"same target is idempotent", bound, "t1", false},
+		{"requested identity may choose again", store.Identity{ID: "i", Status: "requested", Attributes: bound.Attributes}, "t2", false},
+		{"unbound identity", store.Identity{ID: "i", Status: "deployed"}, "t2", false},
+	} {
+		err := requireNoRouteOverwrite(tc.id, tc.target)
+		if (err != nil) != tc.want {
+			t.Errorf("%s: err = %v, want refusal %v", tc.name, err, tc.want)
+		}
+		if err != nil {
+			if ae, ok := err.(*apiError); !ok || ae.status != http.StatusConflict {
+				t.Errorf("%s: not a 409: %v", tc.name, err)
+			}
+		}
+	}
+}

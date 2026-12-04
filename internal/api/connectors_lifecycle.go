@@ -709,6 +709,9 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if err := requireIdentityConnectorBindAuthority(ctx, tenantID, identity); err != nil {
 			return 0, nil, err
 		}
+		if err := requireNoRouteOverwrite(identity, target.ID); err != nil {
+			return 0, nil, err
+		}
 		identity, err = a.orch.BindIdentityDeploymentTarget(ctx, tenantID, identityID, target)
 		if err != nil {
 			return 0, nil, err
@@ -734,6 +737,27 @@ func requireIdentityConnectorBindAuthority(ctx context.Context, tenantID string,
 		if !p.Can(authz.CertsIssue, scope) {
 			return errStatus(http.StatusForbidden, "binding a connector target to an issued identity redirects its next renewal and requires certs:issue; nothing was changed")
 		}
+	}
+	return nil
+}
+
+// requireNoRouteOverwrite refuses to repoint an issued identity that already
+// delivers to a different target; that redirect goes through the reviewed
+// endpoint-binding flow, not this route (C0087).
+func requireNoRouteOverwrite(identity store.Identity, targetID string) error {
+	switch orchestrator.State(identity.Status) {
+	case orchestrator.StateIssued, orchestrator.StateDeployed, orchestrator.StateRenewing, orchestrator.StateRenewalFailed:
+	default:
+		return nil
+	}
+	var attrs struct {
+		TargetID string `json:"deployment_target_id"`
+	}
+	if len(identity.Attributes) == 0 || json.Unmarshal(identity.Attributes, &attrs) != nil {
+		return nil
+	}
+	if cur := strings.TrimSpace(attrs.TargetID); cur != "" && cur != targetID {
+		return errStatus(http.StatusConflict, "identity already delivers to another target; use the reviewed endpoint binding flow to move it; nothing was changed")
 	}
 	return nil
 }
@@ -1603,6 +1627,10 @@ func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest,
 	}
 	if len(req.Config) == 0 {
 		req.Config = json.RawMessage("{}")
+	}
+	// C0305: the config rides in one audit event; keep it under the archive limit.
+	if len(req.Config) > maxIdentityAttributesBytes {
+		return deploymentTargetRequest{}, errStatus(http.StatusRequestEntityTooLarge, "connector target config is limited to 64 KiB")
 	}
 	var cfg any
 	if err := json.Unmarshal(req.Config, &cfg); err != nil {
