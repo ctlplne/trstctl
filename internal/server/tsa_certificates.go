@@ -99,6 +99,10 @@ func (s *Server) registerTSACertificate(ctx context.Context, tenantID, handle st
 // revokeTSACertificateSerial records a TSA certificate's revocation and
 // republishes the tenant's CRL so relying parties see it.
 func (s *Server) revokeTSACertificateSerial(ctx context.Context, tenantID, serial string, reason crypto.RevocationReason) error {
+	// C0470: whatever the caller, removeFromCRL is never recorded as a revocation.
+	if !crypto.IsRevocationActionReason(string(reason)) {
+		return fmt.Errorf("%w: %q is not a revocation reason", api.ErrInvalidTSARequest, reason)
+	}
 	payload, err := json.Marshal(projections.TSACertificateRevoked{
 		CAID: IssuingCAID(), Serial: serial, ReasonCode: crypto.CRLReasonCode(reason), RevokedAt: time.Now().UTC(),
 	})
