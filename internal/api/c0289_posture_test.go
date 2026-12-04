@@ -114,3 +114,43 @@ func TestC0292SAMLResponseIsAcceptedOnce(t *testing.T) {
 		t.Fatalf("a different response = %d, want 302", code)
 	}
 }
+
+// C0292: the replay record is durable, so a second replica (or a restart)
+// that shares the store refuses a response another instance already accepted.
+func TestC0292SAMLResponseIsRefusedByAnotherInstanceSharingTheStore(t *testing.T) {
+	ctx := context.Background()
+	dsn, stop := startMachineSessionPostgres(t)
+	t.Cleanup(stop)
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	build := func() http.Handler {
+		cfg, _ := authConfig()
+		cfg.VerifySAMLResponse = func(*http.Request, []string) (auth.Claims, error) {
+			return auth.Claims{Subject: "saml-user", Email: "saml@example.test"}, nil
+		}
+		cfg.ResolveSAMLTenant = func(auth.Claims) (string, []string, error) {
+			return testTenant, []string{"viewer"}, nil
+		}
+		return api.New(st, orchestrator.NewMemoryIdempotency(), nil, api.WithAuth(cfg))
+	}
+	post := func(h http.Handler, response string) int {
+		form := url.Values{"SAMLResponse": {response}}
+		req := httptest.NewRequest(http.MethodPost, "/auth/saml/acs", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := post(build(), "durable-assertion"); code != http.StatusFound {
+		t.Fatalf("first post = %d, want 302", code)
+	}
+	if code := post(build(), "durable-assertion"); code != http.StatusUnauthorized {
+		t.Fatalf("replay on a second instance = %d, want 401", code)
+	}
+}

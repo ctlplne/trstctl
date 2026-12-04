@@ -685,6 +685,15 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusForbidden, "no tenant for this user"))
 		return
 	}
+	// C0292: the same response is also refused by every replica and after a
+	// restart, through the tenant's single-use record.
+	if first, err := a.firstSAMLResponse(r.Context(), tenantID, r.Form.Get("SAMLResponse")); err != nil {
+		a.writeError(w, err)
+		return
+	} else if !first {
+		a.writeError(w, errStatus(http.StatusUnauthorized, "SAML response verification failed"))
+		return
+	}
 	a.issueLoginSessionWithBindings(w, r, claims, tenantID, roles, returnTo, nil, &auth.SAMLSessionBinding{NameID: claims.SAMLNameID, SessionIndex: claims.SAMLSessionIndex}, clearCookies...)
 }
 
@@ -1177,6 +1186,18 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 	default:
 		a.writeError(w, errStatus(http.StatusBadRequest, "the SAML logout message carries neither SAMLRequest nor SAMLResponse"))
 	}
+}
+
+// firstSAMLResponse records the digest of a verified SAML response per tenant
+// and reports whether it had not been used. The record lives as long as the
+// in-process cache's window and is shared by replicas and kept across
+// restarts; without a store the per-process cache above is the only guard.
+func (a *API) firstSAMLResponse(ctx context.Context, tenantID, response string) (bool, error) {
+	if a.store == nil || response == "" {
+		return true, nil
+	}
+	key := crypto.SHA256Hex([]byte(response))
+	return a.store.FirstMachineCredentialUse(ctx, tenantID, "saml-acs", key, time.Now().Add(samlReplayTTL), 0)
 }
 
 // samlLogoutReplayTTL outlives the verifier's IssueInstant window plus its
