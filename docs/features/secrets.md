@@ -1257,11 +1257,11 @@ of the API with the same checks as the Redfish proof.
 
 `vcenter-sso` (A271) resets vCenter's local single sign-on users' passwords: vCenter
 offers no public API that sets another SSO user's password, so the provider runs the
-documented `dir-cli password reset --account <user> --new '<password>' --login
-<administrator@domain>` in the appliance's root shell over SSH (a key, the host key
-pinned, shell history off), typing the SSO administrator's password at `dir-cli`'s prompt
-so it never appears on a command line. The new password is `--new`'s argument, as
-`dir-cli` documents it. The change is proved by opening a vSphere Automation API session
+documented `dir-cli password reset --account <user> --login <administrator@domain>` in
+the appliance's root shell over SSH (a key, the host key pinned, shell history off),
+typing the new password and the SSO administrator's password at `dir-cli`'s prompts so
+neither appears on a command line. A `dir-cli` that does not ask for the new password
+ends the rotation with nothing sent. The change is proved by opening a vSphere Automation API session
 (`POST /api/session`) as the user, and a reset the appliance does not prove is put back.
 Discovery lists the SSO `Administrators` group. The served proof runs against a stand-in
 of the appliance's shell and REST API.

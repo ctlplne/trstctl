@@ -7,9 +7,9 @@ package infratest
 //   - SSH as root with a key to the appliance's bash shell (root's login
 //     shell set to /bin/bash, as dir-cli's documentation requires); prompt
 //     "root@vcsa [ ~ ]# ".
-//   - /usr/lib/vmware-vmafd/bin/dir-cli password reset --account NAME --new
-//     'PASSWORD' --login ADMIN@DOMAIN asks "Enter password for ADMIN@DOMAIN:"
-//     and answers "Password was reset successfully for [NAME]", or "dir-cli
+//   - /usr/lib/vmware-vmafd/bin/dir-cli password reset --account NAME
+//     --login ADMIN@DOMAIN asks "Enter new password for [NAME@DOMAIN]:" when
+//     --new is omitted, then "Enter password for ADMIN@DOMAIN:", and answers "Password was reset successfully for [NAME]", or "dir-cli
 //     failed. Error 1317 ... ERROR_NO_SUCH_USER" / "Error 49: Invalid
 //     credentials".
 //   - dir-cli group list --name Administrators --login ADMIN@DOMAIN lists
@@ -323,6 +323,17 @@ func (v *VCenter) dirCLI(args []string, lines *shellLines, write func(string)) {
 		login = "administrator@" + v.domain
 	}
 	admin, domain, _ := strings.Cut(login, "@")
+	// N0185: with --new omitted, password reset asks for the new password
+	// before the administrator's, so neither reaches a command line.
+	if len(words) == 2 && words[0] == "password" && words[1] == "reset" && flags["--account"] != "" && flags["--new"] == "" {
+		write("Enter new password for [" + flags["--account"] + "@" + v.domain + "]:")
+		answer, ok := lines.next()
+		if !ok {
+			return
+		}
+		write("\r\n")
+		flags["--new"] = answer
+	}
 	password := []byte(flags["--password"])
 	if flags["--password"] == "" {
 		write("Enter password for " + login + ": ")

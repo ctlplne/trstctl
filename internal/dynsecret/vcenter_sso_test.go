@@ -59,6 +59,10 @@ func TestVCenterSSORotationA271(t *testing.T) {
 		if strings.Contains(line, "sso-admin-password-1") {
 			t.Fatalf("the administrator's password reached a command line: %q", line)
 		}
+		// N0185: the new password is typed at dir-cli's prompt as well.
+		if strings.Contains(line, issued.Password) || strings.Contains(line, "--new") {
+			t.Fatalf("the new password reached a command line: %q", line)
+		}
 	}
 	vc.DropNextChanges(1)
 	_, next, err := b.CreateCredential(ctx, GenerateRequest{Role: "sso/backup", LeaseID: "lease-2", PrincipalSuffix: testPrincipalSuffix("lease-2"), Static: true})

@@ -145,16 +145,20 @@ const dirCLIPath = "/usr/lib/vmware-vmafd/bin/dir-cli"
 
 // dirCLI runs one dir-cli command in the appliance's root shell, answering
 // its administrator password prompt, and returns its output.
-func (b *VCenterSSOBackend) dirCLI(ctx context.Context, command []byte) ([]byte, error) {
+func (b *VCenterSSOBackend) dirCLI(ctx context.Context, command []byte, answers ...crypto.CLIStep) ([]byte, error) {
 	var out []byte
 	err := b.rootKey.Use(func(key []byte) error {
 		return b.password.Use(func(admin []byte) error {
 			var err error
-			out, err = crypto.RunSSHKeyCLI(ctx, b.target, key, "#", []crypto.CLIStep{
-				{Line: []byte(" unset HISTFILE"), Prompt: "#"},
-				{Line: command, Prompt: ":"},
-				{Line: admin, Prompt: "#"},
-			})
+			steps := []crypto.CLIStep{{Line: []byte(" unset HISTFILE"), Prompt: "#"}, {Line: command, Prompt: ":"}}
+			// Each earlier answer is typed at its own prompt; the command
+			// line then waits for that prompt instead of the administrator's.
+			for _, answer := range answers {
+				steps[len(steps)-1].Prompt = answer.Prompt
+				steps = append(steps, crypto.CLIStep{Line: answer.Line, Prompt: ":"})
+			}
+			steps = append(steps, crypto.CLIStep{Line: admin, Prompt: "#"})
+			out, err = crypto.RunSSHKeyCLI(ctx, b.target, key, "#", steps)
 			return err
 		})
 	})
@@ -180,14 +184,17 @@ func (b *VCenterSSOBackend) set(ctx context.Context, account string, password []
 	if err := cliPassword(password); err != nil {
 		return err
 	}
-	if bytes.ContainsRune(password, '\'') {
-		return errors.New("dynsecret vcenter-sso: the password has a single quote, which the appliance shell cannot take quoted")
-	}
-	command := append([]byte(" "+dirCLIPath+" password reset --account "+account+" --new '"), password...)
-	command = append(command, "' --login "+b.admin+"@"+b.domain...)
-	defer secret.Wipe(command)
-	out, err := b.dirCLI(ctx, command)
+	// N0185: --new is omitted, so dir-cli asks for the new password and it is
+	// typed at that prompt. A command line is readable by other local users
+	// of the appliance and by its exec audit log; a prompt answer is not. The
+	// step waits for the bracketed new-password prompt ("... [NAME@DOMAIN]:"),
+	// so a dir-cli that does not ask ends the rotation with nothing typed.
+	command := []byte(" " + dirCLIPath + " password reset --account " + account + " --login " + b.admin + "@" + b.domain)
+	out, err := b.dirCLI(ctx, command, crypto.CLIStep{Line: password, Prompt: "]:"})
 	if err != nil {
+		if errors.Is(err, crypto.ErrCLIPrompt) {
+			return fmt.Errorf("dynsecret vcenter-sso: dir-cli did not ask for the new password, so it was not sent: %w", err)
+		}
 		return err
 	}
 	defer secret.Wipe(out)

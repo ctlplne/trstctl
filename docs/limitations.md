@@ -10583,9 +10583,9 @@ rolls an unproven change back, and discovery stages each account with its `RoleI
 `esxi` provider does the same for ESXi local accounts through the vSphere Web Services
 API (`UpdateUser`, proved by signing in), never touching `vpxuser` or `dcui`. A
 `vcenter-sso` provider resets vCenter single sign-on users with `dir-cli` in the
-appliance's root shell (the administrator's password only at its prompt; the new one is
-`dir-cli`'s documented `--new` argument, so it is briefly on that command line inside the
-appliance) and proves each reset with a REST session. Each of these accounts (and a
+appliance's root shell (the new password and the administrator's only at its prompts,
+never on a command line; this needs a `dir-cli` that asks for the new password when
+`--new` is omitted, proved on the stand-in and not yet on a vCenter appliance) and proves each reset with a REST session. Each of these accounts (and a
 network device account) is checked out as an `account` target, whose check-in rotates it
 in place; the console registers `account` targets. Proof today:
 `TestRedfishRotationA271`, `TestServedRedfishRotationA271`, `TestESXiRotationA271`,
