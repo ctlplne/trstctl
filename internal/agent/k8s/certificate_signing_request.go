@@ -62,7 +62,10 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	current := kubernetesCSRPosture(csr, backed, bindingReason)
 	// A195: with the opt-in approver, the issuing CA decides a pending request
 	// before anyone else has; an approved one is then signed in this pass.
-	if c.approver != nil && backed && !isKubernetesCSRFinished(csr) && !isKubernetesCSRApproved(csr) {
+	// C0048: the requester's annotations pick which namespace's Issuer backs
+	// the request, so the approver decides only for cluster-level issuers; a
+	// namespaced one waits for a Kubernetes approver.
+	if c.approver != nil && backed && !csrNamesNamespacedIssuer(csr) && !isKubernetesCSRFinished(csr) && !isKubernetesCSRApproved(csr) {
 		decided, err := c.decideKubernetesCSR(ctx, csr, config)
 		if err != nil {
 			return false, failedPosture(current), err
@@ -83,6 +86,15 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	current = kubernetesCSRPosture(updated, true, "")
 	current.State, current.Reason = "ready", "signed"
 	return true, current, nil
+}
+
+// csrNamesNamespacedIssuer reports whether the CSR's own annotations ask for a
+// namespaced Issuer.
+func csrNamesNamespacedIssuer(csr map[string]any) bool {
+	meta, _ := csr["metadata"].(map[string]any)
+	annotations, _ := meta["annotations"].(map[string]any)
+	kind, _ := annotations[kubernetesCSRAnnotationIssuerKind].(string)
+	return kind != "" && kind != "ClusterIssuer"
 }
 
 func (c *IssuerController) csrIssuerConfig(csr map[string]any, issuers, clusterIssuers map[string]issuerConfig) (issuerConfig, bool, string) {
