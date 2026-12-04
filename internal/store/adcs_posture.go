@@ -103,11 +103,14 @@ func (s *Store) ApplyADCSPostureObservedForSourceTx(
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "adcs-posture\x1f"+tenantID); err != nil {
 		return fmt.Errorf("store: lock AD CS posture: %w", err)
 	}
-	const replaced = ` WHERE tenant_id = $1 AND ((source_id = $2 AND $2 <> '') OR (source_id = '' AND domain = $3))`
-	if _, err := tx.Exec(ctx, `DELETE FROM adcs_template_posture`+replaced, tenantID, sourceID, domain); err != nil {
+	// A source's snapshot replaces that source's rows; a snapshot recorded
+	// before sources were tracked replaces the domain's unsourced rows.
+	if _, err := tx.Exec(ctx, `DELETE FROM adcs_template_posture
+		WHERE tenant_id = $1 AND ((source_id = $2 AND $2 <> '') OR (source_id = '' AND domain = $3))`, tenantID, sourceID, domain); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM adcs_enrollment_service_posture`+replaced, tenantID, sourceID, domain); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM adcs_enrollment_service_posture
+		WHERE tenant_id = $1 AND ((source_id = $2 AND $2 <> '') OR (source_id = '' AND domain = $3))`, tenantID, sourceID, domain); err != nil {
 		return err
 	}
 	if err := s.insertADCSTemplatePostureObservedTx(ctx, tx, tenantID, sourceID, domain, observedBy, templates, at); err != nil {

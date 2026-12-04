@@ -3600,12 +3600,14 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		"crypto.VerifyEd25519",
 		"func (h *Host) LoadVerified(",
 		"return h.instantiateUnverified(ctx, wasm, grant)",
+		"func (h *Host) LoadVerifiedModule(",
+		"provenance, err := tp.VerifyProvenance(wasm, signature)",
 	)
 	servedPlugins := read(t, "../internal/server/plugins.go")
 	check("internal/server/plugins.go", servedPlugins,
 		"NewTrustPolicy(cfg.TrustedKeyPEMs, cfg.PinnedDigestsHex)",
 		"os.ReadFile(filepath.Join(dir, fname+\".sig\"))",
-		"pm.host.LoadVerified(ctx, wasm, sig, pm.trust, grant)",
+		"pm.host.LoadVerifiedModule(ctx, wasm, sig, pm.trust, grant, pluginhost.Limits{})",
 		"refusing (SUPPLY-004)",
 	)
 	pluginGuide := read(t, "guides/plugin-authoring.md")
