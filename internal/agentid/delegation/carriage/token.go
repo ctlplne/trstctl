@@ -32,10 +32,13 @@ import (
 // optional standard registered claims an issuer sets. Sibling claims a real issuer adds
 // are tolerated on decode (the binding is read by name).
 type tokenClaims struct {
-	Subject  string       `json:"sub,omitempty"`
-	Audience string       `json:"aud,omitempty"`
-	Issuer   string       `json:"iss,omitempty"`
-	Binding  bindingClaim `json:"agid_binding"`
+	Subject  string `json:"sub,omitempty"`
+	Audience string `json:"aud,omitempty"`
+	Issuer   string `json:"iss,omitempty"`
+	// NotBefore and Expiry are the optional nbf/exp validity window (Unix seconds).
+	NotBefore int64        `json:"nbf,omitempty"`
+	Expiry    int64        `json:"exp,omitempty"`
+	Binding   bindingClaim `json:"agid_binding"`
 }
 
 // ErrMalformedToken is returned when a token is not a well-formed compact JWS (not three
@@ -54,6 +57,18 @@ func EncodeSignedToken(signer crypto.DigestSigner, kid string, bv BoundValues, s
 		Binding:  bindingClaimOf(bv),
 	}
 	return crypto.SignJWT(signer, kid, claims)
+}
+
+// EncodeSignedTokenWindow is EncodeSignedToken plus the nbf/exp claims (C0057). The
+// verifier requires an expiry, so a token meant for a relying party uses this form.
+func EncodeSignedTokenWindow(signer crypto.DigestSigner, kid string, bv BoundValues, subject, audience, issuer string, nbf, exp int64) (string, error) {
+	if err := checkWindow(nbf, exp); err != nil {
+		return "", err
+	}
+	return crypto.SignJWT(signer, kid, tokenClaims{
+		Subject: subject, Audience: audience, Issuer: issuer,
+		NotBefore: nbf, Expiry: exp, Binding: bindingClaimOf(bv),
+	})
 }
 
 // DecodeVerifiedToken verifies the token's signature through internal/crypto (AN-3,

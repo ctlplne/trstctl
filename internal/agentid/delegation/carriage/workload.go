@@ -92,10 +92,36 @@ func (c bindingClaim) boundValues() BoundValues {
 // decode (the AGID binding claim is read by name), so this form composes with a richer
 // issuer document.
 type WorkloadDocument struct {
-	Subject  string       `json:"sub,omitempty"`
-	Audience string       `json:"aud,omitempty"`
-	Issuer   string       `json:"iss,omitempty"`
-	Binding  bindingClaim `json:"agid_binding"`
+	Subject  string `json:"sub,omitempty"`
+	Audience string `json:"aud,omitempty"`
+	Issuer   string `json:"iss,omitempty"`
+	// NotBefore and Expiry are the optional nbf/exp validity window (Unix seconds).
+	NotBefore int64        `json:"nbf,omitempty"`
+	Expiry    int64        `json:"exp,omitempty"`
+	Binding   bindingClaim `json:"agid_binding"`
+}
+
+// ErrInvalidWindow is returned by the windowed encoders when exp is not positive or nbf
+// is after exp (C0057: a relying party refuses a credential with no valid window).
+var ErrInvalidWindow = errors.New("carriage: validity window needs a positive exp and nbf not after exp")
+
+func checkWindow(nbf, exp int64) error {
+	if exp <= 0 || nbf < 0 || nbf > exp {
+		return ErrInvalidWindow
+	}
+	return nil
+}
+
+// EncodeWorkloadDocWindow is EncodeWorkloadDoc plus the nbf/exp claims (C0057). The
+// verifier requires an expiry, so a document meant for a relying party uses this form.
+func EncodeWorkloadDocWindow(bv BoundValues, subject, audience, issuer string, nbf, exp int64) ([]byte, error) {
+	if err := checkWindow(nbf, exp); err != nil {
+		return nil, err
+	}
+	return json.Marshal(WorkloadDocument{
+		Subject: subject, Audience: audience, Issuer: issuer,
+		NotBefore: nbf, Expiry: exp, Binding: bindingClaimOf(bv),
+	})
 }
 
 // EncodeWorkloadDoc encodes bv as the AGID binding claim inside a workload-identity

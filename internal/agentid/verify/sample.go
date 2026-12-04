@@ -63,7 +63,7 @@ func BuildAndVerifySample() (SampleResult, bool) {
 		ComparatorVersion: "v1",
 	}
 
-	token, err := carriage.EncodeSignedToken(issuer, "sample-kid", bv, "spiffe://agent", "aud", "iss")
+	token, err := carriage.EncodeSignedTokenWindow(issuer, "sample-kid", bv, "spiffe://agent", "aud", "iss", 1_000_000-60, 1_000_000+3600)
 	if err != nil {
 		return SampleResult{}, false
 	}
