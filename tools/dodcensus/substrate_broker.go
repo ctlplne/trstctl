@@ -135,11 +135,18 @@ func startSubstrateBroker(repo, receiptDir string, crossHost bool) (*substrateBr
 }
 
 func (b *substrateBroker) handleHealth(response http.ResponseWriter, request *http.Request) {
-	if request.Header.Get("Authorization") != "Bearer "+b.token {
+	if !b.tokenMatches(request.Header.Get("Authorization"), "Bearer ") {
 		http.Error(response, "unauthorized substrate broker health probe", http.StatusUnauthorized)
 		return
 	}
 	response.WriteHeader(http.StatusNoContent)
+}
+
+// tokenMatches compares a presented credential with the broker token in
+// constant time (N0291).
+func (b *substrateBroker) tokenMatches(presented, prefix string) bool {
+	return strings.HasPrefix(presented, prefix) &&
+		internalcrypto.ConstantTimeEqual([]byte(strings.TrimPrefix(presented, prefix)), []byte(b.token))
 }
 
 func internalRandomBytes(size int) ([]byte, error) {
@@ -181,16 +188,27 @@ func (b *substrateBroker) handleStart(response http.ResponseWriter, request *htt
 	if !decodeBrokerJSON(response, request, &body) {
 		return
 	}
+	// N0291: the slot is reserved under the lock before launch, so two
+	// concurrent starts of one id cannot both spawn a substrate. The
+	// placeholder is already "stopped", so stop and close skip it.
 	b.mu.Lock()
 	expected, ok := b.expect[body.ID]
 	_, alreadyStarted := b.sessions[body.ID]
+	if ok && !alreadyStarted && b.tokenMatches(body.Token, "") {
+		b.sessions[body.ID] = &brokerSubstrate{stopped: true}
+	} else {
+		ok = false
+	}
 	b.mu.Unlock()
-	if !ok || body.Token != b.token || alreadyStarted {
+	if !ok {
 		http.Error(response, "unauthorized or duplicate substrate start", http.StatusConflict)
 		return
 	}
 	session, ready, err := b.launch(request.Context(), expected, body.RuntimeEnv)
 	if err != nil {
+		b.mu.Lock()
+		delete(b.sessions, body.ID)
+		b.mu.Unlock()
 		http.Error(response, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -525,7 +543,7 @@ func (b *substrateBroker) handleStop(response http.ResponseWriter, request *http
 	}
 	b.mu.Lock()
 	session := b.sessions[body.ID]
-	if body.Token != b.token || session == nil || session.stopped {
+	if !b.tokenMatches(body.Token, "") || session == nil || session.stopped {
 		b.mu.Unlock()
 		http.Error(response, "unauthorized, missing, or duplicate substrate stop", http.StatusConflict)
 		return
