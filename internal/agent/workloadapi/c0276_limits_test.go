@@ -73,3 +73,21 @@ func TestC0276WorkloadAPIBoundsCallsAndAudiences(t *testing.T) {
 		}
 	}
 }
+
+// C0276: one workload cannot mint SVIDs without bound; past the burst its
+// requests are refused before any key is generated or upstream call is made.
+func TestC0276WorkloadAPIRateLimitsIssuancePerPeer(t *testing.T) {
+	up := &blockingUpstream{release: make(chan struct{})}
+	close(up.release)
+	client := dialWorkloadAPI(t, up)
+	refused := 0
+	for i := 0; i < 60; i++ {
+		_, err := client.FetchJWTSVID(workloadCtx(t), &workloadpb.JWTSVIDRequest{Audience: []string{"a"}})
+		if status.Code(err) == codes.ResourceExhausted {
+			refused++
+		}
+	}
+	if refused < 20 {
+		t.Fatalf("only %d of 60 rapid requests were refused", refused)
+	}
+}

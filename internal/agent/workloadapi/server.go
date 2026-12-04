@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -100,11 +102,12 @@ type Server struct {
 	// onIssue reports an issuance for the agent's heartbeat, so the console can
 	// show per-host Workload API health. Nil disables reporting.
 	onIssue func(spiffeID string, selectors []string)
+	limiter *issueLimiter
 }
 
 // New builds the host-local Workload API server.
 func New(up Upstream, onIssue func(string, []string)) *Server {
-	return &Server{up: up, onIssue: onIssue}
+	return &Server{up: up, onIssue: onIssue, limiter: newIssueLimiter(issueBurst, issueRefillEvery)}
 }
 
 // Serve runs the Workload API on a UDS until ctx is canceled.
@@ -189,6 +192,78 @@ func serverOptions() []grpc.ServerOption {
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 10 * time.Minute}),
 	}
+}
+
+// Per-peer issuance rate (C0276): a workload may ask for a burst of SVIDs,
+// then one more per refill interval. SDKs ask once per connection and again
+// at rotation, so this leaves normal use untouched.
+const (
+	issueBurst       = 30
+	issueRefillEvery = time.Second
+	maxLimiterPeers  = 1024
+)
+
+// issueLimiter is a token bucket per attested peer (uid plus selectors).
+type issueLimiter struct {
+	mu      sync.Mutex
+	burst   float64
+	refill  time.Duration
+	now     func() time.Time
+	buckets map[string]*bucketState
+}
+
+type bucketState struct {
+	tokens float64
+	last   time.Time
+}
+
+func newIssueLimiter(burst int, refill time.Duration) *issueLimiter {
+	return &issueLimiter{burst: float64(burst), refill: refill, now: time.Now, buckets: map[string]*bucketState{}}
+}
+
+func (l *issueLimiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	b := l.buckets[key]
+	if b == nil {
+		if len(l.buckets) >= maxLimiterPeers {
+			// Drop buckets that have refilled completely; they carry no state.
+			for k, v := range l.buckets {
+				if now.Sub(v.last) >= time.Duration(l.burst)*l.refill {
+					delete(l.buckets, k)
+				}
+			}
+			if len(l.buckets) >= maxLimiterPeers {
+				return false
+			}
+		}
+		b = &bucketState{tokens: l.burst, last: now}
+		l.buckets[key] = b
+	}
+	b.tokens += float64(now.Sub(b.last)) / float64(l.refill)
+	if b.tokens > l.burst {
+		b.tokens = l.burst
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func (s *Server) admitIssue(ctx context.Context, selectors []string) error {
+	key := strings.Join(selectors, "\x00")
+	if p, ok := peer.FromContext(ctx); ok {
+		if info, ok := p.AuthInfo.(peerAuthInfo); ok {
+			key = fmt.Sprintf("%d|%s", info.identity.UID, key)
+		}
+	}
+	if s.limiter != nil && !s.limiter.allow(key) {
+		return status.Error(codes.ResourceExhausted, "workloadapi: too many SVID requests from this workload; retry later")
+	}
+	return nil
 }
 
 // bulkhead admits at most cap calls at once, refusing the rest at once, and
@@ -287,6 +362,9 @@ func (s *Server) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream workloadpb.
 	if err != nil {
 		return err
 	}
+	if err := s.admitIssue(ctx, selectors); err != nil {
+		return err
+	}
 
 	// The key is generated HERE, on the machine that runs the workload asking
 	// for it. It is a LockedSigner (AN-8) destroyed before this call returns;
@@ -347,6 +425,9 @@ func (s *Server) FetchJWTSVID(ctx context.Context, req *workloadpb.JWTSVIDReques
 	}
 	selectors, err := attest(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.admitIssue(ctx, selectors); err != nil {
 		return nil, err
 	}
 	// No key: a JWT-SVID is signed by the trust domain's JWT authority, so
