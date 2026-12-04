@@ -99,6 +99,10 @@ func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, ten
 	if !time.Now().Before(leaf.NotAfter) {
 		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: the leaf certificate expired at %s", api.ErrCodeSigningChainInvalid, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
+	// C0374: each certificate must be signed by the next, and the leaf already valid.
+	if err := crypto.VerifyCertificateChainLinks(chain, time.Now()); err != nil {
+		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: %v", api.ErrCodeSigningChainInvalid, err)
+	}
 	attachment := codeSigningOperationID(tenantID, "certificate:"+keyID+":"+idempotencyKey)
 	if err := s.appendAndProject(ctx, tenantID, projections.EventCodeSigningCertificateAttached, attachment,
 		projections.CodeSigningCertificateAttached{

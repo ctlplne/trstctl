@@ -234,7 +234,8 @@ trstctl-cli code-signing keys certificate release-key
 
 `PUT /api/v1/code-signing/keys/{key_id}/certificate` (`keys:write`) checks the chain
 exactly as startup checks a configured one — the leaf must carry the key's public key
-and the `codeSigning` usage — and also refuses an expired leaf, more than ten
+and the `codeSigning` usage — and also refuses an expired or not-yet-valid leaf, a chain whose
+certificates are not each signed by the next CA, more than ten
 certificates or more than 64 KiB. It records `codesign.certificate_attached` and the
 chain is served from the next request on, on every replica, without a configuration
 change or a restart; attaching a new chain rotates it, and an exact retry with the same
