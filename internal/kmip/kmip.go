@@ -142,12 +142,15 @@ type ManagedObjectView struct {
 // Server is the KMIP server.
 type Server struct {
 	tenantServiceCheck tenancy.ServiceCheck
-	tenantID           string
-	auth               Authenticator
-	audit              auditsink.Auditor
-	log                *events.Log
-	wrapper            seal.KeyWrapper
-	crypto             tenantseal.Access
+	// writable reports whether the licensed feature may still change state
+	// (C0431). Nil means always writable.
+	writable func() bool
+	tenantID string
+	auth     Authenticator
+	audit    auditsink.Auditor
+	log      *events.Log
+	wrapper  seal.KeyWrapper
+	crypto   tenantseal.Access
 	// sharedObjects (protocols.kmip.shared_objects) makes every object usable
 	// by every client of the tenant, for clusters that share keys. Owners are
 	// still recorded and audited.

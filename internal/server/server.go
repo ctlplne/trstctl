@@ -216,6 +216,10 @@ type Deps struct {
 	// BYOK feature is licensed. Nil leaves the KMIP listener unmounted even if KMIP
 	// config is present.
 	KMIPFactory KMIPFactory
+	// CommercialWriteGates are supplied only by the tagged EE attach seam. Each
+	// refuses mutating HTTP requests for a licensed feature that is read-only
+	// at request time (C0431).
+	CommercialWriteGates []CommercialWriteGate
 	// CodeSigning enables the served code-signing surface (CLM-06/F50): key-backed
 	// artifact signing through a compile-time key resolver (PKCS#11/HSM when supplied,
 	// software keys otherwise), keyless/Sigstore signing through configured Fulcio-style
@@ -3322,7 +3326,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	// The client behind each request is resolved once, before anything keys a
 	// limit or a usage record on it (M1-L1).
 	s.agentHTTPRenewalHandler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, a.AgentRenewalHandler()))))
-	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(mux)))
+	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(wrapCommercialWriteGates(mux, d.CommercialWriteGates))))
 }
 
 // issuingCAHandle is the stable signer handle for the issuing CA key. Using a

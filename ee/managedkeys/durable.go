@@ -174,11 +174,19 @@ func (s *durableService) keyProvider(ctx context.Context, tenantID, requested, k
 // NewDurableOutboxFactory installs the only production caller of
 // signing.Client.ManageKey.
 func NewDurableOutboxFactory() editionseam.LicensedOutboxFactory {
+	return NewDurableOutboxFactoryWithWritable(nil)
+}
+
+// NewDurableOutboxFactoryWithWritable is NewDurableOutboxFactory with a license
+// read-only check (C0431): while writable returns false a queued generate or
+// rotate is not sent to the signer. Revoke, zeroize and verify_custody still
+// run. Nil means always writable.
+func NewDurableOutboxFactoryWithWritable(writable func() bool) editionseam.LicensedOutboxFactory {
 	return func(d editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) {
 		if d.Store == nil || d.Log == nil {
 			return nil, errors.New("managedkeys: outbox handler requires store and event log")
 		}
-		return &durableOutboxHandler{store: d.Store, log: d.Log, signer: d.ManagedKeyCustody}, nil
+		return &durableOutboxHandler{store: d.Store, log: d.Log, signer: d.ManagedKeyCustody, writable: writable}, nil
 	}
 }
 
@@ -506,6 +514,7 @@ type durableOutboxHandler struct {
 	log           *events.Log
 	signer        editionseam.ManagedKeyCustody
 	loadOperation func(context.Context, string, string) (store.ManagedKeyOperation, error)
+	writable      func() bool
 }
 
 func (h *durableOutboxHandler) operation(ctx context.Context, tenantID, operationID string) (store.ManagedKeyOperation, error) {
@@ -584,6 +593,13 @@ func (h *durableOutboxHandler) DeliverLicensed(ctx context.Context, message orch
 	}
 	if message.EffectLane != store.ManagedKeyEffectLane(command.Provider, command.KeyID, command.OperationID) {
 		return true, errors.New("managedkeys: outbox command effect lane is invalid")
+	}
+	if h.writable != nil && !h.writable() {
+		switch strings.TrimPrefix(command.Action, "managedkey:") {
+		case "generate", "rotate":
+			// Retryable: the command stays queued and runs if the license is renewed.
+			return true, errors.New("managedkeys: BYOK license is read-only; generate and rotate are paused")
+		}
 	}
 	stored, err := h.operation(ctx, message.TenantID, command.OperationID)
 	if err != nil {

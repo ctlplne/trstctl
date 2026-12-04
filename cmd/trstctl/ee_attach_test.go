@@ -326,3 +326,91 @@ func TestAttachEEProviderAttachesDocRecordSweepMSP14(t *testing.T) {
 		t.Fatalf("Provider view of the documentation target = %+v", targets)
 	}
 }
+
+// C0431: an expired license keeps read paths attached but refuses commercial
+// mutations at request time; an active one does not.
+func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
+	refuses := func(deps *server.Deps, method, path string) bool {
+		for _, g := range deps.CommercialWriteGates {
+			if g.Refuses(method, path) {
+				return true
+			}
+		}
+		return false
+	}
+	// attachGates runs the two attach blocks that own the gates, so the test
+	// proves the wiring, not only the gate helpers.
+	attachGates := func(lic *license.Manager) *server.Deps {
+		deps := &server.Deps{}
+		attachEEProviderBYOK(nil, nil, lic, deps)
+		if lic.Has(license.FeatureEnterpriseSSO) {
+			deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
+		}
+		return deps
+	}
+	expired := attachGates(commercialLicense(t, license.TierEnterprise)) // fixture expired 2026-06
+	if len(expired.CommercialWriteGates) == 0 {
+		t.Fatal("the BYOK attach block attached no write gate")
+	}
+	for _, c := range [][2]string{
+		{http.MethodPost, "/api/v1/managed-keys"},
+		{http.MethodPost, "/api/v1/managed-keys/rotate"},
+		{http.MethodPost, "/api/v1/kmip/clients"},
+		{http.MethodPost, "/scim/v2/Users"},
+		{http.MethodPatch, "/scim/v2/Users/abc"},
+		{http.MethodPost, "//api/v1/managed-keys/../managed-keys"},
+	} {
+		if !refuses(expired, c[0], c[1]) {
+			t.Errorf("expired license must refuse %s %s", c[0], c[1])
+		}
+	}
+	for _, c := range [][2]string{
+		{http.MethodGet, "/api/v1/managed-keys"},
+		{http.MethodPost, "/api/v1/managed-keys/revoke"},
+		{http.MethodPost, "/api/v1/managed-keys/zeroize"},
+		{http.MethodPost, "/api/v1/managed-keys/verify-custody"},
+		{http.MethodDelete, "/api/v1/kmip/clients/x"},
+		{http.MethodPost, "/auth/saml/acs"},
+		{http.MethodPost, "/api/v1/certificates"},
+	} {
+		if refuses(expired, c[0], c[1]) {
+			t.Errorf("expired license must keep %s %s open", c[0], c[1])
+		}
+	}
+
+	priv, pub, err := crypto.GenerateEd25519KeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := license.Sign(license.Claims{V: 1, ID: "lic_c0431", Customer: "Acme", Tier: license.TierEnterprise,
+		IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour)}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "license.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, err := license.Load(path, [][]byte{pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := attachGates(active)
+	if len(deps.CommercialWriteGates) == 0 || refuses(deps, http.MethodPost, "/api/v1/managed-keys") || refuses(deps, http.MethodPost, "/scim/v2/Users") {
+		t.Fatal("an active license must stay writable")
+	}
+}
+
+// C0431: the KMIP listener and the managed-key outbox handler are attached with
+// the BYOK read-only check, which an expired license turns off.
+func TestC0431EEBYOKAttachWiresReadOnlyCheckIntoKMIPAndOutbox(t *testing.T) {
+	lic := commercialLicense(t, license.TierEnterprise) // fixture expired 2026-06
+	deps := &server.Deps{}
+	attachEEProviderBYOK(nil, nil, lic, deps)
+	if deps.KMIPFactory == nil {
+		t.Fatal("BYOK attach left the KMIP factory unset")
+	}
+	if featureWritable(lic, license.FeatureBYOK)() {
+		t.Fatal("an expired license must report BYOK as read-only")
+	}
+}

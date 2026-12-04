@@ -106,6 +106,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	}
 	if lic != nil && lic.Has(license.FeatureEnterpriseSSO) {
 		deps.TenantAuthFactory = eeenterpriseauth.Build
+		deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
 	}
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
@@ -146,14 +147,15 @@ func attachEEProviderBYOK(cfg *config.Config, log *slog.Logger, lic *license.Man
 	if lic == nil || !lic.Has(license.FeatureBYOK) {
 		return
 	}
+	deps.CommercialWriteGates = append(deps.CommercialWriteGates, byokWriteGates(lic)...)
 	managedKeysConfig := attachConfig(cfg).ManagedKeys
 	if managedKeysConfig.Enabled {
 		// Provider constructors and credentials live in trstctl-signer; the
 		// licensed outbox handler is the sole ManageKey RPC caller (AN-4/AN-6).
 		deps.ManagedKeyFactory = eemanagedkeys.NewDurableFactory(eemanagedkeys.SelectionFromConfig(managedKeysConfig))
-		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, eemanagedkeys.NewDurableOutboxFactory())
+		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, eemanagedkeys.NewDurableOutboxFactoryWithWritable(featureWritable(lic, license.FeatureBYOK)))
 	}
-	deps.KMIPFactory = eekmip.NewFactory()
+	deps.KMIPFactory = eekmip.NewFactoryWithWritable(featureWritable(lic, license.FeatureBYOK))
 	if log != nil {
 		log.Info("Enterprise BYOK support attached", slog.String("feature", string(license.FeatureBYOK)))
 	}
@@ -743,4 +745,40 @@ func providerBillingTargets(sync config.ProviderBillingSync) []eeprovider.Billin
 			Tickets: len(t.TicketKinds()) > 0, RMM: t.IsRMM(), Documentation: t.IsDocumentation()})
 	}
 	return out
+}
+
+// The write gates below make the expired-license posture real at request time
+// (C0431). Has() keeps read paths attached after expiry; each gate refuses
+// mutating requests for its feature once Mode is no longer enabled. They are
+// appended inside each feature's one license block. Login, anchoring and
+// revoking or zeroizing keys stay open, so an expired license never locks out
+// sign-in or strands key custody.
+func featureWritable(lic *license.Manager, f license.Feature) func() bool {
+	return func() bool { return lic.Mode(f) == license.ModeEnabled }
+}
+
+func byokWriteGates(lic *license.Manager) []server.CommercialWriteGate {
+	return []server.CommercialWriteGate{
+		{
+			Prefixes: []string{"/api/v1/managed-keys"},
+			Allow: []string{
+				"/api/v1/managed-keys/preview", "/api/v1/managed-keys/approvals",
+				"/api/v1/managed-keys/revoke", "/api/v1/managed-keys/zeroize",
+				"/api/v1/managed-keys/verify-custody",
+			},
+			Writable: featureWritable(lic, license.FeatureBYOK),
+		},
+		{
+			Prefixes:     []string{"/api/v1/kmip"},
+			AllowMethods: []string{http.MethodDelete},
+			Writable:     featureWritable(lic, license.FeatureBYOK),
+		},
+	}
+}
+
+func enterpriseSSOWriteGates(lic *license.Manager) []server.CommercialWriteGate {
+	return []server.CommercialWriteGate{{
+		Prefixes: []string{"/scim/v2"},
+		Writable: featureWritable(lic, license.FeatureEnterpriseSSO),
+	}}
 }

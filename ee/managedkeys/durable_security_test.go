@@ -411,3 +411,36 @@ func TestDurableManagedKeyFactoryRequiresExactApprovalAuthority(t *testing.T) {
 		t.Fatal("durable managed-key factory accepted no exact approval authority")
 	}
 }
+
+func TestC0431ManagedKeyOutboxPausesGenerateAndRotateWhenReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		action    string
+		reachSign bool
+	}{{"generate", false}, {"rotate", false}, {"revoke", true}, {"zeroize", true}} {
+		t.Run(tc.action, func(t *testing.T) {
+			_, stored, message := testDurableManagedKeyCommand()
+			var command projections.ManagedKeyCommand
+			if err := json.Unmarshal(message.Payload, &command); err != nil {
+				t.Fatal(err)
+			}
+			command.Action = tc.action
+			message.Payload, _ = json.Marshal(command)
+			stored.Action = tc.action
+			spy := &deadlineManagedKeyCustodySpy{}
+			handler := &durableOutboxHandler{
+				signer:   spy,
+				writable: func() bool { return false },
+				loadOperation: func(context.Context, string, string) (store.ManagedKeyOperation, error) {
+					return stored, nil
+				},
+			}
+			_, err := handler.DeliverLicensed(context.Background(), message)
+			if tc.reachSign != (len(spy.commands) > 0) {
+				t.Fatalf("%s: signer calls = %d, reach want %v (err %v)", tc.action, len(spy.commands), tc.reachSign, err)
+			}
+			if !tc.reachSign && err == nil {
+				t.Fatalf("%s must be refused while read-only", tc.action)
+			}
+		})
+	}
+}

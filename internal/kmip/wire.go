@@ -97,6 +97,10 @@ func (s *Server) handleFrame(ctx context.Context, clientCertDER []byte, msg Requ
 			items = append(items, failureItem(item.Operation, resultReasonUnsupported, "KMIP operation is not served yet"))
 			continue
 		}
+		if kmipMutatingOperations[item.Operation] && s.writable != nil && !s.writable() {
+			items = append(items, failureItem(item.Operation, resultReasonPermissionDenied, "KMIP key management is read-only: the BYOK license has expired"))
+			continue
+		}
 		resp, err := handle(s, ctx, clientCertDER, item.Payload)
 		if err != nil {
 			items = append(items, s.errorItem(ctx, item.Operation, err))
@@ -117,6 +121,15 @@ var servedOperations = []Operation{
 	OperationGetAttributes, OperationGetAttributeList, OperationAddAttribute, OperationModifyAttribute,
 	OperationDeleteAttribute, OperationActivate, OperationRevoke, OperationDestroy, OperationQuery,
 	OperationDiscoverVersions, OperationSign, OperationSignatureVerify,
+}
+
+// kmipMutatingOperations create or change managed-object state. They are
+// refused once the BYOK license is read-only (C0431); reads, Revoke and
+// Destroy stay open so key custody can still be wound down.
+var kmipMutatingOperations = map[Operation]bool{
+	OperationCreate: true, OperationCreateKeyPair: true, OperationRegister: true,
+	OperationAddAttribute: true, OperationModifyAttribute: true,
+	OperationDeleteAttribute: true, OperationActivate: true,
 }
 
 var operationHandlers = map[Operation]func(*Server, context.Context, []byte, TTLV) (wireResponseItem, error){

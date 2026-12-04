@@ -245,3 +245,58 @@ func operationName(op Operation) string {
 		return "Operation"
 	}
 }
+
+func TestC0431KMIPWireRefusesStateChangesWhenReadOnly(t *testing.T) {
+	ctx := context.Background()
+	s := New("tenant-a", certAuth{}, &auditsink.Recorder{})
+	good := []byte("good-client")
+	createResp, err := s.HandleFrame(ctx, good, kmipRequestFrame(OperationCreate, kmipCreateAES256Payload()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := mustFindText(t, mustKMIPSuccess(t, createResp, OperationCreate), TagUniqueIdentifier)
+
+	writable := false
+	s.writable = func() bool { return writable }
+	for _, op := range []Operation{OperationCreate, OperationCreateKeyPair, OperationRegister, OperationAddAttribute, OperationModifyAttribute, OperationDeleteAttribute, OperationActivate} {
+		resp, err := s.HandleFrame(ctx, good, kmipRequestFrame(op, kmipCreateAES256Payload()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := responseStatus(t, resp, op); st != resultStatusOperationFailed {
+			t.Errorf("operation %#x status = %d while read-only, want operation failed", op, st)
+		}
+	}
+	if ids, _ := s.Locate(ctx, good, "AES"); len(ids) != 1 {
+		t.Fatalf("read-only refusals created state: %v", ids)
+	}
+	for _, op := range []Operation{OperationLocate, OperationGet, OperationQuery, OperationDiscoverVersions} {
+		payload := []byte(nil)
+		if op == OperationGet {
+			payload = kmipUniqueIDPayload(id)
+		}
+		if op == OperationQuery {
+			payload = ttlvStructure(TagRequestPayload, ttlvEnumeration(TagQueryFunction, 1))
+		}
+		resp, err := s.HandleFrame(ctx, good, kmipRequestFrame(op, payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := responseStatus(t, resp, op); st == resultStatusOperationFailed && op != OperationQuery && op != OperationDiscoverVersions {
+			t.Errorf("read operation %#x refused while read-only", op)
+		}
+	}
+	for _, op := range []Operation{OperationRevoke, OperationDestroy} {
+		resp, err := s.HandleFrame(ctx, good, kmipRequestFrame(op, kmipUniqueIDPayload(id)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustKMIPSuccess(t, resp, op)
+	}
+	writable = true
+	resp, err := s.HandleFrame(ctx, good, kmipRequestFrame(OperationCreate, kmipCreateAES256Payload()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustKMIPSuccess(t, resp, OperationCreate)
+}

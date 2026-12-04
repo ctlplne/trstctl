@@ -35,7 +35,12 @@ const (
 )
 
 // NewFactory adapts the licensed KMIP runtime to the core server seam.
-func NewFactory() server.KMIPFactory {
+func NewFactory() server.KMIPFactory { return NewFactoryWithWritable(nil) }
+
+// NewFactoryWithWritable is NewFactory with a license read-only check: while
+// writable returns false, state-creating and state-changing operations are
+// refused (C0431). Nil means always writable.
+func NewFactoryWithWritable(writable func() bool) server.KMIPFactory {
 	return func(d server.KMIPFactoryDeps) (server.KMIPRuntime, error) {
 		cfg := d.Protocols.KMIP
 		if !cfg.Enabled {
@@ -84,6 +89,7 @@ func NewFactory() server.KMIPFactory {
 			}
 			service.tenantServiceCheck = d.TenantServiceCheck
 			service.sharedObjects = cfg.SharedObjects
+			service.writable = writable
 			return service, nil
 		}
 		r := &Runtime{
