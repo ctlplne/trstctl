@@ -305,18 +305,36 @@ func (s *pamService) gatewayServesTarget(ctx context.Context, tenantID, targetGa
 	return slices.ContainsFunc(pool.Members, func(m store.PAMGatewayMember) bool { return m.AgentID == agentID })
 }
 
+// pamGatewayPassPage and pamGatewayPassMaxPages bound one background pass
+// over active gateway sessions: up to 10,000 sessions a tick, read in pages
+// that interleave tenants (C0502).
+const (
+	pamGatewayPassPage     = 200
+	pamGatewayPassMaxPages = 50
+)
+
 // markLostGateways revokes every live session a lost pooled gateway owns:
 // the gateway-health actor's revocation recalls its job (so a gateway that
 // comes back serves it no longer), withdraws its credential, and leaves the
 // session ended with uncertainty bounded by its native deadline (A255).
 func (s *pamService) markLostGateways(ctx context.Context) {
-	sessions, err := s.store.ListActiveGatewayPAMSessions(ctx, s.clock().UTC(), 200)
-	if err != nil {
-		return
-	}
 	now := s.clock().UTC()
 	type key struct{ tenant, agent string }
 	lost := map[key]bool{}
+	// C0502: walk every page, tenants interleaved, so one tenant's sessions do
+	// not keep another tenant's out of the pass. Revoking a session removes it
+	// from the listing, so the walk collects first and revokes after.
+	var sessions []store.PAMSession
+	for page := 0; page < pamGatewayPassMaxPages; page++ {
+		batch, err := s.store.ListActiveGatewayPAMSessions(ctx, now, pamGatewayPassPage, page*pamGatewayPassPage)
+		if err != nil {
+			return
+		}
+		sessions = append(sessions, batch...)
+		if len(batch) < pamGatewayPassPage {
+			break
+		}
+	}
 	for _, rec := range sessions {
 		k := key{rec.TenantID, rec.GatewayAgentID}
 		gone, seen := lost[k]

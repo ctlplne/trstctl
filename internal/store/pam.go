@@ -483,32 +483,39 @@ func (s *Store) RecallPAMGatewayJob(ctx context.Context, tenantID, sessionID, de
 	})
 }
 
-// ListActiveGatewayPAMSessions lists active gateway-delivered sessions across
-// tenants, for the expiry worker's job check.
-func (s *Store) ListActiveGatewayPAMSessions(ctx context.Context, now time.Time, limit int) ([]PAMSession, error) {
-	return s.listActiveGatewayPAMSessions(ctx, now, limit, false)
+// ListActiveGatewayPAMSessions lists one page of active gateway-delivered
+// sessions across tenants, for the expiry worker's gateway-health check.
+// Tenants are interleaved and the caller walks pages by offset (C0502), so no
+// tenant's sessions keep another tenant's out of the pass.
+func (s *Store) ListActiveGatewayPAMSessions(ctx context.Context, now time.Time, limit, offset int) ([]PAMSession, error) {
+	return s.listActiveGatewayPAMSessions(ctx, now, limit, offset, false)
 }
 
 // ListPAMGatewaySessionsForJobRepair excludes the database sessions whose
 // start projection already commits their job. They cannot fill the repair page.
-func (s *Store) ListPAMGatewaySessionsForJobRepair(ctx context.Context, now time.Time, limit int) ([]PAMSession, error) {
-	return s.listActiveGatewayPAMSessions(ctx, now, limit, true)
+func (s *Store) ListPAMGatewaySessionsForJobRepair(ctx context.Context, now time.Time, limit, offset int) ([]PAMSession, error) {
+	return s.listActiveGatewayPAMSessions(ctx, now, limit, offset, true)
 }
 
-func (s *Store) listActiveGatewayPAMSessions(ctx context.Context, now time.Time, limit int, jobRepair bool) ([]PAMSession, error) {
+func (s *Store) listActiveGatewayPAMSessions(ctx context.Context, now time.Time, limit, offset int, jobRepair bool) ([]PAMSession, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	var out []PAMSession
 	rows, err := s.pool.Query(ctx,
-		//trstctl:system-query — the PAM expiry worker checks every tenant's active gateway sessions for a queued job, as it lists due sessions across tenants (ListDuePAMSessions); each job is then queued under its own tenant's RLS context.
+		//trstctl:system-query — cross-tenant system worker: the PAM expiry worker checks every tenant's active gateway sessions for a queued job and a live gateway, as it lists due sessions across tenants (ListDuePAMSessions); each job is then queued and each revocation recorded under its own tenant's RLS context.
 		`SELECT tenant_id::text, id::text, target_type, target_id, expires_at,
 		        COALESCE(gateway_agent_id::text, ''), gateway_ticket_digest, ssh_principal, command_policy, web_sign_in
-		   FROM pam_sessions
-		  WHERE delivery = 'gateway' AND status = 'active' AND expires_at > $1
-		    AND (NOT $3::bool OR target_type NOT IN ('postgres', 'mongodb', 'mysql'))
-		  ORDER BY expires_at, id
-		  LIMIT $2`, now.UTC(), limit, jobRepair)
+		   FROM (
+		     SELECT p.*, row_number() OVER (PARTITION BY p.tenant_id ORDER BY p.expires_at, p.id) AS tenant_rank
+		       FROM pam_sessions p
+		      WHERE p.delivery = 'gateway' AND p.status = 'active' AND p.expires_at > $1
+		        AND (NOT $3::bool OR p.target_type NOT IN ('postgres', 'mongodb', 'mysql'))) ranked
+		  ORDER BY tenant_rank, tenant_id, id
+		  LIMIT $2 OFFSET $4`, now.UTC(), limit, jobRepair, offset)
 	if err != nil {
 		return nil, err
 	}

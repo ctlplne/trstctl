@@ -581,13 +581,21 @@ func (s *pamService) startGatewaySession(ctx context.Context, tenantID, idempote
 // that has none (an open interrupted between its event and its job). The job
 // key is the session, so a queued job is never queued twice.
 func (s *pamService) ensureGatewayJobs(ctx context.Context) {
-	sessions, err := s.store.ListPAMGatewaySessionsForJobRepair(ctx, s.clock().UTC(), 200)
-	if err != nil {
-		return
-	}
-	for _, rec := range sessions {
-		if intent, err := s.gatewaySessionIntent(ctx, rec); err == nil {
-			_ = s.enqueueGatewaySession(ctx, rec.TenantID, intent)
+	now := s.clock().UTC()
+	// C0502: every page is read, tenants interleaved. Queuing a job leaves the
+	// session in the listing, so offsets stay stable across the walk.
+	for page := 0; page < pamGatewayPassMaxPages; page++ {
+		sessions, err := s.store.ListPAMGatewaySessionsForJobRepair(ctx, now, pamGatewayPassPage, page*pamGatewayPassPage)
+		if err != nil {
+			return
+		}
+		for _, rec := range sessions {
+			if intent, err := s.gatewaySessionIntent(ctx, rec); err == nil {
+				_ = s.enqueueGatewaySession(ctx, rec.TenantID, intent)
+			}
+		}
+		if len(sessions) < pamGatewayPassPage {
+			return
 		}
 	}
 }
