@@ -92,6 +92,9 @@ type IssueRequest struct {
 	PublicKeyDER   []byte
 	Scopes         []string
 	IdempotencyKey string
+	// Requester is the authenticated principal making the request. It is a
+	// policy input after attestation (N0252); it is never taken from the proof.
+	Requester string
 }
 
 // AgentIdentity is an issued, attested, policy-scoped agent identity.
@@ -140,6 +143,16 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 	if err != nil {
 		return AgentIdentity{}, err
 	}
+	// N0252: the policy above saw only caller-asserted fields. Evaluate again
+	// with the VERIFIED attestation, and do not record or return the identity
+	// when that denies. A caller that can hook the issuer's signing step should
+	// call AuthorizeAttested there so a denial mints nothing at all.
+	if err := b.AuthorizeAttested(ctx, req, res.Attestation); err != nil {
+		if b.cfg.Revoker != nil && res.CredentialID != "" {
+			_ = b.cfg.Revoker.Revoke(ctx, b.cfg.TenantID, res.CredentialID)
+		}
+		return AgentIdentity{}, err
+	}
 	return b.recordIssuedIdentity(ctx, req, issuedIdentityMaterial{
 		Subject:      res.Subject,
 		CredentialID: res.CredentialID,
@@ -147,6 +160,38 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 		NotAfter:     res.NotAfter,
 		Attestation:  res.Attestation,
 	}), nil
+}
+
+// AuthorizeAttested evaluates the policy gate with the verified attestation as
+// input: the attested subject, method and selectors and the authenticated
+// requester, beside the asserted agent id and scopes (N0252). It returns an
+// error when the gate denies. It performs no mint and is safe to call from an
+// issuer's signing step, after the proof is verified and before the key is used.
+func (b *Broker) AuthorizeAttested(ctx context.Context, req IssueRequest, att attest.Attestation) error {
+	in := policy.Input{
+		Action:   policy.ActionIssue,
+		TenantID: b.cfg.TenantID,
+		Subject:  req.AgentID,
+		Attrs: map[string]any{
+			"agent_id":            req.AgentID,
+			"scopes":              req.Scopes,
+			"attestation_method":  att.Method,
+			"attested_subject":    att.Subject,
+			"attested_selectors":  append([]string(nil), att.Selectors...),
+			"requester":           req.Requester,
+			"attestation_checked": true,
+		},
+	}
+	dec, err := b.cfg.Policy.Evaluate(ctx, in)
+	if err != nil {
+		return fmt.Errorf("broker: policy: %w", err)
+	}
+	if !dec.Allow {
+		_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.refused", b.cfg.TenantID,
+			[]byte(fmt.Sprintf(`{"agent_id":%q,"reason":%q}`, req.AgentID, dec.Reason)))
+		return fmt.Errorf("broker: policy denied agent %q: %s", req.AgentID, dec.Reason)
+	}
+	return nil
 }
 
 type issuedIdentityMaterial struct {

@@ -13,6 +13,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,11 @@ type Ticket struct {
 	Requester     string `json:"requester,omitempty"`
 	Justification string `json:"justification,omitempty"`
 	OwnerEmail    string `json:"owner_email,omitempty"`
+	// RequesterEmail is the requester's mailbox, dot-walked from the mapped
+	// ServiceNow reference (N0283). Requester carries it when present; empty
+	// means the requester could not be tied to a mailbox, and a caller must not
+	// treat a display name as proof of separation of duties.
+	RequesterEmail string `json:"requester_email,omitempty"`
 }
 
 type SyncReport struct {
@@ -174,12 +180,29 @@ func serviceNowEndpoint(base *url.URL, intent SyncIntent) (string, error) {
 	base.Path = strings.TrimRight(base.Path, "/") + "/api/now/table/" + table
 	q := url.Values{}
 	q.Set("sysparm_display_value", "all")
-	q.Set("sysparm_fields", strings.Join(append(uniqueFields(intent), "sys_id"), ","))
+	fields := append(uniqueFields(intent), "sys_id")
+	if name := serviceNowRequesterEmailField(intent.RequesterField); name != "" && !slices.Contains(fields, name) {
+		fields = append(fields, name)
+	}
+	q.Set("sysparm_fields", strings.Join(fields, ","))
 	q.Set("sysparm_limit", fmt.Sprintf("%d", intent.PageLimit))
 	q.Set("sysparm_query", strings.Join(parts, "^"))
 	base.RawQuery = q.Encode()
 	base.Fragment = ""
 	return base.String(), nil
+}
+
+// serviceNowRequesterEmailField names the dot-walked mailbox of the requester
+// reference (N0283), or "" when no requester is mapped.
+func serviceNowRequesterEmailField(requester string) string {
+	requester = strings.TrimSpace(requester)
+	if requester == "" {
+		return ""
+	}
+	if strings.HasSuffix(requester, ".email") {
+		return requester
+	}
+	return requester + ".email"
 }
 
 func jiraEndpoint(base *url.URL, intent SyncIntent) (string, error) {
@@ -282,6 +305,11 @@ func parseServiceNowPage(r io.Reader, intent SyncIntent) (Page, error) {
 			Profile: field(raw, intent.ProfileField), Requester: field(raw, intent.RequesterField),
 			Justification: field(raw, intent.JustificationField),
 			OwnerEmail:    ownerEmailField(raw, intent.OwnerField, false),
+		}
+		if name := serviceNowRequesterEmailField(intent.RequesterField); name != "" {
+			if email := ownerEmailField(raw, name, false); email != "" {
+				row.RequesterEmail, row.Requester = email, email
+			}
 		}
 		if err := validateTicket(row); err != nil {
 			return Page{}, err
@@ -490,7 +518,7 @@ func validateTicket(ticket Ticket) error {
 	for name, value := range map[string]string{
 		"source_ref": ticket.SourceRef, "external_key": ticket.ExternalKey,
 		"subject": ticket.Subject, "profile": ticket.Profile,
-		"requester": ticket.Requester, "justification": ticket.Justification, "owner_email": ticket.OwnerEmail,
+		"requester": ticket.Requester, "requester_email": ticket.RequesterEmail, "justification": ticket.Justification, "owner_email": ticket.OwnerEmail,
 	} {
 		if len(value) > 4096 {
 			return fmt.Errorf("ticket intake: %s exceeds the 4096-byte field bound", name)

@@ -66,6 +66,11 @@ type StatusIntent struct {
 	TokenRef       string   `json:"token_ref"`
 	SNTable        string   `json:"sn_table"`
 	SourceRefs     []string `json:"source_refs"`
+	// SubjectField and ProfileField are the schedule's mapped intake fields
+	// (C0164). When set, the status read also fetches them, so the approval can
+	// be bound to the content the request was opened with.
+	SubjectField string `json:"subject_field,omitempty"`
+	ProfileField string `json:"profile_field,omitempty"`
 }
 
 // TicketStatus is one ticket's approval and state as ServiceNow reports them.
@@ -74,6 +79,19 @@ type TicketStatus struct {
 	Number    string `json:"number,omitempty"`
 	Approval  string `json:"approval"`
 	State     string `json:"state,omitempty"`
+	// Subject and Profile are the ticket's CURRENT mapped fields, read with the
+	// approval (C0164). They are empty only when the intent named no fields.
+	Subject string `json:"subject,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}
+
+// MatchesIntake reports whether the ticket still carries the subject and profile
+// the trstctl request was opened with. A caller that decides a request from a
+// ticket approval must require it (C0164): an edited ticket never approves the
+// snapshot taken at intake.
+func (t TicketStatus) MatchesIntake(subject, profile string) bool {
+	return t.Subject != "" && t.Profile != "" &&
+		t.Subject == strings.TrimSpace(subject) && t.Profile == strings.TrimSpace(profile)
 }
 
 // StatusReport is what a relay returns for a status read.
@@ -100,6 +118,14 @@ func validateStatusIntent(intent StatusIntent) error {
 	if len(intent.SourceRefs) == 0 || len(intent.SourceRefs) > MaxStatusTickets {
 		return fmt.Errorf("ticket status: a read names 1 to %d tickets", MaxStatusTickets)
 	}
+	for _, name := range []string{intent.SubjectField, intent.ProfileField} {
+		if name != "" && !fieldPattern.MatchString(name) {
+			return errors.New("ticket status: mapped field name is not bounded")
+		}
+	}
+	if (intent.SubjectField == "") != (intent.ProfileField == "") {
+		return errors.New("ticket status: subject and profile fields are named together")
+	}
 	seen := map[string]bool{}
 	for _, ref := range intent.SourceRefs {
 		if !ValidSourceRef(ref) || seen[ref] {
@@ -123,7 +149,13 @@ func StatusEndpoint(intent StatusIntent) (string, error) {
 	base.Path = strings.TrimRight(base.Path, "/") + "/api/now/table/" + intent.SNTable
 	q := url.Values{}
 	q.Set("sysparm_query", "sys_idIN"+strings.Join(intent.SourceRefs, ","))
-	q.Set("sysparm_fields", "sys_id,number,approval,state")
+	fields := "sys_id,number,approval,state"
+	if intent.SubjectField != "" {
+		// Same representation intake compared: display values, as field() reads.
+		q.Set("sysparm_display_value", "all")
+		fields += "," + intent.SubjectField + "," + intent.ProfileField
+	}
+	q.Set("sysparm_fields", fields)
 	q.Set("sysparm_limit", strconv.Itoa(len(intent.SourceRefs)))
 	q.Set("sysparm_exclude_reference_link", "true")
 	base.RawQuery = q.Encode()
@@ -141,13 +173,31 @@ func ParseStatusPage(r io.Reader, intent StatusIntent) ([]TicketStatus, error) {
 	}
 	out := make([]TicketStatus, 0, len(payload.Result))
 	for _, raw := range payload.Result {
-		out = append(out, TicketStatus{SourceRef: field(raw, "sys_id"), Number: field(raw, "number"),
-			Approval: strings.ToLower(field(raw, "approval")), State: field(raw, "state")})
+		out = append(out, TicketStatus{SourceRef: statusValue(raw, "sys_id"), Number: statusValue(raw, "number"),
+			Approval: strings.ToLower(statusValue(raw, "approval")), State: statusValue(raw, "state"),
+			Subject: field(raw, intent.SubjectField), Profile: field(raw, intent.ProfileField)})
 	}
 	if err := validateStatuses(intent, out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// statusValue reads the machine value of a status column: with display values
+// requested ServiceNow wraps it as {display_value, value}, and the approval and
+// state patterns match the value, not the label.
+func statusValue(row map[string]json.RawMessage, name string) string {
+	raw, ok := row[name]
+	if !ok {
+		return ""
+	}
+	var object struct {
+		Value *string `json:"value"`
+	}
+	if json.Unmarshal(raw, &object) == nil && object.Value != nil {
+		return strings.TrimSpace(*object.Value)
+	}
+	return field(row, name)
 }
 
 func validateStatuses(intent StatusIntent, tickets []TicketStatus) error {
@@ -166,6 +216,9 @@ func validateStatuses(intent StatusIntent, tickets []TicketStatus) error {
 		seen[t.SourceRef] = true
 		if !approvalPattern.MatchString(t.Approval) || !statePattern.MatchString(t.State) || !numberPattern.MatchString(t.Number) {
 			return errors.New("ticket status: a ticket's approval, state or number is not a ServiceNow value")
+		}
+		if len(t.Subject) > 4096 || len(t.Profile) > 4096 {
+			return errors.New("ticket status: a mapped field exceeds the 4096-byte bound")
 		}
 	}
 	return nil

@@ -349,9 +349,18 @@ func HierarchyCAProfileFromCertificate(certDER []byte, ttl time.Duration) (Hiera
 		return HierarchyCAProfile{}, err
 	}
 	result := hierarchyResultFromCert(cert)
+	// C0476: carry the predecessor's COMPLETE name-constraint set and every EKU
+	// (including custom OIDs), so a rotated successor never widens its lane.
 	return HierarchyCAProfile{
 		CommonName: result.CommonName, PermittedDNSDomains: result.PermittedDNSDomains,
-		MaxPathLen: result.MaxPathLen, EKUs: result.EKUs, TTL: ttl,
+		ExcludedDNSDomains:      append([]string(nil), cert.ExcludedDNSDomains...),
+		PermittedIPRanges:       append([]*net.IPNet(nil), cert.PermittedIPRanges...),
+		ExcludedIPRanges:        append([]*net.IPNet(nil), cert.ExcludedIPRanges...),
+		PermittedEmailAddresses: append([]string(nil), cert.PermittedEmailAddresses...),
+		ExcludedEmailAddresses:  append([]string(nil), cert.ExcludedEmailAddresses...),
+		PermittedURIDomains:     append([]string(nil), cert.PermittedURIDomains...),
+		ExcludedURIDomains:      append([]string(nil), cert.ExcludedURIDomains...),
+		MaxPathLen:              result.MaxPathLen, EKUs: extKeyUsageStringsForCertificate(cert), TTL: ttl,
 	}, nil
 }
 
@@ -392,7 +401,7 @@ func CrossSignHierarchyCA(issuerCertDER []byte, issuerSigner DigestSigner, targe
 	if len(target.PermittedDNSDomains) > 0 && len(issuer.PermittedDNSDomains) > 0 && len(permitted) == 0 {
 		return IssuedHierarchyCA{}, fmt.Errorf("crypto: cross-sign issuer and target DNS constraints do not overlap")
 	}
-	ekus, err := hierarchyIntersectEKUs(target.ExtKeyUsage, issuer.ExtKeyUsage)
+	ekus, customEKUs, err := hierarchyIntersectCertEKUs(target, issuer)
 	if err != nil {
 		return IssuedHierarchyCA{}, err
 	}
@@ -416,7 +425,13 @@ func CrossSignHierarchyCA(issuerCertDER []byte, issuerSigner DigestSigner, targe
 		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage:              target.KeyUsage,
 		BasicConstraintsValid: true, IsCA: true,
-		PermittedDNSDomains: permitted, PermittedDNSDomainsCritical: len(permitted) > 0,
+		PermittedDNSDomains: permitted,
+		// C0477: critical whenever ANY name-constraint field is present, so a
+		// validator cannot skip an excluded/IP/email/URI-only extension.
+		PermittedDNSDomainsCritical: len(permitted) > 0 || len(target.ExcludedDNSDomains) > 0 ||
+			len(target.PermittedIPRanges) > 0 || len(target.ExcludedIPRanges) > 0 ||
+			len(target.PermittedEmailAddresses) > 0 || len(target.ExcludedEmailAddresses) > 0 ||
+			len(target.PermittedURIDomains) > 0 || len(target.ExcludedURIDomains) > 0,
 		// Carry the target's COMPLETE name-constraint set, not just permittedDNS.
 		// Excluded subtrees are the half that matters most: an excluded
 		// "secret.corp.example" carves a hole out of a permitted "corp.example",
@@ -431,6 +446,7 @@ func CrossSignHierarchyCA(issuerCertDER []byte, issuerSigner DigestSigner, targe
 		PermittedURIDomains:     append([]string(nil), target.PermittedURIDomains...),
 		ExcludedURIDomains:      append([]string(nil), target.ExcludedURIDomains...),
 		ExtKeyUsage:             ekus,
+		UnknownExtKeyUsage:      customEKUs,
 		SubjectKeyId:            append([]byte(nil), target.SubjectKeyId...),
 		AuthorityKeyId:          append([]byte(nil), issuer.SubjectKeyId...),
 	}
@@ -515,9 +531,13 @@ func VerifyCrossSignedCA(issuerCertDER, targetCertDER, crossCertDER []byte) erro
 		!hierarchyDNSWithin(cross.PermittedDNSDomains, target.PermittedDNSDomains) {
 		return fmt.Errorf("crypto: imported cross-certificate widens DNS constraints")
 	}
-	expectedEKUs, err := hierarchyIntersectEKUs(target.ExtKeyUsage, issuer.ExtKeyUsage)
-	if err != nil || !sameExtKeyUsageSet(cross.ExtKeyUsage, expectedEKUs) {
+	expectedEKUs, expectedCustom, err := hierarchyIntersectCertEKUs(target, issuer)
+	if err != nil || !sameExtKeyUsageSet(cross.ExtKeyUsage, expectedEKUs) ||
+		!sameOIDSet(cross.UnknownExtKeyUsage, expectedCustom) {
 		return fmt.Errorf("crypto: imported cross-certificate widens or alters extended key usages")
+	}
+	if !hierarchyCrossNameConstraintsHeld(target, cross) {
+		return fmt.Errorf("crypto: imported cross-certificate drops or widens the target's name constraints")
 	}
 	if len(target.SubjectKeyId) == 0 || !bytes.Equal(cross.SubjectKeyId, target.SubjectKeyId) {
 		return fmt.Errorf("crypto: imported cross-certificate has the wrong subject key identifier")
@@ -559,32 +579,87 @@ func hierarchyIntersectDNS(target, issuer []string) []string {
 	return compactSortedStrings(out)
 }
 
-func hierarchyIntersectEKUs(target, issuer []x509.ExtKeyUsage) ([]x509.ExtKeyUsage, error) {
-	targetUnrestricted := len(target) == 0 || slices.Contains(target, x509.ExtKeyUsageAny)
-	issuerUnrestricted := len(issuer) == 0 || slices.Contains(issuer, x509.ExtKeyUsageAny)
-	switch {
-	case targetUnrestricted && issuerUnrestricted:
-		return nil, nil
-	case targetUnrestricted:
-		return append([]x509.ExtKeyUsage(nil), issuer...), nil
-	case issuerUnrestricted:
-		return append([]x509.ExtKeyUsage(nil), target...), nil
+// hierarchyIntersectCertEKUs intersects the EKUs of target and issuer over
+// known usages AND custom OIDs (C0477). A side is unrestricted only when it has
+// no EKUs at all or asserts anyExtendedKeyUsage; a custom-OID-only target is
+// restricted, so it never inherits the issuer's usages or goes unrestricted.
+func hierarchyIntersectCertEKUs(target, issuer *x509.Certificate) ([]x509.ExtKeyUsage, []asn1.ObjectIdentifier, error) {
+	unrestricted := func(c *x509.Certificate) bool {
+		return len(c.ExtKeyUsage)+len(c.UnknownExtKeyUsage) == 0 || slices.Contains(c.ExtKeyUsage, x509.ExtKeyUsageAny)
 	}
-
-	allowed := make(map[x509.ExtKeyUsage]struct{}, len(issuer))
-	for _, usage := range issuer {
-		allowed[usage] = struct{}{}
+	copyOf := func(c *x509.Certificate) ([]x509.ExtKeyUsage, []asn1.ObjectIdentifier) {
+		return append([]x509.ExtKeyUsage(nil), c.ExtKeyUsage...), append([]asn1.ObjectIdentifier(nil), c.UnknownExtKeyUsage...)
 	}
-	intersection := make([]x509.ExtKeyUsage, 0, len(target))
-	for _, usage := range target {
-		if _, ok := allowed[usage]; ok {
-			intersection = append(intersection, usage)
+	switch tu, iu := unrestricted(target), unrestricted(issuer); {
+	case tu && iu:
+		return nil, nil, nil
+	case tu:
+		k, c := copyOf(issuer)
+		return k, c, nil
+	case iu:
+		k, c := copyOf(target)
+		return k, c, nil
+	}
+	var known []x509.ExtKeyUsage
+	for _, usage := range target.ExtKeyUsage {
+		if slices.Contains(issuer.ExtKeyUsage, usage) {
+			known = append(known, usage)
 		}
 	}
-	if len(intersection) == 0 {
-		return nil, fmt.Errorf("crypto: cross-sign issuer and target EKU constraints do not overlap")
+	var custom []asn1.ObjectIdentifier
+	for _, oid := range target.UnknownExtKeyUsage {
+		if slices.ContainsFunc(issuer.UnknownExtKeyUsage, oid.Equal) {
+			custom = append(custom, oid)
+		}
 	}
-	return intersection, nil
+	if len(known)+len(custom) == 0 {
+		return nil, nil, fmt.Errorf("crypto: cross-sign issuer and target EKU constraints do not overlap")
+	}
+	return known, custom, nil
+}
+
+func sameOIDSet(a, b []asn1.ObjectIdentifier) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	as, bs := make([]string, len(a)), make([]string, len(b))
+	for i := range a {
+		as[i], bs[i] = a[i].String(), b[i].String()
+	}
+	return sameStringSet(as, bs)
+}
+
+func ipNetStrings(nets []*net.IPNet) []string {
+	out := make([]string, 0, len(nets))
+	for _, n := range nets {
+		out = append(out, n.String())
+	}
+	return out
+}
+
+func stringSubset(a, b []string) bool {
+	for _, v := range a {
+		if !slices.Contains(b, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// hierarchyCrossNameConstraintsHeld reports whether cross keeps every
+// non-DNS-permitted name constraint of target: each excluded subtree is still
+// excluded, and permitted IP/email/URI sets are present and no wider.
+func hierarchyCrossNameConstraintsHeld(target, cross *x509.Certificate) bool {
+	if !stringSubset(target.ExcludedDNSDomains, cross.ExcludedDNSDomains) ||
+		!stringSubset(ipNetStrings(target.ExcludedIPRanges), ipNetStrings(cross.ExcludedIPRanges)) ||
+		!stringSubset(target.ExcludedEmailAddresses, cross.ExcludedEmailAddresses) ||
+		!stringSubset(target.ExcludedURIDomains, cross.ExcludedURIDomains) {
+		return false
+	}
+	within := func(t, c []string) bool { return len(t) == 0 || (len(c) > 0 && stringSubset(c, t)) }
+	return within(ipNetStrings(target.PermittedIPRanges), ipNetStrings(cross.PermittedIPRanges)) &&
+		within(target.PermittedEmailAddresses, cross.PermittedEmailAddresses) &&
+		within(target.PermittedURIDomains, cross.PermittedURIDomains)
 }
 
 func sameExtKeyUsageSet(a, b []x509.ExtKeyUsage) bool {

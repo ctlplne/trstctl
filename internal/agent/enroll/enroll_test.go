@@ -344,3 +344,28 @@ func TestBootstrapEnrollmentRefusesColonInAgentName(t *testing.T) {
 		t.Fatalf("enrolling %q = %v, want ErrInvalidAgentIdentity", "web:01", err)
 	}
 }
+
+// C0159: an unpinned token cannot enroll a name that a registration entry
+// references; a token pinned to that name still can.
+func TestC0159UnpinnedTokenRefusedForEntryAgentName(t *testing.T) {
+	a, err := enroll.NewAuthority("cp", enroll.NewMemoryTokenStore(),
+		enroll.WithPinRequiredNames(func(_ context.Context, tenant, name string) (bool, error) {
+			return tenant == tenantA && name == "entry-agent", nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tok, _ := a.IssueBootstrapToken(ctx, tenantA, "")
+	if _, err := a.EnrollBootstrap(ctx, tok, newCSR(t, "entry-agent")); !errors.Is(err, enroll.ErrBadToken) {
+		t.Fatalf("unpinned token for entry agent = %v, want ErrBadToken", err)
+	}
+	tok, _ = a.IssueBootstrapToken(ctx, tenantA, "")
+	if _, err := a.EnrollBootstrap(ctx, tok, newCSR(t, "other-agent")); err != nil {
+		t.Fatalf("unreferenced name should enroll: %v", err)
+	}
+	tok, _ = a.IssueBootstrapToken(ctx, tenantA, "entry-agent")
+	if _, err := a.EnrollBootstrap(ctx, tok, newCSR(t, "entry-agent")); err != nil {
+		t.Fatalf("pinned token should enroll: %v", err)
+	}
+}

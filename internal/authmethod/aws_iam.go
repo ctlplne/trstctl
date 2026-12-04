@@ -149,24 +149,13 @@ func validateAWSIAMProof(raw []byte, serverID string, now time.Time) (awsIAMProo
 		if !ok || !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 ") {
 			return awsIAMProof{}, fmt.Errorf("STS authorization header is missing")
 		}
-		signatureFields, signedHeaderFields := 0, 0
-		for _, part := range strings.Split(strings.TrimPrefix(auth, "AWS4-HMAC-SHA256 "), ",") {
-			name, value, found := strings.Cut(strings.TrimSpace(part), "=")
-			if !found {
-				continue
-			}
-			switch name {
-			case "SignedHeaders":
-				signedHeaderFields++
-				signedHeaders = value
-			case "Signature":
-				signatureFields++
-				signature = value
-			}
+		// C0388: parse the header strictly and in full, so trstctl and STS can
+		// only ever read the same Credential, SignedHeaders and Signature.
+		fields := awsAuthorizationPattern.FindStringSubmatch(auth)
+		if fields == nil {
+			return awsIAMProof{}, fmt.Errorf("STS authorization header is not exactly Credential, SignedHeaders and Signature")
 		}
-		if signatureFields != 1 || signedHeaderFields != 1 {
-			return awsIAMProof{}, fmt.Errorf("STS authorization signature fields are missing or repeated")
-		}
+		signedHeaders, signature = fields[2], fields[3]
 		date, ok = singleAWSHeader(signed.Headers, "X-Amz-Date")
 		if !ok || !awsSignedHeader(signedHeaders, "x-amz-date") {
 			return awsIAMProof{}, fmt.Errorf("signed STS request date is missing")
@@ -182,6 +171,13 @@ func validateAWSIAMProof(raw []byte, serverID string, now time.Time) (awsIAMProo
 	}
 	return awsIAMProof{signature: signature, expires: issued.Add(window)}, nil
 }
+
+// awsAuthorizationPattern is the whole header-form SigV4 Authorization value
+// (C0388): the three parameters, in order, each in the shape AWS signs, with no
+// other text anywhere.
+var awsAuthorizationPattern = regexp.MustCompile(
+	`^AWS4-HMAC-SHA256 Credential=([A-Za-z0-9]{1,128}/[0-9]{8}/[a-z0-9-]{1,32}/sts/aws4_request), ?` +
+		`SignedHeaders=([a-z0-9-]+(?:;[a-z0-9-]+)*), ?Signature=([0-9a-f]{64})$`)
 
 func singleAWSHeader(headers map[string][]string, want string) (string, bool) {
 	var value string

@@ -933,6 +933,39 @@ func (r *Repo) SubjectHasRevocationDirective(ctx context.Context, tenantID, subj
 	return active, nil
 }
 
+// RevocationDirectiveIDsForSubjects returns the ids of the directives that name
+// any of subjectIDs, tenant scoped by RLS. The issuance worker uses it to chase
+// a credential recorded while a directive was being committed (C0284).
+func (r *Repo) RevocationDirectiveIDsForSubjects(ctx context.Context, tenantID string, subjectIDs []string) ([]string, error) {
+	if len(subjectIDs) == 0 {
+		return nil, nil
+	}
+	var out []string
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT directive_id::text FROM agent_revocation_directives
+			  WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
+			    AND subject_id = ANY($1)
+			  ORDER BY directive_id`, subjectIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("agid store: directive ids for subjects: %w", err)
+	}
+	return out, nil
+}
+
 // RevokedSubjectRecords returns the existing signed envelopes in which a
 // revoked subject was a party. The control plane derives their key fingerprints
 // from the encoded envelopes; SQL never enters the isolated signer (AN-4).

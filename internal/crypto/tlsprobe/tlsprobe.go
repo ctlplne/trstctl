@@ -18,6 +18,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -207,6 +208,10 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Result, error) {
 		MinVersion: tls.VersionTLS10,
 		MaxVersion: cfg.maxVersion,
 		NextProtos: cfg.alpn,
+	}
+	if slices.Contains(cfg.alpn, ACMETLSALPNProto) {
+		// RFC 8737 section 3: acme-tls/1 validation requires TLS 1.2 or newer.
+		tlsConfig.MinVersion = tls.VersionTLS12
 	}
 	if cfg.requiredHybridGroup {
 		tlsConfig.MinVersion = tls.VersionTLS13

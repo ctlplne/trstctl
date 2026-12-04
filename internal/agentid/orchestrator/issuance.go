@@ -87,6 +87,12 @@ type issuanceWorker struct {
 	// construction; only this signer handle stays in the control plane.
 	verdictSigner crypto.Signer
 	verdictKey    reach.VerdictKeyRef
+	// followOn runs the cascade's late-descendant pass for a directive, and
+	// directiveIDs lists the directives naming a set of subjects. Together they let
+	// an issuance that straddled a revocation's watermark get a revocation job
+	// instead of waiting for a job delivery that may never come (C0284).
+	followOn     func(ctx context.Context, tenantID, directiveID string) error
+	directiveIDs func(ctx context.Context, tenantID string, subjects []string) ([]string, error)
 }
 
 // newIssuanceWorker constructs the issuance worker and, in doing so, every previously
@@ -222,7 +228,38 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		RequestedTTL:        time.Duration(s.TTLSeconds) * time.Second,
 		PolicyAttrs:         map[string]any{"designated_class": s.DesignatedClass},
 	}
-	return w.driveChainBoundIssuance(ctx, tenantID, s, staged)
+	if err := w.driveChainBoundIssuance(ctx, tenantID, s, staged); err != nil {
+		return err
+	}
+	return w.chaseLateRevocation(ctx, tenantID, s.AgentID, preBody)
+}
+
+// chaseLateRevocation closes the issuance side of the revocation race (C0284):
+// once the credential's events are recorded, any directive that now names the
+// agent or a chain party gets its late-descendant pass, so a credential that was
+// in flight when the cascade read its watermark still receives a revocation job.
+// A failure is returned so the outbox retries; the issuance itself is idempotent
+// on the issuance id.
+func (w *issuanceWorker) chaseLateRevocation(ctx context.Context, tenantID, agentID string, body delegation.PreconditionsBody) error {
+	if w.followOn == nil || w.directiveIDs == nil {
+		return nil
+	}
+	subjects := []string{agentID}
+	for _, hop := range body.Chain {
+		subjects = append(subjects, hop.Record.DelegatorID, hop.Record.DelegateID)
+	}
+	slices.Sort(subjects)
+	subjects = slices.Compact(subjects)
+	ids, err := w.directiveIDs(ctx, tenantID, subjects)
+	if err != nil {
+		return fmt.Errorf("agentid issuance worker: list revocation directives: %w", err)
+	}
+	for _, id := range ids {
+		if err := w.followOn(ctx, tenantID, id); err != nil {
+			return fmt.Errorf("agentid issuance worker: late revocation follow-on %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // bindRequestToChainHead refuses a chain-bound request whose agent_id is not the head

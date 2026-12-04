@@ -3,6 +3,7 @@
 package orchestrator
 
 import (
+	"context"
 	"fmt"
 
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
@@ -67,6 +68,12 @@ func newHandler(d editionseam.LicensedOutboxDeps, signer crypto.Signer) (*handle
 	if err != nil {
 		return nil, err
 	}
+
+	issue.followOn = func(ctx context.Context, tenantID, directiveID string) error {
+		_, err := cascade.cascade.GenerateFollowOn(ctx, tenantID, directiveID)
+		return err
+	}
+	issue.directiveIDs = repo.RevocationDirectiveIDsForSubjects
 
 	return &handler{
 		deps:    d,

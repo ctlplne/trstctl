@@ -125,6 +125,7 @@ type Authority struct {
 	certificateBinding  ClientCertificateBinding
 	certificateRecorded CertificateRecorded
 	keyGuard            SubjectKeyGuard
+	pinRequired         PinRequiredCheck
 	ca                  CAIssuer
 	store               TokenStore
 	ttl                 time.Duration
@@ -133,6 +134,18 @@ type Authority struct {
 // SubjectKeyGuard refuses an agent key the tenant has recorded as
 // compromised (owner decision, batch 11).
 type SubjectKeyGuard func(ctx context.Context, tenantID string, spkiDER []byte) error
+
+// PinRequiredCheck reports whether name is referenced by tenant-scoped
+// authority that is keyed by agent name alone (for example a SPIFFE
+// registration entry), so only a token pinned to that name may enroll it.
+type PinRequiredCheck func(ctx context.Context, tenantID, name string) (bool, error)
+
+// WithPinRequiredNames makes EnrollBootstrap refuse an unpinned (tenant-wide)
+// token for a name the check reports (C0159). A refused bootstrap has consumed
+// its token, like an identity mismatch; a check error refuses too.
+func WithPinRequiredNames(check PinRequiredCheck) Option {
+	return func(a *Authority) { a.pinRequired = check }
+}
 
 // CertificateRecorded records the public leaf through the immutable event log
 // before enrollment returns it. previous is nil for a bootstrap certificate.
@@ -347,6 +360,15 @@ func (a *Authority) EnrollBootstrap(ctx context.Context, token []byte, csrDER []
 		}
 		if !matches {
 			return nil, ErrBadToken
+		}
+	}
+	if redeemed.AllowedIdentity == "" && a.pinRequired != nil {
+		required, err := a.pinRequired(ctx, redeemed.TenantID, name)
+		if err != nil {
+			return nil, err
+		}
+		if required {
+			return nil, fmt.Errorf("%w: this agent name is referenced by a registration entry; mint a token pinned to it", ErrBadToken)
 		}
 	}
 	if err := a.refuseAgentKey(ctx, redeemed.TenantID, csrDER); err != nil {
