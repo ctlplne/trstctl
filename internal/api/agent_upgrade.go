@@ -124,7 +124,7 @@ func (a *API) openUpgradeCampaign(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		// A68: with a publisher key pinned, the digest pin alone is refused.
-		if err := fleet.ValidateArtifactSignatures(body.Artifacts, a.agentUpgradePublisherKey); err != nil {
+		if err := fleet.ValidateArtifactSignatures(body.Artifacts, body.TargetVersion, a.agentUpgradePublisherKey); err != nil {
 			return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 		}
 		if err := fleet.ValidateSoak(body.SoakSeconds); err != nil {

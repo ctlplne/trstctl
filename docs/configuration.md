@@ -5444,7 +5444,14 @@ waited.
 `TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE`, pins the Ed25519 public key
 of whoever publishes agent builds. Opening a staged upgrade campaign requires
 this key and refuses any artifact that does not carry that publisher's signature
-over its sha256 (`artifacts[].signature`, base64). An observe-only campaign has
+(`artifacts[].signature`, base64). The signed message is six fields, each ended
+by one zero byte: `trstctl.agent-upgrade.v1`, `trstctl-agent`, the campaign's
+`target_version`, the artifact's `os` and `arch` in lower case, and its
+`sha256` in lower-case hex. A signature therefore covers one build of one
+version for one platform; the same digest under another version or platform
+label is refused, by the control plane and by the agent, which checks its own
+platform. A signature over the digest alone, the earlier form, is refused:
+re-sign published artifacts. An observe-only campaign has
 no artifacts and needs no key. Each self-upgrading agent must pin the same key
 with `--upgrade-publisher-key <pem>`; without it the agent fails at startup.
 The agent verifies the signature before fetching and the digest before staging.

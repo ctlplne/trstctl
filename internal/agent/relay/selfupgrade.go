@@ -111,7 +111,8 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 		report(ctx, ch, job, OutcomeFailed, "no artifact published for this agent's platform")
 		return false
 	}
-	if err := fleet.VerifyArtifactSignature(artifact, su.PublisherKeyDER); err != nil {
+	if err := fleet.VerifyArtifactSignature(fleet.Artifact{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: artifact.SHA256, Signature: artifact.Signature},
+		intent.TargetVersion, su.PublisherKeyDER); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: self-upgrade:", err)
 		report(ctx, ch, job, OutcomeFailed, upgradePublisherRefusal)
 		return false

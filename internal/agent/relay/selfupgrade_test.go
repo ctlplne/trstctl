@@ -55,7 +55,7 @@ func signedUpgradeArtifact(t *testing.T, artifact fleet.Artifact) (fleet.Artifac
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifact.Signature, err = fleet.SignArtifact(artifact, private)
+	artifact.Signature, err = fleet.SignArtifact(artifact, "2.0.0", private)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestSelfUpgradeRequiresThePublisherSignatureWhenAKeyIsPinned(t *testing.T) 
 		t.Fatal("an unsigned artifact replaced the running binary")
 	}
 
-	signature, err := fleet.SignArtifact(artifact, privPEM)
+	signature, err := fleet.SignArtifact(artifact, "3.0.0", privPEM)
 	if err != nil {
 		t.Fatal(err)
 	}

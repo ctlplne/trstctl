@@ -4746,7 +4746,9 @@ than sending an operator looking for a credential that was never there.
   verification is "the agent reports the target version and has been seen
   since" and nothing is pushed; the console says which mode a campaign is in.
   The artifact sha256 is operator-supplied and pins the downloaded bytes. A
-  staged campaign also requires a publisher Ed25519 signature over that digest:
+  staged campaign also requires a publisher Ed25519 signature that names the
+  product, the target version, the platform and that digest, so a signature
+  for one build cannot be reused under another version or platform:
   the control plane must pin `agent_channel.upgrade_publisher_key_file`, and
   every self-upgrading agent must pin the publisher's public key with
   `--upgrade-publisher-key`. Without the control-plane key, an artifact campaign

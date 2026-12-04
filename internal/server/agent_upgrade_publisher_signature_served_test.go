@@ -28,7 +28,7 @@ func signedUpgradeFixture(t *testing.T) (func(*Deps), func(string, string) map[s
 	artifact := func(url, digest string) map[string]any {
 		t.Helper()
 		a := fleet.Artifact{OS: "linux", Arch: "amd64", URL: url, SHA256: digest}
-		signature, err := fleet.SignArtifact(a, private)
+		signature, err := fleet.SignArtifact(a, "2.0.0", private) // every fixture campaign targets 2.0.0
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestServedUpgradeCampaignRequiresThePublisherSignatureWhenAKeyIsPinned(t *t
 	if status, body := open("a68-unsigned", []map[string]any{artifact}); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "publisher") {
 		t.Fatalf("unsigned artifact with a pinned publisher key: status %d body %s; want 422 naming the publisher signature", status, body)
 	}
-	signature, err := fleet.SignArtifact(fleet.Artifact{OS: "linux", Arch: "amd64", URL: "https://mirror.example.test/trstctl-agent", SHA256: strings.Repeat("ab", 32)}, privPEM)
+	signature, err := fleet.SignArtifact(fleet.Artifact{OS: "linux", Arch: "amd64", URL: "https://mirror.example.test/trstctl-agent", SHA256: strings.Repeat("ab", 32)}, "9.9.9", privPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
