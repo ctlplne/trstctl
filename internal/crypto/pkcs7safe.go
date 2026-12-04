@@ -20,6 +20,7 @@ package crypto
 // error instead of crashing the process. The parser must not panic on any input.
 
 import (
+	"crypto"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -72,4 +73,40 @@ func safeVerifyWithChain(p7 *pkcs7.PKCS7, pool *x509.CertPool) (err error) {
 		}
 	}()
 	return p7.VerifyWithChainAtTime(pool, cmsVerifyNow())
+}
+
+// safeVerifyPKCS7 runs p7.Verify and converts a decoder panic into the
+// sentinel, so a hostile CMS cannot panic a worker (C0149, C0478).
+func safeVerifyPKCS7(p7 *pkcs7.PKCS7) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("crypto: PKCS#7 verify panic", "panic", fmt.Sprint(r))
+			err = errPKCS7Panic
+		}
+	}()
+	return p7.Verify()
+}
+
+// safeDecryptPKCS7 runs env.Decrypt and converts a panic into the sentinel
+// (C0149, C0478).
+func safeDecryptPKCS7(env *pkcs7.PKCS7, cert *x509.Certificate, key crypto.PrivateKey) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("crypto: PKCS#7 decrypt panic", "panic", fmt.Sprint(r))
+			out, err = nil, errPKCS7Panic
+		}
+	}()
+	return env.Decrypt(cert, key)
+}
+
+// safeEncryptPKCS7 runs the library encrypt (reply to a requester certificate
+// chosen by the peer) and converts a panic into the sentinel (C0149).
+func safeEncryptPKCS7(content []byte, recipients []*x509.Certificate) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("crypto: PKCS#7 encrypt panic", "panic", fmt.Sprint(r))
+			out, err = nil, errPKCS7Panic
+		}
+	}()
+	return pkcs7.Encrypt(content, recipients)
 }

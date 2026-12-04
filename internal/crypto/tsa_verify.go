@@ -130,7 +130,7 @@ func VerifyTimeStampToken(der, tsaCertDER []byte, expected TSTInfoParams) error 
 	// The exact signer has already passed the caller's chain/profile checks.
 	// Verify checks its actual CMS signature and messageDigest, not containment
 	// of certificate or imprint bytes in an otherwise unauthenticated blob.
-	if err := p7.Verify(); err != nil {
+	if err := safeVerifyPKCS7(p7); err != nil {
 		return fmt.Errorf("crypto: timestamp CMS signature is invalid: %w", err)
 	}
 	info, err := parseVerifiedTimestampInfo(content, signer)

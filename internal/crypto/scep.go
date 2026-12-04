@@ -108,7 +108,7 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if public.N.BitLen() < 2048 {
 		return nil, errors.New("scep: signer RSA key requires at least 2048 bits")
 	}
-	if err := p7.Verify(); err != nil {
+	if err := safeVerifyPKCS7(p7); err != nil {
 		return nil, fmt.Errorf("scep: verify pkiMessage signature: %w", err)
 	}
 
@@ -147,7 +147,7 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse pkcsPKIEnvelope: %w", err)
 	}
-	csrDER, err := env.Decrypt(raCert, raKey)
+	csrDER, err := safeDecryptPKCS7(env, raCert, raKey)
 	if err != nil {
 		return nil, fmt.Errorf("scep: decrypt pkcsPKIEnvelope: %w", err)
 	}
@@ -258,7 +258,7 @@ func ParseSCEPResponse(replyDER, recipientCertDER, recipientKeyPKCS8 []byte) ([]
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse CertRep: %w", err)
 	}
-	if err := p7.Verify(); err != nil {
+	if err := safeVerifyPKCS7(p7); err != nil {
 		return nil, fmt.Errorf("scep: verify CertRep signature: %w", err)
 	}
 	var status string
@@ -280,7 +280,7 @@ func ParseSCEPResponse(replyDER, recipientCertDER, recipientKeyPKCS8 []byte) ([]
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse reply envelope: %w", err)
 	}
-	inner, err := env.Decrypt(recipientCert, recipientKey)
+	inner, err := safeDecryptPKCS7(env, recipientCert, recipientKey)
 	if err != nil {
 		return nil, fmt.Errorf("scep: decrypt reply: %w", err)
 	}
@@ -301,7 +301,7 @@ func encryptSCEPEnvelope(content []byte, recipients []*x509.Certificate) ([]byte
 		pkcs7.ContentEncryptionAlgorithm = previous
 	}()
 
-	return pkcs7.Encrypt(content, recipients)
+	return safeEncryptPKCS7(content, recipients)
 }
 
 func rsaKeyFromPKCS8(pkcs8 []byte) (*rsa.PrivateKey, error) {

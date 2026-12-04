@@ -705,8 +705,14 @@ func (s *Server) runBounded(ctx context.Context, fn func(context.Context) ([]byt
 	}); err != nil {
 		return nil, bulkhead.ErrRejected
 	}
-	r := <-done
-	return r.der, r.err
+	// C0149: a caller that is gone stops waiting; done is buffered so the
+	// worker never blocks delivering.
+	select {
+	case r := <-done:
+		return r.der, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Server) runServerKeygenBounded(ctx context.Context, fn func(context.Context) (ServerKeygenResult, error)) (ServerKeygenResult, error) {
