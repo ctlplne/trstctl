@@ -6,7 +6,7 @@
     "base_url_input": "trstctl_url",
     "authorization": "Bearer <API token>",
     "tenant_header": "X-Tenant-ID",
-    "scopes": ["certs:read", "certs:issue", "identities:write", "secrets:read", "secrets:write", "discovery:write"]
+    "scopes": ["certs:read", "certs:revoke", "identities:write", "secrets:write", "decoys:read", "decoys:write", "discovery:write"]
   },
   "playbooks": [
     "playbooks/revoke-compromised-certificate.json",

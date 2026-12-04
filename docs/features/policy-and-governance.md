@@ -54,7 +54,8 @@ with a retryable `503`; retry after event-log health is restored.
 
 **Status:** served on the issuance path when `ca.policy.enabled`: the gate runs on every
 issue/deploy/revoke transition, the RA scope split (`certs:request` ≠ `certs:issue`)
-stops a requester from self-issuing, and `ca.policy.require_approval` requires a distinct
+stops a requester from self-issuing (revoking needs `certs:revoke`, which `certs:issue`
+includes, so a response tool can revoke without issuing), and `ca.policy.require_approval` requires a distinct
 approver — self-approval is rejected.
 
 Approvals count people, not token names. `POST /api/v1/access/api-tokens` mints only

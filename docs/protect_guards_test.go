@@ -2560,7 +2560,8 @@ func TestSecurityPostureStrengthGuardsStayRequired(t *testing.T) {
 	}
 	gateGo := read(t, "../internal/api/gate.go")
 	for _, want := range []string{
-		"p.Can(authz.CertsIssue, target)",
+		"privileged && !p.Can(required, target)", // certs:issue to issue, certs:revoke to revoke (N0083)
+		"return authz.CertsRevoke\n\t}\n\treturn authz.CertsIssue",
 		"http.StatusForbidden",
 		"denied by policy",
 		"dual control required",

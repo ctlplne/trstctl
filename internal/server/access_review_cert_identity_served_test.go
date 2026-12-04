@@ -121,10 +121,11 @@ func TestServedAccessReviewRevokesCertificatesAndIdentitiesQ1L1(t *testing.T) {
 		t.Fatalf("reviewed identity certificate revocation: certificate=%+v err=%v", identityCert, err)
 	}
 
-	// The reviewer without certs:issue revokes nothing.
+	// The reviewer without certs:revoke (or certs:issue, which includes it)
+	// revokes nothing; the gate names the permission revocation needs (N0083).
 	refused := decide(carol, refusing.ID, refusedItem, "q1l1-refused")
-	if refused.RevocationStatus != "manual" || !strings.Contains(refused.RevocationDetail, "certs:issue") {
-		t.Fatalf("a reviewer the gate refuses = %+v; want manual naming certs:issue", refused)
+	if refused.RevocationStatus != "manual" || !strings.Contains(refused.RevocationDetail, "certs:revoke") {
+		t.Fatalf("a reviewer the gate refuses = %+v; want manual naming certs:revoke", refused)
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/certificates/"+refusedCert, issuer, nil)
 	var stillValid struct {

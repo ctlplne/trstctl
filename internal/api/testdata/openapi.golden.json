@@ -82029,8 +82029,8 @@
         "summary": "Revoke exact certificates or explicitly selected lifecycle identities",
         "x-trstctl-also-requires": [
           {
-            "permission": "certs:issue",
-            "when": "the request selects exact certificates (certificate_ids); without it the revocation is refused with 403"
+            "permission": "certs:revoke",
+            "when": "the request selects exact certificates (certificate_ids); without it the revocation is refused with 403 (certs:issue includes it)"
           }
         ],
         "x-trstctl-permission": "identities:write"
@@ -108888,7 +108888,7 @@
           }
         ],
         "summary": "List planted decoy credentials without bearer values",
-        "x-trstctl-permission": "secrets:read"
+        "x-trstctl-permission": "decoys:read"
       },
       "post": {
         "operationId": "createHoneyToken",
@@ -108954,7 +108954,7 @@
           }
         ],
         "summary": "Plant an inert decoy API bearer and reveal its value once",
-        "x-trstctl-permission": "secrets:write",
+        "x-trstctl-permission": "decoys:write",
         "x-trstctl-sensitive-response": true
       }
     },
@@ -109020,7 +109020,7 @@
           }
         ],
         "summary": "List AWS IAM decoys without their secret access keys",
-        "x-trstctl-permission": "secrets:read"
+        "x-trstctl-permission": "decoys:read"
       },
       "post": {
         "operationId": "createAWSHoneyToken",
@@ -109086,7 +109086,7 @@
           }
         ],
         "summary": "Create an explicitly denied AWS IAM bait key and reveal its secret once",
-        "x-trstctl-permission": "secrets:write",
+        "x-trstctl-permission": "decoys:write",
         "x-trstctl-sensitive-response": true
       }
     },
@@ -109134,7 +109134,7 @@
           }
         ],
         "summary": "List operator-configured AWS decoy accounts and CloudTrail coverage",
-        "x-trstctl-permission": "secrets:read"
+        "x-trstctl-permission": "decoys:read"
       }
     },
     "/api/v1/secrets/honeytokens/aws/preview": {
@@ -109191,7 +109191,7 @@
           }
         ],
         "summary": "Review exact AWS decoy IAM effects and CloudTrail coverage without remote calls",
-        "x-trstctl-permission": "secrets:write"
+        "x-trstctl-permission": "decoys:write"
       }
     },
     "/api/v1/secrets/honeytokens/aws/{id}": {
@@ -109249,7 +109249,7 @@
           }
         ],
         "summary": "Inspect IAM bait status, regional CloudTrail coverage, and observed use",
-        "x-trstctl-permission": "secrets:read"
+        "x-trstctl-permission": "decoys:read"
       }
     },
     "/api/v1/secrets/honeytokens/aws/{id}/rearm": {
@@ -109316,7 +109316,7 @@
           }
         ],
         "summary": "Rearm a triggered AWS decoy while preserving incident history",
-        "x-trstctl-permission": "secrets:write"
+        "x-trstctl-permission": "decoys:write"
       }
     },
     "/api/v1/secrets/honeytokens/aws/{id}/retire": {
@@ -109383,7 +109383,7 @@
           }
         ],
         "summary": "Queue IAM key deletion and verify completion from the lease receipt",
-        "x-trstctl-permission": "secrets:write"
+        "x-trstctl-permission": "decoys:write"
       }
     },
     "/api/v1/secrets/honeytokens/databases": {
@@ -110294,7 +110294,7 @@
           }
         ],
         "summary": "Investigate a decoy credential and its first trigger",
-        "x-trstctl-permission": "secrets:read"
+        "x-trstctl-permission": "decoys:read"
       }
     },
     "/api/v1/secrets/honeytokens/{id}/revoke": {
@@ -110361,7 +110361,7 @@
           }
         ],
         "summary": "Retire a planted decoy bearer",
-        "x-trstctl-permission": "secrets:write"
+        "x-trstctl-permission": "decoys:write"
       }
     },
     "/api/v1/secrets/kubernetes-operator": {

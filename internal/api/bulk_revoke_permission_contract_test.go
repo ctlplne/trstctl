@@ -8,7 +8,8 @@ import (
 )
 
 // N7-L1: bulk revocation needs identities:write, and selecting exact
-// certificates (certificate_ids) also needs certs:issue; the handler refuses
+// certificates (certificate_ids) also needs certs:revoke (N0083; certs:issue
+// includes it); the handler refuses
 // that request with 403 otherwise. The served contract named only
 // identities:write, so a client given just that permission could not tell
 // why its exact-certificate revocation was refused.
@@ -22,9 +23,9 @@ func TestBulkRevokeContractNamesCertsIssueForExactCertificatesN7L1(t *testing.T)
 	for _, raw := range also {
 		entry := asMap(raw)
 		when, _ := entry["when"].(string)
-		if entry["permission"] == "certs:issue" && strings.Contains(when, "certificate_ids") {
+		if entry["permission"] == "certs:revoke" && strings.Contains(when, "certificate_ids") {
 			return
 		}
 	}
-	t.Fatalf("bulk revoke does not say exact certificates also need certs:issue: %v", op["x-trstctl-also-requires"])
+	t.Fatalf("bulk revoke does not say exact certificates also need certs:revoke: %v", op["x-trstctl-also-requires"])
 }

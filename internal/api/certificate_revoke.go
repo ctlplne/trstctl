@@ -50,15 +50,15 @@ func (a *API) revokeSelectedCertificates(w http.ResponseWriter, ctx context.Cont
 }
 
 // revokeCertificatesAs revokes exact certificates as principal, through the
-// certificate's own gate (certs:issue, ABAC, policy and dual control) and its
+// certificate's own gate (certs:revoke, ABAC, policy and dual control) and its
 // issuing authority. It writes no response, so an access review's decision
 // (Q1-L1) runs the same revocation an operator's request does. A gate denial
 // is a *gateError.
 func (a *API) revokeCertificatesAs(ctx context.Context, tenantID, commandKey, route string, principal authz.Principal, request bulkRevokeRequest) (orchestrator.BulkRevokeResult, error) {
 	// Require mutation authority even if every supplied ID is absent. Per-object
 	// policy and approval checks below still narrow this coarse permission.
-	if !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
-		return orchestrator.BulkRevokeResult{}, &gateError{status: http.StatusForbidden, detail: "certificate revocation requires certs:issue authority"}
+	if !principal.Can(authz.CertsRevoke, authz.Scope{TenantID: tenantID}) {
+		return orchestrator.BulkRevokeResult{}, &gateError{status: http.StatusForbidden, detail: "certificate revocation requires certs:revoke authority"}
 	}
 	if len(request.IDs) != 0 || len(request.IdentityIDs) != 0 || request.OwnerID != "" || request.IssuerID != "" || request.Kind != "" || request.Status != "" {
 		return orchestrator.BulkRevokeResult{}, errStatus(http.StatusBadRequest, "certificate_ids selects exact certificates; do not mix it with identity ids or identity criteria")

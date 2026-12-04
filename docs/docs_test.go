@@ -2999,8 +2999,11 @@ func TestDesign001FirstCertificateDocsMatchServedRAGate(t *testing.T) {
 	if !strings.Contains(bootstrap, "certs:issue is INTENTIONALLY withheld") {
 		t.Error("DESIGN-001: bootstrap token code should still document that certs:issue is withheld")
 	}
-	if !strings.Contains(gate, "!p.Can(authz.CertsIssue") {
-		t.Error("DESIGN-001: served issue/revoke gate should still require certs:issue")
+	// Issuing needs certs:issue; revoking needs certs:revoke, which certs:issue
+	// includes (N0083).
+	if !strings.Contains(gate, "privileged && !p.Can(required, target)") ||
+		!strings.Contains(gate, "return authz.CertsRevoke\n\t}\n\treturn authz.CertsIssue") {
+		t.Error("DESIGN-001: served issue/revoke gate should still require certs:issue to issue and certs:revoke to revoke")
 	}
 }
 

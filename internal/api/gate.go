@@ -269,12 +269,13 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 
 	permission := permissionForPolicyAction(action)
 
-	// (1) RA separation: certs:issue is required to issue or revoke. The requester
-	// scope (certs:request) is deliberately insufficient — a requester cannot
+	// (1) RA separation: certs:issue is required to issue and certs:revoke
+	// (which certs:issue includes) to revoke. The requester scope
+	// (certs:request) is deliberately insufficient — a requester cannot
 	// self-issue (SEC-002, RED-004).
-	if privileged && !p.Can(authz.CertsIssue, target) {
+	if required := privilegedPermission(action); privileged && !p.Can(required, target) {
 		return nil, &gateError{status: http.StatusForbidden,
-			detail: "forbidden: a privileged " + string(action) + " requires the " + string(authz.CertsIssue) + " authority (the requester scope cannot self-issue)"}
+			detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
 	}
 
 	// (2) ABAC deny overlay. RBAC has allowed the principal; ABAC can only narrow
@@ -370,6 +371,17 @@ func gateWithProfileApproval(g MutationGate, req orchestrator.ProfileApprovalReq
 	return g
 }
 
+// privilegedPermission is the RBAC permission a privileged transition needs:
+// revoking needs certs:revoke alone (N0083), issuing needs certs:issue.
+func privilegedPermission(action policy.Action) authz.Permission {
+	if action == policy.ActionRevoke {
+		return authz.CertsRevoke
+	}
+	return authz.CertsIssue
+}
+
+// permissionForPolicyAction is the permission named in ABAC input. Revocation
+// keeps certs:issue there so deny rules written for it still apply.
 func permissionForPolicyAction(action policy.Action) authz.Permission {
 	switch action {
 	case policy.ActionIssue, policy.ActionRevoke:

@@ -9628,9 +9628,11 @@ as plain HTTP calls against trstctl's API (revoke a compromised certificate, rot
 leaked stored secret and resolve its finding, retire a triggered honeytoken), with
 the API scopes its token needs. `TestServedSOARPlaybookPackN7` checks every step
 against the served OpenAPI document and runs every playbook against the served API
-with a token holding only the pack's scopes; running them found that certificate
-revocation needs `certs:issue` beside the route's declared `identities:write`, which
-the pack's scopes now carry. A playbook stops where a SOAR would when a step's status
+with a token holding only the pack's scopes. Certificate revocation needs
+`certs:revoke` beside the route's declared `identities:write`, and the honeytoken
+steps need `decoys:read` and `decoys:write`, so the pack's token holds neither
+`certs:issue` (issuance and approval review) nor `secrets:read` (every stored value)
+(N0083). A playbook stops where a SOAR would when a step's status
 or assert says no, and the test exercises that refusal (N7-L2): the honeytoken
 playbook run on a bait nobody has used stops at its read step and the bait stays
 active; on a triggered bait it retires it.

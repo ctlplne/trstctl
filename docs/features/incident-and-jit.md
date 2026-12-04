@@ -1173,7 +1173,9 @@ revoke one that has). Every mutating step's `Idempotency-Key` is built from its
 inputs, so a retried step or a second run gets trstctl's first answer. The pack is
 checked against the served OpenAPI document (operation, method, path, the permission
 among the pack's scopes) and each playbook runs against the served API with a token
-holding only those scopes. Status: served (vendor-neutral pack; a vendor's own
+holding only those scopes. The scopes are narrow: `certs:revoke` revokes without
+issuing or reviewing approvals, and `decoys:read`/`decoys:write` read and retire
+decoy credentials without reading stored secret values (N0083). Status: served (vendor-neutral pack; a vendor's own
 playbook format is a separate, approved integration).
 
 ### In the console

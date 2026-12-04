@@ -123,6 +123,10 @@ const (
 	ProfilesWrite Permission = "profiles:write"
 	CertsRequest  Permission = "certs:request"
 	CertsIssue    Permission = "certs:issue"
+	// CertsRevoke revokes certificates without the authority to issue them or
+	// to review approvals, so a response integration can hold revocation alone
+	// (N0083). CertsIssue includes it.
+	CertsRevoke Permission = "certs:revoke"
 
 	// Managed-key (BYOK/HSM) lifecycle permissions (CRYPTO-005 / EXC-CRYPTO-01).
 	// KeysRead lists managed keys; KeysWrite drives the remote-custody lifecycle
@@ -178,6 +182,11 @@ const (
 	// and nothing else: it reads nothing and changes no configuration, so a
 	// leaked webhook token reports events and does no more.
 	DecoyEventsReport Permission = "decoys:events.report"
+	// DecoysRead and DecoysWrite read and retire planted decoy credentials
+	// without reading or writing real secret values (N0083). SecretsRead
+	// includes DecoysRead and SecretsWrite includes DecoysWrite.
+	DecoysRead  Permission = "decoys:read"
+	DecoysWrite Permission = "decoys:write"
 	// OperationsPlatformRead reads exact process-wide counters, such as the
 	// worker-pool bulkheads, that every tenant shares (C0340). A tenant that
 	// lacks it sees only coarse pressure bands. It is separate from AccessRead
@@ -204,8 +213,8 @@ func allResourcePermissions() []Permission {
 		IncidentsRead, IncidentsWrite, IncidentsGameDay, PrivateEgress, CapabilitiesRead, ChangesWrite,
 		AccessRead, AccessWrite, AccessApprove, AccessTargetsWrite, AccessRoleAssign, AccessBundleRun,
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport,
-		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue,
-		SecretsRead, SecretsWrite, DecoyEventsReport,
+		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke,
+		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
 		KeysRead, KeysWrite, KeysApprove, OperationsPlatformRead,
 	}
 }
@@ -226,13 +235,29 @@ type Role struct {
 }
 
 // Allows reports whether the role grants the permission (Wildcard grants all).
-// AccessWrite includes AccessSessionsOpen: requesting one's own sessions was
-// always part of it, and the narrower permission only splits it out.
+// A broader permission includes the narrower one split out of it, so roles
+// granted before the split keep what they could do: AccessWrite includes
+// AccessSessionsOpen, CertsIssue includes CertsRevoke, SecretsRead includes
+// DecoysRead and SecretsWrite includes DecoysWrite (N0083).
 func (r Role) Allows(p Permission) bool {
 	for _, have := range r.Permissions {
-		if have == Wildcard || have == p || (have == AccessWrite && p == AccessSessionsOpen) {
+		if have == Wildcard || have == p || includes(have, p) {
 			return true
 		}
+	}
+	return false
+}
+
+func includes(have, p Permission) bool {
+	switch have {
+	case AccessWrite:
+		return p == AccessSessionsOpen
+	case CertsIssue:
+		return p == CertsRevoke
+	case SecretsRead:
+		return p == DecoysRead
+	case SecretsWrite:
+		return p == DecoysWrite
 	}
 	return false
 }

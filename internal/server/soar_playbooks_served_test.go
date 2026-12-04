@@ -309,12 +309,16 @@ func TestServedSOARPlaybookPackN7(t *testing.T) {
 	}
 
 	// N0083: the pack asks for exactly the permissions its steps use, no more.
+	// certs:revoke is the step's documented x-trstctl-also-requires, not its
+	// x-trstctl-permission. The pack holds neither certs:issue nor secrets:read.
 	for _, scope := range pack.API.Scopes {
-		// certs:issue is the one scope the documented permission of a step
-		// does not show: revokeCertificatesAs also demands it in its handler
-		// (N0083 remains until a revoke permission exists).
-		if !needed[scope] && scope != "certs:issue" {
+		if !needed[scope] && scope != "certs:revoke" {
 			t.Errorf("N0083: the pack's scope %s is used by no playbook step", scope)
+		}
+	}
+	for _, broad := range []string{"certs:issue", "secrets:read"} {
+		if slices.Contains(pack.API.Scopes, broad) {
+			t.Errorf("N0083: the pack asks for %s; revocation and decoy reads have narrower permissions", broad)
 		}
 	}
 
