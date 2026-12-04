@@ -3774,6 +3774,7 @@
 
 
 
+- A replayed older workload attester trust-source event no longer restores superseded keys, roots or pins: each trust source records the sequence of the newest event applied to it (migration 0545). (M0066)
 - The Go, Python, TypeScript and Java SDKs refuse a secret name with an empty, `.`, `..`, backslash or control segment before sending any request, and the Go SDK no longer follows a redirect on secret delete. (N0077, N0080)
 - Crypto-risk and crypto-readiness CSV exports neutralize a formula-looking segment after every `;` in a cell, not only at the start of the field. (C0424)
 - DKIM verification builds the signature-with-`b=`-removed header in linear time, so a header with many empty tags no longer costs quadratic CPU. (N0173)

@@ -1138,6 +1138,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	545: true, // TestMigrationDataContentBackfills/0545_attester_trust_sources_start_at_sequence_zero
 	544: true, // TestMigrationDataContentBackfills/0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved
 	543: true, // TestMigrationDataContentBackfills/0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings
 	539: true, // TestMigrationDataContentBackfills/0539_discovery_sources_start_without_preparation_authority
@@ -2576,6 +2577,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0545_attester_trust_sources_start_at_sequence_zero", testMigration0545AttesterTrustSourcesStartAtSequenceZero)
 	t.Run("0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved", testMigration0544SPIFFEUpstreamJWTKeysStartUnattributedAndUnserved)
 	t.Run("0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings", testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBindings)
 	t.Run("0539_discovery_sources_start_without_preparation_authority", testMigration0539DiscoverySourcesStartWithoutPreparationAuthority)
@@ -3629,6 +3631,39 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0094_crypto_asset_projection_order_defaults", testMigration0094CryptoAssetProjectionOrderDefaults)
 	t.Run("0136_fleet_reissuance_cursor_defaults", testMigration0136FleetReissuanceCursorDefaults)
 	t.Run("0137_relay_external_pollers", testMigration0137RelayExternalPollers)
+}
+
+// 0545 (M0066): existing trust sources keep their content and start at
+// sequence zero, so the first event applied after the upgrade is never taken
+// for a replay.
+func testMigration0545AttesterTrustSourcesStartAtSequenceZero(t *testing.T) {
+	const stable = `SELECT tenant_id::text, id::text, name, method, issuer, audience,
+			enabled::text, rotation_version::text, created_at::text, updated_at::text
+		FROM workload_attester_trust_sources ORDER BY 1, 2`
+	runPopulatedDefaultMigrationHarness(t, 545, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO workload_attester_trust_sources
+					(id, tenant_id, name, method, issuer, audience, enabled, created_at, updated_at)
+					VALUES ($1,$2,$3,'k8s_sat','https://kubernetes.default.svc','trstctl',true,
+						'2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')`,
+					fmt.Sprintf("00000000-0000-4000-8545-%012d", i+1), tenantID,
+					fmt.Sprintf("pre-0545-%d", i)); err != nil {
+					t.Fatalf("seed attester trust source for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var sources, atZero int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE last_event_sequence = 0)
+				FROM workload_attester_trust_sources WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).
+				Scan(&sources, &atZero); err != nil {
+				t.Fatal(err)
+			}
+			if sources != want || atZero != want {
+				t.Fatalf("0545 sources=%d at sequence zero=%d, want %d of each", sources, atZero, want)
+			}
+		})
 }
 
 func testMigration0511LegacyAttesterTrustRequiresAdminReview(t *testing.T) {

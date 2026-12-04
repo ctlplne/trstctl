@@ -8780,6 +8780,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.Name == "" || pl.Method == "" {
 			return fmt.Errorf("projections: %s requires id, name, and method", e.Type)
 		}
+		// M0066: an older event replayed after a newer one changes nothing.
+		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
+			return err
+		}
 		if err := p.store.ApplyWorkloadAttesterTrustSourceUpsertedTx(ctx, tx, store.WorkloadAttesterTrustSource{
 			ID: pl.ID, TenantID: e.TenantID, Name: pl.Name, Method: pl.Method,
 			Issuer: pl.Issuer, Audience: pl.Audience, JWKS: pl.JWKS,
@@ -8792,6 +8796,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}); err != nil {
 			return err
 		}
+		if err := p.store.MarkWorkloadAttesterTrustSourceSequenceTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil {
+			return err
+		}
 		return p.store.CompleteWorkloadAttesterTrustCommandTx(ctx, tx, pl.ID, e)
 	case EventWorkloadAttesterTrustSourceRotated:
 		var pl WorkloadAttesterTrustSourceRotated
@@ -8801,11 +8808,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.RotationVersion <= 0 {
 			return fmt.Errorf("projections: %s requires id and positive rotation_version", e.Type)
 		}
+		// M0066: an older event replayed after a newer one changes nothing.
+		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
+			return err
+		}
 		if err := p.store.ApplyWorkloadAttesterTrustSourceRotatedTx(ctx, tx, store.WorkloadAttesterTrustSource{
 			ID: pl.ID, TenantID: e.TenantID, Issuer: pl.Issuer, Audience: pl.Audience,
 			JWKS: pl.JWKS, RootCertsPEM: pl.RootCertsPEM, ExpectedNonceBase64: pl.ExpectedNonceBase64,
 			RotationVersion: pl.RotationVersion,
 		}, e.Time); err != nil {
+			return err
+		}
+		if err := p.store.MarkWorkloadAttesterTrustSourceSequenceTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil {
 			return err
 		}
 		return p.store.CompleteWorkloadAttesterTrustCommandTx(ctx, tx, pl.ID, e)
@@ -8817,7 +8831,14 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" {
 			return fmt.Errorf("projections: %s requires id", e.Type)
 		}
+		// M0066: an older event replayed after a newer one changes nothing.
+		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
+			return err
+		}
 		if err := p.store.ApplyWorkloadAttesterTrustSourceRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.Reason, e.Time); err != nil {
+			return err
+		}
+		if err := p.store.MarkWorkloadAttesterTrustSourceSequenceTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil {
 			return err
 		}
 		return p.store.CompleteWorkloadAttesterTrustCommandTx(ctx, tx, pl.ID, e)
@@ -8828,6 +8849,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if pl.ID == "" {
 			return fmt.Errorf("projections: %s requires id", e.Type)
+		}
+		// M0066: an older event replayed after a newer one changes nothing.
+		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
+			return err
 		}
 		dependent, err := p.store.WorkloadAttesterTrustSourceHasSecretSyncDependentsTx(ctx, tx, e.TenantID, pl.ID)
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -465,4 +466,47 @@ func scanEffectiveWorkloadAttesterTrustSource(row pgx.Row, ts *WorkloadAttesterT
 		&ts.RevokedReason, &ts.RotationVersion, &ts.LastRotatedAt, &ts.CreatedAt,
 		&ts.UpdatedAt, &ts.SelfAuthenticating, &ts.AllowedOwners, &ts.AllowedOwnerIDs,
 		&ts.AllowedRepositoryIDs, &ts.AllowedAccounts, &ts.ConfiguredEnabled, &ts.AdminReviewRequired, &ts.AuthorityPending)
+}
+
+// WorkloadAttesterTrustEventStaleTx reports whether a trust-source event is
+// older than what the read model already holds: the row was written by a
+// later event, or a later event deleted it. The projector skips such an
+// event, so a replay never restores superseded keys, roots or pins (M0066).
+// It takes the source's lock first; the caller applies and marks the event in
+// the same transaction.
+func (s *Store) WorkloadAttesterTrustEventStaleTx(ctx context.Context, tx pgx.Tx, tenantID, id string, sequence uint64) (bool, error) {
+	if sequence == 0 || sequence > math.MaxInt64 {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"workload-attester-trust-source:id:"+id); err != nil {
+		return false, err
+	}
+	var last int64
+	err := tx.QueryRow(ctx, `SELECT last_event_sequence FROM workload_attester_trust_sources
+		WHERE tenant_id = $1 AND id = $2`, tenantID, id).Scan(&last)
+	if err == nil {
+		return last > int64(sequence), nil // #nosec G115 -- bounded above (CWE-190)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	var deletedLater bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workload_attester_trust_commands
+		WHERE tenant_id = $1 AND source_id = $2 AND status = 'completed'
+		  AND event_type = 'workload.attester_trust_source.deleted' AND projected_sequence > $3)`,
+		tenantID, id, int64(sequence)).Scan(&deletedLater) // #nosec G115 -- bounded above (CWE-190)
+	return deletedLater, err
+}
+
+// MarkWorkloadAttesterTrustSourceSequenceTx records the event that just wrote
+// the row.
+func (s *Store) MarkWorkloadAttesterTrustSourceSequenceTx(ctx context.Context, tx pgx.Tx, tenantID, id string, sequence uint64) error {
+	if sequence == 0 || sequence > math.MaxInt64 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE workload_attester_trust_sources
+		SET last_event_sequence = GREATEST(last_event_sequence, $3)
+		WHERE tenant_id = $1 AND id = $2`, tenantID, id, int64(sequence)) // #nosec G115 -- bounded above (CWE-190)
+	return err
 }
