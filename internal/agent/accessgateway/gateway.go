@@ -463,9 +463,18 @@ func (g *Gateway) hold(ctx context.Context, s *session) {
 	extend := time.NewTicker(g.cfg.ExtendInterval)
 	defer extend.Stop()
 	reason := "deadline"
+	// C0473: a recorded session ends when its recording is lost, so a
+	// session that must be recorded never runs on unrecorded.
+	var lost <-chan struct{}
+	if s.recorder != nil {
+		lost = s.recorder.lost
+	}
 loop:
 	for {
 		select {
+		case <-lost:
+			reason = "recording lost"
+			break loop
 		case <-ctx.Done():
 			reason = "gateway stopped"
 			break loop

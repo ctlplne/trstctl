@@ -73,10 +73,12 @@ type sessionRecorder struct {
 	// uploaded without waiting for a full chunk.
 	flushDue bool
 	done     chan struct{}
+	// lost is closed when the recording stops before the session ends.
+	lost chan struct{}
 }
 
 func newSessionRecorder(ctx context.Context, uploader RecordingUploader, job relay.Job, now func() time.Time, secrets ...[]byte) *sessionRecorder {
-	r := &sessionRecorder{start: now(), now: now, done: make(chan struct{})}
+	r := &sessionRecorder{start: now(), now: now, done: make(chan struct{}), lost: make(chan struct{})}
 	for _, s := range secrets {
 		if len(s) > 0 {
 			r.secrets = append(r.secrets, append([]byte(nil), s...))
@@ -208,6 +210,7 @@ func (r *sessionRecorder) run(ctx context.Context) {
 		r.mu.Lock()
 		if err != nil {
 			r.stopped = true
+			close(r.lost)
 			r.spool.Reset()
 			r.cond.Broadcast()
 			r.mu.Unlock()

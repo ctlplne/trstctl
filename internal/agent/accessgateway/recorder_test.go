@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -231,4 +232,35 @@ type uploaderFunc func(context.Context, int64, int, int, []byte, bool) error
 
 func (f uploaderFunc) UploadSessionRecording(ctx context.Context, job int64, attempt, seq int, chunk []byte, final bool) error {
 	return f(ctx, job, attempt, seq, chunk, final)
+}
+
+// C0473: a recorded session ends when its recorder stops for good.
+func TestC0473SessionEndsWhenItsRecorderStops(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	g, err := New(Config{Channel: &fakeChannel{}, Listener: ln, ExtendInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := uploaderFunc(func(context.Context, int64, int, int, []byte, bool) error { return ErrRecordingStopped })
+	job := relay.Job{JobID: 9, Attempt: 1}
+	rec := newSessionRecorder(context.Background(), stopped, job, time.Now)
+	s := &session{intent: SessionIntent{SessionID: "c0473", ExpiresAt: time.Now().Add(time.Hour)}, job: job, recorder: rec,
+		conns: map[net.Conn]struct{}{}, ended: make(chan struct{}), destroy: func() {}}
+	g.holdSession(t.Context(), s)
+	c := rec.connection()
+	for i := 0; i < 64; i++ {
+		c.Data(1, "out", bytes.Repeat([]byte("x"), 64<<10))
+	}
+	select {
+	case <-s.ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("session kept running after its recording stopped")
+	}
+	if s.reason != "recording lost" {
+		t.Fatalf("reason = %q", s.reason)
+	}
 }
