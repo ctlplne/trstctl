@@ -51,6 +51,11 @@ type CredentialUse struct {
 // its hourly windows are kept.
 const usageWindowRetention = 30 * 24 * time.Hour
 
+// usageSourceRetention is how long a source stays on a credential after its
+// last use. Sources older than this, measured from the credential's newest
+// use, are dropped so one credential's rows cannot grow without bound (C0113).
+const usageSourceRetention = 180 * 24 * time.Hour
+
 // CredentialUsage is a credential's first and last recorded use.
 type CredentialUsage struct {
 	Kind         string
@@ -125,6 +130,13 @@ func (s *Store) ApplyCredentialUseTx(ctx context.Context, tx pgx.Tx, u Credentia
 		    event_sequence = EXCLUDED.event_sequence
 		 WHERE credential_usage_sources.event_sequence < EXCLUDED.event_sequence`,
 		u.TenantID, u.Kind, u.CredentialID, u.SourceKind, u.Source, usedAt, seq); err != nil {
+		return err
+	}
+	// Pruned relative to this event's own time, so a rebuild prunes exactly as
+	// the live projection did.
+	if _, err := tx.Exec(ctx, `DELETE FROM credential_usage_sources
+		WHERE tenant_id = $1 AND kind = $2 AND credential_id = $3 AND last_seen_at < $4`,
+		u.TenantID, u.Kind, u.CredentialID, usedAt.Add(-usageSourceRetention)); err != nil {
 		return err
 	}
 	// Hourly windows serve API-token misuse findings; a person's sign-ins
