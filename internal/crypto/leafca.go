@@ -1224,7 +1224,7 @@ func emailInConstraints(addr string, permitted, excluded []string) error {
 		if strings.Contains(c, "@") {
 			return strings.EqualFold(addr, c)
 		}
-		return domainMatchesConstraint(addr[at+1:], c, strings.HasPrefix(c, ".") == false)
+		return domainMatchesConstraint(addr[at+1:], c, !strings.HasPrefix(c, "."))
 	}
 	for _, c := range excluded {
 		if match(c) {

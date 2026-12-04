@@ -19,7 +19,7 @@ func TestC0118ManifestDigestComesFromTheAuthenticatedRead(t *testing.T) {
 	if err := WriteAuthenticatedFullManifest(path, FullManifest{Format: fullFormatTag, Version: fullVersion}, key); err != nil {
 		t.Fatal(err)
 	}
-	onDisk, err := os.ReadFile(path)
+	onDisk, err := os.ReadFile(path) // #nosec G304 -- test reads its own tempdir path (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}

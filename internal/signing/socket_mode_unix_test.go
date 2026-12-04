@@ -242,7 +242,7 @@ func TestC0121SocketDirSharedIsRefusedNotChmodded(t *testing.T) {
 		t.Fatalf("dir mode changed to %v", info.Mode())
 	}
 	d2 := t.TempDir()
-	if err := os.Chmod(d2, 0o750); err != nil {
+	if err := os.Chmod(d2, 0o750); err != nil { // #nosec G302 -- the test needs a group-readable directory to prove it is refused (CWE-276)
 		t.Fatal(err)
 	}
 	if err := enforceExactSocketDirMode(d2, 0o700); err != nil {
@@ -263,7 +263,7 @@ func TestC0121CheckSocketOwnerRejectsNonSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	if err := checkSocketOwner(sp); err != nil {
 		t.Fatalf("own socket rejected: %v", err)
 	}

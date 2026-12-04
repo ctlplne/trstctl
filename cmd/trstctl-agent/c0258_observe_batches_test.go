@@ -15,10 +15,9 @@ import (
 )
 
 type batchReporter struct {
-	sizes   []int
-	failOn  int // 1-based call that fails; 0 never
-	calls   int
-	lastErr error
+	sizes  []int
+	failOn int // 1-based call that fails; 0 never
+	calls  int
 }
 
 func (r *batchReporter) ReportInventory(_ context.Context, _ agent.ChannelClient, _ string, f []agent.InventoryFinding) (*agent.InventoryResponse, error) {

@@ -1554,7 +1554,7 @@ func (s *service) RecordAck(ctx context.Context, tenantID string, req AckRequest
 	// event instead of growing the ledger.
 	slot := int64(0)
 	if policy.ValidityWindowSeconds > 0 {
-		width := int64(min(policy.ValidityWindowSeconds, uint64(math.MaxInt64)) / 2)
+		width := int64(min(policy.ValidityWindowSeconds, uint64(math.MaxInt64)) / 2) // #nosec G115 -- bounded to MaxInt64 by min above (CWE-190)
 		slot = time.Now().UTC().Unix() / max(width, 1)
 	}
 	ev.ID = succession.RPAckEventID(tenantID, req.IdentityID, req.Epoch, req.RelyingParty, publicKey, slot)

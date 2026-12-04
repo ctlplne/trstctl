@@ -21,7 +21,6 @@ import (
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/accessweb"
 	"trstctl.com/trstctl/internal/cloudentitlements/change"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 
@@ -2494,7 +2493,7 @@ func crlPublishedPayloads(pl CRLPublished, partBytes int) ([][]byte, error) {
 		}
 		return [][]byte{payload}, nil
 	}
-	pl.DERSHA256 = crypto.SHA256Hex(der)
+	pl.DERSHA256 = cryptoboundary.SHA256Hex(der)
 	pl.PartCount = (len(der) + partBytes - 1) / partBytes
 	out := make([][]byte, 0, pl.PartCount)
 	for i := 0; i < pl.PartCount; i++ {
@@ -7923,7 +7922,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				return err
 			}
 			whole := append(head, pl.DER...)
-			if !complete || crypto.SHA256Hex(whole) != pl.DERSHA256 {
+			if !complete || cryptoboundary.SHA256Hex(whole) != pl.DERSHA256 {
 				// A publication whose earlier parts never landed is not a CRL;
 				// the publisher appends a whole new set on its next attempt.
 				return nil
