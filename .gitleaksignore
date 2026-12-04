@@ -317,3 +317,7 @@ dbf41b9cfc7e8d448750c31f27ad433cb05e9e96:internal/server/c0004_bundle_run_approv
 # PEM header to prove the size bound; it held no key. The test now assembles
 # the header from parts; only this historical commit/path/rule/line is ignored.
 1f47fa1d5d2c81cd3f45e78ddbe4220091efbaf4:internal/crypto/jws_pem_n0245_test.go:private-key:12
+# C0142: the SmtpUTF8 test named its throwaway CA "opaque-c0142-ca"; the rule
+# read that common name as a key. The test now uses a plain name; only this
+# historical commit/path/rule/line is ignored.
+c484a49d3c12e2c224b9ddc3e548e21eab5c7674:internal/crypto/c0142_opaque_smtputf8_test.go:generic-api-key:23

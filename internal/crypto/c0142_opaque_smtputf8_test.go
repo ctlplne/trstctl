@@ -20,7 +20,7 @@ func TestC0142OpaqueLeafWritesSmtpUTF8MailboxAsOtherName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer caKey.Destroy()
-	caDER, err := SelfSignedCACert(caKey, "opaque-c0142-ca", 24*time.Hour)
+	caDER, err := SelfSignedCACert(caKey, "Opaque Test CA", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
