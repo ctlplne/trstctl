@@ -291,4 +291,25 @@ func TestServedWorkloadJWTKeyRotationKeepsTheOldKeyPublishedN5L3(t *testing.T) {
 	if status, body := rotate("c0379-rotate-capped", 0, 3600); status != http.StatusConflict {
 		t.Fatalf("C0379: a rotation past the published-key cap: HTTP %d %s", status, body)
 	}
+
+	// C0379: a generation that has retired loses its signer handle at the next
+	// rotation; the genesis handle and the published keys stay.
+	advance(3 * time.Hour)
+	if status, body := rotate("c0379-rotate-after-retire", 0, 3600); status != http.StatusOK {
+		t.Fatalf("C0379: rotate after the retain windows: HTTP %d %s", status, body)
+	}
+	for _, gen := range []int{2, 3} {
+		if !sp.jwtKeys.destroyed[gen] {
+			t.Fatalf("C0379: retired generation %d keeps its signer handle", gen)
+		}
+		if _, err := sp.jwtKeys.signer(t.Context(), gen); err == nil {
+			t.Fatalf("C0379: the signer still holds retired generation %d", gen)
+		}
+	}
+	if sp.jwtKeys.destroyed[1] {
+		t.Fatal("C0379: the genesis handle was destroyed")
+	}
+	if token := exchange(); kidOf(token) == "" {
+		t.Fatal("C0379: the exchange cannot sign after the retired keys were destroyed")
+	}
 }

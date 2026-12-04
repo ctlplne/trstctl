@@ -128,6 +128,7 @@ type workloadJWTKeyRing struct {
 
 	mu        sync.Mutex
 	signers   map[int]crypto.DigestSigner
+	destroyed map[int]bool
 	rotations []store.WorkloadJWTKeyRotation
 	loadedAt  time.Time
 }
@@ -217,6 +218,46 @@ func (k *workloadJWTKeyRing) ensureSigner(ctx context.Context, generation int) e
 	k.signers[generation] = remote
 	k.mu.Unlock()
 	return nil
+}
+
+// destroyRetired zeroizes the signer handle of every retired generation after
+// the first, so retired keys do not pile up in the signer or in memory (C0379).
+// Generation 1 is the startup handle and is left alone. A failure is retried
+// on the next rotation; a retired key is never published or used to sign.
+func (k *workloadJWTKeyRing) destroyRetired(ctx context.Context, states []workloadJWTKeyState) {
+	for _, state := range states {
+		if state.State != workloadJWTKeyRetired || state.Generation < 2 {
+			continue
+		}
+		k.mu.Lock()
+		done := k.destroyed[state.Generation]
+		held := k.signers[state.Generation]
+		k.mu.Unlock()
+		if done {
+			continue
+		}
+		if held == nil {
+			remote, err := k.srv.signerForPrivilegedHandle(ctx, k.client, k.handle(state.Generation), signing.PurposeGeneric)
+			if err != nil {
+				continue
+			}
+			held = remote
+		}
+		d, ok := held.(interface{ Destroy(context.Context) error })
+		if !ok {
+			continue
+		}
+		if err := d.Destroy(ctx); err != nil {
+			continue
+		}
+		k.mu.Lock()
+		delete(k.signers, state.Generation)
+		if k.destroyed == nil {
+			k.destroyed = map[int]bool{}
+		}
+		k.destroyed[state.Generation] = true
+		k.mu.Unlock()
+	}
 }
 
 // keys implements spiffe.CAIssuer.JWTKeys: the active key signs, and every
@@ -368,5 +409,6 @@ func (s *Server) RotateWorkloadJWTKey(ctx context.Context, tenantID string, publ
 	if err != nil {
 		return nil, err
 	}
+	ring.destroyRetired(ctx, states)
 	return workloadJWTKeysView(states), nil
 }
