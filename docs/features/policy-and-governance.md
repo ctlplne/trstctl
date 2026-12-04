@@ -1193,6 +1193,12 @@ event, projects a row, reserves an idempotency key, or calls an outside system.
 `privacy.subject.erased`, and projects pseudonymized or cleared personal data while
 keeping audit evidence verifiable.
 
+Do not put personal data in an `Idempotency-Key`. For a legacy (schema v1 or v2)
+code-signing command whose key held the erased subject, the erasure replaces the key
+with an unkeyed SHA-256 digest and keeps the operation ID derived from the raw key, so
+it is pseudonymization: someone holding a candidate key and the tenant ID can confirm
+a guess offline.
+
 An erasure rewrites the event log that every tenant shares, so erasures run one at a
 time. A tenant runs one erasure at once and a control plane carries at most three,
 the running one included; a further request is answered HTTP 429 with `Retry-After`

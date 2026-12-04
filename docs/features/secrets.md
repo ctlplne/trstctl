@@ -2076,6 +2076,8 @@ and wipes buffers. A missing requested key sets the CR to `Error` before a
 workload rollout. `Ready` reports a successful template patch; check workload
 pod readiness separately for sidecar runtime failures.
 
+The operator only rewrites a control-plane Deployment it created (it carries the operator's managed-by and owner labels), the pod does not mount the default service-account token, and two operator replicas take over an expired leader Lease through a resourceVersion compare-and-swap (C0435, M0083).
+
 To make a `TrstctlControlPlane` that omits `spec.image` deploy a pinned image instead of the mutable default tag, set the operator's `--control-plane-image=<image>@sha256:<digest>` (or `TRSTCTL_OPERATOR_CONTROL_PLANE_IMAGE`).
 
 To enable SecretInjection, configure the operator's

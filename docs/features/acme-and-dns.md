@@ -881,3 +881,5 @@ Order identifiers must be hostnames (an optional leading `*.` for wildcards, whi
 A reused `Idempotency-Key` with a different body on the ACME external-account policy and rotate routes now returns a conflict, and the DNS-01 preflight reports a failed CAA lookup by class (timed out, temporary, resolver error) without resolver addresses.
 
 The email-reply intake closes a connection that sends nothing within 15 seconds of the greeting (30 seconds between later reads) and allows 128 concurrent sessions in all, so silent peers cannot hold every slot for the full two-minute session ceiling.
+
+A CAA `issue` or `issuewild` record carrying `accounturi` or `validationmethods` does not authorize issuance, because the pre-check is not told the account or method (M0052); the tenant CAA policy applies to HTTP-01, TLS-ALPN-01 and dns-persist-01 for managed domains as well as DNS-01 (M0084).

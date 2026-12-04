@@ -215,7 +215,8 @@ GET  /api/v1/agent-delegation/revocations/evidence-key  # stable signer-owned SP
 
 The downloadable `trstctl-cli` exposes the same fourteen routes. Set
 `TRSTCTL_SERVER`, `TRSTCTL_TOKEN`, `TRSTCTL_TENANT`, and `TRSTCTL_CA_FILE` for
-the deployment, then use a stable idempotency key for each mutation. Request
+the deployment (the CLI refuses an `http://` server on a non-loopback host unless
+`--allow-insecure-http` or `TRSTCTL_ALLOW_INSECURE_HTTP=1` is given, C0393), then use a stable idempotency key for each mutation. Request
 JSON can be supplied from a private file or standard input; the CLI does not
 store or print the bearer token. Query IDs are required locally before a read
 is sent, including IDs containing a slash:

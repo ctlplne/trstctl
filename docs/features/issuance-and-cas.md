@@ -1425,7 +1425,7 @@ external CA registry API, each of which calls the one issuance path with an
   census-served through the separate HSM signer artifact, but the operator must still
   provision an Enterprise BYOK license, the providers it runs (one, or several with
   per-tenant pins), credential files, IAM, network egress, and device/module trust — see [configuration](../configuration.md) for the
-  startup contract.
+  startup contract. A signer's managed-key state belongs to one signer process per keystore: a second signer on the same keystore refuses to load it (C0218).
 - **Emulator proof is not deployment certification.** The cloud gate uses faithful
   vendor-protocol emulators, PKCS#11/YubiHSM use a SoftHSM-backed ABI target, and TPM
   uses swtpm — stronger than an author-injected registry or unit test, but not a live

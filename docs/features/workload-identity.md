@@ -344,6 +344,8 @@ The JSON uses the same `method`, `payload_base64`, `public_key_pem`, and optiona
 commit it or include it in screenshots, logs, or QA reports.
 
 ### The SPIFFE Workload API (F24) — the standard interface
+The Workload API socket is owner-only (0600) inside an owner-only directory, and `unix:path` does not separate processes that share the agent's uid, so pair it with `unix:uid` (C0275).
+
 
 [SPIFFE](../glossary.md) is the open standard for workload identity; its document is the
 **SVID**, delivered as an X.509 certificate or a JWT. trstctl implements a

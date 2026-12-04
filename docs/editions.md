@@ -116,6 +116,10 @@ pins the lab's local identity provider for provider-operator sign-in (see
 [Provider operator delegation](#provider-operator-delegation) and the
 [provider journey](journeys/operate-as-a-provider.md)).
 
+The deployment ID is configured by the operator and a license file carries no hardware
+or database binding, so the deployment allowance is a contractual, audit-visible limit,
+not a tamper-proof one.
+
 For a license renewal in an existing partner lab, point
 `TRSTCTL_LAB_LICENSE_FILE` at the new `0600` file and run the licensed
 `run.sh` command again. The lab initializer copies that file into the shared

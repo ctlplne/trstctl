@@ -950,8 +950,11 @@ only its tunnels: a new user and network namespace, made without privileges, wit
 but loopback. Each tunnel is a Unix socket in the launcher's private directory, and inside the
 command's network its account's address (`127.0.0.1:30001` for the first, `30002` for the
 second, in `TRSTCTL_ACCESS_<n>_ADDR`, the stock clients' variables and the instructions alike)
-is carried to that socket. Every other address, the host's own included, is unreachable, and the
-command runs with no capability. Without the namespaces the launcher refuses rather than run the
+is carried to that socket. Every other address, the host's own included, is unreachable over IP, and the
+command runs with no capability. The confinement covers the network only: Unix sockets and files
+on the host stay reachable to the command, so under the flag `SSH_AUTH_SOCK`, `DBUS_*`,
+`DOCKER_HOST`, `XDG_RUNTIME_DIR` and similar variables are removed from its environment (this
+hides where such sockets are; it is not a filesystem boundary). Without the namespaces the launcher refuses rather than run the
 command unconfined.
 
 By default each of those sessions waits for its reviewers. A bundle may hold a standing

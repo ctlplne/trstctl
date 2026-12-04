@@ -620,6 +620,8 @@ Each shows only to a caller who may read its domain (`agents:read`, `access:read
 `agent_job:<number>`, `managed_key_operation:<operation id>` or
 `ssh_certificate_revocation:<event id>`.
 
+The CA facet names a CRL only when that full or shard CRL lists the serial; a delta CRL or a later list that omits it is never named (M0089).
+
 ### Revocation report: an external CA's own status (A245-L3)
 
 For a certificate an external CA issued, the revocation report's CA facet asks that CA's
@@ -816,3 +818,5 @@ glossary: [rotation](../glossary.md), [revocation](../glossary.md),
 **Covers:** F6, F16, F57
 
 The misissuance monitor can report every algorithm-epoch equivocation in a scan instead of the first only (N0271), and the CA-key retirement gate's closed event set now names edge delegation issuance (N0123).
+
+The crypto-risk report no longer lists certificate keys as resolved for a caller who cannot read certificates (C0366).

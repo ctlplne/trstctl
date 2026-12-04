@@ -650,3 +650,5 @@ The MDM dynamic SCEP challenge page limits unauthenticated requests per client a
 glossary: [EST/SCEP/CMP](../glossary.md), [CSR](../glossary.md), [mTLS](../glossary.md)
 
 **Covers:** F22, F23, F55, F54, F56
+
+SCEP, like EST, withholds the certificate reply with HTTP 503 when the event log cannot record the enrollment decision (M0085).
