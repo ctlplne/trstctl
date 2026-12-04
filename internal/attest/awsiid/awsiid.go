@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/crypto"
@@ -32,7 +33,15 @@ type Attestor struct {
 	Roots [][]byte
 	// AllowedAccounts, if non-empty, restricts attestation to these AWS accounts.
 	AllowedAccounts map[string]bool
+	// MaxAge, if positive, refuses a document whose pendingTime (the instance
+	// launch time) is older than this. Zero keeps long-running instances valid.
+	MaxAge time.Duration
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
 }
+
+// futureSkew is how far ahead of the server clock a pendingTime may be.
+const futureSkew = 5 * time.Minute
 
 // Method implements attest.Attestor.
 func (a *Attestor) Method() string { return "aws_iid" }
@@ -59,6 +68,9 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	if len(a.AllowedAccounts) > 0 && !a.AllowedAccounts[doc.AccountID] {
 		return attest.Attestation{}, fmt.Errorf("aws_iid: account %s is not allowed", doc.AccountID)
 	}
+	if err := a.checkPendingTime(doc.PendingTime); err != nil {
+		return attest.Attestation{}, err
+	}
 	return attest.Attestation{
 		Subject: doc.InstanceID,
 		Selectors: []string{
@@ -75,4 +87,32 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 			"image_id":    doc.ImageID,
 		},
 	}, nil
+}
+
+// checkPendingTime enforces the document freshness window (M0037): a present
+// pendingTime must parse, must not lie in the future, and, when MaxAge is set,
+// must not be older than MaxAge.
+func (a *Attestor) checkPendingTime(raw string) error {
+	if raw == "" {
+		if a.MaxAge > 0 {
+			return fmt.Errorf("aws_iid: document has no pendingTime to check against the maximum age")
+		}
+		return nil
+	}
+	pending, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return fmt.Errorf("aws_iid: invalid pendingTime: %w", err)
+	}
+	now := time.Now
+	if a.Now != nil {
+		now = a.Now
+	}
+	at := now()
+	if pending.After(at.Add(futureSkew)) {
+		return fmt.Errorf("aws_iid: pendingTime is in the future")
+	}
+	if a.MaxAge > 0 && at.Sub(pending) > a.MaxAge {
+		return fmt.Errorf("aws_iid: document is older than the allowed %s", a.MaxAge)
+	}
+	return nil
 }
