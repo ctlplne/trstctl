@@ -39,3 +39,31 @@ func peerUID(c net.Conn) (int, bool) {
 }
 
 func peerCredentialsSupported() bool { return true }
+
+// peerPID returns the pid recorded for the listener behind a Unix domain
+// socket connection via SO_PEERCRED (the process that created the listener).
+func peerPID(c net.Conn) (int, bool) {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return 0, false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return 0, false
+	}
+	var (
+		pid     int
+		credErr error
+	)
+	if err := raw.Control(func(fd uintptr) {
+		ucred, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if e != nil {
+			credErr = e
+			return
+		}
+		pid = int(ucred.Pid)
+	}); err != nil || credErr != nil {
+		return 0, false
+	}
+	return pid, true
+}

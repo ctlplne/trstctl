@@ -12,3 +12,7 @@ import "net"
 func peerUID(net.Conn) (int, bool) { return 0, false }
 
 func peerCredentialsSupported() bool { return false }
+
+// peerPID is unavailable off Linux; the supervisor then relies on the socket
+// owner check alone.
+func peerPID(net.Conn) (int, bool) { return 0, false }

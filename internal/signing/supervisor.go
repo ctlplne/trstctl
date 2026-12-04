@@ -4,7 +4,9 @@ package signing
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -259,7 +261,11 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 
 		client, err := dialReady(ctx, socketPath, 10*time.Second)
 		if err == nil {
-			if oerr := checkSocketOwner(socketPath); oerr != nil {
+			oerr := checkSocketOwner(socketPath)
+			if oerr == nil {
+				oerr = checkSocketPeerPID(socketPath, cmd.Process.Pid)
+			}
+			if oerr != nil {
 				_ = client.Close()
 				err = oerr
 			}
@@ -353,6 +359,28 @@ func checkSocketOwner(socketPath string) error {
 	}
 	if uid, ok := fileOwnerUID(info); ok && int(uid) != os.Geteuid() {
 		return fmt.Errorf("signer socket %s is owned by uid %d, not %d; refusing to trust it", socketPath, uid, os.Geteuid())
+	}
+	return nil
+}
+
+// checkSocketPeerPID confirms, where the platform reports peer credentials, that
+// the listener behind the socket was created by the child just started and not
+// by another process that got there first (C0121).
+func checkSocketPeerPID(socketPath string, wantPID int) error {
+	if !peerCredentialsSupported() {
+		return nil
+	}
+	conn, err := net.DialTimeout("unix", socketPath, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("inspect signer socket peer: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	pid, ok := peerPID(conn)
+	if !ok {
+		return errors.New("inspect signer socket peer: peer credentials unavailable")
+	}
+	if pid != wantPID {
+		return fmt.Errorf("signer socket %s is served by pid %d, not the signer child %d; refusing to trust it", socketPath, pid, wantPID)
 	}
 	return nil
 }
