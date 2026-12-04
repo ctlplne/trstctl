@@ -112,27 +112,27 @@ func (p *RecoveryRecordProjection) ApplyTx(ctx context.Context, tx pgx.Tx, ev ev
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_rewrap_job WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's derived epoch high-water.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's derived epoch high-water.
 		if _, err := tx.Exec(ctx, `DELETE FROM identity_algorithm_epoch WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's genesis anchors.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's genesis anchors.
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_genesis WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's retirement policies.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's retirement policies.
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_retirement_policy WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's epoch checkpoints.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's epoch checkpoints.
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_epoch_checkpoint WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's misissuance proofs.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's misissuance proofs.
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_misissuance WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
-		//trstctl:system-query — tenant_id = $1 limits offboard deletion to the owning tenant's federation quarantine rows.
+		//trstctl:system-query — the system transaction sees cross-tenant rows, but tenant_id = $1 limits offboard deletion to the owning tenant's federation quarantine rows.
 		if _, err := tx.Exec(ctx, `DELETE FROM pcas_federation_quarantine WHERE tenant_id = $1`, ev.TenantID); err != nil {
 			return err
 		}
