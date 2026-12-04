@@ -100,3 +100,18 @@ func TestAgentReceiptConflictingFirstReportsKeepOneObservation(t *testing.T) {
 		t.Fatalf("failed audit recorded a receipt: %d %v", count, err)
 	}
 }
+
+// C0513: the ledger refuses a negative attempt number.
+func TestC0513ReceiptLedgerRefusesNegativeAttempt(t *testing.T) {
+	s := newStore(t)
+	seedTwoTenants(t, s)
+	r := store.AgentJobReceipt{JobID: 77, Attempt: -1, Agent: "a", Kind: "endpoint.verify",
+		Outcome: "failed", State: "rejected", Reason: "unsigned"}
+	if err := s.RecordAgentJobReceipt(t.Context(), tenantA, r); err == nil {
+		t.Fatal("negative attempt was stored")
+	}
+	r.Attempt = 0
+	if err := s.RecordAgentJobReceipt(t.Context(), tenantA, r); err != nil {
+		t.Fatalf("attempt 0: %v", err)
+	}
+}
