@@ -63,7 +63,7 @@ func TestServedChangeSetDraftsA248(t *testing.T) {
 		d.AIModel = aimodel.New(model, nil)
 	})
 	author := seedRoleGrantingTokenSubject(t, h.store, h.tenant, "draft-author", "viewer", "changes:write",
-		"profiles:write", "owners:write", "access:role.assign", "connectors:write")
+		"profiles:write", "owners:write", "access:role.assign", "access:write", "connectors:write")
 	// Names the catalog shows, next to values it must never send.
 	if code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", author, "a248-existing-profile",
 		map[string]any{"name": "existing-web", "spec": map[string]any{"allowed_protocols": []string{"acme"}, "max_validity": "1h", "description": "canary-spec-value"}}); code != http.StatusCreated {

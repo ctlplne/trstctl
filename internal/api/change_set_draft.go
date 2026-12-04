@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -230,6 +231,10 @@ func (a *API) draftChangeSet(ctx context.Context, principal authz.Principal, ten
 		// holds it: the drafted set is withheld and the refusal says where.
 		out.ChangeSet = ChangeSet{Name: "AI draft (withheld)"}
 		out.Refused = path + " holds " + shape + "; the draft was withheld: a change set carries references and metadata, never secret values"
+	} else if who := draftUngroundedGrant(cs, request); who != "" {
+		// C0318: a grant to a subject the operator never named is withheld
+		// from planning, however the model came to propose it.
+		out.Refused = "the draft grants access to " + who + ", which the request does not name; name it in the request or remove the grant"
 	} else if plan, _, err := a.planChangeSet(ctx, principal, tenantID, cs); err != nil {
 		out.Refused = err.Error()
 	} else {
@@ -246,6 +251,34 @@ func (a *API) draftChangeSet(ctx context.Context, principal authz.Principal, ten
 		return ChangeDraft{}, err
 	}
 	return out, nil
+}
+
+// draftUngroundedGrant returns the first grant subject (member, agent or secret
+// project member/slug) that the operator's request does not mention, or "".
+func draftUngroundedGrant(cs ChangeSet, request string) string {
+	req := strings.ToLower(request)
+	named := func(v string) bool {
+		v = strings.ToLower(strings.TrimSpace(v))
+		return v == "" || strings.Contains(req, v)
+	}
+	for _, m := range cs.Members {
+		if !named(m.Subject) {
+			return "member " + strconv.Quote(m.Subject)
+		}
+	}
+	for _, ar := range cs.AgentRoles {
+		if !named(ar.AgentID) {
+			return "agent " + strconv.Quote(ar.AgentID)
+		}
+	}
+	for _, sp := range cs.SecretProjects {
+		for _, m := range sp.Members {
+			if !named(m.Subject) {
+				return "member " + strconv.Quote(m.Subject) + " of secret project " + strconv.Quote(sp.Slug)
+			}
+		}
+	}
+	return ""
 }
 
 // draftModelFailure (N0099) answers a model endpoint failure: the transport
