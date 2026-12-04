@@ -290,7 +290,7 @@ func runBackupAdmitted(ctx context.Context, cfg *config.Config, path string, st 
 		if err != nil {
 			return fmt.Errorf("capture event backup cut: %w", err)
 		}
-		f, err := os.Create(path) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+		f, err := createOwnerOnlyFile(path)
 		if err != nil {
 			return fmt.Errorf("create backup file: %w", err)
 		}
@@ -473,7 +473,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 		}
 
 		eventsPath := filepath.Join(dir, "events.jsonl")
-		eventsFile, err := os.Create(eventsPath) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+		eventsFile, err := createOwnerOnlyFile(eventsPath)
 		if err != nil {
 			return fmt.Errorf("create event log backup: %w", err)
 		}
@@ -1839,4 +1839,19 @@ func manifestArtifact(m backup.FullManifest, name string) (backup.Artifact, bool
 		}
 	}
 	return backup.Artifact{}, false
+}
+
+// createOwnerOnlyFile creates or truncates a backup artifact readable by its
+// owner alone, whatever the umask, and tightens a looser file already there:
+// an event-log backup holds every tenant's history (C0466).
+func createOwnerOnlyFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- operator-invoked backup/restore over its own configured directory (CWE-22)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
