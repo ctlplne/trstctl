@@ -263,3 +263,26 @@ func TestCodesignKeylessRejectsForgedSAN(t *testing.T) {
 		t.Errorf("keyless SAN = %q, want the verified subject", sig.FulcioSAN)
 	}
 }
+
+// N0101: audit payloads carry control characters as valid JSON escapes.
+func TestN0101AuditPayloadsAreValidJSONWithControlCharacters(t *testing.T) {
+	key, _ := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	defer key.Destroy()
+	rec := &auditsink.Recorder{}
+	gate := gateFn(func(_ context.Context, _, p, _, _ string) (bool, string) { return p != "intruder", "no\x07" })
+	svc, _ := New(Config{TenantID: "t1", Keys: keyMap{m: map[string]crypto.DigestSigner{"key1": key}}, Gate: gate, Audit: rec})
+	digest := crypto.SHA256Sum([]byte("x"))
+	if _, err := svc.Sign(context.Background(), SignRequest{Principal: "builder", KeyID: "key1", ArtifactType: "bl\x07ob\x7f", Digest: digest}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc.Sign(context.Background(), SignRequest{Principal: "intruder", KeyID: "k\x07", Digest: digest})
+	records := rec.Records()
+	if len(records) != 2 {
+		t.Fatalf("records = %d", len(records))
+	}
+	for _, r := range records {
+		if !json.Valid(r.Data) {
+			t.Errorf("%s payload is not valid JSON: %q", r.Type, r.Data)
+		}
+	}
+}

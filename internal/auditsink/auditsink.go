@@ -224,3 +224,23 @@ func (r *Recorder) Count(eventType string) int {
 	}
 	return n
 }
+
+// Object builds a JSON object payload from alternating string keys and values,
+// keeping their order. Unlike a %q format it always yields valid JSON, even for
+// a control character or invalid UTF-8 in a caller-supplied value (N0251).
+func Object(kv ...any) []byte {
+	var b []byte
+	b = append(b, '{')
+	for i := 0; i+1 < len(kv); i += 2 {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		k, _ := json.Marshal(fmt.Sprint(kv[i]))
+		v, err := json.Marshal(kv[i+1])
+		if err != nil {
+			v = []byte("null")
+		}
+		b = append(append(append(b, k...), ':'), v...)
+	}
+	return append(b, '}')
+}

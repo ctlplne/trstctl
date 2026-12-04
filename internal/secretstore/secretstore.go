@@ -253,7 +253,7 @@ func (s *Store) Delete(ctx context.Context, path string) error {
 	next := len(s.versions[path]) + 1
 	// The delete tombstone is event-sourced (AN-2); fail closed if it cannot be
 	// recorded rather than soft-deleting locally with no event (CODE-001).
-	if err := s.audit.Audit(ctx, "secret.deleted", s.tenantID, []byte(fmt.Sprintf(`{"path":%q}`, path))); err != nil {
+	if err := s.audit.Audit(ctx, "secret.deleted", s.tenantID, auditsink.Object("path", path)); err != nil {
 		return fmt.Errorf("secrets: record delete event: %w", err)
 	}
 	s.versions[path] = append(s.versions[path], rev{Version: next, Deleted: true, CreatedAt: s.clock().UTC()})
@@ -267,7 +267,7 @@ func (s *Store) Purge(ctx context.Context, path string) error {
 	// Record the purge (AN-2 source of truth) BEFORE destroying local state, and
 	// fail closed if it cannot be recorded — a hard delete with no event behind it
 	// is an unrebuildable, unauditable removal (CODE-001).
-	if err := s.audit.Audit(ctx, "secret.purged", s.tenantID, []byte(fmt.Sprintf(`{"path":%q}`, path))); err != nil {
+	if err := s.audit.Audit(ctx, "secret.purged", s.tenantID, auditsink.Object("path", path)); err != nil {
 		return fmt.Errorf("secrets: record purge event: %w", err)
 	}
 	delete(s.versions, path)

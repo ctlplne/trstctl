@@ -134,7 +134,7 @@ func (b *Broker) Issue(ctx context.Context, req IssueRequest) (AgentIdentity, er
 	}
 	if !dec.Allow {
 		_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.refused", b.cfg.TenantID,
-			[]byte(fmt.Sprintf(`{"agent_id":%q,"reason":%q}`, req.AgentID, dec.Reason)))
+			auditsink.Object("agent_id", req.AgentID, "reason", dec.Reason))
 		return AgentIdentity{}, fmt.Errorf("broker: policy denied agent %q: %s", req.AgentID, dec.Reason)
 	}
 	res, err := b.cfg.Issuer.Issue(ctx, ephemeral.Request{
@@ -188,7 +188,7 @@ func (b *Broker) AuthorizeAttested(ctx context.Context, req IssueRequest, att at
 	}
 	if !dec.Allow {
 		_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.refused", b.cfg.TenantID,
-			[]byte(fmt.Sprintf(`{"agent_id":%q,"reason":%q}`, req.AgentID, dec.Reason)))
+			auditsink.Object("agent_id", req.AgentID, "reason", dec.Reason))
 		return fmt.Errorf("broker: policy denied agent %q: %s", req.AgentID, dec.Reason)
 	}
 	return nil
@@ -220,7 +220,7 @@ func (b *Broker) recordIssuedIdentity(ctx context.Context, req IssueRequest, mat
 	})
 	b.cfg.Graph.AddEdge(graph.Edge{From: nodeID, To: mat.CredentialID, Type: graph.EdgeOwns})
 	_ = auditsink.Emit(ctx, b.cfg.Audit, nil, "agent.identity.issued", b.cfg.TenantID,
-		[]byte(fmt.Sprintf(`{"agent_id":%q,"credential_id":%q,"subject":%q}`, req.AgentID, mat.CredentialID, mat.Subject)))
+		auditsink.Object("agent_id", req.AgentID, "credential_id", mat.CredentialID, "subject", mat.Subject))
 	return AgentIdentity{
 		AgentID:      req.AgentID,
 		NodeID:       nodeID,
@@ -254,7 +254,7 @@ func (b *Broker) Revoke(ctx context.Context, agentID string) error {
 		b.cfg.Graph.AddNode(n)
 	}
 	return b.cfg.Audit.Audit(ctx, "agent.identity.revoked", b.cfg.TenantID,
-		[]byte(fmt.Sprintf(`{"agent_id":%q,"credentials":%d}`, agentID, len(creds))))
+		auditsink.Object("agent_id", agentID, "credentials", len(creds)))
 }
 
 // BlastRadius returns everything reachable from the agent in the credential graph

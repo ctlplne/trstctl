@@ -120,10 +120,10 @@ func (a *APIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 	_ = auditsink.Emit(r.Context(), a.audit, nil, "secret.access", a.tenantID,
-		[]byte(fmt.Sprintf(`{"principal":%q,"path":%q,"action":%q,"decision":"allow"}`, principal, path, action)))
+		auditsink.Object("principal", principal, "path", path, "action", action, "decision", "allow"))
 }
 
 func (a *APIServer) deny(r *http.Request, reason string) {
 	_ = auditsink.Emit(r.Context(), a.audit, nil, "secret.access.denied", a.tenantID,
-		[]byte(fmt.Sprintf(`{"principal":%q,"path":%q,"reason":%q}`, r.Header.Get("X-Principal"), r.URL.Path, reason)))
+		auditsink.Object("principal", r.Header.Get("X-Principal"), "path", r.URL.Path, "reason", reason))
 }

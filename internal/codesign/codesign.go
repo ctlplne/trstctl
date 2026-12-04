@@ -130,7 +130,11 @@ func (s *Service) Sign(ctx context.Context, req SignRequest) (Signature, error) 
 	if s.cfg.Gate != nil {
 		if ok, reason := s.cfg.Gate.MaySign(ctx, s.cfg.TenantID, req.Principal, req.KeyID, digestHex); !ok {
 			if auditErr := auditsink.Emit(ctx, s.cfg.Audit, nil, "codesign.refused", s.cfg.TenantID,
-				[]byte(fmt.Sprintf(`{"principal":%q,"key":%q,"reason":%q}`, req.Principal, req.KeyID, reason))); auditErr != nil {
+				auditJSON(struct {
+					Principal string `json:"principal"`
+					Key       string `json:"key"`
+					Reason    string `json:"reason"`
+				}{req.Principal, req.KeyID, reason})); auditErr != nil {
 				return Signature{}, &auditUnavailableError{auditErr}
 			}
 			return Signature{}, classify(ErrPolicyDenied, fmt.Errorf("codesign: %s not permitted to sign with %s: %s", req.Principal, req.KeyID, reason))
@@ -152,7 +156,12 @@ func (s *Service) Sign(ctx context.Context, req SignRequest) (Signature, error) 
 	}
 	pub := signer.Public()
 	if auditErr := auditsink.Emit(ctx, s.cfg.Audit, nil, "codesign.signed", s.cfg.TenantID,
-		[]byte(fmt.Sprintf(`{"principal":%q,"key":%q,"artifact_type":%q,"digest":%q}`, req.Principal, req.KeyID, req.ArtifactType, digestHex))); auditErr != nil {
+		auditJSON(struct {
+			Principal    string `json:"principal"`
+			Key          string `json:"key"`
+			ArtifactType string `json:"artifact_type"`
+			Digest       string `json:"digest"`
+		}{req.Principal, req.KeyID, req.ArtifactType, digestHex})); auditErr != nil {
 		secret.Wipe(value)
 		return Signature{}, &auditUnavailableError{auditErr}
 	}
@@ -246,7 +255,12 @@ func (s *Service) SignKeyless(ctx context.Context, req KeylessRequest) (KeylessS
 	// verified attestation — it cannot override it with an arbitrary value.
 	if req.FulcioSAN != "" && req.FulcioSAN != san {
 		if auditErr := auditsink.Emit(ctx, s.cfg.Audit, nil, "codesign.keyless.refused", s.cfg.TenantID,
-			[]byte(fmt.Sprintf(`{"principal":%q,"reason":"san_mismatch","claimed_san":%q,"verified_san":%q}`, req.Principal, req.FulcioSAN, san))); auditErr != nil {
+			auditJSON(struct {
+				Principal   string `json:"principal"`
+				Reason      string `json:"reason"`
+				ClaimedSAN  string `json:"claimed_san"`
+				VerifiedSAN string `json:"verified_san"`
+			}{req.Principal, "san_mismatch", req.FulcioSAN, san})); auditErr != nil {
 			return KeylessSignature{}, &auditUnavailableError{auditErr}
 		}
 		return KeylessSignature{}, classify(ErrInvalidRequest, fmt.Errorf("codesign: keyless SAN %q does not match the verified attestation subject %q", req.FulcioSAN, san))
@@ -259,7 +273,10 @@ func (s *Service) SignKeyless(ctx context.Context, req KeylessRequest) (KeylessS
 		keylessIdentity := "keyless:" + san
 		if ok, reason := s.cfg.Gate.MaySign(ctx, s.cfg.TenantID, req.Principal, keylessIdentity, digestHex); !ok {
 			if auditErr := auditsink.Emit(ctx, s.cfg.Audit, nil, "codesign.keyless.refused", s.cfg.TenantID,
-				[]byte(fmt.Sprintf(`{"principal":%q,"reason":%q}`, req.Principal, reason))); auditErr != nil {
+				auditJSON(struct {
+					Principal string `json:"principal"`
+					Reason    string `json:"reason"`
+				}{req.Principal, reason})); auditErr != nil {
 				return KeylessSignature{}, &auditUnavailableError{auditErr}
 			}
 			return KeylessSignature{}, classify(ErrPolicyDenied, fmt.Errorf("codesign: %s not permitted to sign as %s: %s", req.Principal, keylessIdentity, reason))
@@ -322,4 +339,12 @@ func signDigestForOperation(signer crypto.DigestSigner, operationID string, dige
 		return nil, fmt.Errorf("codesign: signer does not support durable operation result journaling")
 	}
 	return signer.SignDigest(digest, opts)
+}
+
+// auditJSON marshals an audit payload with encoding/json (N0101): a control
+// character in a caller-supplied label becomes a valid escape, never invalid
+// JSON that the event log would reject.
+func auditJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }
