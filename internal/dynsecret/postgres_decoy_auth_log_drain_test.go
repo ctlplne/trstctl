@@ -168,3 +168,24 @@ func TestC0489OffsetPastEndOfReusedFileResetsToStart(t *testing.T) {
 		t.Fatalf("at end: found %d, cursor %+v, err %v", len(found), cursor, err)
 	}
 }
+
+// C0489: a call that stops short of the log's end marks the cursor Behind; one
+// that reaches the end clears it.
+func TestC0489CursorSaysWhenTheReaderIsBehind(t *testing.T) {
+	line := `{"user":"x","message":"` + strings.Repeat("y", 1000) + `"}` + "\n"
+	big := strings.Repeat(line, (decoyAuthLogMaxChunks+4)*decoyAuthLogChunk/len(line))
+	fake := &fakeDecoyLog{files: map[string]string{"log/pg.json": big}}
+	_, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/pg.json", DecoyLogCursor{}, map[string]bool{"decoy_admin": true})
+	if err != nil || !cursor.Behind {
+		t.Fatalf("cursor %+v err %v; want Behind after the chunk budget", cursor, err)
+	}
+	for i := 0; i < 10 && cursor.Behind; i++ {
+		_, cursor, err = drainDecoyAuthLog(t.Context(), fake, "log/pg.json", cursor, map[string]bool{"decoy_admin": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cursor.Behind {
+		t.Fatalf("cursor %+v still Behind after reading to the end", cursor)
+	}
+}

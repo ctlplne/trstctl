@@ -95,6 +95,29 @@ type decoyAuthLogReader interface {
 type decoyAuthLogCursors struct {
 	mu      sync.Mutex
 	cursors map[string]dynsecret.DecoyLogCursor
+	// behind counts the reads in a row that stopped short of the log's end.
+	behind map[string]int
+}
+
+// decoyAuthLogBehindReads is how many reads in a row may stop short of the
+// log's end before the provider's decoys count as not watched (C0489). The
+// monitoring-gap grace then decides when that alerts.
+const decoyAuthLogBehindReads = 3
+
+// noteBehind records whether the read at key stopped short of the log's end and
+// returns how many reads in a row did.
+func (c *decoyAuthLogCursors) noteBehind(key string, behind bool) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !behind {
+		delete(c.behind, key)
+		return 0
+	}
+	if c.behind == nil {
+		c.behind = map[string]int{}
+	}
+	c.behind[key]++
+	return c.behind[key]
 }
 
 func (c *decoyAuthLogCursors) get(key string) dynsecret.DecoyLogCursor {
@@ -186,6 +209,13 @@ func (s *Server) watchDecoyAuthLogs(ctx context.Context, tenantID string, decoys
 			triggered[decoy.ID] = true
 		}
 		s.decoyAuthLogs.set(key, next)
+		if s.decoyAuthLogs.noteBehind(key, next.Behind) >= decoyAuthLogBehindReads {
+			for _, decoy := range watched {
+				if !triggered[decoy.ID] && failed[decoy.ID] == nil {
+					failed[decoy.ID] = errors.New("refused sign-ins are read slower than the server log grows")
+				}
+			}
+		}
 	}
 	return triggered, failed
 }

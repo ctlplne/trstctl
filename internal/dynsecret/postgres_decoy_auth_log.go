@@ -32,6 +32,10 @@ import (
 type DecoyLogCursor struct {
 	File   string
 	Offset int64
+	// Behind is set when a read stopped (chunk budget, deadline or a failing
+	// chunk) before the end of the current log, so the reader is not caught up
+	// (C0489).
+	Behind bool
 }
 
 // DecoyFailedLogin is one refused sign-in by a watched role.
@@ -121,8 +125,10 @@ func drainDecoyAuthLog(ctx context.Context, q decoyLogQueryer, current string, c
 
 func drainDecoyAuthLogTracked(ctx context.Context, q decoyLogQueryer, current string, cursor DecoyLogCursor, roles map[string]bool, stalls *decoyStallTracker) ([]DecoyFailedLogin, DecoyLogCursor, error) {
 	var found []DecoyFailedLogin
+	caughtUp := false
 	for chunks := 0; chunks < decoyAuthLogMaxChunks; chunks++ {
 		if ctx.Err() != nil {
+			cursor.Behind = true
 			return found, cursor, nil
 		}
 		if cursor.File != "" && cursor.File != current {
@@ -165,9 +171,11 @@ func drainDecoyAuthLogTracked(ctx context.Context, q decoyLogQueryer, current st
 		}
 		cursor = next
 		if done {
+			caughtUp = true
 			break
 		}
 	}
+	cursor.Behind = !caughtUp
 	return found, cursor, nil
 }
 
@@ -199,6 +207,7 @@ func keepProgress(found []DecoyFailedLogin, cursor DecoyLogCursor, err error) ([
 	if len(found) == 0 {
 		return nil, cursor, err
 	}
+	cursor.Behind = true
 	return found, cursor, nil
 }
 

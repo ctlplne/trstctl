@@ -165,3 +165,32 @@ func TestServedDecoyWatchChecksOtherTenantDuringProviderRead(t *testing.T) {
 		t.Fatal("first tenant monitoring gap was not recorded after its bounded read")
 	}
 }
+
+type behindDecoyProvider struct{}
+
+func (behindDecoyProvider) Name() string { return "warehouse" }
+func (behindDecoyProvider) Generate(context.Context, dynsecret.GenerateRequest) (dynsecret.Credential, error) {
+	return dynsecret.Credential{}, errors.New("generation is unavailable in this test")
+}
+func (behindDecoyProvider) Revoke(context.Context, string) error { return nil }
+func (behindDecoyProvider) DecoyAuthLogEnabled() bool            { return true }
+func (behindDecoyProvider) DecoyFailedLogins(_ context.Context, cursor dynsecret.DecoyLogCursor, _ map[string]bool) ([]dynsecret.DecoyFailedLogin, dynsecret.DecoyLogCursor, error) {
+	cursor.Behind = true
+	return nil, cursor, nil
+}
+
+// C0489: a reader that stays behind the server log for several reads in a row
+// leaves its decoys unwatched, so the monitoring-gap alert can fire.
+func TestC0489ReaderStayingBehindLeavesDecoysUnwatched(t *testing.T) {
+	s := &Server{}
+	decoys := []store.HoneyToken{{ID: "decoy", DBProviderID: "warehouse", DBRole: "decoy_role"}}
+	providers := []dynsecret.Provider{behindDecoyProvider{}}
+	for i := 1; i < decoyAuthLogBehindReads; i++ {
+		if _, failed := s.watchDecoyAuthLogs(t.Context(), "tenant", decoys, providers); failed["decoy"] != nil {
+			t.Fatalf("read %d already unwatched", i)
+		}
+	}
+	if _, failed := s.watchDecoyAuthLogs(t.Context(), "tenant", decoys, providers); failed["decoy"] == nil {
+		t.Fatal("a reader behind for several reads still counts as watching")
+	}
+}
