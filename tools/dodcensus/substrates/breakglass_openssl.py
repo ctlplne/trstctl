@@ -150,7 +150,10 @@ def verify_transcript(state: State, payload: dict[str, object]) -> bytes:
     cross_tenant, cross_tenant_raw = decode_json_response(payload, "cross_tenant")
     if "quorum" not in str(subquorum.get("detail", "")).lower():
         raise ValueError("sub-quorum request did not fail explicitly")
-    if not any(word in str(mismatch.get("detail", "")).lower() for word in ("purpose", "binding", "mismatch")):
+    # The served detail is the fixed text "break-glass ceremony does not match this
+    # operation" (api.breakglassExecutionError); the store sentinel's wording stays in the log.
+    if not any(word in str(mismatch.get("detail", "")).lower()
+               for word in ("purpose", "binding", "mismatch", "does not match this operation")):
         raise ValueError("altered approved request did not fail exact binding")
     if "not pending" not in str(consumed.get("detail", "")).lower():
         raise ValueError("consumed ceremony replay did not fail single-use enforcement")
