@@ -36,6 +36,11 @@ type NoteIntent struct {
 	SNTable        string `json:"sn_table"`
 	SourceRef      string `json:"source_ref"`
 	Text           string `json:"text"`
+	// MarkerNonce is 32 random hex characters chosen when the note is queued
+	// (M0025). The note's marker carries it, so a marker planted on the
+	// ticket by someone who can compute NoteID does not match. Notes queued
+	// before it existed have none and keep the old marker.
+	MarkerNonce string `json:"marker_nonce,omitempty"`
 }
 
 // NoteReport is what the relay returns: whether it added the note or found it
@@ -81,9 +86,33 @@ func NoteSafeText(text string) string {
 	}
 }
 
-// NoteMarker is what the note ends with, and what the relay looks for.
+// NoteMarker is what a note queued without a nonce ends with.
 func NoteMarker(noteID string) string {
 	return "[trstctl note " + noteID + "]"
+}
+
+// IntentMarker is what this intent's note ends with, and what the relay looks
+// for: the note ID and, when the intent has one, its unguessable nonce.
+func IntentMarker(intent NoteIntent) string {
+	if intent.MarkerNonce == "" {
+		return NoteMarker(intent.NoteID)
+	}
+	return "[trstctl note " + intent.NoteID + " " + intent.MarkerNonce + "]"
+}
+
+func validMarkerNonce(nonce string) bool {
+	if nonce == "" {
+		return true
+	}
+	if len(nonce) != 32 {
+		return false
+	}
+	for _, r := range nonce {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateNoteIntent checks a work note's durable intent.
@@ -93,6 +122,9 @@ func ValidateNoteIntent(intent NoteIntent) error {
 	}
 	if parsed, err := uuid.Parse(intent.NoteID); err != nil || parsed == uuid.Nil {
 		return errors.New("ticket note: note_id must be a non-zero UUID")
+	}
+	if !validMarkerNonce(intent.MarkerNonce) {
+		return errors.New("ticket note: marker_nonce must be 32 lowercase hex characters")
 	}
 	if !allowedTables[strings.TrimSpace(intent.SNTable)] {
 		return errors.New("ticket note: table is not request-shaped")
@@ -139,12 +171,13 @@ func NoteBody(intent NoteIntent) ([]byte, error) {
 	if err := ValidateNoteIntent(intent); err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]string{"work_notes": strings.TrimSpace(intent.Text) + "\n" + NoteMarker(intent.NoteID)})
+	return json.Marshal(map[string]string{"work_notes": strings.TrimSpace(intent.Text) + "\n" + IntentMarker(intent)})
 }
 
 // NoteAlreadyPresent reports whether a ticket's work notes, as the read returned
-// them, already hold this note.
-func NoteAlreadyPresent(readBody []byte, noteID string) (bool, error) {
+// them, already hold this intent's note. Only the full marker counts, nonce
+// included, so a planted marker for a predictable note ID does not (M0025).
+func NoteAlreadyPresent(readBody []byte, intent NoteIntent) (bool, error) {
 	var payload struct {
 		Result struct {
 			WorkNotes string `json:"work_notes"`
@@ -153,7 +186,7 @@ func NoteAlreadyPresent(readBody []byte, noteID string) (bool, error) {
 	if err := json.Unmarshal(readBody, &payload); err != nil {
 		return false, fmt.Errorf("ticket note: parse ServiceNow response: %w", err)
 	}
-	return strings.Contains(payload.Result.WorkNotes, NoteMarker(noteID)), nil
+	return strings.Contains(payload.Result.WorkNotes, IntentMarker(intent)), nil
 }
 
 // ValidateNoteReport checks a relay's report against its durable intent.

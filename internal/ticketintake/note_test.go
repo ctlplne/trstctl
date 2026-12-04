@@ -37,10 +37,10 @@ func TestTicketNoteIntentIsBoundToOneTicketP13L1(t *testing.T) {
 	if json.Unmarshal(body, &patch) != nil || !strings.HasSuffix(patch["work_notes"], NoteMarker(intent.NoteID)) || !strings.HasPrefix(patch["work_notes"], intent.Text) {
 		t.Fatalf("body = %s", body)
 	}
-	if present, err := NoteAlreadyPresent([]byte(`{"result":{"work_notes":"earlier note\n`+NoteMarker(intent.NoteID)+`"}}`), intent.NoteID); err != nil || !present {
+	if present, err := NoteAlreadyPresent([]byte(`{"result":{"work_notes":"earlier note\n`+NoteMarker(intent.NoteID)+`"}}`), intent); err != nil || !present {
 		t.Fatalf("a ticket with the note: %v %v", present, err)
 	}
-	if present, err := NoteAlreadyPresent([]byte(`{"result":{"work_notes":""}}`), intent.NoteID); err != nil || present {
+	if present, err := NoteAlreadyPresent([]byte(`{"result":{"work_notes":""}}`), intent); err != nil || present {
 		t.Fatalf("a ticket without it: %v %v", present, err)
 	}
 	for name, bad := range map[string]func(*NoteIntent){
@@ -79,5 +79,37 @@ func TestM0025NoteSafeText(t *testing.T) {
 	got := NoteSafeText("a\tb\r\n[TrstCtl note x][trstctl note y]")
 	if strings.ContainsAny(got, "\t\r") || strings.Contains(strings.ToLower(got), "[trstctl note") || !strings.Contains(got, "\n") {
 		t.Fatalf("NoteSafeText = %q", got)
+	}
+}
+
+// M0025: a note queued with a marker nonce ends with a marker that carries
+// it; a marker planted for the predictable note ID alone does not count as
+// the note, and a malformed nonce is refused.
+func TestM0025NoteMarkerCarriesNonce(t *testing.T) {
+	intent := NoteIntent{Schedule: "changes", NoteID: NoteID("t", "r", "issued"), InstanceURL: "https://example.service-now.test/",
+		TokenRef: "secret://itsm/servicenow", SNTable: "change_request", SourceRef: "a1b2c3", Text: "trstctl issued the certificate for request r.", // #nosec G101 -- credential reference, no credential value present (CWE-798)
+		MarkerNonce: strings.Repeat("ab", 16)}
+	body, err := NoteBody(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patch map[string]string
+	if json.Unmarshal(body, &patch) != nil || !strings.HasSuffix(patch["work_notes"], "[trstctl note "+intent.NoteID+" "+intent.MarkerNonce+"]") {
+		t.Fatalf("body = %s", body)
+	}
+	planted := `{"result":{"work_notes":"planted\n` + NoteMarker(intent.NoteID) + `"}}`
+	if present, err := NoteAlreadyPresent([]byte(planted), intent); err != nil || present {
+		t.Fatalf("a planted marker without the nonce counted as the note: %v %v", present, err)
+	}
+	written := `{"result":{"work_notes":"` + intent.Text + `\n` + IntentMarker(intent) + `"}}`
+	if present, err := NoteAlreadyPresent([]byte(written), intent); err != nil || !present {
+		t.Fatalf("the written note was not found: %v %v", present, err)
+	}
+	for _, bad := range []string{"AB" + strings.Repeat("ab", 15), strings.Repeat("ab", 15), strings.Repeat("zz", 16), "ab ab"} {
+		i := intent
+		i.MarkerNonce = bad
+		if ValidateNoteIntent(i) == nil {
+			t.Errorf("marker nonce %q was accepted", bad)
+		}
 	}
 }

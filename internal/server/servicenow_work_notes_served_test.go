@@ -145,7 +145,8 @@ func TestServedTrstctlDecisionsAreWorkNotesOnTheirTicketsP13L1(t *testing.T) {
 	if patches != 2 ||
 		!strings.Contains(approvedNotes, "trstctl approved certificate request "+approve.ID) || !strings.Contains(approvedNotes, "reviewer@example.test") ||
 		!strings.Contains(approvedNotes, "matches the change plan") ||
-		!strings.Contains(approvedNotes, ticketintake.NoteMarker(ticketintake.NoteID(h.tenant, approve.ID, "approved"))) {
+		!strings.Contains(approvedNotes, "[trstctl note "+ticketintake.NoteID(h.tenant, approve.ID, "approved")+" ") ||
+		strings.Contains(approvedNotes, ticketintake.NoteMarker(ticketintake.NoteID(h.tenant, approve.ID, "approved"))) {
 		t.Fatalf("the approved change's notes = %q (%d writes)", approvedNotes, patches)
 	}
 	if !strings.Contains(deniedNotes, "trstctl denied certificate request "+deny.ID) || !strings.Contains(deniedNotes, "the service is being retired") {

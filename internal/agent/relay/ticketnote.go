@@ -88,7 +88,7 @@ func runTicketNote(ctx context.Context, ch Channel, client *http.Client, job Job
 		report(ctx, ch, job, OutcomeFailed, fmt.Sprintf("ticket note read failed with status %d", status))
 		return false
 	}
-	present, err := ticketintake.NoteAlreadyPresent(raw, intent.NoteID)
+	present, err := ticketintake.NoteAlreadyPresent(raw, intent)
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "ticket note read could not be parsed")
 		return false

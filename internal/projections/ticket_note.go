@@ -4,13 +4,16 @@ package projections
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/ticketintake"
 )
 
@@ -42,7 +45,14 @@ func (p *Projector) queueTicketNoteTx(ctx context.Context, tx pgx.Tx, tenantID, 
 		// The decision still commits; the operator can inspect the request.
 		return nil
 	}
-	intent := ticketintake.NoteIntent{Schedule: sched.Name, ConfigRevision: sched.ConfigRevision, NoteID: ticketintake.NoteID(tenantID, req.ID, decision),
+	// M0025: the marker carries a nonce nobody outside the queued job sees, so
+	// a marker planted on the ticket for this predictable note ID does not make
+	// the relay skip the note. The outbox keeps the first queued payload.
+	nonce, err := crypto.RandomBytes(16)
+	if err != nil {
+		return err
+	}
+	intent := ticketintake.NoteIntent{MarkerNonce: hex.EncodeToString(nonce), Schedule: sched.Name, ConfigRevision: sched.ConfigRevision, NoteID: ticketintake.NoteID(tenantID, req.ID, decision),
 		InstanceURL: sched.InstanceURL, TokenRef: sched.TokenRef, SNTable: table, SourceRef: sysID,
 		Text: ticketNoteText(req.ID, req.Subject, decision, req.DecidedBy, req.DecisionReason)}
 	if verr := ticketintake.ValidateNoteIntent(intent); verr != nil {
@@ -76,7 +86,7 @@ func ticketNoteText(requestID, subject, decision, decidedBy, reason string) stri
 	case "expired":
 		text = fmt.Sprintf("Certificate request %s for %s expired in trstctl without a decision.", requestID, subject)
 	case "issued":
-		return fmt.Sprintf("trstctl issued the certificate for request %s (%s).", requestID, subject)
+		return boundNoteText(fmt.Sprintf("trstctl issued the certificate for request %s (%s).", requestID, subject))
 	default:
 		text = fmt.Sprintf("Certificate request %s for %s is now %s in trstctl.", requestID, subject, decision)
 	}
@@ -86,5 +96,18 @@ func ticketNoteText(requestID, subject, decision, decidedBy, reason string) stri
 		}
 		text += " Reason: " + reason
 	}
-	return text
+	return boundNoteText(text)
+}
+
+// boundNoteText keeps a note within MaxNoteText on a rune boundary, so a long
+// ticket subject cannot make the note fail validation and vanish (M0025).
+func boundNoteText(text string) string {
+	if len(text) <= ticketintake.MaxNoteText {
+		return text
+	}
+	cut := ticketintake.MaxNoteText
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
