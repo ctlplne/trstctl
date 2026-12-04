@@ -415,8 +415,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// explainSecretProjectMemberAccess (839). A244-L3 adds
 	// listIdentityApplicationApprovals and listIdentityApplicationAlerts (841).
 	// N0025 adds revokeSPIFFEUpstreamJWTKey (842).
-	if len(out) != 842 {
-		t.Fatalf("OpenAPI operationIds = %d, want 842", len(out))
+	// C0471 adds listSlackLinks and removeSlackLink (844).
+	if len(out) != 844 {
+		t.Fatalf("OpenAPI operationIds = %d, want 844", len(out))
 	}
 	return out
 }
