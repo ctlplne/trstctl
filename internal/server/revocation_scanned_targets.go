@@ -4,6 +4,8 @@ package server
 
 import (
 	"context"
+	"net/netip"
+	"net/url"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -56,15 +58,21 @@ func (s *Server) scannedRevocationTargets(ctx context.Context, tenantID string, 
 		if err != nil || info.IsCA {
 			continue
 		}
-		issuer := scannedLeafIssuer(leafDER, info.Issuer, chains[strings.ToLower(certificate.Fingerprint)], known,
-			fromUntrustedNetworkScan(certificate.Source))
+		untrusted := fromUntrustedNetworkScan(certificate.Source)
+		issuer := scannedLeafIssuer(leafDER, info.Issuer, chains[strings.ToLower(certificate.Fingerprint)], known, untrusted)
 		if len(issuer.DER) == 0 {
 			continue
 		}
 		for _, endpoint := range info.CRLDistributionPoints {
+			if untrusted && !scannedEndpointPolicy(endpoint) {
+				continue
+			}
 			targets = append(targets, scannedRevocationTarget(certificate, info, leafDER, issuer, revocationhealth.ProtocolCRL, endpoint))
 		}
 		for _, endpoint := range info.OCSPServers {
+			if untrusted && !scannedEndpointPolicy(endpoint) {
+				continue
+			}
 			targets = append(targets, scannedRevocationTarget(certificate, info, leafDER, issuer, revocationhealth.ProtocolOCSP, endpoint))
 		}
 	}
@@ -114,4 +122,33 @@ func scannedRevocationTarget(certificate store.Certificate, info certinfo.Info, 
 	target.Key = crypto.SHA256Hex([]byte("certificate\x00" + protocol + "\x00" + strings.TrimSpace(endpoint) + "\x00" + info.SHA256Fingerprint))
 	target.Scope = revocationhealth.ScopeCertificate
 	return target
+}
+
+// scannedEndpointPolicy is scannedEndpointAllowed; tests that probe loopback responders swap it.
+var scannedEndpointPolicy = scannedEndpointAllowed
+
+// scannedEndpointAllowed keeps a URL a network-scanned certificate names from steering the
+// relay at itself or at an odd port (C0474): an http or https URL must use the
+// default port (80 or 443) and must not name localhost, a loopback or an
+// unspecified address. Other schemes (LDAP) are read through the AD CS binding and
+// pass unchanged.
+func scannedEndpointAllowed(endpoint string) bool {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return true
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && (addr.IsLoopback() || addr.IsUnspecified()) {
+		return false
+	}
+	if port := u.Port(); port != "" && port != "80" && port != "443" {
+		return false
+	}
+	return true
 }

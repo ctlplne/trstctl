@@ -33,6 +33,9 @@ type scannedRevocationFixture struct {
 
 func newScannedRevocationFixture(t *testing.T) scannedRevocationFixture {
 	t.Helper()
+	// The responders listen on loopback; C0474's endpoint policy is covered by its own test.
+	scannedEndpointPolicy = func(string) bool { return true }
+	t.Cleanup(func() { scannedEndpointPolicy = scannedEndpointAllowed })
 	caKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
