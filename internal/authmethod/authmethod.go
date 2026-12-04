@@ -129,8 +129,17 @@ func (m *Manager) Login(ctx context.Context, method string, credential []byte) (
 		TenantID: m.cfg.TenantID, Principal: principal,
 		Method: method, Scopes: scopes, IssuedAt: now, ExpiresAt: now.Add(m.cfg.TTL),
 	}
-	if auditErr := auditsink.Emit(ctx, m.cfg.Audit, nil, "auth.session.issued", m.cfg.TenantID,
-		[]byte(fmt.Sprintf(`{"method":%q,"principal":%q,"scopes":%d}`, method, principal, len(scopes)))); auditErr != nil {
+	// M0075: JSON encoding, so a principal with control characters still
+	// yields a valid audit payload.
+	issued, err := json.Marshal(struct {
+		Method    string `json:"method"`
+		Principal string `json:"principal"`
+		Scopes    int    `json:"scopes"`
+	}{method, principal, len(scopes)})
+	if err != nil {
+		return Session{}, fmt.Errorf("authmethod: encode audit payload: %w", err)
+	}
+	if auditErr := auditsink.Emit(ctx, m.cfg.Audit, nil, "auth.session.issued", m.cfg.TenantID, issued); auditErr != nil {
 		return Session{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, auditErr)
 	}
 	return sess, nil

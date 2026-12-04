@@ -86,10 +86,23 @@ var (
 	reRetCol = regexp.MustCompile(`^([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?$`)
 )
 
+// asciiUpper upper-cases ASCII letters only and keeps every byte offset, so
+// an index found in the result can be applied to the original string
+// (N0195: Unicode case mapping can change a string's length).
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // splitClauses locates the MATCH / WHERE / RETURN keywords case-insensitively
 // and returns the text of each section. WHERE is optional.
 func splitClauses(q string) (match, where, ret string, err error) {
-	upper := strings.ToUpper(q)
+	upper := asciiUpper(q)
 	mi := strings.Index(upper, "MATCH")
 	ri := strings.LastIndex(upper, "RETURN")
 	if mi != 0 {
@@ -100,7 +113,7 @@ func splitClauses(q string) (match, where, ret string, err error) {
 	}
 	ret = strings.TrimSpace(q[ri+len("RETURN"):])
 	body := q[mi+len("MATCH") : ri]
-	if wi := strings.Index(strings.ToUpper(body), "WHERE"); wi >= 0 {
+	if wi := strings.Index(asciiUpper(body), "WHERE"); wi >= 0 {
 		where = strings.TrimSpace(body[wi+len("WHERE"):])
 		match = strings.TrimSpace(body[:wi])
 	} else {
