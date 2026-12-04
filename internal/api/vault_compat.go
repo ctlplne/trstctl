@@ -354,6 +354,7 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 				return
 			}
 		}
+		a.noteAuthorizedUse(r, principal) // C0113: after authorization and the tenant limit
 		ctx := context.WithValue(r.Context(), principalCtxKey, principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		if capabilitiesView != nil {

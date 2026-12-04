@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -292,5 +293,27 @@ func TestC0113OneTenantCannotFillTheUsageRecorder(t *testing.T) {
 	}
 	if quiet != 1 || noisy != credentialUsageTenantMaxQueue {
 		t.Fatalf("recorded quiet=%d noisy=%d, want 1 and %d", quiet, noisy, credentialUsageTenantMaxQueue)
+	}
+}
+
+// TestC0113RefusedRequestsAreNotNoted proves a token whose request is refused
+// for lack of permission is not noted, and one that is allowed is.
+func TestC0113RefusedRequestsAreNotNoted(t *testing.T) {
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	role := authz.Role{Name: "owner-reader", Permissions: []authz.Permission{authz.OwnersRead}}
+	principal := authz.Principal{TenantID: tenant, Subject: "svc", TokenID: "tok-1",
+		Grants: []authz.Grant{{Role: role, Scope: authz.Scope{TenantID: tenant}}}}
+	a := New(nil, nil, nil, WithRoles(role), WithPrincipalResolver(func(*http.Request) (authz.Principal, error) { return principal, nil }))
+	a.usage = newCredentialUsageRecorder(nil)
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	rec := httptest.NewRecorder()
+	a.guard(authz.CertsIssue, nil, ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if rec.Code != http.StatusForbidden || len(a.usage.queue) != 0 {
+		t.Fatalf("refused request: status %d, %d notes; want 403 and none", rec.Code, len(a.usage.queue))
+	}
+	rec = httptest.NewRecorder()
+	a.guard(authz.OwnersRead, nil, ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if rec.Code != http.StatusNoContent || len(a.usage.queue) != 1 {
+		t.Fatalf("allowed request: status %d, %d notes; want 204 and one", rec.Code, len(a.usage.queue))
 	}
 }

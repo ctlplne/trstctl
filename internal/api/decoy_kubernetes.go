@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -411,13 +412,19 @@ func (a *API) reportKubernetesAuditEvents(w http.ResponseWriter, r *http.Request
 	report.Matched = len(hits)
 	// C0324: one recorded event per decoy and reader in a batch, so a client
 	// repeating refused reads cannot append one event per audit event.
+	// Across batches the same reader is recorded once per window.
+	now := time.Now()
 	for _, hit := range coalesceKubernetesDecoyHits(hits) {
+		if a.decoyReaders.recent(now, tenantID, hit.decoyID, hit.reader) {
+			continue
+		}
 		if err := a.orch.RecordKubernetesDecoyEvent(r.Context(), tenantID, hit.decoyID, hit.reader, hit.method, hit.requestURI); err != nil {
 			// The API server sends the batch again on an error; an alert
 			// already queued for a reader is not queued twice.
 			a.writeError(w, err)
 			return
 		}
+		a.decoyReaders.mark(now, tenantID, hit.decoyID, hit.reader)
 		report.Recorded++
 	}
 	a.writeJSON(w, http.StatusOK, report)

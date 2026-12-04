@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/store"
 )
@@ -47,5 +48,25 @@ func TestC0324DecoyHitsCoalescePerReader(t *testing.T) {
 	hits = append(hits, kubernetesDecoyHit{decoyID: "d1", reader: "alice from 10.0.0.7"}, kubernetesDecoyHit{decoyID: "d2", reader: "mallory from 10.0.0.9"})
 	if got := coalesceKubernetesDecoyHits(hits); len(got) != 3 {
 		t.Fatalf("coalesced to %d hits, want 3", len(got))
+	}
+}
+
+// TestC0324RecentDecoyReadersSuppressAcrossBatches proves a reader recorded in
+// one batch is not recorded again in the window, and is after it.
+func TestC0324RecentDecoyReadersSuppressAcrossBatches(t *testing.T) {
+	var r recentDecoyReaders
+	now := time.Now()
+	if r.recent(now, "t1", "d1", "mallory") {
+		t.Fatal("unseen reader reported recent")
+	}
+	r.mark(now, "t1", "d1", "mallory")
+	if !r.recent(now.Add(time.Minute), "t1", "d1", "mallory") {
+		t.Fatal("reader recorded a minute ago must be suppressed")
+	}
+	if r.recent(now.Add(time.Minute), "t2", "d1", "mallory") || r.recent(now.Add(time.Minute), "t1", "d1", "alice") {
+		t.Fatal("suppression leaked to another tenant or reader")
+	}
+	if r.recent(now.Add(kubernetesDecoyReaderWindow+time.Second), "t1", "d1", "mallory") {
+		t.Fatal("reader must be recorded again after the window")
 	}
 }

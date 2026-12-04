@@ -108,8 +108,10 @@ func TestServedKubernetesDecoyAuditEventsAlertOncePerReaderQ6O2(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[1], "token used: list pods (403) /api/v1/namespaces/ci/pods by kubectl/v1.35.0 (linux/amd64) from 172.18.0.1") {
 		t.Fatalf("alerts after the same reader again and a use of the token = %v; want one more, for the use", got)
 	}
+	// C0324: the same reader's repeat read within five minutes is not recorded
+	// again, so it appends no event and does not bump the reads count.
 	decoy, err := h.store.GetHoneyToken(ctx, h.tenant, registered.ID)
-	if err != nil || decoy.State != "triggered" || decoy.TriggerSubject != "kubernetes-admin from 172.18.0.1" || decoy.Readers != 2 || decoy.Reads != 3 {
+	if err != nil || decoy.State != "triggered" || decoy.TriggerSubject != "kubernetes-admin from 172.18.0.1" || decoy.Readers != 2 || decoy.Reads != 2 {
 		t.Fatalf("decoy after the batches = %+v, %v", decoy, err)
 	}
 

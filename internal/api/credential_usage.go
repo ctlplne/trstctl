@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"trstctl.com/trstctl/internal/authz"
 
 	googleuuid "github.com/google/uuid"
 
@@ -219,12 +220,18 @@ func credentialUseEventID(n credentialUseNote) string {
 		n.used.WindowStart.Format(time.RFC3339)+"\x00"+strconv.Itoa(n.used.Count))).String()
 }
 
-// noteAPITokenUse notes an authenticated API-token request for usage posture.
-func (a *API) noteAPITokenUse(r *http.Request, rec store.APITokenRecord) {
+// noteAuthorizedUse notes an API-token request that passed authorization and
+// the tenant limit (C0113). Browser sessions carry no token id and are noted at
+// sign-in instead.
+func (a *API) noteAuthorizedUse(r *http.Request, principal authz.Principal) {
 	if a.usage == nil {
 		return
 	}
-	a.usage.note(rec.TenantID, rec.ID, rec.Subject, credentialUseNetwork(netsec.ClientIP(r)), credentialUseAction(r))
+	id := principal.TokenID
+	if id == "" || principal.TenantID == "" {
+		return
+	}
+	a.usage.note(principal.TenantID, id, principal.Subject, credentialUseNetwork(netsec.ClientIP(r)), credentialUseAction(r))
 }
 
 // noteBrowserSignIn notes a browser session issued to a person (M1-L2): its

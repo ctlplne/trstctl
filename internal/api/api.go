@@ -67,6 +67,8 @@ type API struct {
 	log        *events.Log
 	// usage notes authenticated API-token use for usage posture (M1).
 	usage *credentialUsageRecorder
+	// decoyReaders suppresses repeat Kubernetes decoy reads across batches (C0324).
+	decoyReaders recentDecoyReaders
 	// secretScanHooks resolves provider-native scan webhooks (P6).
 	secretScanHooks SecretScanHookLookup
 	// secretScanHookClone names a hook's private clone credential (OD-1).
@@ -2038,7 +2040,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 				if err != nil {
 					return authz.Principal{}, err
 				}
-				a.noteAPITokenUse(r, rec)
+				principal.TokenID = rec.ID
 				return principal, nil
 			}
 			principal, err := a.currentMemberTokenPrincipal(r.Context(), rec)
@@ -2049,7 +2051,6 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 				principal.TokenExpiresAt = *rec.ExpiresAt
 			}
 			principal.TokenID = rec.ID
-			a.noteAPITokenUse(r, rec)
 			return principal, nil
 		}
 		// A84: a bearer that is not an API token may be a workload's own
@@ -2227,6 +2228,9 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 				return
 			}
 		}
+		// C0113: a use is noted only once the request passed authorization and
+		// the tenant limit, so refused requests cannot fill the recorder.
+		a.noteAuthorizedUse(r, principal)
 		// Attribute every event this request appends to the authenticated caller
 		// and the roles it acted under (R2.1) — the audit trail's who/under-what.
 		historyCtx, release, admitted := a.admitHistoryRead(w, r, principal.TenantID)
