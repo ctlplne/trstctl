@@ -518,3 +518,5 @@ glossary: [SSH certificate](../glossary.md), [attestation](../glossary.md),
 [HSM/KMS](../glossary.md)
 
 **Covers:** F43, F44, F45
+
+An agent's SSH trust report whose host certificates are malformed is refused, and a stored report the fleet view cannot read marks that one host unreadable; a trust rollout refuses a CA line whose key-type word differs from its key.

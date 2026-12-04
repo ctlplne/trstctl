@@ -3900,3 +3900,5 @@ not evidence of a native password change or completed rotation.
 A consumer label in a delivery report belongs to the subject that first reported under it, so another `secrets:read` holder cannot report `verified` under it and open a rotation's retirement gate; lease-opening Vault-compatible GETs need the CSRF double-submit for a console session, and every secret-bearing response carries `Cache-Control: no-store`.
 
 Linking a leaked-secret finding to a stored secret needs `secrets:read` as well as `discovery:write`, a lease whose dynamic-secret provider is no longer configured answers as missing unless the caller holds `access:write`, a secret-migration assessment never looks up a secret the caller cannot read, only the creator of a migration run or an `access:write` holder may re-assess it, and a translated grant into a restricted environment the assessor cannot write is held for review.
+
+A secret sync's `remote_key` needs write access to that name's restricted environment when it differs from the source name, and a scoped sync stops exporting when its author is offboarded or no longer holds `secrets:read` (N0107, C0507).

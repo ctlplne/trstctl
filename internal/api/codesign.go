@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -466,15 +468,41 @@ func validateCodeSigningRequest(req CodeSigningRequest) error {
 	if strings.TrimSpace(req.ArtifactType) == "" {
 		return errStatus(http.StatusBadRequest, "artifact_type is required")
 	}
+	if !codeSigningLabelOK(req.KeyID) || !codeSigningLabelOK(req.ArtifactType) {
+		return errStatus(http.StatusBadRequest, codeSigningLabelRefusal)
+	}
 	if len(req.Digest) != 32 {
 		return errStatus(http.StatusBadRequest, "digest must be exactly 32 bytes (SHA-256)")
 	}
 	return nil
 }
 
+// codeSigningLabelRefusal answers a key_id or artifact_type that could not be
+// recorded in the audit event (N0101).
+const codeSigningLabelRefusal = "key_id and artifact_type must be printable text of at most 512 bytes"
+
+// codeSigningLabelOK reports whether a caller-supplied label is printable,
+// valid UTF-8 of bounded length. A control character inside it would make the
+// signed/refused audit payload unappendable, which the signer then retries as
+// an audit outage (N0101).
+func codeSigningLabelOK(label string) bool {
+	if len(label) > 512 || !utf8.ValidString(label) {
+		return false
+	}
+	for _, r := range label {
+		if unicode.IsControl(r) || r == utf8.RuneError {
+			return false
+		}
+	}
+	return true
+}
+
 func validateCodeSigningKeylessRequest(req CodeSigningKeylessRequest) error {
 	if strings.TrimSpace(req.ArtifactType) == "" {
 		return errStatus(http.StatusBadRequest, "artifact_type is required")
+	}
+	if !codeSigningLabelOK(req.ArtifactType) || !codeSigningLabelOK(req.FulcioSAN) {
+		return errStatus(http.StatusBadRequest, "artifact_type and fulcio_san must be printable text of at most 512 bytes")
 	}
 	if len(req.Digest) != 32 {
 		return errStatus(http.StatusBadRequest, "digest must be exactly 32 bytes (SHA-256)")

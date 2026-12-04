@@ -235,6 +235,9 @@ then answers using only that evidence — every claim carries a citation (`sourc
 with no evidence it says "insufficient evidence" rather than inventing one. Retrieved data
 is treated as untrusted (a hostile string in a SAN can't become an instruction), the
 pipeline is strictly read-only, and every gather is recorded as an immutable audit event.
+When a model is configured, record text reaches it only inside one JSON document, its
+summary is labeled advisory and not verified above the cited evidence, and a summary
+that cites a record the gather did not return is dropped.
 If the event log does not acknowledge an evidence gather or MCP investigation tool
 call, the service withholds the result and answers `503` with `Retry-After`.
 Check event-log health and retry; the response does not expose the append error.
@@ -487,3 +490,5 @@ answer. See [Current limitations](../limitations.md).
 glossary: [event sourcing](../glossary.md), [RLS](../glossary.md)
 
 **Covers:** F21, F75, F76, F77, F78
+
+The AI query, root-cause and MCP evidence paths apply the same limits as the graph routes: the graph surface needs `access:read` as well as `graph:read`, and an ABAC deny rule on `certs:read`, `owners:read`, `risk:read` or `audit:read` denies that surface (N0022, N0023).

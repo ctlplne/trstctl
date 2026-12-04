@@ -289,6 +289,23 @@ func normalizeSecretSyncRequest(req *secretSyncRequest) error {
 	return nil
 }
 
+// requireSyncRemoteKeyScope (N0107): the destination key is a write into that
+// name's environment. A caller outside a restricted environment may not
+// overwrite what it delivers by naming a key that lives there.
+func (a *API) requireSyncRemoteKeyScope(ctx context.Context, tenantID string, req secretSyncRequest) error {
+	if req.RemoteKey == req.Name {
+		return nil
+	}
+	allowed, err := a.secretScopeAllows(ctx, tenantID, req.RemoteKey, true)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errStatus(http.StatusForbidden, "remote_key names a secret in a restricted environment you are not a member of with write access")
+	}
+	return nil
+}
+
 func (a *API) secretSyncPreviewFingerprint(tenantID, principal string, req secretSyncRequest, secretVersion int) (string, error) {
 	if a.secrets == nil || a.secrets.be.CommandMAC == nil {
 		return "", errors.New("api: server-keyed secret-sync preview evidence is unavailable")
@@ -450,6 +467,10 @@ func (a *API) syncSecret(w http.ResponseWriter, r *http.Request) {
 		// A235: pushing a secret out reads it; a restricted environment the
 		// caller is not granted cannot be synced (it reads as missing).
 		if a.writeSecretScopeError(w, a.requireSecretRead(r.Context(), tenantID, req.Name)) {
+			return
+		}
+		if err := a.requireSyncRemoteKeyScope(r.Context(), tenantID, req); err != nil {
+			a.writeError(w, err)
 			return
 		}
 	}

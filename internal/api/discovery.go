@@ -1567,6 +1567,32 @@ func discoveryTriageError(err error) error {
 	return err
 }
 
+// reservedFindingKinds are the finding kinds the native cloud collectors
+// record; the graph draws GRANTS_ACCESS and KEY_OF edges from them, so a manual
+// source config must not be able to assert them (N0038).
+var reservedFindingKinds = map[string]bool{"cloud_access_key": true, "secret_store_api_key": true}
+
+// refuseReservedManualFindingKinds rejects a source config whose findings list
+// names a collector-owned finding kind.
+func refuseReservedManualFindingKinds(obj map[string]json.RawMessage) error {
+	raw, ok := obj["findings"]
+	if !ok {
+		return nil
+	}
+	var findings []struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(raw, &findings); err != nil {
+		return nil // the shape is validated where the findings are read
+	}
+	for _, f := range findings {
+		if reservedFindingKinds[strings.ToLower(strings.TrimSpace(f.Kind))] {
+			return errStatus(http.StatusBadRequest, "findings of kind "+strings.TrimSpace(f.Kind)+" are recorded only by the native collector; a manual source cannot assert them")
+		}
+	}
+	return nil
+}
+
 func validateDiscoverySourceRequest(req discoverySourceRequest) (json.RawMessage, error) {
 	req.Kind = strings.TrimSpace(req.Kind)
 	req.Name = strings.TrimSpace(req.Name)
@@ -1602,6 +1628,9 @@ func validateDiscoverySourceRequest(req discoverySourceRequest) (json.RawMessage
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(cfg, &obj); err != nil || obj == nil {
 		return nil, errStatus(http.StatusBadRequest, "config must be a JSON object")
+	}
+	if err := refuseReservedManualFindingKinds(obj); err != nil {
+		return nil, err
 	}
 	if req.Kind == k8stls.SourceKind {
 		for key := range obj {

@@ -279,6 +279,15 @@ func (h *caHierarchyService) issueIntermediateCSRUnderStandingApproval(ctx conte
 	var info certinfo.Info
 	var signed events.Event
 	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// C0373: re-read the authority under a row lock and require it to
+		// still be active, so a superseded authority stops signing.
+		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
+		if err != nil {
+			return err
+		}
+		if err := validateOnlineCeremonyIssuer(lockedCA); err != nil {
+			return err
+		}
 		approval, ok, err := h.store.ActiveCAUpstreamStandingApprovalTx(ctx, tx, tenantID, caID, principal, time.Now())
 		if err != nil {
 			return err

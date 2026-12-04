@@ -501,6 +501,11 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				return 0, nil, errStatus(http.StatusBadRequest,
 					"a denial needs a reason; without one the requester learns only that somebody said no and will simply ask again")
 			}
+			if to == issuancerequest.StateApproved {
+				if err := a.refuseExpiredIssuanceRequest(ctx, tenantID, r.PathValue("id"), issuancerequest.StateRequested); err != nil {
+					return 0, nil, err
+				}
+			}
 			out, err := a.orch.DecideIssuanceRequest(ctx, tenantID, r.PathValue("id"), to,
 				principalSubject(ctx), strings.TrimSpace(body.Reason), strings.TrimSpace(body.IdentityID))
 			if err != nil {
@@ -524,9 +529,34 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 	}
 }
 
+// refuseExpiredIssuanceRequest (C0437) refuses to approve, or to prepare after
+// approval, a request whose expires_at has passed: the five-minute sweep only
+// marks requests still in the requested state, so the decision paths check the
+// deadline themselves. A request in any other state, or one that is not found,
+// is left to the orchestrator's own answer.
+func (a *API) refuseExpiredIssuanceRequest(ctx context.Context, tenantID, id, inState string) error {
+	if a.store == nil {
+		return nil
+	}
+	row, err := a.store.GetIssuanceRequest(ctx, tenantID, id)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if row.Status == inState && !row.ExpiresAt.IsZero() && !time.Now().Before(row.ExpiresAt) {
+		return errStatus(http.StatusConflict, "this issuance request passed its expires_at; open a new request")
+	}
+	return nil
+}
+
 func (a *API) prepareIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.refuseExpiredIssuanceRequest(ctx, tenantID, r.PathValue("id"), issuancerequest.StateApproved); err != nil {
+			return 0, nil, err
+		}
 		request, identity, err := a.orch.PrepareIssuanceRequest(ctx, tenantID, r.PathValue("id"), principalSubject(ctx))
 		if err != nil {
 			if errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {

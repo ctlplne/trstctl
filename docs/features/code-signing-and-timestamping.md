@@ -447,3 +447,5 @@ glossary: [HSM/KMS](../glossary.md), [attestation](../glossary.md),
 [fingerprint](../glossary.md)
 
 **Covers:** F50, F51
+
+Signing requests refuse a `key_id`, `artifact_type` or `fulcio_san` with control characters or more than 512 bytes, and a timestamp-authority certificate cannot be revoked or rotated out with the `removeFromCRL` reason (N0101, C0470).

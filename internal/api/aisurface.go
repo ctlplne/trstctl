@@ -160,6 +160,51 @@ func (a *API) AISurfaceServed() bool { return a.ai != nil }
 type engineQuery struct {
 	engine    *query.Engine
 	principal authz.Principal
+	// gate evaluates the ABAC deny overlay for a surface's read permission
+	// (N0023); nil means no overlay is configured for this caller.
+	gate surfaceGate
+}
+
+// surfaceGate evaluates the ABAC deny overlay for one permission.
+type surfaceGate func(ctx context.Context, perm authz.Permission) error
+
+// aiSurfacePermission is the read permission each query surface exercises. It
+// mirrors the engine's own table so the overlay is evaluated for the
+// permission actually used, not only the route's graph:read (N0023).
+var aiSurfacePermission = map[query.Surface]authz.Permission{
+	query.SurfaceOwners:       authz.OwnersRead,
+	query.SurfaceCertificates: authz.CertsRead,
+	query.SurfaceGraph:        authz.GraphRead,
+	query.SurfaceCBOM:         authz.RiskRead,
+	query.SurfaceLog:          authz.AuditRead,
+}
+
+// aiSurfaceGate binds the request's ABAC overlay to the AI surface paths.
+func (a *API) aiSurfaceGate(r *http.Request, principal authz.Principal) surfaceGate {
+	return func(ctx context.Context, perm authz.Permission) error {
+		return a.checkABAC(ctx, r, principal, perm, authz.Scope{TenantID: principal.TenantID})
+	}
+}
+
+// authorizeAISurface applies what the engine's RBAC check does not: the graph
+// surface builds the whole credential graph, whose access side (who holds
+// which token, session or lease) is access:read data (N0022), and the ABAC
+// deny overlay applies to the surface's own read permission (N0023). The
+// route already evaluated the overlay for graph:read, so that one is not
+// evaluated twice.
+func authorizeAISurface(ctx context.Context, principal authz.Principal, surf query.Surface, gate surfaceGate) error {
+	perm, known := aiSurfacePermission[surf]
+	if !known {
+		return query.ErrForbidden
+	}
+	scope := authz.Scope{TenantID: principal.TenantID}
+	if surf == query.SurfaceGraph && !principal.Can(authz.AccessRead, scope) {
+		return query.ErrForbidden
+	}
+	if gate != nil && perm != authz.GraphRead {
+		return gate(ctx, perm)
+	}
+	return nil
 }
 
 // kindSurface maps an rca query "kind" (the words rca.plan emits) to the typed query
@@ -190,6 +235,14 @@ func (q engineQuery) Run(ctx context.Context, tenantID, kind, subject string) ([
 	surf, ok := kindSurface[kind]
 	if !ok {
 		return nil, nil
+	}
+	if err := authorizeAISurface(ctx, q.principal, surf, q.gate); err != nil {
+		// A denied surface is "no evidence of that kind", as an RBAC denial is.
+		var denied *apiError
+		if errors.Is(err, query.ErrForbidden) || (errors.As(err, &denied) && denied.status == http.StatusForbidden) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	res, err := q.engine.Query(ctx, q.principal, query.Spec{Select: []query.Surface{surf}})
 	if err != nil {

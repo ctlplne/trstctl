@@ -1397,6 +1397,9 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 					return nil, status.Error(codes.InvalidArgument, "host SSH inventory cannot declare agentless collector provenance; use a bound SSH collection job")
 				}
 			}
+			if err := validateSSHTrustHostCertificates(f.Metadata); err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "SSH trust inventory finding %q: %v", f.Ref, err)
+			}
 		}
 		if err := validateAgentServiceDependencyFinding(sourceKind, f); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "service dependency inventory finding %q: %v", f.Ref, err)

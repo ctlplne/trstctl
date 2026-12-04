@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/store"
@@ -149,6 +150,21 @@ func NormalizeCBOMScanRequest(req CBOMScanRequest) (CBOMScanRequest, error) {
 	}
 	return CBOMScanRequest{TLSEndpoints: tlsEndpoints, HostConfigs: hostConfigs,
 		AllowPrivateEndpoint: req.AllowPrivateEndpoint, PrivateEgressCIDRs: privateCIDRs}, nil
+}
+
+// requireHostConfigPermission (N0100): host_configs reads files and package
+// databases on the control-plane host itself, which is shared by every tenant,
+// so the selectors need the platform-level egress:private permission that the
+// agent and MCP roles do not hold, not just discovery:write.
+func (a *API) requireHostConfigPermission(ctx context.Context, tenantID string) error {
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok {
+		return errStatus(http.StatusUnauthorized, "missing authenticated principal")
+	}
+	if !principal.Can(authz.PrivateEgress, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden, "forbidden: host_configs reads the control-plane host and requires "+string(authz.PrivateEgress))
+	}
+	return nil
 }
 
 func normalizeCBOMTLSEndpoint(raw string) (string, error) {
@@ -296,6 +312,12 @@ func (a *API) previewCBOMScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(req.HostConfigs) > 0 {
+		if err := a.requireHostConfigPermission(r.Context(), tenantID); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	preview, err := a.cbom.Preview(r.Context(), tenantID, req)
 	if err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
@@ -350,6 +372,12 @@ func (a *API) startCBOMScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(req.HostConfigs) > 0 {
+		if err := a.requireHostConfigPermission(r.Context(), tenantID); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	preview, err := a.cbom.Preview(r.Context(), tenantID, req)
 	if err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
@@ -369,6 +397,11 @@ func (a *API) startCBOMScan(w http.ResponseWriter, r *http.Request) {
 	a.mutateBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		if req.AllowPrivateEndpoint {
 			if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
+				return 0, nil, err
+			}
+		}
+		if len(req.HostConfigs) > 0 {
+			if err := a.requireHostConfigPermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
 		}

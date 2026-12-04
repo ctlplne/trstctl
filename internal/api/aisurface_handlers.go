@@ -307,6 +307,13 @@ func (a *API) aiQuery(w http.ResponseWriter, r *http.Request) {
 		spec = planSpec
 	}
 
+	gate := a.aiSurfaceGate(r, principal)
+	for _, surf := range spec.Select {
+		if err := authorizeAISurface(r.Context(), principal, surf, gate); err != nil {
+			a.writeAIQueryError(w, err)
+			return
+		}
+	}
 	res, err := a.ai.be.Query.Query(r.Context(), principal, spec)
 	if err != nil {
 		a.writeAIQueryError(w, err)
@@ -463,7 +470,7 @@ func (a *API) aiRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal}, a.ai.be.Audit)
+	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal, gate: a.aiSurfaceGate(r, principal)}, a.ai.be.Audit)
 	synth := rca.NewSynthesizer(a.ai.be.Model)
 
 	ev, err := pipeline.Gather(r.Context(), principal.TenantID, req.Subject, req.Question)
@@ -498,7 +505,7 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	srv := a.mcpServerFor(principal)
+	srv := a.mcpServerFor(principal, a.aiSurfaceGate(r, principal))
 	tools := srv.Tools()
 	descriptions := make(map[string]string, len(tools))
 	for _, tool := range tools {
@@ -536,7 +543,7 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	srv := a.mcpServerFor(principal)
+	srv := a.mcpServerFor(principal, a.aiSurfaceGate(r, principal))
 	if rt, ok := srv.RESTTool(tool); ok {
 		a.mcpCallREST(w, r, principal, tool, rt, req)
 		return
@@ -760,8 +767,12 @@ func mcpExclusion(rt route) string {
 // surface by RBAC (a caller without audit:read simply gets no audit evidence) and is
 // confined to the principal's tenant under RLS (AN-1) — the MCP surface cannot widen
 // the caller's own scope.
-func (a *API) mcpServerFor(principal authz.Principal) *mcpserver.Server {
-	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal}, a.ai.be.Audit)
+func (a *API) mcpServerFor(principal authz.Principal, gate ...surfaceGate) *mcpserver.Server {
+	eq := engineQuery{engine: a.ai.be.Query, principal: principal}
+	if len(gate) > 0 {
+		eq.gate = gate[0]
+	}
+	pipeline := rca.NewPipeline(eq, a.ai.be.Audit)
 	synth := rca.NewSynthesizer(a.ai.be.Model)
 	opts := []mcpserver.Option{mcpserver.WithRESTTools(a.mcpRESTTools(), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools)}
 	if a.ai.be.MCPWriteTools {

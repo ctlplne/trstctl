@@ -1748,3 +1748,5 @@ glossary: [certificate](../glossary.md), [outbox](../glossary.md),
 ### Connector confinement and bounds
 
 A host agent reads, writes and removes connector files through a handle opened on the approved root, so a directory swapped for a symlink after the path check cannot steer an operation outside it. An IIS target must give `binding` as a literal IP address and port, `app_id` as a braced GUID and `store` as `MY` or `WebHosting`, and the ACM listener and Key Vault rollbacks read at most 50 and 20 version pages.
+
+An appliance target (cisco, f5, fortigate, paloalto, netscaler, a10, kemp) must name an `https://` endpoint; plain http is accepted only for a loopback host (N0020).

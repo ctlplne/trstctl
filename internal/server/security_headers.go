@@ -4,6 +4,8 @@ package server
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 // SecurityHeaders configures the web-hardening response headers and CORS policy
@@ -92,6 +94,36 @@ func securityHeadersMiddleware(cfg SecurityHeaders, next http.Handler) http.Hand
 				return
 			}
 		}
+		if isDirectoryLoginPost(r) && crossSiteRequest(r, allowed) {
+			// M0029: a cross-site form must not sign a browser into an account
+			// the attacker chose.
+			http.Error(w, "cross-site sign-in requests are refused", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isDirectoryLoginPost reports the pre-authentication directory sign-in
+// routes, which mint a session from credentials in the request body.
+func isDirectoryLoginPost(r *http.Request) bool {
+	return r.Method == http.MethodPost && (r.URL.Path == "/auth/ldap/login" || r.URL.Path == "/auth/ldap/password")
+}
+
+// crossSiteRequest reports a browser request the browser itself marks as
+// cross-site, or whose Origin is neither this host nor on the allow-list.
+// Non-browser clients send neither header and pass.
+func crossSiteRequest(r *http.Request, allowed map[string]bool) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+		return !allowed[r.Header.Get("Origin")]
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	if allowed[origin] {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || !strings.EqualFold(u.Host, r.Host)
 }

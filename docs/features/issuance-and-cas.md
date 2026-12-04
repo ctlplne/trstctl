@@ -1481,3 +1481,7 @@ glossary: [CA](../glossary.md), [CSR](../glossary.md), [OCSP](../glossary.md),
 **Covers:** F4, F48, F53, F46, F47, F26
 
 A managed-CA issuance whose profile DNS suffixes are disjoint from the CA's permitted DNS names is refused rather than issued without a DNS policy.
+
+Signing a subordinate CA from a CSR, under a ceremony or a standing approval, is refused unless the issuing authority is still active.
+
+An issuance request past its `expires_at` cannot be approved or prepared, and a ServiceNow intake schedule on a status-deciding table needs `certs:issue` to configure (C0437, N0026).

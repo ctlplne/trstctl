@@ -1604,3 +1604,5 @@ and permission refusal, and ambiguous/foreign-owner boundaries. Migration conten
 checks preserve the old default cursor. These served observations and protocol
 fixtures still owe final-image relay/provider replay; live vendor accounts are
 separate qualification inputs. See [configuration](../configuration.md#named-ticket-intake-schedules).
+
+An access bundle standing approval approves a session only while its granter is an active member who may still approve access.

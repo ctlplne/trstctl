@@ -123,14 +123,15 @@ func (r *relayCredentialResolver) resolveJobCredential(
 	case "cmdb.sync":
 		// I2: a CMDB read redeems the ServiceNow token the schedule names as a
 		// secret:// reference — same custody as the AD CS bind above: resolved
-		// per attempt, never carried on the queue.
-		return r.resolveJobReferences(ctx, tenantID, job)
+		// per attempt, never carried on the queue. C0369: only that one token
+		// reference is opened, never a secret:// text in another field.
+		return r.resolveSingleTokenReference(ctx, tenantID, job)
 	case relay.KindAccessGatewayADDesktopSession, relay.KindAccessGatewayDesktopSession, relay.KindAccessGatewaySession, relay.KindAccessGatewayRulesSession, relay.KindAccessGatewaySSHRulesSession, relay.KindAccessGatewayMySQLRulesSession, relay.KindAccessGatewayRedisRulesSession, relay.KindAccessGatewayMongoRulesSession, relay.KindAccessGatewayClickHouseRulesSession, relay.KindAccessGatewayNetDeviceSession, relay.KindAccessGatewayNetDeviceRulesSession, relay.KindAccessGatewayWebSession:
 		return r.resolveGatewaySession(ctx, tenantID, job)
 	case "mdm.sync", relay.KindMDMCheckIn:
 		// I5: identical custody for the MDM token; N9's check-in redeems the
 		// same schedule's token for its one call.
-		return r.resolveJobReferences(ctx, tenantID, job)
+		return r.resolveSingleTokenReference(ctx, tenantID, job)
 	case "ticket.status":
 		return r.resolveTicketStatusReferences(ctx, tenantID, job)
 	case relay.KindTicketNote:
@@ -253,6 +254,40 @@ func (r *relayCredentialResolver) resolveJobReferences(
 	job store.AgentJobForRedemption,
 ) (redeemedMaterial, error) {
 	return r.resolveReferenceNames(ctx, tenantID, collectSecretRefs(job.Payload))
+}
+
+// errRelayJobReferenceShape reports a relay job whose payload names a secret
+// reference other than its one token_ref.
+var errRelayJobReferenceShape = errors.New("relay job payload must name exactly its token_ref as a stored secret reference")
+
+// resolveSingleTokenReference opens the one token_ref a CMDB or MDM relay job
+// carries. A free-text field such as a CMDB query that happens to read as a
+// stored secret reference must never be opened for the relay (C0369), so the
+// job is refused unless the payload's references are exactly its token_ref.
+func (r *relayCredentialResolver) resolveSingleTokenReference(
+	ctx context.Context,
+	tenantID string,
+	job store.AgentJobForRedemption,
+) (redeemedMaterial, error) {
+	refs, err := singleTokenReference(job.Payload)
+	if err != nil {
+		return redeemedMaterial{}, err
+	}
+	return r.resolveReferenceNames(ctx, tenantID, refs)
+}
+
+func singleTokenReference(payload json.RawMessage) ([]string, error) {
+	var intent struct {
+		TokenRef string `json:"token_ref"`
+	}
+	if err := json.Unmarshal(payload, &intent); err != nil {
+		return nil, fmt.Errorf("%w: %v", errRelayJobReferenceShape, err)
+	}
+	refs := collectSecretRefs(payload)
+	if intent.TokenRef == "" || len(refs) != 1 || refs[0] != strings.TrimSpace(intent.TokenRef) {
+		return nil, errRelayJobReferenceShape
+	}
+	return refs, nil
 }
 
 // A queued ticket page must still name the exact active intake revision. The

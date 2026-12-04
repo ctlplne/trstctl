@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto/sshkeys"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -34,6 +35,9 @@ func (s *sshTrustFleetService) PreviewSSHTrustFleet(ctx context.Context, tenantI
 	}
 	public, fingerprint, err := sshtrustrollout.CanonicalPublicCAKey([]byte(input.PublicCAKey))
 	if err != nil {
+		return out, fmt.Errorf("%w: %v", api.ErrSSHWorkflowInvalid, err)
+	}
+	if err := requireCAKeyTypeMatchesBlob(public); err != nil {
 		return out, fmt.Errorf("%w: %v", api.ErrSSHWorkflowInvalid, err)
 	}
 	plan := sshtrustrollout.Plan{Name: strings.TrimSpace(input.Name), Reason: strings.TrimSpace(input.Reason), PublicCAKey: public, CAFingerprint: fingerprint, ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Hosts: []sshtrustrollout.Host{}}
@@ -194,4 +198,17 @@ func sshTrustFleetSurface(d Deps, orch *orchestrator.Orchestrator) api.SSHTrustF
 		return nil
 	}
 	return &sshTrustFleetService{store: d.Store, log: d.Log, orch: orch, required: d.RequiredApprovals, enabled: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[sshtrustrollout.Destination]}
+}
+
+// requireCAKeyTypeMatchesBlob refuses a CA line whose leading key-type token
+// differs from the type the key blob declares. The Go parser skips that token,
+// but OpenSSH rejects the line, so the rollout would report trust the host does
+// not hold (N0263).
+func requireCAKeyTypeMatchesBlob(line []byte) error {
+	keys := sshkeys.ParseAuthorizedKeys(line)
+	fields := strings.Fields(string(line))
+	if len(keys) != 1 || len(fields) < 2 || fields[0] != keys[0].Type {
+		return errors.New("SSH public CA line's key type does not match its key")
+	}
+	return nil
 }

@@ -101,7 +101,9 @@ func (a *API) refuseDelegatedMutation(perm authz.Permission, h http.HandlerFunc)
 // guard has already authenticated and authorized the caller.
 func (a *API) refuseDelegatedApproval(perm authz.Permission, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if principal, ok := r.Context().Value(principalCtxKey).(authz.Principal); ok && principal.Delegated {
+		if principal, ok := r.Context().Value(principalCtxKey).(authz.Principal); ok && (principal.Delegated || principal.RunID != "") {
+			// C0448: a bound access-bundle run token is minted for another
+			// principal by its requester, so it cannot cast a vote either.
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.recordReason(r, principal, perm, "delegated API token cannot approve on its subject's behalf"))
 			a.writeProblem(w, problem.New(http.StatusForbidden, delegatedApprovalRefusal))
 			return

@@ -930,6 +930,14 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
 	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// C0373: the issuing authority must still be active when it signs.
+		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
+		if err != nil {
+			return err
+		}
+		if err := validateOnlineCeremonyIssuer(lockedCA); err != nil {
+			return err
+		}
 		if _, err := h.store.ConsumeKeyCeremonyTx(ctx, tx, tenantID, req.CeremonyID, purpose); err != nil {
 			return err
 		}
@@ -938,7 +946,6 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 		}); err != nil {
 			return err
 		}
-		var err error
 		issued, err = crypto.SignIntermediateHierarchyCAFromCSR(caDER, signer, req.CSRDER, profile)
 		if err != nil {
 			return fmt.Errorf("%w: %v", api.ErrCAHierarchyInvalid, err)

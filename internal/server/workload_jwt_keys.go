@@ -41,6 +41,10 @@ const (
 	defaultWorkloadJWTKeyRetain       = 24 * time.Hour
 	minWorkloadJWTKeyRetain           = time.Hour
 	maxWorkloadJWTKeyWindow           = 30 * 24 * time.Hour
+	// C0379: a rotation creates a signer key and publishes it in the JWKS, so
+	// the keys that are not yet retired and the rate of rotation are bounded.
+	maxWorkloadJWTKeyPublished        = 4
+	minWorkloadJWTKeyRotationInterval = time.Minute
 	// workloadJWTKeyRefresh is how stale another replica's view of the
 	// rotations may get: a rotation publishes its key ahead of signing with
 	// it, so the lag only delays publication by this much.
@@ -333,6 +337,20 @@ func (s *Server) RotateWorkloadJWTKey(ctx context.Context, tenantID string, publ
 		if last.State == workloadJWTKeyNext {
 			return api.ErrStatus(http.StatusConflict, fmt.Sprintf(
 				"key %s is published and signs from %s; rotate again after that", last.KeyID, last.ActivatesAt.UTC().Format(time.RFC3339)))
+		}
+		published := 0
+		for _, state := range states {
+			if state.State != workloadJWTKeyRetired {
+				published++
+			}
+		}
+		if published >= maxWorkloadJWTKeyPublished {
+			return api.ErrStatus(http.StatusConflict, fmt.Sprintf(
+				"%d workload JWT keys are already published; rotate again after the oldest retires", published))
+		}
+		if last.PublishedAt != nil && ring.clock().UTC().Sub(*last.PublishedAt) < minWorkloadJWTKeyRotationInterval {
+			return api.ErrStatus(http.StatusTooManyRequests, fmt.Sprintf(
+				"the key rotated at %s; rotate again after %s", last.PublishedAt.UTC().Format(time.RFC3339), minWorkloadJWTKeyRotationInterval))
 		}
 		generation := last.Generation + 1
 		if err := ring.ensureSigner(ctx, generation); err != nil {

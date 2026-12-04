@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -270,5 +271,24 @@ func TestServedWorkloadJWTKeyRotationKeepsTheOldKeyPublishedN5L3(t *testing.T) {
 	}
 	if token := exchange(); kidOf(token) != "spiffe-jwt-g2" {
 		t.Fatalf("after a rebuild the token names %q", kidOf(token))
+	}
+
+	// C0379: rotation is rate limited and the published keys are capped.
+	advance(2 * time.Minute)
+	if status, body := rotate("c0379-rotate-3", 0, 3600); status != http.StatusOK {
+		t.Fatalf("C0379: rotate: HTTP %d %s", status, body)
+	}
+	if status, body := rotate("c0379-rotate-too-soon", 0, 3600); status != http.StatusTooManyRequests {
+		t.Fatalf("C0379: a rotation a moment after the last: HTTP %d %s", status, body)
+	}
+	for i := 4; i <= 5; i++ {
+		advance(2 * time.Minute)
+		if status, body := rotate(fmt.Sprintf("c0379-rotate-%d", i), 0, 3600); status != http.StatusOK {
+			t.Fatalf("C0379: rotation %d: HTTP %d %s", i, status, body)
+		}
+	}
+	advance(2 * time.Minute)
+	if status, body := rotate("c0379-rotate-capped", 0, 3600); status != http.StatusConflict {
+		t.Fatalf("C0379: a rotation past the published-key cap: HTTP %d %s", status, body)
 	}
 }

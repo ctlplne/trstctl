@@ -679,6 +679,10 @@ func utcTime(t *time.Time) *time.Time {
 	return &u
 }
 
+// reservedSystemSubjectPrefix starts the subjects of the control plane's own
+// system actors.
+const reservedSystemSubjectPrefix = "trstctl:"
+
 func validAccessPrincipal(principal string) (string, error) {
 	principal, err := plainText(principal, 320, "principal")
 	if err != nil {
@@ -689,6 +693,11 @@ func validAccessPrincipal(principal string) (string, error) {
 	}
 	if strings.HasPrefix(principal, orchestrator.BundleRunSubjectPrefix) {
 		return "", errStatus(http.StatusBadRequest, "a run is not a principal that can hold grants")
+	}
+	if strings.HasPrefix(principal, reservedSystemSubjectPrefix) {
+		// C0448: this prefix marks the deployment's own system actors; a
+		// human or workload principal that carried it would be mistaken for one.
+		return "", errStatus(http.StatusBadRequest, "principals starting with "+reservedSystemSubjectPrefix+" are reserved for the control plane")
 	}
 	return principal, nil
 }

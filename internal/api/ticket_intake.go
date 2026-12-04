@@ -91,6 +91,17 @@ var ticketIntakeTables = map[string]bool{
 	"incident": true, "sc_req_item": true, "sc_request": true, "change_request": true,
 }
 
+// requireIssueForStatusIntake (N0026): a schedule on a status-deciding
+// ServiceNow table lets the named instance decide issuance requests, which is
+// approval authority, so configuring it needs certs:issue.
+func requireIssueForStatusIntake(principal authz.Principal, tenantID, system, table string) error {
+	if system == ticketintake.SystemServiceNow && ticketintake.StatusTables[table] && !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
+		return errStatus(http.StatusForbidden,
+			"an intake schedule on "+table+" decides issuance requests from the ticket status, so configuring it requires certs:issue")
+	}
+	return nil
+}
+
 func (a *API) putTicketIntakeSchedule(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
@@ -134,6 +145,9 @@ func (a *API) putTicketIntakeSchedule(w http.ResponseWriter, r *http.Request) {
 				"sn_table must be one of incident, sc_req_item, sc_request, change_request — the "+
 					"request-shaped tables; an unbounded table name would aim the intake token at "+
 					"records that are not tickets")
+		}
+		if err := requireIssueForStatusIntake(principal, tenantID, system, table); err != nil {
+			return 0, nil, err
 		}
 		if system == ticketintake.SystemServiceNow {
 			project = ""

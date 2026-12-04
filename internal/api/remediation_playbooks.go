@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	guuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -626,7 +627,31 @@ func rightSizeFindingTarget(finding nhiOverPrivilegeFinding, requested string) (
 	if target == "" || (requested != "" && requested != target) {
 		return "", errStatus(http.StatusBadRequest, "right-size target must match the current finding")
 	}
+	if !rightSizeTargetSafe(target) {
+		return "", errStatus(http.StatusBadRequest, "right-size target must be a plain identifier: no dot segments, backslashes, percent escapes or control characters")
+	}
 	return target, nil
+}
+
+// rightSizeTargetSafe (N0105) keeps a right-size target from reshaping the
+// path of the bearer-authenticated request sent to the entitlement endpoint:
+// no '.' or '..' segment, backslash, percent escape, control character, or
+// more than 512 bytes.
+func rightSizeTargetSafe(target string) bool {
+	if target == "" || len(target) > 512 || strings.ContainsAny(target, `\%?#`) {
+		return false
+	}
+	for _, r := range target {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	for _, segment := range strings.Split(target, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *API) rightSizeFinding(ctx context.Context, tenantID string, req remediationPlaybookRunRequest) (nhiOverPrivilegeFinding, error) {

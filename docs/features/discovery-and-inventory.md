@@ -2279,3 +2279,5 @@ Native API references: [service principal](https://learn.microsoft.com/en-us/gra
 A private key found inside a secret is masked to its BEGIN line only, even when the key body starts on that same line, and a post-deploy session count is attached only when the agent's own network namespace holds the listening socket for the verified address.
 
 An all-namespaces Kubernetes Secrets list or watch is reported as a read of every decoy token Secret on that cluster, one event is recorded per decoy and reader in an audit batch, a certificate import cannot use a source label trstctl reserves for its own observations, and an import never replaces the owner, location or source recorded for a certificate trstctl issued.
+
+A manual discovery source cannot carry `cloud_access_key` or `secret_store_api_key` findings, and a CBOM scan that selects `host_configs` needs `egress:private` because it reads the control-plane host (N0038, N0100).

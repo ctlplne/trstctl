@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -161,6 +162,25 @@ func TestServedBundleStandingApprovalOpensAgentSessionsOD9(t *testing.T) {
 	if err := activationGuard.pamStandingApprovalInForce(f.ctx, h.tenant, "bundle-run:"+agent, run.Run.ID, standingEvidence); err != nil {
 		t.Fatalf("another issuer's run lost its standing approval: %v", err)
 	}
+	// C0380: the approval stops applying once its granter may no longer approve.
+	setGranterTokensRevoked := func(revoked bool) {
+		t.Helper()
+		q := `UPDATE api_tokens SET revoked_at = NULL WHERE tenant_id = $1 AND subject = 'od9-approver'`
+		if revoked {
+			q = `UPDATE api_tokens SET revoked_at = now() WHERE tenant_id = $1 AND subject = 'od9-approver'`
+		}
+		if err := h.store.WithTenant(f.ctx, h.tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(f.ctx, q, h.tenant)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setGranterTokensRevoked(true)
+	if err := activationGuard.pamStandingApprovalInForce(f.ctx, h.tenant, "bundle-run:"+agent, run.Run.ID, standingEvidence); err == nil {
+		t.Fatal("C0380: a standing approval stayed in force after its granter lost access:approve")
+	}
+	setGranterTokensRevoked(false)
 	if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/runs", approver, "od9-author-run",
 		map[string]any{"principal": agent, "bundle_ids": []string{bundle.ID}, "ttl_seconds": 600}); status != http.StatusForbidden {
 		t.Fatalf("standing approval's author issued a run: %d %s", status, body)

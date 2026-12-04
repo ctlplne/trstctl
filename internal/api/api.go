@@ -945,10 +945,27 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "URL path contains unsafe text: "+err.Error()))
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/") && pathHasDotSegment(r.URL.Path) {
+		// N0013/N0077/N0080: the mux would answer a dot-segment path with a
+		// redirect to its cleaned form, which a client that follows redirects
+		// replays with its credential against a different route or secret.
+		a.writeError(w, errStatus(http.StatusBadRequest, "URL path must not contain '.' or '..' segments"))
+		return
+	}
 	if a.refusePublicHoneyTokenBearer(w, r) {
 		return
 	}
 	serveTenantServiceRequest(localizedProblemWriter(w, r), r, a.mux)
+}
+
+// pathHasDotSegment reports whether any segment of path is "." or "..".
+func pathHasDotSegment(path string) bool {
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *API) routeEnabled(r route) bool {
@@ -1940,6 +1957,7 @@ type ctxKey int
 const (
 	principalCtxKey ctxKey = iota
 	tenantCipherCtxKey
+	tenantCipherLeaseCtxKey
 )
 
 // tenant returns the tenant the request operates in. For a guarded route the

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -214,7 +215,7 @@ func (a *API) draftChangeSet(ctx context.Context, principal authz.Principal, ten
 		if errors.Is(err, aimodel.ErrResidualSecret) || errors.Is(err, aimodel.ErrPIIBlocked) {
 			return ChangeDraft{}, errStatusFrom(http.StatusUnprocessableEntity, err)
 		}
-		return ChangeDraft{}, errStatusFrom(http.StatusBadGateway, err)
+		return ChangeDraft{}, draftModelFailure(tenantID, err)
 	}
 	cs, err := draftedChangeSet(answer)
 	if err != nil {
@@ -246,6 +247,20 @@ func (a *API) draftChangeSet(ctx context.Context, principal authz.Principal, ten
 	}
 	return out, nil
 }
+
+// draftModelFailure (N0099) answers a model endpoint failure: the transport
+// error names the operator's endpoint URL and can carry an upstream body, so
+// the caller learns only that the model is unavailable and the operator reads
+// the cause from the server log. The cause stays attached for classification.
+func draftModelFailure(tenantID string, err error) *apiError {
+	slog.Warn("change set draft: the model endpoint failed", slog.String("tenant_id", tenantID), slog.String("error", err.Error()))
+	out := errStatus(http.StatusBadGateway, draftModelUnavailable)
+	out.cause = err
+	return out
+}
+
+// draftModelUnavailable is the fixed detail for a model endpoint failure.
+const draftModelUnavailable = "the configured model endpoint is unavailable"
 
 func planDigestOf(p *ChangePlan) string {
 	if p == nil {

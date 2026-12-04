@@ -1249,6 +1249,12 @@ func (a *API) ReconcileScopedSecretSyncs(ctx context.Context, tenants []string, 
 // reconcileScopedSync plans one auto definition and applies the plan when it
 // has changes and nothing blocked. Reasons are a closed set (no target text).
 func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.SecretScopedSync) (status, reason, planDigest string) {
+	// C0507: restricted-environment membership is not the only authority. An
+	// author who was offboarded, lost the role or has no live token no longer
+	// stands behind exporting new secret versions.
+	if holds, err := a.authorHoldsSecretsRead(ctx, tenantID, d.DefinedBy); err != nil || !holds {
+		return "blocked", "its author no longer holds secrets:read; have a current member redefine it or remove it", ""
+	}
 	if allowed, err := a.secretScopeAllowsSubject(ctx, tenantID, d.SourcePrefix, d.DefinedBy, false); err == nil && !allowed {
 		// A237-L6: the author no longer reads the source; nothing is planned.
 		return "blocked", "its author no longer reads the source's restricted environment; redefine it or remove it", ""
@@ -1273,6 +1279,55 @@ func (a *API) reconcileScopedSync(ctx context.Context, tenantID string, d store.
 		return "failed", "the plan could not be applied; preview it to see why", plan.PlanDigest
 	}
 	return "applied", strconv.Itoa(plan.Changes) + " changes applied", plan.PlanDigest
+}
+
+// authorHoldsSecretsRead reports whether subject still has standing secrets:read
+// authority in the tenant: a built-in or custom member role, or a live token
+// scope that allows it (C0507). A row with no recorded author fails closed.
+func (a *API) authorHoldsSecretsRead(ctx context.Context, tenantID, subject string) (bool, error) {
+	if strings.TrimSpace(subject) == "" {
+		return false, nil
+	}
+	if a.store == nil {
+		return true, nil
+	}
+	held, err := a.store.GetSubjectStandingAuthority(ctx, tenantID, subject, time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	allowsRead := func(permission string) bool {
+		return (authz.Role{Permissions: []authz.Permission{authz.Permission(permission)}}).Allows(authz.SecretsRead)
+	}
+	for _, scope := range held.TokenScopes {
+		if allowsRead(scope) {
+			return true, nil
+		}
+	}
+	builtin := authz.BuiltinRoles()
+	var custom []string
+	for _, name := range held.MemberRoles {
+		if role, ok := builtin[name]; ok {
+			if role.Allows(authz.SecretsRead) {
+				return true, nil
+			}
+		} else if name != "" {
+			custom = append(custom, name)
+		}
+	}
+	if len(custom) > 0 {
+		roles, err := a.store.ListTenantCustomRoles(ctx, tenantID, custom...)
+		if err != nil {
+			return false, err
+		}
+		for _, role := range roles {
+			for _, permission := range role.Permissions {
+				if allowsRead(string(permission)) {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
 }
 
 // scopedSyncApprovalWait is an approved definition's plan without its approval

@@ -158,6 +158,24 @@ type ephemeralAPIKeyJSON struct {
 	PreviewFingerprint string   `json:"preview_fingerprint,omitempty"`
 }
 
+// ephemeralRequestIDOK (C0440) keeps the free-form request_id to a plain
+// identifier alphabet: the id is quoted in the approval message that reviewers
+// read in chat, where markup characters and newlines would be interpreted.
+func ephemeralRequestIDOK(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == ':', r == '@', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func ephemeralCredentialRequestFromJSON(wire ephemeralCredentialJSON) (EphemeralCredentialRequest, error) {
 	// Attestation proof can be a bearer credential. Keep both its base64 wire
 	// representation and decoded form in wipeable byte slices.
@@ -166,6 +184,10 @@ func ephemeralCredentialRequestFromJSON(wire ephemeralCredentialJSON) (Ephemeral
 	method := strings.TrimSpace(wire.Method)
 	if requestID == "" {
 		return EphemeralCredentialRequest{}, errStatus(http.StatusBadRequest, "request_id is required")
+	}
+	if !ephemeralRequestIDOK(requestID) {
+		return EphemeralCredentialRequest{}, errStatus(http.StatusBadRequest,
+			"request_id must be at most 128 characters from letters, digits and . _ : @ -")
 	}
 	if method == "" {
 		return EphemeralCredentialRequest{}, errStatus(http.StatusBadRequest, "method is required")

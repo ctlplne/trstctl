@@ -46,7 +46,8 @@ func TestScheduledAuditSummaryMemoPinsHeadAndBoundsWindows(t *testing.T) {
 		}
 	}
 	first := read()
-	if first.RecordCount != 1 || first.SourceHeadSequence != 2 {
+	if first.RecordCount != 1 || first.SourceHeadSequence != 1 || first.FirstStreamSequence != 1 {
+		// C0543: positions are the tenant's own ordinals, not the shared stream's.
 		t.Fatalf("tenant-window summary = %+v", first)
 	}
 	scanned := a.scheduledAuditMemo.scannedEvents.Load()
@@ -56,7 +57,7 @@ func TestScheduledAuditSummaryMemoPinsHeadAndBoundsWindows(t *testing.T) {
 	if _, err := log.Append(ctx, events.Event{TenantID: tenant, Type: "policy.denied", Time: due.Add(-30 * time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); got.RecordCount != 2 || got.SourceHeadSequence != 3 {
+	if got := read(); got.RecordCount != 2 || got.SourceHeadSequence != 2 || got.LastStreamSequence != 2 {
 		t.Fatalf("appended event did not invalidate signed source head: %+v", got)
 	}
 	for i := 0; i < 80; i++ {

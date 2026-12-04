@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/auditanchor"
@@ -116,6 +117,16 @@ func (a *API) listTSACertificates(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, list)
 }
 
+// refuseRemoveFromCRLReason (C0470): removeFromCRL names a CRL delta operation,
+// not a revocation; a TSA certificate revoked with it would be published with
+// a reason code that CRL consumers can read as "not revoked".
+func refuseRemoveFromCRLReason(reason string) error {
+	if strings.EqualFold(strings.TrimSpace(reason), string(crypto.RevocationReasonRemoveFromCRL)) {
+		return errStatus(http.StatusBadRequest, "removeFromCRL is not a revocation reason for a TSA certificate")
+	}
+	return nil
+}
+
 //trstctl:mutation
 func (a *API) rotateTSACertificate(w http.ResponseWriter, r *http.Request) {
 	manager, ok := a.tsaCertificateManager(w)
@@ -124,6 +135,10 @@ func (a *API) rotateTSACertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req tsaRotateRequest
 	if err := decodeOptionalJSON(r, &req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseRemoveFromCRLReason(req.RevokePreviousReason); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -150,6 +165,10 @@ func (a *API) revokeTSACertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req tsaRevokeRequest
 	if err := decodeJSON(r, &req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseRemoveFromCRLReason(req.Reason); err != nil {
 		a.writeError(w, err)
 		return
 	}

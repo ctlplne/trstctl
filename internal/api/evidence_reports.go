@@ -255,14 +255,22 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 		if err != nil {
 			return err
 		}
-		report.SourceHeadSequence = head
 		if head == 0 {
 			return nil
 		}
 		// The tenant index selects source envelopes before protected bodies are
 		// opened; the report's time window then filters that tenant's view.
 		replay := func() error {
+			// C0543: the report's position is this tenant's own event count
+			// through the pinned head, never the shared stream's sequence,
+			// which would let a tenant difference other tenants' volume.
+			var tenantEvents uint64
+			report.SourceHeadSequence = 0
+			defer func() { report.SourceHeadSequence = tenantEvents }()
 			return a.log.ReplayTenantThrough(readCtx, tenantID, 1, head, func(e events.Event) error {
+				if e.TenantID == tenantID {
+					tenantEvents++
+				}
 				if e.TenantID != tenantID || e.Time.Before(from) || e.Time.After(through) {
 					return nil
 				}

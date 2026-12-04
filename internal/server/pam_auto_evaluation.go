@@ -350,6 +350,12 @@ func (s *pamService) pamStandingApproval(ctx context.Context, tenantID, requeste
 	if err != nil || conflict {
 		return nil, err
 	}
+	// C0380: a standing approval is the granter's approval authority, so it
+	// applies only while the granter may still approve access.
+	may, err := s.pamRuleAuthorMayApprove(ctx, tenantID, approval.GrantedBy)
+	if err != nil || !may {
+		return nil, err
+	}
 	return &projections.PAMStandingApprovalMatch{ApprovalID: approval.ID, BundleID: approval.BundleID, RunID: facts.RunID,
 		Principal: principal, Role: facts.Role, ExpiresAt: expires}, nil
 }
@@ -432,6 +438,13 @@ func (s *pamService) pamStandingApprovalInForce(ctx context.Context, tenantID, r
 		}
 		if approval.RevokedAt != nil || !approval.ExpiresAt.After(s.clock().UTC()) {
 			return fmt.Errorf("%w: the standing approval that approved this request was revoked or has expired; start a new request", api.ErrPAMRejected)
+		}
+		may, err := s.pamRuleAuthorMayApprove(ctx, tenantID, approval.GrantedBy)
+		if err != nil {
+			return err
+		}
+		if !may {
+			return fmt.Errorf("%w: the standing approval's author may no longer approve access; start a new request", api.ErrPAMRejected)
 		}
 	}
 	return nil

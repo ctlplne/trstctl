@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -1706,10 +1708,56 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	if containsInlineSecret(cfg) {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "connector targets accept credential references, not inline secret values")
 	}
-	if _, ok := cfg.(map[string]any); !ok {
+	cfgObject, ok := cfg.(map[string]any)
+	if !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if err := applianceEndpointSchemeError(req.Connector, cfgObject); err != nil {
+		return deploymentTargetRequest{}, err
+	}
 	return req, nil
+}
+
+// applianceConnectorFamilies are the connectors that send an admin credential
+// and the subject private key to the appliance's management endpoint.
+var applianceConnectorFamilies = map[string]bool{
+	"cisco": true, "f5": true, "fortigate": true, "paloalto": true, "netscaler": true, "a10": true, "kemp": true,
+}
+
+// applianceEndpointSchemeError (N0020) refuses a cleartext http:// management
+// endpoint for an appliance target: the delivery would send the appliance
+// credential and the private key unencrypted. Plain http is accepted only for
+// a loopback host, where nothing crosses a network.
+func applianceEndpointSchemeError(connector string, cfg map[string]any) error {
+	if !applianceConnectorFamilies[strings.ToLower(strings.TrimSpace(connector))] {
+		return nil
+	}
+	for _, key := range []string{"endpoint", "peer_endpoint"} {
+		raw, ok := cfg[key].(string)
+		if !ok || !strings.Contains(raw, "://") {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return errStatus(http.StatusBadRequest, key+" must be a valid https URL or host:port")
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			continue
+		}
+		if strings.EqualFold(u.Scheme, "http") && applianceLoopbackHost(u.Hostname()) {
+			continue
+		}
+		return errStatus(http.StatusBadRequest, key+" must use https: an appliance target sends its credential and the private key to that endpoint")
+	}
+	return nil
+}
+
+func applianceLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func decodeConnectorTargetActionRequest(r *http.Request) (connectorTargetActionRequest, error) {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
@@ -228,6 +229,25 @@ func (s *secretsService) withTenantCipher(ctx context.Context, tenantID string, 
 	return fn(legacySecretsCipher{wrapper: s.be.KEK})
 }
 
+// tenantCipherLease is the shared tenant-domain fence a guarded request holds.
+type tenantCipherLease struct {
+	tenantID string
+	cipher   tenantseal.Cipher
+	active   atomic.Bool
+}
+
+// RequestTenantCipher returns the cipher of the shared fence the guarded
+// request in ctx already holds for tenantID, while the request is in flight.
+// A handler's service layer borrows it instead of taking a second fence, which
+// would hold a second pooled connection for the same request.
+func RequestTenantCipher(ctx context.Context, tenantID string) (tenantseal.Cipher, bool) {
+	lease, ok := ctx.Value(tenantCipherLeaseCtxKey).(*tenantCipherLease)
+	if !ok || lease == nil || lease.tenantID != tenantID || !lease.active.Load() {
+		return nil, false
+	}
+	return lease.cipher, true
+}
+
 // guardTenantCrypto holds one shared tenant-domain fence across the complete
 // authenticated secrets request, including its store work and idempotency-result
 // commit. A concurrent seal therefore either waits for this request to finish or
@@ -245,6 +265,10 @@ func (a *API) guardTenantCrypto(next http.HandlerFunc) http.HandlerFunc {
 		}
 		err := a.tenantCrypto.WithTenant(r.Context(), tenantID, func(cipher tenantseal.Cipher) error {
 			ctx := context.WithValue(r.Context(), tenantCipherCtxKey, cipher)
+			lease := &tenantCipherLease{tenantID: tenantID, cipher: cipher}
+			lease.active.Store(true)
+			defer lease.active.Store(false)
+			ctx = context.WithValue(ctx, tenantCipherLeaseCtxKey, lease)
 			next(w, r.WithContext(ctx))
 			return nil
 		})

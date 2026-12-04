@@ -61,13 +61,40 @@ func (s *Server) SSHHostTrust(ctx context.Context, tenantID string) (api.SSHHost
 		}
 		host, err := judgeSSHHostTrust(row, view.Summary.TenantCAFingerprint, view.Summary.ServedKRLSHA256, now)
 		if err != nil {
-			return api.SSHHostTrustView{}, err
+			// A row that cannot be read is one unreadable host, never the
+			// failure of the tenant's whole view (C0510).
+			host = api.SSHHostTrust{
+				AgentID: row.AgentID, Agent: row.AgentName, SSHDConfig: row.ConfigPath, ConfigRead: "unreadable",
+				UserCA: "unreadable", HostCertificate: "unreadable", RevocationList: "unreadable", StandingKeys: "unreadable",
+				HostCertificates: []api.SSHHostCertificate{}, FirstObserved: row.FirstSeenAt.UTC(), LastObserved: row.LastSeenAt.UTC(),
+			}
 		}
 		view.Hosts = append(view.Hosts, host)
 		countSSHHostTrust(&view.Summary, host)
 	}
 	view.Summary.Hosts = len(view.Hosts)
 	return view, nil
+}
+
+// maxSSHTrustHostCertificates bounds the certificates one host reports.
+const maxSSHTrustHostCertificates = 64
+
+// validateSSHTrustHostCertificates refuses a posture report whose
+// host_certificates cannot be decoded, so one agent's malformed finding can
+// never make the tenant's fleet view fail (C0510).
+func validateSSHTrustHostCertificates(metadata map[string]string) error {
+	raw := metadata["host_certificates"]
+	if raw == "" {
+		return nil
+	}
+	var certificates []sshTrustCertificate
+	if err := json.Unmarshal([]byte(raw), &certificates); err != nil {
+		return fmt.Errorf("host_certificates is not a list of certificates: %w", err)
+	}
+	if len(certificates) > maxSSHTrustHostCertificates {
+		return fmt.Errorf("host_certificates lists %d certificates; at most %d are accepted", len(certificates), maxSSHTrustHostCertificates)
+	}
+	return nil
 }
 
 func judgeSSHHostTrust(row store.SSHTrustPosture, tenantCA, servedSHA string, now time.Time) (api.SSHHostTrust, error) {

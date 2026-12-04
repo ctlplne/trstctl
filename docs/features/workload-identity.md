@@ -1238,3 +1238,5 @@ glossary: [workload](../glossary.md), [attestation](../glossary.md),
 **Covers:** F24, F25, F30, F59, F61
 
 The token-exchange endpoint rate-limits IPv6 clients per /64 rather than per address, and the OIDC discovery and JWKS documents are served only under the canonical lower-case hyphenated tenant ID.
+
+A workload JWT key rotation is refused within a minute of the previous one and once four keys are published, so rotation cannot grow the published key set without bound.

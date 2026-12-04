@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/jackc/pgx/v5"
 	"net"
 	"net/http"
 	"os"
@@ -279,6 +280,22 @@ ttl_seconds = 3600
 	if status != http.StatusOK || !strings.Contains(string(rawAudit), approval.ID) || !strings.Contains(string(rawAudit), info.SerialNumber) {
 		t.Fatalf("audited signing = %d %s", status, rawAudit)
 	}
+
+	// C0373: a superseded authority stops signing under a standing approval.
+	setRootStatus := func(status string) {
+		t.Helper()
+		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE ca_authorities SET status = $3 WHERE tenant_id = $1 AND id = $2`, h.tenant, root.ID, status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRootStatus("superseded")
+	if _, err := mint(csr("spiffe://od8.test"), 3600); err == nil || !strings.Contains(err.Error(), "must be active") {
+		t.Fatalf("C0373: a superseded authority signed under a standing approval: %v", err)
+	}
+	setRootStatus("active")
 
 	// Revoked at once: the next CSR needs a ceremony again.
 	code, raw = doBearer(t, h.ts, http.MethodPost, grantPath+"/"+approval.ID+"/revoke", operator, "od8-revoke", map[string]any{"reason": "SPIRE server retired"})

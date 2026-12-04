@@ -256,20 +256,27 @@ func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, 
 	if err != nil {
 		return scheduledAuditSummary{}, 0, err
 	}
-	summary.SourceHeadSequence = head
+	// C0543: positions in the summary are this tenant's own event ordinals;
+	// the shared stream's sequence (the returned head, used only to key the
+	// memo) would let a tenant difference other tenants' event volume.
+	var tenantOrdinal uint64
 	counts := map[string]int{}
 	if head > 0 {
 		err = a.log.ReplayThrough(ctx, 1, head, func(event events.Event) error {
 			a.scheduledAuditMemo.scannedEvents.Add(1)
-			if event.TenantID != tenantID || event.Time.Before(from) || event.Time.After(through) {
+			if event.TenantID != tenantID {
+				return nil
+			}
+			tenantOrdinal++
+			if event.Time.Before(from) || event.Time.After(through) {
 				return nil
 			}
 			if summary.RecordCount == 0 {
 				summary.FirstEventID = event.ID
-				summary.FirstStreamSequence = event.Sequence
+				summary.FirstStreamSequence = tenantOrdinal
 			}
 			summary.LastEventID = event.ID
-			summary.LastStreamSequence = event.Sequence
+			summary.LastStreamSequence = tenantOrdinal
 			summary.RecordCount++
 			counts[event.Type]++
 			return nil
@@ -278,6 +285,7 @@ func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, 
 	if err != nil {
 		return scheduledAuditSummary{}, 0, err
 	}
+	summary.SourceHeadSequence = tenantOrdinal
 	types := make([]string, 0, len(counts))
 	for typ := range counts {
 		types = append(types, typ)
