@@ -134,7 +134,7 @@ func TestServedAIQueryGroundedAndScoped(t *testing.T) {
 	seedTenantAIData(t, h.store, h.log, h.tenant, "payments-api")
 
 	// The viewer-tier read scopes the AI surface needs: graph + owners + risk + audit.
-	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read", "access:read")
 
 	status, body := aiReq(t, h, http.MethodPost, "/api/v1/ai/query", tok, map[string]any{
 		"surfaces": []string{"graph", "owners"},
@@ -199,7 +199,7 @@ func TestServedAIQueryCertificateExpiryWindow(t *testing.T) {
 	if err := h.srv.orch.SupersedeCertificate(t.Context(), h.tenant, strings.Repeat("e", 64), "superseded", "replacement", now); err != nil {
 		t.Fatal(err)
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "owners:read", "graph:read", "audit:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "owners:read", "graph:read", "audit:read", "access:read")
 	status, body := aiReq(t, h, http.MethodPost, "/api/v1/ai/query", tok, map[string]any{
 		"surfaces": []string{"certificates", "owners", "graph"},
 		"question": "Which certificates expire within 30 days?",
@@ -654,7 +654,7 @@ func TestServedAIQueryPlansQuestionsBeyondExpiry(t *testing.T) {
 	if _, err := h.store.UpsertCryptoAsset(t.Context(), store.CryptoAsset{TenantID: h.tenant, Kind: "tls", Location: "pay:443", Algorithm: "RSA", KeyBits: 1024, QuantumVulnerable: true, Library: "openssl", Strength: "weak"}); err != nil {
 		t.Fatal(err)
 	}
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "owners:read", "risk:read", "graph:read", "audit:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "owners:read", "risk:read", "graph:read", "audit:read", "access:read")
 	ask := func(question string, surfaces ...string) (int, map[string]any, string) {
 		t.Helper()
 		status, body := aiReq(t, h, http.MethodPost, "/api/v1/ai/query", tok, map[string]any{"surfaces": surfaces, "question": question, "limit": 25})

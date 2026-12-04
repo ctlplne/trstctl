@@ -695,13 +695,16 @@ func TestEventAdmissionPreviewsPQCProgressBeforePublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !projections.OrdinaryExtensionCandidate(events.Event{Type: pqcmigration.EventTLSFindingCompleted, TenantID: h.tenant}) {
-		t.Fatal("PQC completion did not enter extension admission")
+	// A completion carries sealed material, so it is authenticated by the sealed
+	// ingress before append and is no ordinary extension event; admission still
+	// previews its progress below.
+	if projections.OrdinaryExtensionCandidate(events.Event{Type: pqcmigration.EventTLSFindingCompleted, TenantID: h.tenant}) {
+		t.Fatal("PQC completion entered ordinary extension admission; it is sealed-bearing")
 	}
 	candidate := events.Event{Type: pqcmigration.EventTLSFindingCompleted,
 		TenantID: h.tenant, Data: []byte(`{"intent":{"run_id":"run","asset_id":"asset","finding_kind":"unsupported"}}`)}
-	if !projections.OrdinaryExtensionCandidate(candidate) {
-		t.Fatal("PQC completion candidate did not enter extension admission")
+	if projections.OrdinaryExtensionCandidate(candidate) {
+		t.Fatal("PQC completion candidate entered ordinary extension admission; it is sealed-bearing")
 	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		return progress.PreviewTx(ctx, tx, candidate)

@@ -1135,21 +1135,28 @@ func TestCodeSigningWorkerHoldsNoDatabaseTransactionAroundSigner(t *testing.T) {
 		string(authz.KeysRead), string(authz.KeysWrite),
 	})
 
-	// Reserve every pool connection except one. If the dispatcher kept its claim
-	// or projection tx open while invoking the signer, the signer's independent
-	// tenant query could not acquire a connection and would time out.
+	// Reserve every pool connection except four. The authenticated request
+	// holds the tenant-key shared fence on one connection for its whole length,
+	// the delivering worker holds its own shared fence while it signs, and each
+	// event append takes two more (admission, then its ingress lease), so four
+	// spares are what the two of them need. While the signer runs, the probe
+	// takes one back: that leaves exactly the two fences and the signer's own
+	// tenant query. If the dispatcher also kept its claim or projection tx open
+	// while invoking the signer, the query could not acquire a connection and
+	// would time out.
 	maxConns := int(h.store.SystemPool().Config().MaxConns)
-	if maxConns < 2 {
-		t.Skip("PostgreSQL pool has fewer than two connections")
+	if maxConns < 5 {
+		t.Skip("PostgreSQL pool has fewer than five connections")
 	}
-	reserved := make([]interface{ Release() }, 0, maxConns-1)
-	for i := 0; i < maxConns-1; i++ {
+	reserved := make([]interface{ Release() }, 0, maxConns-4)
+	for i := 0; i < maxConns-4; i++ {
 		conn, err := h.store.SystemPool().Acquire(context.Background())
 		if err != nil {
 			t.Fatalf("reserve pool connection %d: %v", i, err)
 		}
 		reserved = append(reserved, conn)
 	}
+	probe.squeeze = true
 	defer func() {
 		for _, conn := range reserved {
 			conn.Release()
@@ -1744,11 +1751,20 @@ type databaseProbeOperationSigner struct {
 	tenantID string
 	mu       sync.Mutex
 	err      error
+	// squeeze takes one more pool connection for the length of the probe.
+	squeeze bool
 }
 
 func (s *databaseProbeOperationSigner) SignDigestForOperation(_ string, digest []byte, opts crypto.SignOptions) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	if s.squeeze {
+		extra, err := s.store.SystemPool().Acquire(probeCtx)
+		if err != nil {
+			return nil, fmt.Errorf("take the probe's spare connection: %w", err)
+		}
+		defer extra.Release()
+	}
 	err := s.store.WithTenant(probeCtx, s.tenantID, func(tx pgx.Tx) error {
 		var count int
 		return tx.QueryRow(probeCtx,

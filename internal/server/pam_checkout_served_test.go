@@ -25,7 +25,7 @@ func TestServedCheckoutRevealsOnceAndRotatesA261(t *testing.T) {
 	f := startGatewayFixture(t, gatewayFixtureOptions{vaulted: true})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a261-co-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261-co-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261-co-registrar", "access:read", "access:targets.write", "secrets:read")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a261-co-requester", "access:read", "access:sessions.open")
 	bystander := seedScopedTokenSubject(t, h.store, h.tenant, "a261-co-bystander", "access:read", "access:sessions.open")
 	reviewers := []string{

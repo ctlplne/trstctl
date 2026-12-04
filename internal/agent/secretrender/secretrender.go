@@ -479,7 +479,7 @@ func (r *Renderer) reconcile(ctx context.Context, t Template) error {
 			continue
 		}
 		if extend := renewExtension(ls, now, increment); extend > 0 {
-			if exp, err := r.leases.RenewLease(ctx, ls.ID, extend, ls.ID+"/renew/"+now.UTC().Format(time.RFC3339)); err == nil && exp.Sub(now) > increment/3 {
+			if exp, err := r.leases.RenewLease(ctx, ls.ID, extend, ls.ID+"/renew/"+now.UTC().Format(renewKeyStamp)); err == nil && exp.Sub(now) > increment/3 {
 				ls.ExpiresAt = exp
 				st.Leases[ref] = ls
 				continue
@@ -596,6 +596,11 @@ func (r *Renderer) reconcile(ctx context.Context, t Template) error {
 	r.logger.Info("secret template written", slog.String("template", t.Name), slog.String("destination", t.Destination))
 	return nil
 }
+
+// renewKeyStamp is the second-resolution stamp in a renewal's Idempotency-Key.
+// It carries no colon: the control plane reserves keys containing one for its
+// own internal commands and refuses them from HTTP callers.
+const renewKeyStamp = "20060102T150405Z"
 
 // renewExtension is how far to extend a lease so that it expires increment
 // after now, never past its hard expiry: the control plane adds an extension

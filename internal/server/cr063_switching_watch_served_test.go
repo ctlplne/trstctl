@@ -26,7 +26,7 @@ func TestCR063SwitchingWatchRequiresPrivateEgressGrant(t *testing.T) {
 	t.Cleanup(private.Close)
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
-	tok := seedScopedTokenSubject(t, h.store, h.tenant, "cr063-certs-writer", "certs:read", "certs:write")
+	tok := seedScopedTokenSubject(t, h.store, h.tenant, "cr063-certs-writer", "certs:read", "certs:write", "owners:write")
 	call := func(method, path, key string, payload any) (int, []byte) {
 		t.Helper()
 		return doBearer(t, h.ts, method, path, tok, key, payload)

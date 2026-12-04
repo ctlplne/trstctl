@@ -18,7 +18,7 @@ func TestCR418ServedCBOMRefusesControlPlaneHostFilesWithoutOperatorRoots(t *test
 		t.Fatal(err)
 	}
 	h := newOperatingServedHarness(t, config.Protocols{})
-	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
 	request := map[string]any{"host_configs": []string{path}}
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/cbom/scans/preview", token, request); status != http.StatusBadRequest {
 		t.Fatalf("unapproved host path preview status=%d body=%s", status, body)
@@ -35,7 +35,7 @@ func TestCR418ServedCBOMReplayDoesNotReopenRemovedHostFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.CBOMHostRoots = []string{dir} })
-	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
 	request := map[string]any{"host_configs": []string{path}}
 	firstStatus, firstBody := secretsReqKey(t, h, http.MethodPost, "/api/v1/cbom/scans", token, "cr418-replay", request)
 	if firstStatus != http.StatusCreated || !bytes.Contains(firstBody, []byte(`"findings":1`)) {

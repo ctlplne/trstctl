@@ -25,7 +25,7 @@ func TestServedVaultedAccountRotatesThroughTheGatewayA261(t *testing.T) {
 	f := startGatewayFixture(t, gatewayFixtureOptions{vaulted: true})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a261-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261-registrar", "access:read", "access:targets.write", "secrets:read")
 	if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/secrets/store", custodian, "a261-seed",
 		map[string]any{"name": twoUserRole, "value": f.vaultDSN}); status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("seed the account secret: %d %s", status, body)

@@ -27,7 +27,7 @@ func TestServedMySQLCheckoutRevealsOnceAndRotatesA261L3(t *testing.T) {
 	f := startGatewayFixture(t, gatewayFixtureOptions{mysqlVaulted: true})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a261l3-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261l3-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261l3-registrar", "access:read", "access:targets.write", "secrets:read")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a261l3-requester", "access:read", "access:sessions.open")
 	reviewers := []string{
 		seedScopedTokenSubject(t, h.store, h.tenant, "a261l3-reviewer-1", "access:read", "access:approve"),
@@ -133,7 +133,7 @@ func TestServedMySQLCheckoutRevealsOnceAndRotatesA261L3(t *testing.T) {
 		t.Fatalf("a check-out before the first rotation = %d %s", status, body)
 	}
 	status, raw := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/secrets/rotations", custodian, "a261l3-first-rotation",
-		map[string]any{"provider": "pam-mysql-vault", "key": mysqlVaultRole, "old_ref": mysqlVaultSeedUser})
+		map[string]any{"provider": "pam-mysql-vault", "key": mysqlVaultRole, "old_ref": "none"})
 	var first struct {
 		CommandID string `json:"command_id"`
 	}
@@ -141,6 +141,16 @@ func TestServedMySQLCheckoutRevealsOnceAndRotatesA261L3(t *testing.T) {
 		t.Fatalf("queue the first rotation = %d %s", status, raw)
 	}
 	rotated(first.CommandID)
+	// A MySQL provider cannot tie an imported account to the role (CR-231), so
+	// the first rotation starts management with old_ref none and leaves the
+	// imported account for its operator to retire.
+	if err := signsIn(f.mysqlVaultDSN); err != nil {
+		t.Fatalf("the imported account must stay until its operator retires it: %v", err)
+	}
+	if out, err := a201Exec(f.mysqlID, "mysql", "--protocol=TCP", "-h", "127.0.0.1", "-uroot", "-pa256-admin", "-e",
+		"DROP USER '"+mysqlVaultSeedUser+"'@'%'"); err != nil {
+		t.Fatalf("retire the imported account: %v %s", err, out)
+	}
 	if err := signsIn(f.mysqlVaultDSN); err == nil || !strings.Contains(err.Error(), "refused the credential") {
 		t.Fatalf("after the first rotation the seeded account signs in: %v", err)
 	}

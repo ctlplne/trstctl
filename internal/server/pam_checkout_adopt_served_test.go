@@ -26,7 +26,7 @@ func TestServedCheckInAdoptsTheRotationAlreadyInFlightA261L1(t *testing.T) {
 	f := startGatewayFixture(t, gatewayFixtureOptions{vaulted: true})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a261l1-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261l1-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a261l1-registrar", "access:read", "access:targets.write", "secrets:read")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a261l1-requester", "access:read", "access:sessions.open")
 	reviewers := []string{
 		seedScopedTokenSubject(t, h.store, h.tenant, "a261l1-reviewer-1", "access:read", "access:approve"),

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,14 +195,37 @@ func TestServedLeaseAccessShowsTheDatabaseAndTheRoleG2(t *testing.T) {
 	pgDSN, stopPG := startPAMPostgres(t)
 	defer stopPG()
 	seedPAMPostgresTable(t, pgDSN)
-	adminRef := pamPostgresAdminFileRef(t, pgDSN)
+	// The provider reads the database's CA from a file under its own root. The
+	// fixture removes its directory when it stops, so the test keeps a copy:
+	// a stopped target must read as unreachable, not as untrusted.
+	caRoot := t.TempDir()
+	adminURL, err := url.Parse(pgDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM, err := os.ReadFile(adminURL.Query().Get("sslrootcert"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	caDir, err := os.OpenRoot(caRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = caDir.Close() }()
+	if err := caDir.WriteFile("root.crt", caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	query := adminURL.Query()
+	query.Set("sslrootcert", filepath.Join(caRoot, "root.crt"))
+	adminURL.RawQuery = query.Encode()
+	adminRef := pamPostgresAdminFileRef(t, adminURL.String())
 	aws := newG2AWSStandIn(t)
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.EnableSecretsAPI = true
 		resolver := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
 		pg := config.DynamicSecretProviderConfig{
 			TenantID: servedTestTenant, ID: "warehouse-pg", Type: "postgresql",
-			AdminDSNRef: adminRef, Database: "postgres", Schema: "public",
+			AdminDSNRef: adminRef, DatabaseCAFileRoot: caRoot, Database: "postgres", Schema: "public",
 			UsernamePrefix: "trstctl", AllowedRoles: []string{"readonly"}, MaxTTL: time.Hour.String(),
 		}
 		sts := config.DynamicSecretProviderConfig{

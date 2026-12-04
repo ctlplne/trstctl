@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authmethod"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -131,7 +132,9 @@ func TestServedMachineLoginAndExchangeHonorTheSingleUseLimitM4L2(t *testing.T) {
 	}
 	refused := ciToken()
 	status, retry, body := login(refused, "m4l2-login-2")
-	if status != http.StatusTooManyRequests || waitSeconds(retry) < 1 || waitSeconds(retry) > 601 || !strings.Contains(body, "single-use login records are at their limit") {
+	// A record outlives its ten-minute token by the replay margin (M0035).
+	longest := 601 + int(authmethod.ReplayRecordMargin.Seconds())
+	if status != http.StatusTooManyRequests || waitSeconds(retry) < 1 || waitSeconds(retry) > longest || !strings.Contains(body, "single-use login records are at their limit") {
 		if status == http.StatusOK {
 			body = "(a session was issued; its token is not printed)"
 		}

@@ -19,8 +19,8 @@ import (
 
 func TestCR064TicketRelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "ticket-admin", "access:write", "certs:write", "secrets:read", "secrets:write")
-	leaver := seedScopedTokenSubject(t, h.store, h.tenant, "ticket-leaver", "certs:write", "secrets:read", "secrets:write")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "ticket-admin", "access:write", "certs:write", "secrets:read", "secrets:write", "certs:issue")
+	leaver := seedScopedTokenSubject(t, h.store, h.tenant, "ticket-leaver", "certs:write", "secrets:read", "secrets:write", "certs:issue")
 	call := func(tok, method, path, key string, body any, want int) {
 		t.Helper()
 		status, raw := secretsReqKey(t, h, method, path, tok, key, body)

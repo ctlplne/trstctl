@@ -19,7 +19,10 @@ import (
 // holdings only.
 func TestServedSecretProjectApplicationViewSpansTheCMDBApplicationA235L5(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "secrets-admin", "access:write", "secrets:read", "secrets:write")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "secrets-admin", "access:write", "secrets:read", "secrets:write",
+		// The application view crosses domains: the owner's name and inventory
+		// are shown to a caller who may read them (C0383).
+		"owners:read", "certs:read", "identities:read")
 	owner := func(name, application string) store.Owner {
 		t.Helper()
 		o, err := h.srv.orch.CreateOwnerRecord(t.Context(), store.Owner{TenantID: h.tenant, Kind: store.OwnerTeam, Name: name, ApplicationID: application})

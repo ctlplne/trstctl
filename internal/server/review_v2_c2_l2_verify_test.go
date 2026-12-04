@@ -75,7 +75,7 @@ func TestReviewV2C2L2CertsWriteSourceDecidesAnotherSourcesRequest(t *testing.T) 
 				"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 				"interval_seconds": 3600, "enabled": true})
 	}
-	admin := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
+	admin := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read", "certs:issue")
 	if status, out := configure(admin, "prod", prodStand.URL); status != http.StatusOK {
 		t.Fatalf("configure prod intake: %d %s", status, out)
 	}
@@ -167,7 +167,7 @@ func TestReviewV2C2L2CertsWriteSourceDecidesAnotherSourcesRequest(t *testing.T) 
 func TestReviewV2C2L2JiraKeysCollideAcrossInstances(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
-	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read", "certs:issue")
 	for _, source := range []struct{ name, url string }{{"jira-a", "https://jira-a.example.test"}, {"jira-b", "https://jira-b.example.test"}} {
 		if status, out := secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok, "v2-"+source.name,
 			map[string]any{"system": "jira", "name": source.name, "instance_url": source.url, "token_ref": servedIntakeTokenRef, "jira_project": "SEC",
@@ -221,7 +221,7 @@ func TestCR002ServiceNowStatusAndNotesStayWithOpeningSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedApplicationSecretFixture(t, h.store, h.tenant, tokenName, sealed)
-	admin := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
+	admin := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read", "certs:issue")
 	configure := func(name, endpoint string) store.TicketIntakeSchedule {
 		t.Helper()
 		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", admin, uuid.NewString(),

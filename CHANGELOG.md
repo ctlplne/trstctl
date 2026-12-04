@@ -3774,6 +3774,7 @@
 
 
 
+- **Two regressions from earlier hardening are repaired (A238-L5, AUD32).** The agent's secret renderer builds its lease-renewal idempotency key without a colon, which the API reserves for internal commands, so leases renew again instead of being replaced. A host rollback's durable command no longer carries the target revision, so editing a target between the automatic and the manual rollback of one transition reuses the same job instead of answering 409. A code-signing request also holds one tenant-key fence connection instead of two.
 - **Model endpoint failures no longer echo the endpoint to the caller (N0099).** A change-set draft whose model call fails answers 502 with a fixed "the configured model endpoint is unavailable" detail; the cause is written to the server log.
 - **Code-signing labels must be printable (N0101).** `key_id`, `artifact_type` and `fulcio_san` with control characters or more than 512 bytes are refused with 400 instead of producing an audit event that cannot be recorded.
 - **Appliance targets refuse cleartext endpoints (N0020).** A cisco, f5, fortigate, paloalto, netscaler, a10 or kemp target whose `endpoint` or `peer_endpoint` is `http://` (other than loopback) is refused when it is saved.

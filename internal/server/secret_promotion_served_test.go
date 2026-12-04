@@ -56,8 +56,8 @@ func TestServedSecretPromotionAppliesReviewedPlanAndFailsClosedA236(t *testing.T
 	dir := t.TempDir()
 	cliRun := func(token string, args ...string) (int, string) {
 		var stdout, stderr bytes.Buffer
-		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--token", token, "--tenant", h.tenant}, args...),
-			cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr)
+		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--tenant", h.tenant}, args...),
+			cli.Env{Token: token, HTTPClient: h.ts.Client()}, nil, &stdout, &stderr) // the token as TRSTCTL_TOKEN, not an argument
 		return code, stdout.String() + stderr.String()
 	}
 	bodyFile := func(name string, body any) string {

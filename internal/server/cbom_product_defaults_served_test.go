@@ -45,7 +45,7 @@ func TestServedCBOMHostScanReportsProductDefaultsX2L7(t *testing.T) {
 	// other tests.
 	const tenant = "a2070007-27a7-4a27-8a27-0000a2070007"
 	registerServedTenantID(t, h, tenant, "X2-L7 product defaults tenant")
-	token := seedScopedToken(t, h.store, tenant, "discovery:write", "risk:read")
+	token := seedScopedToken(t, h.store, tenant, "discovery:write", "risk:read", "egress:private")
 	type item struct {
 		Location          string `json:"location"`
 		Protocol          string `json:"protocol"`

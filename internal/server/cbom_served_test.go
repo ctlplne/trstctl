@@ -82,7 +82,7 @@ func TestRetryCBOMWriteStopsOnCanceledContext(t *testing.T) {
 func TestServedCBOMRescanRetiresReplacedHostFacts(t *testing.T) {
 	dir := t.TempDir()
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.CBOMHostRoots = []string{dir} })
-	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
 	path := filepath.Join(dir, "tls.conf")
 	scan := func(key string, wantFailed int, paths ...string) {
 		t.Helper()

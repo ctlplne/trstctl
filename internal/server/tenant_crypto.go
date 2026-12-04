@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -36,6 +37,9 @@ func withTenantCipher(
 	if borrowed, ok := ctx.Value(tenantCipherContextKey{}).(borrowedTenantCipher); ok &&
 		borrowed.tenantID == tenantID && borrowed.active.Load() {
 		return fn(ctx, borrowed.cipher)
+	}
+	if cipher, ok := api.RequestTenantCipher(ctx, tenantID); ok {
+		return fn(ctx, cipher)
 	}
 	if access != nil {
 		return access.WithTenant(ctx, tenantID, func(cipher tenantseal.Cipher) error {

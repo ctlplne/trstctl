@@ -155,6 +155,12 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 	switch {
 	case connector.CanRollbackOnHost(req.Connector):
 		req.RequiredAgentRole = "host"
+		// A host agent restores from its own encrypted ledger and redeems no
+		// target management credential, so the reviewed target revision is no
+		// part of its command. Leaving it out keeps one transition one durable
+		// job when an operator edits the target between the automatic and the
+		// manual rollback of the same bad successor.
+		req.TargetRevision = ""
 		if req.TargetID == "" {
 			return ConnectorRollbackQueued{}, errors.New("orchestrator: a host rollback needs a stable target id")
 		}

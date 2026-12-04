@@ -61,7 +61,7 @@ func TestServedHostCryptoDiscoveryDepthX2(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	registerInventoryAgent(t, client)
-	reader := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "risk:read")
+	reader := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "risk:read", "egress:private")
 	findingsOf := func(runID string) []x2Finding {
 		t.Helper()
 		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/discovery/findings?run_id="+runID, reader, nil)
