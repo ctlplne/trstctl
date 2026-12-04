@@ -146,3 +146,24 @@ func TestApplyRequiresRecordedFindingTargetBeforeDelivery(t *testing.T) {
 		t.Fatalf("endpoint calls = %d, want zero", fake.patches)
 	}
 }
+
+// N0105: Apply refuses a target that would reshape the request path, even when
+// the recorded finding names that same target.
+func TestN0105ApplyRefusesPathTrickTargets(t *testing.T) {
+	fake := &fakeEntitlements{scopes: map[string][]string{"service-1": {"read", "write"}}, token: "right-size-token"}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handle))
+	defer srv.Close()
+	for _, target := range []string{"..", ".", "x/../../admin", "a%2Fb", `a\b`, "a\x07b"} {
+		delta, _ := json.Marshal(map[string]any{"inventory_id": "inv-1", "ref": target, "remove_scopes": []string{"write"}, "recommended_scopes": []string{"read"}})
+		_, err := rightsize.Apply(context.Background(), srv.Client(), rightsize.Input{
+			Endpoint: srv.URL, Token: []byte("right-size-token"), TenantID: "t", IdempotencyKey: "k",
+			Connector: "least-privilege", Target: target, InventoryID: "inv-1", ScopeDelta: delta,
+		})
+		if err == nil || !strings.Contains(err.Error(), "plain identifier") {
+			t.Errorf("target %q: err = %v", target, err)
+		}
+	}
+	if fake.patches != 0 {
+		t.Fatalf("endpoint calls = %d, want zero", fake.patches)
+	}
+}

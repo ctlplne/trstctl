@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -80,6 +81,26 @@ func ValidateFindingTarget(inventoryID, target string, raw json.RawMessage) erro
 	return nil
 }
 
+// SafeTarget (N0105) reports whether target cannot reshape the path of the
+// bearer-authenticated request: no '.' or '..' segment, backslash, percent
+// escape, '?' or '#', control character, or more than 512 bytes.
+func SafeTarget(target string) bool {
+	if target == "" || len(target) > 512 || strings.ContainsAny(target, `\%?#`) {
+		return false
+	}
+	for _, r := range target {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	for _, segment := range strings.Split(target, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 type request struct {
 	SchemaVersion     int      `json:"schema_version"`
 	TenantID          string   `json:"tenant_id"`
@@ -116,6 +137,9 @@ func Apply(ctx context.Context, client *http.Client, in Input) (Mutation, error)
 	}
 	if len(in.Token) == 0 {
 		return Mutation{}, errors.New("right-size: no bearer token was redeemed for this attempt")
+	}
+	if !SafeTarget(target) {
+		return Mutation{}, errors.New("right-size: target must be a plain identifier")
 	}
 	if err := ValidateFindingTarget(in.InventoryID, target, in.ScopeDelta); err != nil {
 		return Mutation{}, err
