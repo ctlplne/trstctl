@@ -320,6 +320,11 @@ func checkLeafRequest(caCert *x509.Certificate, csrDER []byte, ttl time.Duration
 	if err := enforceLeafProfile(csr, ttl, prof); err != nil {
 		return nil, 0, err
 	}
+	// The issuer's own name constraints bind regardless of the profile: an empty
+	// profile list must never turn them off (C0555).
+	if err := checkIssuerNameConstraints(caCert, csr); err != nil {
+		return nil, 0, err
+	}
 	return csr, ttl, nil
 }
 
@@ -1143,4 +1148,96 @@ func HostnameSyntaxOK(name string) bool {
 		}
 	}
 	return true
+}
+
+// checkIssuerNameConstraints refuses a CSR whose SANs fall outside the issuing
+// CA certificate's own permitted/excluded subtrees (RFC 5280 4.2.1.10). It is the
+// signer-side backstop for a profile whose lists were emptied or never set.
+func checkIssuerNameConstraints(ca *x509.Certificate, csr *x509.CertificateRequest) error {
+	for _, name := range csr.DNSNames {
+		if err := nameInDomainConstraints(name, ca.PermittedDNSDomains, ca.ExcludedDNSDomains, false); err != nil {
+			return &leafProfileError{fmt.Sprintf("DNS SAN %q violates the issuing CA's name constraints: %v", name, err)}
+		}
+	}
+	for _, addr := range csr.EmailAddresses {
+		if err := emailInConstraints(addr, ca.PermittedEmailAddresses, ca.ExcludedEmailAddresses); err != nil {
+			return &leafProfileError{fmt.Sprintf("email SAN %q violates the issuing CA's name constraints: %v", addr, err)}
+		}
+	}
+	for _, u := range csr.URIs {
+		if err := nameInDomainConstraints(u.Hostname(), ca.PermittedURIDomains, ca.ExcludedURIDomains, true); err != nil {
+			return &leafProfileError{fmt.Sprintf("URI SAN %q violates the issuing CA's name constraints: %v", u.String(), err)}
+		}
+	}
+	for _, ip := range csr.IPAddresses {
+		if len(ca.PermittedIPRanges) > 0 && !ipInCIDRs(ip, ca.PermittedIPRanges) {
+			return &leafProfileError{fmt.Sprintf("IP SAN %q violates the issuing CA's name constraints: outside permitted ranges", ip)}
+		}
+		if ipInCIDRs(ip, ca.ExcludedIPRanges) {
+			return &leafProfileError{fmt.Sprintf("IP SAN %q violates the issuing CA's name constraints: excluded range", ip)}
+		}
+	}
+	return nil
+}
+
+// domainMatchesConstraint follows RFC 5280: "example.com" matches that host and
+// its subdomains (a URI host constraint without a leading dot matches only that
+// host); ".example.com" matches subdomains only.
+func domainMatchesConstraint(name, constraint string, hostOnly bool) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	constraint = strings.TrimSuffix(strings.ToLower(constraint), ".")
+	if constraint == "" {
+		return true
+	}
+	if strings.HasPrefix(constraint, ".") {
+		return strings.HasSuffix(name, constraint) && len(name) > len(constraint)
+	}
+	if name == constraint {
+		return true
+	}
+	return !hostOnly && strings.HasSuffix(name, "."+constraint)
+}
+
+func nameInDomainConstraints(name string, permitted, excluded []string, hostOnly bool) error {
+	for _, c := range excluded {
+		if domainMatchesConstraint(name, c, hostOnly) {
+			return fmt.Errorf("in excluded subtree %q", c)
+		}
+	}
+	if len(permitted) == 0 {
+		return nil
+	}
+	for _, c := range permitted {
+		if domainMatchesConstraint(name, c, hostOnly) {
+			return nil
+		}
+	}
+	return fmt.Errorf("outside permitted subtrees")
+}
+
+func emailInConstraints(addr string, permitted, excluded []string) error {
+	at := strings.LastIndex(addr, "@")
+	if at <= 0 {
+		return fmt.Errorf("malformed mailbox")
+	}
+	match := func(c string) bool {
+		if strings.Contains(c, "@") {
+			return strings.EqualFold(addr, c)
+		}
+		return domainMatchesConstraint(addr[at+1:], c, strings.HasPrefix(c, ".") == false)
+	}
+	for _, c := range excluded {
+		if match(c) {
+			return fmt.Errorf("in excluded subtree %q", c)
+		}
+	}
+	if len(permitted) == 0 {
+		return nil
+	}
+	for _, c := range permitted {
+		if match(c) {
+			return nil
+		}
+	}
+	return fmt.Errorf("outside permitted subtrees")
 }
