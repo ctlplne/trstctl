@@ -885,7 +885,7 @@ func (s *revocationService) publishCRL(ctx context.Context, crl store.CRL) error
 	if s.proj == nil {
 		return errors.New("server: revocation projection is unavailable")
 	}
-	payload, err := json.Marshal(projections.CRLPublished{
+	payloads, err := projections.CRLPublishedPayloads(projections.CRLPublished{
 		CAID: crl.CAID, Number: crl.Number, DER: crl.DER,
 		ThisUpdate: crl.ThisUpdate, NextUpdate: crl.NextUpdate, RevokedCount: crl.RevokedCount,
 		Kind: crl.Kind, ShardIndex: crl.ShardIndex, ShardCount: crl.ShardCount,
@@ -894,14 +894,21 @@ func (s *revocationService) publishCRL(ctx context.Context, crl store.CRL) error
 	if err != nil {
 		return err
 	}
-	ev, err := s.log.Append(ctx, events.Event{
-		Type: projections.EventCRLPublished, TenantID: crl.TenantID,
-		SchemaVersion: projections.CRLPublishedEventSchemaVersion, Data: payload,
-	})
-	if err != nil {
-		return err
+	// C0182: a list too large for one event goes out as ordered parts; the
+	// projection serves it only once the last part lands.
+	for _, payload := range payloads {
+		ev, err := s.log.Append(ctx, events.Event{
+			Type: projections.EventCRLPublished, TenantID: crl.TenantID,
+			SchemaVersion: projections.CRLPublishedEventSchemaVersion, Data: payload,
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.proj.Apply(ctx, ev); err != nil {
+			return err
+		}
 	}
-	return s.proj.Apply(ctx, ev)
+	return nil
 }
 
 func (s *revocationService) publishOCSPResponder(ctx context.Context, responder store.OCSPResponder) error {

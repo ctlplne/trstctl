@@ -241,16 +241,21 @@ func (s *Service) publishCRL(ctx context.Context, tenantID, caID string, number 
 	if s.log == nil {
 		return fmt.Errorf("revocation: event log is required")
 	}
-	payload, err := json.Marshal(projections.CRLPublished{
+	payloads, err := projections.CRLPublishedPayloads(projections.CRLPublished{
 		CAID: caID, Number: number, DER: der, ThisUpdate: thisUpdate, NextUpdate: nextUpdate, RevokedCount: revokedCount,
 	})
 	if err != nil {
 		return err
 	}
-	return s.appendAndProject(ctx, events.Event{
-		Type: projections.EventCRLPublished, TenantID: tenantID,
-		SchemaVersion: projections.CRLPublishedEventSchemaVersion, Data: payload,
-	})
+	for _, payload := range payloads {
+		if err := s.appendAndProject(ctx, events.Event{
+			Type: projections.EventCRLPublished, TenantID: tenantID,
+			SchemaVersion: projections.CRLPublishedEventSchemaVersion, Data: payload,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) appendAndProject(ctx context.Context, ev events.Event) error {

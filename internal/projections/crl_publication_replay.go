@@ -26,6 +26,8 @@ type crlPublicationReplay struct {
 	baselineID int64
 	sources    map[string]crlPublicationSource
 	published  map[string][]crlPublicationProof
+	// parts holds the bytes of a CRL whose later parts are still to come (C0182).
+	parts map[string][]byte
 }
 
 type crlPublicationSource struct {
@@ -116,6 +118,29 @@ func (r *crlPublicationReplay) observe(e events.Event) error {
 		var published CRLPublished
 		if err := json.Unmarshal(e.Data, &published); err != nil {
 			return fmt.Errorf("projections: decode CRL publication proof: %w", err)
+		}
+		multipart, err := crlPartPosition(published)
+		if err != nil {
+			return err
+		}
+		if multipart {
+			partKey := crlAuthorityKey(e.TenantID, published.CAID) + "\x1f" + published.DERSHA256
+			if r.parts == nil {
+				r.parts = make(map[string][]byte)
+			}
+			if published.PartIndex == 1 {
+				delete(r.parts, partKey)
+			}
+			whole := append(r.parts[partKey], published.DER...)
+			if published.PartIndex < published.PartCount {
+				r.parts[partKey] = whole
+				return nil
+			}
+			delete(r.parts, partKey)
+			if crypto.SHA256Hex(whole) != published.DERSHA256 {
+				return nil
+			}
+			published.DER = whole
 		}
 		if published.CAID != "" && len(published.DER) != 0 &&
 			(published.Kind == "" || published.Kind == "full") && published.DeltaBaseNumber == nil && published.ShardIndex == 0 {

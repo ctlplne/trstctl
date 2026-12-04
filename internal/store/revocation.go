@@ -303,6 +303,65 @@ func (s *Store) InsertCRLTx(ctx context.Context, tx pgx.Tx, c CRL) error {
 	return err
 }
 
+// StageCRLPartTx holds one part of a CRL published across several events
+// (C0182). Replaying the same part is idempotent.
+func (s *Store) StageCRLPartTx(ctx context.Context, tx pgx.Tx, tenantID, caID string, number int64,
+	derSHA256 string, index, count int, part []byte,
+) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO ca_crl_parts (tenant_id, ca_id, crl_number, der_sha256, part_index, part_count, part)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (tenant_id, ca_id, crl_number, der_sha256, part_index) DO UPDATE
+		    SET part = EXCLUDED.part, part_count = EXCLUDED.part_count`,
+		tenantID, caID, number, derSHA256, index, count, part)
+	return err
+}
+
+// TakeCRLPartsTx returns the staged parts 1..count-1 of one CRL in order and
+// clears every staged part of that CA at or below the CRL number, so parts of a
+// publication that never completed do not accumulate. complete is false when
+// an earlier part is missing.
+func (s *Store) TakeCRLPartsTx(ctx context.Context, tx pgx.Tx, tenantID, caID string, number int64,
+	derSHA256 string, count int,
+) (der []byte, complete bool, err error) {
+	rows, err := tx.Query(ctx,
+		`SELECT part_index, part FROM ca_crl_parts
+		  WHERE tenant_id = $1 AND ca_id = $2 AND crl_number = $3 AND der_sha256 = $4 AND part_count = $5
+		  ORDER BY part_index`,
+		tenantID, caID, number, derSHA256, count)
+	if err != nil {
+		return nil, false, err
+	}
+	next := 1
+	complete = true
+	for rows.Next() {
+		var index int
+		var part []byte
+		if err := rows.Scan(&index, &part); err != nil {
+			rows.Close()
+			return nil, false, err
+		}
+		if index != next {
+			complete = false
+		}
+		next++
+		der = append(der, part...)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if next != count {
+		complete = false
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM ca_crl_parts WHERE tenant_id = $1 AND ca_id = $2 AND crl_number <= $3`,
+		tenantID, caID, number); err != nil {
+		return nil, false, err
+	}
+	return der, complete, nil
+}
+
 func normalizeCRL(c CRL) CRL {
 	if c.Kind == "" {
 		c.Kind = CRLKindFull

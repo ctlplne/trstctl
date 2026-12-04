@@ -434,6 +434,8 @@ var TenantScopedTables = []string{
 	"ca_authorities",
 	"ca_issued_certs",
 	"ca_crls",
+	// C0182: staged CRL parts; no foreign keys.
+	"ca_crl_parts",
 	"ca_ocsp_responders",
 	"ssh_keys",
 	"ct_watched_domains",

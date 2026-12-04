@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/accessweb"
 	"trstctl.com/trstctl/internal/cloudentitlements/change"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 
@@ -2464,6 +2465,60 @@ type CRLPublished struct {
 	ShardCount      int       `json:"shard_count,omitempty"`
 	DeltaBaseNumber *int64    `json:"delta_base_number,omitempty"`
 	ParentNumber    *int64    `json:"parent_crl_number,omitempty"`
+	// A CRL too large for one event is published as PartCount ordered events
+	// that share every other field; DER is then this part's bytes and DERSHA256
+	// the digest of the whole list (C0182). Both are zero for a one-event CRL.
+	PartIndex int    `json:"part_index,omitempty"`
+	PartCount int    `json:"part_count,omitempty"`
+	DERSHA256 string `json:"crl_der_sha256,omitempty"`
+}
+
+// CRLEventPartBytes is the most CRL DER one ca.crl.published event carries.
+// Base64 and a protected envelope can triple it, which still fits the default
+// 1 MiB event limit.
+const CRLEventPartBytes = 192 << 10
+
+// CRLPublishedPayloads returns the event payloads that publish one CRL: one
+// when it fits a single event, otherwise ordered parts (C0182).
+func CRLPublishedPayloads(pl CRLPublished) ([][]byte, error) {
+	return crlPublishedPayloads(pl, CRLEventPartBytes)
+}
+
+func crlPublishedPayloads(pl CRLPublished, partBytes int) ([][]byte, error) {
+	der := pl.DER
+	pl.PartIndex, pl.PartCount, pl.DERSHA256 = 0, 0, ""
+	if len(der) <= partBytes {
+		payload, err := json.Marshal(pl)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{payload}, nil
+	}
+	pl.DERSHA256 = crypto.SHA256Hex(der)
+	pl.PartCount = (len(der) + partBytes - 1) / partBytes
+	out := make([][]byte, 0, pl.PartCount)
+	for i := 0; i < pl.PartCount; i++ {
+		end := min((i+1)*partBytes, len(der))
+		pl.PartIndex, pl.DER = i+1, der[i*partBytes:end]
+		payload, err := json.Marshal(pl)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, payload)
+	}
+	return out, nil
+}
+
+// crlPartPosition validates the part fields of a ca.crl.published payload and
+// reports whether it is one part of several.
+func crlPartPosition(pl CRLPublished) (multipart bool, err error) {
+	if pl.PartCount == 0 && pl.PartIndex == 0 && pl.DERSHA256 == "" {
+		return false, nil
+	}
+	if pl.PartCount < 2 || pl.PartIndex < 1 || pl.PartIndex > pl.PartCount || len(pl.DERSHA256) != 64 {
+		return false, fmt.Errorf("projections: %s part fields are invalid", EventCRLPublished)
+	}
+	return true, nil
 }
 
 // OCSPResponderRotated is the payload of ca.ocsp_responder.rotated. It carries
@@ -7852,6 +7907,28 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		nextUpdate := pl.NextUpdate
 		if nextUpdate.IsZero() {
 			return fmt.Errorf("projections: %s v%d requires next_update", e.Type, schemaVersionOf(e))
+		}
+		multipart, err := crlPartPosition(pl)
+		if err != nil {
+			return err
+		}
+		if multipart {
+			if pl.PartIndex < pl.PartCount {
+				return p.store.StageCRLPartTx(ctx, tx, e.TenantID, pl.CAID, pl.Number,
+					pl.DERSHA256, pl.PartIndex, pl.PartCount, pl.DER)
+			}
+			head, complete, err := p.store.TakeCRLPartsTx(ctx, tx, e.TenantID, pl.CAID, pl.Number,
+				pl.DERSHA256, pl.PartCount)
+			if err != nil {
+				return err
+			}
+			whole := append(head, pl.DER...)
+			if !complete || crypto.SHA256Hex(whole) != pl.DERSHA256 {
+				// A publication whose earlier parts never landed is not a CRL;
+				// the publisher appends a whole new set on its next attempt.
+				return nil
+			}
+			pl.DER = whole
 		}
 		return p.store.InsertCRLTx(ctx, tx, store.CRL{
 			TenantID: e.TenantID, CAID: pl.CAID, Number: pl.Number, DER: pl.DER,
