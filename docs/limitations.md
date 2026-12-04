@@ -2226,7 +2226,7 @@ never live in the API process. What you can do end to end against the running bi
   orchestrator accepts anything. Reconciliation sources, stated exactly:
   `certificates_issued` is recounted from certificate issuance receipts;
   `agents` from agent lifecycle receipts (first heartbeat or renewal before
-  the period end, not offboarded before it; existing agents were captured once
+  the recount instant, not offboarded before it; existing agents were captured once
   from their projected rows when the receipts arrived); `tenants` from the
   core tenant registration projection; `secrets_stored` from application-secret
   mutation receipts, vouched for as independent only while the tenant holds no
@@ -2238,6 +2238,8 @@ never live in the API process. What you can do end to end against the running bi
   independent record (receipts carry mints and validity but not a renewal's
   supersession or a revocation), and each line says so. A checked
   gauge that diverges blocks signing like a diverging issuance count. The
+  event history checks a gauge's last sample of the period; the billed peak
+  is the meter's own measurement and has no independent recount. The
   Provider console labels unchecked meters separately from a checked meter that
   diverged; the document's signable verdict determines whether finance may
   invoice. The
@@ -9407,6 +9409,9 @@ as the default, a default-deny `NetworkPolicy`, and TLS.
   resolver — keep one writable region for a tenant at a time, stop or fence
   primary writes before promotion, and use `TRSTCTL_FEDERATION_RPO` /
   `TRSTCTL_FEDERATION_RTO` as measured runbook targets.
+- A federation peer's tenant list limits which tenants it can supply, not
+  which event types. A listed peer can supply any event type for its tenants,
+  and a peer with no list supplies every tenant it serves.
 - Federation does not carry sealed events. When a tenant on the source
   cluster turns on event-field protection, the passive cluster cannot open
   that tenant's events and the import from that peer stops at the first one,

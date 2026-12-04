@@ -237,6 +237,7 @@ PostgreSQL tables.
 | `TRSTCTL_FEDERATION_PEER_ID` | — | Stable id of the source cluster; required for env-configured single-peer federation. |
 | `TRSTCTL_FEDERATION_PEER_REGION` | — | Human/operator region label for the source cluster. |
 | `TRSTCTL_FEDERATION_PEER_NATS_URL` | — | Source cluster NATS URL. The source must expose its trstctl event stream over external NATS. |
+| `TRSTCTL_FEDERATION_PEER_TENANTS` | — | Comma-separated tenant ids this peer may supply events for (`federation.peers[].tenants` in JSON). An event the peer serves for any other tenant is not imported, and each pass that passes one over logs `federation peer events outside its tenant list were not imported`. Unset imports every tenant the peer serves. |
 | `TRSTCTL_FEDERATION_INTERVAL` | `1s` | How often the passive cluster polls the peer log. This is the main operator-tuned RPO knob. |
 | `TRSTCTL_FEDERATION_RPO` | `5s` | Operator target for maximum accepted replication lag. Use this in runbooks and monitoring. |
 | `TRSTCTL_FEDERATION_RTO` | `30s` | Operator target for passive-region promotion after traffic moves. |
@@ -1747,7 +1748,12 @@ same transaction as its outbox entry, and delivered as one POST to `endpoint`:
  "evidence_digest": "sha256:…", "evidence_jws": "…"}
 ```
 
-with `Idempotency-Key` and `X-Trstctl-Delivery` set to
+A `gauge` line is the highest sample the meter took in the period, so a brief
+dip before the period end does not lower the figure. Its reconciliation line
+checks the period's last sample against the event history at the instant that
+sample was taken, and its note states both.
+
+The request carries `Idempotency-Key` and `X-Trstctl-Delivery` set to
 `billing-sync:<target>:<period_start>` (the same on every retry, so the receiver
 drops a duplicate), `X-Trstctl-Timestamp`, `X-Trstctl-Signature` (the signed
 webhook's HMAC over the timestamp and the exact body) and the bearer token. The
