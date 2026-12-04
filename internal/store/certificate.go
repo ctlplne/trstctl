@@ -506,6 +506,44 @@ func (s *Store) ListActiveIssuedCertificatesForIdentity(ctx context.Context, ten
 	return out, err
 }
 
+// ListActiveIssuedCertificatesForIssuerIdentities returns, in one tenant
+// transaction, the active issued certificates of every live identity recorded
+// against the issuer (the same identity statuses ListRevocableIdentitiesByIssuer
+// reads), matched by owner and DNS SAN as ListActiveIssuedCertificatesForIdentity
+// does. It replaces one transaction per identity (C0332). At most limit rows
+// come back; a caller that gets limit rows treats the answer as incomplete.
+func (s *Store) ListActiveIssuedCertificatesForIssuerIdentities(ctx context.Context, tenantID, issuerID string, limit int) ([]Certificate, error) {
+	var out []Certificate
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT `+certificateColumns+`
+			   FROM certificates
+			  WHERE tenant_id = $1 AND status = 'active'
+			    AND (source = 'issued' OR issuance_idempotency_key <> '')
+			    AND EXISTS (SELECT 1 FROM identities i
+			                 WHERE i.tenant_id = $1 AND i.issuer_id::text = $2
+			                   AND i.status = ANY($3)
+			                   AND i.owner_id = certificates.owner_id
+			                   AND i.name = ANY(certificates.sans))
+			  ORDER BY created_at, id
+			  LIMIT $4`,
+			tenantID, issuerID, []string{"issued", "deployed", "renewing", "renewal_failed"}, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c Certificate
+			if err := scanCertificate(rows, &c); err != nil {
+				return err
+			}
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // ListCertificatesByIssuanceIdempotencyKey returns certificates recorded by the
 // same served issuance attempt. The key is projected from certificate.recorded
 // events, so a retry after a crash can recover the already-minted result before

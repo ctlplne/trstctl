@@ -123,6 +123,25 @@ func (a *API) fleetEnumerationOracle(ctx context.Context, tenantID, issuerID str
 		// reports not evaluated rather than proving completeness.
 		return fleetEnumerationOutcome{}
 	}
+	// One set-based read of every candidate's active certificates, not a
+	// transaction per identity (C0332). Hitting the row cap means the read is
+	// incomplete, so the gate reports not evaluated.
+	const maxCerts = maxFleetEnumerationIdentities * 4
+	certs, err := a.store.ListActiveIssuedCertificatesForIssuerIdentities(ctx, tenantID, issuerID, maxCerts)
+	if err != nil || len(certs) >= maxCerts {
+		return fleetEnumerationOutcome{}
+	}
+	type owned struct{ owner, name string }
+	byIdentity := make(map[owned][]store.Certificate, len(candidates))
+	for _, cert := range certs {
+		if cert.OwnerID == nil {
+			continue
+		}
+		for _, san := range cert.SANs {
+			key := owned{*cert.OwnerID, san}
+			byIdentity[key] = append(byIdentity[key], cert)
+		}
+	}
 	covered := make(map[string]bool, len(affected))
 	for _, id := range affected {
 		covered[id] = true
@@ -132,11 +151,7 @@ func (a *API) fleetEnumerationOracle(ctx context.Context, tenantID, issuerID str
 		if ctx.Err() != nil {
 			return fleetEnumerationOutcome{} // the read deadline passed: not evaluated
 		}
-		active, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
-		if err != nil {
-			// A read that fails mid-enumeration cannot prove completeness.
-			return fleetEnumerationOutcome{}
-		}
+		active := byIdentity[owned{identity.OwnerID, identity.Name}]
 		live := false
 		for _, cert := range active {
 			if crypto.VerifyLeafSignedByCA(cert.CertificateDER, caDER) == nil {
