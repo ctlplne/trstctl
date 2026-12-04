@@ -87,6 +87,18 @@ _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 _RETRYABLE = {429, 502, 503, 504}
 
 
+class _NoRedirectHandler(request.HTTPRedirectHandler):
+    """Refuses every redirect.
+
+    A control plane answers at the address it was configured with. Following a
+    3xx would send the bearer token, tenant and idempotency key to whatever
+    host the response names, so the redirect surfaces as a ProblemError.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        return None
+
+
 class TrstctlClient:
     """SDK entry point for a trstctl control plane."""
 
@@ -115,8 +127,8 @@ class TrstctlClient:
             # private CA. Validate against exactly that bundle; never disable
             # verification to make a private CA work.
             context = ssl.create_default_context(cafile=ca_file)
-            opener = request.build_opener(request.HTTPSHandler(context=context))
-        self.opener = opener or request.build_opener()
+            opener = request.build_opener(request.HTTPSHandler(context=context), _NoRedirectHandler())
+        self.opener = opener or request.build_opener(_NoRedirectHandler())
 
     @classmethod
     def from_env(cls, **kwargs: Any) -> "TrstctlClient":
@@ -148,12 +160,15 @@ class TrstctlClient:
             "Accept": "application/json, application/problem+json",
             "User-Agent": self.user_agent,
         }
+        # Credentials and request identity never follow a redirect, even with a
+        # caller-supplied opener that does follow them.
+        private: MutableMapping[str, str] = {}
         if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+            private["Authorization"] = f"Bearer {self.token}"
         if self.tenant:
-            headers["X-Tenant-ID"] = self.tenant
+            private["X-Tenant-ID"] = self.tenant
         if method in _MUTATING:
-            headers["Idempotency-Key"] = idempotency_key or new_idempotency_key()
+            private["Idempotency-Key"] = idempotency_key or new_idempotency_key()
 
         data = None
         if body is not None:
@@ -163,6 +178,8 @@ class TrstctlClient:
         last_error: Optional[BaseException] = None
         for attempt in range(1, self.retry.max_attempts + 1):
             req = request.Request(url, data=data, headers=dict(headers), method=method)
+            for name, value in private.items():
+                req.add_unredirected_header(name, value)
             try:
                 with self.opener.open(req, timeout=self.timeout) as resp:
                     return self._decode_success(resp.status, resp.read())

@@ -3774,6 +3774,7 @@
 
 
 
+- **The Python SDK no longer follows redirects with the API token (C0191).** The client refuses a redirect and reports it as an error. A caller-supplied opener that does follow redirects still never sends the Authorization, tenant or idempotency headers to the new address.
 - **Misuse detection reads one candidate per token and day (C0217).** A token that leases from many new networks, or bursts in several hours, no longer fills the detector's page of candidates, so another token's deviation in the same window is still found and alerted.
 - **A configuration-disabled ACME external account credential cannot be rotated (C0372).** Rotation used to create an active successor from a credential the deployment had disabled in `protocols.acme_eab`; it is now refused, so configuration stays the floor for external-account enrollment.
 - **KMIP key release and signing work with audit on (N0039 follow-up).** The audit events for a released key, a signature and a refused operation now have privacy policies, so the event log accepts them; without them a wrapped or plain Get and a Sign were refused in a served deployment.

@@ -259,3 +259,59 @@ H2S18RE+O70u+pmApt+VAiAv0HUEGDgxBf3NrJdMNSN2BI+015UQlsy0Td6bWsRP
 Ug==
 -----END CERTIFICATE-----
 """
+
+
+class _Redirector(BaseHTTPRequestHandler):
+    target = ""
+    seen: list[dict[str, Any]] = []
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def do_GET(self) -> None:
+        if self.path.startswith("/landed"):
+            _Redirector.seen.append({"authorization": self.headers.get("Authorization"), "tenant": self.headers.get("X-Tenant-ID")})
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
+        self.send_response(302)
+        self.send_header("Location", _Redirector.target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class RedirectTests(unittest.TestCase):
+    """C0191: a redirect never carries the bearer token to another address."""
+
+    def setUp(self) -> None:
+        _Redirector.seen = []
+        self.first = ThreadingHTTPServer(("127.0.0.1", 0), _Redirector)
+        self.second = ThreadingHTTPServer(("127.0.0.1", 0), _Redirector)
+        self.threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (self.first, self.second)]
+        for thread in self.threads:
+            thread.start()
+        _Redirector.target = f"http://127.0.0.1:{self.second.server_port}/landed"
+
+    def tearDown(self) -> None:
+        for server in (self.first, self.second):
+            server.shutdown()
+            server.server_close()
+        for thread in self.threads:
+            thread.join(timeout=5)
+
+    def test_default_client_refuses_the_redirect(self) -> None:
+        client = TrstctlClient(base_url=f"http://127.0.0.1:{self.first.server_port}", token="test-token", tenant="tenant-1", retry={"max_attempts": 1})
+        with self.assertRaises(ProblemError) as raised:
+            client.request("GET", "/api/v1/profiles")
+        self.assertEqual(raised.exception.http_status, 302)
+        self.assertEqual(_Redirector.seen, [])
+
+    def test_a_following_opener_still_withholds_credentials(self) -> None:
+        from urllib import request as urlrequest
+
+        client = TrstctlClient(base_url=f"http://127.0.0.1:{self.first.server_port}", token="test-token", tenant="tenant-1",
+                               retry={"max_attempts": 1}, opener=urlrequest.build_opener())
+        client.request("GET", "/api/v1/profiles")
+        self.assertEqual(_Redirector.seen, [{"authorization": None, "tenant": None}])
