@@ -382,7 +382,7 @@ func (r *DeploymentRotation) stepHotState(ctx context.Context, current store.Dep
 	var changed int64
 	for _, tenantID := range batch {
 		if err := CheckRecordingUploadsSettled(ctx, r.store, r.recordingObjects, tenantID); err != nil {
-			return r.stepFailure(ctx, current, "recording_upload_in_progress", "a recording object upload must finish before key rewrap", err)
+			return r.stepFailure(ctx, current, "recording_upload_in_progress", "tenant "+tenantID+": a recording object upload must finish before key rewrap", err)
 		}
 		for _, stage := range store.TenantKeyDomainCiphertextMigrationStages() {
 			n, err := r.store.RewriteTenantKeyDomainCiphertextStage(ctx, tenantID, stage,
@@ -390,7 +390,7 @@ func (r *DeploymentRotation) stepHotState(ctx context.Context, current store.Dep
 					return rewriter.Transform("postgres."+stage, 1, before)
 				})
 			if err != nil {
-				return r.stepFailure(ctx, current, "hot_state_rewrap_failed", "a tenant's stored data keys could not be re-wrapped", err)
+				return r.stepFailure(ctx, current, "hot_state_rewrap_failed", "tenant "+tenantID+": stored data keys could not be re-wrapped", err)
 			}
 			changed += n
 		}
@@ -399,7 +399,7 @@ func (r *DeploymentRotation) stepHotState(ctx context.Context, current store.Dep
 		}
 		n, _, err := RewrapRecordingObjects(ctx, r.store, r.recordingObjects, tenantID, rewriter.Transform, applyRecording)
 		if err != nil {
-			return r.stepFailure(ctx, current, "recording_objects_rewrap_failed", "a tenant's recording data keys could not be re-wrapped", err)
+			return r.stepFailure(ctx, current, "recording_objects_rewrap_failed", "tenant "+tenantID+": recording data keys could not be re-wrapped", err)
 		}
 		changed += n
 	}
@@ -484,7 +484,7 @@ func (r *DeploymentRotation) stepHistory(ctx context.Context, current store.Depl
 		return err
 	})
 	if err != nil {
-		return r.stepFailure(ctx, current, "history_rewrap_failed", "a tenant's event history could not be re-wrapped", err)
+		return r.stepFailure(ctx, current, "history_rewrap_failed", "tenant "+tenantID+": event history could not be re-wrapped", err)
 	}
 	next.HistoryEventsRewrapped += int64(changed)
 	next.TenantsDone++
@@ -609,7 +609,9 @@ func (r *DeploymentRotation) stepFailure(ctx context.Context, current store.Depl
 		}
 		return cause
 	}
-	if current.LastErrorCode != code {
+	// The message names the tenant (N0037), so a retried step that moves to a
+	// different tenant's failure is recorded too.
+	if current.LastErrorCode != code || current.LastError != message {
 		next := current
 		next.LastErrorCode, next.LastError = code, message
 		if err := r.progress(ctx, current, next, projections.EventDeploymentKEKRotationProgressed); err != nil {
