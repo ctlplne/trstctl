@@ -1370,6 +1370,14 @@ func (p *configuredSyncPusher) ValidKey(key string) error {
 	if p.cfg.Type == "aws-parameter-store" {
 		return secretsync.ParameterStoreValidKey(p.cfg.PathPrefix, key) // A202-L1
 	}
+	// N0107: classic targets refuse a key their receiver cannot hold at
+	// admission, not later at delivery.
+	switch p.cfg.Type {
+	case "kubernetes-secrets":
+		return (&secretsync.KubernetesPusher{}).ValidKey(key)
+	case "aws-secrets-manager":
+		return (&secretsync.AWSSecretsManagerPusher{}).ValidKey(key)
+	}
 	return nil
 }
 
