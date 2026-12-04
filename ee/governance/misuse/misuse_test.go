@@ -240,3 +240,43 @@ func TestC0079SecretReadBurstSumsEveryNetwork(t *testing.T) {
 		t.Fatalf("findings = %v, want one secret_read_burst of 96 against a baseline of 2", got)
 	}
 }
+
+// TestC0113DetectorSeesUsageGaps proves the detector notes a tenant whose
+// usage recorder dropped uses inside the detection window.
+func TestC0113DetectorSeesUsageGaps(t *testing.T) {
+	ctx := context.Background()
+	st := newMisuseTestStore(t)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
+	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.proj.Apply(ctx, reg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	f.use("gap-token", "10.0.1.0/24", projections.CredentialActionSecretRead, now.Truncate(time.Hour), 1)
+	detector, _ := misuse.NewDetector(misuse.Options{Store: st, Log: log, Now: func() time.Time { return now }})
+	if err := detector.DetectOnce(ctx); err != nil || detector.GapTenantsSeen() != 0 {
+		t.Fatalf("no gap: err %v, seen %d", err, detector.GapTenantsSeen())
+	}
+	payload, err := json.Marshal(projections.CredentialUsageGap{From: now.Add(-10 * time.Minute), To: now.Add(-5 * time.Minute), Dropped: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := log.Append(ctx, events.Event{Type: projections.EventCredentialUsageGap, TenantID: misuseTenant, Data: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.proj.Apply(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if err := detector.DetectOnce(ctx); err != nil || detector.GapTenantsSeen() != 1 {
+		t.Fatalf("with a gap: err %v, seen %d, want 1", err, detector.GapTenantsSeen())
+	}
+}

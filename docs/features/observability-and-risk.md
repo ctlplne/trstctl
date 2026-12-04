@@ -102,7 +102,7 @@ connection's peer address as a /24 or /64; behind a load balancer listed in
 a forwarded-for header from any other peer is not trusted) and
 what it did (`api_call`, `secret_read`, `lease_request`): one `credential.used` event
 per token, network, action and hour, plus one each time that hour's count doubles, up
-to 1,024. Each machine login counts as a use of its login method by the workload it
+to 1,048,576. Each machine login counts as a use of its login method by the workload it
 attested. A person's browser sign-in (OIDC, SAML or LDAP) is recorded the same way as a
 use of kind `browser_session`, action `sign_in`, from the client's network (M1-L2); its
 credential id is the tenant-bound subject reference, never the subject, which is the

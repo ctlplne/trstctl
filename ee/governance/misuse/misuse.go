@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -162,6 +163,7 @@ type Detector struct {
 	interval  time.Duration
 	hourlyCap int
 	logger    *slog.Logger
+	gapsSeen  atomic.Int64
 }
 
 // Options configure a Detector; zero values use the defaults.
@@ -190,6 +192,30 @@ func NewDetector(opts Options) (*Detector, *Projection) {
 		d.hourlyCap = defaultHourlyCap
 	}
 	return d, proj
+}
+
+// GapTenantsSeen counts tenant checks in which the usage recorder had dropped
+// uses inside the detection window, so a missing finding there was not proof
+// of no misuse (C0113).
+func (d *Detector) GapTenantsSeen() int64 { return d.gapsSeen.Load() }
+
+// noteUsageGaps warns, once per tenant check, when recorded usage gaps overlap
+// the detection window: detection ran on incomplete telemetry (C0113).
+func (d *Detector) noteUsageGaps(ctx context.Context, tenantID string, since, now time.Time) error {
+	gaps, err := d.store.CredentialUsageGapsOverlapping(ctx, tenantID, since, now)
+	if err != nil || len(gaps) == 0 {
+		return err
+	}
+	var dropped int64
+	for _, g := range gaps {
+		dropped += g.Dropped
+	}
+	d.gapsSeen.Add(1)
+	if d.logger != nil {
+		d.logger.Warn("misuse detection ran on incomplete usage telemetry",
+			slog.String("tenant_id", tenantID), slog.Int("gaps", len(gaps)), slog.Int64("dropped_uses", dropped))
+	}
+	return nil
 }
 
 // Name implements server.BackgroundWorker.
@@ -308,6 +334,9 @@ func (d *Detector) detectTenant(ctx context.Context, tenantID string, since, now
 	// M2-L2: the tenant's own thresholds, or the defaults.
 	policy, err := readPolicy(ctx, d.store, tenantID, DefaultPolicy(d.hourlyCap))
 	if err != nil {
+		return err
+	}
+	if err := d.noteUsageGaps(ctx, tenantID, since, now); err != nil {
 		return err
 	}
 	leases, err := d.store.NewSourceUses(ctx, tenantID, projections.CredentialActionLeaseRequest, since, policy.NormalDays, candidateLimit)

@@ -46,7 +46,7 @@ func (s *usageSinkStub) RecordCredentialUsageGap(_ context.Context, _, _ string,
 	return nil
 }
 
-// M1: one token's uses in an hour are recorded at counts 1, 2, 4, … 1024 and
+// M1: one token's uses in an hour are recorded at counts 1, 2, 4, … 2048 for 3000 uses and
 // no more; a new hour starts again at 1. A use that cannot be queued or
 // recorded becomes a recorded gap, never silence.
 func TestCredentialUsageRecorderBoundsUsesAndRecordsGapsM1(t *testing.T) {
@@ -66,7 +66,7 @@ func TestCredentialUsageRecorderBoundsUsesAndRecordsGapsM1(t *testing.T) {
 			t.Fatalf("use = %+v", u)
 		}
 	}
-	if want := []int{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024}; !slices.Equal(counts, want) {
+	if want := []int{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048}; !slices.Equal(counts, want) {
 		t.Fatalf("recorded counts %v, want %v", counts, want)
 	}
 	at = at.Add(time.Hour)
@@ -315,5 +315,22 @@ func TestC0113RefusedRequestsAreNotNoted(t *testing.T) {
 	a.guard(authz.OwnersRead, nil, ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
 	if rec.Code != http.StatusNoContent || len(a.usage.queue) != 1 {
 		t.Fatalf("allowed request: status %d, %d notes; want 204 and one", rec.Code, len(a.usage.queue))
+	}
+}
+
+// TestC0079CountsPastOneThousandAreRecorded proves a token's hourly count keeps
+// doubling past 1024, so a bulk read from one network stays visible.
+func TestC0079CountsPastOneThousandAreRecorded(t *testing.T) {
+	at := time.Date(2026, 11, 1, 10, 15, 0, 0, time.UTC)
+	r := newCredentialUsageRecorder(func() time.Time { return at })
+	for i := 0; i < 4096; i++ {
+		r.note("tenant-a", "token-1", "ci", "10.20.30.0/24", projections.CredentialActionSecretRead)
+	}
+	sink := &usageSinkStub{}
+	if err := r.drain(context.Background(), sink); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.uses[len(sink.uses)-1].Count; got != 4096 {
+		t.Fatalf("highest recorded count = %d, want 4096", got)
 	}
 }

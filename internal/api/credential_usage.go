@@ -26,14 +26,14 @@ import (
 // Credential usage (M1). Each authenticated API-token request is noted off the
 // request path: the first use of a token from a client network for an action
 // in an hour is queued at once, and later uses in that hour only when the
-// hour's count reaches 2, 4, … 1024. One recorder per process drains a bounded
+// hour's count reaches 2, 4, … 1,048,576 (C0079). One recorder per process drains a bounded
 // queue into the event log. A use that cannot be queued or recorded becomes a
 // recorded gap, so missing telemetry is never read as non-use.
 
 const (
 	credentialUsageQueueSize = 4096
 	credentialUsageMaxKeys   = 100_000
-	credentialUsageMaxCount  = 1024
+	credentialUsageMaxCount  = 1 << 20
 	// One tenant may hold at most this share of the process-wide key map and of
 	// the queue, so one tenant's token traffic cannot leave another tenant's first
 	// uses unrecorded (C0113).
