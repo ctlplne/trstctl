@@ -8434,7 +8434,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				Findings: encodedFindings, ObservedService: observedService,
 			})
 		}
-		return p.store.ApplyADCSPostureObservedTx(ctx, tx, e.TenantID, pl.Domain, pl.AgentName, rows, serviceRows, e.Time)
+		// C0482: the sweep replaces only its own source's posture.
+		return p.store.ApplyADCSPostureObservedForSourceTx(ctx, tx, e.TenantID, pl.SourceID, pl.Domain, pl.AgentName, rows, serviceRows, e.Time)
 	case EventADCSTemplateDriftObserved, EventADCSTemplateDriftWorsened:
 		// V1 was emitted before this read model existed and omitted run/source
 		// authority. Ignoring it is the only honest replay: attaching it to a

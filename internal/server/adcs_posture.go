@@ -316,7 +316,10 @@ func (s *Server) recordADCSDrift(
 	}
 	previous := make([]adcs.Template, 0, len(previousRows))
 	for _, row := range previousRows {
-		if row.Domain != domain {
+		// C0482: the baseline is this source's own last sweep (or a row of
+		// this label recorded before posture was kept per source), never
+		// another source's rows that happen to carry the same label.
+		if row.SourceID != sourceID && (row.SourceID != "" || row.Domain != domain) {
 			continue
 		}
 		// The template as the directory reported it last time. A row written

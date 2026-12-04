@@ -23,6 +23,9 @@ const ADCSDriftFindingKind = "adcs_template_drift"
 
 // ADCSTemplatePosture is one template's observed posture.
 type ADCSTemplatePosture struct {
+	// SourceID is the discovery source whose sweep recorded the row; empty
+	// for a row recorded before posture was kept per source (C0482).
+	SourceID      string
 	TenantID      string
 	Domain        string
 	Template      string
@@ -53,7 +56,9 @@ type ADCSTemplatePosture struct {
 // evidence. ObservedService is the exact privacy-safe event fragment used to
 // derive the row; raw HTTP/certutil output never enters this model.
 type ADCSEnrollmentServicePosture struct {
-	TenantID               string
+	TenantID string
+	// SourceID is the discovery source whose sweep recorded the row (C0482).
+	SourceID               string
 	Domain                 string
 	Service                string
 	DNSName                string
@@ -68,9 +73,8 @@ type ADCSEnrollmentServicePosture struct {
 	ObservedAt             time.Time
 }
 
-// ApplyADCSPostureObservedTx atomically replaces both halves of one domain's
-// posture from a single immutable observation. A reader can therefore never see
-// new templates beside stale enrollment services, including during replay.
+// ApplyADCSPostureObservedTx records an observation that names no source, as
+// events written before posture was kept per source do.
 func (s *Store) ApplyADCSPostureObservedTx(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -79,16 +83,34 @@ func (s *Store) ApplyADCSPostureObservedTx(
 	services []ADCSEnrollmentServicePosture,
 	at time.Time,
 ) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "adcs-posture\x1f"+tenantID+"\x1f"+domain); err != nil {
-		return fmt.Errorf("store: lock AD CS posture domain: %w", err)
+	return s.ApplyADCSPostureObservedForSourceTx(ctx, tx, tenantID, "", domain, observedBy, templates, services, at)
+}
+
+// ApplyADCSPostureObservedForSourceTx atomically replaces both halves of one
+// source's posture from a single immutable observation. A reader can therefore
+// never see new templates beside stale enrollment services, including during
+// replay. Only the reporting source's rows are replaced (C0482), under whatever
+// label they carried, plus rows of the same label recorded before posture was
+// kept per source; another source's rows are never touched.
+func (s *Store) ApplyADCSPostureObservedForSourceTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	tenantID, sourceID, domain, observedBy string,
+	templates []ADCSTemplatePosture,
+	services []ADCSEnrollmentServicePosture,
+	at time.Time,
+) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "adcs-posture\x1f"+tenantID); err != nil {
+		return fmt.Errorf("store: lock AD CS posture: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM adcs_template_posture WHERE tenant_id = $1 AND domain = $2`, tenantID, domain); err != nil {
+	const replaced = ` WHERE tenant_id = $1 AND ((source_id = $2 AND $2 <> '') OR (source_id = '' AND domain = $3))`
+	if _, err := tx.Exec(ctx, `DELETE FROM adcs_template_posture`+replaced, tenantID, sourceID, domain); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM adcs_enrollment_service_posture WHERE tenant_id = $1 AND domain = $2`, tenantID, domain); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM adcs_enrollment_service_posture`+replaced, tenantID, sourceID, domain); err != nil {
 		return err
 	}
-	if err := s.insertADCSTemplatePostureObservedTx(ctx, tx, tenantID, domain, observedBy, templates, at); err != nil {
+	if err := s.insertADCSTemplatePostureObservedTx(ctx, tx, tenantID, sourceID, domain, observedBy, templates, at); err != nil {
 		return err
 	}
 	for _, row := range services {
@@ -106,14 +128,14 @@ func (s *Store) ApplyADCSPostureObservedTx(
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO adcs_enrollment_service_posture
-			     (tenant_id, domain, service, dns_name, enrollment_web_services,
+			     (tenant_id, source_id, domain, service, dns_name, enrollment_web_services,
 			      agent_restriction_state, agent_restriction_source,
 			      worst_severity, finding_count, findings, observed_service,
 			      observed_by, observed_at)
-			 VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13)`,
+			 VALUES ($1, $14, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13)`,
 			tenantID, domain, row.Service, row.DNSName, webServices,
 			row.AgentRestrictionState, row.AgentRestrictionSource,
-			row.WorstSeverity, row.FindingCount, string(findings), string(observed), observedBy, at.UTC()); err != nil {
+			row.WorstSeverity, row.FindingCount, string(findings), string(observed), observedBy, at.UTC(), sourceID); err != nil {
 			return err
 		}
 	}
@@ -126,18 +148,19 @@ func (s *Store) ApplyADCSPostureObservedTx(
 // ever becoming visible. There is deliberately no non-projector wrapper: all
 // state changes must enter through the event log (AN-2).
 func (s *Store) ApplyADCSTemplatePostureObservedTx(ctx context.Context, tx pgx.Tx, tenantID, domain, observedBy string, rows []ADCSTemplatePosture, at time.Time) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "adcs-posture\x1f"+tenantID+"\x1f"+domain); err != nil {
-		return fmt.Errorf("store: lock AD CS posture domain: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "adcs-posture\x1f"+tenantID); err != nil {
+		return fmt.Errorf("store: lock AD CS posture: %w", err)
 	}
+	// This event names no source, so it replaces only rows that carry none.
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM adcs_template_posture WHERE tenant_id = $1 AND domain = $2`,
+		`DELETE FROM adcs_template_posture WHERE tenant_id = $1 AND source_id = '' AND domain = $2`,
 		tenantID, domain); err != nil {
 		return err
 	}
-	return s.insertADCSTemplatePostureObservedTx(ctx, tx, tenantID, domain, observedBy, rows, at)
+	return s.insertADCSTemplatePostureObservedTx(ctx, tx, tenantID, "", domain, observedBy, rows, at)
 }
 
-func (s *Store) insertADCSTemplatePostureObservedTx(ctx context.Context, tx pgx.Tx, tenantID, domain, observedBy string, rows []ADCSTemplatePosture, at time.Time) error {
+func (s *Store) insertADCSTemplatePostureObservedTx(ctx context.Context, tx pgx.Tx, tenantID, sourceID, domain, observedBy string, rows []ADCSTemplatePosture, at time.Time) error {
 	for _, row := range rows {
 		findings := row.Findings
 		if len(findings) == 0 {
@@ -153,13 +176,13 @@ func (s *Store) insertADCSTemplatePostureObservedTx(ctx context.Context, tx pgx.
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO adcs_template_posture
-			     (tenant_id, domain, template, display_name, schema_version,
+			     (tenant_id, source_id, domain, template, display_name, schema_version,
 			      published_by, worst_severity, finding_count, findings,
 			      observed_by, observed_at, observed_template)
-			 VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10, $11, $12::jsonb)`,
+			 VALUES ($1, $13, $2, $3, $4, $5, $6::text[], $7, $8, $9::jsonb, $10, $11, $12::jsonb)`,
 			tenantID, domain, row.Template, row.DisplayName, row.SchemaVersion,
 			published, row.WorstSeverity, row.FindingCount, string(findings),
-			observedBy, at.UTC(), string(observed)); err != nil {
+			observedBy, at.UTC(), string(observed), sourceID); err != nil {
 			return err
 		}
 	}
@@ -178,7 +201,7 @@ func (s *Store) ListADCSTemplatePosture(ctx context.Context, tenantID string, li
 			// Severity ranked deliberately rather than alphabetically: sorted as
 			// text, "critical" would come before "high" by luck and "medium"
 			// before both, which is the wrong order presented confidently.
-			`SELECT tenant_id::text, domain, template, display_name, schema_version,
+			`SELECT tenant_id::text, source_id, domain, template, display_name, schema_version,
 			        published_by, worst_severity, finding_count, findings,
 			        observed_by, observed_at, observed_template
 			   FROM adcs_template_posture
@@ -188,7 +211,7 @@ func (s *Store) ListADCSTemplatePosture(ctx context.Context, tenantID string, li
 			             WHEN 'high'     THEN 1
 			             WHEN 'medium'   THEN 2
 			             ELSE 3
-			           END, domain, template
+			           END, domain, template, source_id
 			  LIMIT $2`, tenantID, limit)
 		if err != nil {
 			return err
@@ -197,7 +220,7 @@ func (s *Store) ListADCSTemplatePosture(ctx context.Context, tenantID string, li
 		for rows.Next() {
 			var row ADCSTemplatePosture
 			var findings, observed []byte
-			if err := rows.Scan(&row.TenantID, &row.Domain, &row.Template, &row.DisplayName,
+			if err := rows.Scan(&row.TenantID, &row.SourceID, &row.Domain, &row.Template, &row.DisplayName,
 				&row.SchemaVersion, &row.PublishedBy, &row.WorstSeverity, &row.FindingCount,
 				&findings, &row.ObservedBy, &row.ObservedAt, &observed); err != nil {
 				return err
@@ -220,7 +243,7 @@ func (s *Store) ListADCSEnrollmentServicePosture(ctx context.Context, tenantID s
 	var out []ADCSEnrollmentServicePosture
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT tenant_id::text, domain, service, dns_name, enrollment_web_services,
+			`SELECT tenant_id::text, source_id, domain, service, dns_name, enrollment_web_services,
 			        agent_restriction_state, agent_restriction_source,
 			        worst_severity, finding_count, findings, observed_service,
 			        observed_by, observed_at
@@ -228,7 +251,7 @@ func (s *Store) ListADCSEnrollmentServicePosture(ctx context.Context, tenantID s
 			  WHERE tenant_id = $1
 			  ORDER BY CASE worst_severity
 			             WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3
-			           END, domain, service
+			           END, domain, service, source_id
 			  LIMIT $2`, tenantID, limit)
 		if err != nil {
 			return err
@@ -237,7 +260,7 @@ func (s *Store) ListADCSEnrollmentServicePosture(ctx context.Context, tenantID s
 		for rows.Next() {
 			var row ADCSEnrollmentServicePosture
 			var findings, observed []byte
-			if err := rows.Scan(&row.TenantID, &row.Domain, &row.Service, &row.DNSName,
+			if err := rows.Scan(&row.TenantID, &row.SourceID, &row.Domain, &row.Service, &row.DNSName,
 				&row.EnrollmentWebServices, &row.AgentRestrictionState, &row.AgentRestrictionSource,
 				&row.WorstSeverity, &row.FindingCount, &findings, &observed,
 				&row.ObservedBy, &row.ObservedAt); err != nil {

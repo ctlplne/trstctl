@@ -1138,6 +1138,7 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	546: true, // TestMigrationDataContentBackfills/0546_adcs_posture_rows_start_without_a_source
 	545: true, // TestMigrationDataContentBackfills/0545_attester_trust_sources_start_at_sequence_zero
 	544: true, // TestMigrationDataContentBackfills/0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved
 	543: true, // TestMigrationDataContentBackfills/0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings
@@ -2577,6 +2578,7 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0546_adcs_posture_rows_start_without_a_source", testMigration0546ADCSPostureRowsStartWithoutASource)
 	t.Run("0545_attester_trust_sources_start_at_sequence_zero", testMigration0545AttesterTrustSourcesStartAtSequenceZero)
 	t.Run("0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved", testMigration0544SPIFFEUpstreamJWTKeysStartUnattributedAndUnserved)
 	t.Run("0543_kubernetes_cluster_controllers_backfill_only_unambiguous_bindings", testMigration0543KubernetesClusterControllersBackfillOnlyUnambiguousBindings)
@@ -3631,6 +3633,44 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0094_crypto_asset_projection_order_defaults", testMigration0094CryptoAssetProjectionOrderDefaults)
 	t.Run("0136_fleet_reissuance_cursor_defaults", testMigration0136FleetReissuanceCursorDefaults)
 	t.Run("0137_relay_external_pollers", testMigration0137RelayExternalPollers)
+}
+
+// 0546 (C0482): existing AD CS posture rows keep their content and carry the
+// empty source until a sweep replaces them.
+func testMigration0546ADCSPostureRowsStartWithoutASource(t *testing.T) {
+	const stable = `SELECT tenant_id::text, 'template', domain, template, worst_severity, observed_by, observed_at::text
+		FROM adcs_template_posture
+		UNION ALL
+		SELECT tenant_id::text, 'service', domain, service, worst_severity, observed_by, observed_at::text
+		FROM adcs_enrollment_service_posture ORDER BY 1, 2, 3, 4`
+	runPopulatedDefaultMigrationHarness(t, 546, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO adcs_template_posture
+					(tenant_id, domain, template, worst_severity, observed_by, observed_at)
+					VALUES ($1, 'CORP-CA', 'User', 'high', 'relay-1', '2026-11-01T00:00:00Z')`, tenantID); err != nil {
+					t.Fatalf("seed AD CS template posture for %s: %v", tenantID, err)
+				}
+				if _, err := pool.Exec(ctx, `INSERT INTO adcs_enrollment_service_posture
+					(tenant_id, domain, service, agent_restriction_state, agent_restriction_source, observed_by, observed_at)
+					VALUES ($1, 'CORP-CA', 'CORP-CA', 'unobserved', '', 'relay-1', '2026-11-01T00:00:00Z')`, tenantID); err != nil {
+					t.Fatalf("seed AD CS service posture for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows, unsourced int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE source_id = '') FROM (
+				SELECT source_id FROM adcs_template_posture WHERE tenant_id IN ($1,$2)
+				UNION ALL
+				SELECT source_id FROM adcs_enrollment_service_posture WHERE tenant_id IN ($1,$2)) rows`, tenantA, tenantB).
+				Scan(&rows, &unsourced); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || unsourced != want {
+				t.Fatalf("0546 rows=%d without a source=%d, want %d of each", rows, unsourced, want)
+			}
+		})
 }
 
 // 0545 (M0066): existing trust sources keep their content and start at
