@@ -16,7 +16,9 @@ import (
 // It performs a single-name lookup; CAAChecker owns the RFC 8659 tree walk and
 // authorization semantics.
 type DNSCAAResolver struct {
-	Server  string
+	Server string
+	// Servers are tried in order after Server; empty means the system list.
+	Servers []string
 	Client  *dns.Client
 	Timeout time.Duration
 }
@@ -33,10 +35,27 @@ func (r DNSCAAResolver) LookupCAA(ctx context.Context, name string) ([]CAARecord
 	if name == "" {
 		return nil, fmt.Errorf("acme: CAA lookup name is empty")
 	}
-	server, err := r.server()
+	servers, err := r.servers()
 	if err != nil {
 		return nil, err
 	}
+	// C0084: try each configured nameserver in order; the first usable answer
+	// wins, and only when all fail does the lookup fail (closed).
+	var lastErr error
+	for _, server := range servers {
+		out, err := r.lookupAt(ctx, name, server)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+func (r DNSCAAResolver) lookupAt(ctx context.Context, name, server string) ([]CAARecord, error) {
 	client := r.Client
 	if client == nil {
 		timeout := r.Timeout
@@ -84,22 +103,32 @@ func (r DNSCAAResolver) LookupCAA(ctx context.Context, name string) ([]CAARecord
 	return out, nil
 }
 
-func (r DNSCAAResolver) server() (string, error) {
-	if server := strings.TrimSpace(r.Server); server != "" {
-		return normalizeDNSServer(server, "53"), nil
+func (r DNSCAAResolver) servers() ([]string, error) {
+	if server := strings.TrimSpace(r.Server); server != "" || len(r.Servers) > 0 {
+		var out []string
+		for _, s := range append([]string{server}, r.Servers...) {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, normalizeDNSServer(s, "53"))
+			}
+		}
+		return out, nil
 	}
 	cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf")
 	if err != nil {
-		return "", fmt.Errorf("acme: read system DNS config for CAA lookup: %w", err)
+		return nil, fmt.Errorf("acme: read system DNS config for CAA lookup: %w", err)
 	}
 	if len(cfg.Servers) == 0 {
-		return "", fmt.Errorf("acme: system DNS config has no nameserver for CAA lookup")
+		return nil, fmt.Errorf("acme: system DNS config has no nameserver for CAA lookup")
 	}
 	port := cfg.Port
 	if strings.TrimSpace(port) == "" {
 		port = "53"
 	}
-	return normalizeDNSServer(cfg.Servers[0], port), nil
+	out := make([]string, 0, len(cfg.Servers))
+	for _, server := range cfg.Servers {
+		out = append(out, normalizeDNSServer(server, port))
+	}
+	return out, nil
 }
 
 func normalizeDNSServer(server, defaultPort string) string {
