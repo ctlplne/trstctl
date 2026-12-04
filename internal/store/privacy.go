@@ -1438,7 +1438,7 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		    AND created_at < $2
 		    AND (email <> '' OR name NOT LIKE 'retained:%'
 		      OR coalesce(application_id, '') <> '' OR coalesce(service, '') <> ''
-		      OR coalesce(business_unit, '') <> '' OR jsonb_array_length(escalation_chain) > 0
+		      OR coalesce(business_unit, '') <> '' OR (CASE WHEN jsonb_typeof(escalation_chain) = 'array' THEN jsonb_array_length(escalation_chain) > 0 ELSE false END)
 		      OR coalesce(ownership_verified_by, '') <> '')
 		    AND NOT EXISTS (
 		          SELECT 1 FROM identities
@@ -3887,7 +3887,7 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 			         AND created_at < $2
 			         AND (email <> '' OR name NOT LIKE 'retained:%'
 			           OR coalesce(application_id, '') <> '' OR coalesce(service, '') <> ''
-			           OR coalesce(business_unit, '') <> '' OR jsonb_array_length(escalation_chain) > 0
+			           OR coalesce(business_unit, '') <> '' OR (CASE WHEN jsonb_typeof(escalation_chain) = 'array' THEN jsonb_array_length(escalation_chain) > 0 ELSE false END)
 			           OR coalesce(ownership_verified_by, '') <> '')
 			         AND NOT EXISTS (
 			               SELECT 1 FROM identities
