@@ -3770,6 +3770,7 @@
 
 ### Security
 
+- **One idempotency record keeps at most 4 MiB of response (N0116).** A larger mutation response is returned once to the caller that produced it; a replay of the same `Idempotency-Key` gets `409` stating the mutation already completed, and the command does not run again.
 - **Air-gap mode now covers every outbound client (C0426).** With `TRSTCTL_AIRGAP_ENABLED=true` the egress guard is installed process-wide, so clients that were never wrapped by it (transparency-log monitoring and submission, audit feeds including syslog over TLS, observers, discovery, DNS-01 providers, ACME validation, TLS probes) are refused public destinations and count as trips. Raw connections are matched on the resolved address: list their range in `TRSTCTL_AIRGAP_ALLOW_CIDRS`.
 - **A tenant key-domain wrapper can be limited to named tenants (C0302).** Each entry of
   `secrets.tenant_seal_local_wrappers`, `tenant_seal_pkcs11_wrappers` and

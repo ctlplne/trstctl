@@ -328,6 +328,8 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
+	var firstResponse []byte
+	defer func() { secret.Wipe(firstResponse) }()
 	recordResult := func(ctx context.Context) ([]byte, error) {
 		status, body, ferr := fn(ctx, tenantID)
 		if ferr != nil {
@@ -349,10 +351,18 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		if present != nil && status >= 200 && status < 300 {
 			referenceVersion = 1
 		}
-		return json.Marshal(cachedResponse{
+		full, mErr := json.Marshal(cachedResponse{
 			Status: status, Body: bodyJSON, Binding: binding,
 			ContentType: cachedResponseContentType(body), RotationReferenceView: referenceVersion,
 		})
+		if mErr != nil || len(bodyJSON) <= maxRecordedMutationResultBytes {
+			return full, mErr
+		}
+		// N0116: this caller still gets its response; the durable record keeps
+		// a small marker, so one oversized response cannot fill the
+		// idempotency table or a backup line.
+		firstResponse = full
+		return json.Marshal(oversizedMutationResultMarker(binding))
 	}
 	var (
 		raw []byte
@@ -370,7 +380,22 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		a.writeError(w, err)
 		return
 	}
+	if firstResponse != nil {
+		secret.Wipe(raw)
+		raw, firstResponse = firstResponse, nil
+	}
 	a.writeBoundMutationResponse(w, r.Context(), tenantID, binding, raw, present)
+}
+
+// maxRecordedMutationResultBytes bounds the response body one idempotency
+// record keeps (N0116). A larger response is served once to the caller that
+// produced it; a replay of the same key learns that the mutation completed.
+const maxRecordedMutationResultBytes = 4 << 20
+
+func oversizedMutationResultMarker(binding string) cachedResponse {
+	body, _ := json.Marshal(problem.New(http.StatusConflict,
+		"this mutation already completed, and its response was too large to keep for replay; read the resource to see its state"))
+	return cachedResponse{Status: http.StatusConflict, Body: body, Binding: binding, ContentType: problem.MediaType}
 }
 
 func (a *API) writeBoundMutationResponse(w http.ResponseWriter, ctx context.Context, tenantID, binding string, raw []byte, present mutationResponseView) {

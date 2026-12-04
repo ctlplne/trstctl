@@ -320,6 +320,11 @@ short transaction (the same discipline the outbox uses for external calls), so
 parallel writes never deadlock on the pool waiting for each other. A claim
 abandoned by a crashed process is taken over after ten minutes.
 
+A recorded response is kept up to 4 MiB. A mutation that answers with more than
+that returns its full response to the caller that ran it, and a replay of the
+same key gets `409` saying the mutation already completed, never a second run.
+Read the resource to see its state.
+
 ## Outbox delivery fairness
 
 The outbox worker does not keep a PostgreSQL transaction open while it calls an
