@@ -30,6 +30,9 @@ const (
 	// overlap and coverage scans stay cheap whatever a sender floods (a real
 	// datagram of at most 65535 bytes needs far fewer, even at a 296 byte MTU).
 	maxFragmentsPerDatagram = 256
+	// maxReassembliesPerSource bounds the slots one source address may hold, so
+	// one host cannot fill the table and starve everyone else's datagrams.
+	maxReassembliesPerSource = 8
 	// maxReassembledBytes is the largest datagram payload rebuilt (the IPv4
 	// total length field's range).
 	maxReassembledBytes = 65535
@@ -227,6 +230,16 @@ func (r *reassembler) add(pkt ipPacket, now time.Time, st *Stats) (ipPacket, boo
 	buf := r.pending[key]
 	if buf == nil {
 		if len(r.pending) >= maxReassemblies {
+			st.FragmentsDropped++
+			return ipPacket{}, false
+		}
+		held := 0
+		for k := range r.pending {
+			if k.src == key.src {
+				held++
+			}
+		}
+		if held >= maxReassembliesPerSource {
 			st.FragmentsDropped++
 			return ipPacket{}, false
 		}

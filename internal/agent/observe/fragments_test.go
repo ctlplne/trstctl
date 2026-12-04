@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
@@ -261,14 +262,19 @@ func TestReassemblyIsBoundedX1L2R(t *testing.T) {
 		t.Fatalf("a stale datagram was not forgotten: pending %d stats %+v", len(r.pending), st)
 	}
 	r = newReassembler()
+	// Each datagram has its own source: one source holds only a few slots (C0257).
+	fromHost := func(host byte, p ipPacket) ipPacket {
+		p.src = netip.AddrFrom4([4]byte{192, 0, 2, host})
+		return p
+	}
 	for i := range maxReassemblies {
-		r.add(base(uint32(100+i), 0, true, 8), now, &st) // #nosec G115 -- small loop index (CWE-190)
+		r.add(fromHost(byte(i), base(uint32(100+i), 0, true, 8)), now, &st) // #nosec G115 -- small loop index (CWE-190)
 	}
 	before := st.FragmentsDropped
-	if _, done := r.add(base(999, 0, true, 8), now, &st); done || st.FragmentsDropped != before+1 || len(r.pending) != maxReassemblies {
+	if _, done := r.add(fromHost(200, base(999, 0, true, 8)), now, &st); done || st.FragmentsDropped != before+1 || len(r.pending) != maxReassemblies {
 		t.Fatalf("a datagram past the table's bound: pending %d stats %+v", len(r.pending), st)
 	}
-	whole, done := r.add(base(100, 8, false, 8), now, &st)
+	whole, done := r.add(fromHost(0, base(100, 8, false, 8)), now, &st)
 	if !done || len(whole.payload) != 16 || whole.frag != nil {
 		t.Fatalf("a completed datagram = %+v %v", whole, done)
 	}
