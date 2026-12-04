@@ -89,7 +89,7 @@ func TestC0479PinnedDICAAndReferenceFormat(t *testing.T) {
 // TestC0479ExtensionsAndHolderNaming covers the extensions shape and the
 // scheme's holder naming rule.
 func TestC0479ExtensionsAndHolderNaming(t *testing.T) {
-	oid := []byte{0x06, 0x03, 0x2A, 0x03, 0x04}
+	oid := []byte{0x06, 0x09, 0x04, 0x00, 0x7F, 0x00, 0x07, 0x03, 0x01, 0x03, 0x01}
 	entry := func(extra ...byte) []byte {
 		body := append(append([]byte{}, oid...), extra...)
 		return append([]byte{cvcTagExtensionEntry, byte(len(body))}, body...) // #nosec G115 -- fixture bodies are a few bytes, far under 128 (CWE-190)
@@ -102,6 +102,8 @@ func TestC0479ExtensionsAndHolderNaming(t *testing.T) {
 		"wrong tag": {0x53, 0x02, 0x01, 0x02},
 		"no oid":    {cvcTagExtensionEntry, 0x02, 0x80, 0x00},
 		"repeated":  append(entry(), entry()...),
+		// An unknown extension has no critical flag to refuse on, so it is refused.
+		"unknown oid": {cvcTagExtensionEntry, 0x05, 0x06, 0x03, 0x2A, 0x03, 0x04},
 	} {
 		if checkCVCExtensions(v) == nil {
 			t.Errorf("%s extensions accepted", name)

@@ -164,9 +164,19 @@ type cvCertificate struct {
 // template holding an object identifier and its value.
 const cvcTagExtensionEntry = 0x73
 
+// knownCVCExtensions are the extension object identifiers a device chain may
+// carry: the BSI TR-03110 certificate description (0.4.0.127.0.7.3.1.3.1) and
+// terminal sector (...3.2) extensions. Both only describe the holder. A CV
+// certificate has no critical flag, so any other extension is unknown content
+// that could widen what the certificate means and is refused (C0479).
+var knownCVCExtensions = map[string]bool{
+	string([]byte{0x04, 0x00, 0x7F, 0x00, 0x07, 0x03, 0x01, 0x03, 0x01}): true,
+	string([]byte{0x04, 0x00, 0x7F, 0x00, 0x07, 0x03, 0x01, 0x03, 0x02}): true,
+}
+
 // checkCVCExtensions holds the extensions element to its shape: one or more
 // discretionary data templates, each an object identifier and a value, with no
-// object identifier repeated (C0479).
+// object identifier repeated and only known identifiers (C0479).
 func checkCVCExtensions(value []byte) error {
 	entries, err := readCVCElements(value)
 	if err != nil || len(entries) == 0 {
@@ -180,6 +190,9 @@ func checkCVCExtensions(value []byte) error {
 		parts, err := readCVCElements(e.value)
 		if err != nil || len(parts) < 1 || parts[0].tag != cvcTagOID || len(parts[0].value) == 0 {
 			return errors.New("a CV certificate extension starts with its object identifier")
+		}
+		if !knownCVCExtensions[string(parts[0].value)] {
+			return errors.New("a CV certificate carries an unknown extension")
 		}
 		if seen[string(parts[0].value)] {
 			return errors.New("a CV certificate extension is repeated")
