@@ -67,26 +67,42 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	httpServer := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpServer.Close)
-	response, err := http.Get(httpServer.URL + "/api/v1/editions") // #nosec G107 -- fixed localhost-only assembled-test server (CWE-918)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := response.Body.Close(); err != nil {
-			t.Errorf("close editions response: %v", err)
+	editions := func(bearer string) *license.DeploymentEntitlementInfo {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/v1/editions", nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("GET editions = %d", response.StatusCode)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		response, err := http.DefaultClient.Do(req) // #nosec G107 -- fixed localhost-only assembled-test server (CWE-918)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := response.Body.Close(); err != nil {
+				t.Errorf("close editions response: %v", err)
+			}
+		}()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET editions = %d", response.StatusCode)
+		}
+		var served struct {
+			DeploymentEntitlement *license.DeploymentEntitlementInfo `json:"deployment_entitlement"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&served); err != nil {
+			t.Fatal(err)
+		}
+		return served.DeploymentEntitlement
 	}
-	var served struct {
-		DeploymentEntitlement *license.DeploymentEntitlementInfo `json:"deployment_entitlement"`
+	// C0299: an unauthenticated caller does not learn the deployment binding.
+	if anon := editions(""); anon != nil {
+		t.Fatalf("unauthenticated editions disclosed the deployment binding: %+v", anon)
 	}
-	if err := json.NewDecoder(response.Body).Decode(&served); err != nil {
-		t.Fatal(err)
-	}
-	if served.DeploymentEntitlement == nil || served.DeploymentEntitlement.DeploymentID != "acme-stage" || served.DeploymentEntitlement.ProductionUnitsConsumed != 0 {
-		t.Fatalf("assembled editions posture = %+v", served.DeploymentEntitlement)
+	token := seedScopedToken(t, st, servedTestTenant, "issuers:read")
+	if got := editions(token); got == nil || got.DeploymentID != "acme-stage" || got.ProductionUnitsConsumed != 0 {
+		t.Fatalf("assembled editions posture = %+v", got)
 	}
 
 	cfg.License.DeploymentID = "unlisted-copy"
