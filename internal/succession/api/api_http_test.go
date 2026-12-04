@@ -731,3 +731,25 @@ func TestDelegationScopeIDBoundAtBothMutationRoutes(t *testing.T) {
 		t.Fatalf("direct service call accepted an over-long scope id: %v", err)
 	}
 }
+
+// TestN0270RetirementRosterNeedsKeyAuthority proves the routes that set the retirement
+// roster and threshold require keys:write, while relying-party acknowledgments stay
+// certs:write, so an acknowledger cannot also define the quorum that gates zeroization.
+func TestN0270RetirementRosterNeedsKeyAuthority(t *testing.T) {
+	want := map[string]authz.Permission{
+		"/api/v1/pcas/retirement/policies": authz.KeysWrite,
+		"/api/v1/pcas/acks":                authz.CertsWrite,
+	}
+	seen := 0
+	for _, r := range succapi.Routes(succapi.NewService(nil, nil, nil)) {
+		if p, ok := want[r.Path]; ok && r.Method == http.MethodPost {
+			seen++
+			if r.Permission != p {
+				t.Errorf("%s permission = %v, want %v", r.Path, r.Permission, p)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("matched %d of %d routes", seen, len(want))
+	}
+}
