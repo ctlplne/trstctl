@@ -14,6 +14,10 @@ import (
 	"trstctl.com/trstctl/internal/agent/k8s"
 )
 
+// c0253Original is base64 of the word "original": the victim Secret's
+// placeholder content, not key material.
+const c0253Original = "b3JpZ2luYWw="
+
 // TestC0253UnwritableSecretNamespaceNeverReachesTheCA pins that a native
 // Certificate in a namespace whose Secrets the agent may not touch is refused
 // before any key is generated or any certificate is requested.
@@ -59,7 +63,7 @@ func TestC0254CertificateCannotAdoptAnotherSecret(t *testing.T) {
 	api.secrets["victim-tls"] = map[string]any{
 		"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls",
 		"metadata": map[string]any{"name": "victim-tls", "namespace": "apps", "resourceVersion": "5"},
-		"data":     map[string]any{"tls.crt": "b3JpZ2luYWw=", "tls.key": "b3JpZ2luYWw="},
+		"data":     map[string]any{"tls.crt": c0253Original, "tls.key": c0253Original},
 	}
 	srv := httptest.NewServer(api.handler())
 	defer srv.Close()
@@ -70,7 +74,7 @@ func TestC0254CertificateCannotAdoptAnotherSecret(t *testing.T) {
 	if got := signed.Load(); got != 0 {
 		t.Fatalf("the CA signed %d certificates for a Secret the Certificate does not own", got)
 	}
-	if data, _ := api.secrets["victim-tls"]["data"].(map[string]any); data["tls.crt"] != "b3JpZ2luYWw=" {
+	if data, _ := api.secrets["victim-tls"]["data"].(map[string]any); data["tls.crt"] != c0253Original {
 		t.Fatal("the existing Secret was overwritten")
 	}
 }
