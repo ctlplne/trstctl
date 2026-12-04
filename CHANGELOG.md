@@ -3773,6 +3773,8 @@
 
 
 
+
+- **KMIP key release and signing work with audit on (N0039 follow-up).** The audit events for a released key, a signature and a refused operation now have privacy policies, so the event log accepts them; without them a wrapped or plain Get and a Sign were refused in a served deployment.
 - **Bootstrap tokens expire (C0193).** `trstctl token create` now gives the token the deployment's API token lifetime limit (`auth.api_tokens.max_lifetime`, 90 days unless set) and takes `--expires-in` for a shorter one; a longer lifetime is refused. Tokens minted earlier keep no expiry: revoke and re-mint them.
 - **Managed CA issuance answers 409 for a revoked authority, and CI fixtures follow the hardened paths.** A leaf request to a revoked or retired CA is refused as a state conflict rather than a bad request (CI-RED-1).
 - **Secret reads follow restricted environments in more places (C0356, C0384, C0349, C0350).** Rotation commands, secret-sync jobs and scoped-sync definitions of a restricted environment now read as missing to a caller who is not a member of it, key rows under a hidden prefix are left out of a scoped-sync view, and changing, re-moding or removing a definition needs write access to its source environment.

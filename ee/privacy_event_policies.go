@@ -242,6 +242,23 @@ type licensedKMIPObjectDestroyed struct {
 	Client string `json:"client,omitempty"`
 }
 
+// A key or signature that left the server, and a refused operation (N0039).
+type licensedKMIPObjectReleased struct {
+	ID        string `json:"id"`
+	Algorithm string `json:"alg"`
+	Version   int    `json:"version,omitempty"`
+	Type      string `json:"type,omitempty"`
+	Hash      string `json:"hash,omitempty"`
+	Client    string `json:"client,omitempty"`
+}
+
+type licensedKMIPObjectDenied struct {
+	Operation string `json:"op"`
+	ID        string `json:"id"`
+	Reason    string `json:"reason"`
+	Client    string `json:"client,omitempty"`
+}
+
 type licensedSiloLaneProbe struct {
 	Drill  string `json:"drill"`
 	Tenant string `json:"tenant"`
@@ -675,6 +692,12 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 			rejectingTypedLicensedPrivacyPolicy[licensedKMIPObjectTransitioned]()),
 		entry("kmip.object.attributes_changed", 1,
 			rejectingTypedLicensedPrivacyPolicy[licensedKMIPObjectDestroyed]()),
+		entry("kmip.object.get", 1,
+			rejectingTypedLicensedPrivacyPolicy[licensedKMIPObjectReleased]()),
+		entry("kmip.object.signed", 1,
+			rejectingTypedLicensedPrivacyPolicy[licensedKMIPObjectReleased]()),
+		entry("kmip.object.denied", 1,
+			rejectingTypedLicensedPrivacyPolicy[licensedKMIPObjectDenied]()),
 
 		entry(silo.LaneProbeEventType, 1,
 			rejectingTypedLicensedPrivacyPolicy[licensedSiloLaneProbe]()),
