@@ -192,6 +192,10 @@ type outboxCircuit struct {
 	// rows dead-lettered or its object deleted) can be forgotten (C0438).
 	failedAt  time.Time
 	lastError string
+	// quietProbe is set when a reserved probe went unclaimed and the circuit
+	// went back to open, so the next reservation does not report a second
+	// Open to HalfOpen transition per claim (C0438).
+	quietProbe bool
 }
 
 // Handler performs the external call for a Message. It must be idempotent on the
@@ -1472,10 +1476,12 @@ func (o *Outbox) reserveHalfOpenProbes(now time.Time, scope DestinationScope) ([
 			circuit.updatedAt = now
 			circuit.probe = &circuitProbe{key: key}
 			reserved[key] = circuit.probe
-			transitions = append(transitions, CircuitTransition{
-				TenantID: key.tenantID, Destination: circuit.family, Lane: key.destination,
-				From: from, To: circuit.state, Failures: circuit.failures, OpenUntil: circuit.openUntil,
-			})
+			if !circuit.quietProbe {
+				transitions = append(transitions, CircuitTransition{
+					TenantID: key.tenantID, Destination: circuit.family, Lane: key.destination,
+					From: from, To: circuit.state, Failures: circuit.failures, OpenUntil: circuit.openUntil,
+				})
+			}
 		case CircuitHalfOpen:
 			blocked = append(blocked, key.string())
 		}
@@ -1500,6 +1506,7 @@ func (o *Outbox) releaseUnclaimedHalfOpenProbes(reserved map[circuitKey]*circuit
 			circuit.probe = nil
 			circuit.openUntil = now
 			circuit.updatedAt = now
+			circuit.quietProbe = true
 		}
 	}
 	o.circuitMu.Unlock()
@@ -1525,6 +1532,7 @@ func (o *Outbox) recordCircuitFailure(m Message, err error, now time.Time) {
 	circuit.lastError = persistedDeliveryError(err)
 	circuit.updatedAt = now
 	circuit.failedAt = now
+	circuit.quietProbe = false
 	if circuit.state == CircuitHalfOpen || circuit.failures >= o.circuitFailureThreshold {
 		circuit.probe = nil
 		circuit.state = CircuitOpen
@@ -1562,6 +1570,7 @@ func (o *Outbox) recordCircuitSuccess(m Message, now time.Time) {
 		circuit.failures = 0
 		circuit.openUntil = time.Time{}
 		circuit.updatedAt = now
+		circuit.quietProbe = false
 		circuit.lastError = ""
 		if from != circuit.state {
 			transition = &CircuitTransition{
@@ -1661,6 +1670,10 @@ const circuitIdleRetention = time.Hour
 // seen none since, is kept before it is forgotten.
 const circuitFailureRetention = 24 * time.Hour
 
+// maxCircuitsPerTenant bounds the circuits one tenant can hold; past it the
+// oldest closed ones that still carry failures are forgotten (C0438).
+const maxCircuitsPerTenant = 1024
+
 // pruneIdleCircuitsLocked drops closed circuits that have been idle.
 //
 // The map is keyed by (tenant, destination) and nothing ever deleted from it, so
@@ -1696,6 +1709,38 @@ func (o *Outbox) pruneIdleCircuitsLocked(now time.Time) {
 		}
 		if !circuit.updatedAt.IsZero() && now.Sub(circuit.updatedAt) >= circuitIdleRetention {
 			delete(o.circuits, key)
+		}
+	}
+	o.capTenantCircuitsLocked()
+}
+
+// capTenantCircuitsLocked forgets a tenant's oldest closed circuits that hold
+// failures while it is over maxCircuitsPerTenant. Open and half-open circuits
+// carry live state and are kept. Callers hold o.circuitMu.
+func (o *Outbox) capTenantCircuitsLocked() {
+	if len(o.circuits) <= maxCircuitsPerTenant {
+		return
+	}
+	byTenant := map[string][]circuitKey{}
+	for key := range o.circuits {
+		byTenant[key.tenantID] = append(byTenant[key.tenantID], key)
+	}
+	for _, keys := range byTenant {
+		over := len(keys) - maxCircuitsPerTenant
+		if over <= 0 {
+			continue
+		}
+		var evictable []circuitKey
+		for _, key := range keys {
+			if c := o.circuits[key]; c.state == CircuitClosed && c.probe == nil {
+				evictable = append(evictable, key)
+			}
+		}
+		sort.Slice(evictable, func(i, j int) bool {
+			return o.circuits[evictable[i]].failedAt.Before(o.circuits[evictable[j]].failedAt)
+		})
+		for i := 0; i < over && i < len(evictable); i++ {
+			delete(o.circuits, evictable[i])
 		}
 	}
 }

@@ -3,6 +3,8 @@
 package orchestrator
 
 import (
+	"errors"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -79,5 +81,37 @@ func TestC0438StaleFailedCircuitsArePruned(t *testing.T) {
 		if _, still := o.circuits[kept]; !still {
 			t.Errorf("circuit %v was pruned but is live", kept)
 		}
+	}
+}
+
+// C0438: an unclaimed probe going back to open does not report a new
+// Open to HalfOpen transition on every claim, and one tenant cannot hold more
+// than maxCircuitsPerTenant closed circuits.
+func TestC0438UnclaimedProbeDoesNotFlapAndTenantCircuitsAreCapped(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0).UTC()
+	var seen int
+	o := NewOutbox(nil, WithCircuitBreaker(1, time.Minute))
+	o.circuitObserver = func(CircuitTransition) { seen++ }
+	m := Message{TenantID: "tenant-a", Destination: "webhook.deliver"}
+	o.recordCircuitFailure(m, errors.New("boom"), now)
+	seen = 0
+	now = now.Add(2 * time.Minute)
+	scope := DestinationScope{IncludePrefixes: []string{"webhook"}}
+	for i := 0; i < 5; i++ {
+		_, reserved := o.reserveHalfOpenProbes(now, scope)
+		o.releaseUnclaimedHalfOpenProbes(reserved, circuitKey{}, now)
+	}
+	if seen != 1 {
+		t.Fatalf("an unclaimed probe reported %d transitions over 5 claims, want 1", seen)
+	}
+
+	o = &Outbox{circuits: map[circuitKey]*outboxCircuit{}}
+	for i := 0; i < maxCircuitsPerTenant+50; i++ {
+		o.circuits[circuitKey{tenantID: "t1", destination: "lane-" + strconv.Itoa(i)}] = &outboxCircuit{
+			state: CircuitClosed, failures: 1, failedAt: now, updatedAt: now}
+	}
+	o.pruneIdleCircuitsLocked(now)
+	if got := len(o.circuits); got != maxCircuitsPerTenant {
+		t.Fatalf("tenant holds %d circuits, want the cap %d", got, maxCircuitsPerTenant)
 	}
 }
