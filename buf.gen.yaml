@@ -6,12 +6,14 @@
 # generation step can move to buf alongside the `buf breaking` gate; the Makefile's
 # raw-protoc `generate` target remains valid.
 version: v2
+# The plugin versions are pinned to the ones that produced the committed
+# *.pb.go (see their `// versions:` headers); bump both together (N0075).
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - remote: buf.build/protocolbuffers/go:v1.36.11
     out: .
     opt:
       - paths=source_relative
-  - remote: buf.build/grpc/go
+  - remote: buf.build/grpc/go:v1.6.2
     out: .
     opt:
       - paths=source_relative

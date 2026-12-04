@@ -14,7 +14,13 @@ umask 077
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 npm_bin="${NPM:-npm}"
-receipt="${TRSTCTL_NPM_AUDIT_RECEIPT:-${TMPDIR:-/tmp}/trstctl-npm-audit-dependency-surfaces.json}"
+# N0289: with no receipt path given, write into a fresh private directory
+# instead of a fixed name in a shared temp directory.
+if [[ -n "${TRSTCTL_NPM_AUDIT_RECEIPT:-}" ]]; then
+	receipt="${TRSTCTL_NPM_AUDIT_RECEIPT}"
+else
+	receipt="$(mktemp -d "${TMPDIR:-/tmp}/trstctl-npm-audit.XXXXXX")/trstctl-npm-audit-dependency-surfaces.json"
+fi
 expected_npm_version="${TRSTCTL_NPM_AUDIT_EXPECTED_VERSION:-}"
 
 web_prefix="${TRSTCTL_WEB_NPM_PREFIX:-${repo}/web}"
