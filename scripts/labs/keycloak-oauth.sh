@@ -21,7 +21,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 proof=$(mktemp -d "${TRSTCTL_LAB_EVIDENCE:-${TMPDIR:-/tmp}}/trstctl-keycloak-oauth.XXXXXX")
 chmod 700 "$proof"
 lab=''
-trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof"/client-key.pem "$proof"/client-secret "$proof"/*-password; printf "Evidence: %s\n" "$proof"' EXIT
+trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; rm -f "$proof"/client-key.pem "$proof"/client-secret "$proof"/*-password "$proof"/admin.env "$proof"/admin-auth-header; printf "Evidence: %s\n" "$proof"' EXIT
 (
   umask 077
   python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(18))' > "$proof/admin-password"
@@ -29,19 +29,22 @@ trap 'if [ -n "$lab" ]; then docker rm -f "$lab" > /dev/null 2>&1 || true; fi; r
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$proof/client-key.pem" 2> /dev/null
   openssl req -x509 -key "$proof/client-key.pem" -out "$proof/client-cert.pem" -days 1 -subj /CN=trstctl-leases-jwt 2> /dev/null
 )
+# N0335: the admin password and bearer reach docker and curl through private
+# files, never through a process argument list other local users can read.
+(umask 077; printf 'KC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$(cat "$proof/admin-password")" > "$proof/admin.env")
 lab=$(docker run -d --rm --pull never --label trstctl.lab=keycloak-oauth -p 127.0.0.1::8080 \
-  -e KC_BOOTSTRAP_ADMIN_USERNAME=lab-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD="$(cat "$proof/admin-password")" "$IMAGE" start-dev)
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=lab-admin --env-file "$proof/admin.env" "$IMAGE" start-dev)
 port=$(docker port "$lab" 8080/tcp | head -1 | sed 's/.*://')
 base="http://127.0.0.1:$port"
 echo "Keycloak $(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}') on $base"
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$base/realms/master" 2> /dev/null && break; sleep 1; done
 curl -fsS -o /dev/null "$base/realms/master"
-admin_token=$(curl -fsS -d grant_type=password -d client_id=admin-cli -d username=lab-admin --data-urlencode "password@$proof/admin-password" \
-  "$base/realms/master/protocol/openid-connect/token" | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')
+(umask 077; curl -fsS -d grant_type=password -d client_id=admin-cli -d username=lab-admin --data-urlencode "password@$proof/admin-password" \
+  "$base/realms/master/protocol/openid-connect/token" | python3 -c 'import json, sys; sys.stdout.write("Authorization: Bearer " + json.load(sys.stdin)["access_token"] + "\n")' > "$proof/admin-auth-header")
 api() {
   local method="$1" path="$2"
   shift 2
-  curl -fsS -X "$method" -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' "$base/admin/realms$path" "$@"
+  curl -fsS -X "$method" -H "@$proof/admin-auth-header" -H 'Content-Type: application/json' "$base/admin/realms$path" "$@"
 }
 json_id() { python3 -c "import json, sys; print(next(x['id'] for x in json.load(sys.stdin) if x[sys.argv[1]] == sys.argv[2]))" "$@"; }
 api POST "" -d '{"realm":"lab","enabled":true}'
