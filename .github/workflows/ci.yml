@@ -1947,7 +1947,9 @@ jobs:
   fuzz-shards:
     name: fuzz / targets ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }} # TEST-004 (nightly raises the fuzz budget)
+    # 281 targets over eight lanes is about 35 per lane; at 120 s each the nightly
+    # lane needs about 75 minutes (scheduled run 47265067796 hit the old 60).
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 30 }} # TEST-004 (nightly raises the fuzz budget)
     strategy:
       fail-fast: false
       matrix:
