@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,11 @@ func InspectOpaqueCSR(der []byte) (OpaqueCSR, error) {
 	csr, err := x509.ParseCertificateRequest(der)
 	if err != nil {
 		return OpaqueCSR{}, fmt.Errorf("crypto: parse opaque CSR: %w", err)
+	}
+	// M0038: an oversized RSA modulus is refused before anything else reads the
+	// request, as on every other CSR path.
+	if err := ValidateUntrustedPublicKey(csr.PublicKey); err != nil {
+		return OpaqueCSR{}, err
 	}
 	var spki opaquePublicKeyInfo
 	rest, err := asn1.Unmarshal(csr.RawSubjectPublicKeyInfo, &spki)
@@ -287,11 +293,15 @@ func signOpaqueLeafWithPreparation(caCertDER []byte, caSigner DigestSigner, req 
 	if err != nil {
 		return IssuedLeaf{}, err
 	}
+	rfc822, utf8Mailboxes, err := splitOpaqueMailboxes(req.Info)
+	if err != nil {
+		return IssuedLeaf{}, err
+	}
 	leaf := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: req.Info.CommonName},
 		DNSNames:     append([]string(nil), req.Info.DNSNames...), IPAddresses: ips,
-		EmailAddresses: append([]string(nil), req.Info.EmailAddresses...), URIs: uniqueURIs,
+		EmailAddresses: rfc822, URIs: uniqueURIs,
 		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: leafKeyUsageForProfile(prof), ExtKeyUsage: knownEKUs, UnknownExtKeyUsage: customEKUs,
 		BasicConstraintsValid: true, SubjectKeyId: ski[:],
@@ -307,6 +317,16 @@ func signOpaqueLeafWithPreparation(caCertDER []byte, caSigner DigestSigner, req 
 			return IssuedLeaf{}, err
 		}
 		leaf.ExtraExtensions = append(leaf.ExtraExtensions, extra...)
+	}
+	if len(utf8Mailboxes) > 0 {
+		// C0142: an internationalized mailbox is an SmtpUTF8Mailbox otherName,
+		// never an rfc822Name; the x509 encoder cannot write one, so the
+		// subjectAltName carries every name.
+		san, err := subjectAltNameWithMailboxes(req.Info.CommonName == "", leaf.DNSNames, leaf.EmailAddresses, leaf.IPAddresses, leaf.URIs, utf8Mailboxes)
+		if err != nil {
+			return IssuedLeaf{}, err
+		}
+		leaf.ExtraExtensions = append(leaf.ExtraExtensions, san)
 	}
 	if len(prof.CertificatePolicyOIDs) > 0 {
 		leaf.PolicyIdentifiers, err = policyOIDs(prof.CertificatePolicyOIDs)
@@ -420,4 +440,29 @@ func opaqueURIs(raw []string) ([]*url.URL, error) {
 		out = append(out, u)
 	}
 	return out, nil
+}
+
+// splitOpaqueMailboxes separates the request's mailboxes into rfc822Names and
+// SmtpUTF8Mailbox otherNames (C0142). Info.EmailAddresses holds both kinds;
+// Info.SmtpUTF8Mailboxes names the second. Under RFC 9598 an SmtpUTF8Mailbox
+// is used only when the local part has a non-ASCII character, so one that is
+// all ASCII is refused.
+func splitOpaqueMailboxes(info CSRInfo) (rfc822, utf8Mailboxes []string, err error) {
+	pending := map[string]int{}
+	for _, m := range info.SmtpUTF8Mailboxes {
+		pending[m]++
+		at := strings.LastIndexByte(m, '@')
+		if at < 0 || ia5(m[:at]) {
+			return nil, nil, &leafProfileError{"an SmtpUTF8Mailbox needs a non-ASCII local part; use an rfc822Name"}
+		}
+		utf8Mailboxes = append(utf8Mailboxes, m)
+	}
+	for _, e := range info.EmailAddresses {
+		if pending[e] > 0 {
+			pending[e]--
+			continue
+		}
+		rfc822 = append(rfc822, e)
+	}
+	return rfc822, utf8Mailboxes, nil
 }
