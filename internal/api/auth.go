@@ -615,6 +615,12 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
 		return
 	}
+	// M0029: the POST binding is always a urlencoded form, so any other body
+	// type (a cross-site text/plain form) is refused before it is parsed.
+	if r.Method == http.MethodPost && !isSAMLFormContentType(r.Header.Get("Content-Type")) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML response"))
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSAMLResponseBytes)
 	if err := r.ParseForm(); err != nil {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid SAML response"))
@@ -727,6 +733,13 @@ func (a *API) authSAMLMetadata(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/samlmetadata+xml")
 	_, _ = w.Write(data)
+}
+
+// isSAMLFormContentType reports whether a SAML ACS POST is declared as a
+// urlencoded form, the only encoding the POST binding uses.
+func isSAMLFormContentType(v string) bool {
+	mediaType, _, err := mime.ParseMediaType(v)
+	return err == nil && mediaType == "application/x-www-form-urlencoded"
 }
 
 // decodeLDAPAuthBody reads a pre-login LDAP request (M0029): it must be declared
