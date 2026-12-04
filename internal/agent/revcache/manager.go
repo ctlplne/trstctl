@@ -310,7 +310,8 @@ func (o *managedOCSP) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				return ocspFetchResult{row: cached}, nil
 			}
 			row, detail, fetchErr := o.fetch(r.Context(), requestDER, serial, nil, false)
-			if fetchErr == nil && row.status != crypto.OCSPUnknown {
+			// C0558: cache only good and revoked answers.
+			if fetchErr == nil && (row.status == crypto.OCSPGood || row.status == crypto.OCSPRevoked) {
 				o.mu.Lock()
 				o.makeCacheRoomLocked()
 				o.responses[key] = row
