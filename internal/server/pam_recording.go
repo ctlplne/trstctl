@@ -880,9 +880,15 @@ func (s *Server) ExportPAMRecording(ctx context.Context, tenantID, sessionID, ac
 
 // SetPAMRecordingLegalHold places (hold) or releases a legal hold on a
 // recording; a held recording outlives its retention (A255).
-func (s *Server) SetPAMRecordingLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (api.PAMRecording, error) {
-	unlock := lockPAMRecording(tenantID, sessionID)
-	defer unlock()
+func (s *Server) SetPAMRecordingLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (out api.PAMRecording, err error) {
+	err = lockPAMRecording(ctx, s.store, tenantID, sessionID, func(ctx context.Context) error {
+		out, err = s.setPAMRecordingLegalHoldLocked(ctx, tenantID, sessionID, actor, hold, reason)
+		return err
+	})
+	return out, err
+}
+
+func (s *Server) setPAMRecordingLegalHoldLocked(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (api.PAMRecording, error) {
 	rec, err := s.pamRecordingFor(ctx, tenantID, sessionID)
 	if err != nil {
 		return api.PAMRecording{}, err
@@ -945,10 +951,14 @@ func (s *pamService) deleteExpiredRecordings(ctx context.Context) {
 }
 
 func (s *pamService) deleteRecording(ctx context.Context, rec store.PAMRecording) error {
-	// C0526: the listed row is a snapshot. Serialize with the hold path and
-	// look again: a recording put on hold since it was listed is kept.
-	unlock := lockPAMRecording(rec.TenantID, rec.SessionID)
-	defer unlock()
+	// C0526: the listed row is a snapshot. Serialize with the hold path, across
+	// replicas, and look again: a recording put on hold since it was listed is kept.
+	return lockPAMRecording(ctx, s.store, rec.TenantID, rec.SessionID, func(ctx context.Context) error {
+		return s.deleteRecordingLocked(ctx, rec)
+	})
+}
+
+func (s *pamService) deleteRecordingLocked(ctx context.Context, rec store.PAMRecording) error {
 	current, err := s.store.GetPAMRecording(ctx, rec.TenantID, rec.SessionID)
 	if err != nil {
 		return err
@@ -1031,12 +1041,17 @@ func adoptStoredRecordingManifest(stored []byte, built recordingManifest) ([]byt
 
 var pamRecordingLocks [64]sync.Mutex
 
-// lockPAMRecording takes the striped lock shared by the legal-hold path and
-// the retention delete of one recording (C0526); it returns the unlock.
-func lockPAMRecording(tenantID, sessionID string) func() {
+// lockPAMRecording serializes the legal-hold path and the retention delete of
+// one recording (C0526): a striped in-process lock for this replica, then a
+// PostgreSQL advisory lock so replicas take turns too. fn runs under both.
+func lockPAMRecording(ctx context.Context, st *store.Store, tenantID, sessionID string, fn func(context.Context) error) error {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(tenantID + "\x00" + sessionID))
 	m := &pamRecordingLocks[h.Sum32()%uint32(len(pamRecordingLocks))]
 	m.Lock()
-	return m.Unlock
+	defer m.Unlock()
+	if st == nil {
+		return fn(ctx)
+	}
+	return st.WithPAMRecordingLock(ctx, tenantID, sessionID, fn)
 }

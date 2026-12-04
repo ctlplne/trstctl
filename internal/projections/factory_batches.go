@@ -63,6 +63,10 @@ type FactoryDeviceEnrolled struct {
 	OperationalFingerprint string `json:"operational_fingerprint"`
 	OperationalDER         []byte `json:"operational_der"`
 	Renewal                bool   `json:"renewal"`
+	// PreviousFingerprint is the operational certificate a renewal replaced; a
+	// renewal applies only while that is still the device's current one (C0455).
+	// Events from before it was recorded carry none and apply as they always did.
+	PreviousFingerprint string `json:"previous_fingerprint,omitempty"`
 }
 
 // ValidateFactoryBatchCreated checks a batch's closed shape.
@@ -111,8 +115,8 @@ func (p *Projector) applyFactoryTx(ctx context.Context, tx pgx.Tx, e events.Even
 		if d.BatchID == "" || d.Serial == "" || d.OperationalSerial == "" || d.OperationalFingerprint == "" {
 			return true, errors.New("projections: a factory enrollment needs its birth certificate and operational certificate")
 		}
-		return true, p.store.ApplyFactoryDeviceEnrolledTx(ctx, tx, e.TenantID, d.BatchID, d.Serial, d.CSRSHA256, d.OperationalSerial,
-			d.OperationalFingerprint, d.OperationalDER, d.Renewal, e.Time, e.Sequence)
+		return true, p.store.ApplyFactoryDeviceEnrolledFromTx(ctx, tx, e.TenantID, d.BatchID, d.Serial, d.CSRSHA256, d.OperationalSerial,
+			d.OperationalFingerprint, d.OperationalDER, d.Renewal, d.PreviousFingerprint, e.Time, e.Sequence)
 	}
 	return false, nil
 }
@@ -134,7 +138,7 @@ func addFactoryPrivacyPolicies(policies map[privacyEventPolicyKey]events.Privacy
 	policies[privacyEventPolicyKey{EventFactoryDeviceEnrolled, 1}] = privacyRules(
 		privacyRule("/batch_id", opaque), privacyRule("/serial", opaque), privacyRule("/csr_sha256", opaque),
 		privacyRule("/operational_serial", opaque), privacyRule("/operational_fingerprint", opaque),
-		privacyRule("/operational_der", opaque), privacyRule("/renewal", opaque))
+		privacyRule("/operational_der", opaque), privacyRule("/renewal", opaque), privacyRule("/previous_fingerprint", opaque))
 }
 
 func addFactoryPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {

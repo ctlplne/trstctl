@@ -54,3 +54,31 @@ func TestC0469StaleDeltaIsNotServed(t *testing.T) {
 		t.Fatalf("the base-1 delta ends at an older full CRL, got %v, want errCRLNotPublished", err)
 	}
 }
+
+// C0469: a revocation stamped before the previous full CRL's this_update but
+// absent from it is still in the next delta.
+func TestC0469DeltaCarriesALateCommittedRevocation(t *testing.T) {
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	caDER, err := crypto.SelfSignedCACert(key, "C0469 timing CA", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 6, 29, 9, 0, 0, 0, time.UTC)
+	prevDER, err := crypto.CreateCRLWithOptions(caDER, key,
+		[]crypto.RevokedSerial{{Serial: "10", RevokedAt: at.Add(-time.Hour)}}, 1, at, at.Add(time.Hour), crypto.CRLOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []crypto.RevokedSerial{
+		{Serial: "10", RevokedAt: at.Add(-time.Hour)},
+		{Serial: "20", RevokedAt: at.Add(-time.Minute)}, // stamped before this_update, committed after
+	}
+	got := crlDeltaEntries(entries, store.CRL{Number: 1, DER: prevDER, ThisUpdate: at}, caDER)
+	if len(got) != 1 || got[0].Serial != "20" {
+		t.Fatalf("delta = %+v, want only serial 20", got)
+	}
+}

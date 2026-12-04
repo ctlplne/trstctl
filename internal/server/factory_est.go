@@ -244,6 +244,33 @@ func (e factoryEnroller) Enroll(ctx context.Context, csrDER []byte, profileName,
 	if !ok || e.server == nil || e.server.orch == nil {
 		return nil, errors.New("server: a factory enrollment needs a verified proof")
 	}
+	// C0455: one enrollment per device at a time, across replicas. The device's
+	// row is read again under the lock, so a first boot or renewal that finished
+	// while this one waited is seen, not raced.
+	var leaf []byte
+	err := e.server.store.WithFactoryDeviceLock(ctx, e.tenantID, proof.birth.BatchID, proof.birth.Serial, func(ctx context.Context) error {
+		fresh, found, err := e.server.store.FactoryBirthBySerial(ctx, e.tenantID, proof.birth.BatchID, proof.birth.Serial)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("server: the device's birth record is gone")
+		}
+		if proof.renewal && !strings.EqualFold(fresh.OperationalFingerprint, proof.birth.OperationalFingerprint) {
+			return errors.New("the device's operational certificate was replaced while this renewal waited")
+		}
+		proof.birth = fresh
+		var enrollErr error
+		leaf, enrollErr = e.enrollLocked(ctx, proof, csrDER, profileName, protocol, idempotencyKey)
+		return enrollErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return leaf, nil
+}
+
+func (e factoryEnroller) enrollLocked(ctx context.Context, proof factoryProof, csrDER []byte, profileName, protocol, idempotencyKey string) ([]byte, error) {
 	profile := profileName
 	if proof.batch.OperationalProfile != "" {
 		profile = proof.batch.OperationalProfile
@@ -253,6 +280,9 @@ func (e factoryEnroller) Enroll(ctx context.Context, csrDER []byte, profileName,
 		// C0171: first boot is single-use. An enrolled device's retry of the
 		// same request gets the certificate that request produced, while it is
 		// still the device's current, unrevoked one; nothing new is minted.
+		if proof.birth.Enrolled && !strings.EqualFold(proof.birth.CSRSHA256, proof.csrSHA256) {
+			return nil, errors.New("this device already enrolled on first boot; renew with its operational certificate")
+		}
 		if proof.birth.Enrolled {
 			return e.server.factoryFirstBootCertificate(ctx, e.tenantID, proof.birth, csrDER)
 		}
@@ -273,6 +303,8 @@ func (e factoryEnroller) Enroll(ctx context.Context, csrDER []byte, profileName,
 		OperationalDER: leaf, Renewal: proof.renewal}
 	if !proof.renewal {
 		enrolled.CSRSHA256 = proof.csrSHA256
+	} else {
+		enrolled.PreviousFingerprint = strings.ToLower(proof.birth.OperationalFingerprint)
 	}
 	if err := e.server.orch.RecordFactoryDeviceEnrolled(ctx, e.tenantID, enrolled); err != nil {
 		return nil, err

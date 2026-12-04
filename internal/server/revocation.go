@@ -380,6 +380,27 @@ func (s *revocationService) generateCRLFromCurrentProjection(ctx context.Context
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	// C0468: replicas take turns per (tenant, CA) through a PostgreSQL advisory
+	// lock, so two generations never allocate the same CRL number.
+	locker, ok := s.store.(interface {
+		WithCRLGenerationLock(ctx context.Context, tenantID, caID string, fn func(context.Context) error) error
+	})
+	if !ok {
+		return s.generateCRLLocked(ctx, tenantID)
+	}
+	var der []byte
+	err := locker.WithCRLGenerationLock(ctx, tenantID, s.caID, func(ctx context.Context) error {
+		var gerr error
+		der, gerr = s.generateCRLLocked(ctx, tenantID)
+		return gerr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return der, nil
+}
+
+func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID string) ([]byte, error) {
 	if pending, err := s.store.PendingCertificateRevocationForCA(ctx, tenantID, s.caID); err != nil {
 		return nil, err
 	} else if pending {
@@ -476,7 +497,7 @@ func (s *revocationService) generateCRLFromCurrentProjection(ctx context.Context
 		}
 	}
 	if previousFound {
-		deltaEntries := crlDeltaEntries(entries, previous.ThisUpdate)
+		deltaEntries := crlDeltaEntries(entries, previous, s.caCertDER)
 		if len(deltaEntries) > 0 {
 			deltaNumber, err := s.store.NextCRLNumber(ctx, tenantID, s.caID)
 			if err != nil {
@@ -539,10 +560,26 @@ func crlShardIndex(serial string, shardCount int) int {
 	return int(n % uint64(shardCount)) // #nosec G115 -- value reduced modulo the shard count before conversion (CWE-190)
 }
 
-func crlDeltaEntries(entries []crypto.RevokedSerial, since time.Time) []crypto.RevokedSerial {
+// crlDeltaEntries returns the entries the previous full CRL does not carry.
+// It compares serials, not revoked_at against this_update: a revocation stamped
+// before the previous CRL but committed after it still belongs in the delta
+// (C0469). An unparseable previous CRL falls back to the timestamp.
+func crlDeltaEntries(entries []crypto.RevokedSerial, previous store.CRL, issuerDER []byte) []crypto.RevokedSerial {
 	out := make([]crypto.RevokedSerial, 0, len(entries))
+	if parsed, err := crypto.ParseCRL(previous.DER, issuerDER); err == nil && len(previous.DER) > 0 {
+		have := make(map[string]struct{}, len(parsed.RevokedSerials))
+		for _, serial := range parsed.RevokedSerials {
+			have[strings.ToLower(serial)] = struct{}{}
+		}
+		for _, entry := range entries {
+			if _, ok := have[strings.ToLower(entry.Serial)]; !ok {
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
 	for _, entry := range entries {
-		if entry.RevokedAt.After(since) {
+		if entry.RevokedAt.After(previous.ThisUpdate) {
 			out = append(out, entry)
 		}
 	}

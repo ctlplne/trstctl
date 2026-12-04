@@ -126,6 +126,17 @@ func (s *Store) ApplyFactoryBirthRecordedTx(ctx context.Context, tx pgx.Tx, tena
 // so it cannot replace the device's operational certificate (C0455).
 func (s *Store) ApplyFactoryDeviceEnrolledTx(ctx context.Context, tx pgx.Tx, tenantID, batchID, serial, csrSHA256,
 	operationalSerial, operationalFingerprint string, operationalDER []byte, renewal bool, at time.Time, sequence uint64) error {
+	return s.ApplyFactoryDeviceEnrolledFromTx(ctx, tx, tenantID, batchID, serial, csrSHA256, operationalSerial,
+		operationalFingerprint, operationalDER, renewal, "", at, sequence)
+}
+
+// ApplyFactoryDeviceEnrolledFromTx is ApplyFactoryDeviceEnrolledTx for an event
+// that names the operational certificate a renewal replaced: the renewal
+// applies only while that certificate is still the device's current one, so
+// two renewals of the same certificate cannot both replace it (C0455). An empty
+// previousFingerprint (an event from before it was recorded) applies as before.
+func (s *Store) ApplyFactoryDeviceEnrolledFromTx(ctx context.Context, tx pgx.Tx, tenantID, batchID, serial, csrSHA256,
+	operationalSerial, operationalFingerprint string, operationalDER []byte, renewal bool, previousFingerprint string, at time.Time, sequence uint64) error {
 	seq, err := factorySequence(sequence)
 	if err != nil {
 		return err
@@ -138,8 +149,10 @@ func (s *Store) ApplyFactoryDeviceEnrolledTx(ctx context.Context, tx pgx.Tx, ten
 		csr_sha256 = CASE WHEN $4 = '' THEN csr_sha256 ELSE $4 END, operational_serial = $5, operational_fingerprint = $6,
 		operational_der = $7, renewals = renewals + $8, event_sequence = $9
 		WHERE tenant_id = $1 AND serial = $2 AND batch_id = $10
-		  AND ($11::boolean OR enrolled = false OR $4 = '' OR csr_sha256 = $4)`,
-		tenantID, serial, at.UTC(), csrSHA256, operationalSerial, operationalFingerprint, operationalDER, renewals, seq, batchID, renewal)
+		  AND ($11::boolean OR enrolled = false OR $4 = '' OR csr_sha256 = $4)
+		  AND (NOT $11::boolean OR $12 = '' OR operational_fingerprint = $12)`,
+		tenantID, serial, at.UTC(), csrSHA256, operationalSerial, operationalFingerprint, operationalDER, renewals, seq, batchID, renewal,
+		previousFingerprint)
 	return err
 }
 

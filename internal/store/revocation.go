@@ -271,7 +271,9 @@ func (s *Store) InsertCRL(ctx context.Context, c CRL) error {
 }
 
 // InsertCRLTx projects a published-CRL event into the OCSP/CRL read model on the
-// caller's transaction. Replaying the same CRL number is idempotent.
+// caller's transaction. Replaying the same CRL is idempotent; a different CRL
+// at a number already published never replaces it (C0468), and the projection
+// keeps the first one so a replay cannot start failing on history.
 func (s *Store) InsertCRLTx(ctx context.Context, tx pgx.Tx, c CRL) error {
 	c = normalizeCRL(c)
 	createdAt := c.CreatedAt
@@ -297,7 +299,8 @@ func (s *Store) InsertCRLTx(ctx context.Context, tx pgx.Tx, c CRL) error {
 		        shard_count = EXCLUDED.shard_count,
 		        delta_base_number = EXCLUDED.delta_base_number,
 		        parent_crl_number = EXCLUDED.parent_crl_number,
-		        revoked_count = EXCLUDED.revoked_count`,
+		        revoked_count = EXCLUDED.revoked_count
+		  WHERE ca_crls.crl_der = EXCLUDED.crl_der`,
 		c.TenantID, c.CAID, c.Number, c.DER, c.ThisUpdate.UTC(), c.NextUpdate.UTC(), createdAt.UTC(),
 		c.Kind, c.ShardIndex, c.ShardCount, c.DeltaBaseNumber, c.ParentNumber, c.RevokedCount)
 	return err
