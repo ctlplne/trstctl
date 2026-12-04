@@ -45,25 +45,38 @@ func (e *witnessEmitter) RecordDisagreement(ctx context.Context, d rounds.Disagr
 		return fmt.Errorf("xrec runtime: signer is not configured, cannot witness disagreement")
 	}
 	left, right := planeState(d.Left), planeState(d.Right)
-	body, err := witness.Build(witness.BuildRequest{
-		RoundID:     d.RoundID,
-		TenantID:    d.TenantID,
-		SpecVersion: canon.SpecVersionV1,
-		Left:        left,
-		Right:       right,
-		GeneratedAt: e.now().Unix(),
-		Notes:       explainPresence(ctx, e.operations, d.TenantID, d.Left.Set, d.Right.Set),
-	})
-	if err != nil {
-		return fmt.Errorf("xrec runtime: build witness: %w", err)
+	sign := func(notes map[string]string) (witness.SignedWitness, string, error) {
+		body, err := witness.Build(witness.BuildRequest{
+			RoundID:     d.RoundID,
+			TenantID:    d.TenantID,
+			SpecVersion: canon.SpecVersionV1,
+			Left:        left,
+			Right:       right,
+			GeneratedAt: e.now().Unix(),
+			Notes:       notes,
+		})
+		if err != nil {
+			return witness.SignedWitness{}, rounds.WitnessStageBuild, fmt.Errorf("xrec runtime: build witness: %w", err)
+		}
+		signed, err := witness.Sign(ctx, e.signer.Client(), body, "")
+		if err != nil {
+			return witness.SignedWitness{}, rounds.WitnessStageSign, fmt.Errorf("xrec runtime: sign witness: %w", err)
+		}
+		return signed, "", nil
 	}
-	signed, err := witness.Sign(ctx, e.signer.Client(), body, "")
+	notes := explainPresence(ctx, e.operations, d.TenantID, d.Left.Set, d.Right.Set)
+	signed, stage, err := sign(notes)
+	if err != nil && len(notes) != 0 && ctx.Err() == nil {
+		// N0051: the notes only explain a divergence. If they are what keeps
+		// the witness from being built or signed, the witness goes out bare.
+		signed, stage, err = sign(nil)
+	}
 	if err != nil {
-		return fmt.Errorf("xrec runtime: sign witness: %w", err)
+		return &rounds.WitnessStageError{Stage: stage, Err: err}
 	}
 	evidence, err := witness.EvidenceFromSignedWitness(signed)
 	if err != nil {
-		return fmt.Errorf("xrec runtime: witness evidence: %w", err)
+		return &rounds.WitnessStageError{Stage: rounds.WitnessStageBuild, Err: fmt.Errorf("xrec runtime: witness evidence: %w", err)}
 	}
 	// The key is deterministic per (round, pair): a replayed or retried round
 	// re-derives the same key and the ledger append no-ops (AN-5), so one
@@ -72,14 +85,14 @@ func (e *witnessEmitter) RecordDisagreement(ctx context.Context, d rounds.Disagr
 	if _, err := e.recorder.RecordWitness(ctx,
 		"xrec-round-witness:"+d.RoundID+":"+pair,
 		evidence, d.Left.Digest, d.Right.Digest); err != nil {
-		return fmt.Errorf("xrec runtime: record witness: %w", err)
+		return &rounds.WitnessStageError{Stage: rounds.WitnessStageRecord, Err: fmt.Errorf("xrec runtime: record witness: %w", err)}
 	}
 	if e.quarantine != nil {
 		// Witness in the ledger first, THEN admission: a quarantine decision
 		// must always be explicable by a recorded witness, never the reverse.
 		if _, err := e.quarantine.ObserveWitness(ctx,
 			"xrec-round-quarantine:"+d.RoundID+":"+pair, evidence); err != nil {
-			return fmt.Errorf("xrec runtime: quarantine observe witness: %w", err)
+			return &rounds.WitnessStageError{Stage: rounds.WitnessStageAdmit, Err: fmt.Errorf("xrec runtime: quarantine observe witness: %w", err)}
 		}
 	}
 	return nil

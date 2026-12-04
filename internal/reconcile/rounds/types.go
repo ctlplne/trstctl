@@ -15,6 +15,10 @@ const (
 	EventTypeRoundInitiated = "xrec.round.initiated"
 	EventTypeRoundAgreement = "xrec.round.agreement"
 	EventTypeRoundStaleness = "xrec.round.staleness"
+	// EventTypeRoundWitnessFailed records a detected disagreement whose signed
+	// witness could not be produced, so the gap is in the ledger and not only in
+	// a log line (N0051).
+	EventTypeRoundWitnessFailed = "xrec.round.witness_failed"
 
 	DivergenceClassStaleness = "staleness"
 
@@ -126,6 +130,35 @@ type StalenessDivergence struct {
 	Previous        string    `json:"previous_position,omitempty"`
 	RecordedAt      string    `json:"recorded_at"`
 }
+
+// WitnessFailure is the payload of xrec.round.witness_failed. It names the pair
+// and the step that failed and carries no record identifiers or error text,
+// which an observed plane could choose.
+type WitnessFailure struct {
+	RoundID          string `json:"round_id"`
+	TenantID         string `json:"tenant_id"`
+	LeftAuthorityID  string `json:"left_authority_id"`
+	RightAuthorityID string `json:"right_authority_id"`
+	Stage            string `json:"stage"`
+	RecordedAt       string `json:"recorded_at"`
+}
+
+// Witness failure stages.
+const (
+	WitnessStageBuild  = "build"
+	WitnessStageSign   = "sign"
+	WitnessStageRecord = "record"
+	WitnessStageAdmit  = "admit"
+)
+
+// WitnessStageError lets a DisagreementSink say which step failed.
+type WitnessStageError struct {
+	Stage string
+	Err   error
+}
+
+func (e *WitnessStageError) Error() string { return e.Err.Error() }
+func (e *WitnessStageError) Unwrap() error { return e.Err }
 
 type Divergence struct {
 	AuthorityID string

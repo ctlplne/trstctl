@@ -194,13 +194,37 @@ func (s *Scheduler) runRound(ctx context.Context, roundID string, now time.Time)
 				if stateBodyEqual(bodies[i], bodies[j]) {
 					continue
 				}
-				if err := s.sink.RecordDisagreement(ctx, Disagreement{
+				err := s.sink.RecordDisagreement(ctx, Disagreement{
 					RoundID:  roundID,
 					TenantID: s.cfg.TenantID,
 					Left:     observations[i],
 					Right:    observations[j],
-				}); err != nil && retErr == nil {
+				})
+				if err == nil {
+					continue
+				}
+				if retErr == nil {
 					retErr = err
+				}
+				// N0051: a disagreement nobody could witness is itself recorded.
+				// A stopped round is not a failed witness; it runs again.
+				if ctx.Err() != nil {
+					continue
+				}
+				stage := "witness"
+				var staged *WitnessStageError
+				if errors.As(err, &staged) && staged.Stage != "" {
+					stage = staged.Stage
+				}
+				if aerr := s.appendEvent(ctx, EventTypeRoundWitnessFailed, WitnessFailure{
+					RoundID:          roundID,
+					TenantID:         s.cfg.TenantID,
+					LeftAuthorityID:  bodies[i].AuthorityID,
+					RightAuthorityID: bodies[j].AuthorityID,
+					Stage:            stage,
+					RecordedAt:       now.Format(time.RFC3339Nano),
+				}); aerr != nil {
+					retErr = errors.Join(retErr, aerr)
 				}
 			}
 		}

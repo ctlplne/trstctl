@@ -156,6 +156,7 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: rounds.EventTypeRoundInitiated, SchemaVersion: 1},
 		{EventType: rounds.EventTypeRoundAgreement, SchemaVersion: 1},
 		{EventType: rounds.EventTypeRoundStaleness, SchemaVersion: 1},
+		{EventType: rounds.EventTypeRoundWitnessFailed, SchemaVersion: 1},
 		{EventType: witness.EventTypeWitnessRecorded, SchemaVersion: 1},
 		{EventType: witness.EventTypeWitnessCountersigned, SchemaVersion: 1},
 		{EventType: witness.EventTypeWitnessDisputed, SchemaVersion: 1},
