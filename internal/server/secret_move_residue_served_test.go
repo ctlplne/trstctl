@@ -29,8 +29,7 @@ import (
 // another branch that brings the value back is added, and once a history
 // rewrite has removed every commit holding it, the residue is empty. Each
 // check names its scan run and time; the value reaches no event or log.
-// Real gitleaks, a real git repository behind a file:// URL (so the clone is
-// shallow) and the native GitHub push hook.
+// Real gitleaks, a real git repository behind a smart-HTTPS host and the native GitHub push hook.
 func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	bin := requireGitleaksBinary(t)
 	t.Setenv("TRSTCTL_GITLEAKS_BIN", bin)
@@ -39,15 +38,6 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(logger)
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
-		d.Logger = logger
-		d.SecretMoveClosureInterval = time.Hour
-		d.SecretScanWebhooks = []config.SecretScanWebhook{{
-			ID: "gh-p6l5", TenantID: servedTestTenant, Provider: "github",
-			SecretRef: writeServedCredentialFile(t, "gh-p6l5-hook", "p6l5-residue-hook-secret"),
-		}}
-	})
-	operator := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "secrets:read", "secrets:write")
 	leaked := sec07SlackBotToken
 
 	origin := t.TempDir()
@@ -73,12 +63,32 @@ func TestServedMovedSecretResidueIsRecheckedByLaterScansP6L5(t *testing.T) {
 	git("commit", "-q", "-m", "ledger config")
 	leakCommit := git("rev-parse", "HEAD")
 
+	// The hook clones over the test's smart-HTTPS host (repository clones are
+	// HTTPS-only, CR-411); each delivery first mirrors every local ref there,
+	// so branch deletions and history rewrites reach the hosted copy.
+	cloneURL, hosted := serveTestGitHTTPSRepository(t, origin)
+	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
+		d.Logger = logger
+		d.SecretMoveClosureInterval = time.Hour
+		d.SecretScanWebhooks = []config.SecretScanWebhook{{
+			ID: "gh-p6l5", TenantID: servedTestTenant, Provider: "github",
+			SecretRef:               writeServedCredentialFile(t, "gh-p6l5-hook", "p6l5-residue-hook-secret"),
+			CloneCredentialRef:      writeServedCredentialFile(t, "gh-p6l5-clone", "fixture-token"),
+			CloneOrigin:             strings.TrimSuffix(cloneURL, "/payments.git"),
+			ClonePrivateEgressCIDRs: []string{"127.0.0.1/32"},
+		}}
+	})
+	operator := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", "secrets:read", "secrets:write")
+
 	delivery := 0
 	push := func(commit string) string {
 		t.Helper()
 		delivery++
+		git("push", "-q", "--mirror", hosted)
+		// A body-signed delivery is keyed by its body (C0353), so each push
+		// differs the way a real provider's does.
 		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `","deleted":false,` +
-			`"repository":{"full_name":"acme/ledger","clone_url":"file://` + origin + `"}}`)
+			`"repository":{"full_name":"acme/ledger","pushed_at":` + fmt.Sprint(1700000000+delivery) + `,"clone_url":"` + cloneURL + `"}}`)
 		req, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/api/v1/secrets/scans/hooks/gh-p6l5", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-GitHub-Event", "push")
