@@ -1169,6 +1169,17 @@ func checkIssuerNameConstraints(ca *x509.Certificate, csr *x509.CertificateReque
 			return &leafProfileError{fmt.Sprintf("URI SAN %q violates the issuing CA's name constraints: %v", u.String(), err)}
 		}
 	}
+	// A subject CN that is a fully qualified host name is held to the DNS
+	// constraints too, so a relying party that falls back to it sees nothing
+	// the CA did not permit (C0555).
+	if cn := csr.Subject.CommonName; strings.Contains(cn, ".") && HostnameSyntaxOK(cn) {
+		if err := nameInDomainConstraints(cn, ca.PermittedDNSDomains, ca.ExcludedDNSDomains, false); err != nil {
+			return &leafProfileError{fmt.Sprintf("subject CN %q violates the issuing CA's name constraints: %v", cn, err)}
+		}
+	}
+	if err := checkDirectoryNameConstraints(ca, csr); err != nil {
+		return err
+	}
 	for _, ip := range csr.IPAddresses {
 		if len(ca.PermittedIPRanges) > 0 && !ipInCIDRs(ip, ca.PermittedIPRanges) {
 			return &leafProfileError{fmt.Sprintf("IP SAN %q violates the issuing CA's name constraints: outside permitted ranges", ip)}
@@ -1240,4 +1251,107 @@ func emailInConstraints(addr string, permitted, excluded []string) error {
 		}
 	}
 	return fmt.Errorf("outside permitted subtrees")
+}
+
+var oidNameConstraints = asn1.ObjectIdentifier{2, 5, 29, 30}
+
+// checkDirectoryNameConstraints applies the issuer's directoryName subtrees
+// (which crypto/x509 does not expose) to the CSR subject: a subject is inside a
+// subtree when the constraint's RDNs are a prefix of the subject's (RFC 5280
+// 4.2.1.10). A malformed constraints extension refuses the request.
+func checkDirectoryNameConstraints(ca *x509.Certificate, csr *x509.CertificateRequest) error {
+	var ext []byte
+	for _, e := range ca.Extensions {
+		if e.Id.Equal(oidNameConstraints) {
+			ext = e.Value
+		}
+	}
+	if ext == nil {
+		return nil
+	}
+	var seq asn1.RawValue
+	if rest, err := asn1.Unmarshal(ext, &seq); err != nil || len(rest) != 0 {
+		return &leafProfileError{"issuing CA name constraints are malformed"}
+	}
+	var permitted, excluded [][]byte
+	rest := seq.Bytes
+	for len(rest) > 0 {
+		var tree asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &tree); err != nil || tree.Class != asn1.ClassContextSpecific {
+			return &leafProfileError{"issuing CA name constraints are malformed"}
+		}
+		bases, err := directoryNameBases(tree.Bytes)
+		if err != nil {
+			return err
+		}
+		if tree.Tag == 0 {
+			permitted = append(permitted, bases...)
+		} else {
+			excluded = append(excluded, bases...)
+		}
+	}
+	if len(permitted) == 0 && len(excluded) == 0 {
+		return nil
+	}
+	var subject pkix.RDNSequence
+	if rest, err := asn1.Unmarshal(csr.RawSubject, &subject); err != nil || len(rest) != 0 {
+		return &leafProfileError{"CSR subject is malformed"}
+	}
+	for _, b := range excluded {
+		if dnHasPrefix(subject, b) {
+			return &leafProfileError{"subject DN violates the issuing CA's name constraints: in excluded subtree"}
+		}
+	}
+	if len(permitted) == 0 {
+		return nil
+	}
+	for _, b := range permitted {
+		if dnHasPrefix(subject, b) {
+			return nil
+		}
+	}
+	return &leafProfileError{"subject DN violates the issuing CA's name constraints: outside permitted subtrees"}
+}
+
+// directoryNameBases returns the DER of each directoryName base ([4] Name) in a
+// GeneralSubtrees body; other name types are handled by crypto/x509.
+func directoryNameBases(body []byte) ([][]byte, error) {
+	var out [][]byte
+	for len(body) > 0 {
+		var subtree asn1.RawValue
+		var err error
+		if body, err = asn1.Unmarshal(body, &subtree); err != nil {
+			return nil, &leafProfileError{"issuing CA name constraints are malformed"}
+		}
+		var base asn1.RawValue
+		if _, err := asn1.Unmarshal(subtree.Bytes, &base); err != nil {
+			return nil, &leafProfileError{"issuing CA name constraints are malformed"}
+		}
+		if base.Class == asn1.ClassContextSpecific && base.Tag == 4 {
+			out = append(out, base.Bytes)
+		}
+	}
+	return out, nil
+}
+
+// dnHasPrefix reports whether the Name DER in base (an explicit [4] wrapper
+// holding a SEQUENCE) is an RDN prefix of subject.
+func dnHasPrefix(subject pkix.RDNSequence, base []byte) bool {
+	var wrapped pkix.RDNSequence
+	if _, err := asn1.Unmarshal(base, &wrapped); err != nil || len(wrapped) > len(subject) {
+		return false
+	}
+	for i, rdn := range wrapped {
+		if len(rdn) != len(subject[i]) {
+			return false
+		}
+		for j, atv := range rdn {
+			got := subject[i][j]
+			if !atv.Type.Equal(got.Type) || !strings.EqualFold(fmt.Sprint(atv.Value), fmt.Sprint(got.Value)) {
+				return false
+			}
+		}
+	}
+	return true
 }
