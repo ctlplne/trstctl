@@ -33,7 +33,7 @@ AWS_SECRET_KEY = b"dod-aws-managed-key-secret-material"
 AWS_REGION = "us-east-1"
 AZURE_TOKEN = "dod-azure-managed-key-bearer"
 GCP_TOKEN = "dod-gcp-managed-key-bearer"
-KEY_ID = re.compile(r"[A-Za-z0-9_-]{1,63}")
+KEY_ID = re.compile(r"[A-Za-z0-9_-]{1,127}")
 GCP_PARENT = "projects/dod/locations/us/keyRings/runtime"
 PROBE = b"trstctl managed-key custody proof v1"
 INNER_ENV = "TRSTCTL_HSM_PROOF_INNER"
@@ -344,7 +344,7 @@ class State:
         # The id names the key's files under the emulator root, so it is a
         # plain identifier and never a path.
         if not KEY_ID.fullmatch(key_id):
-            raise ValueError("provider key id must be 1-63 letters, digits, '_' or '-'")
+            raise ValueError("provider key id must be 1-127 letters, digits, '_' or '-'")
         with self.lock:
             if key_id in self.keys:
                 raise ValueError("provider key already exists")

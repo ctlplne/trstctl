@@ -31,11 +31,23 @@ class KeyIdIsNeverAPathTest(unittest.TestCase):
             root = Path(raw) / "root"
             root.mkdir()
             state = managed_keys.State("hsm_kms.gcp_kms", root)
-            for key_id in ("../escaped", str(Path(raw) / "absolute"), "a/b", "", "x" * 64, "dot.name", "sp ace"):
+            for key_id in ("../escaped", str(Path(raw) / "absolute"), "a/b", "", "x" * 128, "dot.name", "sp ace"):
                 with self.assertRaises(ValueError, msg=key_id):
                     state.create_named(key_id)
             self.assertEqual(sorted(p.name for p in Path(raw).rglob("*")), ["root"])
             self.assertEqual(state.create_count, 0)
+
+
+class OperationKeyIdIsAcceptedTest(unittest.TestCase):
+    """The signer's own operation key names (65 characters) are plain ids."""
+
+    def test_operation_named_key_is_created(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            state = managed_keys.State("hsm_kms.azure_key_vault", Path(raw))
+            key_id = "trstctl-generate-" + "3bf3e69e8431cf09d7a2ffc5b0c109e1955f871ac27490d7"
+            self.assertEqual(len(key_id), 65)
+            state.create_named(key_id)
+            self.assertIn(key_id, state.keys)
 
 
 class AzureDeletedKeyReadbackTest(unittest.TestCase):
