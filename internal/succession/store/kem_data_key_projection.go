@@ -246,6 +246,32 @@ func (r *Repo) ListKEMDataKeys(ctx context.Context, tenantID, identityID string,
 	return out, err
 }
 
+// ListKEMDataKeysPage returns up to limit envelopes of an identity epoch whose
+// target reference sorts after the given one, ordered by target reference
+// (keyset paging, N0277). An empty after starts at the first envelope.
+func (r *Repo) ListKEMDataKeysPage(ctx context.Context, tenantID, identityID string, epoch uint64, stage, after string, limit int) ([]KEMDataKey, error) {
+	var out []KEMDataKey
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+kemDataKeyColumns+` FROM pcas_kem_data_key
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2
+			  AND ($3 = '' OR stage = $3) AND target_ref > $4
+			ORDER BY target_ref LIMIT $5`, identityID, pgInt64(epoch), stage, after, limit)
+		if err != nil {
+			return fmt.Errorf("succession store: list KEM data keys page: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			k, err := scanKEMDataKey(rows)
+			if err != nil {
+				return fmt.Errorf("succession store: scan KEM data key: %w", err)
+			}
+			out = append(out, k)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // KEMDataKeyInventorySequence is the predecessor epoch's inventory snapshot: the
 // highest registration source sequence at this moment. A re-wrap request moves
 // exactly the envelopes registered up to it; later registrations wait for the

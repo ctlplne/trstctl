@@ -283,10 +283,21 @@ type KEMDataKeyResponse struct {
 	CreatedAt          time.Time `json:"created_at"`
 }
 
+// KEMDataKeyPageDefault and KEMDataKeyPageMax bound one page of the data-key
+// list (N0277).
+const (
+	KEMDataKeyPageDefault = 500
+	KEMDataKeyPageMax     = 1000
+)
+
+// KEMDataKeyListResponse is one page of an epoch's envelopes.
 type KEMDataKeyListResponse struct {
 	IdentityID string               `json:"identity_id"`
 	Epoch      uint64               `json:"epoch"`
 	Items      []KEMDataKeyResponse `json:"items"`
+	// NextAfter is the target_ref to pass as `after` for the next page; empty
+	// on the last page (N0277).
+	NextAfter string `json:"next_after,omitempty"`
 }
 
 // KEMPublicKeyResponse is the public encapsulation key an operator wraps data
@@ -503,7 +514,7 @@ type Service interface {
 	ListMisissuance(ctx context.Context, tenantID string) (MisissuanceListResponse, error)
 	ListFederationBridges(ctx context.Context, tenantID string) (FederationBridgeListResponse, error)
 	RegisterKEMDataKey(ctx context.Context, tenantID string, req KEMDataKeyRequest) (KEMDataKeyResponse, error)
-	ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage string) (KEMDataKeyListResponse, error)
+	ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage, after string, limit int) (KEMDataKeyListResponse, error)
 	KEMPublicKey(ctx context.Context, tenantID, identityID string, epoch uint64) (KEMPublicKeyResponse, bool, error)
 }
 
@@ -1093,8 +1104,17 @@ func kemDataKeyListHandler(a *api.API, svc Service) http.HandlerFunc {
 			writeProblem(w, http.StatusBadRequest, "identity_id and a positive epoch query parameter are required")
 			return
 		}
+		limit := KEMDataKeyPageDefault
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, perr := strconv.Atoi(raw)
+			if perr != nil || n < 1 || n > KEMDataKeyPageMax {
+				writeProblem(w, http.StatusBadRequest, "limit must be between 1 and "+strconv.Itoa(KEMDataKeyPageMax))
+				return
+			}
+			limit = n
+		}
 		start := time.Now()
-		resp, err := svc.ListKEMDataKeys(r.Context(), tenantID, identityID, epoch, r.URL.Query().Get("stage"))
+		resp, err := svc.ListKEMDataKeys(r.Context(), tenantID, identityID, epoch, r.URL.Query().Get("stage"), r.URL.Query().Get("after"), limit)
 		a.ObserveFeature("pcas_kem", "list_data_keys", start, err)
 		if err != nil {
 			writeProblem(w, http.StatusInternalServerError, "failed to list PCAS KEM data keys")

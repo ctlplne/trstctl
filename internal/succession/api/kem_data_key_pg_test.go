@@ -122,7 +122,7 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 	if _, err := svc.RegisterKEMDataKey(ctx, tenantA, succapi.KEMDataKeyRequest{IdentityID: identity, Epoch: 1, TargetRef: "bad", KEMCiphertext: []byte{1}, WrappedDEK: []byte{2}, DEKSHA256: []byte{3}}); !isStatus(err, http.StatusBadRequest) {
 		t.Fatalf("a malformed envelope must be refused: %v", err)
 	}
-	list, err := svc.ListKEMDataKeys(ctx, tenantA, identity, 1, "")
+	list, err := svc.ListKEMDataKeys(ctx, tenantA, identity, 1, "", "", 0)
 	if err != nil || len(list.Items) != 1 || list.Items[0].TargetRef != "backup:a" || len(list.Items[0].KEMCiphertext) == 0 {
 		t.Fatalf("list: %+v err=%v", list, err)
 	}

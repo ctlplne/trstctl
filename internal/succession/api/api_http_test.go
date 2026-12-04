@@ -692,7 +692,7 @@ func (f *fakeService) RegisterKEMDataKey(context.Context, string, succapi.KEMDat
 	return succapi.KEMDataKeyResponse{}, nil
 }
 
-func (f *fakeService) ListKEMDataKeys(_ context.Context, _ string, identityID string, epoch uint64, _ string) (succapi.KEMDataKeyListResponse, error) {
+func (f *fakeService) ListKEMDataKeys(_ context.Context, _ string, identityID string, epoch uint64, _, _ string, _ int) (succapi.KEMDataKeyListResponse, error) {
 	return succapi.KEMDataKeyListResponse{IdentityID: identityID, Epoch: epoch, Items: []succapi.KEMDataKeyResponse{}}, nil
 }
 

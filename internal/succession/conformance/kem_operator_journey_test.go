@@ -68,7 +68,7 @@ func TestKEMOperatorJourneyThroughServiceAndWorker(t *testing.T) {
 	if err != nil || !status.Complete || len(status.Jobs) != 1 || status.Jobs[0].DataKeysRewrapped != 1 {
 		t.Fatalf("second re-wrap did not move the registered envelope: %+v err=%v", status, err)
 	}
-	list, err := st.svc.ListKEMDataKeys(st.ctx, st.tenantID, id, 2, "")
+	list, err := st.svc.ListKEMDataKeys(st.ctx, st.tenantID, id, 2, "", "", 0)
 	if err != nil || len(list.Items) != 1 || !list.Items[0].ReadbackVerified || list.Items[0].TargetRef != "backup:a" {
 		t.Fatalf("epoch 2 envelopes: %+v err=%v", list, err)
 	}

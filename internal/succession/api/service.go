@@ -1652,14 +1652,22 @@ func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req K
 	return kemDataKeyResponse(row), nil
 }
 
-func (s *service) ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage string) (KEMDataKeyListResponse, error) {
+func (s *service) ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage, after string, limit int) (KEMDataKeyListResponse, error) {
 	resp := KEMDataKeyListResponse{IdentityID: identityID, Epoch: epoch, Items: []KEMDataKeyResponse{}}
 	if s.repo == nil {
 		return resp, nil
 	}
-	rows, err := s.repo.ListKEMDataKeys(ctx, tenantID, identityID, epoch, strings.TrimSpace(stage))
+	if limit < 1 || limit > KEMDataKeyPageMax {
+		limit = KEMDataKeyPageDefault
+	}
+	// One extra row tells whether another page follows.
+	rows, err := s.repo.ListKEMDataKeysPage(ctx, tenantID, identityID, epoch, strings.TrimSpace(stage), after, limit+1)
 	if err != nil {
 		return KEMDataKeyListResponse{}, err
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		resp.NextAfter = rows[limit-1].TargetRef
 	}
 	for _, row := range rows {
 		resp.Items = append(resp.Items, kemDataKeyResponse(row))
