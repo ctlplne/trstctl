@@ -239,7 +239,7 @@ func checkCVCReference(name, ref string) error {
 	}
 	for i := 2; i < len(ref); i++ {
 		b := ref[i]
-		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.') {
+		if (b < 'A' || b > 'Z') && (b < 'a' || b > 'z') && (b < '0' || b > '9') && b != '-' && b != '_' && b != '.' {
 			return fmt.Errorf("the %s reference holds a character the scheme does not allow", name)
 		}
 	}

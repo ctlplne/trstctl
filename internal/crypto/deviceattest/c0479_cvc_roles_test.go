@@ -92,7 +92,7 @@ func TestC0479ExtensionsAndHolderNaming(t *testing.T) {
 	oid := []byte{0x06, 0x03, 0x2A, 0x03, 0x04}
 	entry := func(extra ...byte) []byte {
 		body := append(append([]byte{}, oid...), extra...)
-		return append([]byte{cvcTagExtensionEntry, byte(len(body))}, body...)
+		return append([]byte{cvcTagExtensionEntry, byte(len(body))}, body...) // #nosec G115 -- fixture bodies are a few bytes, far under 128 (CWE-190)
 	}
 	if err := checkCVCExtensions(entry(0x80, 0x01, 0x01)); err != nil {
 		t.Fatalf("well-formed extension refused: %v", err)
