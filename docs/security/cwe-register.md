@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3764 annotated sites across 35 rules. Each row is
+3770 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (947 sites)
+### G101 — CWE-798 Use of hardcoded credentials (949 sites)
 
 | Location | Reason |
 |---|---|
@@ -134,6 +134,7 @@ not this file.
 | `internal/agent/discovery/keystore_jceks_test.go:18` | fixture file paths, not credentials (CWE-798) |
 | `internal/agent/discovery/kubernetes.go:90` | metadata key naming the Kubernetes Secret a public certificate was found in; no credential value present (CWE-798) |
 | `internal/agent/k8s/client.go:32` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/agent/k8s/secret.go:34` | an annotation name, not a credential (CWE-798) |
 | `internal/agent/relay/c0445_credential_destination_test.go:24` | a reference name (CWE-798) |
 | `internal/agent/relay/deploy_failure_log_keep_test.go:34` | a canary the log must not keep, not a credential (CWE-798) |
 | `internal/agent/relay/deploy_failure_log_keep_test.go:42` | "password_ref" is a reference NAME, not a credential (CWE-798) |
@@ -247,6 +248,7 @@ not this file.
 | `internal/cli/access_agent_test.go:22` | a fake run token the test's fake control plane expects (CWE-798) |
 | `internal/cli/agent_delegation_command_test.go:14` | API route names are public identifiers, not credential values (CWE-798) |
 | `internal/cli/c0391_token_file_test.go:14` | fixed test value, not a credential (CWE-798) |
+| `internal/cli/c0391_token_file_test.go:15` | fixed test value, not a credential (CWE-798) |
 | `internal/cli/ci_templates_test.go:116` | a stand-in's test token, not a credential (CWE-798) |
 | `internal/cloudauth/aws_credential_chain.go:31` | a link-local endpoint address, not a credential (CWE-798) |
 | `internal/cloudauth/aws_credential_chain_test.go:28` | a stand-in fixture value, not a credential (CWE-798) |
@@ -1169,7 +1171,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (580 sites)
+### G115 — CWE-190 Integer overflow or wraparound (582 sites)
 
 | Location | Reason |
 |---|---|
@@ -1182,6 +1184,8 @@ not this file.
 | `cmd/trstctl-signer/offline_pcas.go:265` | i is a slice index bounded by the 4 MiB input (CWE-190). |
 | `deploy/helm/helm_test.go:1805` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `ee/auditcompliance/retention.go:281` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
+| `ee/billing/issuance_counters.go:62` | the remainder is below n, which is an int (CWE-190) |
+| `ee/billing/tickets.go:227` | the remainder is below len(pairs), which is an int (CWE-190) |
 | `ee/enterpriseauth/ntlm_test.go:43` | test fixture values are a few bytes long (CWE-190) |
 | `ee/enterpriseauth/ntlm_test.go:67` | the test response is far below 64 KiB (CWE-190) |
 | `ee/enterpriseauth/ntlm_test.go:68` | the test response is far below 64 KiB (CWE-190) |
@@ -2585,7 +2589,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (877 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (878 sites)
 
 | Location | Reason |
 |---|---|
@@ -2910,6 +2914,7 @@ not this file.
 | `internal/agent/sshtrust/sshd_live_test.go:99` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/agent/sshtrust/sshd_live_test.go:149` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/agent/sshtrust/sshd_live_test.go:279` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/agentid/api/c0022_core_routes_test.go:25` | test reads this package's own source files (CWE-22) |
 | `internal/agentid/delegation/reachtruststore.go:81` | signer-owned floor and validated key ID; open only to fsync the published directory |
 | `internal/agentid/orchestrator/reachability_key.go:223` | configured control-plane key directory; open only to fsync the sealed-key publication |
 | `internal/api/backpressure_errors_test.go:88` | reads this package's own sources in a test (CWE-22) |
@@ -4107,11 +4112,12 @@ not this file.
 | `internal/server/vault_dynamic_credentials_cloud_test.go:181` | test calls the cluster its runner named (CWE-918) |
 | `tools/dodcensus/proof/launched.go:1902` | developer tool calling the endpoint it was pointed at (CWE-918) |
 
-### G705 — CWE-79 Cross-site scripting (taint) (43 sites)
+### G705 — CWE-79 Cross-site scripting (taint) (44 sites)
 
 | Location | Reason |
 |---|---|
 | `ee/provider/reports.go:112` | the exact signed JSON report, sent as an application/json attachment that is never rendered as HTML (CWE-79) |
+| `internal/agent/relay/plugin_redaction_c0261_test.go:27` | test appliance reflecting fixed fixture values (CWE-79) |
 | `internal/ca/letsencrypt/acmefake/acmefake.go:404` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/ca/letsencrypt/acmefake/acmefake.go:558` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/ca/letsencrypt/acmefake/acmefake.go:585` | test-support package compiled only into test binaries (CWE-79) |
