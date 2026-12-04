@@ -86,7 +86,7 @@ func (s *Server) recordDeployVerification(ctx context.Context, tenantID, agentNa
 	if err := s.appendEndpointVerificationWithEventID(ctx, tenantID, agentName, result.EndpointID, result.Transcript, result.Detail, eventID); err != nil {
 		return err
 	}
-	if count := result.Sessions; count != nil {
+	if count := result.Sessions; count != nil && listenerSessionsAdmissible(intent) {
 		// A245-L2: the host's count of its listener's sessions, admitted with
 		// the signed evidence above, is the revocation report's session proof.
 		var identityID *string
@@ -149,6 +149,15 @@ func deployIntentForVerificationReceipt(jobPayload []byte) (relay.DeployIntent, 
 		return direct, false
 	}
 	return relay.DeployIntent{}, false
+}
+
+// listenerSessionsAdmissible reports whether a host's count of its listener's
+// sessions can stand as session proof for this deploy (C0049). A count is taken
+// in the agent's own network namespace, so it says nothing when the listener
+// is not there: a Kubernetes Secret is served by an ingress the agent pod
+// cannot see. Such a count is dropped, and the report stays "not observed".
+func listenerSessionsAdmissible(intent relay.DeployIntent) bool {
+	return !strings.EqualFold(strings.TrimSpace(intent.Connector), relay.KubernetesSecretConnector)
 }
 
 // recordEndpointVerificationSweep ingests a relay's endpoint.verify report.
