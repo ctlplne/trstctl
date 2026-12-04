@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,6 +172,9 @@ func NewAWSSecretsManagerPusher(cfg AWSSecretsManagerConfig) (*AWSSecretsManager
 }
 
 func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []byte) error {
+	if err := p.ValidKey(key); err != nil {
+		return err
+	}
 	body, err := json.Marshal(struct {
 		Name               string `json:"Name"`
 		SecretBinary       []byte `json:"SecretBinary"`
@@ -740,6 +744,9 @@ func NewKubernetesPusher(cfg KubernetesConfig) (*KubernetesPusher, error) {
 }
 
 func (p *KubernetesPusher) Push(ctx context.Context, key string, value []byte) error {
+	if err := p.ValidKey(key); err != nil {
+		return err
+	}
 	collection := "/api/v1/namespaces/" + pathEscape(p.namespace) + "/secrets"
 	resource := collection + "/" + pathEscape(key)
 	resourceVersion := ""
@@ -1058,3 +1065,26 @@ func expect2xx(doer HTTPDoer, req *http.Request) error {
 }
 
 func pathEscape(v string) string { return url.PathEscape(v) }
+
+var (
+	secretsManagerNamePattern = regexp.MustCompile(`^[A-Za-z0-9/_+=.@-]{1,512}$`)
+	dns1123SubdomainPattern   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+)
+
+// ValidKey holds a Secrets Manager key to a secret name. A full ARN, which would
+// reach any secret the credential can write, is refused (N0107).
+func (p *AWSSecretsManagerPusher) ValidKey(key string) error {
+	if !secretsManagerNamePattern.MatchString(key) {
+		return errors.New("secretsync: aws secrets manager key must be a secret name of at most 512 characters from A-Z a-z 0-9 /_+=.@-, not an ARN")
+	}
+	return nil
+}
+
+// ValidKey holds a Kubernetes key to a DNS-1123 subdomain, the grammar of a
+// Secret name (N0107).
+func (p *KubernetesPusher) ValidKey(key string) error {
+	if len(key) == 0 || len(key) > 253 || !dns1123SubdomainPattern.MatchString(key) {
+		return errors.New("secretsync: kubernetes key must be a DNS-1123 subdomain of at most 253 characters")
+	}
+	return nil
+}
