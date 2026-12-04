@@ -216,12 +216,9 @@ export function ChangeSets() {
       const drafted = await api.draftChangeSet({ request: draftRequest });
       setJSON(JSON.stringify(drafted.change_set, null, 2));
       setMode("json");
-      if (drafted.plan) {
-        setReviewed({ set: drafted.change_set, plan: drafted.plan, fingerprint: JSON.stringify(drafted.change_set) });
-      } else {
-        setReviewed(null);
-        setMessage(t("changes.draft.refused", { reason: drafted.refused ?? "" }));
-      }
+      // C0318: a draft is never pre-marked as reviewed; the operator plans it.
+      setReviewed(null);
+      setMessage(drafted.plan ? t("changes.draft.review") : t("changes.draft.refused", { reason: drafted.refused ?? "" }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {

@@ -177,6 +177,12 @@ describe("A248 reviewed change sets in the console", () => {
     await waitFor(() => expect(apiMock.draftChangeSet).toHaveBeenCalledWith({ request: "onboard billing" }));
     const json = (await screen.findByLabelText("Change set (JSON)")) as HTMLTextAreaElement;
     expect(JSON.parse(json.value)).toEqual(onboardBilling);
+    // C0318: the draft arrives unreviewed; applying waits for an explicit plan.
+    expect(await screen.findByText(/Press Plan to review/)).toBeInTheDocument();
+    expect(screen.queryByText(/3 of 3 objects change/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply the reviewed plan" })).toBeDisabled();
+    apiMock.planChangeSet.mockResolvedValue(plan);
+    await user.click(screen.getByRole("button", { name: "Plan" }));
     expect(await screen.findByText(/3 of 3 objects change/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Apply the reviewed plan" }));
     await waitFor(() => expect(apiMock.applyChangeSet).toHaveBeenCalledWith({ change_set: onboardBilling, plan_digest: "sha256:plan" }));

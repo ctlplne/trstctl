@@ -39797,6 +39797,10 @@ export const messages = {
       "The model is sent your request and the tenant's names, never specs, configs, chains, emails or secrets. The draft is planned like any other and never applied here.",
     description: "Draft help text.",
   },
+  "changes.draft.review": {
+    defaultMessage: "The model drafted this change set. Press Plan to review what applying it would do; nothing can be applied until you do.",
+    description: "Shown after a draft; the draft is not pre-reviewed.",
+  },
   "changes.draft.refused": { defaultMessage: "The draft does not plan: {reason}", description: "Shown when a drafted set is refused by the plan." },
   "changes.plan.title": { defaultMessage: "Plan", description: "Plan section heading." },
   "changes.plan.summary": { defaultMessage: "{changes} of {total} objects change. Plan {plan}; intent {intent}.", description: "Plan summary with digests." },
