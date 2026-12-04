@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -1530,7 +1531,18 @@ func providerDatabaseError(err error) bool {
 	if errors.As(err, &pgErr) {
 		return true
 	}
-	return strings.Contains(err.Error(), "SQLSTATE")
+	if strings.Contains(err.Error(), "SQLSTATE") {
+		return true
+	}
+	// C0228: datastore and network failures wrapped without a SQLSTATE (pool,
+	// transaction setup, dial) are internal diagnostics as well.
+	var netErr net.Error
+	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	text := err.Error()
+	return strings.HasPrefix(text, "store: ") || strings.HasPrefix(text, "orchestrator: ") ||
+		strings.Contains(text, "connection refused") || strings.Contains(text, "dial tcp")
 }
 
 func retryAfterSeconds(err error) int {
