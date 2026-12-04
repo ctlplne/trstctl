@@ -23,6 +23,21 @@ class EntryModeTest(unittest.TestCase):
                 self.assertEqual(managed_keys.State._mode(entry_id), mode, entry_id)
 
 
+class KeyIdIsNeverAPathTest(unittest.TestCase):
+    """N0293: a requested key id cannot name a file outside the emulator root."""
+
+    def test_path_shaped_key_ids_are_refused_before_any_file_is_written(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trstctl-key-id-test-") as raw:
+            root = Path(raw) / "root"
+            root.mkdir()
+            state = managed_keys.State("hsm_kms.gcp_kms", root)
+            for key_id in ("../escaped", str(Path(raw) / "absolute"), "a/b", "", "x" * 64, "dot.name", "sp ace"):
+                with self.assertRaises(ValueError, msg=key_id):
+                    state.create_named(key_id)
+            self.assertEqual(sorted(p.name for p in Path(raw).rglob("*")), ["root"])
+            self.assertEqual(state.create_count, 0)
+
+
 class AzureDeletedKeyReadbackTest(unittest.TestCase):
     def test_soft_deleted_key_has_authenticated_dates_and_active_key_absent(self) -> None:
         with tempfile.TemporaryDirectory(prefix="trstctl-azure-deleted-test-") as raw:
