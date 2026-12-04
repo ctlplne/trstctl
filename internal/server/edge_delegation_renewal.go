@@ -199,7 +199,7 @@ func (s *edgeDelegationService) RenewDelegation(ctx context.Context, tenantID st
 		if rows[i].RenewedFrom != "" {
 			renewedBy[rows[i].RenewedFrom] = rows[i].ID
 		}
-		if strings.EqualFold(strings.TrimSpace(rows[i].Host), strings.TrimSpace(r.host)) && serial != "" && normalizeEdgeSerial(rows[i].Serial) == serial {
+		if strings.TrimSpace(rows[i].Host) == strings.TrimSpace(r.host) && serial != "" && normalizeEdgeSerial(rows[i].Serial) == serial {
 			current = &rows[i]
 		}
 	}

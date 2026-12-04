@@ -75,6 +75,7 @@ func TestServedGatewayKeepsTheSSHCredentialFromTheClientA254(t *testing.T) {
 	var deps Deps
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleGateway}, []string{relay.KindAccessGatewaySession}, func(d *Deps) {
 		d.Protocols.SSH = config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}
+		d.Protocols.SSHUserPrincipals = []string{"alice"}
 		d.PAM = PAMConfig{Enabled: true, DefaultTTL: time.Minute, MaxTTL: 3 * time.Minute, ExpiryInterval: 50 * time.Millisecond,
 			Attestors: []attest.Attestor{servedPAMAttestor{}}}
 		deps = *d

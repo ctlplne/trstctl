@@ -94,7 +94,9 @@ func (s *Server) reconcileEdgeJournal(ctx context.Context, tenantID, host string
 	}
 	var candidates []candidate
 	for _, d := range delegations {
-		if !strings.EqualFold(strings.TrimSpace(d.Host), strings.TrimSpace(host)) {
+		// C0414: an agent's identity is case-sensitive, so the delegation's
+		// host must be exactly the calling agent's name.
+		if strings.TrimSpace(d.Host) != strings.TrimSpace(host) {
 			continue
 		}
 		der, err := firstCertDER(d.CertificatePEM)
