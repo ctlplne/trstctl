@@ -348,6 +348,8 @@ var TenantScopedTables = []string{
 	"certificate_key_vault_disables",
 	// M4: single-use records of machine login tokens.
 	"machine_credential_replays",
+	// C0093: static attestation proof bindings.
+	"attested_proof_bindings",
 	// P15-L7: shared ACME nonces and finalize claims (tenant rows, no
 	// foreign keys).
 	"acme_nonces", "acme_finalize_claims",

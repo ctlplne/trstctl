@@ -34,6 +34,9 @@ type AttestedConfig struct {
 	// Principals derives the certificate principals from the verified identity.
 	// If nil, the attestation subject is used as the sole principal.
 	Principals func(attest.Attestation) []string
+	// BeforeSign, when set, runs after the proof is verified and the
+	// principals are admitted and before the CA signs; an error mints nothing.
+	BeforeSign func(ctx context.Context, att attest.Attestation, subjectPublicKey []byte) error
 	Audit      auditsink.Auditor
 }
 
@@ -117,6 +120,11 @@ func (i *AttestedUserCertIssuer) Issue(ctx context.Context, req AttestedRequest)
 	keyID := req.KeyID
 	if keyID == "" {
 		keyID = att.Subject
+	}
+	if i.cfg.BeforeSign != nil {
+		if err := i.cfg.BeforeSign(ctx, att, req.SubjectPublicKey); err != nil {
+			return Issued{}, attest.Attestation{}, err
+		}
 	}
 	iss, err := i.cfg.CA.IssueUserCert(ctx, i.cfg.Profile, IssueRequest{
 		SubjectPublicKey: req.SubjectPublicKey,

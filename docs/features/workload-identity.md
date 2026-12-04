@@ -881,6 +881,17 @@ evaluates policy before signing, mints a short-lived X.509-SVID through the isol
 signer, records `certificate.recorded`, and projects the agent-to-credential edge into
 the graph. Denies emit `agent.identity.refused` and return no credential.
 
+An AWS or Azure instance document and the current TPM quote envelope carry no expiry
+and no fresh challenge, so anyone who copied one could present it again. For these
+three methods (`aws_iid`, `azure_imds`, `tpm`) the broker binds each attested workload
+to the first public key its proof is used with: the workload keeps minting with that
+key, and the same proof with any other key is refused and mints nothing. Keep one
+key per instance for these methods. Rotating the method's trust source
+(`POST /api/v1/workloads/attester-trust-sources/{id}/rotate`) clears its bindings, and
+each workload binds again on its next request. Token methods (`k8s_sat`, `gcp_iit`,
+OIDC) expire on their own and are not bound. The first presenter wins, so issue to a
+new workload before its instance document can be read by anything else.
+
 #### Broker review and safety boundaries
 
 `POST /api/v1/broker/agent-identities/preview` and

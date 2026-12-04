@@ -553,6 +553,10 @@ func (s *agentBrokerService) sign(tenantID, agentID string, authorize func(conte
 		if err := refuseCompromisedPublicKey(ctx, s.store, tenantID, pubDER); err != nil {
 			return nil, err
 		}
+		// C0093: a static proof mints only for the key its workload first used.
+		if err := bindStaticAttestedProof(ctx, s.store, tenantID, "broker", att, pubDER); err != nil {
+			return nil, err
+		}
 		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl)
 	}
 }

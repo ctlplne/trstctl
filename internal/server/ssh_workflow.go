@@ -668,6 +668,10 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 		},
 		TTL:   plan.effectiveTTL,
 		Audit: attestedIssuanceAuditor(s.eventLogForSSHWorkflow()),
+		// C0093: a static proof mints only for the key its workload first used.
+		BeforeSign: func(ctx context.Context, att attest.Attestation, publicKey []byte) error {
+			return bindStaticAttestedProof(ctx, s.store, tenantID, "ssh", att, publicKey)
+		},
 	})
 	if err != nil {
 		return api.SSHAttestedUserCert{}, fmt.Errorf("%w: %v", api.ErrSSHWorkflowInvalid, err)

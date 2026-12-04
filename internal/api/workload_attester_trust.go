@@ -340,6 +340,11 @@ func (a *API) rotateWorkloadAttesterTrustSource(w http.ResponseWriter, r *http.R
 			projections.EventWorkloadAttesterTrustSourceRotated, payload, store.WorkloadAttesterTrustCommand{}); err != nil {
 			return 0, nil, err
 		}
+		// C0093: a rotation starts the method's workloads afresh, so each
+		// binds its static proof to the key it presents next.
+		if _, err := a.store.ReleaseAttestedProofBindings(ctx, tenantID, existing.Method); err != nil {
+			return 0, nil, err
+		}
 		rec, err := a.store.GetWorkloadAttesterTrustSource(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, err

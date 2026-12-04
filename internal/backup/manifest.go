@@ -241,6 +241,9 @@ var RecoveredFromPostgresBackup = []string{
 	// M4: single-use records of machine login tokens. A restore without them
 	// would re-admit a still-valid oidc/jwt token once, so the dump carries them.
 	"machine_credential_replays",
+	// C0093: the first-key bindings of static attestation proofs. A restore
+	// without them would let a copied proof bind a new key.
+	"attested_proof_bindings",
 	// N8: the Slack app's single-use install states and link codes, for the
 	// same reason.
 	"slack_one_time_codes",

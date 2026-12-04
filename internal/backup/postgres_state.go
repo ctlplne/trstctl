@@ -1564,6 +1564,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// M4: single-use records of machine login tokens (tenant rows, no
 		// foreign keys).
 		"machine_credential_replays",
+		// C0093: static attestation proof bindings (tenant rows, no foreign keys).
+		"attested_proof_bindings",
 		// N8: the Slack app's single-use codes (tenant rows, no foreign keys).
 		"slack_one_time_codes",
 	}
