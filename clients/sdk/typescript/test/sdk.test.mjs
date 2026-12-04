@@ -253,3 +253,11 @@ test("N0080 secret names with dot, empty or control segments are refused before 
     await assert.rejects(client.deleteSecret(bad), /secret name has an empty, dot/, bad);
   }
 });
+
+test("N0013 an id that is a dot segment is refused before any request", async () => {
+  const { TrstctlClient } = await loadSdk();
+  const client = new TrstctlClient({ baseUrl: "http://127.0.0.1:9", token: "t", tenant: "t1" });
+  for (const bad of ["..", ".", "", "a\\b"]) {
+    await assert.rejects(client.getIdentity(bad), /id is empty or a dot segment/, JSON.stringify(bad));
+  }
+});

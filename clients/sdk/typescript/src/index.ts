@@ -287,8 +287,8 @@ export class TrstctlClient {
   createIdentity(req: IdentityRequest, idempotencyKey?: string): Promise<Identity> {
     return this.request<Identity>("/api/v1/identities", { method: "POST", body: req, idempotencyKey });
   }
-  getIdentity(id: string): Promise<Identity> {
-    return this.request<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`);
+  async getIdentity(id: string): Promise<Identity> {
+    return await this.request<Identity>(`/api/v1/identities/${pathID(id)}`);
   }
   listIdentities(opts: ListOptions = {}): Promise<IdentityList> {
     return this.request<IdentityList>("/api/v1/identities", { query: { limit: opts.limit, cursor: opts.cursor } });
@@ -297,9 +297,9 @@ export class TrstctlClient {
     return this.paginate<Identity>("/api/v1/identities", opts);
   }
   /** transitionIdentity moves an identity to a new lifecycle state. */
-  transitionIdentity(id: string, to: TransitionTo, reason?: string, idempotencyKey?: string): Promise<Identity> {
+  async transitionIdentity(id: string, to: TransitionTo, reason?: string, idempotencyKey?: string): Promise<Identity> {
     const body: TransitionRequest = { to, ...(reason ? { reason } : {}) };
-    return this.request<Identity>(`/api/v1/identities/${encodeURIComponent(id)}/transitions`, {
+    return await this.request<Identity>(`/api/v1/identities/${pathID(id)}/transitions`, {
       method: "POST",
       body,
       idempotencyKey,
@@ -307,22 +307,22 @@ export class TrstctlClient {
   }
 
   /** Effect-free review of exact CA records and the currently served host leaf. */
-  previewKeyCompromise(identityId: string, targetId: string): Promise<KeyCompromisePlan> {
-    return this.request<KeyCompromisePlan>(`/api/v1/identities/${encodeURIComponent(identityId)}/compromise/preview`, {
+  async previewKeyCompromise(identityId: string, targetId: string): Promise<KeyCompromisePlan> {
+    return await this.request<KeyCompromisePlan>(`/api/v1/identities/${pathID(identityId)}/compromise/preview`, {
       method: "POST", body: { target_id: targetId },
     });
   }
 
   /** Queue separate CA and host effects from the complete reviewed bindings. */
-  executeKeyCompromise(identityId: string, reviewed: KeyCompromiseExecutionRequest, idempotencyKey: string): Promise<KeyCompromiseResult> {
-    return this.request<KeyCompromiseResult>(`/api/v1/identities/${encodeURIComponent(identityId)}/compromise`, {
+  async executeKeyCompromise(identityId: string, reviewed: KeyCompromiseExecutionRequest, idempotencyKey: string): Promise<KeyCompromiseResult> {
+    return await this.request<KeyCompromiseResult>(`/api/v1/identities/${pathID(identityId)}/compromise`, {
       method: "POST", body: reviewed, idempotencyKey,
     });
   }
 
   /** Read both effects by the original request key; acceptance is not proof. */
-  keyCompromiseStatus(identityId: string, requestKey: string): Promise<KeyCompromiseResult> {
-    return this.request<KeyCompromiseResult>(`/api/v1/identities/${encodeURIComponent(identityId)}/compromise`, {
+  async keyCompromiseStatus(identityId: string, requestKey: string): Promise<KeyCompromiseResult> {
+    return await this.request<KeyCompromiseResult>(`/api/v1/identities/${pathID(identityId)}/compromise`, {
       query: { request_key: requestKey },
     });
   }
@@ -415,6 +415,14 @@ export class TrstctlClient {
 /** isProblem narrows an unknown error to a TrstctlProblem. */
 export function isProblem(err: unknown): err is TrstctlProblem {
   return err instanceof TrstctlProblem;
+}
+
+/** pathID escapes one path segment (an ID) and refuses '', '.' and '..', which fetch would collapse into another route (N0013). */
+function pathID(id: string): string {
+  if (id === "" || id === "." || id === ".." || id.includes("\\")) {
+    throw new Error("trstctl: id is empty or a dot segment");
+  }
+  return encodeURIComponent(id);
 }
 
 /** secretPath is a stored secret's route; each segment of a nested name is escaped. */
