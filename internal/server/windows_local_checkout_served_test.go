@@ -229,15 +229,24 @@ func TestServedWindowsLocalCheckoutRotatesOnHostA268(t *testing.T) {
 	}
 
 	// Not checked in: the deadline rotates it, as the next host generation.
-	_, credential, c = checkOut("a268-co-second", 60)
+	r, credential, c = checkOut("a268-co-second", 60)
 	if c.SecretVersion != 2 || !strings.Contains(credential, `"username":"Owned Admin"`) || strings.Contains(credential, "owned-fixture-password") {
 		t.Fatalf("the second reveal showed version %d", c.SecretVersion)
 	}
 	h.srv.pam.expireCheckouts(context.Background(), time.Now().Add(2*time.Minute))
-	expired, e := h.store.ListPAMCheckouts(ctx, h.tenant, 10)
-	if e != nil || len(expired) != 2 || expired[0].Status != "expired" || expired[0].RotationCommandID == "" {
-		t.Fatal("the deadline did not end the check-out with a rotation", e)
+	// Find this check-out by its own request: a shared harness tenant may hold
+	// check-outs from earlier tests or repeated runs.
+	listed, e := h.store.ListPAMCheckouts(ctx, h.tenant, 100)
+	var deadline store.PAMCheckout
+	for _, row := range listed {
+		if row.RequestID == r.RequestID {
+			deadline = row
+		}
 	}
+	if e != nil || deadline.Status != "expired" || deadline.RotationCommandID == "" {
+		t.Fatalf("the deadline did not end the check-out with a rotation: %v; check-out %+v", e, deadline)
+	}
+	expired := []store.PAMCheckout{deadline}
 	drain()
 	next, e := h.store.GetWindowsLocalRotation(ctx, h.tenant, expired[0].RotationCommandID)
 	if e != nil || next.Intent.PredecessorGenerationID != firstCommand {
