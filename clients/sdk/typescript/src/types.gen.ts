@@ -26334,6 +26334,8 @@ export interface components {
         };
         PrivacySubjectErasureRequest: {
             reason?: string;
+            /** @description request_fingerprint of the review this erasure was read from. Required by the erase route; the review echoes it in normalized_request. */
+            reviewed_fingerprint?: string;
             subject: string;
         };
         PrivacySubjectExport: {

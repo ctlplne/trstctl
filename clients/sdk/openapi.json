@@ -51042,6 +51042,10 @@
           "reason": {
             "type": "string"
           },
+          "reviewed_fingerprint": {
+            "description": "request_fingerprint of the review this erasure was read from. Required by the erase route; the review echoes it in normalized_request.",
+            "type": "string"
+          },
           "subject": {
             "type": "string"
           }

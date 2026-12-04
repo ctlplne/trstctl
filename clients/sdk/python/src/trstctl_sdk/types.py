@@ -14961,6 +14961,7 @@ PrivacySubjectErasureRequest = TypedDict(
     'PrivacySubjectErasureRequest',
     {
         'reason': str,
+        'reviewed_fingerprint': str,
         'subject': str,
     },
     total=False,
