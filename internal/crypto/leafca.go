@@ -159,6 +159,12 @@ type LeafProfile struct {
 	// violation, because a leaf it signs could never verify. Off by default so
 	// callers that manage validity themselves keep their exact semantics.
 	ClampTTLToIssuer bool
+
+	// MinRSABits and MinECBits are the subject-key size floors a bound
+	// certificate profile sets. Zero means the platform floor (RSA 2048, a
+	// 256-bit curve), which applies on every signing path (C0460).
+	MinRSABits int `json:"MinRSABits,omitempty"`
+	MinECBits  int `json:"MinECBits,omitempty"`
 }
 
 // KeyUsages is the backend-agnostic set of X.509 key-usage bits a leaf may carry,
@@ -313,6 +319,9 @@ func checkLeafRequest(caCert *x509.Certificate, csrDER []byte, ttl time.Duration
 	// A subject key that fails a structural weak-key check is refused before
 	// anything is signed, naming the check (owner decision, batch 11).
 	if err := RefuseWeakSubjectKey(csr.RawSubjectPublicKeyInfo); err != nil {
+		return nil, 0, newSubjectKeyRefusal(err)
+	}
+	if err := refuseSubjectKeyBelowFloor(csr.RawSubjectPublicKeyInfo, prof); err != nil {
 		return nil, 0, newSubjectKeyRefusal(err)
 	}
 	// Enforce the profile's constraints before signing (PKIGOV-002): an

@@ -3,10 +3,15 @@
 package crypto
 
 import (
+	"crypto/ecdsa"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"fmt"
 	"strings"
+
+	"trstctl.com/trstctl/internal/crypto/weakkey"
 )
 
 // ErrWeakKey marks the refusal of a key that fails one of the structural
@@ -76,6 +81,46 @@ func RefuseWeakSubjectKey(spkiDER []byte) error {
 	}
 	if err := RefuseWeakKey(PublicKey{DER: spkiDER}); err != nil {
 		return fmt.Errorf("subject key: %w", err)
+	}
+	return nil
+}
+
+// refuseSubjectKeyBelowFloor refuses an RSA or EC subject key under the size
+// floor, so every signing path has one even when no certificate profile is
+// bound (C0460). The floor is RSA 2048 and a 256-bit curve unless the bound
+// profile names its own (an explicit lower RSA floor is the owner-approved,
+// posture-flagged exception). A profile can only raise the effective floor
+// for a key class it names; it never needs this check to be skipped.
+func refuseSubjectKeyBelowFloor(spkiDER []byte, prof LeafProfile) error {
+	var spki opaquePublicKeyInfo
+	if rest, err := asn1.Unmarshal(spkiDER, &spki); err != nil || len(rest) != 0 {
+		return nil // RefuseWeakSubjectKey reports the parse failure
+	}
+	isRSA := spki.Algorithm.Algorithm.Equal(oidSubjectKeyRSA)
+	if !isRSA && !spki.Algorithm.Algorithm.Equal(oidSubjectKeyEC) {
+		return nil
+	}
+	pub, err := x509.ParsePKIXPublicKey(spkiDER)
+	if err != nil {
+		return nil
+	}
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		floor := weakkey.MinimumRSABits
+		if prof.MinRSABits > 0 {
+			floor = prof.MinRSABits
+		}
+		if bits := k.N.BitLen(); bits < floor {
+			return &WeakKeyError{Checks: []string{weakkey.CheckKeySize}, Reasons: fmt.Sprintf("RSA-%d is below the %d-bit minimum", bits, floor)}
+		}
+	case *ecdsa.PublicKey:
+		floor := weakkey.MinimumECBits
+		if prof.MinECBits > 0 {
+			floor = prof.MinECBits
+		}
+		if bits := k.Curve.Params().BitSize; bits < floor {
+			return &WeakKeyError{Checks: []string{weakkey.CheckKeySize}, Reasons: fmt.Sprintf("a %d-bit curve is below the %d-bit minimum", bits, floor)}
+		}
 	}
 	return nil
 }

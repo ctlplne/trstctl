@@ -589,6 +589,13 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 // LeafProfile applies the tenant policy to an issuer-specific signing template.
 func (prof CertificateProfile) LeafProfile(base crypto.LeafProfile, intendedEKUs []string) crypto.LeafProfile {
 	out := base
+	// The signer enforces the same subject-key floors the profile names (C0460).
+	if prof.MinRSABits > 0 {
+		out.MinRSABits = prof.MinRSABits
+	}
+	if prof.MinECDSABits > 0 {
+		out.MinECBits = prof.MinECDSABits
+	}
 	if prof.MaxValidity > 0 {
 		max := time.Duration(prof.MaxValidity)
 		if out.MaxValidity == 0 || max < out.MaxValidity {
