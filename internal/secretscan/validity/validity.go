@@ -225,8 +225,27 @@ var (
 // maxCheckedFile bounds what a check reads from the scanned tree.
 const maxCheckedFile = 4 << 20
 
+// FileReader reads a finding's file for a check. The bytes are shared and
+// read-only: the check neither modifies nor wipes them (M0062).
+type FileReader func(root, file string) ([]byte, error)
+
+type fileReaderKey struct{}
+
+// WithFileReader makes checks under ctx read a finding's file through read,
+// so a run that also matches the same file for other purposes reads it once.
+func WithFileReader(ctx context.Context, read FileReader) context.Context {
+	return context.WithValue(ctx, fileReaderKey{}, read)
+}
+
 // readNear returns the lines around line (1-based) of a file inside root.
-func readNear(root, file string, line, span int) ([]byte, error) {
+func readNear(ctx context.Context, root, file string, line, span int) ([]byte, error) {
+	if read, ok := ctx.Value(fileReaderKey{}).(FileReader); ok && read != nil {
+		data, err := read(root, file)
+		if err != nil {
+			return nil, err
+		}
+		return nearLines(data, line, span)
+	}
 	full := file
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(root, file)
@@ -243,24 +262,42 @@ func readNear(root, file string, line, span int) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxCheckedFile))
 	if err != nil {
+		secret.Wipe(data)
 		return nil, err
 	}
-	lines := bytes.Split(data, []byte("\n"))
-	from, to := line-1-span, line+span
+	defer secret.Wipe(data)
+	return nearLines(data, line, span)
+}
+
+// nearLines copies the lines around line (1-based) out of data, which it
+// neither modifies nor keeps.
+func nearLines(data []byte, line, span int) ([]byte, error) {
+	from, to := line-1-span, line+span // 0-based [from, to)
 	if from < 0 {
 		from = 0
 	}
-	if to > len(lines) {
-		to = len(lines)
+	pos := 0
+	for n := 0; n < from; n++ {
+		i := bytes.IndexByte(data[pos:], '\n')
+		if i < 0 {
+			return nil, errors.New("validity: the finding's line is not in the file")
+		}
+		pos += i + 1
 	}
-	if from >= to {
-		secret.Wipe(data)
+	start, end := pos, pos
+	for n := from; n < to; n++ {
+		i := bytes.IndexByte(data[pos:], '\n')
+		if i < 0 {
+			end = len(data)
+			break
+		}
+		end = pos + i
+		pos += i + 1
+	}
+	if start > end {
 		return nil, errors.New("validity: the finding's line is not in the file")
 	}
-	near := bytes.Join(lines[from:to], []byte("\n"))
-	out := append([]byte(nil), near...)
-	secret.Wipe(data)
-	return out, nil
+	return append([]byte(nil), data[start:end]...), nil
 }
 
 // AWSPair finds an access key ID and the 40-character secret beside it in
@@ -283,7 +320,7 @@ func AWSPair(text []byte) (string, []byte, bool) {
 // CheckAWSFinding checks the AWS key pair at a finding's file and line, read
 // from the scanned tree at root.
 func (c *Checker) CheckAWSFinding(ctx context.Context, root, file string, line int) Result {
-	near, err := readNear(root, file, line, 3)
+	near, err := readNear(ctx, root, file, line, 3)
 	if err != nil {
 		return c.result(ProviderAWS, StateUnchecked, "the finding's line could not be read")
 	}

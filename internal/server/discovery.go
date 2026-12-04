@@ -59,6 +59,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/scancollect"
 	"trstctl.com/trstctl/internal/secretscan"
+	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -1587,6 +1588,11 @@ func (d *issuanceDispatcher) executeSecretRepositoryDiscoveryRun(ctx context.Con
 		}
 		defer secretscan.WipeKnownValues(known)
 	}
+	// M0062: validity, leaked-credential and decoy matching share one read of
+	// each finding's file.
+	fileCache := secretscan.NewFileCache()
+	defer fileCache.Close()
+	checkCtx := validity.WithFileReader(ctx, fileCache.Read)
 	rep := netscan.Report{Targets: len(report.Findings)}
 	for _, f := range report.Findings {
 		f.RuleID = strings.TrimSpace(f.RuleID)
@@ -1613,15 +1619,15 @@ func (d *issuanceDispatcher) executeSecretRepositoryDiscoveryRun(ctx context.Con
 			"file":           f.File,
 			"line":           f.Line,
 		}
-		if checked := d.secretValidity(ctx, target.Path, f); checked != nil {
+		if checked := d.secretValidity(checkCtx, target.Path, f); checked != nil {
 			repoFields["validity"] = checked
 		}
 		// A172-L1: the same credential stored in a secret store shares this.
-		if c, ok := leakedCredential(target.Path, f); ok {
+		if c, ok := leakedCredentialFrom(fileCache, target.Path, f); ok {
 			repoFields["credential_fingerprint"], repoFields["credential_rule"] = c.Fingerprint, c.Rule
 		}
 		risk := 95
-		if decoy, ok := secretscan.MatchKnownValue(target.Path, f.File, f.Line, known); ok {
+		if decoy, ok := fileCache.MatchKnownValue(target.Path, f.File, f.Line, known); ok {
 			repoFields["known_decoy"] = map[string]string{"id": decoy.ID, "name": decoy.Name}
 			risk = secretscan.KnownDecoyRiskScore
 		}
@@ -1770,6 +1776,11 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 		}
 		defer secretscan.WipeKnownValues(known)
 	}
+	// M0062: validity, leaked-credential and decoy matching share one read of
+	// each finding's file.
+	fileCache := secretscan.NewFileCache()
+	defer fileCache.Close()
+	checkCtx := validity.WithFileReader(ctx, fileCache.Read)
 	rep := netscan.Report{Targets: len(report.Findings)}
 	for _, f := range report.Findings {
 		f.RuleID = strings.TrimSpace(f.RuleID)
@@ -1801,15 +1812,15 @@ func (d *issuanceDispatcher) executeThirdPartySecretDiscoveryRun(ctx context.Con
 		if cfg.Collect != nil {
 			fields["collected_items"], fields["collected_bytes"], fields["collection_truncated"] = collected.Items, collected.Bytes, collected.Truncated
 		}
-		if checked := d.secretValidity(ctx, scanPath, f); checked != nil {
+		if checked := d.secretValidity(checkCtx, scanPath, f); checked != nil {
 			fields["validity"] = checked
 		}
 		// A172-L1: the same credential stored in a secret store shares this.
-		if c, ok := leakedCredential(scanPath, f); ok {
+		if c, ok := leakedCredentialFrom(fileCache, scanPath, f); ok {
 			fields["credential_fingerprint"], fields["credential_rule"] = c.Fingerprint, c.Rule
 		}
 		risk := 95
-		if decoy, ok := secretscan.MatchKnownValue(scanPath, f.File, f.Line, known); ok {
+		if decoy, ok := fileCache.MatchKnownValue(scanPath, f.File, f.Line, known); ok {
 			fields["known_decoy"] = map[string]string{"id": decoy.ID, "name": decoy.Name}
 			risk = secretscan.KnownDecoyRiskScore
 		}

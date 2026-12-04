@@ -3,7 +3,6 @@
 package secretscan
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -49,43 +48,21 @@ func WipeKnownValues(known []KnownValue) {
 // MatchKnownValue reports which known value appears on a finding's line or
 // the lines beside it, read from the scanned tree without leaving it.
 func MatchKnownValue(root, file string, line int, known []KnownValue) (KnownValue, bool) {
-	if len(known) == 0 || line < 1 || strings.TrimSpace(root) == "" {
-		return KnownValue{}, false
-	}
-	text, err := readFindingContext(root, file, line, 1)
-	if err != nil {
-		return KnownValue{}, false
-	}
-	defer secret.Wipe(text)
-	for _, k := range known {
-		if len(k.Value) >= MinKnownValueBytes && bytes.Contains(text, k.Value) {
-			return k, true
-		}
-	}
-	return KnownValue{}, false
+	return (*FileCache)(nil).MatchKnownValue(root, file, line, known)
 }
 
-// readFindingContext reads span lines either side of line in file, a path
-// in or under root. The file is opened through root, so neither a relative
-// path nor a link leads out of the scanned tree.
-func readFindingContext(root, file string, line, span int) ([]byte, error) {
-	data, err := readScannedFile(root, file)
-	if err != nil {
-		return nil, err
-	}
-	defer secret.Wipe(data)
-	lines := bytes.Split(data, []byte("\n"))
+// contextLines returns span lines either side of line (1-based) of data as a
+// copy the caller wipes. It does not modify or keep data.
+func contextLines(data []byte, line, span int) ([]byte, error) {
 	from, to := line-1-span, line+span
 	if from < 0 {
 		from = 0
 	}
-	if to > len(lines) {
-		to = len(lines)
-	}
-	if from >= to {
+	start, end, _, ok := lineSpan(data, from+1, to)
+	if !ok || start > end {
 		return nil, errors.New("secretscan: the finding's line is not in the file")
 	}
-	return append([]byte(nil), bytes.Join(lines[from:to], []byte("\n"))...), nil
+	return append([]byte(nil), data[start:end]...), nil
 }
 
 // readScannedFile reads file, a path in or under root, through root (at most

@@ -128,7 +128,7 @@ func pickToken(text []byte, re *regexp.Regexp, column int) []byte {
 }
 
 func (c *Checker) checkTokenFinding(ctx context.Context, provider, root, file string, line, column int) Result {
-	near, err := readNear(root, file, line, 0)
+	near, err := readNear(ctx, root, file, line, 0)
 	if err != nil {
 		return c.result(provider, StateUnchecked, "the finding's line could not be read")
 	}
@@ -340,7 +340,7 @@ func AzureCredential(text []byte) (tenant, clientID string, ok bool) {
 }
 
 func (c *Checker) checkAzureFinding(ctx context.Context, root, file string, line, column int) Result {
-	own, err := readNear(root, file, line, 0)
+	own, err := readNear(ctx, root, file, line, 0)
 	if err != nil {
 		return c.result(ProviderAzure, StateUnchecked, "the finding's line could not be read")
 	}
@@ -350,7 +350,7 @@ func (c *Checker) checkAzureFinding(ctx context.Context, root, file string, line
 		return c.result(ProviderAzure, StateUnchecked, "no client secret on the finding's line")
 	}
 	defer secret.Wipe(clientSecret)
-	near, err := readNear(root, file, line, 6)
+	near, err := readNear(ctx, root, file, line, 6)
 	if err != nil {
 		return c.result(ProviderAzure, StateUnchecked, "the finding's line could not be read")
 	}
@@ -470,7 +470,7 @@ func GCPServiceAccountKey(text []byte) (email, keyID string, keyPEM []byte, ok b
 }
 
 func (c *Checker) checkGCPFinding(ctx context.Context, root, file string, line int) (Result, bool) {
-	near, err := readNear(root, file, line, 12)
+	near, err := readNear(ctx, root, file, line, 12)
 	if err != nil {
 		return Result{}, false
 	}

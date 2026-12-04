@@ -5,9 +5,6 @@ package secretscan
 import (
 	"bytes"
 	"errors"
-	"strings"
-
-	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 // A172-L1: a leaked secret whose value is one of the credential shapes a
@@ -28,14 +25,12 @@ type FindingLine struct {
 // path in or under root, opened through root so neither a relative path nor
 // a link leads out of the scanned tree.
 func ReadFindingLine(root, file string, line, following int) (FindingLine, error) {
-	if line < 1 || following < 0 || strings.TrimSpace(root) == "" {
-		return FindingLine{}, errors.New("secretscan: the finding names no line in a scanned tree")
-	}
-	data, err := readScannedFile(root, file)
-	if err != nil {
-		return FindingLine{}, err
-	}
-	defer secret.Wipe(data)
+	return (*FileCache)(nil).ReadFindingLine(root, file, line, following)
+}
+
+// findingLineIn is ReadFindingLine on bytes already read. It does not modify
+// or keep data.
+func findingLineIn(data []byte, line, following int) (FindingLine, error) {
 	start, end, lineEnd, ok := lineSpan(data, line, line+following)
 	if !ok {
 		return FindingLine{}, errors.New("secretscan: the finding's line is not in the file")

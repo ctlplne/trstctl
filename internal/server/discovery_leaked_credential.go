@@ -24,7 +24,13 @@ const leakedCredentialFollowingLines = 128
 // in history), holds no recognized credential, or holds several the
 // scanner's position cannot tell apart.
 func leakedCredential(root string, f secretscan.Finding) (cloudsecret.Credential, bool) {
-	line, err := secretscan.ReadFindingLine(root, f.File, f.Line, leakedCredentialFollowingLines)
+	return leakedCredentialFrom(nil, root, f)
+}
+
+// leakedCredentialFrom is leakedCredential reading the file through files, so
+// a run shares one read of each file with its other checks (M0062).
+func leakedCredentialFrom(files *secretscan.FileCache, root string, f secretscan.Finding) (cloudsecret.Credential, bool) {
+	line, err := files.ReadFindingLine(root, f.File, f.Line, leakedCredentialFollowingLines)
 	if err != nil {
 		return cloudsecret.Credential{}, false
 	}
