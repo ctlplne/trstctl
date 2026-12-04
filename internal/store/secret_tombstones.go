@@ -159,53 +159,77 @@ type PurgedDeletedSecret struct {
 // PurgeDeletedSecretsBefore removes, across tenants, at most limit tombstones
 // deleted before cutoff, with their sealed history (the deleted-secret retention
 // sweep, A236-L4). Each one is purged in its own tenant under the name's lock;
-// one a command or batch holds is skipped until a later pass. It returns what
-// it removed; the sweep calls it again on its next tick while any remain.
+// one a command or batch holds is skipped until a later pass, and a failing
+// one is recorded and passed over (C0522). It returns what it removed together
+// with the joined failures; the sweep calls it again on its next tick while any remain.
 func (s *Store) PurgeDeletedSecretsBefore(ctx context.Context, cutoff time.Time, limit int) ([]PurgedDeletedSecret, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := s.SystemPool().Query(ctx,
-		//trstctl:system-query — cross-tenant by design: the deleted-secret retention sweep finds every tenant's tombstones past the window. It reads tenant ids and names only; each purge then runs in its own tenant's transaction.
-		`SELECT tenant_id::text, name FROM secret_store_tombstones
-		  WHERE deleted_at < $1
-		  ORDER BY deleted_at
-		  LIMIT $2`, cutoff.UTC(), limit)
-	if err != nil {
-		return nil, err
-	}
-	var candidates []PurgedDeletedSecret
-	for rows.Next() {
-		var p PurgedDeletedSecret
-		if err := rows.Scan(&p.TenantID, &p.Name); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		candidates = append(candidates, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	var out []PurgedDeletedSecret
-	for _, p := range candidates {
-		var purged bool
-		err := s.WithTenant(ctx, p.TenantID, func(tx pgx.Tx) error {
-			var err error
-			purged, err = purgeDeletedSecretTx(ctx, tx, p.TenantID, p.Name, cutoff)
-			return err
-		})
-		if errors.Is(err, ErrApplicationSecretMutationInFlight) {
-			continue
+	var failures []error
+	// Keyset paging: a tombstone that is fenced or keeps failing is passed over,
+	// so the oldest rows cannot pin the window for every tenant (C0522).
+	var afterAt time.Time
+	var afterTenant, afterName string
+	first := true
+	for len(out) < limit {
+		type candidate struct {
+			PurgedDeletedSecret
+			deletedAt time.Time
 		}
+		rows, err := s.SystemPool().Query(ctx,
+			//trstctl:system-query — cross-tenant by design: the deleted-secret retention sweep finds every tenant's tombstones past the window. It reads tenant ids and names only; each purge then runs in its own tenant's transaction.
+			`SELECT tenant_id::text, name, deleted_at FROM secret_store_tombstones
+			  WHERE deleted_at < $1 AND ($3::boolean OR (deleted_at, tenant_id::text, name) > ($4, $5, $6))
+			  ORDER BY deleted_at, tenant_id::text, name
+			  LIMIT $2`, cutoff.UTC(), limit, first, afterAt.UTC(), afterTenant, afterName)
 		if err != nil {
-			return out, err
+			return out, errors.Join(append(failures, err)...)
 		}
-		if purged {
-			out = append(out, p)
+		var page []candidate
+		for rows.Next() {
+			var c candidate
+			if err := rows.Scan(&c.TenantID, &c.Name, &c.deletedAt); err != nil {
+				rows.Close()
+				return out, errors.Join(append(failures, err)...)
+			}
+			page = append(page, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, errors.Join(append(failures, err)...)
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, c := range page {
+			p := c.PurgedDeletedSecret
+			var purged bool
+			err := s.WithTenant(ctx, p.TenantID, func(tx pgx.Tx) error {
+				var err error
+				purged, err = purgeDeletedSecretTx(ctx, tx, p.TenantID, p.Name, cutoff)
+				return err
+			})
+			switch {
+			case errors.Is(err, ErrApplicationSecretMutationInFlight):
+			case err != nil:
+				// Keep going; the caller audits what was purged and sees the failures.
+				failures = append(failures, fmt.Errorf("purge deleted secret %s/%s: %w", p.TenantID, p.Name, err))
+			case purged:
+				out = append(out, p)
+			}
+			if len(out) >= limit {
+				break
+			}
+		}
+		last := page[len(page)-1]
+		afterAt, afterTenant, afterName, first = last.deletedAt, last.TenantID, last.Name, false
+		if len(page) < limit {
+			break
 		}
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // requireApplicationSecretTombstoneTx checks, under the name's lock, that the

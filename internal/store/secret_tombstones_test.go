@@ -286,3 +286,46 @@ func TestDeletedSecretPurgeWaitsForAnInFlightRestoreA236L4(t *testing.T) {
 		t.Fatalf("a refused restore left a fence: %v", err)
 	}
 }
+
+// C0522: a fenced oldest tombstone does not pin the sweep window.
+func TestC0522RetentionSweepPassesOverAFencedOldestTombstone(t *testing.T) {
+	s := newOperationApprovalStore(t)
+	ctx := context.Background()
+	epoch, err := s.ApplicationSecretTenantEpoch(ctx, tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Millisecond)
+	apply := func(name string, m store.ApplicationSecretMutation) {
+		t.Helper()
+		m.TenantID, m.TenantEpoch, m.Name = tenantA, epoch, name
+		m.EventID = googleuuid.NewString()
+		m.SemanticDigest, m.RequestBinding = strings.Repeat("a", 64), strings.Repeat("b", 64)
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplyApplicationSecretMutationTx(ctx, tx, m)
+		}); err != nil {
+			t.Fatalf("%s: %v", m.Action, err)
+		}
+	}
+	const older, newer = "c0522/older", "c0522/newer"
+	deletedOlder := base.Add(time.Second)
+	apply(older, store.ApplicationSecretMutation{Action: "create", ResultVersion: 1, Sealed: []byte("s1"), OccurredAt: base})
+	apply(older, store.ApplicationSecretMutation{Action: "delete", ExpectedVersion: 1, OccurredAt: deletedOlder})
+	apply(newer, store.ApplicationSecretMutation{Action: "create", ResultVersion: 1, Sealed: []byte("s2"), OccurredAt: base})
+	apply(newer, store.ApplicationSecretMutation{Action: "delete", ExpectedVersion: 1, OccurredAt: base.Add(time.Minute)})
+	if _, err := s.ClaimApplicationSecretMutationFence(ctx, store.ApplicationSecretMutationFence{
+		TenantID: tenantA, Name: older, Operation: "undelete", EventID: googleuuid.NewString(),
+		EventType: projections.EventApplicationSecretUndeleted, SchemaVersion: projections.ApplicationSecretMutationSchemaVersion,
+		RequestBinding: strings.Repeat("c", 64), Payload: []byte(`{"action":"undelete"}`),
+		Tombstone: &store.ApplicationSecretTombstoneRef{Version: 1, DeletedAt: deletedOlder},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	purged, err := s.PurgeDeletedSecretsBefore(ctx, time.Now().UTC().Add(time.Hour), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(purged) != 1 || purged[0].Name != newer {
+		t.Fatalf("purged = %+v, want only %s past the fenced oldest tombstone", purged, newer)
+	}
+}

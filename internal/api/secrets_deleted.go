@@ -285,5 +285,8 @@ func (a *API) auditDeletedSecretPurge(ctx context.Context, tenantID, name string
 	if err != nil {
 		return
 	}
-	_ = auditsink.Emit(ctx, a.secrets.be.Audit, nil, "secret.deleted_purged", tenantID, data)
+	// C0522: the delete is already committed, so a failed append is retried once.
+	if err := auditsink.Emit(ctx, a.secrets.be.Audit, nil, "secret.deleted_purged", tenantID, data); err != nil {
+		_ = auditsink.Emit(ctx, a.secrets.be.Audit, nil, "secret.deleted_purged", tenantID, data)
+	}
 }
