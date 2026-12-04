@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -44,8 +45,12 @@ func (p *Projector) queueTicketNoteTx(ctx context.Context, tx pgx.Tx, tenantID, 
 	intent := ticketintake.NoteIntent{Schedule: sched.Name, ConfigRevision: sched.ConfigRevision, NoteID: ticketintake.NoteID(tenantID, req.ID, decision),
 		InstanceURL: sched.InstanceURL, TokenRef: sched.TokenRef, SNTable: table, SourceRef: sysID,
 		Text: ticketNoteText(req.ID, req.Subject, decision, req.DecidedBy, req.DecisionReason)}
-	if ticketintake.ValidateNoteIntent(intent) != nil {
-		// A ticket ref or schedule that cannot carry a note gets none.
+	if verr := ticketintake.ValidateNoteIntent(intent); verr != nil {
+		// A ticket ref or schedule that cannot carry a note gets none. The
+		// decision still commits, and the gap is logged with ids only, not
+		// the note's text (M0025).
+		slog.Warn("ticket work note not queued: intent is invalid",
+			"tenant_id", tenantID, "request_id", req.ID, "decision", decision, "reason", verr.Error())
 		return nil
 	}
 	payload, err := json.Marshal(intent)
@@ -57,6 +62,9 @@ func (p *Projector) queueTicketNoteTx(ctx context.Context, tx pgx.Tx, tenantID, 
 
 // ticketNoteText is a decision as the ticket's work note says it.
 func ticketNoteText(requestID, subject, decision, decidedBy, reason string) string {
+	// The subject came from the ticket and the actor and reason from people:
+	// none may carry control characters or a planted note marker (M0025).
+	subject, decidedBy, reason = ticketintake.NoteSafeText(subject), ticketintake.NoteSafeText(decidedBy), ticketintake.NoteSafeText(reason)
 	text := ""
 	switch decision {
 	case "approved":

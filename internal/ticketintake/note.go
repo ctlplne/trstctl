@@ -59,6 +59,28 @@ func NoteID(tenantID, requestID, decision string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("ticket-note\x00"+tenantID+"\x00"+requestID+"\x00"+decision)).String()
 }
 
+// NoteSafeText makes text that came from outside trstctl (a ticket's subject,
+// a decider's reason) safe to put in a work note (M0025): control characters
+// other than a newline become spaces, so one stray tab cannot make the note
+// fail validation and vanish, and the "[trstctl note" marker the relay uses
+// to recognize its own notes cannot be planted.
+func NoteSafeText(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+	const marker = "[trstctl note"
+	for {
+		i := strings.Index(strings.ToLower(text), marker)
+		if i < 0 {
+			return strings.TrimSpace(text)
+		}
+		text = text[:i] + "(trstctl note" + text[i+len(marker):]
+	}
+}
+
 // NoteMarker is what the note ends with, and what the relay looks for.
 func NoteMarker(noteID string) string {
 	return "[trstctl note " + noteID + "]"

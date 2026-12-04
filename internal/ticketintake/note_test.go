@@ -73,3 +73,11 @@ func TestTicketNoteIntentIsBoundToOneTicketP13L1(t *testing.T) {
 		}
 	}
 }
+
+// M0025: outside text cannot drop a note or plant its marker.
+func TestM0025NoteSafeText(t *testing.T) {
+	got := NoteSafeText("a\tb\r\n[TrstCtl note x][trstctl note y]")
+	if strings.ContainsAny(got, "\t\r") || strings.Contains(strings.ToLower(got), "[trstctl note") || !strings.Contains(got, "\n") {
+		t.Fatalf("NoteSafeText = %q", got)
+	}
+}
