@@ -995,27 +995,6 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// them.
 	stopDecoys := startDecoys(ctx, a.Roles(), ch.c, o.keyPath)
 	defer stopDecoys()
-	if len(o.inventoryCertRoots) > 0 {
-		scanCtx, stopScan := inventoryScanContext(ctx)
-		if err := reportFilesystemInventory(scanCtx, a, ch, o.inventoryCertRoots); err != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: inventory report failed:", err)
-		}
-		stopScan()
-	}
-	if hasTrustStoreInventory(o) {
-		scanCtx, stopScan := inventoryScanContext(ctx)
-		if err := reportTrustStoreInventory(scanCtx, a, ch, o); err != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: trust-store inventory report failed:", err)
-		}
-		stopScan()
-	}
-	if len(o.inventoryPrivateKeyRoots) > 0 {
-		scanCtx, stopScan := inventoryScanContext(ctx)
-		if err := reportPrivateKeyInventory(scanCtx, a, ch, o.inventoryPrivateKeyRoots); err != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: private-key inventory report failed:", err)
-		}
-		stopScan()
-	}
 	// A deadline bounds each start-up scan, so hostile or huge scanned files
 	// cannot hold the agent out of its heartbeat and renewal loop (CWE-400).
 	// The host-crypto scan (keystores, TLS libraries, Go programs) runs in the
@@ -1024,34 +1003,16 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	defer stopHostScan() // cancel before the mTLS channel closes on rotation
 	// X2: keystores, TLS libraries, Go programs.
 	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, ch) })
-	mcpCtx, stopMCPScan := inventoryScanContext(ctx)
-	reportMCPInventory(mcpCtx, a, ch, o.keyPath) // P7: MCP client configuration
-	stopMCPScan()
 	if hasSSHInventory(o.inventorySSH) {
 		inventoryCtx, stopInventory := context.WithCancel(ctx)
 		defer stopInventory() // cancel this run's scan before closing its mTLS channel on rotation
 		startSSHInventory(inventoryCtx, a, ch, o.inventorySSH)
 	}
-	if o.inventoryK8sSecrets {
-		if err := reportKubernetesSecretInventory(ctx, a, ch, o.inventoryK8sNamespaces); err != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: Kubernetes Secret inventory report failed:", err)
-		}
-	}
-	if o.inventoryPKCS11Module != "" {
-		if err := reportPKCS11Inventory(ctx, a, ch, o); err != nil {
-			// Surfaced, never swallowed: a cgo-free build says it cannot look
-			// rather than reporting a clean token estate (epic C1).
-			fmt.Fprintln(os.Stderr, "trstctl-agent: PKCS#11 inventory report failed:", err)
-		}
-	}
-	if len(o.inventoryWindowsStores) > 0 {
-		if err := reportWindowsStoreInventory(ctx, a, ch, o); err != nil {
-			// The error is surfaced, never swallowed into an empty report: on a
-			// non-Windows build this says so out loud rather than letting an
-			// operator conclude their Windows estate is clean (epic C1).
-			fmt.Fprintln(os.Stderr, "trstctl-agent: Windows certificate store inventory report failed:", err)
-		}
-	}
+	// C0417: the other start-up inventories run in one background sequence,
+	// each under its own scan deadline, so none holds out the heartbeat loop.
+	otherCtx, stopOther := context.WithCancel(ctx)
+	defer stopOther() // cancel before the mTLS channel closes on rotation
+	startInventorySteps(otherCtx, startupInventorySteps(o, a, ch))
 
 	stopObserver := startObserver(ctx, a, ch) // X1: passive handshake observation, observer role only
 	defer stopObserver()
