@@ -78,3 +78,41 @@ func TestC0254CertificateCannotAdoptAnotherSecret(t *testing.T) {
 		t.Fatal("the existing Secret was overwritten")
 	}
 }
+
+// TestC0253RetryReusesIssuedCertificate pins that a retry after a failed
+// status update delivers the certificate already issued for the generation
+// instead of asking the CA for another one.
+func TestC0253RetryReusesIssuedCertificate(t *testing.T) {
+	baseSigner, _ := caSigner(t)
+	var signed atomic.Int64
+	signer := k8s.SignerFunc(func(ctx context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
+		signed.Add(1)
+		return baseSigner.Sign(ctx, csrDER, ttl)
+	})
+	api := newFakeIssuerAPI()
+	api.clusterIssuers = []map[string]any{trstctlClusterIssuer("trstctl")}
+	api.certificates = []map[string]any{trstctlCertificate("web", "apps", "web-tls")}
+	inner := api.handler()
+	var failures atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/certificates/") && strings.HasSuffix(r.URL.Path, "/status") && failures.Add(1) == 1 {
+			http.Error(w, `{"kind":"Status","code":500}`, http.StatusInternalServerError)
+			return
+		}
+		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/secrets/") {
+			r.Method = http.MethodPut // the shared fake stores a full object on PUT
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	controller := testIssuerController(t, k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl.com")
+	if _, err := controller.Reconcile(context.Background(), "apps"); err == nil {
+		t.Fatal("first Reconcile hid the failed status update")
+	}
+	if _, err := controller.Reconcile(context.Background(), "apps"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := signed.Load(); got != 1 {
+		t.Fatalf("the CA signed %d certificates across the retry, want 1", got)
+	}
+}

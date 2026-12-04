@@ -148,34 +148,47 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 		return time.Time{}, err
 	}
 
-	leafSigner, err := crypto.GenerateLockedKey(alg)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("k8s: generate key for trstctl Certificate %s: %w", name, err)
+	// C0253: a retry after a failed Secret write or status update reuses the
+	// certificate already issued for this generation instead of asking the CA
+	// for another one with a fresh key.
+	pkey := nativePendingKey(namespace, obj)
+	issuedPending, havePending := c.pending.get(pkey, time.Now())
+	if !havePending {
+		leafSigner, err := crypto.GenerateLockedKey(alg)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("k8s: generate key for trstctl Certificate %s: %w", name, err)
+		}
+		csrDER, err := crypto.CreateCertificateRequest(tmpl, leafSigner)
+		if err != nil {
+			leafSigner.Destroy()
+			return time.Time{}, fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
+		}
+		chainPEM, err := c.signer.Sign(ctx, csrDER, config.limitTTL(defaultCertificateTTL))
+		if err != nil {
+			leafSigner.Destroy()
+			return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)
+		}
+		if len(bytes.TrimSpace(chainPEM)) == 0 {
+			leafSigner.Destroy()
+			return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: empty certificate chain", name)
+		}
+		leaf, err := certinfo.Inspect(chainPEM)
+		if err != nil {
+			leafSigner.Destroy()
+			return time.Time{}, fmt.Errorf("k8s: read issued trstctl Certificate %s: %w", name, err)
+		}
+		issuedPending = c.pending.put(pkey, &nativePendingIssue{key: leafSigner, chain: chainPEM, notBefore: leaf.NotBefore, notAfter: leaf.NotAfter}, time.Now())
 	}
-	defer leafSigner.Destroy()
-	keyDER, err := leafSigner.PKCS8()
+	keyDER, err := issuedPending.key.PKCS8()
 	if err != nil {
+		c.pending.drop(pkey)
 		return time.Time{}, fmt.Errorf("k8s: export generated key for trstctl Certificate %s: %w", name, err)
 	}
 	defer secret.Wipe(keyDER)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	defer secret.Wipe(keyPEM)
-
-	csrDER, err := crypto.CreateCertificateRequest(tmpl, leafSigner)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("k8s: build CSR for trstctl Certificate %s: %w", name, err)
-	}
-	chainPEM, err := c.signer.Sign(ctx, csrDER, config.limitTTL(defaultCertificateTTL))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: %w", name, err)
-	}
-	if len(bytes.TrimSpace(chainPEM)) == 0 {
-		return time.Time{}, fmt.Errorf("k8s: sign trstctl Certificate %s: empty certificate chain", name)
-	}
-	leaf, err := certinfo.Inspect(chainPEM)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("k8s: read issued trstctl Certificate %s: %w", name, err)
-	}
+	chainPEM := issuedPending.chain
+	leaf := struct{ NotBefore, NotAfter time.Time }{issuedPending.notBefore, issuedPending.notAfter}
 
 	// Renew two thirds of the way through the validity left at issuance. The
 	// CA backdates NotBefore for clock skew, so measuring from NotBefore would
@@ -183,13 +196,18 @@ func (c *IssuerController) issueNativeCertificate(ctx context.Context, namespace
 	issuedAt := time.Now()
 	remaining := leaf.NotAfter.Sub(issuedAt)
 	if remaining <= 0 {
+		c.pending.drop(pkey)
 		return time.Time{}, fmt.Errorf("k8s: trstctl Certificate %s was issued already expired (notAfter %s)", name, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if err := dest.Install(ctx, destination.Credential{CertPEM: chainPEM, KeyPEM: keyPEM}); err != nil {
 		return time.Time{}, fmt.Errorf("k8s: install trstctl Certificate %s into Secret %s/%s: %w", name, namespace, secretName, err)
 	}
 	renewAt := issuedAt.Add(remaining * 2 / 3)
-	return renewAt, c.markNativeCertificateReady(ctx, namespace, obj, secretName, leaf.NotBefore, leaf.NotAfter, renewAt)
+	if err := c.markNativeCertificateReady(ctx, namespace, obj, secretName, leaf.NotBefore, leaf.NotAfter, renewAt); err != nil {
+		return renewAt, err
+	}
+	c.pending.drop(pkey)
+	return renewAt, nil
 }
 
 // nativeSecretDestination is the Secret a Certificate writes, owned by that

@@ -65,6 +65,8 @@ type IssuerController struct {
 	approver Approver
 	// csrRequesters, when non-nil, limits the approver to those requesters.
 	csrRequesters []string
+	// pending holds certificates issued but not yet delivered (C0253).
+	pending nativePendingStore
 }
 
 type issuerConfig struct {
