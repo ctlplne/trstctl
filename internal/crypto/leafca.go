@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha1" // #nosec G505 -- SHA-1 only for RFC 5280 4.2.1.2 method-1 Subject Key Identifier derivation (CWE-328)
 	"crypto/tls"
@@ -1016,6 +1017,21 @@ func VerifyLeafSignedByCA(leafDER, caDER []byte) error {
 		return fmt.Errorf("crypto: parse CA: %w", err)
 	}
 	return VerifyCertificateIssuedBy(leaf, ca)
+}
+
+// VerifyCertificateSelfSignature reports whether der carries a valid signature
+// by its own public key. Unlike VerifyLeafSignedByCA it does not require the
+// certificate to be a CA, so it also accepts a self-signed end-entity
+// certificate such as a protocol RA identity.
+func VerifyCertificateSelfSignature(der []byte) error {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return fmt.Errorf("crypto: parse certificate: %w", err)
+	}
+	if !bytes.Equal(cert.RawSubject, cert.RawIssuer) {
+		return errors.New("crypto: certificate is not self-issued")
+	}
+	return cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature)
 }
 
 // VerifyCertKeyMatchPEM reports whether a PEM certificate and a PEM private key form

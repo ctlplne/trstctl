@@ -107,7 +107,7 @@ func servedDiscoverSSCEPGetCACertFiles(basePath string, servedIssuerDER []byte) 
 			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s cannot verify digital signatures", path)
 		}
 		issuedByCA := crypto.VerifyLeafSignedByCA(der, servedIssuerDER) == nil
-		selfSigned := info.Subject == info.Issuer && crypto.VerifyLeafSignedByCA(der, der) == nil
+		selfSigned := info.Subject == info.Issuer && crypto.VerifyCertificateSelfSignature(der) == nil
 		if !issuedByCA && !selfSigned {
 			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s is neither served-issuer-bound nor self-signed", path)
 		}
