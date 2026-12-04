@@ -165,14 +165,9 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 		if err != nil {
 			return err
 		}
-		if _, _, err := log.Append(leaf); err != nil {
-			return err
-		}
+		log.AppendLeaf(leaf) // N0285: Prove signs the head once
 	}
-	index, _, err := log.Append(commitment)
-	if err != nil {
-		return err
-	}
+	index := log.AppendLeaf(commitment)
 	proof, err := log.Prove(index)
 	if err != nil {
 		return err

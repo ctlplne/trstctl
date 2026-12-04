@@ -595,9 +595,7 @@ func successorForPredecessor(ctx context.Context, repo *pcasstore.Repo, tenantID
 func transparencyHead(records []pcasstore.Record) (translog.STH, error) {
 	tlog := translog.New(nil)
 	for _, rec := range records {
-		if _, _, err := tlog.Append(rec.Encoded); err != nil {
-			return translog.STH{}, err
-		}
+		tlog.AppendLeaf(rec.Encoded) // N0285: one head at the end, not one per leaf
 	}
 	return tlog.Head()
 }

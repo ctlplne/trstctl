@@ -681,9 +681,7 @@ func (w *BreadthWorker) ensureRecoveryProof(ctx context.Context, tenantID, ident
 	}
 	log := translog.New(crypto.SignerFromDigestSigner(root))
 	for _, leaf := range leaves {
-		if _, _, err := log.Append(leaf); err != nil {
-			return err
-		}
+		log.AppendLeaf(leaf) // N0285: Prove signs the head once, not once per prior leaf
 	}
 	proof, err := log.Prove(index)
 	if err != nil {
