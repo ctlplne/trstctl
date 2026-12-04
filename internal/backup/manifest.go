@@ -370,6 +370,10 @@ var Ephemeral = []string{
 	// AN-2); a missing/corrupt snapshot degrades to a full Rebuild, never data loss —
 	// so it is not required for a correct restore.
 	"read_model_snapshots",
+	// C0489: where the decoy sign-in watcher stopped in each provider's server
+	// log. Without it the watcher reads the current log from its start, as it
+	// did before the cursor was saved; it is never needed for a correct restore.
+	"decoy_log_cursors",
 }
 
 // RecoveryClass names how a table is recovered in a disaster.

@@ -194,3 +194,34 @@ func TestC0489ReaderStayingBehindLeavesDecoysUnwatched(t *testing.T) {
 		t.Fatal("a reader behind for several reads still counts as watching")
 	}
 }
+
+type cursorDecoyProvider struct{ seen []dynsecret.DecoyLogCursor }
+
+func (*cursorDecoyProvider) Name() string { return "warehouse-pg" }
+func (*cursorDecoyProvider) Generate(context.Context, dynsecret.GenerateRequest) (dynsecret.Credential, error) {
+	return dynsecret.Credential{}, errors.New("generation is unavailable in this test")
+}
+func (*cursorDecoyProvider) Revoke(context.Context, string) error { return nil }
+func (*cursorDecoyProvider) DecoyAuthLogEnabled() bool            { return true }
+func (p *cursorDecoyProvider) DecoyFailedLogins(_ context.Context, cursor dynsecret.DecoyLogCursor, _ map[string]bool) ([]dynsecret.DecoyFailedLogin, dynsecret.DecoyLogCursor, error) {
+	p.seen = append(p.seen, cursor)
+	return nil, dynsecret.DecoyLogCursor{File: "log/postgresql.json", Offset: 4096}, nil
+}
+
+// C0489/N0183: the log read position is saved, so a restart resumes there
+// instead of reading the current log from offset 0 again.
+func TestC0489DecoyLogCursorSurvivesRestart(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.EnableSecretsAPI = true })
+	provider := &cursorDecoyProvider{}
+	decoys := []store.HoneyToken{{ID: "decoy", DBProviderID: provider.Name(), DBRole: "decoy_role"}}
+	if _, failed := h.srv.watchDecoyAuthLogs(t.Context(), h.tenant, decoys, []dynsecret.Provider{provider}); len(failed) != 0 {
+		t.Fatalf("first read failed: %v", failed)
+	}
+	h.srv.decoyAuthLogs = decoyAuthLogCursors{} // a restart forgets memory
+	if _, failed := h.srv.watchDecoyAuthLogs(t.Context(), h.tenant, decoys, []dynsecret.Provider{provider}); len(failed) != 0 {
+		t.Fatalf("second read failed: %v", failed)
+	}
+	if len(provider.seen) != 2 || provider.seen[0].Offset != 0 || provider.seen[1].Offset != 4096 || provider.seen[1].File != "log/postgresql.json" {
+		t.Fatalf("cursors given to the reader = %+v, want a second read resuming at 4096", provider.seen)
+	}
+}

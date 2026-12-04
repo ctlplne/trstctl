@@ -90,8 +90,8 @@ type decoyAuthLogReader interface {
 }
 
 // decoyAuthLogCursors remembers where each provider's log read stopped. It
-// starts at the beginning of the current log after a restart; a decoy is
-// triggered once, so a refusal read twice alerts once.
+// is saved per tenant and provider (decoy_log_cursors) and resumed after a
+// restart; a decoy is triggered once, so a refusal read twice alerts once.
 type decoyAuthLogCursors struct {
 	mu      sync.Mutex
 	cursors map[string]dynsecret.DecoyLogCursor
@@ -124,6 +124,47 @@ func (c *decoyAuthLogCursors) get(key string) dynsecret.DecoyLogCursor {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.cursors[key]
+}
+
+// has reports whether the cursor at key is already in memory.
+func (c *decoyAuthLogCursors) has(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.cursors[key]
+	return ok
+}
+
+// loadDecoyAuthLogCursor puts the saved cursor of a tenant's provider into
+// memory the first time this process reads it, so a restart or leader change
+// resumes where the last reader stopped (C0489). Without a saved row, or when
+// it cannot be read, the read starts at the beginning of the current log.
+func (s *Server) loadDecoyAuthLogCursor(ctx context.Context, key, tenantID, providerID string) {
+	if s.store == nil || s.decoyAuthLogs.has(key) {
+		return
+	}
+	saved, ok, err := s.store.DecoyLogCursor(ctx, tenantID, providerID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("decoy sign-in log cursor could not be loaded", slog.String("error", err.Error()))
+		}
+		return
+	}
+	if ok {
+		s.decoyAuthLogs.set(key, dynsecret.DecoyLogCursor{File: saved.File, Offset: saved.Offset})
+	}
+}
+
+// saveDecoyAuthLogCursor keeps the cursor in memory and, when it moved, in the
+// database.
+func (s *Server) saveDecoyAuthLogCursor(ctx context.Context, key, tenantID, providerID string, next dynsecret.DecoyLogCursor) {
+	prev := s.decoyAuthLogs.get(key)
+	s.decoyAuthLogs.set(key, next)
+	if s.store == nil || (prev.File == next.File && prev.Offset == next.Offset) {
+		return
+	}
+	if err := s.store.SaveDecoyLogCursor(ctx, tenantID, providerID, store.DecoyLogCursor{File: next.File, Offset: next.Offset}); err != nil && s.logger != nil {
+		s.logger.Warn("decoy sign-in log cursor could not be saved", slog.String("error", err.Error()))
+	}
 }
 
 func (c *decoyAuthLogCursors) set(key string, cursor dynsecret.DecoyLogCursor) {
@@ -184,6 +225,7 @@ func (s *Server) watchDecoyAuthLogs(ctx context.Context, tenantID string, decoys
 			byRole[decoy.DBRole] = decoy
 		}
 		key := tenantID + "/" + provider.Name()
+		s.loadDecoyAuthLogCursor(ctx, key, tenantID, provider.Name())
 		readCtx, cancel := decoyProviderReadContext(ctx)
 		refusals, next, err := reader.DecoyFailedLogins(readCtx, s.decoyAuthLogs.get(key), roles)
 		cancel()
@@ -208,7 +250,7 @@ func (s *Server) watchDecoyAuthLogs(ctx context.Context, tenantID string, decoys
 			}
 			triggered[decoy.ID] = true
 		}
-		s.decoyAuthLogs.set(key, next)
+		s.saveDecoyAuthLogCursor(ctx, key, tenantID, provider.Name(), next)
 		if s.decoyAuthLogs.noteBehind(key, next.Behind) >= decoyAuthLogBehindReads {
 			for _, decoy := range watched {
 				if !triggered[decoy.ID] && failed[decoy.ID] == nil {
