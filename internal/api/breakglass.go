@@ -15,6 +15,7 @@ import (
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/breakglass"
+	"trstctl.com/trstctl/internal/breakglass/quorum"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -611,6 +612,10 @@ func breakglassExecutionError(status int, err error) error {
 		return errStatus(status, "break-glass ceremony quorum not met")
 	case errors.Is(err, ErrBreakglassInvalidBundle):
 		return errStatus(status, "break-glass bundle did not verify")
+	case errors.Is(err, quorum.ErrNotSatisfied):
+		// The roster refusal is the caller's to fix; the approver's name stays
+		// in the server log.
+		return errStatus(status, "break-glass ceremony approvals do not satisfy the operator roster")
 	case store.IsNotFound(err):
 		return errStatus(http.StatusNotFound, "break-glass ceremony not found")
 	case strings.HasSuffix(err.Error(), breakglassTenantMismatchDetail):

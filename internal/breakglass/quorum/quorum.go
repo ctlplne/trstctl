@@ -6,7 +6,15 @@
 // event-log dependencies.
 package quorum
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrNotSatisfied marks an approval set that does not authorize the operation:
+// an approver outside the roster, or too few distinct approvers. Callers answer
+// it as a refused request, not as an internal failure.
+var ErrNotSatisfied = errors.New("breakglass: quorum not satisfied")
 
 // Quorum enforces m-of-n operator authorization.
 type Quorum struct {
@@ -28,7 +36,7 @@ func (q Quorum) Verify(approvals []string) error {
 	count := 0
 	for _, a := range approvals {
 		if !allowed[a] {
-			return fmt.Errorf("breakglass: %q is not an authorized break-glass operator", a)
+			return fmt.Errorf("%w: %q is not an authorized break-glass operator", ErrNotSatisfied, a)
 		}
 		if seen[a] {
 			continue
@@ -37,7 +45,7 @@ func (q Quorum) Verify(approvals []string) error {
 		count++
 	}
 	if count < q.Threshold {
-		return fmt.Errorf("breakglass: quorum not met (%d of %d required)", count, q.Threshold)
+		return fmt.Errorf("%w: %d of %d required approvals", ErrNotSatisfied, count, q.Threshold)
 	}
 	return nil
 }

@@ -147,6 +147,8 @@ func dodPQCBootstrapToken(t *testing.T, control *proof.ShippedProcess, directory
 	scopes := strings.Join([]string{
 		"certs:read", "certs:request", "certs:issue", "issuers:read",
 		"connectors:read", "connectors:write", "discovery:read", "discovery:write", "risk:read",
+		// A host_configs scan reads files on the control-plane host.
+		"egress:private",
 	}, ",")
 	token := control.CreateToken(directory, env, "token", "create", "--tenant", dodPQCTenant,
 		"--tenant-name", "DoD PQC", "--subject", "dod-pqc-operator", "--scopes", scopes)

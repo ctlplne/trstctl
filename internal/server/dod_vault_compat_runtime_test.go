@@ -98,6 +98,8 @@ func TestDODVaultCompatProductionAssembly(t *testing.T) {
 	token := dodSeedAPIToken(t, ctx, st, dodVaultCompatTenant, "dod-vault-client", []string{
 		string(authz.PolicyRead), string(authz.PolicyWrite), string(authz.KeysRead), string(authz.KeysWrite),
 		string(authz.SecretsRead), string(authz.SecretsWrite),
+		// Issuing through a PKI mount is certificate issuance.
+		string(authz.CertsIssue),
 	})
 	allowAll := `path "*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }`
 	dodVaultRequest(t, srv, token, http.MethodPut, "/v1/sys/policies/acl/api-token", map[string]any{"policy": allowAll}, http.StatusNoContent)
