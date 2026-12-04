@@ -1037,6 +1037,27 @@ func newRunTenantCustodyCore(
 		registry: registry, access: access, keyring: keyring}, nil
 }
 
+// wrapperTenantsFromConfig is the per-wrapper tenant allow-list an operator
+// configured (C0302). A wrapper with no list stays open to every tenant.
+func wrapperTenantsFromConfig(cfg config.Secrets) tenantseal.WrapperTenants {
+	policy := tenantseal.WrapperTenants{}
+	add := func(kind, id string, tenants []string) {
+		if len(tenants) > 0 {
+			policy[tenantseal.WrapperRef{Kind: kind, ID: id}] = append([]string(nil), tenants...)
+		}
+	}
+	for _, w := range cfg.TenantSealLocalWrappers {
+		add(tenantseal.WrapperKindLocalFile, w.ID, w.AllowedTenants)
+	}
+	for _, w := range cfg.TenantSealPKCS11Wrappers {
+		add(tenantseal.WrapperKindPKCS11, w.ID, w.AllowedTenants)
+	}
+	for _, w := range cfg.TenantSealKMSWrappers {
+		add(tenantseal.WrapperKindKMS, w.ID, w.AllowedTenants)
+	}
+	return policy
+}
+
 func runTenantCustodyFromCore(
 	cfg *config.Config, st *store.Store, log *events.Log, core *runTenantCustodyCore, auditKey *jose.SigningKey,
 ) (*tenantseal.ResultProtector, *tenantseal.ResultMigrator, *tenantseal.Lifecycle, tenantseal.Access, runDeploymentKEK, error) {
@@ -1054,6 +1075,7 @@ func runTenantCustodyFromCore(
 	if err != nil {
 		return nil, nil, nil, nil, runDeploymentKEK{}, fmt.Errorf("tenant key-domain lifecycle: %w", err)
 	}
+	lifecycle.SetWrapperTenants(wrapperTenantsFromConfig(cfg.Secrets))
 	// A198: the deployment KEK's served rotation runs over the same registry.
 	if ring, ok := core.keyring.(*tenantseal.DeploymentKeyring); ok {
 		settle, err := cfg.Secrets.KEKRotationSettleDuration()

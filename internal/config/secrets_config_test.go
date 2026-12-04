@@ -131,9 +131,9 @@ func TestTenantSealLocalWrapperEnvOverride(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if len(cfg.Secrets.TenantSealLocalWrappers) != 1 ||
-		cfg.Secrets.TenantSealLocalWrappers[0] != (config.TenantSealLocalWrapper{
-			ID: "operator-a", File: "/custody/operator-a.key",
-		}) {
+		cfg.Secrets.TenantSealLocalWrappers[0].ID != "operator-a" ||
+		cfg.Secrets.TenantSealLocalWrappers[0].File != "/custody/operator-a.key" ||
+		len(cfg.Secrets.TenantSealLocalWrappers[0].AllowedTenants) != 0 {
 		t.Fatalf("tenant seal wrappers = %#v", cfg.Secrets.TenantSealLocalWrappers)
 	}
 	if !cfg.Secrets.IdempotencyResultFleetReady {

@@ -3490,17 +3490,24 @@ type Transit struct {
 type TenantSealLocalWrapper struct {
 	ID   string `json:"id"`
 	File string `json:"file"`
+	// AllowedTenants lists the tenant IDs that may place their key domain
+	// under this wrapper (C0302). Empty leaves it open to every tenant.
+	AllowedTenants []string `json:"allowed_tenants,omitempty"`
 }
 
 // TenantSealPKCS11Wrapper names one wrapper the signer holds under an HSM key.
 type TenantSealPKCS11Wrapper struct {
 	ID string `json:"id"`
+	// AllowedTenants: as on a local wrapper (C0302).
+	AllowedTenants []string `json:"allowed_tenants,omitempty"`
 }
 
 // TenantSealKMSWrapper is one signer-held wrapper under a cloud KMS key
 // (OD-10).
 type TenantSealKMSWrapper struct {
 	ID string `json:"id"`
+	// AllowedTenants: as on a local wrapper (C0302).
+	AllowedTenants []string `json:"allowed_tenants,omitempty"`
 }
 
 // MachineAuthMethod configures one served workload-login method.
@@ -6252,6 +6259,25 @@ func agentPublicHostIsLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// validateWrapperAllowedTenants checks a wrapper's tenant allow-list (C0302):
+// canonical tenant UUIDs, each once.
+func validateWrapperAllowedTenants(field string, tenants []string) []error {
+	var errs []error
+	seen := make(map[string]struct{}, len(tenants))
+	for _, id := range tenants {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed == uuid.Nil || parsed.String() != id {
+			errs = append(errs, fmt.Errorf("%s.allowed_tenants entry %q must be a lower-case tenant UUID", field, id))
+			continue
+		}
+		if _, duplicate := seen[id]; duplicate {
+			errs = append(errs, fmt.Errorf("%s.allowed_tenants lists %q twice", field, id))
+		}
+		seen[id] = struct{}{}
+	}
+	return errs
+}
+
 func validateTenantSealLocalWrappers(wrappers []TenantSealLocalWrapper) []error {
 	var errs []error
 	seen := make(map[string]struct{}, len(wrappers))
@@ -6265,6 +6291,7 @@ func validateTenantSealLocalWrappers(wrappers []TenantSealLocalWrapper) []error 
 		if _, duplicate := seen[wrapper.ID]; duplicate && wrapper.ID != "" {
 			errs = append(errs, fmt.Errorf("secrets.tenant_seal_local_wrappers contains duplicate id %q", wrapper.ID))
 		}
+		errs = append(errs, validateWrapperAllowedTenants(fmt.Sprintf("secrets.tenant_seal_local_wrappers[%d]", index), wrapper.AllowedTenants)...)
 		seen[wrapper.ID] = struct{}{}
 	}
 	return errs
@@ -6280,6 +6307,7 @@ func validateTenantSealPKCS11Wrappers(wrappers []TenantSealPKCS11Wrapper) []erro
 		if _, duplicate := seen[wrapper.ID]; duplicate && wrapper.ID != "" {
 			errs = append(errs, fmt.Errorf("secrets.tenant_seal_pkcs11_wrappers contains duplicate id %q", wrapper.ID))
 		}
+		errs = append(errs, validateWrapperAllowedTenants(fmt.Sprintf("secrets.tenant_seal_pkcs11_wrappers[%d]", index), wrapper.AllowedTenants)...)
 		seen[wrapper.ID] = struct{}{}
 	}
 	return errs
@@ -6302,6 +6330,7 @@ func validateTenantSealKMSWrappers(wrappers []TenantSealKMSWrapper, pkcs11 []Ten
 		if _, duplicate := seen[wrapper.ID]; duplicate && wrapper.ID != "" {
 			errs = append(errs, fmt.Errorf("secrets.tenant_seal_kms_wrappers contains duplicate id %q", wrapper.ID))
 		}
+		errs = append(errs, validateWrapperAllowedTenants(fmt.Sprintf("secrets.tenant_seal_kms_wrappers[%d]", index), wrapper.AllowedTenants)...)
 		if _, both := hsm[wrapper.ID]; both && wrapper.ID != "" {
 			errs = append(errs, fmt.Errorf("secrets.tenant_seal_kms_wrappers id %q is also a pkcs11 wrapper; the signer names each wrapper once", wrapper.ID))
 		}

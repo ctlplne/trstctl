@@ -3770,6 +3770,11 @@
 
 ### Security
 
+- **A tenant key-domain wrapper can be limited to named tenants (C0302).** Each entry of
+  `secrets.tenant_seal_local_wrappers`, `tenant_seal_pkcs11_wrappers` and
+  `tenant_seal_kms_wrappers` takes an optional `allowed_tenants` list; a migrate or
+  rotate by another tenant is refused exactly like an unknown wrapper. Without the
+  list a wrapper stays open to every tenant.
 - **A copied instance document or TPM quote no longer mints for another key (C0093).** On
   the agent broker and SSH attested user-certificate routes, the `aws_iid`, `azure_imds`
   and `tpm` methods bind each attested workload to the first public key its proof is used

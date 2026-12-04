@@ -3063,6 +3063,23 @@ generation through its wrapper, and that generation's wrapped key stays in the
 tenant's event history. To retire a generation everywhere, rotate onto another
 wrapper and then retire the old wrapper's key or file.
 
+### Limiting a wrapper to named tenants
+
+Every wrapper in `secrets.tenant_seal_local_wrappers`,
+`secrets.tenant_seal_pkcs11_wrappers` and `secrets.tenant_seal_kms_wrappers` is open
+to every tenant by default: any tenant with `keys:write` can place its key domain
+under any configured wrapper. To keep a wrapper for particular customers, give it
+`allowed_tenants`, a list of tenant UUIDs:
+
+```json
+{"id": "customer-b", "file": "/run/custody/customer-b-wrapper",
+ "allowed_tenants": ["22222222-2222-4222-8222-222222222222"]}
+```
+
+A migrate or rotate by any other tenant that names the wrapper is refused with the
+same answer an unknown wrapper ID gets. The control plane enforces the list; the
+signer's own wrapper file is not tenant-aware.
+
 ### Rotating the deployment KEK
 
 The deployment KEK (`secrets.kek_file`) protects every stored credential of a
