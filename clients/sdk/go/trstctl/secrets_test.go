@@ -151,3 +151,35 @@ func TestUnquoteSecretMatchesEncodingJSON(t *testing.T) {
 		}
 	}
 }
+
+// N0077/N0080: a secret name with empty, dot, backslash or control segments is
+// refused before any request, and secret deletes never follow a redirect.
+func TestN0077SecretPathRejectsTraversal(t *testing.T) {
+	for _, bad := range []string{"../../access/api-tokens/x", "a/../b", "a/./b", "a//b", "/a", "a/", "a\\b", "a/b\x00", "."} {
+		if _, err := secretPath(bad); err == nil {
+			t.Fatalf("secretPath(%q) accepted", bad)
+		}
+	}
+	if p, err := secretPath("app/db password"); err != nil || p != "/api/v1/secrets/store/app/db%20password" {
+		t.Fatalf("secretPath = %q, %v", p, err)
+	}
+}
+
+func TestN0077DeleteSecretDoesNotFollowRedirect(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/other" {
+			t.Errorf("redirect was followed")
+		}
+		http.Redirect(w, r, "/other", http.StatusMovedPermanently)
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL}
+	if err := c.DeleteSecret(t.Context(), "a/b"); err == nil {
+		t.Fatal("redirect accepted as delete success")
+	}
+	if hits != 1 {
+		t.Fatalf("hits = %d", hits)
+	}
+}

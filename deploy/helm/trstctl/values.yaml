@@ -267,6 +267,10 @@ kek:
 # back to ReadWriteOnce only when you run a single replica. The sealed key never
 # leaves the signer's locked-down container (AN-4); RWX shares only the SEALED bytes
 # at rest, openable solely with the deployment KEK.
+# Size cap on the /tmp emptyDir (secret-repository clones, scratch files). A
+# runaway clone is evicted at this size instead of filling the node's disk.
+tmpSizeLimit: 4Gi
+
 persistence:
   enabled: true
   storageClass: ""

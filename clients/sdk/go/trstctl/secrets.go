@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -92,6 +93,9 @@ func secretPath(name string) (string, error) {
 	}
 	parts := strings.Split(name, "/")
 	for i, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\") || strings.IndexFunc(part, unicode.IsControl) >= 0 {
+			return "", errors.New("trstctl: secret name has an empty, dot, backslash or control segment")
+		}
 		parts[i] = url.PathEscape(part)
 	}
 	return "/api/v1/secrets/store/" + strings.Join(parts, "/"), nil
@@ -171,7 +175,7 @@ func (c *Client) DeleteSecretKeyed(ctx context.Context, name, idempotencyKey str
 	if err != nil {
 		return err
 	}
-	opts := requestOptions{idempotencyKey: idempotencyKey, expectedStatuses: []int{http.StatusNoContent}}
+	opts := requestOptions{idempotencyKey: idempotencyKey, expectedStatuses: []int{http.StatusNoContent}, noRedirect: true}
 	_, err = c.doStatus(ctx, http.MethodDelete, path, opts, nil)
 	return err
 }

@@ -3774,6 +3774,16 @@
 
 
 
+- The Go, Python, TypeScript and Java SDKs refuse a secret name with an empty, `.`, `..`, backslash or control segment before sending any request, and the Go SDK no longer follows a redirect on secret delete. (N0077, N0080)
+- Crypto-risk and crypto-readiness CSV exports neutralize a formula-looking segment after every `;` in a cell, not only at the start of the field. (C0424)
+- DKIM verification builds the signature-with-`b=`-removed header in linear time, so a header with many empty tags no longer costs quadratic CPU. (N0173)
+- A DNS-01 provider endpoint on a public host must use HTTPS; plain `http://` is accepted only for loopback or private addresses. (N0175)
+- ACME `newOrder` no longer puts the rate limiter's datastore error text in the problem detail. (N0226)
+- A `gcp_machine_identity` source accepts `ca_pem` only with `allow_private_endpoint` and never for `googleapis.com` endpoints. (N0130)
+- The MCP rate-limit key includes the tenant, so same-named principals in different tenants no longer share a budget. (C0310)
+- Transit data-operation audit payloads are built with JSON encoding, so a key name with control characters keeps its name in the audit record. (N0109)
+- Customer assurance report builds are limited to two concurrent audit-history replays per server and honor the request deadline while waiting. (N0112)
+- The Helm chart caps the `/tmp` emptyDir with `tmpSizeLimit` (default `4Gi`, above the 2 GiB repository clone limit). (N0244)
 - **Operator-visible hardening in relay, PAM sign-in, OAuth revoke, reconcile, dynamic secrets, graph, CA, orchestrator and succession (C0259, C0263, C0553, C0402, N0171, N0048, N0177, N0182, N0193, N0194, N0119, N0120, N0122, N0123, N0215, C0438, N0271).** A java-keystore `reload_action` cannot name a containment action, and post-deploy and adoption probes follow the agent egress policy. A host name resolving into a reserved range is reported blocked in discovery sweeps. PAM sign-in detection anchors sshd lines and fails on unreadable acceptance lines. OAuth revoke refuses dot segments and control characters. The XREC store view requires the internal CA's signature. Privileged-account discovery hides only issued principals, and a contained SQL Server user is made unable to sign in before its sessions are killed. The graph hides all restricted secret environments and no longer aliases agent ids. An external CA's unprofiled result must bind the request key, issue-result polling backs off, and DNS names with separators are refused. Edge delegation joins the CA dependency event set, privacy retention continues past a failing tenant, stale failed outbox circuits are forgotten, and the misissuance monitor reports every equivocation.
 - A retried dynamic secret request no longer returns the stored credential of a lease that has since passed its deadline; the retry is refused instead. (C0493)
 - `trstctl-license gen-key` now creates the private key as a new owner-only file and refuses an existing file or a link at that path. (C0201)

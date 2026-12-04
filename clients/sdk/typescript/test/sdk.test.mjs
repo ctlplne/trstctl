@@ -245,3 +245,11 @@ test("A250: secrets, PKI and revocation use the served routes, hold the key acro
   }
   await assert.rejects(client.revokeCertificates([], "superseded"), /no certificate IDs/);
 });
+
+test("N0080 secret names with dot, empty or control segments are refused before any request", async () => {
+  const { TrstctlClient } = await loadSdk();
+  const client = new TrstctlClient({ baseUrl: "http://127.0.0.1:9", token: "t", tenant: "t1" });
+  for (const bad of ["../../access/x", "a/../b", "a/./b", "a//b", "/a", "a/", "a\\b", "a/b\u0000", "."]) {
+    await assert.rejects(client.deleteSecret(bad), /secret name has an empty, dot/, bad);
+  }
+});

@@ -120,6 +120,16 @@ func jsonCell(value any) (string, error) {
 // a formula when an operator opens the CSV. Structured cells start with JSON
 // brackets/braces and retain exact machine-readable values.
 func spreadsheetSafe(value string) string {
+	// A spreadsheet whose list separator is ';' splits a cell at every ';', so
+	// each segment is neutralized, not only the first character of the field.
+	segments := strings.Split(value, ";")
+	for i, seg := range segments {
+		segments[i] = neutralizeFormula(seg)
+	}
+	return strings.Join(segments, ";")
+}
+
+func neutralizeFormula(value string) string {
 	trimmed := strings.TrimLeft(value, "\t\r\n ")
 	if trimmed == "" {
 		return value

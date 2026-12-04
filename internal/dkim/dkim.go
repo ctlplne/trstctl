@@ -349,7 +349,9 @@ func emptyB(raw []byte) []byte {
 	s := string(raw)
 	colon := strings.IndexByte(s, ':')
 	rest := s[colon+1:]
-	out := s[:colon+1]
+	var out strings.Builder
+	out.Grow(len(s))
+	out.WriteString(s[:colon+1])
 	for i := 0; i < len(rest); {
 		semi := strings.IndexByte(rest[i:], ';')
 		end := len(rest)
@@ -367,14 +369,14 @@ func emptyB(raw []byte) []byte {
 				}
 			}
 		}
-		out += part
+		out.WriteString(part)
 		if semi < 0 {
 			break
 		}
-		out += ";"
+		out.WriteByte(';')
 		i = end + 1
 	}
-	return []byte(out)
+	return []byte(out.String())
 }
 
 // canonicalHeader canonicalizes one field (RFC 6376 §3.4.1, §3.4.2).

@@ -275,7 +275,11 @@ public final class TrstctlClient {
 
   private static String secretPath(String name) {
     StringJoiner joiner = new StringJoiner("/");
-    for (String part : name.split("/", -1)) {
+    for (String part : name.strip().split("/", -1)) {
+      if (part.isEmpty() || part.equals(".") || part.equals("..") || part.indexOf('\\') >= 0
+          || part.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) {
+        throw new IllegalArgumentException("trstctl: secret name has an empty, dot, backslash or control segment");
+      }
       joiner.add(encode(part));
     }
     return joiner.toString();

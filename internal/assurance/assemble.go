@@ -5,6 +5,7 @@ package assurance
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/audit"
@@ -27,7 +28,14 @@ type Assembler struct {
 	// none.
 	Issuance func(ctx context.Context, tenantID string, cert store.Certificate) (IssuanceEvidence, error)
 	Now      func() time.Time
+
+	recentOnce sync.Once
+	recentSem  chan struct{}
 }
+
+// recentConcurrency bounds how many Recent builds replay the audit history at
+// once (N0112): each build runs up to PackLimit*2 history replays.
+const recentConcurrency = 2
 
 // Record builds one certificate's record. A certificate outside the tenant is
 // a not-found error.
@@ -57,6 +65,13 @@ func (a *Assembler) Record(ctx context.Context, tenantID, certificateID string) 
 // [from, through] — delivered, verified, renewed or revoked — newest first, at
 // most PackLimit, and whether there were more.
 func (a *Assembler) Recent(ctx context.Context, tenantID string, from, through time.Time) ([]Record, bool, error) {
+	a.recentOnce.Do(func() { a.recentSem = make(chan struct{}, recentConcurrency) })
+	select {
+	case a.recentSem <- struct{}{}:
+		defer func() { <-a.recentSem }()
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
 	ids, truncated, err := a.Store.ListAssuranceSubjects(ctx, tenantID, from, through, PackLimit)
 	if err != nil {
 		return nil, false, err

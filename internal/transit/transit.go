@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -854,7 +855,14 @@ func CiphertextVersion(ciphertext string) (int, error) {
 }
 
 func (k *Keyring) event(ctx context.Context, ev, name string) error {
-	return auditsink.Emit(ctx, k.audit, nil, ev, k.tenantID, []byte(fmt.Sprintf(`{"key":%q}`, name)))
+	// N0109: json.Marshal, not %q, so a key name with a control rune stays valid JSON.
+	payload, err := json.Marshal(struct {
+		Key string `json:"key"`
+	}{name})
+	if err != nil {
+		return err
+	}
+	return auditsink.Emit(ctx, k.audit, nil, ev, k.tenantID, payload)
 }
 
 func parseCT(s string) (int, []byte, error) {

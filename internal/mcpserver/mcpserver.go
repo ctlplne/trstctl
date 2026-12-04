@@ -334,7 +334,7 @@ func (s *Server) Call(ctx context.Context, caller, tenantID, tool, subject strin
 	if !ok {
 		return ToolResult{}, fmt.Errorf("mcpserver: unknown or non-read-only tool %q", tool)
 	}
-	if !s.rate.Allow(caller + "|" + tool) {
+	if !s.rate.Allow(s.tenantID + "|" + caller + "|" + tool) {
 		if err := auditsink.Emit(ctx, s.audit, nil, "mcp.tool.ratelimited", s.tenantID, []byte(fmt.Sprintf(`{"caller":%q,"tool":%q}`, caller, tool))); err != nil {
 			return ToolResult{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
 		}

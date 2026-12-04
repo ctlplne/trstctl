@@ -310,4 +310,8 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
 
 
 def _secret_path(name: str) -> str:
-    return "/".join(parse.quote(part, safe="") for part in name.split("/"))
+    parts = name.strip().split("/")
+    for part in parts:
+        if part in ("", ".", "..") or "\\" in part or any(ord(c) < 0x20 or ord(c) == 0x7F for c in part):
+            raise ValueError("trstctl: secret name has an empty, dot, backslash or control segment")
+    return "/".join(parse.quote(part, safe="") for part in parts)

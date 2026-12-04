@@ -421,5 +421,12 @@ export function isProblem(err: unknown): err is TrstctlProblem {
 function secretPath(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("trstctl: secret name is empty");
-  return "/api/v1/secrets/store/" + trimmed.split("/").map(encodeURIComponent).join("/");
+  const parts = trimmed.split("/");
+  for (const part of parts) {
+    // eslint-disable-next-line no-control-regex
+    if (part === "" || part === "." || part === ".." || part.includes("\\") || /[\u0000-\u001f\u007f]/.test(part)) {
+      throw new Error("trstctl: secret name has an empty, dot, backslash or control segment");
+    }
+  }
+  return "/api/v1/secrets/store/" + parts.map(encodeURIComponent).join("/");
 }

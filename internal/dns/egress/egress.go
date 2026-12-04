@@ -46,15 +46,29 @@ func Validate(provider string, raw json.RawMessage, opts netsec.SafeClientOption
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("dns-01 egress: endpoint must use HTTP or HTTPS")
 	}
+	// Provider credentials ride on these requests, so a public host must be
+	// reached over HTTPS. Plain http is for lab stand-ins only: a loopback or
+	// private IP literal (or localhost), still subject to the CIDR policy.
+	if u.Scheme == "http" && !labHost(u.Hostname()) {
+		return fmt.Errorf("dns-01 egress: endpoint must use HTTPS unless it is a loopback or private address")
+	}
 	// The static URL guard validates the host against the same CIDR policy.
-	// Actual HTTP/HTTPS scheme, resolved addresses and redirects are enforced
-	// by the guarded client at dial time.
+	// Resolved addresses and redirects are enforced by the guarded client at
+	// dial time.
 	check := *u
 	check.Scheme = "https"
 	if err := netsec.ValidatePublicHTTPSURLWithOptions(check.String(), opts); err != nil {
 		return fmt.Errorf("dns-01 egress: %w", err)
 	}
 	return nil
+}
+
+func labHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 func validateServer(server string, opts netsec.SafeClientOptions) error {

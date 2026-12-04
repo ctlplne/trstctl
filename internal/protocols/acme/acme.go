@@ -1399,7 +1399,9 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	if s.quota.MaxNewOrdersPerAccount > 0 && s.accountLimiter != nil {
 		allowed, retryAfter, err := s.accountLimiter.AllowNewOrder(r.Context(), s.stateTenantID, acct.url, s.quota.MaxNewOrdersPerAccount)
 		if err != nil {
-			s.problem(w, r, http.StatusInternalServerError, "serverInternal", err.Error())
+			// N0226: the limiter's store error (pool, tenant routing, SQLSTATE
+			// text) goes to the failure diagnosis, never the response body.
+			s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "the order rate limiter is unavailable", err)
 			return
 		}
 		if !allowed {

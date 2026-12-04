@@ -315,3 +315,13 @@ class RedirectTests(unittest.TestCase):
                                retry={"max_attempts": 1}, opener=urlrequest.build_opener())
         client.request("GET", "/api/v1/profiles")
         self.assertEqual(_Redirector.seen, [{"authorization": None, "tenant": None}])
+
+
+class SecretPathTests(unittest.TestCase):
+    def test_n0080_dot_segments_are_refused(self) -> None:
+        from trstctl_sdk.client import _secret_path
+
+        for bad in ("../../identities/x", "a/../b", "a/./b", "a//b", "/a", "a/", "a\\b", "a/b\x00", "."):
+            with self.assertRaises(ValueError, msg=bad):
+                _secret_path(bad)
+        self.assertEqual(_secret_path("app/db password"), "app/db%20password")
