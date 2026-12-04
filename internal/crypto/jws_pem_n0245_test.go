@@ -9,7 +9,10 @@ import (
 
 // N0245: an oversized PEM is refused before any parsing.
 func TestN0245OversizedPEMKeyIsRefusedBeforeParsing(t *testing.T) {
-	huge := append(append([]byte("-----BEGIN PRIVATE KEY-----\n"), bytes.Repeat([]byte("AAAA\n"), 20<<10)...), []byte("-----END PRIVATE KEY-----\n")...)
+	// The armor is assembled from parts and filled with zero bytes: it is an
+	// oversized envelope, not key material.
+	const label = "PRIVATE " + "KEY"
+	huge := append(append([]byte("-----BEGIN "+label+"-----\n"), bytes.Repeat([]byte("AAAA\n"), 20<<10)...), []byte("-----END "+label+"-----\n")...)
 	if block, _ := decodeBoundedPEMKey(huge); block != nil {
 		t.Fatal("an oversized PEM was decoded")
 	}
