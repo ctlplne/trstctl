@@ -225,7 +225,8 @@ func (l *Lifecycle) validateRotationPreconditions(tenantID string, ref WrapperRe
 	}
 	if ref != (WrapperRef{}) &&
 		(!knownWrapperKind(ref.Kind) || strings.TrimSpace(ref.ID) == "" ||
-			strings.TrimSpace(ref.ID) != ref.ID || !l.manager.ConfiguredWrapper(ref)) {
+			strings.TrimSpace(ref.ID) != ref.ID || !l.manager.ConfiguredWrapper(ref) ||
+			!l.wrapperTenants.Permits(tenantID, ref)) {
 		return ErrWrapperNotConfigured
 	}
 	if err := l.log.HistoryRewriteReady(); err != nil {

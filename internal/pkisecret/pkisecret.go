@@ -88,6 +88,8 @@ type PKIProvider struct {
 	gate      func(cn string) (bool, string) // optional policy gate (S10.1)
 	sink      RevocationSink                 // optional event-sourced revocation pipeline (AN-2)
 	keyGuard  func(ctx context.Context, spkiDER []byte) error
+	leaf      crypto.LeafProfile // served revocation pointers and policy OIDs (N0103)
+	signTO    time.Duration      // bound on one signer call; 0 = unbounded
 
 	mu   sync.Mutex
 	live map[string]bool
@@ -114,6 +116,58 @@ func WithRevocationSink(tenantID, caID string, sink RevocationSink) Option {
 // signer itself.
 func WithSubjectKeyGuard(guard func(ctx context.Context, spkiDER []byte) error) Option {
 	return func(p *PKIProvider) { p.keyGuard = guard }
+}
+
+// WithLeafProfile gives every leaf the served profile's CRL distribution
+// points, AIA OCSP and issuer URLs and certificate policy OIDs, so a relying
+// party can find revocation from the certificate itself (N0103). Whatever it
+// carries, the provider always clamps the leaf to the issuer's lifetime,
+// refuses a timeStamping leaf and caps the validity at the profile's MaxTTL.
+func WithLeafProfile(prof crypto.LeafProfile) Option {
+	return func(p *PKIProvider) { p.leaf = prof }
+}
+
+// WithSignTimeout bounds one signer call, so a stuck signer cannot hold a
+// request open (N0103). Zero leaves the call unbounded.
+func WithSignTimeout(d time.Duration) Option {
+	return func(p *PKIProvider) { p.signTO = d }
+}
+
+// leafProfile is the profile every leaf is signed under.
+func (p *PKIProvider) leafProfile() crypto.LeafProfile {
+	prof := p.leaf
+	prof.ClampTTLToIssuer = true
+	prof.RefuseTimeStamping = true
+	if p.profile.MaxTTL > 0 {
+		prof.MaxValidity = p.profile.MaxTTL
+	}
+	return prof
+}
+
+// sign signs the CSR under the leaf profile within the signer timeout.
+func (p *PKIProvider) sign(ctx context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
+	if p.signTO <= 0 {
+		return crypto.SignLeafFromCSRWithProfile(p.caCertDER, p.caSigner, csrDER, ttl, p.leafProfile())
+	}
+	type result struct {
+		der []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		der, err := crypto.SignLeafFromCSRWithProfile(p.caCertDER, p.caSigner, csrDER, ttl, p.leafProfile())
+		done <- result{der, err}
+	}()
+	timer := time.NewTimer(p.signTO)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.der, r.err
+	case <-timer.C:
+		return nil, fmt.Errorf("signer did not answer within %s", p.signTO)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // NewPKIProvider constructs a PKIProvider over an internal CA.
@@ -313,7 +367,7 @@ func (p *PKIProvider) signAndRecord(ctx context.Context, cn string, csrDER []byt
 			return dynsecret.Credential{}, fmt.Errorf("pkisecret: %w", err)
 		}
 	}
-	certDER, err := crypto.SignLeafFromCSR(p.caCertDER, p.caSigner, csrDER, ttl)
+	certDER, err := p.sign(ctx, csrDER, ttl)
 	if err != nil {
 		return dynsecret.Credential{}, fmt.Errorf("pkisecret: sign cert: %w", err)
 	}

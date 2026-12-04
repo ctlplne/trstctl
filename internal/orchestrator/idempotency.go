@@ -505,6 +505,24 @@ func (i *Idempotency) doClaimed(ctx context.Context, tenantID, key, binding stri
 	}
 }
 
+// CredentialReplayWindow is how long a recorded credential-exchange result
+// (a machine login's session bearer) can be replayed by retrying its
+// Idempotency-Key (C0298).
+const CredentialReplayWindow = 2 * time.Minute
+
+// credentialExchangeKeyPrefixes are the namespaces whose recorded results carry
+// a bearer. The machine-login route hashes its caller key into the first.
+var credentialExchangeKeyPrefixes = []string{"machine-login:"}
+
+func isCredentialExchangeKey(key string) bool {
+	for _, prefix := range credentialExchangeKeyPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // claimKey inserts the pending claim in its own short transaction.
 func (i *Idempotency) claimKey(ctx context.Context, tenantID, key, binding string) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
@@ -537,14 +555,15 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 		var (
 			status, storedBinding, codec string
 			result                       []byte
-			found, stale                 bool
+			found, stale, replayExpired  bool
 		)
 		err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			scanErr := tx.QueryRow(ctx,
-				`SELECT status, request_binding, created_at < now() - $3::interval
+				`SELECT status, request_binding, created_at < now() - $3::interval,
+				        coalesce(completed_at < now() - $4::interval, false)
 				   FROM idempotency_keys
 				  WHERE tenant_id = $1 AND key = $2`,
-				tenantID, key, pendingClaimStale.String()).Scan(&status, &storedBinding, &stale)
+				tenantID, key, pendingClaimStale.String(), CredentialReplayWindow.String()).Scan(&status, &storedBinding, &stale, &replayExpired)
 			if errors.Is(scanErr, pgx.ErrNoRows) {
 				return nil
 			}
@@ -556,6 +575,12 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 				return ErrIdempotencyConflict
 			}
 			if status == "completed" {
+				// C0298: a credential exchange's recorded result holds a live
+				// bearer. Only a short retry window may replay it; later the
+				// same key answers as a conflict and the caller logs in again.
+				if replayExpired && isCredentialExchangeKey(key) {
+					return ErrIdempotencyConflict
+				}
 				if scanErr := tx.QueryRow(ctx,
 					`SELECT result_codec, result FROM idempotency_keys
 					  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3`,

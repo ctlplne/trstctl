@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/dynsecret"
 )
 
@@ -322,4 +323,44 @@ func TestPKIProviderConforms(t *testing.T) {
 	if err := dynsecret.Conform(p); err != nil {
 		t.Fatalf("Conform: %v", err)
 	}
+}
+
+// N0103: a leaf carries the served revocation pointers, is clamped to the
+// issuer's lifetime and a stuck signer is bounded.
+func TestPKISecretLeafProfileN0103(t *testing.T) {
+	caDER, caKey := ca(t) // the CA lives one hour
+	prof := Profile{Name: "web", MaxTTL: 30 * 24 * time.Hour, AllowedCommonNames: map[string]bool{"web.example": true}}
+	p := NewPKIProvider(caDER, caKey, prof, nil, WithLeafProfile(crypto.LeafProfile{
+		CRLDistributionPoints: []string{"https://crl.example/ca.crl"},
+		OCSPServers:           []string{"https://ocsp.example"},
+		IssuingCertificateURL: []string{"https://ca.example/ca.cer"},
+	}))
+	cred, err := p.Generate(context.Background(), dynsecret.GenerateRequest{Role: "web.example", TTL: 30 * 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(cred.Secret)
+	info, err := certinfo.Inspect(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.CRLDistributionPoints) != 1 || len(info.OCSPServers) != 1 || len(info.IssuingCertificateURL) != 1 {
+		t.Fatalf("revocation pointers missing: %+v", info)
+	}
+	if time.Until(info.NotAfter) > 2*time.Hour {
+		t.Fatalf("leaf outlives its one-hour issuer: %v", info.NotAfter)
+	}
+
+	slow := NewPKIProvider(caDER, stuckSigner{caKey}, prof, nil, WithSignTimeout(50*time.Millisecond))
+	start := time.Now()
+	if _, err := slow.Generate(context.Background(), dynsecret.GenerateRequest{Role: "web.example", TTL: time.Hour}); err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("stuck signer = %v after %v", err, time.Since(start))
+	}
+}
+
+type stuckSigner struct{ crypto.DigestSigner }
+
+func (s stuckSigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	time.Sleep(time.Second)
+	return s.DigestSigner.SignDigest(digest, opts)
 }

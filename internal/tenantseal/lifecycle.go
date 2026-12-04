@@ -101,6 +101,16 @@ type Lifecycle struct {
 	manager          DomainKEKManager
 	recordingObjects objectstore.Store
 	rewriteOptions   []events.TenantDataRewriteOption
+	wrapperTenants   WrapperTenants
+}
+
+// SetWrapperTenants restricts which tenants may place their key domain under a
+// wrapper (C0302). Call it during assembly. A wrapper absent from the policy
+// stays usable by every tenant.
+func (l *Lifecycle) SetWrapperTenants(policy WrapperTenants) {
+	if l != nil {
+		l.wrapperTenants = policy.clone()
+	}
 }
 
 // BindRecordingObjects supplies the same store used by PAM playback. Call it
@@ -614,7 +624,8 @@ func (l *Lifecycle) validateMigrationPreconditions(tenantID string, ref WrapperR
 		return errors.New("tenantseal: migration requires tenant_id (AN-1)")
 	}
 	if !knownWrapperKind(ref.Kind) || strings.TrimSpace(ref.ID) == "" ||
-		strings.TrimSpace(ref.ID) != ref.ID || !l.manager.ConfiguredWrapper(ref) {
+		strings.TrimSpace(ref.ID) != ref.ID || !l.manager.ConfiguredWrapper(ref) ||
+		!l.wrapperTenants.Permits(tenantID, ref) {
 		return ErrWrapperNotConfigured
 	}
 	if err := l.log.HistoryRewriteReady(); err != nil {

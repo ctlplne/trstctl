@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -158,6 +159,51 @@ type writer struct {
 	written     int64
 	full        bool
 	logExpanded uint64
+	// entries counts the files this collection created (M0005); overhead is the
+	// fixed per-file and per-new-directory inode charge of extracted tar entries.
+	entries  int
+	overhead int64
+	dirs     map[string]struct{}
+}
+
+const (
+	// maxCollectEntries bounds the files one collection creates (M0005).
+	maxCollectEntries = 100000
+	// maxCollectDepth and maxCollectPathBytes bound a collected relative path.
+	maxCollectDepth     = 32
+	maxCollectPathBytes = 1024
+	// entryOverheadBytes is charged to the byte budget for every extracted file
+	// and every newly created directory, so many empty entries consume it.
+	entryOverheadBytes = int64(4) << 10
+)
+
+// tooDeep reports a relative name over the depth or length bound (M0005).
+func tooDeep(rel string) bool {
+	return len(rel) > maxCollectPathBytes || strings.Count(filepath.ToSlash(rel), "/") >= maxCollectDepth
+}
+
+// newDirs counts the directories that creating rel would add. It does not
+// record them; commitDirs does once the file is written.
+func (w *writer) newDirs(rel string) []string {
+	var out []string
+	dir := path.Dir(filepath.ToSlash(rel))
+	for dir != "." && dir != "/" && dir != "" {
+		if _, ok := w.dirs[dir]; ok {
+			break
+		}
+		out = append(out, dir)
+		dir = path.Dir(dir)
+	}
+	return out
+}
+
+func (w *writer) commitDirs(dirs []string) {
+	if w.dirs == nil {
+		w.dirs = map[string]struct{}{}
+	}
+	for _, d := range dirs {
+		w.dirs[d] = struct{}{}
+	}
 }
 
 // path joins a provider-derived relative name under the directory, refusing
@@ -173,6 +219,13 @@ func (w *writer) path(rel string) (string, error) {
 // write stores data as rel; past the budget it writes nothing and reports
 // false.
 func (w *writer) write(rel string, data []byte) (bool, error) {
+	if tooDeep(rel) {
+		return false, nil
+	}
+	if w.entries >= maxCollectEntries {
+		w.full = true
+		return false, nil
+	}
 	if w.written+int64(len(data)) > w.budget {
 		w.full = true
 		return false, nil
@@ -188,13 +241,22 @@ func (w *writer) write(rel string, data []byte) (bool, error) {
 		return false, err
 	}
 	w.written += int64(len(data))
+	w.entries++
 	return true, nil
 }
 
 // copyFrom stores up to the remaining budget of r as rel; a file that does not
 // fit is not written and reports false.
 func (w *writer) copyFrom(rel string, r io.Reader, size int64) (bool, error) {
-	if size < 0 || w.written+size > w.budget {
+	if tooDeep(rel) {
+		_, _ = io.Copy(io.Discard, r)
+		return false, nil
+	}
+	// M0005: every extracted file and new directory is charged a fixed
+	// overhead, and the entry count is bounded.
+	newDirs := w.newDirs(rel)
+	charge := entryOverheadBytes * int64(1+len(newDirs))
+	if w.entries >= maxCollectEntries || size < 0 || w.written+w.overhead+size+charge > w.budget {
 		w.full = true
 		_, _ = io.Copy(io.Discard, r)
 		return false, nil
@@ -217,6 +279,9 @@ func (w *writer) copyFrom(rel string, r io.Reader, size int64) (bool, error) {
 		return false, errors.Join(copyErr, closeErr, fmt.Errorf("scancollect: %s read %d of %d bytes", rel, n, size))
 	}
 	w.written += n
+	w.overhead += charge
+	w.entries++
+	w.commitDirs(newDirs)
 	return true, nil
 }
 

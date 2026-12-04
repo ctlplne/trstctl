@@ -1231,12 +1231,19 @@ func (s *secretsService) resolveCA() ([]byte, crypto.DigestSigner) {
 	return s.be.CA()
 }
 
+// pkiSignTimeout bounds one signer call made for a PKI secret (N0103).
+const pkiSignTimeout = 30 * time.Second
+
 // pkiProvider builds a per-tenant PKIProvider over the issuing CA, wiring the
 // revocation sink so issuance/revocation are recorded on the served pipeline
 // (GAP-005). The leaf key is generated AND returned by Generate (GAP-004).
 func (s *secretsService) pkiProvider(ctx context.Context, tenantID string, caCertDER []byte, caSigner crypto.DigestSigner, keyGuard func(context.Context, []byte) error) *pkisecret.PKIProvider {
 	profile := pkisecret.Profile{Name: "secrets-api", MaxTTL: 30 * 24 * time.Hour}
-	opts := []pkisecret.Option{pkisecret.WithSubjectKeyGuard(keyGuard)}
+	// N0103: a stuck signer must not hold the request open. The provider
+	// itself clamps leaves to the issuer and refuses timeStamping; the served
+	// CRL/OCSP/AIA pointers arrive through pkisecret.WithLeafProfile once the
+	// backend carries the deployment's leaf profile.
+	opts := []pkisecret.Option{pkisecret.WithSubjectKeyGuard(keyGuard), pkisecret.WithSignTimeout(pkiSignTimeout)}
 	if s.be.RevocationSink != nil {
 		opts = append(opts, pkisecret.WithRevocationSink(tenantID, s.be.CAID, s.be.RevocationSink))
 	}

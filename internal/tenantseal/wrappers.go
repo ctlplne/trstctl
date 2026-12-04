@@ -78,6 +78,38 @@ type DomainKEKCreator interface {
 	) (TransientDomainKEK, []byte, error)
 }
 
+// WrapperTenants lists, per wrapper, the tenants allowed to place their key
+// domain under it (C0302). A wrapper with no entry is open to every tenant, so
+// an unconfigured deployment keeps its behavior. A wrapper with an entry is
+// refused for any other tenant with the same error an unknown wrapper gets, so
+// a caller cannot tell the two apart.
+type WrapperTenants map[WrapperRef][]string
+
+// Permits reports whether tenantID may use ref.
+func (w WrapperTenants) Permits(tenantID string, ref WrapperRef) bool {
+	allowed, restricted := w[ref]
+	if !restricted {
+		return true
+	}
+	for _, id := range allowed {
+		if id == tenantID {
+			return true
+		}
+	}
+	return false
+}
+
+func (w WrapperTenants) clone() WrapperTenants {
+	if w == nil {
+		return nil
+	}
+	out := make(WrapperTenants, len(w))
+	for ref, tenants := range w {
+		out[ref] = append([]string{}, tenants...)
+	}
+	return out
+}
+
 // LocalWrapper names one existing operator-provisioned local wrapper file. Path
 // is configuration metadata, never key material; tenant rows persist only ID.
 type LocalWrapper struct {
