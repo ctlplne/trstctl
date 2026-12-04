@@ -239,3 +239,30 @@ func TestEABDisableReachesOtherReplica(t *testing.T) {
 		t.Fatalf("first replica did not catch up to enable: statuses=%+v err=%v", statuses, err)
 	}
 }
+
+// C0372: a credential the deployment disabled in configuration cannot be
+// rotated into an active successor through the API.
+func TestC0372ConfigDisabledEABCredentialCannotBeRotated(t *testing.T) {
+	ctx := context.Background()
+	const successorRef = "secret://acme/eab/closed-2" // #nosec G101 -- fabricated fixture reference, not secret material (CWE-798)
+	resolver := func(context.Context, string) ([]byte, error) { return bytes.Repeat([]byte{0x63}, 32), nil }
+	srv, err := acmesrv.New(mustBuiltin(t), acmesrv.AcceptAll{}).WithEABSecretResolver(resolver).
+		WithExternalAccountBindings(true, []acmesrv.ExternalAccountBindingKey{{
+			KeyID: "closed", HMACKey: bytes.Repeat([]byte{0x61}, 32), Policy: acmesrv.EABPolicy{Disabled: true},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv, err = srv.WithStateLog(ctx, "eab-c0372", openACMEStateLog(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, found, err := srv.RotateEABCredential(ctx, "closed", "closed-2", successorRef)
+	if !found || err == nil || !strings.Contains(err.Error(), "disabled in configuration") {
+		t.Fatalf("rotate a configuration-disabled credential: found=%v err=%v, want a refusal", found, err)
+	}
+	for _, c := range srv.EABCredentials() {
+		if c.KeyID == "closed-2" {
+			t.Fatal("a successor was created for a configuration-disabled credential")
+		}
+	}
+}

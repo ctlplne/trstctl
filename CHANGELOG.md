@@ -3774,6 +3774,7 @@
 
 
 
+- **A configuration-disabled ACME external account credential cannot be rotated (C0372).** Rotation used to create an active successor from a credential the deployment had disabled in `protocols.acme_eab`; it is now refused, so configuration stays the floor for external-account enrollment.
 - **KMIP key release and signing work with audit on (N0039 follow-up).** The audit events for a released key, a signature and a refused operation now have privacy policies, so the event log accepts them; without them a wrapped or plain Get and a Sign were refused in a served deployment.
 - **Bootstrap tokens expire (C0193).** `trstctl token create` now gives the token the deployment's API token lifetime limit (`auth.api_tokens.max_lifetime`, 90 days unless set) and takes `--expires-in` for a shorter one; a longer lifetime is refused. Tokens minted earlier keep no expiry: revoke and re-mint them.
 - **Managed CA issuance answers 409 for a revoked authority, and CI fixtures follow the hardened paths.** A leaf request to a revoked or retired CA is refused as a state conflict rather than a bad request (CI-RED-1).

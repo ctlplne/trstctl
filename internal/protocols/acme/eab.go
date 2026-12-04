@@ -505,7 +505,12 @@ func (s *Server) RotateEABCredential(ctx context.Context, keyID, successorKeyID,
 	policy := predecessor.policy
 	policy.AllowedIdentifiers = append([]string(nil), predecessor.policy.AllowedIdentifiers...)
 	predecessor.mu.Unlock()
-	policy.Disabled = false
+	if policy.Disabled {
+		// Configuration is the floor: a credential the deployment disabled
+		// there gets no active successor from an API call (C0372).
+		buf.Destroy()
+		return EABCredentialStatus{}, true, errors.New("acme: this external account credential is disabled in configuration and cannot be rotated")
+	}
 	payload := acmeEABCredentialRotatedEvent{KeyID: successorKeyID, PredecessorKeyID: keyID, HMACKeyRef: hmacKeyRef,
 		AllowedIdentifiers: policy.AllowedIdentifiers, MaxOrders: policy.MaxOrders, Profile: policy.Profile,
 		RotatedAt: time.Now().UTC().Format(time.RFC3339)}
