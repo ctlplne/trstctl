@@ -1158,6 +1158,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	505: true, // TestMigrationDataContentBackfills/0505_notification_channels_start_unattributed
 	504: true, // TestMigrationDataContentBackfills/0504_ticket_intake_source_starts_unattributed
 	500: true, // TestMigrationDataContentBackfills/0500_api_token_minter_starts_unattributed
+	554: true, // TestMigrationDataContentBackfills/0554_api_token_minted_via_starts_empty
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2599,6 +2600,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0506_switching_private_watch_starts_unattributed", testMigration0506SwitchingPrivateWatchStartsUnattributed)
 	t.Run("0505_notification_channels_start_unattributed", testMigration0505NotificationChannelsStartUnattributed)
 	t.Run("0504_ticket_intake_source_starts_unattributed", testMigration0504TicketIntakeSourceStartsUnattributed)
+	t.Run("0554_api_token_minted_via_starts_empty", testMigration0554APITokenMintedViaStartsEmpty)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -4053,6 +4055,39 @@ func testMigration0500APITokenMinterStartsUnattributed(t *testing.T) {
 			}
 			if rows != want || !unknown {
 				t.Fatalf("0500 invented historical token minters: rows=%d want=%d unknown=%t", rows, want, unknown)
+			}
+		})
+}
+
+func testMigration0554APITokenMintedViaStartsEmpty(t *testing.T) {
+	const stable = `SELECT id::text, tenant_id::text, token_hash, subject,
+		scopes::text, expires_at::text, created_at::text, revoked_at::text,
+		revoked_by, revocation_reason, subject_ref, delegated, minted_by, minted_by_ref
+		FROM api_tokens ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 554, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO api_tokens
+					(id, tenant_id, token_hash, subject, scopes, created_at, subject_ref)
+					VALUES ($1,$2,$3,$4,ARRAY['certs:read'],
+					'2026-10-01T00:00:00Z'::timestamptz,$5)`,
+					fmt.Sprintf("55400000-0000-4000-8000-%012d", i+1), tenantID,
+					strings.Repeat(fmt.Sprintf("%x", i+1), 64),
+					fmt.Sprintf("legacy-token-subject-%d", i+1),
+					strings.Repeat(fmt.Sprintf("%x", i+3), 64)); err != nil {
+					t.Fatalf("seed pre-0554 token for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(minted_via = '')
+				FROM api_tokens WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !empty {
+				t.Fatalf("0554 invented historical minting credentials: rows=%d want=%d empty=%t", rows, want, empty)
 			}
 		})
 }

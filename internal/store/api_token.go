@@ -123,11 +123,14 @@ func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, te
 // APITokenRecord is a stored API token: its identity, scopes, and expiry, plus
 // the hash of its secret. The secret itself is never stored.
 type APITokenRecord struct {
-	ID               string
-	TenantID         string
-	TokenHash        string
-	Subject          string
-	MintedBy         string
+	ID        string
+	TenantID  string
+	TokenHash string
+	Subject   string
+	MintedBy  string
+	// MintedVia is the token or machine session the caller used to mint this
+	// token (M0021).
+	MintedVia        string
 	Scopes           []string
 	ExpiresAt        *time.Time
 	CreatedAt        time.Time
@@ -183,7 +186,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		return err
 	}
 	tag, err := tx.Exec(ctx,
-		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, revoked_at)
+		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, revoked_at)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $5::char(64))
@@ -191,9 +194,11 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		   $5::char(64), $6, $7, $8::timestamptz, $9,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $12::char(64))
-		        THEN 'erased:' || left($12, 12) ELSE $11 END, $12::char(64),
+		        THEN 'erased:' || left($12, 12) ELSE $11 END, $12::char(64), $13,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref IN ($5::char(64), $12::char(64)))
+		          OR ($13 <> '' AND EXISTS (SELECT 1 FROM api_tokens AS via
+		                     WHERE via.tenant_id = $2 AND via.id::text = $13 AND via.revoked_at IS NOT NULL))
 		          OR EXISTS (SELECT 1 FROM tenant_member_offboard_commands AS c
 		                     WHERE c.tenant_id = $2 AND c.subject_ref IN ($5::char(64), $12::char(64))
 		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END)
@@ -207,9 +212,10 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        delegated = EXCLUDED.delegated,
 		        minted_by = EXCLUDED.minted_by,
 		        minted_by_ref = EXCLUDED.minted_by_ref,
+		        minted_via = EXCLUDED.minted_via,
 		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
 		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
-		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef)
+		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia)
 	if err != nil {
 		return err
 	}
@@ -233,6 +239,48 @@ func (s *Store) ApplyAPITokenRevokedTx(ctx context.Context, tx pgx.Tx, tenantID,
 		return err
 	}
 	return s.ApplyVaultCubbyholeTokenRevokedTx(ctx, tx, tenantID, id)
+}
+
+// ApplyAPITokensMintedViaRevokedTx revokes every token minted with the
+// credential id, and every token those minted in turn (M0021).
+func (s *Store) ApplyAPITokensMintedViaRevokedTx(ctx context.Context, tx pgx.Tx, tenantID, id, revokedBy, reason string, at time.Time) error {
+	_, err := tx.Exec(ctx,
+		`WITH RECURSIVE minted AS (
+		     SELECT t.id FROM api_tokens AS t WHERE t.tenant_id = $1 AND t.minted_via = $2
+		     UNION
+		     SELECT t.id FROM api_tokens AS t JOIN minted AS m ON t.minted_via = m.id::text WHERE t.tenant_id = $1
+		 )
+		 UPDATE api_tokens
+		    SET revoked_at = COALESCE(revoked_at, $3),
+		        revoked_by = CASE WHEN revoked_by = '' THEN $4 ELSE revoked_by END,
+		        revocation_reason = CASE WHEN revocation_reason = '' THEN $5 ELSE revocation_reason END
+		  WHERE tenant_id = $1 AND id IN (SELECT id FROM minted)`,
+		tenantID, id, at, revokedBy, reason)
+	if err != nil {
+		return err
+	}
+	// The cubbyholes of every revoked descendant go too, not only the direct
+	// children's.
+	_, err = tx.Exec(ctx,
+		`WITH RECURSIVE minted AS (
+		     SELECT t.id, t.token_hash FROM api_tokens AS t WHERE t.tenant_id = $1 AND t.minted_via = $2
+		     UNION
+		     SELECT t.id, t.token_hash FROM api_tokens AS t JOIN minted AS m ON t.minted_via = m.id::text WHERE t.tenant_id = $1
+		 )
+		 DELETE FROM vault_cubbyhole AS c USING minted AS m
+		  WHERE c.tenant_id = $1 AND c.token_sha256 = m.token_hash`, tenantID, id)
+	return err
+}
+
+// ApplyMachineSessionMintedTokensRevokedTx revokes the tokens minted with id
+// when id is a machine session; any other token id is left alone (M0021).
+func (s *Store) ApplyMachineSessionMintedTokensRevokedTx(ctx context.Context, tx pgx.Tx, tenantID, id, revokedBy, reason string, at time.Time) error {
+	var isSession bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM machine_sessions WHERE tenant_id = $1 AND id::text = $2)`,
+		tenantID, id).Scan(&isSession); err != nil || !isSession {
+		return err
+	}
+	return s.ApplyAPITokensMintedViaRevokedTx(ctx, tx, tenantID, id, revokedBy, reason, at)
 }
 
 // ApplyAPITokensRevokedForSubjectTx projects member offboarding by revoking
@@ -263,9 +311,9 @@ func (s *Store) GetAPIToken(ctx context.Context, tenantID, id string) (APITokenR
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by
+			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via
 			   FROM api_tokens WHERE tenant_id = $1 AND id = $2`,
-			tenantID, id).Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy)
+			tenantID, id).Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia)
 	})
 	return r, err
 }

@@ -2048,6 +2048,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 			if rec.ExpiresAt != nil {
 				principal.TokenExpiresAt = *rec.ExpiresAt
 			}
+			principal.TokenID = rec.ID
 			a.noteAPITokenUse(r, rec)
 			return principal, nil
 		}

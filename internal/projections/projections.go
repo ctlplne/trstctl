@@ -4875,6 +4875,9 @@ type APITokenCreated struct {
 	Subject   string     `json:"subject"`
 	Scopes    []string   `json:"scopes,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// MintedVia is the ID of the API token or machine session the caller
+	// authenticated with (M0021). Revoking that credential revokes this token.
+	MintedVia string `json:"minted_via,omitempty"`
 }
 
 // apiTokenMintedForAnother reports whether an authenticated person minted a
@@ -9807,7 +9810,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyAPITokenCreatedTx(ctx, tx, store.APITokenRecord{
 			ID: pl.ID, TenantID: e.TenantID, TokenHash: pl.TokenHash, Subject: pl.Subject,
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
-			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), EventSequence: e.Sequence,
+			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, EventSequence: e.Sequence,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked
@@ -9828,7 +9831,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		// Machine-session bearers reuse the session UUID as their API-token ID.
 		// For ordinary API tokens this tenant-scoped update is simply a no-op.
-		return p.store.ApplyMachineSessionRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, e.Time)
+		if err := p.store.ApplyMachineSessionRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, e.Time); err != nil {
+			return err
+		}
+		// M0021: when the revoked token is a machine session's bearer, the
+		// tokens minted with it are revoked too.
+		return p.store.ApplyMachineSessionMintedTokensRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, "minting machine session revoked", e.Time)
 	case EventHoneyTokenCreated:
 		var pl HoneyTokenCreated
 		if err := decode(e, &pl); err != nil {
@@ -10691,7 +10699,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyMachineSessionRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, revokedAt); err != nil {
 			return err
 		}
-		return p.store.ApplyAPITokenRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, "machine session revoked", revokedAt)
+		if err := p.store.ApplyAPITokenRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, "machine session revoked", revokedAt); err != nil {
+			return err
+		}
+		// M0021: tokens minted with the session die with it.
+		return p.store.ApplyMachineSessionMintedTokensRevokedTx(ctx, tx, e.TenantID, pl.ID, pl.RevokedBy, "minting machine session revoked", revokedAt)
 	case EventMachineAuthMethodDisabled, EventMachineAuthMethodEnabled:
 		var pl MachineAuthMethodOverride
 		if err := decode(e, &pl); err != nil {

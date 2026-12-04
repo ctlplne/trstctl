@@ -386,6 +386,9 @@ type Principal struct {
 	// TokenExpiresAt bounds the lifetime of a successor minted with this
 	// bearer. It is zero for browser sessions and non-expiring credentials.
 	TokenExpiresAt time.Time
+	// TokenID is the API token or machine session the request authenticated
+	// with, empty for browser sessions (M0021).
+	TokenID string
 }
 
 // Can reports whether the principal may perform perm on a target scope. It

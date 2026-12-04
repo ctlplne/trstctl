@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -293,6 +294,7 @@ func (a *API) issueEphemeralAPIKey(w http.ResponseWriter, r *http.Request) {
 		// M0021: a key minted with a short-lived bearer never outlives it.
 		if caller, callerErr := requestAuthzPrincipal(ctx); callerErr == nil {
 			expiresAt = capToCallerExpiry(expiresAt, caller.TokenExpiresAt)
+			ctx = orchestrator.WithMintingCredential(ctx, caller.TokenID)
 		}
 		rec, raw, err := a.orch.CreateAPIToken(ctx, tenantID, normalized.Subject, normalized.Scopes, &expiresAt)
 		if err != nil {

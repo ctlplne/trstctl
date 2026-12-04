@@ -2679,6 +2679,17 @@ func (o *Orchestrator) offboardTenantMember(ctx context.Context, tenantID, subje
 	return member, revokedCount, nil
 }
 
+type mintingCredentialKey struct{}
+
+// WithMintingCredential names the API token or machine session a mint request
+// authenticated with, so revoking it also revokes what it minted (M0021).
+func WithMintingCredential(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, mintingCredentialKey{}, id)
+}
+
 // CreateAPIToken records a served API-token mint. The event carries only the
 // hash; raw is returned exactly once to the caller and is never persisted in the
 // token table or event log.
@@ -2692,8 +2703,9 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 		return store.APITokenRecord{}, nil, err
 	}
 	id := uuid.NewString()
+	via, _ := ctx.Value(mintingCredentialKey{}).(string)
 	payload, err := json.Marshal(projections.APITokenCreated{
-		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt,
+		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -2705,7 +2717,7 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 		return store.APITokenRecord{}, nil, err
 	}
 	return store.APITokenRecord{
-		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter,
+		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via,
 		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
 	}, raw, nil
 }

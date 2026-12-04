@@ -527,7 +527,7 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 					formatTokenLifetime(limit)))
 			}
 		}
-		rec, raw, err := a.orch.CreateAPIToken(ctx, tenantID, req.Subject, req.Scopes, req.ExpiresAt)
+		rec, raw, err := a.orch.CreateAPIToken(orchestrator.WithMintingCredential(ctx, principal.TokenID), tenantID, req.Subject, req.Scopes, req.ExpiresAt)
 		if err != nil {
 			return 0, nil, err
 		}
