@@ -4,8 +4,8 @@ metadata:
   name: trstctl-resources
   namespace: argocd
 spec:
-  # Use a dedicated, restricted AppProject for this application, not default (N0088).
-  project: default
+  # A dedicated, restricted AppProject (appproject.yaml), not default (N0088).
+  project: trstctl-iac
   source:
     # Point at YOUR fork or mirror and pin a reviewed commit SHA or tag. Never track an
     # upstream branch: this application prunes and self-heals whatever that revision holds.

@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: trstctl-iac
+  namespace: argocd
+spec:
+  description: trstctl IaC example, limited to one source, one namespace and namespaced kinds (N0088).
+  # Replace with YOUR fork or mirror, the same URL the Application uses.
+  sourceRepos:
+    - https://github.com/<your-org>/<your-repo>.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: trstctl-system
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: batch
+      kind: Job

@@ -21,4 +21,4 @@ Before you copy the GitOps examples: the ArgoCD and Flux manifests carry placeho
 or mirror and pin a reviewed commit, because both prune and self-heal whatever that
 revision contains, and the Job hands your trstctl token to the Terraform provider. Pin
 the provider to an exact version, commit its `.terraform.lock.hcl` hashes (or use a
-provider mirror), and give ArgoCD a dedicated restricted AppProject.
+provider mirror), and give ArgoCD a dedicated restricted AppProject (`gitops/argocd/appproject.yaml` is one; put your fork URL in it). The apply Job runs as non-root with a read-only root filesystem.

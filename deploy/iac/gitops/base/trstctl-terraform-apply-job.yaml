@@ -18,6 +18,9 @@ spec:
       # The Job needs no Kubernetes API access (N0088).
       automountServiceAccountToken: false
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -27,6 +30,7 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           resources:
@@ -36,15 +40,19 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-          workingDir: /workspace
+          workingDir: /work
           command: ["/bin/sh", "-ec"]
           args:
             - |
+              # The config volume is read-only; Terraform works on a copy.
+              cp /workspace/main.tf /work/main.tf
               terraform init -input=false
               terraform apply -input=false -auto-approve \
                 -var="trstctl_endpoint=${TRSTCTL_ENDPOINT}" \
                 -var="trstctl_token=${TRSTCTL_TOKEN}"
           env:
+            - name: HOME
+              value: /tmp
             - name: TRSTCTL_ENDPOINT
               valueFrom:
                 secretKeyRef:
@@ -59,7 +67,15 @@ spec:
             - name: terraform-config
               mountPath: /workspace
               readOnly: true
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
         - name: terraform-config
           configMap:
             name: trstctl-terraform-config

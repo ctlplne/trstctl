@@ -304,9 +304,20 @@ func TestN0088GitOpsExamplesDoNotTrackUpstreamMain(t *testing.T) {
 		t.Error("terraform provider version is a floating range")
 	}
 	job := read("gitops/base/trstctl-terraform-apply-job.yaml")
-	for _, want := range []string{"automountServiceAccountToken: false", "allowPrivilegeEscalation: false", "resources:", `drop: ["ALL"]`} {
+	for _, want := range []string{"automountServiceAccountToken: false", "allowPrivilegeEscalation: false", "resources:", `drop: ["ALL"]`,
+		"runAsNonRoot: true", "readOnlyRootFilesystem: true"} {
 		if !strings.Contains(job, want) {
 			t.Errorf("apply Job lacks %s", want)
+		}
+	}
+	// The Application belongs to its own AppProject, which names one source and one namespace.
+	if strings.Contains(argo, "project: default") || !strings.Contains(argo, "project: trstctl-iac") {
+		t.Error("argocd Application uses the default AppProject")
+	}
+	proj := read("gitops/argocd/appproject.yaml")
+	for _, want := range []string{"kind: AppProject", "name: trstctl-iac", "sourceRepos:", "namespace: trstctl-system"} {
+		if !strings.Contains(proj, want) {
+			t.Errorf("AppProject lacks %s", want)
 		}
 	}
 }
