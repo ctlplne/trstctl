@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -20,6 +21,51 @@ import (
 // SignInReader reads a target's sign-ins of the named accounts since a time.
 type SignInReader interface {
 	ReadSignIns(ctx context.Context, accounts []string, since time.Time) ([]pamsignin.SignIn, string, error)
+}
+
+// SignInCursor carries when a source's previous collection ended into a
+// collector and its next end back out, so a collector that cannot date a
+// connection keeps its bound across restarts (N0064).
+type SignInCursor struct {
+	mu   sync.Mutex
+	prev time.Time
+	next time.Time
+}
+
+// NewSignInCursor starts a cursor at the previous collection's end; the zero
+// time means there was none.
+func NewSignInCursor(previous time.Time) *SignInCursor { return &SignInCursor{prev: previous} }
+
+// Previous is when the earlier collection ended.
+func (c *SignInCursor) Previous() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.prev
+}
+
+// Next is when this collection ended, or zero when the collector set none.
+func (c *SignInCursor) Next() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.next
+}
+
+func (c *SignInCursor) finish(at time.Time) {
+	c.mu.Lock()
+	c.next = at
+	c.mu.Unlock()
+}
+
+type signInCursorKey struct{}
+
+// WithSignInCursor attaches a cursor to a collection's context.
+func WithSignInCursor(ctx context.Context, c *SignInCursor) context.Context {
+	return context.WithValue(ctx, signInCursorKey{}, c)
+}
+
+func signInCursorFrom(ctx context.Context) *SignInCursor {
+	c, _ := ctx.Value(signInCursorKey{}).(*SignInCursor)
+	return c
 }
 
 // ErrSignInsNotSupported is a backend whose target's sign-ins cannot be read.
@@ -134,7 +180,12 @@ func (b *MySQLBackend) ReadSignIns(ctx context.Context, accounts []string, since
 	defer func() { _ = rows.Close() }()
 	now := time.Now().UTC()
 	b.signInMu.Lock()
-	earliest := mysqlSignInEarliest(since.UTC(), b.lastSignInRead)
+	lastRead := b.lastSignInRead
+	cursor := signInCursorFrom(ctx)
+	if cursor != nil && cursor.Previous().After(lastRead) {
+		lastRead = cursor.Previous()
+	}
+	earliest := mysqlSignInEarliest(since.UTC(), lastRead)
 	b.signInMu.Unlock()
 	var out []pamsignin.SignIn
 	for rows.Next() {
@@ -160,6 +211,9 @@ func (b *MySQLBackend) ReadSignIns(ctx context.Context, accounts []string, since
 	b.signInMu.Lock()
 	b.lastSignInRead = now
 	b.signInMu.Unlock()
+	if cursor != nil {
+		cursor.finish(now)
+	}
 	return out, CollectorMySQLThreads, nil
 }
 

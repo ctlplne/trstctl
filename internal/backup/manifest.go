@@ -374,6 +374,10 @@ var Ephemeral = []string{
 	// log. Without it the watcher reads the current log from its start, as it
 	// did before the cursor was saved; it is never needed for a correct restore.
 	"decoy_log_cursors",
+	// N0064: when the previous MySQL sign-in collection of a source ended.
+	// Without it the next collection dates connections from the lookback
+	// start, as before; it is never needed for a correct restore.
+	"pam_signin_cursors",
 }
 
 // RecoveryClass names how a table is recovered in a disaster.

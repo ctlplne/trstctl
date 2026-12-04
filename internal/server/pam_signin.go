@@ -297,11 +297,32 @@ func (s *Server) collectPAMSignIns(ctx context.Context, tenantID, providerID, so
 	if s.pam == nil {
 		return pamSignInCollection{}, api.ErrPAMUnavailable
 	}
+	// The previous collection's end bounds how early a MySQL connection can
+	// have started, and survives a restart (N0064).
+	var cursor *dynsecret.SignInCursor
+	if sourceID != "" {
+		previous, _, err := s.pam.store.PAMSignInCursor(ctx, tenantID, sourceID)
+		if err != nil {
+			return pamSignInCollection{}, err
+		}
+		cursor = dynsecret.NewSignInCursor(previous)
+		ctx = dynsecret.WithSignInCursor(ctx, cursor)
+	}
 	collection, err := s.pam.collectSignIns(ctx, tenantID, providerID, since, now)
-	if err != nil || !record || len(collection.Matched) == 0 {
+	if err != nil {
 		return collection, err
 	}
-	return collection, s.pam.recordSignIns(ctx, tenantID, sourceID, runID, collection, now)
+	if record && len(collection.Matched) > 0 {
+		if err := s.pam.recordSignIns(ctx, tenantID, sourceID, runID, collection, now); err != nil {
+			return collection, err
+		}
+	}
+	if record && cursor != nil && !cursor.Next().IsZero() {
+		if err := s.pam.store.SavePAMSignInCursor(ctx, tenantID, sourceID, cursor.Next()); err != nil {
+			return collection, err
+		}
+	}
+	return collection, nil
 }
 
 // recordSignIns appends a run's sign-ins, metadata only, with what explained

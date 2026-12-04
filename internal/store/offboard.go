@@ -349,6 +349,8 @@ var TenantScopedTables = []string{
 	// M4: single-use records of machine login tokens.
 	"machine_credential_replays",
 	"decoy_log_cursors",
+	// N0064: previous-read time of each PAM sign-in discovery source.
+	"pam_signin_cursors",
 	// C0093: static attestation proof bindings.
 	"attested_proof_bindings",
 	// P15-L7: shared ACME nonces and finalize claims (tenant rows, no
