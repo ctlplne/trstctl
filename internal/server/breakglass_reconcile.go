@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/breakglass"
+	"trstctl.com/trstctl/internal/breakglass/offline"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
@@ -35,11 +36,10 @@ func reconcileVerifiedBreakglassBundles(ctx context.Context, tenantID string, bu
 		if bundle.RequestID == "" {
 			return 0, fmt.Errorf("%w: bundle request_id is empty", api.ErrBreakglassInvalidBundle)
 		}
-		raw, err := json.Marshal(bundle)
+		digest, err := offline.FenceDigest(bundle)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: %v", api.ErrBreakglassInvalidBundle, err)
 		}
-		digest := crypto.SHA256Hex(raw)
 		if prior, ok := seen[bundle.RequestID]; ok && prior != digest {
 			return 0, fmt.Errorf("%w: batch contains conflicting bundles for request_id %q", api.ErrBreakglassInvalidBundle, bundle.RequestID)
 		}
@@ -68,32 +68,24 @@ func reconcileVerifiedBreakglassBundle(ctx context.Context, tenantID string, bun
 		return false, err
 	}
 	eventID := "breakglass-reconcile-v1-" + crypto.SHA256Hex(identity)
-	data, err := json.Marshal(struct {
-		RequestID    string `json:"request_id"`
-		Subject      string `json:"subject"`
-		Reason       string `json:"reason"`
-		IssuedAt     string `json:"issued_at"`
-		Approvals    int    `json:"approvals"`
-		BundleSHA256 string `json:"bundle_sha256"`
-	}{bundle.RequestID, bundle.Subject, bundle.Reason, bundle.IssuedAt.Format(time.RFC3339), len(bundle.Approvals), digest})
-	if err != nil {
-		return false, err
-	}
 	schemaVersion := projections.BreakglassReconcileEventSchemaVersion
 	if bundle.Version == 2 {
 		schemaVersion = projections.BreakglassOfflineEvidenceEventSchemaVersion
-		data, err = json.Marshal(struct {
-			RequestID     string            `json:"request_id"`
-			Subject       string            `json:"subject"`
-			Reason        string            `json:"reason"`
-			IssuedAt      string            `json:"issued_at"`
-			Approvals     int               `json:"approvals"`
-			BundleSHA256  string            `json:"bundle_sha256"`
-			OfflineBundle breakglass.Bundle `json:"offline_bundle"`
-		}{bundle.RequestID, bundle.Subject, bundle.Reason, bundle.IssuedAt.Format(time.RFC3339), len(bundle.Approvals), digest, bundle})
-		if err != nil {
-			return false, err
-		}
+	}
+	data, err := breakglassReconcileData(bundle, digest, bundle.IssuedAt.UTC())
+	if err != nil {
+		return false, err
+	}
+	// N0118: events recorded before the fence digest covered only the signed
+	// manifest carry a digest of the whole JSON bundle and the issued_at in the
+	// bundle's own zone. The same bundle on replay must still match them.
+	legacyRaw, err := json.Marshal(bundle)
+	if err != nil {
+		return false, err
+	}
+	legacyData, err := breakglassReconcileData(bundle, crypto.SHA256Hex(legacyRaw), bundle.IssuedAt)
+	if err != nil {
+		return false, err
 	}
 	added := false
 	err = st.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -110,7 +102,7 @@ func reconcileVerifiedBreakglassBundle(ctx context.Context, tenantID string, bun
 		}
 		if found {
 			if prior.TenantID != tenantID || prior.Type != projections.EventBreakglassIssued ||
-				prior.SchemaVersion != schemaVersion || !bytes.Equal(prior.Data, data) {
+				prior.SchemaVersion != schemaVersion || !(bytes.Equal(prior.Data, data) || bytes.Equal(prior.Data, legacyData)) {
 				return fmt.Errorf("%w: request_id %q has a different reconciliation event", store.ErrIdempotencyConflict, bundle.RequestID)
 			}
 			return nil
@@ -133,4 +125,28 @@ func reconcileVerifiedBreakglassBundle(ctx context.Context, tenantID string, bun
 		return nil
 	})
 	return added, err
+}
+
+// breakglassReconcileData is the reconciliation event body for a bundle; the
+// v2 body also carries the full offline bundle as evidence.
+func breakglassReconcileData(bundle breakglass.Bundle, digest string, issuedAt time.Time) ([]byte, error) {
+	if bundle.Version == 2 {
+		return json.Marshal(struct {
+			RequestID     string            `json:"request_id"`
+			Subject       string            `json:"subject"`
+			Reason        string            `json:"reason"`
+			IssuedAt      string            `json:"issued_at"`
+			Approvals     int               `json:"approvals"`
+			BundleSHA256  string            `json:"bundle_sha256"`
+			OfflineBundle breakglass.Bundle `json:"offline_bundle"`
+		}{bundle.RequestID, bundle.Subject, bundle.Reason, issuedAt.Format(time.RFC3339), len(bundle.Approvals), digest, bundle})
+	}
+	return json.Marshal(struct {
+		RequestID    string `json:"request_id"`
+		Subject      string `json:"subject"`
+		Reason       string `json:"reason"`
+		IssuedAt     string `json:"issued_at"`
+		Approvals    int    `json:"approvals"`
+		BundleSHA256 string `json:"bundle_sha256"`
+	}{bundle.RequestID, bundle.Subject, bundle.Reason, issuedAt.Format(time.RFC3339), len(bundle.Approvals), digest})
 }

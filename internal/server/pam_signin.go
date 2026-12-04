@@ -380,6 +380,9 @@ func pamSignInFailure(err error) string {
 	case errors.Is(err, crypto.ErrSignInNotReadable):
 		// N0144: no readable sign-in source is a failed read, not "none found".
 		return "not_readable"
+	case errors.Is(err, pamsignin.ErrUnparsedLines):
+		// N0144: acceptance lines that could not be read are their own class.
+		return "unparsed"
 	case errors.Is(err, api.ErrPAMInvalid):
 		return "invalid: " + strings.TrimPrefix(err.Error(), api.ErrPAMInvalid.Error()+": ")
 	}

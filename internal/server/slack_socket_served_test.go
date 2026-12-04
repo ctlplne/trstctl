@@ -188,7 +188,7 @@ func TestServedSlackSocketModeApprovalStartsTheSessionA277(t *testing.T) {
 	}
 	_ = json.Unmarshal(call(admin, http.MethodPost, "/api/v1/integrations/slack/install", "a277-install", map[string]any{}, http.StatusOK), &start)
 	consent, _ := url.Parse(start.AuthorizeURL)
-	cb, _ := http.NewRequest(http.MethodGet, h.ts.URL+"/integrations/slack/oauth/callback?code=n8-code&state="+url.QueryEscape(consent.Query().Get("state")), nil)
+	cb, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/integrations/slack/oauth/callback?code=n8-code&state="+url.QueryEscape(consent.Query().Get("state")), nil)
 	if resp, err := h.ts.Client().Do(cb); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("install callback: %v", err)
 	}

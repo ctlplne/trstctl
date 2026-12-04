@@ -297,6 +297,12 @@ func validatedHTTPConnectorTarget(cfg config.Connectors, name string, raw json.R
 	if err := validateConnectorEndpoint(target.Endpoint, cfg); err != nil {
 		return native.Target{}, err
 	}
+	// N0137: the secondary load balancing endpoint is an egress target too.
+	if strings.TrimSpace(target.ELBEndpoint) != "" {
+		if err := validateConnectorEndpoint(target.ELBEndpoint, cfg); err != nil {
+			return native.Target{}, err
+		}
+	}
 	return target, nil
 }
 

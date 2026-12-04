@@ -202,10 +202,15 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 	}
 	state := consent.Query().Get("state")
 	callback := "/integrations/slack/oauth/callback?code=n8-code&state=" + url.QueryEscape(state)
-	if status, page := public(http.MethodGet, callback, nil, ""); status != http.StatusOK || !strings.Contains(page, "N8 Workspace") {
+	// C0458: following the redirect only asks for confirmation naming the tenant;
+	// it neither spends the state nor installs.
+	if status, page := public(http.MethodGet, callback, nil, ""); status != http.StatusOK || !strings.Contains(page, `method="post"`) || strings.Contains(page, "N8 Workspace") {
+		t.Fatalf("C0458 confirmation page = %d %s", status, page)
+	}
+	if status, page := public(http.MethodPost, callback, nil, ""); status != http.StatusOK || !strings.Contains(page, "N8 Workspace") {
 		t.Fatalf("callback = %d %s", status, page)
 	}
-	if status, _ := public(http.MethodGet, callback, nil, ""); status != http.StatusBadRequest {
+	if status, _ := public(http.MethodPost, callback, nil, ""); status != http.StatusBadRequest {
 		t.Fatalf("a replayed state = %d, want 400", status)
 	}
 	if strings.Contains(string(call(admin, http.MethodGet, "/api/v1/integrations/slack", "", nil, http.StatusOK)), "xoxb") || h.logContains(t, "xoxb-n8-bot-token") {

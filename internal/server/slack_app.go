@@ -290,15 +290,36 @@ func slackPage(w http.ResponseWriter, status int, message string) {
 	_, _ = fmt.Fprintf(w, "<!doctype html><title>trstctl</title><p>%s</p>", html.EscapeString(message))
 }
 
+// slackConfirmPage asks the browser's user to confirm an install for a tenant;
+// the confirmation is a POST that carries the state and code back.
+func slackConfirmPage(w http.ResponseWriter, tenantID, state, code string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w, `<!doctype html><title>trstctl</title><p>Install trstctl in this Slack workspace for tenant %s? Confirm only if you started this install from your own trstctl console.</p>`+
+		`<form method="post" action="%s"><input type="hidden" name="state" value="%s"><input type="hidden" name="code" value="%s"><button type="submit">Install</button></form>`,
+		html.EscapeString(tenantID), html.EscapeString(slackCallbackPath), html.EscapeString(state), html.EscapeString(code))
+}
+
 // oauthCallback serves GET /integrations/slack/oauth/callback: it spends the
 // state once, exchanges the code for the bot token, seals it under the
 // tenant's key and records the install.
 func (a *slackAppServer) oauthCallback(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	_ = r.ParseForm()
+	q := r.Form
 	state, code := q.Get("state"), q.Get("code")
 	tenantID, _, ok := strings.Cut(state, ".")
 	if q.Get("error") != "" || !ok || code == "" {
 		slackPage(w, http.StatusBadRequest, "The Slack install was cancelled or is incomplete.")
+		return
+	}
+	if r.Method != http.MethodPost {
+		// C0458: the redirect is a plain link any browser can follow, so the
+		// person completing consent must confirm which tenant gets the install
+		// before the state is spent or the code is exchanged.
+		slackConfirmPage(w, tenantID, state, code)
 		return
 	}
 	ctx := r.Context()
@@ -334,7 +355,7 @@ func (a *slackAppServer) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		slackPage(w, http.StatusServiceUnavailable, "The install could not be recorded.")
 		return
 	}
-	slackPage(w, http.StatusOK, "trstctl is installed in "+install.TeamName+". Pick the approval channel in trstctl.")
+	slackPage(w, http.StatusOK, "trstctl is installed in "+install.TeamName+" for tenant "+tenantID+". Pick the approval channel in trstctl.")
 }
 
 // verified reads a request Slack sent and checks its signature.
@@ -720,6 +741,7 @@ func (a *slackAppServer) postApproval(ctx context.Context, tenantID string, aler
 func (a *slackAppServer) routes(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
 	// The install's redirect comes from the installing member's browser.
 	mux.Handle("GET "+slackCallbackPath, wrap(http.HandlerFunc(a.oauthCallback)))
+	mux.Handle("POST "+slackCallbackPath, wrap(http.HandlerFunc(a.oauthCallback)))
 	if a.cfg.SocketMode() {
 		// A277: Slack's deliveries arrive over trstctl's own connection; no
 		// inbound endpoint for them is served.
