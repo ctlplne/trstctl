@@ -44,10 +44,13 @@ type Server struct {
 	revocationProblem string
 	// B7: domain-validation mode. Off by default so existing tests keep
 	// exercising what they were written for.
-	requireDV        bool
-	identifier       string
-	wildcard         bool
-	accepted         map[string]bool
+	requireDV  bool
+	identifier string
+	wildcard   bool
+	accepted   map[string]bool
+	// orderNames is the first DNS identifier each order asked for, so a
+	// pre-authorized order's authorization names it as a real authority does.
+	orderNames       map[string]string
 	challengeAccepts int
 	asyncFinalize    bool
 	// A177: external account binding. When set, newAccount must carry an
@@ -419,6 +422,25 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.orders++
 		n := s.orders
 		requireDV := s.requireDV
+		{
+			_, _, payload, _ := jwsParts(orderBody)
+			var asked struct {
+				Identifiers []struct {
+					Type  string `json:"type"`
+					Value string `json:"value"`
+				} `json:"identifiers"`
+			}
+			_ = json.Unmarshal(payload, &asked)
+			if s.orderNames == nil {
+				s.orderNames = map[string]string{}
+			}
+			for _, id := range asked.Identifiers {
+				if id.Type == "dns" {
+					s.orderNames[fmt.Sprintf("/authz/%d", n)] = id.Value
+					break
+				}
+			}
+		}
 		if s.revocationAuthority {
 			kid, _, payload, _ := jwsParts(orderBody)
 			var order struct {
@@ -460,9 +482,13 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		requireDV := s.requireDV
 		accepted := s.accepted[r.URL.Path]
+		name := s.orderNames[r.URL.Path]
 		s.mu.Unlock()
 		if !requireDV {
-			_, _ = fmt.Fprint(w, `{"status":"valid","identifier":{"type":"dns","value":"example.test"}}`)
+			if name == "" {
+				name = "example.test"
+			}
+			writeJSON(w, map[string]any{"status": "valid", "identifier": map[string]string{"type": "dns", "value": name}})
 			return
 		}
 		// A REAL pending authorization offering dns-01. It becomes valid only
