@@ -408,7 +408,9 @@ describe("RevocationCenter", () => {
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenCalledWith("identity-payments", "revoked", "cessationOfOperation"));
-    expect(apiMock.graphBlastRadius).toHaveBeenCalledWith("cert:certificate-payments");
+    // N0296: the node comes from the server-assigned identity id, never from
+    // the identity's client-writable certificate_id attribute.
+    expect(apiMock.graphBlastRadius).toHaveBeenCalledWith("id:identity-payments");
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(await screen.findByText("No changes were made")).toBeInTheDocument();
     expect(screen.getByText("2 downstream systems are linked to this credential.")).toBeInTheDocument();
