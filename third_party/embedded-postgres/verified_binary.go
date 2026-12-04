@@ -128,9 +128,18 @@ func (ep *EmbeddedPostgres) acquireVerifiedArchive() ([]byte, error) {
 func (ep *EmbeddedPostgres) acquirePrivateArchive() (archive []byte, err error) {
 	source := ep.verifiedConfig.archiveSourcePath
 	if source != "" {
-		if _, err := os.Lstat(source); err == nil {
-			return readBoundedArchive(filepath.Dir(source), filepath.Base(source))
-		} else if !errors.Is(err, os.ErrNotExist) {
+		// The source is a convenience copy, authenticated like a download. One
+		// this user placed is read and judged by the caller, so a wrong file of
+		// the operator's own still stops the start. One another local user
+		// placed in a shared temporary directory, and that is unreadable or not
+		// the pinned bytes, is only a missing copy: the authenticated download
+		// runs instead, so nobody else can block the start with it.
+		if info, err := os.Lstat(source); err == nil {
+			archive, readErr := readBoundedArchive(filepath.Dir(source), filepath.Base(source))
+			if ownedByCurrentUser(info) || (readErr == nil && boundarycrypto.SHA256Hex(archive) == ep.archiveIdentity.SHA256) {
+				return archive, readErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
 			return nil, err
 		}
 	}

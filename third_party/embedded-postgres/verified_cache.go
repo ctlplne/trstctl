@@ -4,6 +4,7 @@ package embeddedpostgres
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,6 +30,14 @@ func (c *VerifiedCache) Close() error {
 	c.roots = nil
 	return err
 }
+
+// ErrCacheForeignOwner marks a cache path entry that another user created. In
+// a shared temporary directory that is someone squatting the fixed name; the
+// caller may choose a private root instead of failing.
+var ErrCacheForeignOwner = errors.New("entry belongs to another user")
+
+// cacheChildOwned is the ownership test for one cache path entry.
+var cacheChildOwned = ownedByCurrentUser
 
 // OpenVerifiedCache treats anchor as an operator-selected trust boundary. Each
 // child is created and opened relative to its held parent, never through a
@@ -70,7 +79,10 @@ func OpenVerifiedCache(anchor string, components ...string) (_ *VerifiedCache, e
 		if err != nil {
 			return nil, err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ownedByCurrentUser(info) || info.Mode().Perm()&0022 != 0 {
+		if !cacheChildOwned(info) {
+			return nil, fmt.Errorf("postgres cache child must be an owned directory without links or shared write access: %w", ErrCacheForeignOwner)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
 			return nil, errors.New("postgres cache child must be an owned directory without links or shared write access")
 		}
 		child, err := root.OpenRoot(name)

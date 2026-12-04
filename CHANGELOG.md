@@ -3774,6 +3774,7 @@
 
 
 
+- **Another local user can no longer block the bundled PostgreSQL from starting (N0262).** When the default cache name in a shared temporary directory already belongs to someone else, the verified archive cache moves to a private per-user directory. An archive copy another user left there that is unreadable or not the pinned bytes is skipped and the authenticated download runs; a wrong copy the service user placed still stops the start.
 - **The Python SDK no longer follows redirects with the API token (C0191).** The client refuses a redirect and reports it as an error. A caller-supplied opener that does follow redirects still never sends the Authorization, tenant or idempotency headers to the new address.
 - **Misuse detection reads one candidate per token and day (C0217).** A token that leases from many new networks, or bursts in several hours, no longer fills the detector's page of candidates, so another token's deviation in the same window is still found and alerted.
 - **A configuration-disabled ACME external account credential cannot be rotated (C0372).** Rotation used to create an active successor from a credential the deployment had disabled in `protocols.acme_eab`; it is now refused, so configuration stays the floor for external-account enrollment.

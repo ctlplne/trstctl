@@ -75,7 +75,17 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 
 	cacheRoot := bundledPGCacheRoot()
 	legacyArchive := bundledPGCacheArchive(bundledPGArchiveDir(cacheRoot))
-	cache, err := embeddedpostgres.OpenVerifiedCache(cacheRoot, "trstctl-pg-archives", identity.OS+"-"+identity.Arch+"-"+string(identity.Version)+"-"+identity.SHA256)
+	cacheChild := identity.OS + "-" + identity.Arch + "-" + string(identity.Version) + "-" + identity.SHA256
+	cache, err := embeddedpostgres.OpenVerifiedCache(cacheRoot, "trstctl-pg-archives", cacheChild)
+	if errors.Is(err, embeddedpostgres.ErrCacheForeignOwner) && os.Getenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT") == "" {
+		// The default root is the shared temporary directory, where another
+		// local user can create the fixed cache name first. The guard refuses
+		// that directory; a private per-user root is used instead of failing
+		// every start.
+		if private, privateErr := bundledPGPrivateCacheRoot(); privateErr == nil {
+			cache, err = embeddedpostgres.OpenVerifiedCache(private, "trstctl-pg-archives", cacheChild)
+		}
+	}
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -229,6 +239,20 @@ func bundledPGCacheRoot() string {
 		return root
 	}
 	return os.TempDir()
+}
+
+// bundledPGPrivateCacheRoot is the per-user fallback for the archive cache:
+// trstctl under the user's cache directory, created private.
+func bundledPGPrivateCacheRoot() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(base, "trstctl")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	return root, nil
 }
 
 // bundledPGArchiveDir is where an existing archive is looked for before any
