@@ -46,3 +46,33 @@ func TestCredentialExchangeReplayExpiresC0298(t *testing.T) {
 		t.Fatalf("ordinary replay after the window = %q %v", out, err)
 	}
 }
+
+// C0297: a pending claim left by another request is reclaimed once it is stale,
+// but not before.
+func TestC0297StalePendingClaimOfAnotherRequestIsReclaimed(t *testing.T) {
+	st := newStore(t)
+	idem := orchestrator.NewIdempotency(st)
+	ctx := t.Context()
+	const tenantID = "5e0b2a49-3d6e-4f3a-9d0e-0a6a4b1d9c12"
+	const key = "reserved:victim-key"
+	if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
+			VALUES ($1, $2, 'pending', 'someone-elses-binding')`, tenantID, key)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fn := func(context.Context) ([]byte, error) { return []byte(`{"ok":true}`), nil }
+	if _, err := idem.DoBound(ctx, tenantID, key, "my-binding", fn); !errors.Is(err, orchestrator.ErrIdempotencyConflict) {
+		t.Fatalf("a fresh foreign pending claim = %v, want a conflict", err)
+	}
+	if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE idempotency_keys SET created_at = now() - interval '1 hour' WHERE tenant_id = $1`, tenantID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := idem.DoBound(ctx, tenantID, key, "my-binding", fn); err != nil || len(out) == 0 {
+		t.Fatalf("a stale foreign pending claim was not reclaimed: %q %v", out, err)
+	}
+}

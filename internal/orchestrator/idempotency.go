@@ -556,14 +556,16 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 			status, storedBinding, codec string
 			result                       []byte
 			found, stale, replayExpired  bool
+			rawCodec                     bool
 		)
 		err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			scanErr := tx.QueryRow(ctx,
 				`SELECT status, request_binding, created_at < now() - $3::interval,
-				        coalesce(completed_at < now() - $4::interval, false)
+				        coalesce(completed_at < now() - $4::interval, false),
+				        coalesce(result_codec, '') = 'raw-v0'
 				   FROM idempotency_keys
 				  WHERE tenant_id = $1 AND key = $2`,
-				tenantID, key, pendingClaimStale.String(), CredentialReplayWindow.String()).Scan(&status, &storedBinding, &stale, &replayExpired)
+				tenantID, key, pendingClaimStale.String(), CredentialReplayWindow.String()).Scan(&status, &storedBinding, &stale, &replayExpired, &rawCodec)
 			if errors.Is(scanErr, pgx.ErrNoRows) {
 				return nil
 			}
@@ -572,6 +574,12 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 			}
 			found = true
 			if !idempotencyBindingEqual(storedBinding, binding) {
+				// C0297: a pending row nobody has finished for the stale
+				// window is abandoned whoever made it, so a foreign claim does
+				// not block the key forever; it is taken over below.
+				if status == "pending" && stale && storedBinding != "" && rawCodec {
+					return nil
+				}
 				return ErrIdempotencyConflict
 			}
 			if status == "completed" {
@@ -629,16 +637,18 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 	}
 }
 
-// takeOverStaleClaim re-stamps an abandoned pending claim for this caller.
+// takeOverStaleClaim re-stamps an abandoned pending claim for this caller, and
+// binds it to this caller's request (C0297).
 func (i *Idempotency) takeOverStaleClaim(ctx context.Context, tenantID, key, binding string) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
 	taken := false
 	err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE idempotency_keys
-			    SET created_at = now()
-			  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3
-			    AND status = 'pending' AND created_at < now() - $4::interval`,
+			    SET created_at = now(), request_binding = $3
+			  WHERE tenant_id = $1 AND key = $2
+			    AND status = 'pending' AND created_at < now() - $4::interval
+			    AND (request_binding = $3 OR (request_binding <> '' AND result_codec = 'raw-v0'))`,
 			tenantID, key, binding, pendingClaimStale.String())
 		if err != nil {
 			return fmt.Errorf("orchestrator: take over stale idempotency claim: %w", err)
