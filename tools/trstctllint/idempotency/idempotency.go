@@ -287,7 +287,11 @@ func approvedIdempotencyHelperProvenance(pass *analysis.Pass, call *ast.CallExpr
 		// unique delivery ID, which the provider keeps on every redelivery:
 		// GitHub's X-GitHub-Delivery; GitLab's webhook-id, Idempotency-Key or
 		// X-Gitlab-Event-UUID; Bitbucket's X-Request-UUID or X-Request-Id.
-		"secretScanHookIdempotencyKey":
+		"secretScanHookIdempotencyKey",
+		// A delivery that carries no usable provider ID, or one whose ID a
+		// sender could vary at will, is keyed by its hook and exact signed body
+		// instead (C0353), so a replayed body cannot open a second scan.
+		"secretScanHookBodyKey":
 		// These exact API-package helpers preserve explicit keys. The stock
 		// Vault CLI helpers derive a token-keyed request digest for reviewed
 		// KV/PKI and event-generation-bound mount/ACL commands; other Vault
@@ -296,7 +300,10 @@ func approvedIdempotencyHelperProvenance(pass *analysis.Pass, call *ast.CallExpr
 		// opens a new lease per creds read, renew sets an absolute expiry and
 		// revoke is a state transition. SCIM retains its derivation.
 		return true
-	case "secretRotationScheduleTickAuthority", "machineLoginStoredKey":
+	case "secretRotationScheduleTickAuthority", "machineLoginStoredKey", "vaultKVKeyAtHead":
+		// vaultKVKeyAtHead appends the secret's head version to an already
+		// approved stock-CLI key (C0359); it cannot manufacture one.
+		//
 		// machineLoginStoredKey hashes the public login's header key into a
 		// namespace only that route writes, so a public caller cannot occupy an
 		// internal receiver's key (C0297); the same provenance rule applies.

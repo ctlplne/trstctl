@@ -24,7 +24,7 @@ func TestC0261ReflectedCredentialsInAnyEncodingNeverReachTheModule(t *testing.T)
 	const password = "c0261-appliance-password-value"
 	pair := base64.StdEncoding.EncodeToString([]byte("admin:" + password))
 	appliance := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("header=" + r.Header.Get("Authorization") + " pair=" + pair + " hex=" + hex.EncodeToString([]byte(password))))
+		_, _ = w.Write([]byte("header=" + r.Header.Get("Authorization") + " pair=" + pair + " hex=" + hex.EncodeToString([]byte(password)))) // #nosec G705 -- test appliance reflecting fixed fixture values (CWE-79)
 	}))
 	t.Cleanup(appliance.Close)
 	targetConfig, err := json.Marshal(map[string]string{"username": "admin", "password_ref": "secret://lb-admin"}) // #nosec G101 -- a reference name (CWE-798)

@@ -12,7 +12,7 @@ import (
 )
 
 const c0391FileToken = "file-token-value" // #nosec G101 -- fixed test value, not a credential (CWE-798)
-const c0391ArgToken = "arg-token-value"
+const c0391ArgToken = "arg-token-value"   // #nosec G101 -- fixed test value, not a credential (CWE-798)
 
 // TestC0391TokenFileAvoidsProcessArguments: --token-file supplies the bearer without the
 // token appearing in arguments, and --token now warns on stderr and is refused for

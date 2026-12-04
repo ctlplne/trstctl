@@ -1136,8 +1136,8 @@ func vaultMutationKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 // PKI issue for identical input must supply a fresh explicit key.
 // vaultKVKeyAtHead binds a synthetic KV write key to the secret's head version
 // (C0359).
-func vaultKVKeyAtHead(key string, head int) string {
-	return key + "-h" + strconv.Itoa(head)
+func vaultKVKeyAtHead(idempotencyKey string, head int) string {
+	return idempotencyKey + "-h" + strconv.Itoa(head)
 }
 
 func vaultStockCLIKey(w http.ResponseWriter, r *http.Request, body []byte) (string, bool) {

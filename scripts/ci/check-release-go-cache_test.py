@@ -5,12 +5,19 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from importlib.machinery import SourceFileLoader
+import importlib.util
 
 
-GUARD = SourceFileLoader(
-    "release_go_cache_guard", str(Path(__file__).with_name("check-release-go-cache.py"))
-).load_module()
+def _load_guard():
+    spec = importlib.util.spec_from_file_location(
+        "release_go_cache_guard", Path(__file__).with_name("check-release-go-cache.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GUARD = _load_guard()
 
 
 class ReleaseGoCacheTest(unittest.TestCase):

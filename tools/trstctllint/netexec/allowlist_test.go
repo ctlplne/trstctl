@@ -46,7 +46,7 @@ func TestReviewedExecAllowlistPinsDODCensusProcessBoundaries(t *testing.T) {
 			"Start":                       true,
 		},
 		"tools/dodcensus/runtime_runner.go": {
-			"runHostCommand": true,
+			"runHostCommandEnv": true,
 		},
 		"tools/dodcensus/substrate_broker.go": {
 			"launch": true,

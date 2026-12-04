@@ -22,7 +22,7 @@ func TestC0022CoreFamiliesMountCoreRoutes(t *testing.T) {
 			if strings.HasSuffix(f, "_test.go") {
 				continue
 			}
-			b, err := os.ReadFile(f)
+			b, err := os.ReadFile(f) // #nosec G304 -- test reads this package's own source files (CWE-22)
 			if err != nil {
 				t.Fatal(err)
 			}

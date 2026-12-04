@@ -188,7 +188,7 @@ var reviewedExecUses = map[string]map[string]bool{
 		"Start":                       true,
 	},
 	"tools/dodcensus/runtime_runner.go": {
-		"runHostCommand": true,
+		"runHostCommandEnv": true,
 	},
 	"tools/dodcensus/substrate_broker.go": {
 		"launch": true,

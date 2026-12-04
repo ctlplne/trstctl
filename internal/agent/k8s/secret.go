@@ -31,7 +31,7 @@ type SecretDestination struct {
 
 // secretOwnerAnnotation names the trstctl Certificate (namespace/name/uid)
 // that wrote a Secret.
-const secretOwnerAnnotation = "trstctl.com/certificate-owner"
+const secretOwnerAnnotation = "trstctl.com/certificate-owner" // #nosec G101 -- an annotation name, not a credential (CWE-798)
 
 // ErrSecretNotOwned reports a Secret the requesting Certificate does not own.
 var ErrSecretNotOwned = errors.New("k8s: Secret is not owned by this Certificate (SecretNotOwned)")
@@ -85,12 +85,12 @@ func (d *SecretDestination) Preflight(ctx context.Context) error {
 		return err
 	}
 	defer secret.Wipe(body)
-	switch {
-	case status == http.StatusOK:
+	switch status {
+	case http.StatusOK:
 		return d.checkOwnership(body)
-	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+	case http.StatusForbidden, http.StatusUnauthorized:
 		return permanent(fmt.Errorf("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status))
-	case status == http.StatusNotFound:
+	case http.StatusNotFound:
 		allowed, known := d.canCreate(ctx)
 		if known && !allowed {
 			return permanent(fmt.Errorf("k8s: the agent may not create Secrets in namespace %s", d.namespace))

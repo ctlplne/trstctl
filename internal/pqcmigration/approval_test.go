@@ -73,7 +73,8 @@ func TestN0218ApprovedStartsOfOneRequestShareARunID(t *testing.T) {
 	if migrationRunID("tenant-b", use) == a {
 		t.Fatal("the run ID ignores the tenant")
 	}
-	if migrationRunID("tenant-a", nil) == migrationRunID("tenant-a", nil) {
+	first, second := migrationRunID("tenant-a", nil), migrationRunID("tenant-a", nil)
+	if first == second {
 		t.Fatal("ungated starts must stay unique")
 	}
 }

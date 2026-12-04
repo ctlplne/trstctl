@@ -416,7 +416,7 @@ func embeddedIPv4(ip net.IP) []net.IP {
 			break
 		}
 	}
-	if allZero && !(b[12] == 0 && b[13] == 0 && b[14] == 0 && (b[15] == 0 || b[15] == 1)) {
+	if allZero && (b[12] != 0 || b[13] != 0 || b[14] != 0 || (b[15] != 0 && b[15] != 1)) {
 		return []net.IP{v4(12)}
 	}
 	return nil
