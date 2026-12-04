@@ -82,3 +82,21 @@ func TestHTTPCompleterOpenAICompatibleShape(t *testing.T) {
 		t.Fatalf("prompt was not redacted before HTTP egress: %q", seen.Messages[0].Content)
 	}
 }
+
+// N0099: a failed model call names neither the endpoint URL nor the upstream body.
+func TestN0099HTTPCompleterErrorsDoNotEchoEndpointOrBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream secret detail", http.StatusBadGateway)
+	}))
+	url := srv.URL + "/v1/chat?key=sekrit"
+	c := &HTTPCompleter{Endpoint: url, Format: FormatOpenAIChat, Model: "m", Client: srv.Client()}
+	_, err := c.Do(context.Background(), "hi")
+	if err == nil || strings.Contains(err.Error(), "upstream secret detail") || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("status error = %v", err)
+	}
+	srv.Close()
+	_, err = c.Do(context.Background(), "hi")
+	if err == nil || strings.Contains(err.Error(), "sekrit") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("transport error = %v", err)
+	}
+}

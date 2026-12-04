@@ -6697,6 +6697,9 @@ func validateAIEndpoint(name, raw string, requireHTTPS bool) []error {
 	if u.User != nil {
 		errs = append(errs, fmt.Errorf("%s must not include credentials in the URL", name))
 	}
+	if u.Fragment != "" {
+		errs = append(errs, fmt.Errorf("%s must not include a fragment", name))
+	}
 	switch {
 	case requireHTTPS:
 		if u.Scheme != "https" {

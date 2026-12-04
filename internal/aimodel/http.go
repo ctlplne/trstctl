@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/netsec"
@@ -67,12 +69,25 @@ func (c *HTTPCompleter) Do(ctx context.Context, prompt string) (string, error) {
 
 	resp, err := c.Client.Do(req)
 	if err != nil {
+		// N0099: a *url.Error carries the full endpoint URL and dial detail;
+		// keep only the operation and whether it timed out or was canceled.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				return "", fmt.Errorf("aimodel: model request %s timed out: %w", uerr.Op, context.DeadlineExceeded)
+			case errors.Is(err, context.Canceled):
+				return "", fmt.Errorf("aimodel: model request %s canceled: %w", uerr.Op, context.Canceled)
+			}
+			return "", fmt.Errorf("aimodel: model request %s failed", uerr.Op)
+		}
 		return "", fmt.Errorf("aimodel: model request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("aimodel: model endpoint returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		// N0099: the upstream body is not echoed to callers, only the status.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("aimodel: model endpoint returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
