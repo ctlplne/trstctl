@@ -1622,13 +1622,25 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 		// RFC 8823 §3 step 7: the client says it has replied. The reply itself
 		// validates the challenge when the intake verifies it (AcceptEmailReply),
 		// before or after this POST; until then the challenge is processing.
-		if ch.status == statusPending {
+		// The reply may have validated the authorization already, so this
+		// POST is answered whatever the authorization's state; it only ever
+		// moves a pending challenge of a pending authorization to processing.
+		if ch.status == statusPending && az.status == statusPending && o.status == statusPending {
 			ch.status = statusProcessing
 		}
 		out := s.challengeJSON(base, ch)
 		s.mu.Unlock()
 		addLink(w, base+"/acme/authz/"+az.id, "up")
 		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	// C0412: a challenge answered after its authorization is valid or its order
+	// has moved on (a sibling method, a late device attestation) is refused: no
+	// validation runs, no state event is written, and no attestation is bound to
+	// an order that is no longer pending.
+	if az.status != statusPending || o.status != statusPending {
+		s.mu.Unlock()
+		s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge is not pending")
 		return
 	}
 	s.mu.Unlock()
@@ -2068,6 +2080,12 @@ func (s *Server) keyChange(w http.ResponseWriter, r *http.Request, msg *jose.ACM
 	inner, err := jose.ParseACMEJWS(msg.Payload)
 	if err != nil {
 		s.problem(w, r, http.StatusBadRequest, "malformed", "keyChange inner JWS: "+err.Error())
+		return
+	}
+	// RFC 8555 §7.3.5: the inner JWS names the same URL as the outer one and has
+	// no nonce, so it cannot be replayed to another endpoint or reused (C0412).
+	if inner.Protected.URL != msg.Protected.URL || inner.Protected.Nonce != "" {
+		s.problem(w, r, http.StatusBadRequest, "malformed", "keyChange inner JWS must carry the keyChange url and no nonce")
 		return
 	}
 	newKey, err := jose.ACMEKeyFromJWK(inner.Protected.JWK)
