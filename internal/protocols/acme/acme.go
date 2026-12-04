@@ -1704,7 +1704,11 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			if (ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01) || errors.Is(validateErr, errDNS01Mismatch) {
 				detail += ": " + validateErr.Error()
 			}
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", detail)
+			cause := validateErr
+			if ch.typ == ChallengeDNS01 && !errors.Is(validateErr, errDNS01Mismatch) {
+				cause = fmt.Errorf("%w: %w", enrollmentdiag.ErrChallengeNotVisible, validateErr)
+			}
+			s.problemWithError(w, r, http.StatusBadRequest, "unauthorized", detail, cause)
 			return
 		}
 	}

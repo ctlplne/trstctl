@@ -32,6 +32,10 @@ import (
 // which is what makes this safe to switch on: the server is telling us in a
 // vocabulary it and we both agreed to, rather than in prose we would be guessing
 // at.
+// ErrChallengeNotVisible marks a validation failure where the authority could
+// not read the challenge at all, as opposed to reading a wrong value.
+var ErrChallengeNotVisible = errors.New("enrollmentdiag: challenge not visible")
+
 func ClassifyACME(step Step, problemType string, err error) Diagnosis {
 	if step == StepIssue && crypto.IsLeafValidityViolation(err) {
 		return Diagnose(ProtocolACME, step, CauseValidityNotPermitted)
@@ -46,6 +50,11 @@ func ClassifyACME(step Step, problemType string, err error) Diagnosis {
 	case "incorrectresponse", "unauthorized":
 		if step == StepAccount || step == StepAuthorize {
 			return Diagnose(ProtocolACME, step, CauseEABUnauthorized)
+		}
+		// C0450: the response says only "validation failed"; the cause still
+		// tells an operator whether the challenge was unreachable or wrong.
+		if errors.Is(err, ErrChallengeNotVisible) || isUnreachable(err) {
+			return Diagnose(ProtocolACME, orDefault(step, StepValidation), CauseChallengeNotVisible)
 		}
 		return Diagnose(ProtocolACME, orDefault(step, StepValidation), CauseChallengeWrongValue)
 	case "ratelimited":
