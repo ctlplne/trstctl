@@ -423,6 +423,11 @@ func (a *API) listCBOMAssets(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	// N0106: asset locations and certificate fingerprints come from discovery
+	// scans, so risk:read alone does not list them.
+	if !a.requireRiskInventoryReads(w, r, authz.DiscoveryRead) {
+		return
+	}
 	if a.cbom == nil {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "CBOM inventory is not configured"))
 		return

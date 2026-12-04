@@ -30,3 +30,17 @@ func TestN0106RiskReportsNeedInventoryReads(t *testing.T) {
 		t.Fatalf("viewer was refused: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestN0106CBOMAssetsNeedDiscoveryRead proves the CBOM asset list is held to
+// discovery:read as well as risk:read.
+func TestN0106CBOMAssetsNeedDiscoveryRead(t *testing.T) {
+	a := New(nil, nil, nil, WithInsecureHeaderResolver())
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/cbom/assets", nil)
+	r.Header.Set("X-Tenant-ID", "11111111-1111-1111-1111-111111111111")
+	r.Header.Set("X-Roles", "agent")
+	rec := httptest.NewRecorder()
+	a.listCBOMAssets(rec, r)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a role without discovery:read got %d, want 403", rec.Code)
+	}
+}
