@@ -202,6 +202,7 @@ func main() {
 	workloadTenant := flag.String("workload-tenant", "", "workload tenant id for the co-sign binding")
 	workloadDeployment := flag.String("workload-deployment", "", "workload deployment scope for the co-sign binding")
 	workloadPredecessorKey := flag.String("workload-predecessor-key", "", "path to the workload predecessor key (PKCS#8 PEM) the agent holds and co-signs with")
+	workloadGenesisProof := flag.Bool("workload-genesis-proof", false, "one-shot: print the public key and proof of possession an operator submits to register this workload's genesis (needs --workload-identity, --workload-tenant, --workload-deployment and --workload-predecessor-key), then exit")
 	workloadApprovalAuthority := flag.String("workload-cosign-approval-authority", "", "independent Ed25519 approval authority public key PEM; required for workload co-sign")
 	workloadSignerAttestationKey := flag.String("workload-cosign-signer-attestation-key", "", "isolated signer's PCAS successor-attestation public key PEM, copied from the signer host (trstctl-signer --pcas-successor-attestation-key); required for workload co-sign")
 	workloadApprovalStateDir := flag.String("workload-cosign-approval-state-dir", "", "agent-only durable spent-approval directory; required for workload co-sign")
@@ -297,6 +298,13 @@ func main() {
 		certOut: *edgeCertOut, leafKeyOut: *edgeLeafKeyOut, journal: *edgeJournalPath,
 		factoryMode: *factoryIssueMode, factoryManifest: *factoryManifest, factoryCSR: *factoryCSR,
 		factoryDevice: *factoryDevice, factoryJournal: *factoryJournal, factoryAttestation: *factoryAttestation,
+	}
+	if *workloadGenesisProof {
+		if err := printWorkloadGenesisProof(os.Stdout, *workloadPredecessorKey, *workloadTenant, *workloadIdentity, *workloadDeployment); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if handled, err := runEdgeCAOps(edgeOpts, *commonName); handled {
 		if err != nil {
@@ -1010,9 +1018,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	}
 	// A deadline bounds each start-up scan, so hostile or huge scanned files
 	// cannot hold the agent out of its heartbeat and renewal loop (CWE-400).
+	// The host-crypto scan (keystores, TLS libraries, Go programs) runs in the
+	// background, so a slow file cannot hold out the heartbeat loop (C0417).
 	hostCtx, stopHostScan := inventoryScanContext(ctx)
-	reportHostCryptoInventory(hostCtx, a, ch) // X2: keystores, TLS libraries, Go programs
-	stopHostScan()
+	defer stopHostScan() // cancel before the mTLS channel closes on rotation
+	// X2: keystores, TLS libraries, Go programs.
+	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, ch) })
 	mcpCtx, stopMCPScan := inventoryScanContext(ctx)
 	reportMCPInventory(mcpCtx, a, ch, o.keyPath) // P7: MCP client configuration
 	stopMCPScan()

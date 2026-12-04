@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -256,6 +258,36 @@ func coSignBulkhead(maxInflight int, timeout time.Duration) grpc.UnaryServerInte
 
 // loadPredecessorSigner loads the workload predecessor key from a PKCS#8 PEM file into
 // a locked (mlock/zeroize) signer, returning a cleanup that zeroizes the key material.
+// printWorkloadGenesisProof writes the registration fields an operator sends
+// with predecessor_custody "workload": the key's public half and its signature
+// over the tenant, identity and deployment scope (N0266). The private key
+// never leaves this host.
+func printWorkloadGenesisProof(w io.Writer, keyPath, tenantID, identityID, deploymentScope string) error {
+	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(identityID) == "" || strings.TrimSpace(deploymentScope) == "" {
+		return errors.New("workload genesis proof: --workload-tenant, --workload-identity and --workload-deployment are required")
+	}
+	signer, cleanup, err := loadPredecessorSigner(keyPath)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	proof, err := succession.SignGenesisPossession(signer, tenantID, identityID, deploymentScope)
+	if err != nil {
+		return fmt.Errorf("workload genesis proof: %w", err)
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		IdentityID         string `json:"identity_id"`
+		Algorithm          string `json:"algorithm"`
+		DeploymentScope    string `json:"deployment_scope"`
+		PredecessorCustody string `json:"predecessor_custody"`
+		PublicKeyPEM       string `json:"public_key_pem"`
+		ProofOfPossession  []byte `json:"proof_of_possession"`
+	}{identityID, string(signer.Algorithm()), deploymentScope, succession.PredecessorCustodyWorkload,
+		string(crypto.MarshalPublicKeyPEM(signer.Public().DER)), proof})
+}
+
 func loadPredecessorSigner(path string) (crypto.Signer, func(), error) {
 	if path == "" {
 		return nil, nil, errors.New("workload co-sign: --workload-predecessor-key is required")

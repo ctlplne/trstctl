@@ -21,6 +21,7 @@ const kemRewrapRequestDomain = "trstctl/pcas/kem-rewrap-request/v1\x00"
 const kemRewrapOperationDomain = "trstctl/pcas/kem-rewrap-operation/v1\x00"
 const kemDataKeyRegisteredDomain = "trstctl/pcas/kem-data-key-registered/v1\x00"
 const kemDataKeyRewrappedDomain = "trstctl/pcas/kem-data-key-rewrapped/v1\x00"
+const genesisPossessionDomain = "trstctl/pcas/genesis-possession/v1\x00"
 const rpAckDomain = "trstctl/pcas/rp-ack/v1\x00"
 const kemRewrapStageCompletedDomain = "trstctl/pcas/kem-rewrap-stage-completed/v1\x00"
 const cutoverSuccessionDomain = "trstctl/pcas/cutover-succession/v1\x00"
@@ -144,6 +145,28 @@ func RecoverySuccessorEventID(tenantID, identityID string, epoch uint64) string 
 // The first-writer event IDs use a domain-separated SHA-256 UUIDv8. Keeping
 // this derivation here avoids pulling a general UUID package (and its SQL
 // driver dependency) into the isolated signing process through succession.
+// GenesisPossessionMessage is what a workload signs to prove it holds the
+// private half of the key an operator asks to anchor as its genesis (N0266).
+// The message names the tenant, identity, deployment scope and exact key, so a
+// proof for one anchor authorizes no other.
+func GenesisPossessionMessage(tenantID, identityID, deploymentScope string, algorithm crypto.Algorithm, publicKeyDER []byte) []byte {
+	keyDigest := crypto.SHA256Sum(publicKeyDER)
+	bound, _ := json.Marshal(struct {
+		TenantID        string           `json:"tenant_id"`
+		IdentityID      string           `json:"identity_id"`
+		DeploymentScope string           `json:"deployment_scope"`
+		Algorithm       crypto.Algorithm `json:"algorithm"`
+		PublicKey       []byte           `json:"public_key_sha256"`
+	}{tenantID, identityID, deploymentScope, algorithm, keyDigest[:]})
+	return slices.Concat([]byte(genesisPossessionDomain), bound)
+}
+
+// SignGenesisPossession signs GenesisPossessionMessage with the workload key.
+func SignGenesisPossession(signer crypto.Signer, tenantID, identityID, deploymentScope string) ([]byte, error) {
+	pub := signer.Public()
+	return signer.Sign(GenesisPossessionMessage(tenantID, identityID, deploymentScope, signer.Algorithm(), pub.DER), crypto.SignOptions{Hash: crypto.SHA256})
+}
+
 // RPAckEventID is the one ledger event a relying party's acknowledgment may
 // occupy for an identity epoch, roster key and admission slot (N0269). A repeat
 // inside the slot resolves to the event already recorded, so the ledger holds

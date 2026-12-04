@@ -64,6 +64,11 @@ type GenesisRegistrationRequest struct {
 	// then runs the co-sign flow against that agent (A17).
 	PredecessorCustody string `json:"predecessor_custody,omitempty"`
 	PublicKeyPEM       string `json:"public_key_pem,omitempty"`
+	// ProofOfPossession is the workload key's signature over
+	// succession.GenesisPossessionMessage; workload custody requires it, so a
+	// public key cannot be anchored by someone who does not hold its private
+	// half (trstctl-agent --workload-genesis-proof prints it).
+	ProofOfPossession []byte `json:"proof_of_possession,omitempty"`
 }
 
 // RequestSuccessionResponse acknowledges an accepted (idempotent) succession request.
@@ -1394,6 +1399,7 @@ func schemas() map[string]*api.Schema {
 			"deployment_scope":    api.StringSchema(),
 			"predecessor_custody": api.StringSchema(),
 			"public_key_pem":      api.StringSchema(),
+			"proof_of_possession": {Type: "string", Format: "byte", Description: "Required with predecessor_custody \"workload\": the workload key's signature over the tenant, identity and deployment scope (trstctl-agent --workload-genesis-proof prints it)."},
 		}, "identity_id", "algorithm", "deployment_scope"),
 		"PCASKEMDataKeyRequest": api.ObjectSchema(map[string]*api.Schema{
 			"identity_id":    api.StringSchema(),

@@ -22,9 +22,13 @@ func TestOperatorGenesisWorkloadCustodyDeliversAnchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	pem := string(crypto.MarshalPublicKeyPEM(agentKey.Public().DER))
+	proof, err := succession.SignGenesisPossession(agentKey, st.tenantID, id, "spiffe://operator.example")
+	if err != nil {
+		t.Fatal(err)
+	}
 	accepted, err := st.svc.RegisterGenesis(st.ctx, st.tenantID, succapi.GenesisRegistrationRequest{
 		IdentityID: id, Algorithm: string(crypto.ECDSAP256), DeploymentScope: "spiffe://operator.example",
-		PredecessorCustody: succession.PredecessorCustodyWorkload, PublicKeyPEM: pem,
+		PredecessorCustody: succession.PredecessorCustodyWorkload, PublicKeyPEM: pem, ProofOfPossession: proof,
 	})
 	if err != nil {
 		t.Fatalf("register workload genesis: %v", err)

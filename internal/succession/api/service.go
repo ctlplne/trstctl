@@ -137,7 +137,7 @@ func (s *service) RegisterGenesis(ctx context.Context, tenantID string, req Gene
 	}
 	switch strings.TrimSpace(req.PredecessorCustody) {
 	case "", succession.PredecessorCustodySigner:
-		if strings.TrimSpace(req.PublicKeyPEM) != "" {
+		if strings.TrimSpace(req.PublicKeyPEM) != "" || len(req.ProofOfPossession) != 0 {
 			return AsyncRequestResponse{}, api.ErrStatus(http.StatusBadRequest, "public_key_pem is accepted only with predecessor_custody \"workload\"")
 		}
 	case succession.PredecessorCustodyWorkload:
@@ -147,6 +147,13 @@ func (s *service) RegisterGenesis(ctx context.Context, tenantID string, req Gene
 		}
 		if pub.Algorithm != crypto.Algorithm(req.Algorithm) {
 			return AsyncRequestResponse{}, api.ErrStatus(http.StatusBadRequest, "public_key_pem algorithm differs from the genesis algorithm")
+		}
+		const maxProofBytes = 16 << 10
+		if len(req.ProofOfPossession) == 0 || len(req.ProofOfPossession) > maxProofBytes ||
+			crypto.VerifyMessage(pub.DER, succession.GenesisPossessionMessage(tenantID, req.IdentityID, req.DeploymentScope,
+				pub.Algorithm, pub.DER), req.ProofOfPossession) != nil {
+			return AsyncRequestResponse{}, api.ErrStatus(http.StatusBadRequest,
+				"predecessor_custody \"workload\" needs proof_of_possession: the workload key's signature binding this tenant, identity and deployment scope (trstctl-agent --workload-genesis-proof)")
 		}
 	default:
 		return AsyncRequestResponse{}, api.ErrStatus(http.StatusBadRequest, "predecessor_custody must be \"signer\" or \"workload\"")

@@ -69,7 +69,8 @@ form, and is usable by the signer only through the module's `DigestSigner` handl
 The same ceremony, plus: generate the successor in-module, then mint a **succession
 record** advancing the authority's epoch (predecessor attests, successor possesses).
 For a key the workload keeps (never in the signer), register the genesis with
-`predecessor_custody: "workload"` and the agent's public key, run the agent with
+`predecessor_custody: "workload"`, the agent's public key and its proof of possession
+(`trstctl-agent --workload-genesis-proof` prints both), run the agent with
 `--workload-cosign-listen`, and list its endpoint under `pcas.workload_cosigners`;
 the first succession co-signs through the agent and carries a trust-root inclusion
 proof. The predecessor is retired only after the re-wrap-before-retire gate and the evidence

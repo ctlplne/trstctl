@@ -379,6 +379,11 @@
           "predecessor_custody": {
             "type": "string"
           },
+          "proof_of_possession": {
+            "type": "string",
+            "format": "byte",
+            "description": "Required with predecessor_custody \"workload\": the workload key's signature over the tenant, identity and deployment scope (trstctl-agent --workload-genesis-proof prints it)."
+          },
           "public_key_pem": {
             "type": "string"
           }

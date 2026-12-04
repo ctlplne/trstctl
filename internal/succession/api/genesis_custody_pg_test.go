@@ -12,6 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 )
 
@@ -54,8 +55,27 @@ func TestGenesisWorkloadCustodyValidation(t *testing.T) {
 	if _, err := svc.RegisterGenesis(ctx, tenantA, unknown); !isStatus(err, http.StatusBadRequest) {
 		t.Fatalf("unknown custody: %v", err)
 	}
+	// N0266: a public key is anchored only with proof that the caller's
+	// workload holds its private half, bound to this tenant and identity.
+	unproven := base
+	unproven.PredecessorCustody, unproven.PublicKeyPEM = "workload", pem
+	if _, err := svc.RegisterGenesis(ctx, tenantA, unproven); !isStatus(err, http.StatusBadRequest) || !strings.Contains(err.Error(), "proof_of_possession") {
+		t.Fatalf("workload custody without proof of possession: %v", err)
+	}
+	elsewhere, err := succession.SignGenesisPossession(key, tenantA, "spiffe://qa.local/another", base.DeploymentScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unproven.ProofOfPossession = elsewhere
+	if _, err := svc.RegisterGenesis(ctx, tenantA, unproven); !isStatus(err, http.StatusBadRequest) {
+		t.Fatalf("workload custody with a proof for another identity: %v", err)
+	}
+	proof, err := succession.SignGenesisPossession(key, tenantA, base.IdentityID, base.DeploymentScope)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ok := base
-	ok.PredecessorCustody, ok.PublicKeyPEM = "workload", pem
+	ok.PredecessorCustody, ok.PublicKeyPEM, ok.ProofOfPossession = "workload", pem, proof
 	queued, err := svc.RegisterGenesis(ctx, tenantA, ok)
 	if err != nil || queued.Status != "queued" {
 		t.Fatalf("workload custody genesis: %+v err=%v", queued, err)
