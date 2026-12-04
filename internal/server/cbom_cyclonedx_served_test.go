@@ -48,7 +48,7 @@ func TestServedCBOMCycloneDXExportMatchesTheInventoryAndVerifiesOffline(t *testi
 		d.AuditSigningKey = signingKey
 		d.CBOMHostRoots = []string{filepath.Dir(conf)}
 	})
-	tok := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "audit:read", "egress:private")
+	tok := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read", "audit:read", "egress:private")
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/cbom/scans", tok, "q3-cbom-scan", map[string]any{
 		"tls_endpoints": []string{u.Host}, "host_configs": []string{conf},
 		"allow_private_endpoint": true, "private_egress_cidrs": []string{"127.0.0.1/32"},

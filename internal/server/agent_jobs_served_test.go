@@ -194,7 +194,15 @@ func newAgentChannelHarnessWithProtocolsForAgent(t *testing.T, protocols config.
 	t.Cleanup(func() { chCancel(); <-chDone })
 
 	const serverName = "agent.trstctl.local"
-	a := enrollAgent(t, h, agentName, serverName)
+	// An agent a SPIFFE registration entry names must enroll with a token
+	// pinned to its name.
+	pinned := ""
+	for _, entry := range protocols.SPIFFE.Entries {
+		if entry.Agent == agentName {
+			pinned = agentName
+		}
+	}
+	a := enrollAgentPinned(t, h, agentName, serverName, nil, pinned)
 	creds, err := a.Credentials()
 	if err != nil {
 		t.Fatal(err)

@@ -26,8 +26,8 @@ func TestCR056ServedCBOMPrivateTLSNeedsPermissionAndOperatorCeiling(t *testing.T
 		t.Fatal(err)
 	}
 	h := newOperatingServedHarness(t, config.Protocols{})
-	ordinary := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read")
-	private := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
+	ordinary := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read")
+	private := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read", "egress:private")
 	base := map[string]any{"tls_endpoints": []string{u.Host}}
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/cbom/scans", ordinary, "cr056-default", base)
 	var scan struct {
@@ -82,7 +82,7 @@ func TestRetryCBOMWriteStopsOnCanceledContext(t *testing.T) {
 func TestServedCBOMRescanRetiresReplacedHostFacts(t *testing.T) {
 	dir := t.TempDir()
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.CBOMHostRoots = []string{dir} })
-	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read", "egress:private")
 	path := filepath.Join(dir, "tls.conf")
 	scan := func(key string, wantFailed int, paths ...string) {
 		t.Helper()
@@ -191,7 +191,7 @@ func TestServedCBOMScanPopulatesMigrationInventory(t *testing.T) {
 
 	h := newOperatingServedHarness(t, config.Protocols{}, withCBOMLoopbackEgress,
 		func(d *Deps) { d.CBOMHostRoots = []string{dir} })
-	tok := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
+	tok := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read", "egress:private")
 	beforePreview, err := h.log.LastSequence(t.Context())
 	if err != nil {
 		t.Fatalf("read event head before preview: %v", err)

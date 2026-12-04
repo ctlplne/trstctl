@@ -24,7 +24,7 @@ func TestServedCBOMRetainsObservedCertificateFingerprint(t *testing.T) {
 	}
 	expected := crypto.SHA256Hex(endpoint.Certificate().Raw)
 	h := newOperatingServedHarness(t, config.Protocols{}, withCBOMLoopbackEgress)
-	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "risk:read", "egress:private")
+	token := seedScopedToken(t, h.store, h.tenant, "discovery:write", "discovery:read", "risk:read", "egress:private")
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/cbom/scans", token, "cbom-observed-leaf", map[string]any{
 		"tls_endpoints": []string{address.Host}, "allow_private_endpoint": true,
 		"private_egress_cidrs": []string{"127.0.0.1/32"},

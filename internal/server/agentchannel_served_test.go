@@ -268,9 +268,16 @@ func enrollAgent(t *testing.T, h *servedHarness, cn, serverName string) *agent.A
 // asserting against a hand-built one.
 func enrollAgentWithRoles(t *testing.T, h *servedHarness, cn, serverName string, roles []string) *agent.Agent {
 	t.Helper()
+	return enrollAgentPinned(t, h, cn, serverName, roles, "")
+}
+
+// enrollAgentPinned is enrollAgentWithRoles with a token pinned to one agent
+// name, which an agent named by a registration entry must use.
+func enrollAgentPinned(t *testing.T, h *servedHarness, cn, serverName string, roles []string, pinned string) *agent.Agent {
+	t.Helper()
 	prepareServedAgentTenant(t, h)
 	ctx := context.Background()
-	tok, err := h.srv.agentEnroll.IssueBootstrapTokenWithRoles(ctx, h.tenant, "", roles)
+	tok, err := h.srv.agentEnroll.IssueBootstrapTokenWithRoles(ctx, h.tenant, pinned, roles)
 	if err != nil {
 		t.Fatalf("issue bootstrap token: %v", err)
 	}
