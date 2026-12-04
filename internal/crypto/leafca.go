@@ -322,7 +322,8 @@ func checkLeafRequest(caCert *x509.Certificate, csrDER []byte, ttl time.Duration
 	}
 	// The issuer's own name constraints bind regardless of the profile: an empty
 	// profile list must never turn them off (C0555).
-	if err := checkIssuerNameConstraints(caCert, csr); err != nil {
+	serverAuth := len(prof.AllowedExtKeyUsage) == 0 || containsString(prof.AllowedExtKeyUsage, "serverAuth")
+	if err := checkIssuerNameConstraints(caCert, csr, serverAuth); err != nil {
 		return nil, 0, err
 	}
 	return csr, ttl, nil
@@ -1153,7 +1154,7 @@ func HostnameSyntaxOK(name string) bool {
 // checkIssuerNameConstraints refuses a CSR whose SANs fall outside the issuing
 // CA certificate's own permitted/excluded subtrees (RFC 5280 4.2.1.10). It is the
 // signer-side backstop for a profile whose lists were emptied or never set.
-func checkIssuerNameConstraints(ca *x509.Certificate, csr *x509.CertificateRequest) error {
+func checkIssuerNameConstraints(ca *x509.Certificate, csr *x509.CertificateRequest, serverAuth bool) error {
 	for _, name := range csr.DNSNames {
 		if err := nameInDomainConstraints(name, ca.PermittedDNSDomains, ca.ExcludedDNSDomains, false); err != nil {
 			return &leafProfileError{fmt.Sprintf("DNS SAN %q violates the issuing CA's name constraints: %v", name, err)}
@@ -1169,10 +1170,14 @@ func checkIssuerNameConstraints(ca *x509.Certificate, csr *x509.CertificateReque
 			return &leafProfileError{fmt.Sprintf("URI SAN %q violates the issuing CA's name constraints: %v", u.String(), err)}
 		}
 	}
-	// A subject CN that is a fully qualified host name is held to the DNS
-	// constraints too, so a relying party that falls back to it sees nothing
-	// the CA did not permit (C0555).
-	if cn := csr.Subject.CommonName; strings.Contains(cn, ".") && HostnameSyntaxOK(cn) {
+	// A subject CN that is a host name is held to the DNS constraints too, so a
+	// relying party that falls back to it sees nothing the CA did not permit
+	// (C0555). A dotted CN always counts. A single-label CN ("intranet") counts
+	// when the leaf can be a TLS server certificate; on a client-only leaf it is
+	// a person or workload name ("alice"). A CN with spaces or other non-label
+	// characters is not a host name.
+	if cn := csr.Subject.CommonName; cn != "" && !strings.Contains(cn, "*") && HostnameSyntaxOK(cn) &&
+		(serverAuth || strings.Contains(strings.TrimSuffix(cn, "."), ".")) {
 		if err := nameInDomainConstraints(cn, ca.PermittedDNSDomains, ca.ExcludedDNSDomains, false); err != nil {
 			return &leafProfileError{fmt.Sprintf("subject CN %q violates the issuing CA's name constraints: %v", cn, err)}
 		}

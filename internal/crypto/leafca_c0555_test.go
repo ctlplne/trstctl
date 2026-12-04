@@ -42,7 +42,7 @@ func TestC0555SignerEnforcesIssuerNameConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	mk := func(tmpl x509.CertificateRequest) []byte {
-		tmpl.Subject = pkix.Name{CommonName: "x"}
+		tmpl.Subject = pkix.Name{CommonName: "x.corp.example"}
 		der, err := x509.CreateCertificateRequest(rand.Reader, &tmpl, adapter)
 		if err != nil {
 			t.Fatal(err)
@@ -149,7 +149,8 @@ func TestC0555DirectoryNameAndSubjectCN(t *testing.T) {
 	}
 }
 
-// TestC0555SubjectCNHostnameChecked holds an FQDN subject CN to the DNS subtrees.
+// TestC0555SubjectCNHostnameChecked holds a host-name subject CN (dotted or a
+// single label) to the DNS subtrees; a CN with spaces is not a host name.
 func TestC0555SubjectCNHostnameChecked(t *testing.T) {
 	caKey, err := GenerateLockedKey(ECDSAP256)
 	if err != nil {
@@ -171,7 +172,7 @@ func TestC0555SubjectCNHostnameChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for cn, ok := range map[string]bool{"a.corp.example": true, "a.evil.example": false, "plain-name": true} {
+	for cn, ok := range map[string]bool{"a.corp.example": true, "a.evil.example": false, "plain-name": false, "Plain Name": true, "svc.local": false, "a.corp.example.": true} {
 		der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn}}, ra)
 		if err != nil {
 			t.Fatal(err)
@@ -182,6 +183,21 @@ func TestC0555SubjectCNHostnameChecked(t *testing.T) {
 		}
 		if !ok && (err == nil || !IsLeafProfileViolation(err)) {
 			t.Errorf("%s: want violation, got %v", cn, err)
+		}
+	} // A client-only leaf: a single-label CN is a person or workload name, a
+	// dotted one is still a host name.
+	client := LeafProfile{AllowedExtKeyUsage: []string{"clientAuth"}}
+	for cn, ok := range map[string]bool{"alice": true, "svc.local": false, "a.corp.example": true} {
+		der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn}}, ra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = SignLeafFromCSRWithProfile(ca.CertificateDER, caKey, der, time.Hour, client)
+		if ok && err != nil {
+			t.Errorf("client %s: refused: %v", cn, err)
+		}
+		if !ok && (err == nil || !IsLeafProfileViolation(err)) {
+			t.Errorf("client %s: want violation, got %v", cn, err)
 		}
 	}
 }
