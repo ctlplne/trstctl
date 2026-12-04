@@ -33,3 +33,13 @@ func TestNTLMAccountSpellingsAreOneSubjectC0130(t *testing.T) {
 		t.Fatal("an exact mapper matched another case")
 	}
 }
+
+// C0525: the user part of the helper's account is lower-cased once at sign-in,
+// so two spellings of one person never yield two subjects.
+func TestC0525NTLMSubjectUserPartIsLowerCased(t *testing.T) {
+	a, okA := ntlmClaims(`CORP\Bob.Smith`, "CORP")
+	b, okB := ntlmClaims(`corp\BOB.SMITH`, "CORP")
+	if !okA || !okB || a.Subject != "bob.smith@CORP" || a.Subject != b.Subject {
+		t.Fatalf("subjects %q %q (%v %v), want one lower-case user", a.Subject, b.Subject, okA, okB)
+	}
+}
