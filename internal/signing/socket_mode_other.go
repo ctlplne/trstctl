@@ -4,7 +4,10 @@
 
 package signing
 
-import "net"
+import (
+	"net"
+	"os"
+)
 
 // Non-POSIX platforms have no process umask. The explicit development-only
 // non-Linux serving path still performs and verifies chmod in listenUDS; the
@@ -12,3 +15,6 @@ import "net"
 func listenPrivateUnixSocket(socketPath string) (net.Listener, error) {
 	return net.Listen("unix", socketPath)
 }
+
+// fileOwnerUID: these platforms record no POSIX owner.
+func fileOwnerUID(info os.FileInfo) (uint32, bool) { return 0, false }

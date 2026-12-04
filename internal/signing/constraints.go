@@ -28,8 +28,11 @@ func isCustodyHandleNamespace(handle string) bool {
 	if strings.HasPrefix(handle, "pcas:") || strings.HasPrefix(handle, "agid-agent:") {
 		return false
 	}
-	folded := sanitizeHandle(handle)
-	return strings.HasPrefix(folded, "agid-agent_") || strings.HasPrefix(folded, "pcas_")
+	// A case-insensitive filesystem opens the same sealed file for any casing of
+	// the stem, so the folded spelling is compared in lower case too (C0178).
+	folded := strings.ToLower(sanitizeHandle(handle))
+	return strings.HasPrefix(folded, "agid-agent_") || strings.HasPrefix(folded, "pcas_") ||
+		strings.HasPrefix(folded, "agid-issuing-ca-")
 }
 
 // PCAS bootstrap predates the typed custody minter: its tenant trust root,

@@ -224,6 +224,14 @@ func enforceExactSocketDirMode(dir string, want os.FileMode) error {
 	if info.Mode().Perm() == want.Perm() {
 		return nil
 	}
+	// C0121: never re-mode a directory the signer does not own or a shared one
+	// (a sticky parent such as /tmp); refuse instead.
+	if uid, ok := fileOwnerUID(info); ok && int(uid) != os.Geteuid() {
+		return fmt.Errorf("socket dir %s is owned by uid %d, not the signer's uid %d; refusing to change its mode", dir, uid, os.Geteuid())
+	}
+	if info.Mode()&os.ModeSticky != 0 {
+		return fmt.Errorf("socket dir %s is shared (sticky, like /tmp); refusing to change its mode, choose a private directory", dir)
+	}
 	// #nosec G302 -- 0700 on a directory: the execute bit is required to traverse it (CWE-276)
 	if err := os.Chmod(dir, want.Perm()); err != nil {
 		return fmt.Errorf("chmod socket dir: %w", err)

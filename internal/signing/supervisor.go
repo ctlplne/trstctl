@@ -223,7 +223,17 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 
 	for ctx.Err() == nil {
 		// A stale socket from a dead child would block the new child's listen.
-		_ = os.Remove(socketPath)
+		if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+			// C0121: a leftover we cannot remove is not ours; do not launch onto it.
+			err = fmt.Errorf("remove stale signer socket: %w", err)
+			if first {
+				ready <- err
+				return
+			}
+			s.recordLastExit(ExitStartFailure, err)
+			s.backoffSleep(ctx, &backoff, maxBackoff)
+			continue
+		}
 
 		// Every (re)launch after the first healthy start is a restart.
 		if !first {
@@ -248,6 +258,12 @@ func (s *Supervisor) run(ctx context.Context, binaryPath, socketPath string, rea
 		}
 
 		client, err := dialReady(ctx, socketPath, 10*time.Second)
+		if err == nil {
+			if oerr := checkSocketOwner(socketPath); oerr != nil {
+				_ = client.Close()
+				err = oerr
+			}
+		}
 		if err != nil {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
@@ -322,4 +338,21 @@ func waitReady(ctx context.Context, client *Client, timeout time.Duration) (*Cli
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// checkSocketOwner confirms the socket the supervisor is about to trust is a
+// Unix socket owned by this process's uid (C0121), so a listener planted by
+// another local user is never accepted as the signer.
+func checkSocketOwner(socketPath string) error {
+	info, err := os.Lstat(socketPath)
+	if err != nil {
+		return fmt.Errorf("inspect signer socket: %w", err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("signer socket %s is not a Unix socket", socketPath)
+	}
+	if uid, ok := fileOwnerUID(info); ok && int(uid) != os.Geteuid() {
+		return fmt.Errorf("signer socket %s is owned by uid %d, not %d; refusing to trust it", socketPath, uid, os.Geteuid())
+	}
+	return nil
 }

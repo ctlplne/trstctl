@@ -6,7 +6,9 @@ package signing
 
 import (
 	"net"
+	"os"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,4 +28,14 @@ func listenPrivateUnixSocket(socketPath string) (net.Listener, error) {
 		socketUmaskMu.Unlock()
 	}()
 	return net.Listen("unix", socketPath)
+}
+
+// fileOwnerUID reports the owning uid of an Lstat result, when the platform
+// records one.
+func fileOwnerUID(info os.FileInfo) (uint32, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
 }

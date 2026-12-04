@@ -248,3 +248,17 @@ func TestC0178FoldedAliasOfCustodyHandleRefusesGenericSign(t *testing.T) {
 		}
 	}
 }
+
+// C0178: differently cased spellings of a custody namespace are refused too, since a
+// case-insensitive filesystem resolves them to the same sealed file.
+func TestC0178CaseFoldedAliasesAreCustodyNamespaces(t *testing.T) {
+	const hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, h := range []string{"PCAS_v2_" + hex + "_3", "Pcas_v2_" + hex + "_3", "AGID-Agent_x", "AGID-ISSUING-CA-x"} {
+		if !isCustodyHandleNamespace(h) {
+			t.Errorf("%q is not treated as a custody handle namespace", h)
+		}
+	}
+	if isCustodyHandleNamespace("issuing-ca") {
+		t.Error("an ordinary handle was treated as custody")
+	}
+}

@@ -6,6 +6,7 @@ package signing
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -221,4 +222,49 @@ func shortSocketTestDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// C0121: the signer must not chmod a shared or foreign socket directory, and
+// the supervisor only trusts a socket it owns.
+func TestC0121SocketDirSharedIsRefusedNotChmodded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, os.ModeSticky|0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceExactSocketDirMode(dir, 0o700); err == nil {
+		t.Fatal("sticky world-writable dir was accepted")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o777 {
+		t.Fatalf("dir mode changed to %v", info.Mode())
+	}
+	d2 := t.TempDir()
+	if err := os.Chmod(d2, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceExactSocketDirMode(d2, 0o700); err != nil {
+		t.Fatalf("owned private dir: %v", err)
+	}
+}
+
+func TestC0121CheckSocketOwnerRejectsNonSocket(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.sock")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSocketOwner(p); err == nil {
+		t.Fatal("regular file accepted as signer socket")
+	}
+	sp := filepath.Join(os.TempDir(), fmt.Sprintf("c121-%d.sock", os.Getpid()))
+	ln, err := net.Listen("unix", sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := checkSocketOwner(sp); err != nil {
+		t.Fatalf("own socket rejected: %v", err)
+	}
 }
