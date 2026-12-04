@@ -70,7 +70,10 @@ type dynamicSecretLifecycleAuthority struct {
 	// seenByIdentity keeps a digest of each retained envelope, not the
 	// event: a duplicate ID is compared by digest, so heap does not hold
 	// every event's Data (N0257).
-	seenByIdentity map[string]string
+	// It is held per tenant so an offboard can drop the tenant's digests: every
+	// transition of an erased lifecycle is skipped by the erased maps anyway
+	// (N0257).
+	seenByIdentity map[string]map[string]string
 }
 
 func newDynamicSecretLifecycleAuthority() *dynamicSecretLifecycleAuthority {
@@ -81,7 +84,7 @@ func newDynamicSecretLifecycleAuthority() *dynamicSecretLifecycleAuthority {
 		erasedLeaseEpochs:    map[string]struct{}{},
 		erasedOperationIDs:   map[string]struct{}{},
 		erasedOperationEpoch: map[string]struct{}{},
-		seenByIdentity:       map[string]string{},
+		seenByIdentity:       map[string]map[string]string{},
 	}
 }
 
@@ -281,12 +284,18 @@ func (a *dynamicSecretLifecycleAuthority) observe(event events.Event) (bool, err
 		lifecycle.leases = map[string]*dynamicSecretLifecycleLease{}
 		lifecycle.operations = map[string]*dynamicSecretLifecycleOperation{}
 		lifecycle.offboarded = true
+		delete(a.seenByIdentity, event.TenantID)
 	default:
 		if err := ValidateSchemaVersion(event); err != nil {
 			return false, err
 		}
 		digest := lifecycleEnvelopeDigest(event)
-		if prior, ok := a.seenByIdentity[event.ID]; ok {
+		seen := a.seenByIdentity[event.TenantID]
+		if seen == nil {
+			seen = map[string]string{}
+			a.seenByIdentity[event.TenantID] = seen
+		}
+		if prior, ok := seen[event.ID]; ok {
 			if prior != digest {
 				return false, fmt.Errorf("%w: dynamic-secret event id %q has conflicting retained envelopes", events.ErrConflictingEventIdentity, event.ID)
 			}
@@ -294,7 +303,7 @@ func (a *dynamicSecretLifecycleAuthority) observe(event events.Event) (bool, err
 			skip = true
 			break
 		}
-		a.seenByIdentity[event.ID] = digest
+		seen[event.ID] = digest
 		var err error
 		skip, err = a.observeTransition(event, &lifecycle)
 		if err != nil {

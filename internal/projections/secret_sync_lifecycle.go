@@ -3,19 +3,21 @@
 package projections
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
 
+// secretSyncLifecycleJob keeps the queued command's identity (sequence, ID,
+// type) without its payload, plus a digest of the whole envelope for the
+// conflicting-source check, so sealed payloads do not stay on the heap (N0223).
 type secretSyncLifecycleJob struct {
 	source    events.Event
+	digest    string
 	target    string
 	sequences map[uint64]struct{}
 }
@@ -277,13 +279,14 @@ func (a *secretSyncLifecycleAuthority) observeQueuedJob(
 		return false, nil
 	}
 	if prior, exists := lifecycle.jobs[jobID]; exists {
-		if !sameSecretSyncLifecycleEnvelope(prior.source, event) {
+		if prior.digest != lifecycleEnvelopeDigest(event) {
 			return false, fmt.Errorf("%w: secret-sync job %s has conflicting queued sources", store.ErrIdempotencyConflict, jobID)
 		}
 		return true, nil
 	}
 	lifecycle.jobs[jobID] = &secretSyncLifecycleJob{
-		source:    event,
+		source:    lifecycleEventStub(event),
+		digest:    lifecycleEnvelopeDigest(event),
 		target:    target,
 		sequences: map[uint64]struct{}{event.Sequence: {}},
 	}
@@ -385,18 +388,18 @@ func (a *secretSyncLifecycleAuthority) decodeTerminal(
 		}
 		return retainedSecretSyncTerminal{}, false, fmt.Errorf("%w: secret-sync job %s has two terminal event identities", store.ErrIdempotencyConflict, terminal.JobID)
 	}
-	retained := retainedSecretSyncTerminal{event: event, row: terminal}
+	retained := retainedSecretSyncTerminal{event: lifecycleEventStub(event), row: terminal}
 	a.terminalByIdentity[event.ID] = secretSyncTerminalIdentity{digest: lifecycleEnvelopeDigest(event), jobKey: jobKey}
 	a.terminalByJob[jobKey] = retained
 	return retained, false, nil
 }
 
-func sameSecretSyncLifecycleEnvelope(left, right events.Event) bool {
-	left.Sequence = 0
-	right.Sequence = 0
-	return left.ID == right.ID && left.Type == right.Type && left.TenantID == right.TenantID &&
-		left.Time.Equal(right.Time) && left.SchemaVersion == right.SchemaVersion &&
-		bytes.Equal(left.Data, right.Data) && reflect.DeepEqual(left.Actor, right.Actor)
+// lifecycleEventStub is the event without its payload: identity, type, tenant,
+// sequence, time, schema version and actor stay; Data (which can hold sealed
+// secrets) is dropped. Callers that need the payload keep its digest (N0223).
+func lifecycleEventStub(event events.Event) events.Event {
+	event.Data = nil
+	return event
 }
 
 func secretSyncLifecycleJobKey(tenantID, jobID string) string {

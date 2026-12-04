@@ -96,7 +96,7 @@ func (p *Projector) validateSecretSyncRetainedHistory(
 				return err
 			}
 			sqlTerminal[key] = struct{}{}
-			digest := crypto.SHA256Hex(canonical.event.Data)
+			digest := canonical.row.PayloadDigest
 			if item.Job.TerminalEventFromEvent != nil && *item.Job.TerminalEventFromEvent {
 				if item.Job.TerminalEventSequence == nil || item.Job.TerminalEventID != canonical.event.ID ||
 					item.Job.TerminalEventType != canonical.event.Type ||
