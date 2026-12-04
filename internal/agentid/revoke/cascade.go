@@ -50,6 +50,9 @@ type Cascade struct {
 	core   *corestore.Store
 	repo   *agidstore.Repo
 	outbox OutboxEnqueuer
+	// afterWatermark runs right after the watermark is read. Tests use it to
+	// land an issuance inside the race window (C0284); it is nil in production.
+	afterWatermark func()
 }
 
 // NewCascade builds a cascade over the event log, the core store (for the shared RLS
@@ -102,6 +105,9 @@ func (c *Cascade) EnqueueDirective(ctx context.Context, d Directive) (DirectiveR
 	watermark, err := c.ledgerHead(ctx)
 	if err != nil {
 		return DirectiveResult{}, err
+	}
+	if c.afterWatermark != nil {
+		c.afterWatermark()
 	}
 	descendants, err := c.descendantsAsOf(ctx, d.TenantID, d.Subject, watermark)
 	if err != nil {
@@ -180,6 +186,16 @@ func (c *Cascade) EnqueueDirective(ctx context.Context, d Directive) (DirectiveR
 	})
 	if err != nil {
 		return DirectiveResult{}, fmt.Errorf("revoke: commit directive+jobs+outbox: %w", err)
+	}
+
+	// C0284: a credential recorded after the watermark read but before this
+	// commit is in no job, and its issuance post-check may have run before the
+	// directive row existed. The directive is committed now, so one follow-on pass
+	// at the current head covers it; an issuance recorded after this point sees the
+	// committed directive in its own post-check. A failure returns so the directive
+	// message is redelivered (the commit above is idempotent on the directive id).
+	if _, err := c.GenerateFollowOn(ctx, d.TenantID, directiveID); err != nil {
+		return DirectiveResult{}, fmt.Errorf("revoke: follow-on after directive commit: %w", err)
 	}
 
 	return DirectiveResult{

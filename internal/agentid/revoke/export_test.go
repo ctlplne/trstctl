@@ -27,3 +27,7 @@ func BuildJobPayloadForTest(tenantID, directiveID, credentialID string, reason R
 func (c *Cascade) LedgerHeadForTest(ctx context.Context) (uint64, error) {
 	return c.ledgerHead(ctx)
 }
+
+// SetAfterWatermarkForTest installs a hook that runs between the watermark read
+// and the directive commit, so a test can record an issuance inside that window.
+func (c *Cascade) SetAfterWatermarkForTest(fn func()) { c.afterWatermark = fn }
