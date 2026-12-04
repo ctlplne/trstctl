@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -73,5 +74,35 @@ func TestC0087ConnectorTargetRebindOverExistingRouteRefused(t *testing.T) {
 				t.Errorf("%s: not a 409: %v", tc.name, err)
 			}
 		}
+	}
+}
+
+// TestC0087TargetRepointNeedsRebindAuthority proves editing where a target
+// delivers counts as a redirect, while a rename does not, and that the
+// redirect needs identities:write and certs:issue.
+func TestC0087TargetRepointNeedsRebindAuthority(t *testing.T) {
+	current := store.DeploymentTarget{Type: "nginx", Config: json.RawMessage(`{"host":"a", "path":"/etc/x"}`)}
+	if connectorTargetDestinationChanged(current, "nginx", json.RawMessage(`{"host":"a","path":"/etc/x"}`)) {
+		t.Fatal("whitespace-only config difference counted as a redirect")
+	}
+	if !connectorTargetDestinationChanged(current, "nginx", json.RawMessage(`{"host":"b","path":"/etc/x"}`)) {
+		t.Fatal("a new host was not counted as a redirect")
+	}
+	if !connectorTargetDestinationChanged(current, "apache", current.Config) {
+		t.Fatal("a new connector was not counted as a redirect")
+	}
+	scope := authz.Scope{TenantID: gateTenant}
+	ctxFor := func(perms ...authz.Permission) context.Context {
+		p := authz.Principal{TenantID: gateTenant, Subject: "p",
+			Grants: []authz.Grant{{Role: authz.Role{Name: "r", Permissions: perms}, Scope: scope}}}
+		return context.WithValue(context.Background(), principalCtxKey, p)
+	}
+	if err := requireTargetRepointAuthority(ctxFor(authz.ConnectorsWrite, authz.IdentitiesWrite), gateTenant); err == nil {
+		t.Fatal("repoint without certs:issue accepted")
+	} else if ae, ok := err.(*apiError); !ok || ae.status != http.StatusForbidden {
+		t.Fatalf("not a 403: %v", err)
+	}
+	if err := requireTargetRepointAuthority(ctxFor(authz.ConnectorsWrite, authz.IdentitiesWrite, authz.CertsIssue), gateTenant); err != nil {
+		t.Fatalf("full authority refused: %v", err)
 	}
 }

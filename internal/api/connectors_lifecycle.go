@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -645,6 +646,20 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		// C0087: re-pointing a target that issued identities deliver to moves
+		// their next renewal (certificate and key) just as a rebind would, so it
+		// needs the same authority.
+		if connectorTargetDestinationChanged(current, req.Connector, req.Config) {
+			bound, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, id)
+			if err != nil {
+				return 0, nil, err
+			}
+			if len(bound) > 0 {
+				if err := requireTargetRepointAuthority(ctx, tenantID); err != nil {
+					return 0, nil, err
+				}
+			}
+		}
 		enabled := current.Enabled
 		if req.Enabled != nil {
 			enabled = *req.Enabled
@@ -737,6 +752,31 @@ func requireIdentityConnectorBindAuthority(ctx context.Context, tenantID string,
 		if !p.Can(authz.CertsIssue, scope) {
 			return errStatus(http.StatusForbidden, "binding a connector target to an issued identity redirects its next renewal and requires certs:issue; nothing was changed")
 		}
+	}
+	return nil
+}
+
+// connectorTargetDestinationChanged reports whether an update changes where a
+// target delivers: its connector or its configuration. A rename or an
+// enable/disable does not.
+func connectorTargetDestinationChanged(current store.DeploymentTarget, connector string, config json.RawMessage) bool {
+	if !strings.EqualFold(strings.TrimSpace(current.Type), strings.TrimSpace(connector)) {
+		return true
+	}
+	var have, want bytes.Buffer
+	if json.Compact(&have, current.Config) != nil || json.Compact(&want, config) != nil {
+		return !bytes.Equal(current.Config, config)
+	}
+	return !bytes.Equal(have.Bytes(), want.Bytes())
+}
+
+// requireTargetRepointAuthority is the authority a delivery redirect carries
+// when issued identities are bound to the target (C0087).
+func requireTargetRepointAuthority(ctx context.Context, tenantID string) error {
+	p, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	if !p.Can(authz.IdentitiesWrite, scope) || !p.Can(authz.CertsIssue, scope) {
+		return errStatus(http.StatusForbidden, "this target delivers issued identities; changing its connector or config redirects their next renewal and requires identities:write and certs:issue as well as connectors:write; nothing was changed")
 	}
 	return nil
 }
