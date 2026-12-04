@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/crypto"
@@ -33,9 +34,13 @@ type Quote struct {
 type Attestor struct {
 	// ManufacturerRoots are the trusted EK/AK manufacturer CA certificates (DER).
 	ManufacturerRoots [][]byte
-	// ExpectedNonce, if set, must match the quote's nonce and be embedded in the
-	// signed message (anti-replay).
+	// ExpectedNonce must match the quote's nonce and be embedded in the signed
+	// message (anti-replay). It is required: without one a quote is a static
+	// bearer credential, so an empty value refuses every quote (C0385).
 	ExpectedNonce []byte
+	// Now supplies the clock for the AK certificate validity check; nil is
+	// the system clock.
+	Now func() time.Time
 }
 
 // Method implements attest.Attestor.
@@ -50,6 +55,9 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	if len(q.AKCertDER) == 0 || len(q.Message) == 0 || len(q.Signature) == 0 {
 		return attest.Attestation{}, fmt.Errorf("tpm: quote missing ak_cert/message/signature")
 	}
+	if len(a.ExpectedNonce) == 0 {
+		return attest.Attestation{}, fmt.Errorf("tpm: the trust source has no expected nonce; a quote with no challenge is replayable, so it is refused")
+	}
 	endorsed := false
 	for _, root := range a.ManufacturerRoots {
 		if crypto.VerifyLeafSignedByCA(q.AKCertDER, root) == nil {
@@ -60,6 +68,17 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	if !endorsed {
 		return attest.Attestation{}, fmt.Errorf("tpm: AK is not endorsed by a trusted manufacturer root")
 	}
+	now := time.Now
+	if a.Now != nil {
+		now = a.Now
+	}
+	notBefore, notAfter, err := crypto.CertValidity(q.AKCertDER)
+	if err != nil {
+		return attest.Attestation{}, fmt.Errorf("tpm: AK certificate validity: %w", err)
+	}
+	if t := now(); t.Before(notBefore) || t.After(notAfter) {
+		return attest.Attestation{}, fmt.Errorf("tpm: AK certificate is outside its validity period")
+	}
 	akPub, err := crypto.PublicKeyDERFromCert(q.AKCertDER)
 	if err != nil {
 		return attest.Attestation{}, fmt.Errorf("tpm: %w", err)
@@ -67,10 +86,8 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 	if err := crypto.VerifyMessage(akPub, q.Message, q.Signature); err != nil {
 		return attest.Attestation{}, fmt.Errorf("tpm: quote signature: %w", err)
 	}
-	if len(a.ExpectedNonce) > 0 {
-		if !bytes.Equal(q.Nonce, a.ExpectedNonce) || !bytes.Contains(q.Message, a.ExpectedNonce) {
-			return attest.Attestation{}, fmt.Errorf("tpm: nonce mismatch (possible replay)")
-		}
+	if !bytes.Equal(q.Nonce, a.ExpectedNonce) || !bytes.Contains(q.Message, a.ExpectedNonce) {
+		return attest.Attestation{}, fmt.Errorf("tpm: nonce mismatch (possible replay)")
 	}
 	fp := crypto.SHA256Hex(q.AKCertDER)
 	return attest.Attestation{

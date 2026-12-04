@@ -226,6 +226,27 @@ func validateIISTarget(target Target) error {
 	return nil
 }
 
+var awsRegionPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// validateSecondaryURL holds a target's second outbound URL (aws-acm
+// elb_endpoint, f5 peer_endpoint) to the primary endpoint's transport rule: an
+// absolute https URL without userinfo. Plain http is allowed only for a
+// loopback emulator, which never leaves the host. An empty value is unset.
+func validateSecondaryURL(field, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return fmt.Errorf("connector: %s must be an absolute URL without userinfo", field)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !envoy.IsLoopbackHost(u.Hostname())) {
+		return fmt.Errorf("connector: %s must use https (plain http is allowed only for a loopback emulator)", field)
+	}
+	return nil
+}
+
 func validateTarget(name string, target Target) error {
 	require := func(values ...string) bool {
 		for _, value := range values {
@@ -285,6 +306,9 @@ func validateTarget(name string, target Target) error {
 		if !require(target.Endpoint, target.ClientSSLProfile, target.Username, target.PasswordRef) {
 			return fmt.Errorf("connector: f5 requires endpoint, client_ssl_profile, username, and password_ref")
 		}
+		if err := validateSecondaryURL("f5 peer_endpoint", target.PeerEndpoint); err != nil {
+			return err
+		}
 	case "kemp", "fortigate":
 		if !require(target.Endpoint, target.TokenRef) {
 			return fmt.Errorf("connector: %s requires endpoint and token_ref", name)
@@ -296,6 +320,12 @@ func validateTarget(name string, target Target) error {
 	case "aws-acm":
 		if !require(target.Endpoint, target.Region, target.AccessKeyID, target.SecretAccessKeyRef) {
 			return fmt.Errorf("connector: aws-acm requires endpoint, region, access_key_id, and secret_access_key_ref")
+		}
+		if !awsRegionPattern.MatchString(target.Region) {
+			return fmt.Errorf("connector: aws-acm region must be lowercase letters, digits, and hyphens")
+		}
+		if err := validateSecondaryURL("aws-acm elb_endpoint", target.ELBEndpoint); err != nil {
+			return err
 		}
 		if target.ListenerARN != "" {
 			if err := acm.ValidateListenerARN(target.ListenerARN); err != nil {

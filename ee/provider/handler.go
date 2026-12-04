@@ -316,7 +316,13 @@ func (h *handler) isMutation(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	return r.Method == http.MethodPost || r.Method == http.MethodPut
+	// C0220: every state-changing method takes the session CSRF proof, the
+	// read-only gate and durable idempotency; DELETE and PATCH used to bypass it.
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
 }
 
 const maxProviderMutationBody = 2 << 20

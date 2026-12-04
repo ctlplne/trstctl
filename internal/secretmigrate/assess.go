@@ -195,7 +195,7 @@ func Assess(p *Parsed, b *Bundle, d Destination, acceptOpen []string) Assessment
 		sort.Strings(envs[name].Folders)
 		a.Environments = append(a.Environments, *envs[name])
 	}
-	a.Permissions = translatePermissions(b.Permissions, d.Members)
+	a.Permissions = translatePermissions(b.Permissions, d.Members, func(env string) bool { _, ok := d.Environments[env]; return ok })
 	for _, perm := range a.Permissions {
 		switch perm.Status {
 		case PermissionTranslated:
@@ -228,7 +228,7 @@ func inExport(p *Parsed, name string) bool {
 // subject given different access in different environments is held for
 // review; and a subject whose existing membership already gives at least the
 // export's access is covered.
-func translatePermissions(perms []Permission, members map[string]Member) []PermissionPlan {
+func translatePermissions(perms []Permission, members map[string]Member, envExists func(string) bool) []PermissionPlan {
 	out := []PermissionPlan{}
 	bySubject := map[string][]int{}
 	for i, perm := range perms {
@@ -236,6 +236,13 @@ func translatePermissions(perms []Permission, members map[string]Member) []Permi
 		switch {
 		case strings.TrimSpace(perm.Subject) == "" || strings.Contains(perm.Subject, "*"):
 			plan.Status, plan.Reason = PermissionHeld, "the subject is empty or a wildcard; name each subject"
+		case len(perm.Subject) > 256:
+			// N0241: the direct member-grant route refuses a subject over 256 bytes.
+			plan.Status, plan.Reason = PermissionHeld, "the subject is longer than 256 bytes"
+		case !envExists(perm.Environment):
+			// N0241: a grant for an environment the project does not have would
+			// become effective if one were created later.
+			plan.Status, plan.Reason = PermissionHeld, "environment "+perm.Environment+" is not in the project; create it first"
 		case perm.Access != "read" && perm.Access != "write" && perm.Access != "admin":
 			plan.Status, plan.Reason = PermissionHeld, "access is read, write or admin"
 		case perm.Access == "admin":

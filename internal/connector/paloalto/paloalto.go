@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -88,8 +89,22 @@ func (c *Connector) bindingConfigured() error {
 	if c.sslTLSProfile != "" && c.commitAdmin == "" {
 		return errors.New("paloalto: ssl_tls_profile requires commit_admin, the administrator whose candidate changes the partial commit pushes")
 	}
+	// N0141: these values are placed inside an XPath predicate and an XML
+	// command, so a quote or angle bracket would redirect the config set or
+	// widen the partial commit. Hold them to the PAN-OS object-name alphabet.
+	if c.sslTLSProfile != "" {
+		if !panObjectName.MatchString(c.sslTLSProfile) {
+			return errors.New("paloalto: ssl_tls_profile must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+		}
+		if !panObjectName.MatchString(c.commitAdmin) {
+			return errors.New("paloalto: commit_admin must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+		}
+	}
 	return nil
 }
+
+// panObjectName is the PAN-OS object-name alphabet.
+var panObjectName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
 
 var _ connector.Connector = (*Connector)(nil)
 
@@ -144,6 +159,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if c.sslTLSProfile != "" {
 		// Fingerprint-named so the predecessor survives the next deploy (A44).
 		name = connector.DeployedObjectName(name, dep.Fingerprint)
+		if !panObjectName.MatchString(name) {
+			return errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+		}
 	}
 
 	if err := c.importPart(ctx, sb, categoryCertificate, name, dep.CertPEM); err != nil {
@@ -180,6 +198,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 		return c.rollbackToApplianceKey(ctx, sb, object, rb.PredecessorFingerprint)
 	}
 	name := connector.RollbackObjectName(certName(rb.Target), rb.PredecessorFingerprint)
+	if !panObjectName.MatchString(name) {
+		return errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+	}
 	present, err := c.certificateEntryExists(ctx, sb, name)
 	if err != nil {
 		return fmt.Errorf("paloalto: predecessor certificate %q: %w", name, err)
@@ -198,6 +219,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string) (connector.Installed, error) {
 	if c.sslTLSProfile == "" {
 		return connector.Installed{}, connector.ErrReadbackNotConfigured
+	}
+	if err := c.bindingConfigured(); err != nil {
+		return connector.Installed{}, err
 	}
 	q := url.Values{}
 	q.Set("type", "config")
@@ -244,6 +268,9 @@ func betweenBytes(body []byte, start, end string) string {
 // certificateEntryExists reports whether the candidate configuration holds a
 // certificate object of that name.
 func (c *Connector) certificateEntryExists(ctx context.Context, sb connector.Sandbox, name string) (bool, error) {
+	if !panObjectName.MatchString(name) {
+		return false, errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+	}
 	q := url.Values{}
 	q.Set("type", "config")
 	q.Set("action", "get")
@@ -260,6 +287,12 @@ func (c *Connector) certificateEntryExists(ctx context.Context, sb connector.San
 // bindAndCommit sets the shared SSL/TLS service profile's certificate and
 // commits the candidate configuration so the listener serves it.
 func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, name string) error {
+	if err := c.bindingConfigured(); err != nil {
+		return err
+	}
+	if !panObjectName.MatchString(name) {
+		return errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
+	}
 	set := url.Values{}
 	set.Set("type", "config")
 	set.Set("action", "set")

@@ -62,6 +62,20 @@ func ManifestBytes(b Bundle) ([]byte, error) {
 		CertSHA256: crypto.SHA256Hex(b.CertDER), Reason: b.Reason, Approvals: ap, IssuedAt: b.IssuedAt.Unix()})
 }
 
+// FenceDigest is the idempotency fence digest for a bundle: SHA-256 over the
+// signed manifest alone. Unsigned or malleable transport fields (the signature
+// bytes, a zone offset or sub-second part of issued_at on a v1 bundle, a v1
+// bundle's ignored offline fields, the version spelling 0 versus 1) do not
+// change it, so a re-encoded copy of one signed bundle always hashes the same.
+// Call it only after Verify or VerifyDisconnected has accepted the bundle.
+func FenceDigest(b Bundle) (string, error) {
+	message, err := ManifestBytes(b)
+	if err != nil {
+		return "", err
+	}
+	return crypto.SHA256Hex(message), nil
+}
+
 func Verify(b Bundle, caCertDER, pubDER []byte) error {
 	message, err := ManifestBytes(b)
 	if err != nil {
