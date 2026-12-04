@@ -292,17 +292,28 @@ func (s *Server) apiSecretsServed() bool { return s.api != nil && s.api.SecretsS
 // the rest of the platform uses for secrets at rest (R3.1).
 func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 	be := api.SecretsBackend{
-		KEK:                 d.KEK,
-		TenantCrypto:        d.TenantCrypto,
-		Store:               d.Store,
-		EventLog:            d.Log,
-		Projector:           s.proj,
-		Audit:               audit.NewAuditor(s.log),
-		AuthSecret:          d.SecretsAuthSecret,
-		AuthTokenTenantID:   d.SecretsAuthTokenTenantID,
-		AuthTokenScopes:     append([]string(nil), d.SecretsAuthTokenScopes...),
-		MachineAuthMethods:  d.MachineAuthMethods,
-		CAID:                IssuingCAID(),
+		KEK:                d.KEK,
+		TenantCrypto:       d.TenantCrypto,
+		Store:              d.Store,
+		EventLog:           d.Log,
+		Projector:          s.proj,
+		Audit:              audit.NewAuditor(s.log),
+		AuthSecret:         d.SecretsAuthSecret,
+		AuthTokenTenantID:  d.SecretsAuthTokenTenantID,
+		AuthTokenScopes:    append([]string(nil), d.SecretsAuthTokenScopes...),
+		MachineAuthMethods: d.MachineAuthMethods,
+		CAID:               IssuingCAID(),
+		// N0103: only where a relying party finds revocation and policy; the
+		// PKI-secret profile keeps its own names, usages and lifetime.
+		RevocationPointers: func(tenantID string) crypto.LeafProfile {
+			bound := tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID)
+			return crypto.LeafProfile{
+				CRLDistributionPoints: bound.CRLDistributionPoints,
+				OCSPServers:           bound.OCSPServers,
+				IssuingCertificateURL: append([]string(nil), bound.IssuingCertificateURL...),
+				CertificatePolicyOIDs: append([]string(nil), bound.CertificatePolicyOIDs...),
+			}
+		},
 		TenantDNSNamespaces: d.TenantDNSNamespaces,
 		// Resolve the issuing CA lazily (the control plane provisions it AFTER the API
 		// is constructed): the dynamic PKI secret reaches s.caSigner/s.caCertDER once

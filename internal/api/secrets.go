@@ -102,6 +102,11 @@ type SecretsBackend struct {
 	// unavailable (fail closed), matching the rest of the served issuance path. Nil
 	// (the field itself) also means no dynamic PKI secret.
 	CA func() (certDER []byte, signer crypto.DigestSigner)
+	// RevocationPointers returns the served leaf profile's CRL distribution
+	// points, AIA URLs and policy OIDs for one tenant (N0103), so a PKI-secret leaf points
+	// at the same revocation services as every other served leaf. Nil leaves
+	// the leaf without them.
+	RevocationPointers func(tenantID string) crypto.LeafProfile
 	// RevocationSink records issued/revoked dynamic-secret serials on the served
 	// revocation pipeline (store-backed CRL/OCSP + ca.certificate.revoked event), so a
 	// revoked pkisecret cert stops validating (GAP-005). Optional; nil falls back to

@@ -1138,6 +1138,8 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	548: true, // TestMigrationDataContentBackfills/0548_discovery_sources_start_without_a_configurer
+	547: true, // TestMigrationDataContentBackfills/0547_mdm_poll_schedules_start_without_a_configurer
 	546: true, // TestMigrationDataContentBackfills/0546_adcs_posture_rows_start_without_a_source
 	545: true, // TestMigrationDataContentBackfills/0545_attester_trust_sources_start_at_sequence_zero
 	544: true, // TestMigrationDataContentBackfills/0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved
@@ -2578,6 +2580,8 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 // write values, not just shapes, must prove their before/after transform over
 // populated multi-tenant data at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0548_discovery_sources_start_without_a_configurer", testMigration0548DiscoverySourcesStartWithoutAConfigurer)
+	t.Run("0547_mdm_poll_schedules_start_without_a_configurer", testMigration0547MDMPollSchedulesStartWithoutAConfigurer)
 	t.Run("0546_adcs_posture_rows_start_without_a_source", testMigration0546ADCSPostureRowsStartWithoutASource)
 	t.Run("0545_attester_trust_sources_start_at_sequence_zero", testMigration0545AttesterTrustSourcesStartAtSequenceZero)
 	t.Run("0544_spiffe_upstream_jwt_keys_start_unattributed_and_unserved", testMigration0544SPIFFEUpstreamJWTKeysStartUnattributedAndUnserved)
@@ -3637,6 +3641,59 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 
 // 0546 (C0482): existing AD CS posture rows keep their content and carry the
 // empty source until a sweep replaces them.
+// 0548 (C0376): existing discovery sources keep their content and start with
+// no configurer, so none redeems a credential until a member saves it again.
+func testMigration0548DiscoverySourcesStartWithoutAConfigurer(t *testing.T) {
+	const stable = `SELECT tenant_id::text, id::text, kind, name, config::text FROM discovery_sources ORDER BY 1, 2`
+	runPopulatedDefaultMigrationHarness(t, 548, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO discovery_sources (id, tenant_id, kind, name, config, created_at, updated_at)
+					VALUES ($1, $2, 'adcs', $3, '{"password_ref":"secret://directory/bind"}',
+						'2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+					fmt.Sprintf("00000000-0000-4000-8548-%012d", i+1), tenantID, fmt.Sprintf("pre-0548-%d", i)); err != nil {
+					t.Fatalf("seed discovery source for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows, unattributed int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE configured_by = '')
+				FROM discovery_sources WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &unattributed); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || unattributed != want {
+				t.Fatalf("0548 rows=%d without a configurer=%d, want %d of each", rows, unattributed, want)
+			}
+		})
+}
+
+// 0547 (C0376): existing MDM schedules keep their content and start with no
+// configurer, so none redeems a token until a member saves it again.
+func testMigration0547MDMPollSchedulesStartWithoutAConfigurer(t *testing.T) {
+	const stable = `SELECT tenant_id::text, mdm, base_url, token_ref, interval_seconds::text, enabled::text
+		FROM mdm_poll_schedules ORDER BY 1, 2`
+	runPopulatedDefaultMigrationHarness(t, 547, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO mdm_poll_schedules (tenant_id, mdm, base_url, token_ref, interval_seconds, enabled)
+					VALUES ($1, 'jamf', 'https://mdm.example.test', 'secret://mdm/token', 600, false)`, tenantID); err != nil {
+					t.Fatalf("seed MDM poll schedule for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows, unattributed int
+			if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE configured_by = '')
+				FROM mdm_poll_schedules WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &unattributed); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || unattributed != want {
+				t.Fatalf("0547 rows=%d without a configurer=%d, want %d of each", rows, unattributed, want)
+			}
+		})
+}
+
 func testMigration0546ADCSPostureRowsStartWithoutASource(t *testing.T) {
 	const stable = `SELECT tenant_id::text, 'template', domain, template, worst_severity, observed_by, observed_at::text
 		FROM adcs_template_posture

@@ -3770,6 +3770,20 @@
 
 ### Security
 
+- **A copied instance document or TPM quote no longer mints for another key (C0093).** On
+  the agent broker and SSH attested user-certificate routes, the `aws_iid`, `azure_imds`
+  and `tpm` methods bind each attested workload to the first public key its proof is used
+  with; the same proof with a different key is refused. Rotating the method's trust
+  source clears its bindings. Upgrade note: a workload that used a new key for every
+  request on these methods must keep one key per instance.
+- **MDM tokens and discovery bind credentials are redeemed only under their configurer's current read authority (C0376).**
+  An MDM poll schedule and a discovery source (SSH collection, AD CS inventory) now record
+  the member who saved them. Each relay attempt re-checks that the job still matches what
+  was saved and that this member can still read the secret before it is opened; losing
+  `secrets:read`, a role or a restricted-environment grant stops delivery. Upgrade note: an
+  MDM schedule or credential-bearing discovery source saved before this release redeems
+  nothing until a member who can read its secrets saves it again; a paused MDM schedule
+  says so in its last error.
 - **Slack user links can be listed and ended one at a time (C0471).** A member sees the
   Slack users whose Approve and Deny presses count as theirs and can end any of them
   (`GET` and `DELETE /api/v1/integrations/slack/links`, `trstctl-cli integrations slack
@@ -3777,7 +3791,7 @@
   any member's. Each removal is a `slack.user.unlinked` event. Installing the app into a
   different workspace now drops the old workspace's links.
 - Native container-registry collection now bounds extracted entries (100,000 files), path depth (32) and length, and charges 4 KiB per extracted file and new directory to the byte budget, so an image of empty files or deep directories cannot exhaust the temp filesystem (M0005).
-- Dynamic PKI-secret leaves are clamped to the issuing CA's remaining lifetime, refuse the timeStamping usage, are capped at the profile's maximum TTL and are signed under a 30 second signer bound; the provider accepts the served CRL, OCSP and issuer URLs through `pkisecret.WithLeafProfile` (N0103).
+- Dynamic PKI-secret leaves are clamped to the issuing CA's remaining lifetime, refuse the timeStamping usage, are capped at the profile's maximum TTL and are signed under a 30 second signer bound; and they now carry the tenant's configured CRL distribution points, OCSP and issuer URLs and policy OIDs, like every other served leaf (N0103).
 - A replay of a machine login's Idempotency-Key now returns the recorded session bearer for two minutes only; later replays answer 409 and the workload logs in again (C0298).
 - A tenant key-domain migrate or rotate can be restricted per wrapper to named tenants (`tenantseal.WrapperTenants`); a tenant outside the list gets the same refusal as an unknown wrapper (C0302).
 - Break-glass reconciliation refuses every tenant other than `breakglass.tenant_id` when it is set (C0399); a suffix-constrained certificate profile now refuses protocol CSR DNS names that are not plain hostnames (C0461); control-plane WASM plugins load under the 64 MiB memory ceiling and per-call timeout (C0465); SSH workflow 503 details no longer carry driver, signer or event-log error text (C0475); a ServiceNow-approved request whose requester field names the ticket stays waiting without blocking the rest of the status report (C0480); the legacy fleet-reissuance lane revokes with the RFC 5280 reason `keyCompromise` (C0497); token-exchange tenant IDs are canonicalized so an alias spelling reaches the configured exchange (C0512); an MDM check-in or wave approval now covers the schedule's base URL, token reference, relay and client IDs, and a changed schedule makes it unusable (C0559); the ACME email reply SPF and DKIM checks share a 20-second deadline (N0260).

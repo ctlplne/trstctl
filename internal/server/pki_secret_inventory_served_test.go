@@ -18,7 +18,12 @@ import (
 // responder knows. Operators need its exact inventory ID to revoke it through
 // the ordinary certificate workflow; a serial-only record cannot supply that.
 func TestServedPKISecretIsInventoriedAndExactlyRevocable(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
+	secrets := withSecretsEnabled(t, nil)
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		secrets(d)
+		d.LeafProfile.CRLDistributionPoints = []string{"https://status.example.test/crl/{tenant_id}"}
+		d.LeafProfile.OCSPServers = []string{"https://status.example.test/ocsp/{tenant_id}"}
+	})
 	token := seedScopedToken(t, h.store, h.tenant, "secrets:write", "secrets:read", "certs:read", "certs:issue", "identities:write")
 	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
@@ -45,6 +50,12 @@ func TestServedPKISecretIsInventoriedAndExactlyRevocable(t *testing.T) {
 	info, err := certinfo.Inspect([]byte(issued.Certificate))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// N0103: the leaf points at this tenant's CRL and OCSP responder, like
+	// every other served leaf.
+	if len(info.CRLDistributionPoints) != 1 || info.CRLDistributionPoints[0] != "https://status.example.test/crl/"+h.tenant ||
+		len(info.OCSPServers) != 1 || info.OCSPServers[0] != "https://status.example.test/ocsp/"+h.tenant {
+		t.Fatalf("N0103: PKI-secret leaf revocation pointers = CRL %v OCSP %v", info.CRLDistributionPoints, info.OCSPServers)
 	}
 	cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, info.SHA256Fingerprint)
 	if err != nil {

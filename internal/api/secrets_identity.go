@@ -1240,10 +1240,12 @@ const pkiSignTimeout = 30 * time.Second
 func (s *secretsService) pkiProvider(ctx context.Context, tenantID string, caCertDER []byte, caSigner crypto.DigestSigner, keyGuard func(context.Context, []byte) error) *pkisecret.PKIProvider {
 	profile := pkisecret.Profile{Name: "secrets-api", MaxTTL: 30 * 24 * time.Hour}
 	// N0103: a stuck signer must not hold the request open. The provider
-	// itself clamps leaves to the issuer and refuses timeStamping; the served
-	// CRL/OCSP/AIA pointers arrive through pkisecret.WithLeafProfile once the
-	// backend carries the deployment's leaf profile.
+	// itself clamps leaves to the issuer and refuses timeStamping, and the leaf
+	// carries the deployment's CRL/OCSP/AIA pointers and policy OIDs.
 	opts := []pkisecret.Option{pkisecret.WithSubjectKeyGuard(keyGuard), pkisecret.WithSignTimeout(pkiSignTimeout)}
+	if s.be.RevocationPointers != nil {
+		opts = append(opts, pkisecret.WithLeafProfile(s.be.RevocationPointers(tenantID)))
+	}
 	if s.be.RevocationSink != nil {
 		opts = append(opts, pkisecret.WithRevocationSink(tenantID, s.be.CAID, s.be.RevocationSink))
 	}
