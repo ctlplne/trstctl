@@ -469,7 +469,7 @@ func (a *API) baselineSteps(tenantID, scope string, b TenantBaseline) []baseline
 		steps = append(steps, a.baselineChannelStep(tenantID, x))
 	}
 	for _, x := range b.CustomRoles {
-		steps = append(steps, a.baselineCustomRoleStep(tenantID, x))
+		steps = append(steps, a.baselineCustomRoleStep(tenantID, origin, x))
 	}
 	for _, x := range b.Members {
 		steps = append(steps, a.baselineMemberStep(tenantID, origin, x))
@@ -792,7 +792,7 @@ func customRoleDigest(description string, permissions []string) string {
 // baselineCustomRoleStep defines a tenant custom role (A186-L2): the role's
 // description and permissions are compared with the tenant's own record, and
 // applying redefines it through the same command as the tenant's access page.
-func (a *API) baselineCustomRoleStep(tenantID string, x BaselineCustomRole) baselineStep {
+func (a *API) baselineCustomRoleStep(tenantID string, origin baselineOrigin, x BaselineCustomRole) baselineStep {
 	want := baselineCustomRole(x)
 	expected := customRoleDigest(want.Description, want.Permissions)
 	return baselineStep{
@@ -808,7 +808,7 @@ func (a *API) baselineCustomRoleStep(tenantID string, x BaselineCustomRole) base
 			return stateOf(BaselineKindCustomRole, want.Name, "", expected, customRoleDigest(got.Description, got.Permissions), false), &got, nil
 		},
 		apply: func(ctx context.Context, current any) (string, string, error) {
-			if _, err := a.defineTenantCustomRoleGuarded(ctx, tenantID, want); err != nil {
+			if _, err := a.defineBaselineCustomRole(ctx, tenantID, origin, want); err != nil {
 				return "", "", mapTenantCustomRoleError(err)
 			}
 			return createdOrUpdated(current), "", nil

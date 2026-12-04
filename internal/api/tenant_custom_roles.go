@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -146,6 +147,32 @@ func (a *API) validateRoleNameShapes(roles []string) error {
 // takes the same authority and decision record as assigning the role (C0288):
 // access:role.assign, no self-held role, and an allow or deny decision.
 func (a *API) defineTenantCustomRoleGuarded(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted) (store.TenantCustomRole, error) {
+	return a.defineHeldCustomRole(ctx, tenantID, def, func() error { return a.authorizeHeldRoleRedefinition(ctx, tenantID, def.Name) })
+}
+
+// defineBaselineCustomRole is a tenant baseline restoring a custom role. The
+// baseline is applied by another plane (a Provider tenant template), not by a
+// tenant principal, so the authority for changing a held role's permissions is
+// that plane's authenticated actor applying this reviewed baseline: it must be
+// present, and the change is recorded as the same role-assign decision a
+// tenant redefinition records, attributed to that actor and baseline (C0288).
+func (a *API) defineBaselineCustomRole(ctx context.Context, tenantID string, origin baselineOrigin, def projections.TenantCustomRoleUpserted) (store.TenantCustomRole, error) {
+	return a.defineHeldCustomRole(ctx, tenantID, def, func() error {
+		if principal, ok := ctx.Value(principalCtxKey).(authz.Principal); ok && principal.Subject != "" {
+			return a.authorizeHeldRoleRedefinition(ctx, tenantID, def.Name)
+		}
+		actor, ok := events.ActorFromContext(ctx)
+		if !ok || strings.TrimSpace(actor.Subject) == "" {
+			return errStatus(http.StatusUnauthorized, "missing authenticated actor for a baseline role redefinition")
+		}
+		return a.recordRoleAssignDecision(ctx, tenantID, authz.Principal{Subject: actor.Subject, TenantID: tenantID},
+			"custom-role:"+def.Name, []string{def.Name}, "allow", "applied by "+origin.label)
+	})
+}
+
+// defineHeldCustomRole defines a custom role, calling authorize first when the
+// change alters the permissions of a role members already hold.
+func (a *API) defineHeldCustomRole(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted, authorize func() error) (store.TenantCustomRole, error) {
 	if a.store != nil {
 		existing, err := a.store.GetTenantCustomRole(ctx, tenantID, def.Name)
 		switch {
@@ -156,7 +183,7 @@ func (a *API) defineTenantCustomRoleGuarded(ctx context.Context, tenantID string
 					return store.TenantCustomRole{}, herr
 				}
 				if holders > 0 {
-					if gerr := a.authorizeHeldRoleRedefinition(ctx, tenantID, def.Name); gerr != nil {
+					if gerr := authorize(); gerr != nil {
 						return store.TenantCustomRole{}, gerr
 					}
 				}

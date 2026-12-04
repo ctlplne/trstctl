@@ -67,6 +67,15 @@ func TestServedTenantBaselineDefinesCustomRolesA186L2(t *testing.T) {
 			t.Fatalf("custom role state = %+v; want drifted", o)
 		}
 	}
+	// C0288: changing a held role's permissions needs an authenticated actor
+	// for the baseline; without one the repair fails and the role stays as is.
+	if unattributed, err := h.srv.api.ApplyTenantBaseline(events.ContextWithoutActor(ctx), h.tenant, scope, baseline); err != nil || unattributed.Complete ||
+		unattributed.Results[0].Outcome != api.BaselineFailed {
+		t.Fatalf("an unattributed repair of a held role = %+v %v; want it refused", unattributed, err)
+	}
+	if role, err := h.store.GetTenantCustomRole(t.Context(), h.tenant, "cert-reviewer"); err != nil || len(role.Permissions) != 3 {
+		t.Fatalf("an unattributed repair changed the held role: %+v %v", role, err)
+	}
 	repaired, err := h.srv.api.ApplyTenantBaseline(ctx, h.tenant, scope, baseline)
 	if err != nil || !repaired.Complete || repaired.Results[0].Outcome != api.BaselineUpdated {
 		t.Fatalf("repair = %+v %v", repaired, err)
