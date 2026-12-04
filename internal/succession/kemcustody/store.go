@@ -22,7 +22,14 @@ import (
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
-const kemFileExt = ".kem"
+const (
+	kemFileExt = ".kem"
+	// tombstoneExt marks a zeroized handle (N0280). It is written before the key file
+	// is removed and is never cleared, so no replica or alias can load or recreate it.
+	tombstoneExt = ".kem.destroyed"
+)
+
+var errHandleDestroyed = errors.New("kem custody: handle was zeroized")
 
 var kemMagic = []byte("KEM1")
 
@@ -54,6 +61,11 @@ func (s *Store) GenerateSuccessorKEM(_ context.Context, handle string, protoAlg 
 		return existingKEMResult(handle, protoAlg, alg, existing)
 	}
 	if s.dir != "" {
+		if dead, err := s.destroyedLocked(handle); err != nil {
+			return signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, err
+		} else if dead {
+			return signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, fmt.Errorf("%w: %q", errHandleDestroyed, handle)
+		}
 		if exists, err := s.fileExists(handle); err != nil {
 			return signerpb.Algorithm_ALGORITHM_UNSPECIFIED, nil, err
 		} else if exists {
@@ -190,6 +202,9 @@ func (s *Store) ZeroizeKey(_ context.Context, handle string) error {
 	if s.dir == "" {
 		return nil
 	}
+	if err := s.writeTombstoneLocked(handle); err != nil {
+		return err
+	}
 	err := os.Remove(s.path(handle))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -209,8 +224,13 @@ func (s *Store) DestroyAll() {
 func (s *Store) lookupLocked(handle string) (*pqc.KEMPrivateKey, error) {
 	if key, ok := s.keys[cacheKey(handle)]; ok {
 		if s.dir != "" {
-			// A key another replica zeroized (its file is gone) must not stay
-			// usable from this replica's memory (N0280).
+			// A key another replica zeroized (tombstone written or file gone) must
+			// not stay usable from this replica's memory (N0280).
+			if dead, err := s.destroyedLocked(handle); err == nil && dead {
+				key.Destroy()
+				delete(s.keys, cacheKey(handle))
+				return nil, fmt.Errorf("%w: %q", errHandleDestroyed, handle)
+			}
 			if exists, err := s.fileExists(handle); err == nil && !exists {
 				key.Destroy()
 				delete(s.keys, cacheKey(handle))
@@ -221,6 +241,11 @@ func (s *Store) lookupLocked(handle string) (*pqc.KEMPrivateKey, error) {
 	}
 	if s.dir == "" {
 		return nil, fmt.Errorf("kem custody: unknown handle %q", handle)
+	}
+	if dead, err := s.destroyedLocked(handle); err != nil {
+		return nil, err
+	} else if dead {
+		return nil, fmt.Errorf("%w: %q", errHandleDestroyed, handle)
 	}
 	key, err := s.loadLocked(handle)
 	if err != nil {
@@ -339,6 +364,43 @@ func (s *Store) fileExists(handle string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *Store) tombstonePath(handle string) string {
+	return filepath.Join(s.dir, sanitizeHandle(handle)+tombstoneExt)
+}
+
+func (s *Store) destroyedLocked(handle string) (bool, error) {
+	_, err := os.Stat(s.tombstonePath(handle))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// writeTombstoneLocked durably records that handle was zeroized. It carries no key
+// material. Creating it again is a no-op.
+func (s *Store) writeTombstoneLocked(handle string) error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.tombstonePath(handle), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	dir, err := os.Open(s.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Sync()
 }
 
 func (s *Store) path(handle string) string {
