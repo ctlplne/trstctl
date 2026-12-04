@@ -361,7 +361,7 @@ func TestServedAICrossTenantDenial(t *testing.T) {
 		t.Fatalf("create tenant B owner: %v", err)
 	}
 
-	tokB := seedScopedToken(t, h.store, tenantB, "graph:read", "owners:read", "risk:read", "audit:read")
+	tokB := seedScopedToken(t, h.store, tenantB, "graph:read", "access:read", "owners:read", "risk:read", "audit:read")
 
 	// Tenant B's NL-query over owners must return ONLY tenant B's rows — never tenant A's
 	// uniquely-named workload.

@@ -157,7 +157,7 @@ func TestServedChangeSetDraftsA248(t *testing.T) {
 // GitOps paths plan and apply as before.
 func TestServedChangeSetsWorkWithoutAModelA248(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	authorScopes := []string{"changes:write", "profiles:write", "owners:write", "access:role.assign"}
+	authorScopes := []string{"changes:write", "profiles:write", "owners:write", "access:role.assign", "access:write"}
 	for _, permission := range authz.BuiltinRoles()["viewer"].Permissions {
 		authorScopes = append(authorScopes, string(permission))
 	}

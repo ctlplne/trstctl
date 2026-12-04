@@ -46,7 +46,7 @@ func changeSetServedFixture(t *testing.T) api.ChangeSet {
 // plans to the same digests.
 func TestServedReviewedChangeSetsA248(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
-	authorScopes := []string{"changes:write", "profiles:write", "issuers:write", "connectors:write", "access:role.assign", "owners:write"}
+	authorScopes := []string{"changes:write", "profiles:write", "issuers:write", "connectors:write", "access:role.assign", "access:write", "owners:write"}
 	for _, permission := range authz.BuiltinRoles()["viewer"].Permissions {
 		authorScopes = append(authorScopes, string(permission))
 	}

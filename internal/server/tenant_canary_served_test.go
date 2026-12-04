@@ -50,7 +50,7 @@ func TestServedTenantCrossSurfaceCanaryTENANT003(t *testing.T) {
 		string(authz.NotificationsRead), string(authz.NotificationsWrite),
 	)
 	tenantAReadToken := seedScopedToken(t, h.store, h.tenant,
-		string(authz.GraphRead), string(authz.OwnersRead), string(authz.AuditRead),
+		string(authz.GraphRead), string(authz.AccessRead), string(authz.OwnersRead), string(authz.AuditRead),
 		string(authz.ProfilesRead), string(authz.SecretsRead), string(authz.NotificationsRead),
 	)
 

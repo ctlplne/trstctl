@@ -166,10 +166,15 @@ func TestServedTenantDownloadsItsOwnSignedAuditSegments(t *testing.T) {
 	if downloads() != 1 {
 		t.Fatalf("download audit events = %d; want exactly one", downloads())
 	}
-	for _, probe := range []string{theirs, "audit-archive-..%2F..%2Fetc", "audit-archive-" + strings.Repeat("0", 64)} {
+	for _, probe := range []string{theirs, "audit-archive-" + strings.Repeat("0", 64)} {
 		if code, _, _ := call("/api/v1/audit/archives/"+probe, allowed); code != http.StatusNotFound {
 			t.Fatalf("segment %q through this tenant = %d; want 404", probe, code)
 		}
+	}
+	// A traversal segment never reaches the archive lookup: the router refuses an
+	// encoded dot segment outright (C0369 hardening), so it is 400, not a lookup miss.
+	if code, body, _ := call("/api/v1/audit/archives/audit-archive-..%2F..%2Fetc", allowed); code != http.StatusBadRequest || !strings.Contains(string(body), "segments") {
+		t.Fatalf("a traversal segment = %d %s; want 400 before any lookup", code, body)
 	}
 	// Tampered stored bytes are refused and nothing is released or audited.
 	stored := filepath.Join(dir, tenant)

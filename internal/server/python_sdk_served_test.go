@@ -25,7 +25,7 @@ func TestPythonSDKAuthIssueAndSecretsRoundTripAgainstServedHandler(t *testing.T)
 	}
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Python SDK served tenant")
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "certs:issue")
 
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {

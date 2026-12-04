@@ -12,7 +12,7 @@ import (
 
 func TestCR024ServedMCPEvidenceWithholdsResultWhenAuditAppendFails(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled())
-	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "graph:read", "audit:read")
+	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "graph:read", "audit:read", "discovery:read")
 	const route = "/api/v1/mcp/tools/crypto_inventory"
 	status, body := aiReq(t, h, http.MethodPost, route, token, map[string]any{})
 	if status != http.StatusOK {
@@ -29,7 +29,7 @@ func TestCR024ServedMCPEvidenceWithholdsResultWhenAuditAppendFails(t *testing.T)
 
 func TestCR024ServedMCPEvidenceRateRefusalExposesAuditOutage(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) { d.AIRateMax = 1 })
-	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "graph:read", "audit:read")
+	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "graph:read", "audit:read", "discovery:read")
 	const route = "/api/v1/mcp/tools/crypto_inventory"
 	status, body := aiReq(t, h, http.MethodPost, route, token, map[string]any{})
 	if status != http.StatusOK {

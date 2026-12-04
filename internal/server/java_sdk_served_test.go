@@ -38,7 +38,7 @@ func TestJavaSDKAuthIssueAndSecretsRoundTripAgainstServedHandler(t *testing.T) {
 
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
 	registerServedTenant(t, h, "Java SDK served acceptance tenant")
-	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	token := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "certs:issue")
 
 	work := t.TempDir()
 	classes := filepath.Join(work, "classes")
