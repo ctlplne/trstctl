@@ -199,6 +199,9 @@ func publishJWTKey(ctx context.Context, cfg *Config, client *http.Client, key *t
 	return jwtKeysCall(ctx, cfg, client, http.MethodPost, raw, jwtKeyIdempotencyKey(cfg, key))
 }
 
+// maxJWTKeyListBytes bounds the JWT key list response the plugin will decode.
+const maxJWTKeyListBytes = 1 << 20
+
 func listJWTKeys(ctx context.Context, cfg *Config, client *http.Client) ([]*typesv1.JWTKey, error) {
 	return jwtKeysCall(ctx, cfg, client, http.MethodGet, nil, "")
 }
@@ -233,9 +236,14 @@ func jwtKeysCall(ctx context.Context, cfg *Config, client *http.Client, method s
 		return nil, status.Errorf(codes.Unavailable, "call trstctl: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// N0264: read one byte past the cap so an oversized key list is a clear,
+	// distinguishable error rather than truncated JSON that fails to decode.
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxJWTKeyListBytes+1))
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "read trstctl response: %v", err)
+	}
+	if len(respBody) > maxJWTKeyListBytes {
+		return nil, status.Errorf(codes.ResourceExhausted, "trstctl JWT key list exceeds %d bytes", maxJWTKeyListBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		detail := strings.TrimSpace(string(respBody))

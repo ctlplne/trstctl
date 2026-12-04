@@ -2596,8 +2596,17 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	var licensed LicensedOutboxHandler
 	if d.LicensedOutboxFactory != nil {
 		var err error
+		// C0052: chain-bound agent issuance is judged by the served lifecycle
+		// policy when the policy gate is on; nil keeps the built-in base engine.
+		// The gate is assembled later in Build, so the workers reach it
+		// through the server at evaluation time.
+		var licensedPolicy editionseam.LicensedPolicyEngine
+		if d.EnablePolicyGate {
+			licensedPolicy = servedLifecyclePolicy{s}
+		}
 		licensed, err = d.LicensedOutboxFactory(LicensedOutboxDeps{
-			Store: d.Store, Log: d.Log, Idempotency: idem, DefaultProfile: d.DefaultProfile,
+			PolicyEngine: licensedPolicy,
+			Store:        d.Store, Log: d.Log, Idempotency: idem, DefaultProfile: d.DefaultProfile,
 			IssueProtocolLeaf:     s.protocolLeafIssuer(d, orch, idem, ensureCRL, publishCRL),
 			TLSPostureDeployer:    d.ConnectorRegistry,
 			OutboxIntegrityKey:    d.KEK,

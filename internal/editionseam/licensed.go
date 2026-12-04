@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 	"trstctl.com/trstctl/internal/signing"
@@ -173,7 +174,20 @@ var (
 	_ GatedDestruction  = (*signing.Client)(nil)
 )
 
+// LicensedPolicyEngine is the lifecycle policy gate the licensed outbox workers
+// evaluate (the served policy.LiveEngine satisfies it, so tenant-activated
+// policy versions apply). It is a narrow interface so edition code never gets
+// module-management capability.
+type LicensedPolicyEngine interface {
+	Evaluate(context.Context, policy.Input) (policy.Decision, error)
+}
+
 type LicensedOutboxDeps struct {
+	// PolicyEngine is the lifecycle policy gate consulted by chain-bound agent
+	// issuance (C0052). nil keeps the conservative built-in base engine, which
+	// the lifecycle policy cannot narrow; the server should populate it with the
+	// served policy engine when the policy gate is enabled.
+	PolicyEngine       LicensedPolicyEngine
 	Store              *store.Store
 	Log                *events.Log
 	DefaultProfile     string

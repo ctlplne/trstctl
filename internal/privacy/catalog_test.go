@@ -144,3 +144,13 @@ func readPrivacyDoc(t *testing.T) string {
 	}
 	return string(b)
 }
+
+// TestN0220CatalogDoesNotClaimSelectorsAreNonPII keeps the catalog honest about the
+// unkeyed subject reference: it is a pseudonym a candidate list can re-identify.
+func TestN0220CatalogDoesNotClaimSelectorsAreNonPII(t *testing.T) {
+	for _, e := range Catalog() {
+		if e.ID == "events.data.subject-values" && strings.Contains(e.Erasure, "non-PII") {
+			t.Fatalf("catalog entry %s calls the unkeyed subject selector non-PII: %q", e.ID, e.Erasure)
+		}
+	}
+}

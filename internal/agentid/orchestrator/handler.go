@@ -47,9 +47,13 @@ func newHandler(d editionseam.LicensedOutboxDeps, signer crypto.Signer) (*handle
 	// BaseModule is deny-by-default and permits issuance only with a bound certificate
 	// profile, which is the safe default until a deployment provisions a policy module
 	// (AGID-INT-WIRE). A compile error here is a build bug, surfaced fail-closed.
-	policyEngine, err := policy.New(policy.Config{Log: d.Log})
-	if err != nil {
-		return nil, fmt.Errorf("agentid outbox: build policy engine: %w", err)
+	var policyEngine issuancePolicy = d.PolicyEngine
+	if d.PolicyEngine == nil {
+		base, err := policy.New(policy.Config{Log: d.Log})
+		if err != nil {
+			return nil, fmt.Errorf("agentid outbox: build policy engine: %w", err)
+		}
+		policyEngine = base
 	}
 	verdictSigner, verdictKey, err := provisionReachabilityVerdictSigner(d.SignerKeyStoreDir, d.OutboxIntegrityKey, d.AGIDReachabilityKeys)
 	if err != nil {

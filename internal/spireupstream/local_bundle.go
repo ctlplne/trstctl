@@ -82,8 +82,13 @@ func localBundle(ctx context.Context, cfg *Config, client *http.Client) ([]*type
 		return nil, nil, err
 	}
 	keys, err := listJWTKeys(ctx, cfg, client)
-	if err != nil && status.Code(err) != codes.Unimplemented {
-		return nil, nil, err
+	if err != nil {
+		// An oversized key list (N0264) must not also stop the X.509 root from
+		// propagating: SPIRE keeps the root and retries the keys on the next poll.
+		if code := status.Code(err); code != codes.Unimplemented && code != codes.ResourceExhausted {
+			return nil, nil, err
+		}
+		keys = nil
 	}
 	return []*typesv1.X509Certificate{{Asn1: root}}, keys, nil
 }

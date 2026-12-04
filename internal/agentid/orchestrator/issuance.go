@@ -71,7 +71,7 @@ type issuanceWorker struct {
 	registeredTools agentstack.RegisteredToolSet
 	// policyEngine is the S10.1 decision gate the chain-bound precondition consults
 	// (AGID-claim-14). The conservative BaseModule (deny-by-default) is the safe default.
-	policyEngine *policy.Engine
+	policyEngine issuancePolicy
 	// recorder persists the issuance binding + AN-6 outbox intent and refuses attestation
 	// replays (AGID-claim-9 / INV-A6).
 	recorder *brokerstore.Recorder
@@ -100,7 +100,13 @@ type issuanceWorker struct {
 // reach.NewEngine, reach.NewCeilingPolicy, delegation.NewToolRegistry,
 // agentstack.NewToolManifest/NewRegisteredToolSet. Each delivery constructs its
 // own deadline-bound revoke.NewDirectiveRevocationReader.
-func newIssuanceWorker(core *corestore.Store, repo *agidstore.Repo, log *events.Log, policyEngine *policy.Engine, signerGate signing.IssuanceGate, verdictSigner crypto.Signer, verdictKey reach.VerdictKeyRef) *issuanceWorker {
+// issuancePolicy is the lifecycle policy gate (S10.1) for chain-bound issuance:
+// the served live engine when wired, else the conservative base engine.
+type issuancePolicy interface {
+	Evaluate(ctx context.Context, in policy.Input) (policy.Decision, error)
+}
+
+func newIssuanceWorker(core *corestore.Store, repo *agidstore.Repo, log *events.Log, policyEngine issuancePolicy, signerGate signing.IssuanceGate, verdictSigner crypto.Signer, verdictKey reach.VerdictKeyRef) *issuanceWorker {
 	// The production reachability engine over the tenant credential graph built under RLS
 	// (StoreGraphSource). The watermark binds the verdict's freshness to a real ledger
 	// position. StoreGraphSource supplies the live tenant graph watermark token; the signer

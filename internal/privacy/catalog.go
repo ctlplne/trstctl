@@ -33,7 +33,7 @@ func Catalog() []CatalogEntry {
 			Category:       "subject-linked payload values",
 			Purpose:        "event-sourced rebuild of read models",
 			RetentionClass: "audit",
-			Erasure:        "privacy.subject.erased stores non-PII selectors; audit reads redact exact erased subject values",
+			Erasure:        "privacy.subject.erased stores keyless pseudonymous subject selectors (a tenant-bound SHA-256, so personal data that candidate subjects can re-identify); audit reads redact exact erased subject values",
 			Owner:          "platform",
 		},
 		{

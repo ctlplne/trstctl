@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -179,5 +180,31 @@ func TestSubscribeToLocalBundleRootsOnlyAndRefusalsA205L3(t *testing.T) {
 	}
 	if _, err := stream.Recv(); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("an unknown authority = %v, want FailedPrecondition", err)
+	}
+}
+
+// TestN0264OversizedJWTKeyListKeepsRootPropagating proves a key list past the
+// response cap is a clear ResourceExhausted error from the key call, and that the
+// local bundle still carries the X.509 root.
+func TestN0264OversizedJWTKeyListKeepsRootPropagating(t *testing.T) {
+	backend := &bundleServer{rootDER: []byte{0x30, 0x03, 0x02, 0x01, 0x01}}
+	big := make([]trstctlJWTKey, 0, 6000)
+	for i := 0; i < 6000; i++ {
+		big = append(big, trstctlJWTKey{KeyID: fmt.Sprintf("key-%d", i), PublicKey: bytes.Repeat([]byte{1}, 3000)})
+	}
+	backend.keys = big
+	srv := httptest.NewServer(backend)
+	t.Cleanup(srv.Close)
+	p := configuredBundlePlugin(t, srv.URL, "spire-int")
+	p.mu.RLock()
+	cfg, client := p.config, p.client
+	p.mu.RUnlock()
+
+	if _, err := listJWTKeys(context.Background(), cfg, client); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("oversized key list = %v, want ResourceExhausted", err)
+	}
+	roots, keys, err := localBundle(context.Background(), cfg, client)
+	if err != nil || len(roots) != 1 || len(keys) != 0 {
+		t.Fatalf("localBundle = %d roots, %d keys, %v; want the root alone", len(roots), len(keys), err)
 	}
 }
