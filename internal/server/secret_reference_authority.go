@@ -9,6 +9,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/credref"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // requireCurrentSecretReferenceRead checks the recorded configurer immediately
@@ -30,38 +31,54 @@ func (r integrationCredentialResolver) requireCurrentSecretReferenceRead(ctx con
 	if scope.Restricted && !scope.CanRead {
 		return credref.ErrReadAuthorityRevoked
 	}
-	held, err := r.store.GetSubjectStandingAuthority(ctx, tenantID, configuredBy, time.Now().UTC())
+	holds, err := subjectHoldsPermission(ctx, r.store, tenantID, configuredBy, authz.SecretsRead)
 	if err != nil {
 		return err
 	}
-	for _, permission := range held.TokenScopes {
-		if (authz.Role{Permissions: []authz.Permission{authz.Permission(permission)}}).Allows(authz.SecretsRead) {
-			return nil
+	if holds {
+		return nil
+	}
+	return credref.ErrReadAuthorityRevoked
+}
+
+// subjectHoldsPermission reports whether subject currently holds permission
+// through a live token scope, a built-in member role or a custom role.
+func subjectHoldsPermission(ctx context.Context, st *store.Store, tenantID, subject string, permission authz.Permission) (bool, error) {
+	if st == nil || strings.TrimSpace(subject) == "" {
+		return false, nil
+	}
+	held, err := st.GetSubjectStandingAuthority(ctx, tenantID, subject, time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	for _, scope := range held.TokenScopes {
+		if (authz.Role{Permissions: []authz.Permission{authz.Permission(scope)}}).Allows(permission) {
+			return true, nil
 		}
 	}
 	builtin := authz.BuiltinRoles()
 	var custom []string
 	for _, name := range held.MemberRoles {
 		if role, ok := builtin[name]; ok {
-			if role.Allows(authz.SecretsRead) {
-				return nil
+			if role.Allows(permission) {
+				return true, nil
 			}
 		} else if name != "" {
 			custom = append(custom, name)
 		}
 	}
 	if len(custom) > 0 {
-		roles, err := r.store.ListTenantCustomRoles(ctx, tenantID, custom...)
+		roles, err := st.ListTenantCustomRoles(ctx, tenantID, custom...)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, role := range roles {
-			for _, permission := range role.Permissions {
-				if (authz.Role{Permissions: []authz.Permission{authz.Permission(permission)}}).Allows(authz.SecretsRead) {
-					return nil
+			for _, granted := range role.Permissions {
+				if (authz.Role{Permissions: []authz.Permission{authz.Permission(granted)}}).Allows(permission) {
+					return true, nil
 				}
 			}
 		}
 	}
-	return credref.ErrReadAuthorityRevoked
+	return false, nil
 }

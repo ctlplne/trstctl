@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -136,6 +137,25 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 	if err != nil {
 		return err
 	}
+	// N0026: the schedule's configurer is the principal who chose which
+	// instance decides. Its approval authority must still stand now, and it
+	// cannot be the requester of a request the instance decides.
+	sched, found, err := a.store.GetTicketIntakeSchedule(ctx, tenantID, ticketintake.SystemServiceNow, intent.Schedule)
+	if err != nil {
+		return err
+	}
+	holds := false
+	if found {
+		if holds, err = subjectHoldsPermission(ctx, a.store, tenantID, sched.ConfiguredBy, authz.CertsIssue); err != nil {
+			return err
+		}
+	}
+	if !holds {
+		if a.logger != nil {
+			a.logger.Warn("ticket status: requests left waiting, the schedule's configurer no longer holds certs:issue", slog.String("tenant_id", tenantID))
+		}
+		return nil
+	}
 	for _, ticket := range report.Tickets {
 		var to, verb string
 		switch ticket.Approval {
@@ -150,7 +170,7 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 		if err != nil {
 			return err
 		}
-		if !found || request.Origin != ticketintake.SystemServiceNow {
+		if !found || request.Origin != ticketintake.SystemServiceNow || request.Requester == sched.ConfiguredBy {
 			continue
 		}
 		number := ticket.Number
