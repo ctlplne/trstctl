@@ -45,6 +45,9 @@ const (
 	tokenExchangeMaxBody = 64 << 10
 	// tokenExchangeMaxClients bounds the per-client limiter's table (M4-L6).
 	tokenExchangeMaxClients = 10000
+	// tokenExchangeEndpointFactor sizes the route-wide bucket as this many
+	// clients' worth of requests (C0486).
+	tokenExchangeEndpointFactor = 50
 	// tokenTypeAccessToken asks for an RFC 9068 JWT access token (M4-L3).
 	tokenTypeAccessToken = "urn:ietf:params:oauth:token-type:access_token" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 )
@@ -71,7 +74,11 @@ func (s *Server) tokenExchangeHandler(methods func(string) []authmethod.Method) 
 		// M4-L6: each client address's requests are bounded before the
 		// subject token is read, so no one client can keep the verifier busy.
 		if sp := s.spiffeForExchange(); sp != nil && sp.exchangeLimiter != nil {
-			if wait, ok := sp.exchangeLimiter.allow(clientLimiterKey(netsec.ClientIP(r)), time.Now()); !ok {
+			wait, ok := sp.exchangeLimiter.allow(clientLimiterKey(netsec.ClientIP(r)), time.Now())
+			if ok && sp.exchangeEndpoint != nil {
+				wait, ok = sp.exchangeEndpoint.allow("endpoint", time.Now())
+			}
+			if !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)

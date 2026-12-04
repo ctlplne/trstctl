@@ -1318,9 +1318,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		oidcIssuerBase: cfg.OIDCIssuerURL,
 		jwtKeys:        jwtKeys,
 		// M4-L3: audiences whose access tokens are opaque.
-		opaqueAudiences: boolMap(cfg.OpaqueTokenAudiences),
-		exchanges:       exchanges,
-		exchangeLimiter: newClientRateLimiter(exchangeRequestsPerMinute(cfg), tokenExchangeMaxClients),
+		opaqueAudiences:  boolMap(cfg.OpaqueTokenAudiences),
+		exchanges:        exchanges,
+		exchangeLimiter:  newClientRateLimiter(exchangeRequestsPerMinute(cfg), tokenExchangeMaxClients),
+		exchangeEndpoint: newClientRateLimiter(exchangeRequestsPerMinute(cfg)*tokenExchangeEndpointFactor, 1),
 		// N5-L2: every live tenant, each created on first use.
 		allTenants: cfg.ExchangeAllTenants, tenantSuffix: cfg.TenantTrustDomainSuffix,
 		jwtClient: c, jwtAlgorithm: jwtAlgorithm, lazy: map[string]*workloadExchange{},

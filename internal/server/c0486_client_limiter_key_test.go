@@ -43,3 +43,23 @@ func TestC0486SweepIsThrottled(t *testing.T) {
 		t.Fatal("swept again within a second")
 	}
 }
+
+// C0486: the route-wide bucket bounds the total admitted rate however many
+// client addresses call.
+func TestC0486EndpointBucketBoundsManyClients(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	per := newClientRateLimiter(3, 2000)
+	endpoint := newClientRateLimiter(3*tokenExchangeEndpointFactor, 1)
+	admitted := 0
+	for i := range 1000 {
+		if _, ok := per.allow(fmt.Sprintf("client-%d", i), now); !ok {
+			continue
+		}
+		if _, ok := endpoint.allow("endpoint", now); ok {
+			admitted++
+		}
+	}
+	if admitted != 3*tokenExchangeEndpointFactor {
+		t.Fatalf("admitted %d requests, want the endpoint bucket's %d", admitted, 3*tokenExchangeEndpointFactor)
+	}
+}

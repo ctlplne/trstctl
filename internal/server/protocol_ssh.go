@@ -567,6 +567,9 @@ type spiffeProtocol struct {
 	// exchangeLimiter bounds each client address's POST /oauth2/token
 	// requests (M4-L6).
 	exchangeLimiter *clientRateLimiter
+	// exchangeEndpoint bounds the whole route regardless of how many client
+	// addresses call it (C0486).
+	exchangeEndpoint *clientRateLimiter
 	// allTenants serves every live tenant's exchange, each created on first
 	// use under tenantSuffix (N5-L2).
 	allTenants   bool
