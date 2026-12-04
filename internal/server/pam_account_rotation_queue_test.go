@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,7 +64,8 @@ func TestPAMAccountRotationWorkerSharesTenantsAndSchedulesRetry(t *testing.T) {
 	seed(firstTenant, 100, 1)
 	secondID := seed(secondTenant, 1, 1000)
 	service := &pamService{
-		store: st, log: log, projector: projections.New(st, projections.WithCanonicalEventSource(log)),
+		accountRotationMu: new(sync.Mutex),
+		store:             st, log: log, projector: projections.New(st, projections.WithCanonicalEventSource(log)),
 		clock: func() time.Time { return now },
 	}
 	failedCalls, queuedCalls := 0, 0

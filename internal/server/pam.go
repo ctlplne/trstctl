@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"trstctl.com/trstctl/internal/accessconsole"
@@ -249,8 +250,15 @@ type pamService struct {
 	defaultTTL                          time.Duration
 	maxTTL                              time.Duration
 	expiryInterval                      time.Duration
-	checkoutExpiryCursor                *store.PAMCheckout
-	accountRotationTenantCursor         string
+	// checkoutExpiryMu serializes check-out expiry passes: the keyset cursor
+	// below is shared by every pass, and two overlapping passes would race on
+	// it and could end one check-out twice.
+	checkoutExpiryMu     *sync.Mutex
+	checkoutExpiryCursor *store.PAMCheckout
+	// accountRotationMu serializes ended-session account rotation passes,
+	// which share the tenant cursor below.
+	accountRotationMu           *sync.Mutex
+	accountRotationTenantCursor string
 	// recordingStagingBytes and uploader (A278): staged recording bound and the
 	// eager per-process uploader.
 	recordingStagingBytes int64
@@ -445,7 +453,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &pamService{signInSettle: new(atomic.Int64), sealBackoff: new(sealBackoff), approverNoticesByName: d.ApproverNoticesByName, desktopJobEnabled: d.DesktopJobEnabled, adDesktopJobEnabled: d.ADDesktopJobEnabled, netDeviceJobEnabled: d.NetDeviceJobEnabled, webJobEnabled: d.WebJobEnabled,
+	return &pamService{signInSettle: new(atomic.Int64), sealBackoff: new(sealBackoff), checkoutExpiryMu: new(sync.Mutex), accountRotationMu: new(sync.Mutex), approverNoticesByName: d.ApproverNoticesByName, desktopJobEnabled: d.DesktopJobEnabled, adDesktopJobEnabled: d.ADDesktopJobEnabled, netDeviceJobEnabled: d.NetDeviceJobEnabled, webJobEnabled: d.WebJobEnabled,
 		commandRuleJobKinds:                 d.CommandRuleJobKinds,
 		windowsDependentInventoryEnabled:    d.WindowsDependentInventoryEnabled,
 		windowsLocalAccountInventoryEnabled: d.WindowsLocalAccountInventoryEnabled,

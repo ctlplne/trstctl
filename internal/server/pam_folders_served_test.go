@@ -170,7 +170,7 @@ func TestServedFolderTemplatesApplyToEveryAccountA261(t *testing.T) {
 		t.Fatalf("unrecorded check-out = %d %s", status, raw)
 	}
 	// Lack of recording storage fails closed even for a gateway-bound target.
-	withoutStorage := *h.srv.pam
+	withoutStorage := snapshotPAMService(h.srv.pam)
 	withoutStorage.recordings = nil
 	if _, _, _, err := withoutStorage.withTemplate(t.Context(), h.tenant, api.PAMSessionRequest{TargetType: "postgres", TargetID: "folder-one", Reason: "INC-261", TTLSeconds: 120}); err == nil {
 		t.Fatal("a template requiring recording accepted an unconfigured recording store")
@@ -236,4 +236,18 @@ func TestServedFolderTemplatesApplyToEveryAccountA261(t *testing.T) {
 	if status, raw := call(http.MethodDelete, "/api/v1/access/folders/production?revision=1", "folder-delete", nil); status != http.StatusOK {
 		t.Fatalf("delete empty folder = %d %s", status, raw)
 	}
+}
+
+// snapshotPAMService copies a live PAM service for a test variant while its
+// background expiry and rotation passes cannot write the scan cursors.
+func snapshotPAMService(s *pamService) pamService {
+	if s.checkoutExpiryMu != nil {
+		s.checkoutExpiryMu.Lock()
+		defer s.checkoutExpiryMu.Unlock()
+	}
+	if s.accountRotationMu != nil {
+		s.accountRotationMu.Lock()
+		defer s.accountRotationMu.Unlock()
+	}
+	return *s
 }

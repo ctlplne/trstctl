@@ -131,7 +131,7 @@ func TestServedGitHubPinConsumersRequireCurrentTrust(t *testing.T) {
 	}
 	servedEphemeralApprove(t, h, operator, "legacy-ephemeral-review", oldRequest.ApprovalRequestID, oldRequest.IntentDigest, http.StatusOK)
 
-	oldPAM := *h.srv.pam
+	oldPAM := snapshotPAMService(h.srv.pam)
 	oldPAM.attestors = legacyAttestors
 	ctx := events.ContextWithActor(t.Context(), events.Actor{Subject: requesterSubject})
 	oldAccess, err := oldPAM.RequestPAMSession(ctx, h.tenant, requesterSubject, api.PAMSessionRequest{

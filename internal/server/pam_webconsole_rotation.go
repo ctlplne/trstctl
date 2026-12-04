@@ -35,6 +35,10 @@ func (s *pamService) rotateEndedWebConsoleAccounts(ctx context.Context) error {
 	if s.rotation.afterSession == nil {
 		return nil
 	}
+	if s.accountRotationMu != nil { // set by newPAMService
+		s.accountRotationMu.Lock()
+		defer s.accountRotationMu.Unlock()
+	}
 	due, err := s.store.ListPAMSessionsAwaitingAccountRotation(ctx, s.clock().UTC(), s.accountRotationTenantCursor, 100)
 	if err != nil {
 		return err

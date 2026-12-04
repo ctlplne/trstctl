@@ -439,6 +439,10 @@ func (s *pamService) endCheckout(ctx context.Context, c store.PAMCheckout, statu
 // raises a critical alert, but its row cannot pin the scan ahead of another
 // tenant's overdue credential.
 func (s *pamService) expireCheckouts(ctx context.Context, now time.Time) {
+	if s.checkoutExpiryMu != nil { // set by newPAMService; bare test literals run one pass at a time
+		s.checkoutExpiryMu.Lock()
+		defer s.checkoutExpiryMu.Unlock()
+	}
 	fair, err := s.store.ListDuePAMCheckoutsFair(ctx, now, pamCheckoutExpiryBatch, pamCheckoutExpiryPerTenant)
 	if err != nil {
 		return
