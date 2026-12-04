@@ -939,3 +939,34 @@ func TestPrivacyRewriteAfterLogicalRetentionKeepsCheckpointReplayable(t *testing
 	}
 	_ = reopened.Close()
 }
+
+// TestC0305RetentionContinuesPastAFailingTenant proves one tenant's failure is
+// reported without stopping the tenants after it.
+func TestC0305RetentionContinuesPastAFailingTenant(t *testing.T) {
+	ctx := context.Background()
+	log := openTestLog(t)
+	key, err := jose.GenerateRSASigningKey("audit-export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	for _, event := range []events.Event{
+		{ID: "c0305-a", Type: "owner.created", TenantID: "11111111-0305-4000-8000-000000000001", Time: old},
+		{ID: "c0305-b", Type: "owner.created", TenantID: "11111111-0305-4000-8000-000000000002", Time: old},
+	} {
+		if _, err := log.Append(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkpoints := &failOnceCheckpoints{memCheckpoints: &memCheckpoints{}}
+	svc := audit.NewService(log, key, audit.WithCheckpoints(checkpoints))
+	worker := auditcompliance.NewRetentionWorker(
+		svc, log, auditcompliance.DirArchiver{Dir: t.TempDir()}, checkpoints, time.Hour, key)
+	summary, err := worker.RunOnce(ctx)
+	if err == nil || !strings.Contains(err.Error(), "injected checkpoint write failure") {
+		t.Fatalf("RunOnce error = %v, want the failing tenant reported", err)
+	}
+	if summary.TenantsProcessed != 1 {
+		t.Fatalf("summary = %+v, want the other tenant processed", summary)
+	}
+}

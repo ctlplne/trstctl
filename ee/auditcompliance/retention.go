@@ -112,15 +112,19 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) (audit.Summary, error) {
 	if err != nil {
 		return sum, err
 	}
+	// C0305: a tenant that fails is reported and skipped, so one tenant's
+	// failure never stops the tenants sorted after it.
+	var tenantErrors []error
 	for _, tenant := range tenants {
 		processed := false
 		for {
 			if err := ctx.Err(); err != nil {
-				return sum, err
+				return sum, errors.Join(append(tenantErrors, err)...)
 			}
 			n, err := w.archiveTenant(ctx, tenant, cutoff)
 			if err != nil {
-				return sum, fmt.Errorf("audit retention: tenant %s: %w", tenant, err)
+				tenantErrors = append(tenantErrors, fmt.Errorf("audit retention: tenant %s: %w", tenant, err))
+				break
 			}
 			if n == 0 {
 				break
@@ -134,7 +138,7 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) (audit.Summary, error) {
 			sum.TenantsProcessed++
 		}
 	}
-	return sum, nil
+	return sum, errors.Join(tenantErrors...)
 }
 
 // liveTenants returns the distinct tenants that currently have events in the log.
