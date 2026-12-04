@@ -16,7 +16,6 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 <p align="center">
 <a href="https://github.com/ctlplne/trstctl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ctlplne/trstctl/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/ctlplne/trstctl/tags"><img alt="tag" src="https://img.shields.io/github/v/tag/ctlplne/trstctl?label=tag&sort=semver"></a>
-<a href="https://goreportcard.com/report/github.com/ctlplne/trstctl"><img alt="Go Report Card" src="https://goreportcard.com/badge/github.com/ctlplne/trstctl"></a>
 <img alt="Go" src="https://img.shields.io/badge/Go-1.26.11+-00ADD8?logo=go&logoColor=white">
 <img alt="status" src="https://img.shields.io/badge/status-alpha-orange">
 <img alt="license" src="https://img.shields.io/badge/license-BUSL--1.1%20source--available-blue">
