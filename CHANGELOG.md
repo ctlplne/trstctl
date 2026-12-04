@@ -3774,6 +3774,7 @@
 
 
 
+- **Undecided ServiceNow tickets no longer starve newer approvals (N0261).** The approval read walks the whole waiting set page by page instead of re-reading the same oldest 100 requests on every pass.
 - **Record text can no longer steer or forge the RCA answer (N0225).** Evidence reaches the model as one JSON document instead of free text, a record's text stays on its own evidence line, the model's summary is labeled advisory above the cited evidence, and a summary that cites a record the gather did not return is dropped.
 - **A machine login token is single-use across every sign-in method (M0071).** When two configured method types trust the same issuer, a token already used through one is refused through the others, including when they race; a multi-use exchange grant belongs to the method that first verified it.
 - **The SCEP/CMP RA certificate can no longer issue, and it is renewed before it expires (C0153, C0156).** The RA and SAML service-provider encryption identities are minted as end-entity certificates (key transport and reply signing, no certSign). At start, an RA identity within 30 days of expiry, or one from an earlier build that carried the CA bit, is replaced; replicas that start together converge on one file. Upgrade note: the RA certificate changes at the first start, so SCEP clients that cached it fetch `GetCACert` again. An existing SAML encryption identity is kept, because the identity provider holds its copy.

@@ -814,23 +814,26 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
-	metricsTokenDigest []byte
-	tenantServiceCheck tenancy.ServiceCheck
-	tenantServices     deferredTenantServices
-	store              *store.Store
-	log                *events.Log
-	audit              *audit.Service
-	reportArchive      reportarchive.Archive
-	reportSweepMu      sync.Mutex
-	reportTenantOffset int
-	reportRetention    time.Duration           // the opt-in report retention (A206); zero keeps reports
-	reportExpiry       *complianceReportExpiry // removes reports under the report retention (A206)
-	archiveHolds       *archiveLegalHoldDelivery
-	outbox             *orchestrator.Outbox
-	outboxWake         chan struct{}
-	idemGC             *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
-	outboxGC           *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
-	obHandler          orchestrator.Handler
+	// ticketStatusCursors holds each ServiceNow schedule's place in its waiting
+	// set between approval reads (ticketStatusCursor by tenant, source, table).
+	ticketStatusCursors sync.Map
+	metricsTokenDigest  []byte
+	tenantServiceCheck  tenancy.ServiceCheck
+	tenantServices      deferredTenantServices
+	store               *store.Store
+	log                 *events.Log
+	audit               *audit.Service
+	reportArchive       reportarchive.Archive
+	reportSweepMu       sync.Mutex
+	reportTenantOffset  int
+	reportRetention     time.Duration           // the opt-in report retention (A206); zero keeps reports
+	reportExpiry        *complianceReportExpiry // removes reports under the report retention (A206)
+	archiveHolds        *archiveLegalHoldDelivery
+	outbox              *orchestrator.Outbox
+	outboxWake          chan struct{}
+	idemGC              *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
+	outboxGC            *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
+	obHandler           orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
 	allowTestCTLogLoopbackHTTP bool

@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,12 +19,26 @@ import (
 // IssuanceRequestsAwaitingTicket lists the requests intake opened from a
 // ServiceNow table's tickets that still wait on a decision, oldest first.
 func (s *Store) IssuanceRequestsAwaitingTicket(ctx context.Context, tenantID, source, table string, limit int) ([]IssuanceRequest, error) {
+	return s.IssuanceRequestsAwaitingTicketAfter(ctx, tenantID, source, table, time.Time{}, "", limit)
+}
+
+// IssuanceRequestsAwaitingTicketAfter is the next page of that waiting set
+// after the request created at afterCreatedAt with afterID (the zero time
+// starts from the oldest). A caller that pages reads every waiting request in
+// turn, so tickets nobody decides cannot keep newer ones from being read.
+func (s *Store) IssuanceRequestsAwaitingTicketAfter(ctx context.Context, tenantID, source, table string,
+	afterCreatedAt time.Time, afterID string, limit int) ([]IssuanceRequest, error) {
 	out := []IssuanceRequest{}
+	if afterCreatedAt.IsZero() || afterID == "" {
+		afterCreatedAt, afterID = time.Time{}, "00000000-0000-0000-0000-000000000000"
+	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+issuanceRequestCols+` FROM issuance_requests
 			WHERE tenant_id = $1 AND origin = $2 AND status = $3 AND ticket_source = $4 AND starts_with(ticket_ref, $5)
+			  AND (created_at, id) > ($7::timestamptz, $8::uuid)
 			ORDER BY created_at, id LIMIT $6`,
-			tenantID, ticketintake.SystemServiceNow, issuancerequest.StateRequested, source, table+":", limit)
+			tenantID, ticketintake.SystemServiceNow, issuancerequest.StateRequested, source, table+":", limit,
+			afterCreatedAt, afterID)
 		if err != nil {
 			return err
 		}

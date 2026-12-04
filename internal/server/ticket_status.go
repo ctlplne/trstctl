@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -44,10 +45,20 @@ func (s *Server) dispatchTicketStatusJob(ctx context.Context, tenantID string, s
 		s.logger.Warn("ticket status dispatch: source refused", slog.String("tenant_id", tenantID), slog.String("error", err.Error()))
 		return
 	}
-	waiting, err := s.store.IssuanceRequestsAwaitingTicket(ctx, tenantID, source, sched.SNTable, ticketintake.MaxStatusTickets)
+	// Each pass reads the next page of the waiting set, so a page of tickets
+	// nobody decides cannot keep newer requests from ever being read.
+	cursorKey := tenantID + "\x00" + source + "\x00" + sched.SNTable
+	cursor, _ := s.ticketStatusCursors.Load(cursorKey)
+	after, _ := cursor.(ticketStatusCursor)
+	waiting, err := s.store.IssuanceRequestsAwaitingTicketAfter(ctx, tenantID, source, sched.SNTable, after.createdAt, after.id, ticketintake.MaxStatusTickets)
+	if err == nil && len(waiting) == 0 && after.id != "" {
+		s.ticketStatusCursors.Delete(cursorKey)
+		waiting, err = s.store.IssuanceRequestsAwaitingTicket(ctx, tenantID, source, sched.SNTable, ticketintake.MaxStatusTickets)
+	}
 	if err != nil || len(waiting) == 0 {
 		return
 	}
+	next, more := nextTicketStatusCursor(waiting, ticketintake.MaxStatusTickets)
 	refs := make([]string, 0, len(waiting))
 	for _, r := range waiting {
 		refs = append(refs, strings.TrimPrefix(r.TicketRef, sched.SNTable+":"))
@@ -69,7 +80,32 @@ func (s *Server) dispatchTicketStatusJob(ctx context.Context, tenantID string, s
 		return err
 	}); err != nil {
 		s.logger.Warn("ticket status dispatch failed", slog.String("tenant_id", tenantID), slog.String("error", err.Error()))
+		return
 	}
+	if more {
+		s.ticketStatusCursors.Store(cursorKey, next)
+	} else {
+		s.ticketStatusCursors.Delete(cursorKey)
+	}
+}
+
+// ticketStatusCursor is where one schedule's approval read left off in its
+// waiting set. It lives in memory: after a restart the read starts again from
+// the oldest request, which only repeats reads.
+type ticketStatusCursor struct {
+	createdAt time.Time
+	id        string
+}
+
+// nextTicketStatusCursor is the position after a page, and whether the page
+// was full (more may follow; a short page ends the turn and the next pass
+// starts from the oldest again).
+func nextTicketStatusCursor(page []store.IssuanceRequest, limit int) (ticketStatusCursor, bool) {
+	if len(page) < limit || len(page) == 0 {
+		return ticketStatusCursor{}, false
+	}
+	last := page[len(page)-1]
+	return ticketStatusCursor{createdAt: last.CreatedAt, id: last.ID}, true
 }
 
 // recordTicketStatus decides, from a relay's checked report, each waiting
