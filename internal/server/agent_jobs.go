@@ -950,6 +950,19 @@ func (a *agentService) recordAgentConnectorDelivery(
 	return err
 }
 
+// gatewaySessionEndBudget bounds the seal a gateway's session-end report starts.
+const gatewaySessionEndBudget = 2 * time.Minute
+
+// endGatewaySession records a gateway's report that it ended a session and
+// seals the recording. The work runs on a context detached from the agent's
+// RPC but bounded, so a gateway that cancels or abandons its call cannot stop
+// the seal between its object write and its event (C0503).
+func (a *agentService) endGatewaySession(ctx context.Context, tenantID string, payload []byte, detail string, attempt int) error {
+	sealCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gatewaySessionEndBudget)
+	defer cancel()
+	return a.recordGatewaySessionEnded(sealCtx, tenantID, payload, detail, attempt)
+}
+
 // ingestExecutedReport applies structured observations before closing the
 // lease. A failed or interrupted projection leaves the durable claim retryable.
 // Receivers derive stable event IDs from the outbox key, so partial retries
@@ -1133,7 +1146,7 @@ func (a *agentService) ingestExecutedReport(
 		if a.recordGatewaySessionEnded == nil || req.Outcome != transport.JobOutcomeExecuted {
 			return nil
 		}
-		return a.recordGatewaySessionEnded(ctx, info.TenantID, claim.Payload, req.Detail, req.Attempt)
+		return a.endGatewaySession(ctx, info.TenantID, claim.Payload, req.Detail, req.Attempt)
 	case relay.KindDiscoveryRun, sshcollection.Destination, relay.KindADCSInventory, relay.KindADCSNestedGroups, relay.KindADCSEndpointProbe:
 		return a.ingestDiscoveryJobReport(ctx, info, claim, req)
 	case relay.KindRevocationProbe:

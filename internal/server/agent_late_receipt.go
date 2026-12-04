@@ -79,7 +79,7 @@ func (a *agentService) acceptLateTerminalReceipt(ctx context.Context, info mtls.
 			validateGatewaySessionReport(payload, req.Detail) != nil {
 			return &transport.ReportJobResultResponse{ReceiptRecorded: true}, nil
 		}
-		if err := a.recordGatewaySessionEnded(ctx, info.TenantID, payload, req.Detail, req.Attempt); err != nil {
+		if err := a.endGatewaySession(ctx, info.TenantID, payload, req.Detail, req.Attempt); err != nil {
 			return nil, status.Error(codes.Unavailable, "gateway session end could not be recorded; retry the same report")
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,8 +326,9 @@ func (s *pamService) sealIdleRecordings(ctx context.Context) {
 	if s.recordings == nil {
 		return
 	}
-	open, err := s.store.ListOpenPAMRecordings(ctx, s.clock().UTC().Add(-recordingIdleSeal), 100)
+	open, err := s.store.ListOpenPAMRecordings(ctx, s.clock().UTC().Add(-recordingIdleSeal), 200)
 	if err != nil {
+		slog.Warn("PAM idle recording seal: listing open recordings failed", "error", err)
 		return
 	}
 	for _, rec := range open {
@@ -334,8 +336,23 @@ func (s *pamService) sealIdleRecordings(ctx context.Context) {
 		if err != nil || session.Status == "active" && s.clock().UTC().Before(session.ExpiresAt) && !recordingFull(rec, session) {
 			continue
 		}
-		_ = s.sealRecording(ctx, rec.TenantID, rec.SessionID)
+		// C0503: a seal that fails is logged, with ids only, and the next
+		// row still gets its turn.
+		if err := s.sealRecording(ctx, rec.TenantID, rec.SessionID); err != nil {
+			slog.Warn("PAM idle recording seal failed", "tenant_id", rec.TenantID, "session_id", rec.SessionID, "error", err)
+		}
 	}
+}
+
+// recordingStoreBusy turns the object store's busy refusal into the retryable
+// datastore-busy error the API answers as 503, so a verify or playback
+// request that hit the in-flight bound is never reported as a missing chunk
+// (N0210). It returns nil for any other error.
+func recordingStoreBusy(err error) error {
+	if !errors.Is(err, objectstore.ErrBusy) {
+		return nil
+	}
+	return fmt.Errorf("the object store is busy; retry the request: %w", errors.Join(store.ErrDatastoreBusy, err))
 }
 
 // RecordingVerification is what verifying a sealed recording found.
@@ -372,6 +389,8 @@ func (s *pamService) verifyRecording(ctx context.Context, tenantID, sessionID st
 	if _, err := view.Get(ctx, recordingRel(view, rec.ManifestRef), &body, 64<<20); errors.Is(err, objectstore.ErrDigest) {
 		problem("the manifest object differs from the one recorded")
 		return out, nil
+	} else if busy := recordingStoreBusy(err); busy != nil {
+		return RecordingVerification{}, busy
 	} else if err != nil {
 		problem("the manifest object cannot be read")
 		return out, nil
@@ -442,6 +461,8 @@ func (s *pamService) verifyRecording(ctx context.Context, tenantID, sessionID st
 			// The store's own digest check refuses an altered object.
 			problem("chunk %d was modified", i)
 			continue
+		} else if busy := recordingStoreBusy(err); busy != nil {
+			return RecordingVerification{}, busy
 		} else if err != nil {
 			problem("chunk %d is missing", i)
 			continue
@@ -670,6 +691,9 @@ func (s *pamService) recordingFrames(ctx context.Context, tenantID, sessionID st
 		}
 		var sealed bytes.Buffer
 		if _, err := view.Get(ctx, recordingRel(view, c.ObjectRef), &sealed, recordingMaxChunk*2); err != nil {
+			if busy := recordingStoreBusy(err); busy != nil {
+				return nil, next, busy
+			}
 			return nil, next, fmt.Errorf("recording chunk %d cannot be read: %w", c.Ord, err)
 		}
 		plain, err := s.openRecordingChunk(ctx, tenantID, sessionID, c, sealed.Bytes())
