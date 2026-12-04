@@ -71,6 +71,26 @@ type DomainKEKManager interface {
 	ConfiguredWrapper(WrapperRef) bool
 }
 
+// keyRequiringManager turns a registry answer of "no error, no key" into a
+// custody failure, so no lifecycle path dereferences a nil key (M0090).
+type keyRequiringManager struct{ DomainKEKManager }
+
+func (m keyRequiringManager) OpenDomainKEK(ctx context.Context, ref WrapperRef, wrapped, binding []byte) (TransientDomainKEK, error) {
+	key, err := m.DomainKEKManager.OpenDomainKEK(ctx, ref, wrapped, binding)
+	if err == nil && key == nil {
+		return nil, statusError(StatusCustodyUnavailable, errors.New("tenantseal: wrapper registry returned no domain key"))
+	}
+	return key, err
+}
+
+func (m keyRequiringManager) CreateDomainKEK(ctx context.Context, ref WrapperRef, binding []byte) (TransientDomainKEK, []byte, error) {
+	key, wrapped, err := m.DomainKEKManager.CreateDomainKEK(ctx, ref, binding)
+	if err == nil && key == nil {
+		return nil, nil, statusError(StatusCustodyUnavailable, errors.New("tenantseal: wrapper registry created no domain key"))
+	}
+	return key, wrapped, err
+}
+
 // Lifecycle coordinates one tenant's independently wrapped key domain across
 // PostgreSQL hot state and the canonical JetStream event generation.
 type Lifecycle struct {
@@ -106,7 +126,7 @@ func NewLifecycle(
 	}
 	return &Lifecycle{
 		store: st, log: log, projector: projections.New(st, projections.WithCanonicalEventSource(log)),
-		deployment: deployment, manager: manager,
+		deployment: deployment, manager: keyRequiringManager{manager},
 		rewriteOptions: append([]events.TenantDataRewriteOption(nil), rewriteOptions...),
 	}, nil
 }
