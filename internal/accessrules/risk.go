@@ -326,8 +326,11 @@ func classifySQLRisk(st []sqlToken, mysql bool, found map[string]bool) {
 			continue
 		}
 		if mysql {
-			if t.text == "authentication_string" || t.text == "user" && i >= 2 && st[i-1].kind == 'p' && st[i-1].text == "." &&
-				(st[i-2].kind == 'w' || st[i-2].kind == 'i') && st[i-2].text == "mysql" {
+			// N0095: `Authentication_String` and `mysql`.`USER` name the same
+			// objects as their lower-case spellings.
+			low := strings.ToLower(t.text)
+			if low == "authentication_string" || low == "user" && i >= 2 && st[i-1].kind == 'p' && st[i-1].text == "." &&
+				(st[i-2].kind == 'w' || st[i-2].kind == 'i') && strings.ToLower(st[i-2].text) == "mysql" {
 				found[RiskCredentialRead] = true
 			}
 			continue
@@ -496,8 +499,10 @@ func SSHRiskCategories(raw []byte) ([]string, error) {
 	}
 	flush()
 	found := map[string]bool{}
+	cwd := ""
 	for _, cmd := range commands {
-		classifySSHRisk(cmd, found)
+		classifySSHRisk(cmd, found, cwd)
+		cwd = sshNextDir(cmd, cwd)
 	}
 	out := []string{}
 	for _, name := range sshRiskNames {
@@ -590,7 +595,34 @@ func sshOperands(args []string) []string {
 	return out
 }
 
-func classifySSHRisk(cmd sshCommand, found map[string]bool) {
+// sshNextDir is the working directory after cmd: an absolute `cd` sets it, a
+// relative one extends a known one, and a bare or unreadable one forgets it
+// (N0095: `cd /etc; cat shadow` reads /etc/shadow).
+func sshNextDir(cmd sshCommand, cwd string) string {
+	if len(cmd.argv) == 0 || cmd.argv[0] != "cd" {
+		return cwd
+	}
+	ops := sshOperands(cmd.argv[1:])
+	if len(ops) != 1 || strings.ContainsAny(ops[0], "$`~") {
+		return ""
+	}
+	switch {
+	case path.IsAbs(ops[0]):
+		return path.Clean(ops[0])
+	case cwd != "":
+		return path.Join(cwd, ops[0])
+	}
+	return ""
+}
+
+func classifySSHRisk(cmd sshCommand, found map[string]bool, cwd string) {
+	// A relative operand also counts as the path under the tracked directory.
+	inDir := func(match func(string) bool) func(string) bool {
+		return func(a string) bool {
+			return match(a) || cwd != "" && a != "" && !path.IsAbs(a) && !strings.HasPrefix(a, "-") && match(path.Join(cwd, a))
+		}
+	}
+	credPath, auditPath := inDir(sshCredentialPath), inDir(sshAuditPath)
 	for _, a := range cmd.assignments {
 		if strings.HasPrefix(a, "HISTFILE=") || a == "HISTSIZE=0" || a == "HISTFILESIZE=0" {
 			found[SSHRiskAuditTampering] = true
@@ -598,9 +630,9 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 	}
 	for _, r := range cmd.redirects {
 		switch {
-		case !r.out && sshCredentialPath(r.target):
+		case !r.out && credPath(r.target):
 			found[SSHRiskCredentialRead] = true
-		case r.out && sshAuditPath(r.target):
+		case r.out && auditPath(r.target):
 			found[SSHRiskAuditTampering] = true
 		case r.out && (strings.HasPrefix(r.target, "/etc/sudoers") || strings.HasSuffix(r.target, ".ssh/authorized_keys")):
 			found[SSHRiskPrivilegeChange] = true
@@ -641,7 +673,7 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 		})
 	}
 
-	if sshFileReaders[program] && hasArg(sshCredentialPath) || program == "getent" && hasArg(func(a string) bool { return a == "shadow" || a == "gshadow" }) || program == "unshadow" {
+	if sshFileReaders[program] && hasArg(credPath) || program == "getent" && hasArg(func(a string) bool { return a == "shadow" || a == "gshadow" }) || program == "unshadow" {
 		found[SSHRiskCredentialRead] = true
 	}
 	switch program {
@@ -679,16 +711,16 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 		}
 	case "rm", "shred", "truncate", "unlink", "srm", "wipe", "tee", "mv":
 		// Removing, overwriting or moving away the record.
-		if hasArg(sshAuditPath) {
+		if hasArg(auditPath) {
 			found[SSHRiskAuditTampering] = true
 		}
 	case "cp", "install":
 		// Copying over the record; copying it out is a read.
-		if operands := sshOperands(args); len(operands) >= 2 && sshAuditPath(operands[len(operands)-1]) {
+		if operands := sshOperands(args); len(operands) >= 2 && auditPath(operands[len(operands)-1]) {
 			found[SSHRiskAuditTampering] = true
 		}
 	case "ln":
-		if hasArg(func(a string) bool { return a == "/dev/null" }) && hasArg(sshAuditPath) {
+		if hasArg(func(a string) bool { return a == "/dev/null" }) && hasArg(auditPath) {
 			found[SSHRiskAuditTampering] = true
 		}
 	}
@@ -703,6 +735,25 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool) {
 	case "find":
 		if hasArg(func(a string) bool { return a == "-delete" }) || sqlSequence(args, "-exec", "rm") {
 			found[SSHRiskBulkDelete] = true
+		}
+		// N0095: the command find runs is examined as a command of its own, and
+		// a stored credential named as its start path is read by it.
+		exec := false
+		for i, a := range args {
+			if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
+				exec = true
+				end := len(args)
+				for j := i + 1; j < len(args); j++ {
+					if args[j] == ";" || args[j] == "+" {
+						end = j
+						break
+					}
+				}
+				classifySSHRisk(sshCommand{argv: args[i+1 : end]}, found, cwd)
+			}
+		}
+		if exec && hasArg(credPath) {
+			found[SSHRiskCredentialRead] = true
 		}
 	case "wipefs", "mkfs", "mke2fs", "mkfs.ext4", "mkfs.xfs", "mkfs.btrfs", "mkfs.vfat":
 		found[SSHRiskBulkDelete] = true
