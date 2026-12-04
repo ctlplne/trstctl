@@ -23,7 +23,7 @@ var protocolOrder = []string{"SSLv3", "TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"
 
 func parseExtended(path string, data []byte) []cbom.Finding {
 	var out []cbom.Finding
-	lines := logicalLines(data)
+	lines, indents := logicalLinesIndented(data)
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		fields := strings.Fields(line)
@@ -45,7 +45,7 @@ func parseExtended(path string, data []byte) []cbom.Finding {
 				out = append(out, cbom.Finding{Kind: cbom.AssetHostConfig, Location: path, Protocol: name, Library: "envoy"})
 			}
 		case key == "cipher_suites:":
-			items, consumed := yamlList(lines, i, strings.Join(fields[1:], " "))
+			items, consumed := yamlList(lines, indents, i, strings.Join(fields[1:], " "))
 			i += consumed
 			for _, item := range items {
 				out = append(out, cipherFindings(path, "envoy", item)...)
@@ -71,14 +71,26 @@ func parseExtended(path string, data []byte) []cbom.Finding {
 // logicalLines splits a file into trimmed, non-comment lines, joining a line
 // that ends in a backslash with the next (java.security and Apache style).
 func logicalLines(data []byte) []string {
+	lines, _ := logicalLinesIndented(data)
+	return lines
+}
+
+// logicalLinesIndented is logicalLines plus each line's leading-space width.
+func logicalLinesIndented(data []byte) ([]string, []int) {
 	var out []string
+	var indents []int
 	var pending strings.Builder
+	pendingIndent := 0
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 64*1024), int(DefaultMaxFileBytes))
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		raw := strings.ReplaceAll(sc.Text(), "\t", "    ")
+		line := strings.TrimSpace(raw)
 		if pending.Len() == 0 && (line == "" || strings.HasPrefix(line, "#")) {
 			continue
+		}
+		if pending.Len() == 0 {
+			pendingIndent = len(raw) - len(strings.TrimLeft(raw, " "))
 		}
 		if strings.HasSuffix(line, "\\") {
 			pending.WriteString(strings.TrimSuffix(line, "\\"))
@@ -87,12 +99,14 @@ func logicalLines(data []byte) []string {
 		}
 		pending.WriteString(line)
 		out = append(out, strings.TrimSpace(pending.String()))
+		indents = append(indents, pendingIndent)
 		pending.Reset()
 	}
 	if pending.Len() > 0 {
 		out = append(out, strings.TrimSpace(pending.String()))
+		indents = append(indents, pendingIndent)
 	}
-	return out
+	return out, indents
 }
 
 func hasToken(fields []string, token string) bool {
@@ -192,13 +206,15 @@ func cipherFindings(path, library, list string) []cbom.Finding {
 
 // yamlList reads an Envoy list: inline ([a, b]) or the "- item" lines that
 // follow the key. It returns the items and how many following lines it read.
-func yamlList(lines []string, at int, inline string) ([]string, int) {
+// A list ends where indentation falls below the key's own (N0100), so an item
+// of an enclosing list is never read as one of this key's.
+func yamlList(lines []string, indents []int, at int, inline string) ([]string, int) {
 	if strings.HasPrefix(inline, "[") {
 		return []string{inline}, 0
 	}
 	var items []string
 	consumed := 0
-	for j := at + 1; j < len(lines) && strings.HasPrefix(lines[j], "- "); j++ {
+	for j := at + 1; j < len(lines) && strings.HasPrefix(lines[j], "- ") && indents[j] >= indents[at]; j++ {
 		items = append(items, strings.TrimSpace(strings.TrimPrefix(lines[j], "- ")))
 		consumed++
 	}

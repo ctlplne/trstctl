@@ -1669,7 +1669,8 @@ never live in the API process. What you can do end to end against the running bi
   CycloneDX export carries each once (Q3-L2).
   The protocol and key-exchange group HAProxy, Envoy and OpenSSL reach only through
   their built-in defaults are reported, marked default, by the version the host's
-  dpkg or apk database records (X2-L7); an RPM host's versions are not read, so no
+  dpkg or apk database records (X2-L7), read only when the database sits inside an
+  approved host root; an RPM host's versions are not read, so no
   default is claimed there, and an Envoy BoringSSL FIPS build (P-256 alone) is not
   told apart from its non-FIPS default.
 - Access reviews that act (Q1): a revoke decision runs the credential's own

@@ -180,7 +180,7 @@ func (s *cbomService) plan(req api.CBOMScanRequest) (api.CBOMScanPreview, error)
 			"Preview performs no network connection, file read, event append, projection write, signer call, or outbox delivery.",
 			"TLS discovery completes a handshake only and sends no HTTP or other application-layer request.",
 			"TLS dials check each resolved address; private ranges need egress:private, an explicit requested CIDR, and an operator-configured CIDR ceiling. Metadata and link-local addresses stay blocked.",
-			"Host discovery reads only regular files inside operator-approved roots; it parses protocol and cipher declarations and never returns file contents.",
+			"Host discovery reads only regular files inside operator-approved roots; it parses protocol and cipher declarations and returns those declarations (cipher names and protocol versions) and the file locations it read, not the file contents.",
 		},
 	}, nil
 }

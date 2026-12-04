@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -118,7 +119,7 @@ func (s *Source) Scan(ctx context.Context) ([]cbom.Finding, error) {
 			if dbs == nil {
 				dbs = defaultPackageDatabases
 			}
-			pkgs = readPackageVersions(dbs)
+			pkgs = readPackageVersions(s.confinePackageDBs(dbs))
 		}
 		return pkgs
 	}
@@ -261,4 +262,25 @@ func normalizeProtocol(p string) string {
 	default:
 		return ""
 	}
+}
+
+// confinePackageDBs keeps a confined scan inside its approved roots (N0100): a
+// package database outside them is not read, so the host's package versions
+// are not an answer a tenant can collect. A scan without roots reads them as
+// given (direct, trusted callers).
+func (s *Source) confinePackageDBs(dbs []string) []string {
+	if s.roots == nil {
+		return dbs
+	}
+	var out []string
+	for _, db := range dbs {
+		resolved, err := filepath.EvalSymlinks(db)
+		if err != nil {
+			continue
+		}
+		if longestContainingRoot(s.roots, resolved) != "" {
+			out = append(out, resolved)
+		}
+	}
+	return out
 }
