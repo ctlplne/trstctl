@@ -26,7 +26,7 @@ const maxResponse = 4 << 20
 type Client struct {
 	cfg      Config
 	endpoint *url.URL
-	dialer   net.Dialer
+	dial     func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 func New(cfg Config) (*Client, error) {
@@ -51,17 +51,18 @@ func New(cfg Config) (*Client, error) {
 	}
 	cfg.CAPEM = bytes.Clone(cfg.CAPEM)
 	cfg.PrivateEgressCIDRs = append(cfg.PrivateEgressCIDRs[:0:0], cfg.PrivateEgressCIDRs...)
-	control := netsec.SafeDialControlWithOptions(netsec.SafeClientOptions{AllowPrivateCIDRs: cfg.PrivateEgressCIDRs})
+	dial := netsec.SafeDialContext(10*time.Second, netsec.SafeClientOptions{AllowPrivateCIDRs: cfg.PrivateEgressCIDRs})
 	if endpoint.Scheme == "http" {
-		control = func(_ string, address string, _ syscall.RawConn) error {
+		loopback := net.Dialer{Timeout: 10 * time.Second, Control: func(_ string, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 				return errors.New("awsiam: resolved plaintext target is not loopback")
 			}
 			return nil
-		}
+		}}
+		dial = loopback.DialContext
 	}
-	return &Client{cfg: cfg, endpoint: endpoint, dialer: net.Dialer{Timeout: 10 * time.Second, Control: control}}, nil
+	return &Client{cfg: cfg, endpoint: endpoint, dial: dial}, nil
 }
 func scopeName(v string) bool {
 	if len(v) == 0 || len(v) > 64 {
@@ -157,7 +158,7 @@ func (s *captureSession) requestQuery(ctx context.Context, action string, values
 		}
 		address = net.JoinHostPort(c.endpoint.Hostname(), port)
 	}
-	conn, err := c.dialer.DialContext(ctx, "tcp", address)
+	conn, err := c.dial(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("awsiam: %s dial failed: %w", action, err)
 	}

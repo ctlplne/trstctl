@@ -11,6 +11,16 @@ network path. The air-gap mode has two layers:
   It keeps the chart's default-deny posture and scopes PostgreSQL/NATS egress to
   operator-owned private CIDRs instead of leaving datastore ports open to any IP.
 
+The guard is install-wide. Every outbound client that takes a tenant- or
+operator-supplied destination is checked against the same allowlist, including
+the ones a tenant can trigger: transparency-log monitoring and submission,
+audit feeds, observers, notification and ticketing channels, secret-store and
+cloud discovery, DNS-01 providers and ACME validation. A refused attempt
+returns an egress error and adds one to the trip counter. HTTP(S) clients are
+matched by host name or address. Raw connections (syslog over TLS, TLS probes
+of an endpoint) are matched on the address they resolve to, so list their
+range in `TRSTCTL_AIRGAP_ALLOW_CIDRS`; a host-name entry does not cover them.
+
 Air-gap mode also fails closed for product telemetry and cloud AI model egress:
 `TRSTCTL_TELEMETRY_ENABLED=true` and `TRSTCTL_AI_MODEL_MODE=cloud` are rejected when
 air-gap is enabled. Local OTLP collectors, local AI runtimes, PostgreSQL, and NATS

@@ -204,8 +204,7 @@ type udpExchange struct {
 
 func (e udpExchange) Exchange(ctx context.Context, msg []byte) ([]byte, error) {
 	server := hostPort(e.server)
-	d := net.Dialer{Control: netsec.SafeDialControlWithOptions(e.opts)}
-	conn, err := d.DialContext(ctx, "udp", server)
+	conn, err := netsec.SafeDialContext(0, e.opts)(ctx, "udp", server)
 	if err != nil {
 		return nil, err
 	}

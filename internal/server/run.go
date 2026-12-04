@@ -108,6 +108,13 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	if err != nil {
 		return err
 	}
+	// C0426: in air-gap mode the guard is also the process egress policy, so
+	// an outbound client or dial that was never handed the guard is refused
+	// the same public destinations.
+	if egressGuard.Enabled() {
+		netsec.SetProcessEgressPolicy(egressGuard)
+		defer netsec.SetProcessEgressPolicy(nil)
+	}
 	if err := installWeakKeyBlocklists(cfg.Trust, logger); err != nil {
 		return err
 	}

@@ -190,8 +190,7 @@ func (s *stepCASource) connect(ctx context.Context) (*pgx.Conn, error) {
 	if s.cfg.AllowLoopback {
 		opts.AllowPrivateCIDRs = append(opts.AllowPrivateCIDRs, netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
 	}
-	dialer := &net.Dialer{Timeout: stepCAConnectTimeout, Control: netsec.SafeDialControlWithOptions(opts)}
-	cfg.DialFunc = dialer.DialContext
+	cfg.DialFunc = netsec.SafeDialContext(stepCAConnectTimeout, opts)
 	cfg.ConnectTimeout = stepCAConnectTimeout
 	cfg.RuntimeParams["application_name"] = "trstctl-xrec"
 	dbtls.HardenPGXConfig(&cfg.Config)

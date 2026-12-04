@@ -3,11 +3,13 @@ package awsiam
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/cloudentitlements/awspolicy"
 )
@@ -59,7 +61,7 @@ func TestAWSIAMTLSFailureClosesBeforeCredentialsA264(t *testing.T) {
 	defer server.Close()
 	client := fixtureClient(t, server.URL)
 	// Private test egress is explicit; TLS trust remains absent.
-	client.dialer.Control = nil
+	client.dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	_, err := client.Collect(context.Background(), []Selection{{Kind: awspolicy.IAMUser, Name: "workload"}})
 	if err == nil || !strings.Contains(err.Error(), "TLS identity verification failed") {
 		t.Fatalf("expected TLS refusal, got %v", err)

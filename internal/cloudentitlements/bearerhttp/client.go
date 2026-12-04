@@ -36,7 +36,7 @@ type Config struct {
 type Client struct {
 	cfg      Config
 	endpoint *url.URL
-	dialer   net.Dialer
+	dial     func(ctx context.Context, network, address string) (net.Conn, error)
 }
 type StatusError struct{ Status int }
 
@@ -52,18 +52,19 @@ func New(cfg Config) (*Client, error) {
 	if err := netsec.ValidateHTTPSOrInsecureLoopbackURL(cfg.Endpoint, cfg.AllowInsecureLoopback); err != nil {
 		return nil, err
 	}
-	control := netsec.SafeDialControlWithOptions(netsec.SafeClientOptions{AllowPrivateCIDRs: append([]netip.Prefix(nil), cfg.PrivateEgressCIDRs...)})
+	dial := netsec.SafeDialContext(10*time.Second, netsec.SafeClientOptions{AllowPrivateCIDRs: append([]netip.Prefix(nil), cfg.PrivateEgressCIDRs...)})
 	if u.Scheme == "http" {
-		control = func(_ string, address string, _ syscall.RawConn) error {
+		loopback := net.Dialer{Timeout: 10 * time.Second, Control: func(_ string, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 				return errors.New("plaintext metadata endpoint must resolve to loopback")
 			}
 			return nil
-		}
+		}}
+		dial = loopback.DialContext
 	}
 	cfg.CAPEM = bytes.Clone(cfg.CAPEM)
-	return &Client{cfg: cfg, endpoint: u, dialer: net.Dialer{Timeout: 10 * time.Second, Control: control}}, nil
+	return &Client{cfg: cfg, endpoint: u, dial: dial}, nil
 }
 
 // FileToken borrows a raw owner-only access-token file. Operators refresh that
@@ -151,7 +152,7 @@ func (c *Client) ReadJSON(ctx context.Context, method, path string, body []byte,
 		}
 		address = net.JoinHostPort(target.Hostname(), port)
 	}
-	conn, err := c.dialer.DialContext(ctx, "tcp", address)
+	conn, err := c.dial(ctx, "tcp", address)
 	if err != nil {
 		return errors.New("metadata origin dial failed")
 	}

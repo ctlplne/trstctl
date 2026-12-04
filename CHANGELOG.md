@@ -3770,6 +3770,7 @@
 
 ### Security
 
+- **Air-gap mode now covers every outbound client (C0426).** With `TRSTCTL_AIRGAP_ENABLED=true` the egress guard is installed process-wide, so clients that were never wrapped by it (transparency-log monitoring and submission, audit feeds including syslog over TLS, observers, discovery, DNS-01 providers, ACME validation, TLS probes) are refused public destinations and count as trips. Raw connections are matched on the resolved address: list their range in `TRSTCTL_AIRGAP_ALLOW_CIDRS`.
 - **A tenant key-domain wrapper can be limited to named tenants (C0302).** Each entry of
   `secrets.tenant_seal_local_wrappers`, `tenant_seal_pkcs11_wrappers` and
   `tenant_seal_kms_wrappers` takes an optional `allowed_tenants` list; a migrate or

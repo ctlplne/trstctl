@@ -127,6 +127,27 @@ func (g *Guard) CheckRequestURL(u *url.URL) error {
 	return fmt.Errorf("%w: %s is not allowlisted", ErrBlocked, host)
 }
 
+// CheckHost judges a destination by name or literal address, without a port.
+// With CheckAddr it makes the guard the process egress policy the SSRF-safe
+// clients and dial controls consult (netsec.SetProcessEgressPolicy), so a
+// client built without the guard is held to the same allowlist (C0426).
+func (g *Guard) CheckHost(host string) error {
+	if g == nil || !g.enabled {
+		return nil
+	}
+	host = normalizeHost(host)
+	if g.allowedHost(host) {
+		return nil
+	}
+	g.trips.Add(1)
+	return fmt.Errorf("%w: %s is not allowlisted", ErrBlocked, host)
+}
+
+// CheckAddr judges a resolved address for a dial that carries no host name.
+func (g *Guard) CheckAddr(addr netip.Addr) error {
+	return g.CheckHost(addr.String())
+}
+
 // WrapTransport returns a RoundTripper that checks every outbound request before
 // delegating to the wrapped transport.
 func (g *Guard) WrapTransport(base http.RoundTripper) http.RoundTripper {

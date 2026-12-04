@@ -84,8 +84,7 @@ func newKMIPSource(cfg KMIPSourceConfig) (*kmipSource, error) {
 		if cfg.AllowLoopback {
 			opts.AllowPrivateCIDRs = append(opts.AllowPrivateCIDRs, netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
 		}
-		dialer := &net.Dialer{Timeout: 30 * time.Second, Control: netsec.SafeDialControlWithOptions(opts)}
-		dial = dialer.DialContext
+		dial = netsec.SafeDialContext(30*time.Second, opts)
 	}
 	return &kmipSource{cfg: cfg, dial: dial}, nil
 }

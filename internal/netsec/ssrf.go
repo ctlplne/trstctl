@@ -117,15 +117,26 @@ func isRFC1918(ip net.IP) bool {
 // resolved address is in a blocked range. Because Control runs AFTER name
 // resolution and immediately BEFORE connect — on the actual IP the socket will use,
 // for every attempt including each redirect hop — it defeats DNS rebinding.
+//
+// A dial control sees only the resolved address, so under an installed process
+// egress policy (air-gap mode) the address itself must be allowed; a client
+// that should be matched by host name dials through SafeDialContext or an
+// SSRF-safe HTTP client instead.
 func SafeDialControl(_ /*network*/ string, address string, _ syscall.RawConn) error {
-	return safeDialControl(SafeClientOptions{}, address)
+	if err := safeDialControl(SafeClientOptions{}, address); err != nil {
+		return err
+	}
+	return checkProcessEgressAddr(address)
 }
 
 // SafeDialControlWithOptions returns a net.Dialer.Control callback with explicit
 // private-CIDR allowances.
 func SafeDialControlWithOptions(opts SafeClientOptions) func(string, string, syscall.RawConn) error {
 	return func(_ string, address string, _ syscall.RawConn) error {
-		return safeDialControl(opts, address)
+		if err := safeDialControl(opts, address); err != nil {
+			return err
+		}
+		return checkProcessEgressAddr(address)
 	}
 }
 
@@ -148,12 +159,15 @@ func SafeTransport() *http.Transport {
 
 // SafeTransportWithOptions is SafeTransport with explicit private-CIDR allowances.
 func SafeTransportWithOptions(opts SafeClientOptions) *http.Transport {
-	d := &net.Dialer{Timeout: 5 * time.Second, Control: SafeDialControlWithOptions(opts)}
+	// The transport has no proxy, so the dial address is the request's own
+	// host: SafeDialContext checks that name against the process egress
+	// policy (air-gap mode) before the SSRF check on each resolved address.
+	dial := SafeDialContext(5*time.Second, opts)
 	// Every outbound transport also carries the runtime distrust list (eMudhra
 	// response, Part 2): after Go's own verification, a chain through a
 	// distrusted root, intermediate or key is refused, on resumed sessions too.
 	return trust.HardenTransport(&http.Transport{
-		DialContext:           d.DialContext,
+		DialContext:           dial,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
 		// Don't reuse a connection across hosts/redirects — each dial is re-validated.
