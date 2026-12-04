@@ -8617,10 +8617,11 @@ func componentSchemas() map[string]*Schema {
 		"subject": str(), "question": str(),
 	}, "question")
 	aiAnswer := object(map[string]*Schema{
-		"text":       str(),
-		"citations":  {Type: "array", Items: str()},
-		"sufficient": {Type: "boolean"},
-		"grounded":   {Type: "boolean"},
+		"text":            str(),
+		"citations":       {Type: "array", Items: str()},
+		"sufficient":      {Type: "boolean"},
+		"grounded":        {Type: "boolean"},
+		"model_generated": {Type: "boolean", Description: "The text opens with a model-written summary: advisory and unverified. The citations are the control plane's own records."},
 	}, "text", "sufficient")
 	aiStatus := object(map[string]*Schema{
 		"enabled":               {Type: "boolean"},

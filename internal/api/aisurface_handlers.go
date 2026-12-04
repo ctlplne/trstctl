@@ -71,6 +71,10 @@ type aiAnswer struct {
 	Citations  []string `json:"citations"`
 	Sufficient bool     `json:"sufficient"`
 	Grounded   bool     `json:"grounded"`
+	// ModelGenerated marks an answer whose text opens with a model-written
+	// summary: advisory, unverified, and possibly steered by text inside the
+	// records it read (N0225). The citations are the control plane's own.
+	ModelGenerated bool `json:"model_generated"`
 }
 
 // aiStatusResponse exposes the served AI runtime boundary without leaking secret-ish
@@ -948,7 +952,7 @@ func (a *API) synthesize(r *http.Request, ev rca.Evidence) aiAnswer {
 	// Stable citation order for a deterministic response body.
 	cites := append([]string(nil), ans.Citations...)
 	sort.Strings(cites)
-	return aiAnswer{Text: ans.Text, Citations: cites, Sufficient: ans.Sufficient, Grounded: len(cites) > 0}
+	return aiAnswer{Text: ans.Text, Citations: cites, Sufficient: ans.Sufficient, Grounded: len(cites) > 0, ModelGenerated: ans.ModelGenerated}
 }
 
 // writeAIQueryError maps the query engine's coarse errors to problem+json. The errors
