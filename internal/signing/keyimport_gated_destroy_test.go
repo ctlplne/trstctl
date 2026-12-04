@@ -15,6 +15,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
 type hierarchyTestGate struct {
@@ -92,4 +94,31 @@ func serveHierarchyTestSigner(t *testing.T, server *Server) *Client {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	return client
+}
+
+// TestC0561GatedDestroyStreamReapsIdlePeer proves a stream that sends its header
+// and then stalls is ended by the server's idle bound and frees its slot.
+func TestC0561GatedDestroyStreamReapsIdlePeer(t *testing.T) {
+	f := newImportRecoveryFixture(t)
+	f.signer.gatedDestroyer = &hierarchyTestGate{fakeGatedDestroyer{decision: GatedDestroyDecision{Approved: true}}}
+	f.signer.gatedDestroyIdle = 200 * time.Millisecond
+	client := serveHierarchyTestSigner(t, f.signer)
+	header := gatedDestroyRequestToProto(GatedDestroyRequest{TenantID: "tenant-a", Handle: f.policy.Handle, SubjectRef: "reviewed-ca", LedgerPosition: 7})
+	stall, err := client.svc.GatedDestroyStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stall.Send(&signerpb.GatedDestroyStreamRequest{Request: header}); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() { var resp signerpb.GatedDestroyStreamResponse; errc <- stall.RecvMsg(&resp) }()
+	select {
+	case err := <-errc:
+		if status.Code(err) != codes.DeadlineExceeded {
+			t.Fatalf("stalled stream ended with %v, want DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled gated destruction stream was never reaped")
+	}
 }

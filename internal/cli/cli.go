@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,6 +46,9 @@ type Env struct {
 	CAFile         string
 	IdempotencyKey string
 	HTTPClient     *http.Client
+	// AllowInsecureHTTP permits a cleartext http:// server URL on a host that is
+	// not loopback (C0393). It is an explicit, named opt-in.
+	AllowInsecureHTTP bool
 }
 
 // Run parses args, performs the requested API operation, prints the JSON
@@ -63,6 +67,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	tenant := fs.String("tenant", env.Tenant, "tenant id for header auth (env TRSTCTL_TENANT)")
 	caFile := fs.String("ca-file", env.CAFile, "PEM CA bundle for control-plane TLS (env TRSTCTL_CA_FILE)")
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
+	allowInsecure := fs.Bool("allow-insecure-http", env.AllowInsecureHTTP || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1", "permit an http:// control-plane URL on a non-loopback host (the token then crosses the network in clear text; env TRSTCTL_ALLOW_INSECURE_HTTP)")
 	globalForce := fs.Bool("force", false, "allow a destructive command")
 	showVersion := false
 	fs.BoolVar(&showVersion, "version", false, "print client version information and exit")
@@ -121,6 +126,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if rest[0] == "version" {
 		_, _ = fmt.Fprintln(stdout, buildinfo.String("trstctl-cli"))
 		return 0
+	}
+	if err := requireSecureServerURL(*server, *allowInsecure); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
 	}
 	if rest[0] == "run" {
 		return runWithSecrets(ctx, rest[1:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
@@ -922,4 +931,26 @@ func runUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: trstctl [--server URL] [--tenant ID] run --secret ENV=secret/path [--secret ENV2=path] [--resolve] -- <cmd> [args]")
 	_, _ = fmt.Fprintln(w, "\nFetches named secrets from /api/v1/secrets/store/{name} and injects them only into the child process environment.")
 	_, _ = fmt.Fprintln(w, "Use TRSTCTL_TOKEN for the caller credential. On Linux the launcher blocks the command from reading its process environment; on other systems, use only commands trusted as your OS user.")
+}
+
+// requireSecureServerURL refuses a cleartext control-plane URL on a host that is
+// not loopback, because the bearer token would cross the network unprotected.
+// allow is the explicit opt-in (C0393).
+func requireSecureServerURL(raw string, allow bool) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || allow {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return nil
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("refusing http://%s: the API token would be sent in clear text; use https, or pass --allow-insecure-http (env TRSTCTL_ALLOW_INSECURE_HTTP) to accept that", u.Host)
 }

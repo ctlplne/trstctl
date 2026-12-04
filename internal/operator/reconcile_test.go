@@ -619,6 +619,11 @@ func liveDeployment(name string, replicas int, image string) map[string]any {
 			"namespace":       "trstctl-system",
 			"resourceVersion": "100",
 			"annotations":     map[string]any{"trstctl.com/config-hash": configHash},
+			// C0435: the operator only rewrites Deployments it created.
+			"labels": map[string]any{
+				"app.kubernetes.io/managed-by": "trstctl-operator",
+				"trstctl.com/control-plane":    strings.TrimSuffix(name, "-control-plane"),
+			},
 		},
 		"spec": map[string]any{
 			"replicas": replicas,
@@ -1651,4 +1656,48 @@ func mustJSON(t *testing.T, obj any) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// C0435: a Deployment that merely shares the control plane's name, without the
+// operator's ownership labels, is refused and left untouched.
+func TestC0435ForeignDeploymentIsNotRewritten(t *testing.T) {
+	f := newFakeCluster()
+	f.tcps = []map[string]any{tcpObject("prod", 3, "ghcr.io/ctlplne/trstctl:NEW")}
+	foreign := liveDeployment("prod-control-plane", 1, "registry.example/other:1")
+	delete(foreign["metadata"].(map[string]any), "labels")
+	f.deployments["prod-control-plane"] = foreign
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	r := reconcilerForCluster(srv)
+	_, err := r.ReconcileNamespace(context.Background(), "trstctl-system")
+	if err == nil || !strings.Contains(err.Error(), "not owned by control plane prod") {
+		t.Fatalf("foreign Deployment reconcile = %v, want a not-owned refusal", err)
+	}
+	if got := deploymentImage(t, f.deployments["prod-control-plane"]); got != "registry.example/other:1" {
+		t.Fatalf("foreign Deployment was rewritten to image %q", got)
+	}
+}
+
+// C0435: the control-plane pod does not mount the default service-account token.
+func TestC0435ControlPlanePodDoesNotMountServiceAccountToken(t *testing.T) {
+	f := newFakeCluster()
+	f.tcps = []map[string]any{tcpObject("prod", 1, "ghcr.io/ctlplne/trstctl:v1")}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	if _, err := reconcilerForCluster(srv).ReconcileNamespace(context.Background(), "trstctl-system"); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := f.deployments["prod-control-plane"]["spec"].(map[string]any)
+	tmpl, _ := spec["template"].(map[string]any)
+	pod, _ := tmpl["spec"].(map[string]any)
+	if v, ok := pod["automountServiceAccountToken"].(bool); !ok || v {
+		t.Fatalf("automountServiceAccountToken = %v, want false", pod["automountServiceAccountToken"])
+	}
+}
+
+// C0435: names reach the API-server path escaped.
+func TestC0435PathsEscapeNames(t *testing.T) {
+	if got := deploymentItemPath("ns", "a/../b"); got != "/apis/apps/v1/namespaces/ns/deployments/a%2F..%2Fb" {
+		t.Fatalf("deployment path = %q", got)
+	}
 }

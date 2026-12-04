@@ -52,7 +52,7 @@ func (s *Store) ApplyRemediationPlaybookRunRecordedTx(ctx context.Context, tx pg
 	if err := lockUpsertArbiterTx(ctx, tx, "remediation_playbook_runs", r.TenantID, r.ID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO remediation_playbook_runs
 		        (id, tenant_id, playbook_id, target_identity_id, inventory_id,
 		         status, phase, action, reason, connector, target, outbox_id,
@@ -84,14 +84,21 @@ func (s *Store) ApplyRemediationPlaybookRunRecordedTx(ctx context.Context, tx pg
 		        initial_response = EXCLUDED.initial_response,
 		        terminal_reason = EXCLUDED.terminal_reason,
 		        created_by = EXCLUDED.created_by,
-		        updated_at = EXCLUDED.updated_at`,
+		        updated_at = EXCLUDED.updated_at
+		  WHERE remediation_playbook_runs.tenant_id = EXCLUDED.tenant_id`,
 		r.ID, r.TenantID, r.PlaybookID, r.TargetIdentityID, r.InventoryID,
 		r.Status, r.Phase, r.Action, r.Reason, r.Connector, r.Target, r.OutboxID,
 		r.ConnectorDeliveryID, jsonbOrEmpty(r.ScopeDelta),
 		stringSliceOrEmpty(r.EvidenceRefs), stringSliceOrEmpty(r.RollbackRefs),
 		r.IdempotencyKey, r.RequestBinding, r.InitialHTTPStatus, []byte(r.InitialResponse),
 		r.TerminalReason, r.CreatedBy, r.CreatedAt, r.UpdatedAt)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("store: remediation playbook run id is already owned by another tenant")
+	}
+	return nil
 }
 
 func scanRemediationPlaybookRun(row pgx.Row, r *RemediationPlaybookRun) error {

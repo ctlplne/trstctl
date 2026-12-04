@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ type IncidentFleetReissuanceRun struct {
 // Retrying the same incident id converges on one row, which keeps replay and
 // idempotent HTTP retries deterministic.
 func (s *Store) ApplyIncidentExecutionRecordedTx(ctx context.Context, tx pgx.Tx, r IncidentExecution) error {
-	_, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO incident_executions
 		        (id, tenant_id, compromised_identity_id, replacement_identity_id,
 		         connector_delivery_id, status, phase, reason, blast_radius,
@@ -122,13 +123,20 @@ func (s *Store) ApplyIncidentExecutionRecordedTx(ctx context.Context, tx pgx.Tx,
 		        rollback_refs = EXCLUDED.rollback_refs,
 		        idempotency_key = EXCLUDED.idempotency_key,
 		        created_by = EXCLUDED.created_by,
-		        updated_at = EXCLUDED.updated_at`,
+		        updated_at = EXCLUDED.updated_at
+		  WHERE incident_executions.tenant_id = EXCLUDED.tenant_id`,
 		r.ID, r.TenantID, r.CompromisedIdentityID, r.ReplacementIdentityID,
 		r.ConnectorDeliveryID, r.Status, r.Phase, r.Reason, jsonbOrEmpty(r.BlastRadius),
 		r.RevocationStatus, r.EvidenceBundleFormat, r.EvidenceBundle,
 		stringSliceOrEmpty(r.FailedTargets), stringSliceOrEmpty(r.RollbackRefs),
 		r.IdempotencyKey, r.CreatedBy, r.CreatedAt, r.UpdatedAt)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("store: incident execution id is already owned by another tenant")
+	}
+	return nil
 }
 
 // ApplyIncidentFleetReissuanceRecordedTx projects an

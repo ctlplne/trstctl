@@ -27,13 +27,14 @@ func runOpsProbes(ctx context.Context, s *store.Store, opts options) []Probe {
 	var out []Probe
 
 	// DUR-2: per-lane oldest-undelivered age over the outbox.
-	//trstctl:system-query — cross-tenant by design: the outbox stall sweep aggregates min(created_at) per delivery lane across all tenants, the same whole-system view the dispatcher itself has; it reads lane ages, never payloads, and reports no tenant_id.
+	//trstctl:system-query — cross-tenant by design: the outbox stall sweep aggregates min(created_at) per delivery lane across all tenants, the same whole-system view the dispatcher itself has; it reads lane ages, never payloads, and groups by the lane's fixed family prefix (the text before the first colon) so no per-session, per-member or per-object identifier reaches the report (N0127).
 	rows, err := s.SystemPool().Query(ctx, `
-		SELECT COALESCE(NULLIF(effect_lane, ''), destination) AS lane, min(created_at)
+		SELECT split_part(COALESCE(NULLIF(effect_lane, ''), destination), ':', 1) AS lane, min(created_at)
 		FROM outbox
 		WHERE status <> 'delivered'
 		GROUP BY 1
-		ORDER BY 2`)
+		ORDER BY 2
+		LIMIT 200`)
 	if err != nil {
 		out = append(out, Probe{ID: "DUR-2", Group: groupDurability, Status: StatusFail,
 			Detail: "could not sweep outbox lanes: " + err.Error()})

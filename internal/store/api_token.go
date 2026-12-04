@@ -182,7 +182,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 	if err := lockUpsertArbiterTx(ctx, tx, "api_tokens", r.TenantID, r.ID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, revoked_at)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
@@ -207,9 +207,16 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        delegated = EXCLUDED.delegated,
 		        minted_by = EXCLUDED.minted_by,
 		        minted_by_ref = EXCLUDED.minted_by_ref,
-		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)`,
+		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
+		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
 		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("store: API token id is already owned by another tenant")
+	}
+	return nil
 }
 
 // ApplyAPITokenRevokedTx projects an api_token.revoked event. Replaying it is

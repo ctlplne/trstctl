@@ -8,8 +8,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -26,6 +28,10 @@ const maxMessageBytes = 1 << 20 // 1 MiB
 // is set above defaultMaxInflight so cheap RPCs (Health/GetPublicKey/DestroyKey)
 // still get through while expensive ones are shedding load.
 const maxConcurrentStreams = 256
+
+// gracefulStopBound is how long shutdown waits for in-flight RPCs before it
+// stops the server hard, so key zeroization is never held by a stalled stream.
+const gracefulStopBound = 30 * time.Second
 
 // ServeOptions tunes the serving path. The zero value uses safe defaults.
 type ServeOptions struct {
@@ -120,6 +126,10 @@ func serveGRPC(ctx context.Context, ln net.Listener, svc *Server, opts ServeOpti
 		grpc.MaxSendMsgSize(maxMessageBytes),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.UnaryInterceptor(bulkheadInterceptorWithCustody(lim, newCustodyLimiter(custodyInflight))),
+		// Reap half-open peers so an ungraceful control-plane disconnect does
+		// not leak stream slots (C0561).
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 20 * time.Second}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
 	}
 	if creds != nil {
 		serverOpts = append(serverOpts, creds)
@@ -132,9 +142,16 @@ func serveGRPC(ctx context.Context, ln net.Listener, svc *Server, opts ServeOpti
 
 	select {
 	case <-ctx.Done():
-		srv.GracefulStop() // wait for in-flight RPCs to finish...
-		svc.Shutdown()     // ...then zeroize keys (no handler is running now)
-		<-errc             // Serve returns nil after GracefulStop
+		stopped := make(chan struct{})
+		go func() { srv.GracefulStop(); close(stopped) }() // wait for in-flight RPCs to finish...
+		select {
+		case <-stopped:
+		case <-time.After(gracefulStopBound):
+			srv.Stop() // a stalled stream must not delay key zeroization forever (C0561)
+			<-stopped
+		}
+		svc.Shutdown() // ...then zeroize keys (no handler is running now)
+		<-errc         // Serve returns nil after GracefulStop
 		return nil
 	case err := <-errc:
 		svc.Shutdown()

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -205,6 +206,9 @@ type deploymentState struct {
 	image           string
 	configHash      string
 	resourceVersion string
+	// owned reports the Deployment carries this operator's managed-by label and
+	// this control plane's owner label (C0435).
+	owned bool
 }
 
 // Action is the decision a single reconcile makes for one TrstctlControlPlane:
@@ -331,19 +335,19 @@ func (r *Reconciler) ConfigureSecretInjectionAgentImage(image string) error {
 func (r *Reconciler) deploymentName(cr string) string { return cr + r.deploymentSuffix }
 
 func tcpItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", ns, tcpPlural, name)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s/%s", url.PathEscape(ns), tcpPlural, url.PathEscape(name))
 }
 
 func tcpCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", ns, tcpPlural)
+	return fmt.Sprintf("/apis/trstctl.com/v1alpha1/namespaces/%s/%s", url.PathEscape(ns), tcpPlural)
 }
 
 func deploymentItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", ns, name)
+	return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 
 func deploymentCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments", ns)
+	return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments", url.PathEscape(ns))
 }
 
 // ReconcileNamespace reconciles every TrstctlControlPlane in namespace and
@@ -415,8 +419,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, namespace string, cr control
 		}
 		cr.Spec.signerMTLSFingerprint = fingerprint
 	}
-	live, err := r.observeDeployment(ctx, namespace, r.deploymentName(cr.Metadata.Name))
+	live, err := r.observeDeployment(ctx, namespace, r.deploymentName(cr.Metadata.Name), cr.Metadata.Name)
 	if err != nil {
+		return ActionNone, err
+	}
+	if live.exists && !live.owned {
+		// Never rewrite a Deployment this operator did not create (C0435).
+		err := fmt.Errorf("operator: deployment %s/%s exists and is not owned by control plane %s; rename or remove it",
+			namespace, r.deploymentName(cr.Metadata.Name), cr.Metadata.Name)
+		_ = r.updateStatus(ctx, namespace, cr.Metadata.Name, surfaces, err)
 		return ActionNone, err
 	}
 	action := decideAction(cr.Spec, live)
@@ -471,7 +482,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, namespace string, cr control
 
 // observeDeployment reads the live control-plane Deployment's replica count and
 // image (the fields the operator owns), returning exists=false on 404.
-func (r *Reconciler) observeDeployment(ctx context.Context, namespace, name string) (deploymentState, error) {
+func (r *Reconciler) observeDeployment(ctx context.Context, namespace, name, controlPlaneOwner string) (deploymentState, error) {
 	st, body, err := r.client.do(ctx, http.MethodGet, deploymentItemPath(namespace, name), "", nil)
 	if err != nil {
 		return deploymentState{}, err
@@ -486,6 +497,7 @@ func (r *Reconciler) observeDeployment(ctx context.Context, namespace, name stri
 		Metadata struct {
 			ResourceVersion string            `json:"resourceVersion"`
 			Annotations     map[string]string `json:"annotations"`
+			Labels          map[string]string `json:"labels"`
 		} `json:"metadata"`
 		Spec struct {
 			Replicas int `json:"replicas"`
@@ -521,6 +533,8 @@ func (r *Reconciler) observeDeployment(ctx context.Context, namespace, name stri
 		image:           image,
 		configHash:      firstNonEmpty(dep.Spec.Template.Metadata.Annotations["trstctl.com/config-hash"], dep.Metadata.Annotations["trstctl.com/config-hash"]),
 		resourceVersion: dep.Metadata.ResourceVersion,
+		owned: dep.Metadata.Labels["app.kubernetes.io/managed-by"] == "trstctl-operator" &&
+			dep.Metadata.Labels["trstctl.com/control-plane"] == controlPlaneOwner,
 	}, nil
 }
 
@@ -696,9 +710,12 @@ func (r *Reconciler) podSpec(namespace string, cr controlPlaneObject) map[string
 	}
 	containers = append(containers, r.controlPlaneContainer(namespace, cr))
 	return map[string]any{
-		"securityContext": podSecurityContext(),
-		"containers":      containers,
-		"volumes":         volumes,
+		// The pod needs no Kubernetes API access; do not hand it the namespace
+		// default service-account token (matches the Helm chart, C0435).
+		"automountServiceAccountToken": false,
+		"securityContext":              podSecurityContext(),
+		"containers":                   containers,
+		"volumes":                      volumes,
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -58,11 +59,11 @@ func NewLeaseElector(client *Client, namespace, name, identity string, duration 
 }
 
 func leaseItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/coordination.k8s.io/v1/namespaces/%s/%s/%s", ns, coordinationLeasePlural, name)
+	return fmt.Sprintf("/apis/coordination.k8s.io/v1/namespaces/%s/%s/%s", url.PathEscape(ns), coordinationLeasePlural, url.PathEscape(name))
 }
 
 func leaseCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/coordination.k8s.io/v1/namespaces/%s/%s", ns, coordinationLeasePlural)
+	return fmt.Sprintf("/apis/coordination.k8s.io/v1/namespaces/%s/%s", url.PathEscape(ns), coordinationLeasePlural)
 }
 
 type leaseObject struct {
@@ -101,7 +102,7 @@ func (e *LeaseElector) TryAcquireOrRenew(ctx context.Context) (bool, error) {
 	if holder != "" && holder != e.identity && !e.expired(lease) {
 		return false, nil
 	}
-	return e.patchLease(ctx, holder != e.identity)
+	return e.patchLease(ctx, holder != e.identity, lease.Metadata.ResourceVersion)
 }
 
 func (e *LeaseElector) createLease(ctx context.Context) (bool, error) {
@@ -133,7 +134,11 @@ func (e *LeaseElector) createLease(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (e *LeaseElector) patchLease(ctx context.Context, acquired bool) (bool, error) {
+// patchLease sends the resourceVersion read with the decision, so the API server
+// rejects the write with 409 when another replica changed the Lease in between:
+// two replicas can no longer both believe they took over an expired Lease
+// (M0083).
+func (e *LeaseElector) patchLease(ctx context.Context, acquired bool, resourceVersion string) (bool, error) {
 	now := e.timestamp()
 	spec := map[string]any{
 		"holderIdentity":       e.identity,
@@ -144,6 +149,9 @@ func (e *LeaseElector) patchLease(ctx context.Context, acquired bool) (bool, err
 		spec["acquireTime"] = now
 	}
 	patch := map[string]any{"spec": spec}
+	if resourceVersion != "" {
+		patch["metadata"] = map[string]any{"resourceVersion": resourceVersion}
+	}
 	st, body, err := e.client.do(ctx, http.MethodPatch, leaseItemPath(e.namespace, e.name), "application/merge-patch+json", patch)
 	if err != nil {
 		return false, err

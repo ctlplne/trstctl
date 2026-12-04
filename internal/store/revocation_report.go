@@ -4,9 +4,13 @@ package store
 
 import (
 	"context"
+	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 // The revocation report (A245) reads, for one revoked certificate, the four
@@ -81,6 +85,25 @@ type RevocationEvidence struct {
 	Sessions     []RevocationSessions
 }
 
+// crlListsSerial reports whether the stored CRL names the hex serial. An
+// unreadable list covers nothing.
+func crlListsSerial(der []byte, serial string) bool {
+	info, err := crypto.ParseCRL(der, nil)
+	if err != nil {
+		return false
+	}
+	want, ok := new(big.Int).SetString(strings.TrimPrefix(strings.ToLower(serial), "0x"), 16)
+	if !ok {
+		return false
+	}
+	for _, listed := range info.RevokedSerials {
+		if got, ok := new(big.Int).SetString(listed, 16); ok && got.Cmp(want) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // CertificateRevocationEvidence reads the evidence for one certificate of an
 // identity. caID and serial name the built-in CA's record; caID is empty for
 // a certificate another CA issued.
@@ -97,14 +120,34 @@ func (s *Store) CertificateRevocationEvidence(ctx context.Context, tenantID, ide
 				return err
 			}
 			if out.CA.RevokedAt != nil {
-				var at time.Time
-				err := tx.QueryRow(ctx, `SELECT crl_number, this_update FROM ca_crls
+				// Name the first full or shard CRL generated since the
+				// revocation that actually lists the serial. A delta CRL, or a
+				// list stamped late that omits the serial, does not cover it
+				// (M0089).
+				crls, err := tx.Query(ctx, `SELECT crl_number, this_update, crl_der FROM ca_crls
 					WHERE tenant_id = $1 AND ca_id = $2::uuid AND this_update >= $3
-					ORDER BY crl_number ASC LIMIT 1`, tenantID, caID, *out.CA.RevokedAt).Scan(&out.CA.CRLNumber, &at)
-				switch {
-				case err == nil:
-					out.CA.CRLThisUpdate = &at
-				case err != pgx.ErrNoRows:
+					  AND COALESCE(crl_kind, 'full') IN ('full', 'shard')
+					ORDER BY crl_number ASC LIMIT 16`, tenantID, caID, *out.CA.RevokedAt)
+				if err != nil {
+					return err
+				}
+				for crls.Next() {
+					var (
+						number int64
+						at     time.Time
+						der    []byte
+					)
+					if err := crls.Scan(&number, &at, &der); err != nil {
+						crls.Close()
+						return err
+					}
+					if crlListsSerial(der, serial) {
+						out.CA.CRLNumber, out.CA.CRLThisUpdate = number, &at
+						break
+					}
+				}
+				crls.Close()
+				if err := crls.Err(); err != nil {
 					return err
 				}
 			}

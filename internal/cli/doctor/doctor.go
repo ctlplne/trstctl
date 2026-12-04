@@ -29,7 +29,9 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -238,7 +240,7 @@ func renderReport(w io.Writer, r Receipt) {
 	for _, g := range order {
 		_, _ = fmt.Fprintf(w, "\n%s\n", g)
 		for _, p := range groups[g] {
-			_, _ = fmt.Fprintf(w, "  [%-4s] %-6s %s\n", p.Status, p.ID, p.Detail)
+			_, _ = fmt.Fprintf(w, "  [%-4s] %-6s %s\n", p.Status, p.ID, printableDetail(p.Detail))
 		}
 	}
 	_, _ = fmt.Fprintf(w, "\n%d pass, %d fail, %d warn, %d skipped\n",
@@ -246,4 +248,16 @@ func renderReport(w io.Writer, r Receipt) {
 	if r.Signature != nil {
 		_, _ = fmt.Fprintf(w, "receipt signed (%s, key %s)\n", r.Signature.Alg, r.Signature.KeyID)
 	}
+}
+
+// printableDetail replaces control characters (an ESC from a database-derived
+// string, say) so a probe's detail cannot rewrite the operator's terminal
+// (N0127).
+func printableDetail(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsControl(r) {
+			return r
+		}
+		return '\uFFFD'
+	}, s)
 }

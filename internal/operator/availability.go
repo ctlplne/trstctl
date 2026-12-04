@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -80,10 +81,10 @@ func (s ControlPlaneSpec) availabilityError() error {
 }
 
 func pdbCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/policy/v1/namespaces/%s/poddisruptionbudgets", ns)
+	return fmt.Sprintf("/apis/policy/v1/namespaces/%s/poddisruptionbudgets", url.PathEscape(ns))
 }
 func pdbItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/policy/v1/namespaces/%s/poddisruptionbudgets/%s", ns, name)
+	return fmt.Sprintf("/apis/policy/v1/namespaces/%s/poddisruptionbudgets/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 
 const serviceMonitorAPI = "/apis/monitoring.coreos.com/v1"

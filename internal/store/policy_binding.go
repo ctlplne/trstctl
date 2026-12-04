@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,13 +26,20 @@ type PolicyBinding struct {
 // UpsertPolicyBinding inserts or updates a binding in its tenant context.
 func (s *Store) UpsertPolicyBinding(ctx context.Context, p PolicyBinding) error {
 	return s.WithTenant(ctx, p.TenantID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO policy_bindings (id, tenant_id, name, policy, scope)
 			 VALUES ($1, $2, $3, $4, $5::jsonb)
 			 ON CONFLICT (id) DO UPDATE
-			    SET name = EXCLUDED.name, policy = EXCLUDED.policy, scope = EXCLUDED.scope`,
+			    SET name = EXCLUDED.name, policy = EXCLUDED.policy, scope = EXCLUDED.scope
+			  WHERE policy_bindings.tenant_id = EXCLUDED.tenant_id`,
 			p.ID, p.TenantID, p.Name, p.Policy, jsonbOrEmpty(p.Scope))
-		return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("store: policy binding id is already owned by another tenant")
+		}
+		return nil
 	})
 }
 

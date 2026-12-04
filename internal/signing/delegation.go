@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -54,11 +55,7 @@ func (s *Server) ApplyDelegation(ctx context.Context, req *signerpb.ApplyDelegat
 		key := &signerpb.KeyHandle{Id: delegationReceiptHandle}
 		public, keyErr := s.GetPublicKey(ctx, &signerpb.GetPublicKeyRequest{Handle: key})
 		if status.Code(keyErr) == codes.NotFound {
-			_, keyErr = s.GenerateKey(ctx, &signerpb.GenerateKeyRequest{
-				RequestedId: delegationReceiptHandle, Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
-				AllowedPurposes: []signerpb.KeyPurpose{signerpb.KeyPurpose_KEY_PURPOSE_AUDIT_EVIDENCE},
-				AllowedHashes:   []signerpb.Hash{signerpb.Hash_HASH_SHA256},
-			})
+			_, keyErr = s.generateDelegationReceiptKey(ctx)
 			if keyErr == nil || status.Code(keyErr) == codes.AlreadyExists {
 				public, keyErr = s.GetPublicKey(ctx, &signerpb.GetPublicKeyRequest{Handle: key})
 			}
@@ -87,6 +84,19 @@ func (s *Server) ApplyDelegation(ctx context.Context, req *signerpb.ApplyDelegat
 		return nil, status.Errorf(codes.Internal, "encode delegation receipt: %v", err)
 	}
 	return &signerpb.ApplyDelegationResponse{SignedReceiptJson: data}, nil
+}
+
+// generateDelegationReceiptKey mints the receipt key from a context stripped of
+// the caller's gRPC metadata: the dual-control and tenant-ownership flags are
+// metadata, and a caller must not be able to mark the signer's own receipt key
+// dual-control or tenant-owned (M0087).
+func (s *Server) generateDelegationReceiptKey(ctx context.Context) (*signerpb.GenerateKeyResponse, error) {
+	clean := metadata.NewIncomingContext(ctx, metadata.MD{})
+	return s.GenerateKey(clean, &signerpb.GenerateKeyRequest{
+		RequestedId: delegationReceiptHandle, Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
+		AllowedPurposes: []signerpb.KeyPurpose{signerpb.KeyPurpose_KEY_PURPOSE_AUDIT_EVIDENCE},
+		AllowedHashes:   []signerpb.Hash{signerpb.Hash_HASH_SHA256},
+	})
 }
 
 func (c *Client) ApplyDelegation(ctx context.Context, cmd delegation.Command) (delegation.Receipt, error) {

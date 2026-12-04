@@ -113,6 +113,10 @@ type Server struct {
 	gatedDestroyMu      sync.Mutex
 	gatedDestroyOps     map[string]gatedDestroyJournalRecord
 	gatedDestroyStreams *limiter
+	// Test seams for the evidence stream's idle and overall bounds; zero uses
+	// the package defaults (C0561).
+	gatedDestroyIdle time.Duration
+	gatedDestroyMax  time.Duration
 
 	// authorizer, when non-nil, verifies the dual-control sign-intent attestation
 	// that a DUAL-CONTROL key (keyConstraints.requireAuth) requires on every Sign

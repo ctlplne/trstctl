@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -135,22 +136,22 @@ type managedObject struct {
 }
 
 func serviceCollectionPath(ns string) string {
-	return fmt.Sprintf("/api/v1/namespaces/%s/services", ns)
+	return fmt.Sprintf("/api/v1/namespaces/%s/services", url.PathEscape(ns))
 }
 func serviceItemPath(ns, name string) string {
-	return fmt.Sprintf("/api/v1/namespaces/%s/services/%s", ns, name)
+	return fmt.Sprintf("/api/v1/namespaces/%s/services/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 func networkPolicyCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies", ns)
+	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies", url.PathEscape(ns))
 }
 func networkPolicyItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies/%s", ns, name)
+	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/networkpolicies/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 func ingressCollectionPath(ns string) string {
-	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/ingresses", ns)
+	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/ingresses", url.PathEscape(ns))
 }
 func ingressItemPath(ns, name string) string {
-	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/ingresses/%s", ns, name)
+	return fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/ingresses/%s", url.PathEscape(ns), url.PathEscape(name))
 }
 
 func ownedMetadata(namespace, name string, cr controlPlaneObject, component string) map[string]any {

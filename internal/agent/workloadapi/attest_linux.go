@@ -56,6 +56,10 @@ func linuxExecutablePath(fd uintptr, pid int) string {
 	if !sameLinuxMountNamespace(peerProc) {
 		return ""
 	}
+	before, ok := executableImage(peerProc)
+	if !ok {
+		return ""
+	}
 	resolved, err := os.Readlink(filepath.Join(peerProc, "exe"))
 	if err != nil || !sameLinuxMountNamespace(peerProc) {
 		return ""
@@ -63,7 +67,25 @@ func linuxExecutablePath(fd uintptr, pid int) string {
 	if unix.PidfdSendSignal(pidfd, 0, nil, 0) != nil || pidfdPID(pidfd) != pid {
 		return ""
 	}
+	// An exec that lands while the path is read changes the image behind
+	// /proc/<pid>/exe; keep the path only when the same image answered before
+	// and after (C0275). An exec that completed before the read cannot be told
+	// apart here: unix:path does not separate processes of one uid.
+	if after, ok := executableImage(peerProc); !ok || after != before {
+		return ""
+	}
 	return resolved
+}
+
+// fileImage identifies the file /proc/<pid>/exe currently opens.
+type fileImage struct{ dev, ino uint64 }
+
+func executableImage(peerProc string) (fileImage, bool) {
+	var st unix.Stat_t
+	if err := unix.Stat(filepath.Join(peerProc, "exe"), &st); err != nil {
+		return fileImage{}, false
+	}
+	return fileImage{dev: uint64(st.Dev), ino: st.Ino}, true // #nosec G115 -- device numbers are opaque identifiers compared for equality (CWE-190)
 }
 
 func sameLinuxMountNamespace(peerProc string) bool {

@@ -116,6 +116,7 @@ type managedKeyRuntime struct {
 	volatileSigns map[string]managedKeySignRecord
 	usedNonces    map[string]int64
 	loadErr       error
+	unlock        func()
 	tenantLimits  map[string]int
 }
 
@@ -164,6 +165,14 @@ func newManagedKeyRuntime(root string, providers map[string]crypto.RemoteKeyLife
 		owners: make(map[string]managedKeyOwner), volatile: make(map[string]managedKeyOperation),
 		volatileSigns: make(map[string]managedKeySignRecord),
 		usedNonces:    make(map[string]int64),
+	}
+	if r.root != "" {
+		unlock, err := lockManagedKeyRoot(r.root)
+		if err != nil {
+			r.loadErr = fmt.Errorf("lock managed-key state: %w", err)
+			return r
+		}
+		r.unlock = unlock
 	}
 	if err := r.loadOwners(); err != nil {
 		r.loadErr = fmt.Errorf("load managed-key ownership: %w", err)
@@ -986,4 +995,8 @@ func (r *managedKeyRuntime) Close() {
 		}
 	}
 	r.providers = nil
+	if r.unlock != nil {
+		r.unlock()
+		r.unlock = nil
+	}
 }

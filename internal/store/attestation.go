@@ -29,14 +29,21 @@ type Attestation struct {
 // UpsertAttestation inserts or updates an attestation in its tenant context.
 func (s *Store) UpsertAttestation(ctx context.Context, a Attestation) error {
 	return s.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO attestations (id, tenant_id, identity_id, kind, evidence, verified_at)
 			 VALUES ($1, $2, $3, $4, $5::jsonb, $6)
 			 ON CONFLICT (id) DO UPDATE
 			    SET identity_id = EXCLUDED.identity_id, kind = EXCLUDED.kind,
-			        evidence = EXCLUDED.evidence, verified_at = EXCLUDED.verified_at`,
+			        evidence = EXCLUDED.evidence, verified_at = EXCLUDED.verified_at
+			  WHERE attestations.tenant_id = EXCLUDED.tenant_id`,
 			a.ID, a.TenantID, a.IdentityID, a.Kind, jsonbOrEmpty(a.Evidence), a.VerifiedAt)
-		return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("store: attestation id is already owned by another tenant")
+		}
+		return nil
 	})
 }
 

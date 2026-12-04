@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"time"
 
 	"google.golang.org/grpc"
@@ -108,8 +109,8 @@ func New(up Upstream, onIssue func(string, []string)) *Server {
 
 // Serve runs the Workload API on a UDS until ctx is canceled.
 //
-// The socket's directory is owner-only, and the socket itself is created with a
-// restrictive umask: this endpoint is an identity oracle for every workload on
+// The socket's directory is owner-only, and the socket itself is chmod 0600
+// right after it is created: this endpoint is an identity oracle for every workload on
 // the host, so who can reach it IS the access control.
 func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	if !peerAttestationSupported() {
@@ -121,6 +122,12 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
 		return fmt.Errorf("workloadapi: listen on %s: %w", socketPath, err)
+	}
+	// The socket directory is the access control; also keep the socket itself
+	// owner-only whatever the process umask is (C0275).
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("workloadapi: restrict %s: %w", socketPath, err)
 	}
 	// Credentials that attest at the handshake: a connection whose peer cannot
 	// be identified never reaches a handler.

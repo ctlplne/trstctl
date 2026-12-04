@@ -130,7 +130,7 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 	approvalWait := fs.Duration("approval-wait", 30*time.Minute, "how long to wait for the approvals")
 	instructionsPath := fs.String("instructions", "", "write the instructions here (default: a private directory removed at exit)")
 	keep := fs.Bool("keep", false, "leave the sessions open when the command exits (they still expire)")
-	confine := fs.Bool("confine-network", false, "run the command in a network of its own that reaches only its tunnels (Linux)")
+	confine := fs.Bool("confine-network", false, "run the command in a network of its own that reaches only its tunnels (Linux; confines IP traffic only: Unix sockets and files on the host stay reachable, so host-socket variables are removed from its environment)")
 	fs.Usage = func() { accessAgentUsage(stderr) }
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -254,7 +254,7 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 	}
 	_, _ = fmt.Fprintf(stderr, "access agent: %d session(s) ready; instructions in %s\n", len(sessions), instructions)
 
-	run := secretscli.New(tenant, nil, auditsink.Nop{}).WithoutEnv(agentDropsEnv)
+	run := secretscli.New(tenant, nil, auditsink.Nop{}).WithoutEnv(agentEnvFilter(*confine))
 	if *confine {
 		// A257-L2: the command runs, through this binary as its helper, in a
 		// network of its own that reaches only its tunnels.
@@ -287,6 +287,28 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 func agentDropsEnv(name string) bool {
 	upper := strings.ToUpper(name)
 	return strings.HasPrefix(upper, "TRSTCTL_") && strings.Contains(upper, "TOKEN")
+}
+
+// agentConfinedDropsEnv names variables that point a command at a host-side
+// socket (an SSH agent, a session bus, a container runtime). The network
+// namespace does not hide pathname Unix sockets, so under --confine-network the
+// command is not told where they are (C0433). This narrows discovery; it is not
+// a filesystem boundary.
+func agentConfinedDropsEnv(name string) bool {
+	upper := strings.ToUpper(name)
+	switch upper {
+	case "SSH_AUTH_SOCK", "DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS", "XDG_RUNTIME_DIR", "GPG_AGENT_INFO":
+		return true
+	}
+	return strings.HasPrefix(upper, "DBUS_")
+}
+
+// agentEnvFilter is agentDropsEnv, plus the host-socket variables when confined.
+func agentEnvFilter(confined bool) func(string) bool {
+	if !confined {
+		return agentDropsEnv
+	}
+	return func(name string) bool { return agentDropsEnv(name) || agentConfinedDropsEnv(name) }
 }
 
 // agentVariables are what the launched command is given on top of the

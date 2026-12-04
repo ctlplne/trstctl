@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -22,7 +23,44 @@ const (
 	// Public evidence is streamed to an unlinked local file, not held in key
 	// process memory. The hard cap and two-stream bulkhead bound disk and CPU.
 	gatedDestroyEvidenceMaxBytes = 512 << 20
+	// A stream that stalls between frames, or runs past the overall bound, is
+	// reaped so a vanished peer cannot hold one of the two stream slots and its
+	// spool until the connection dies (C0561).
+	gatedDestroyStreamIdleTimeout = 30 * time.Second
+	gatedDestroyStreamMaxDuration = 10 * time.Minute
 )
+
+// recvBounded receives one frame, failing with DeadlineExceeded when no frame
+// arrives within idle or the overall deadline passes. Returning from the
+// handler cancels the stream context, which unblocks the abandoned Recv.
+func recvBounded(ctx context.Context, stream signerpb.SignerService_GatedDestroyStreamServer, idle time.Duration, deadline time.Time) (*signerpb.GatedDestroyStreamRequest, error) {
+	type result struct {
+		frame *signerpb.GatedDestroyStreamRequest
+		err   error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		f, err := stream.Recv()
+		ch <- result{f, err}
+	}()
+	wait := idle
+	if remaining := time.Until(deadline); remaining < wait {
+		wait = remaining
+	}
+	if wait <= 0 {
+		wait = time.Nanosecond
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.frame, r.err
+	case <-timer.C:
+		return nil, status.Error(codes.DeadlineExceeded, "gated destruction evidence stream idle or past its deadline")
+	case <-ctx.Done():
+		return nil, status.Error(codes.Canceled, "gated destruction stream canceled")
+	}
+}
 
 // GatedDestroyStream receives public evidence in bounded frames. The temporary
 // file is unlinked before receiving any bytes, so a crash cannot leave a
@@ -34,8 +72,19 @@ func (s *Server) GatedDestroyStream(stream signerpb.SignerService_GatedDestroySt
 	}
 	defer s.gatedDestroyStreams.release()
 	ctx := stream.Context()
-	first, err := stream.Recv()
+	idle, maxDur := gatedDestroyStreamIdleTimeout, gatedDestroyStreamMaxDuration
+	if s.gatedDestroyIdle > 0 {
+		idle = s.gatedDestroyIdle
+	}
+	if s.gatedDestroyMax > 0 {
+		maxDur = s.gatedDestroyMax
+	}
+	deadline := time.Now().Add(maxDur)
+	first, err := recvBounded(ctx, stream, idle, deadline)
 	if err != nil {
+		if status.Code(err) == codes.DeadlineExceeded {
+			return err
+		}
 		return status.Errorf(codes.InvalidArgument, "missing gated destruction stream header: %v", err)
 	}
 	if first.GetRequest() == nil || len(first.GetEvidenceChunk()) != 0 || len(first.GetRequest().GetSatisfactionEvidence()) != 0 {
@@ -58,7 +107,7 @@ func (s *Server) GatedDestroyStream(stream signerpb.SignerService_GatedDestroySt
 		if err := ctx.Err(); err != nil {
 			return status.Error(codes.Canceled, "gated destruction stream canceled")
 		}
-		frame, err := stream.Recv()
+		frame, err := recvBounded(ctx, stream, idle, deadline)
 		if errors.Is(err, io.EOF) {
 			break
 		}

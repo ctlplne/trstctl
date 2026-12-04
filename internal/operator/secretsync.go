@@ -129,11 +129,11 @@ func workloadItemPath(ns string, ref WorkloadRef) (string, error) {
 	name := url.PathEscape(ref.Name)
 	switch strings.ToLower(strings.TrimSpace(ref.Kind)) {
 	case "deployment", "deployments", "":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", url.PathEscape(ns), name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", url.PathEscape(ns), url.PathEscape(name)), nil
 	case "statefulset", "statefulsets":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets/%s", url.PathEscape(ns), name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets/%s", url.PathEscape(ns), url.PathEscape(name)), nil
 	case "daemonset", "daemonsets":
-		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/daemonsets/%s", url.PathEscape(ns), name), nil
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/daemonsets/%s", url.PathEscape(ns), url.PathEscape(name)), nil
 	default:
 		return "", fmt.Errorf("operator: unsupported reload workload kind %q", ref.Kind)
 	}
