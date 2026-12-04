@@ -75,6 +75,7 @@ func TestWebOriginBodyRewritesEveryFormAcrossReadsA273O2(t *testing.T) {
 	}
 	for host, want := range map[string]string{
 		"127.0.0.1:5555": "http://127.0.0.1:5555", "LOCALHOST:80": "http://localhost:80", "[::1]:9": "http://[::1]:9",
+		"T-0a1b2c3d4e5f0a1b2c3d4e5f.localhost:18443": "http://t-0a1b2c3d4e5f0a1b2c3d4e5f.localhost:18443", "localhost.evil.test:80": "",
 		"evil.test:80": "", "127.0.0.1": "", "10.0.0.1:80": "", "127.0.0.1:0": "", "127.0.0.1:70000": "",
 	} {
 		if got := webTunnelOrigin(host); got != want {
@@ -96,14 +97,15 @@ func TestWebConsoleKeepsTheConsolesOwnLinksOnTheTunnelA273O2(t *testing.T) {
 		WebSignIn: &accessweb.SignIn{Mode: accessweb.SignInForm, LoginPath: "/login", UsernameField: "username", PasswordField: "password"}}
 	browser := newWebBrowser(t, ctx, intent, `{"username":"admin","password":"`+webTestPassword+`"}`, newWebConsoleState(), nil)
 
-	resp, err := browser.client.Get(webTunnel + "/links")
+	host := strings.TrimPrefix(browser.tunnel, "http://")
+	resp, err := browser.client.Get(browser.tunnel + "/links")
 	if err != nil {
 		t.Fatal(err)
 	}
 	page, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	for _, want := range []string{`<base href="` + webTunnel + `/">`, `<script src="//127.0.0.1:18443/app.js">`, `<a href="` + webTunnel + `/settings" id="absolute">`,
-		`"ws://127.0.0.1:18443/events"`, `<a href="` + console.URL() + `.example/elsewhere" id="look-alike">`} {
+	for _, want := range []string{`<base href="` + browser.tunnel + `/">`, `<script src="//` + host + `/app.js">`, `<a href="` + browser.tunnel + `/settings" id="absolute">`,
+		`"ws://` + host + `/events"`, `<a href="` + console.URL() + `.example/elsewhere" id="look-alike">`} {
 		if !strings.Contains(string(page), want) {
 			t.Fatalf("the links page lacks %q:\n%s", want, page)
 		}
@@ -111,12 +113,12 @@ func TestWebConsoleKeepsTheConsolesOwnLinksOnTheTunnelA273O2(t *testing.T) {
 	if resp.Header.Get("Refresh") != "600; url=/settings" || resp.Header.Get("Link") != "</app.css>; rel=preload; as=style" {
 		t.Fatalf("header URLs left the tunnel: Refresh %q, Link %q", resp.Header.Get("Refresh"), resp.Header.Get("Link"))
 	}
-	if policy := resp.Header.Get("Content-Security-Policy"); policy != "default-src 'self'; connect-src 'self' ws://127.0.0.1:18443; img-src http://127.0.0.1:18443 data:" {
+	if policy := resp.Header.Get("Content-Security-Policy"); policy != "default-src 'self'; connect-src 'self' ws://"+host+"; img-src http://"+host+" data:" {
 		t.Fatalf("the console's policy does not fit the tunnel: %q", policy)
 	}
 	// The browser follows the absolute link as written, and stays on the
 	// tunnel.
-	followed, err := browser.client.Get(webTunnel + "/settings")
+	followed, err := browser.client.Get(browser.tunnel + "/settings")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +127,7 @@ func TestWebConsoleKeepsTheConsolesOwnLinksOnTheTunnelA273O2(t *testing.T) {
 	if followed.StatusCode != http.StatusOK || !webCSRF.Match(settings) {
 		t.Fatalf("the followed link: %d %s", followed.StatusCode, settings)
 	}
-	if status, body := browser.get(t, "/api/links"); status != http.StatusOK || body != `{"self":"http:\/\/127.0.0.1:18443\/api\/whoami"}` {
+	if status, body := browser.get(t, "/api/links"); status != http.StatusOK || body != `{"self":"http:\/\/`+host+`\/api\/whoami"}` {
 		t.Fatalf("the JSON answer: %d %s", status, body)
 	}
 	seen := browser.seen()

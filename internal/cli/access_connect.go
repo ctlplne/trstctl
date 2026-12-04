@@ -209,11 +209,11 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		}
 		return fmt.Sprintf("vncviewer -SecurityTypes=None -SendClipboard=0 -AcceptClipboard=0 -RemoteResize=0 %s::%d", host, local.Port), nil
 	case "aws-console":
-		return fmt.Sprintf("Open http://%s/?trstctl_tunnel=%s in your browser", local.String(), scopes[0].localCapability), nil
+		return fmt.Sprintf("Open http://%s/?trstctl_tunnel=%s in your browser", browserTunnelAddress(local, scopes[0].localCapability), scopes[0].localCapability), nil
 	case "webconsole":
 		// A273: the gateway signs in to the console; the browser holds only
 		// this tunnel's local cookie, not the console's session cookies.
-		return fmt.Sprintf("Open http://%s/?trstctl_tunnel=%s in your browser (the gateway signs in to the console for you)", local.String(), scopes[0].localCapability), nil
+		return fmt.Sprintf("Open http://%s/?trstctl_tunnel=%s in your browser (the gateway signs in to the console for you)", browserTunnelAddress(local, scopes[0].localCapability), scopes[0].localCapability), nil
 	case "gcp", "azure":
 		path, err := writeTunnelClientFile(scopes[0], "http", []byte("X-Trstctl-Tunnel-Token: "+scopes[0].localCapability+"\n"))
 		if err != nil {
@@ -408,4 +408,11 @@ func (o *oneByteReader) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	return o.c.Read(p[:1])
+}
+
+// browserTunnelAddress is the session's own .localhost name on the local
+// port (C0237). Browsers resolve every .localhost name to loopback, and a
+// cookie set there reaches no other loopback host.
+func browserTunnelAddress(local *net.TCPAddr, capability string) string {
+	return net.JoinHostPort(crypto.LocalTunnelBrowserHost(capability), fmt.Sprint(local.Port))
 }

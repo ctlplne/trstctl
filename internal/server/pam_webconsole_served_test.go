@@ -66,7 +66,10 @@ func startA273Capture(t *testing.T, tunnel string) *a273Capture {
 			}
 			go func() {
 				defer func() { _ = browser.Close() }()
-				upstream, err := net.Dial("tcp", tunnel)
+				// The tunnel prints a per-session localhost name (C0237); the
+				// listener behind it is on the loopback address.
+				_, port, _ := net.SplitHostPort(tunnel)
+				upstream, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port))
 				if err != nil {
 					return
 				}
@@ -103,6 +106,31 @@ func startA273Capture(t *testing.T, tunnel string) *a273Capture {
 	return c
 }
 
+// a273Browser is a browser on the session's own localhost name: its URLs and
+// Host header carry that name, while its connections go to the loopback
+// listener (the capture's, when given) so no name lookup is involved.
+func a273Browser(t *testing.T, tunnel string, via *a273Capture) (*http.Client, string) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(tunnel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := net.JoinHostPort("127.0.0.1", port)
+	if via != nil {
+		dial = via.ln.Addr().String()
+		_, port, _ = net.SplitHostPort(dial)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, dial)
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: transport}, "http://" + net.JoinHostPort(host, port)
+}
+
 func (c *a273Capture) seen() []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -110,7 +138,7 @@ func (c *a273Capture) seen() []byte {
 }
 
 var (
-	a273OpenLine = regexp.MustCompile(`Open http://(127\.0\.0\.1:\d+)/\?trstctl_tunnel=([0-9a-f]{64}) in your browser`)
+	a273OpenLine = regexp.MustCompile(`Open http://(t-[0-9a-f]{24}\.localhost:\d+)/\?trstctl_tunnel=([0-9a-f]{64}) in your browser`)
 	a273CSRF     = regexp.MustCompile(`name="csrf" value="([0-9a-f]+)"`)
 	a273Absolute = regexp.MustCompile(`<a href="([^"]+)" id="absolute">`)
 )
@@ -351,12 +379,7 @@ func TestServedWebConsoleSessionA273(t *testing.T) {
 	out, stop := f.connect(session.ID, session.Gateway.Ticket, a273OpenLine.MatchString)
 	defer stop()
 	capture := startA273Capture(t, a273OpenLine.FindStringSubmatch(out)[1])
-	base := "http://" + capture.ln.Addr().String()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	browser, base := a273Browser(t, a273OpenLine.FindStringSubmatch(out)[1], capture)
 	entry := bootstrapA273Browser(t, browser, base, out)
 	get := func(path string) (int, string, error) {
 		resp, err := browser.Get(base + path)
@@ -405,7 +428,7 @@ func TestServedWebConsoleSessionA273(t *testing.T) {
 	if absolute == nil || string(absolute[1]) != base+"/settings" || resp.Header.Get("Refresh") != "600; url=/settings" {
 		t.Fatalf("the links page left the tunnel: Refresh %q\n%s", resp.Header.Get("Refresh"), links)
 	}
-	if policy := resp.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "connect-src 'self' ws://"+capture.ln.Addr().String()) || strings.Contains(policy, "upgrade-insecure-requests") {
+	if policy := resp.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "connect-src 'self' ws://"+strings.TrimPrefix(base, "http://")) || strings.Contains(policy, "upgrade-insecure-requests") {
 		t.Fatalf("the console's policy does not fit the tunnel: %q", policy)
 	}
 	if followed, err := browser.Get(string(absolute[1])); err != nil {
@@ -422,7 +445,7 @@ func TestServedWebConsoleSessionA273(t *testing.T) {
 	}
 
 	local, _ := url.Parse(base)
-	for _, c := range jar.Cookies(local) {
+	for _, c := range browser.Jar.Cookies(local) {
 		if c.Name != infratest.WebConsoleXSRFCookie && c.Name != "trstctl_tunnel" {
 			t.Fatalf("the browser holds the console's cookie %s", c.Name)
 		}
@@ -516,12 +539,7 @@ func TestServedWebConsoleSessionA273(t *testing.T) {
 	pathOut, stopPath := f.connect(pathSession.ID, pathSession.Gateway.Ticket, a273OpenLine.MatchString)
 	defer stopPath()
 	pathCapture := startA273Capture(t, a273OpenLine.FindStringSubmatch(pathOut)[1])
-	pathBase := "http://" + pathCapture.ln.Addr().String()
-	pathJar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pathBrowser := &http.Client{Jar: pathJar, Timeout: 30 * time.Second}
+	pathBrowser, pathBase := a273Browser(t, a273OpenLine.FindStringSubmatch(pathOut)[1], pathCapture)
 	bootstrapA273Browser(t, pathBrowser, pathBase, pathOut)
 	a201Await(t, "the console under a path through the gateway", func() bool {
 		resp, err := pathBrowser.Get(pathBase + "/")
@@ -611,12 +629,7 @@ func servedWebConsoleAccountRotatesAfterSession(t *testing.T, f *gatewayFixture,
 	session := servedPAMReviewedOpen(t, h.servedHarness, f.requester, f.reviewerOne, f.reviewerTwo, "a273-open-bmc", req)
 	out, stop := f.connect(session.ID, session.Gateway.Ticket, a273OpenLine.MatchString)
 	defer stop()
-	base := "http://" + a273OpenLine.FindStringSubmatch(out)[1]
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	browser, base := a273Browser(t, a273OpenLine.FindStringSubmatch(out)[1], nil)
 	bootstrapA273Browser(t, browser, base, out)
 	a201Await(t, "the controller's console through the gateway", func() bool {
 		resp, err := browser.Get(base + "/redfish/v1/AccountService/Accounts")
@@ -730,12 +743,7 @@ func servedWebConsoleSingleSignOn(t *testing.T, f *gatewayFixture, gatewayID, ac
 	out, stop := f.connect(session.ID, session.Gateway.Ticket, a273OpenLine.MatchString)
 	defer stop()
 	capture := startA273Capture(t, a273OpenLine.FindStringSubmatch(out)[1])
-	base := "http://" + capture.ln.Addr().String()
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	browser, base := a273Browser(t, a273OpenLine.FindStringSubmatch(out)[1], capture)
 	bootstrapA273Browser(t, browser, base, out)
 	a201Await(t, "the single sign-on console through the gateway", func() bool {
 		resp, err := browser.Get(base + "/")
@@ -750,7 +758,7 @@ func servedWebConsoleSingleSignOn(t *testing.T, f *gatewayFixture, gatewayID, ac
 		t.Fatalf("sign-ins: provider %d, console %d", idp.SignIns(), console.SignIns())
 	}
 	local, _ := url.Parse(base)
-	if cookies := jar.Cookies(local); len(cookies) != 1 || cookies[0].Name != "trstctl_tunnel" {
+	if cookies := browser.Jar.Cookies(local); len(cookies) != 1 || cookies[0].Name != "trstctl_tunnel" {
 		t.Fatalf("the browser holds cookies beyond its local tunnel capability: %v", cookies)
 	}
 	seen := capture.seen()

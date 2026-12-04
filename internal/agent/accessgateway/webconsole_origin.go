@@ -27,7 +27,7 @@ import (
 type webTunnelKey struct{}
 
 // webTunnelOrigin is the tunnel origin a browser request names in its Host
-// header: the CLI's loopback listener. Any other host is not a tunnel the
+// header: the CLI's loopback listener, under its .localhost session name. Any other host is not a tunnel the
 // gateway knows, and links are then made root-relative instead.
 func webTunnelOrigin(hostport string) string {
 	host, port, err := net.SplitHostPort(hostport)
@@ -38,7 +38,8 @@ func webTunnelOrigin(hostport string) string {
 		return ""
 	}
 	host = strings.ToLower(host)
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+	// C0237: a browser session is served on its own .localhost name.
+	if ip := net.ParseIP(host); host != "localhost" && !strings.HasSuffix(host, ".localhost") && (ip == nil || !ip.IsLoopback()) {
 		return ""
 	}
 	return "http://" + net.JoinHostPort(host, port)

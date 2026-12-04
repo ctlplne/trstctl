@@ -3,6 +3,7 @@
 package accessgateway
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,6 +36,13 @@ func refuseUntrustedTunnelRequest(w http.ResponseWriter, r *http.Request, capabi
 		return true
 	}
 	if !trustedTunnelOrigin(r) || len(capability) != 64 {
+		return refuse()
+	}
+	// C0237: a browser session lives on its own .localhost name. A cookie is
+	// shared by every port of a host, so the bootstrap and every later
+	// request are refused on 127.0.0.1 or localhost, where another local
+	// service would receive the capability cookie.
+	if kind == tunnelBrowser && !browserTunnelHost(r.Host, capability) {
 		return refuse()
 	}
 	if kind == tunnelBrowser && browserTunnelBootstrap(w, r, capability) {
@@ -76,6 +84,11 @@ func trustedTunnelOrigin(r *http.Request) bool {
 		}
 	}
 	return r.Header.Get("Sec-Fetch-Mode") != "websocket" || r.Header.Get("Origin") != ""
+}
+
+func browserTunnelHost(host, capability string) bool {
+	name, _, err := net.SplitHostPort(host)
+	return err == nil && name == crypto.LocalTunnelBrowserHost(capability)
 }
 
 func tunnelCapabilityMatches(got, expected string) bool {

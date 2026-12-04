@@ -315,7 +315,7 @@ func consoleLocalHost(host string) bool {
 		return false
 	}
 	ip := net.ParseIP(h)
-	return h == "localhost" || ip != nil && ip.IsLoopback()
+	return h == "localhost" || strings.HasSuffix(h, ".localhost") || ip != nil && ip.IsLoopback()
 }
 
 func serveAWSConsole(ctx context.Context, client net.Conn, raw []byte, intent SessionIntent, state *consoleState, dial func(context.Context, string, string) (net.Conn, error), rec *connRecorder) error {

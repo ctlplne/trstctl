@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 func TestCR037KubeconfigReplacesPublicSymlinkWithPrivateCapabilityPath(t *testing.T) {
@@ -101,7 +103,7 @@ func TestCR037StockKubectlSendsTheLocalCapabilityPath(t *testing.T) {
 func TestCR037WebConsoleCommandBootstrapsOnlyItsLocalCapability(t *testing.T) {
 	capability := strings.Repeat("d", 64)
 	line, err := gatewayClientLine("webconsole", &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 18080}, "", "", "", gatewayDelivery{localCapability: capability})
-	if err != nil || !strings.Contains(line, "http://127.0.0.1:18080/?trstctl_tunnel="+capability) {
+	if err != nil || !strings.Contains(line, "http://"+crypto.LocalTunnelBrowserHost(capability)+":18080/?trstctl_tunnel="+capability) {
 		t.Fatalf("web console bootstrap link = %q, %v", line, err)
 	}
 	if _, err := gatewayClientLine("webconsole", &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 18080}, "", "", ""); err == nil {

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 func TestCR037TunnelCapabilityIsRequiredBeforeAnyHTTPRelay(t *testing.T) {
@@ -58,7 +60,8 @@ func TestCR037TunnelCapabilityIsRequiredBeforeAnyHTTPRelay(t *testing.T) {
 
 func TestCR037BrowserBootstrapAndCookieAreBoundToTheLocalOrigin(t *testing.T) {
 	capability := localTunnelCapability("browser-ticket-fixture")
-	bootstrap := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18080/?trstctl_tunnel="+capability, nil)
+	host := crypto.LocalTunnelBrowserHost(capability) + ":18080"
+	bootstrap := httptest.NewRequest(http.MethodGet, "http://"+host+"/?trstctl_tunnel="+capability, nil)
 	bootstrap.Header.Set("Sec-Fetch-Site", "none")
 	w := httptest.NewRecorder()
 	if !refuseUntrustedTunnelRequest(w, bootstrap, capability, tunnelBrowser) || w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
@@ -70,8 +73,8 @@ func TestCR037BrowserBootstrapAndCookieAreBoundToTheLocalOrigin(t *testing.T) {
 	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || cookies[0].Value != capability {
 		t.Fatalf("bootstrap cookie = %v", cookies)
 	}
-	local := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18080/action", nil)
-	local.Header.Set("Origin", "http://127.0.0.1:18080")
+	local := httptest.NewRequest(http.MethodPost, "http://"+host+"/action", nil)
+	local.Header.Set("Origin", "http://"+host)
 	local.Header.Set("Sec-Fetch-Site", "same-origin")
 	local.AddCookie(cookies[0])
 	if refuseUntrustedTunnelRequest(httptest.NewRecorder(), local, capability, tunnelBrowser) {
@@ -89,7 +92,7 @@ func TestCR037BrowserBootstrapAndCookieAreBoundToTheLocalOrigin(t *testing.T) {
 	if !refuseUntrustedTunnelRequest(httptest.NewRecorder(), duplicate, capability, tunnelBrowser) {
 		t.Fatal("ambiguous duplicate capability cookies were admitted")
 	}
-	queryLeak := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18080/resource?trstctl_tunnel="+capability, nil)
+	queryLeak := httptest.NewRequest(http.MethodGet, "http://"+host+"/resource?trstctl_tunnel="+capability, nil)
 	queryLeak.AddCookie(cookies[0])
 	if !refuseUntrustedTunnelRequest(httptest.NewRecorder(), queryLeak, capability, tunnelBrowser) {
 		t.Fatal("a capability in an upstream URL query was admitted")

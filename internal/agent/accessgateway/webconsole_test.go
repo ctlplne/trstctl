@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/accessweb"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/infratest"
 )
 
@@ -27,6 +28,7 @@ const webTestPassword = "Console-Pass-1!x"
 // is served by serveWebConsole with the session's shared state, and every
 // byte it sends or receives is kept.
 type webBrowser struct {
+	tunnel  string // the session's own localhost origin (C0237)
 	client  *http.Client
 	jar     *cookiejar.Jar
 	mu      sync.Mutex
@@ -69,8 +71,8 @@ func newWebBrowser(t *testing.T, ctx context.Context, intent SessionIntent, cred
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &webBrowser{jar: jar}
-	local, err := url.Parse(webTunnel)
+	b := &webBrowser{jar: jar, tunnel: "http://" + crypto.LocalTunnelBrowserHost(intent.localCapability) + ":18443"}
+	local, err := url.Parse(b.tunnel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +92,9 @@ func newWebBrowser(t *testing.T, ctx context.Context, intent SessionIntent, cred
 	return b
 }
 
-const webTunnel = "http://127.0.0.1:18443"
-
 func (b *webBrowser) get(t *testing.T, path string) (int, string) {
 	t.Helper()
-	resp, err := b.client.Get(webTunnel + path)
+	resp, err := b.client.Get(b.tunnel + path)
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}
@@ -105,12 +105,12 @@ func (b *webBrowser) get(t *testing.T, path string) (int, string) {
 
 func (b *webBrowser) post(t *testing.T, path string, form url.Values, follow bool) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, webTunnel+path, strings.NewReader(form.Encode()))
+	req, err := http.NewRequest(http.MethodPost, b.tunnel+path, strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", webTunnel) // what a browser on the tunnel sends
+	req.Header.Set("Origin", b.tunnel) // what a browser on the tunnel sends
 	client := *b.client
 	if !follow {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -178,7 +178,7 @@ func TestWebConsoleFormSignInKeepsTheCredentialFromTheBrowserA273(t *testing.T) 
 		t.Fatalf("after signing out: %d (sign-ins %d) %s", status, console.SignIns(), page)
 	}
 
-	local, _ := url.Parse(webTunnel)
+	local, _ := url.Parse(browser.tunnel)
 	for _, c := range browser.jar.Cookies(local) {
 		if c.Name != infratest.WebConsoleXSRFCookie && c.Name != tunnelCookieName {
 			t.Fatalf("the browser holds the console's cookie %s", c.Name)
@@ -252,7 +252,7 @@ func TestWebConsoleBasicAndHeaderSignInA273(t *testing.T) {
 	} {
 		intent := SessionIntent{SessionID: "web-" + tc.name, TargetType: TargetWeb, UpstreamURL: console.URL(), UpstreamCAPEM: string(console.CAPEM()), WebSignIn: &tc.signIn}
 		browser := newWebBrowser(t, ctx, intent, tc.credential, newWebConsoleState(), nil)
-		resp, err := browser.client.Get(webTunnel + "/api/whoami")
+		resp, err := browser.client.Get(browser.tunnel + "/api/whoami")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -392,7 +392,7 @@ func TestWebConsoleUnderAPathStaysUnderItA273O3(t *testing.T) {
 	browser := newWebBrowser(t, ctx, intent, credential, newWebConsoleState(), rec)
 
 	for _, start := range []string{"/", "/console"} {
-		resp, err := browser.client.Get(webTunnel + start)
+		resp, err := browser.client.Get(browser.tunnel + start)
 		if err != nil {
 			t.Fatal(err)
 		}

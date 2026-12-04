@@ -1990,6 +1990,15 @@ sign-in is not tried again in the session. Each request and response is recorded
 credential and password-like fields masked, and terminating the session ends the browser's
 access. The account cannot be checked out: its credential is never shown.
 
+The address is on the session's own host name, such as
+`http://t-3f9c2a71d0be4c55a1e07b62.localhost:18443/`. Browsers resolve every
+`.localhost` name to this machine. The name keeps the session's browser cookie
+away from other programs listening on `127.0.0.1` or `localhost`, which would
+otherwise receive it on any port, and the gateway refuses a browser request
+that arrives under another host name. The AWS console session uses the same
+form. If your browser cannot open a `.localhost` name, add the printed name to
+your hosts file for `127.0.0.1`.
+
 A console that signs its users in only through an identity provider, such as an OpenID
 Connect provider in front of an internal tool, names that provider on its route. Use
 `sign_in_url` for the provider's origin over https, and optionally `sign_in_ca_pem` and

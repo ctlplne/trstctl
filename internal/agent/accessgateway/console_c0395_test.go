@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/accessconsole"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -59,7 +60,7 @@ func TestC0395AWSConsoleHandoffRequiresTheLocalTunnelCapability(t *testing.T) {
 		Console:         &accessconsole.Binding{FederationEndpoint: "https://127.0.0.1:9/federation", Destination: "https://127.0.0.1:9/console"},
 		localCapability: capability,
 	}
-	const host = "Host: 127.0.0.1:8000\r\nConnection: close\r\n"
+	host := "Host: " + crypto.LocalTunnelBrowserHost(capability) + ":8000\r\nConnection: close\r\n"
 	if resp := consoleExchange(t, intent, "GET / HTTP/1.1\r\n"+host+"\r\n"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("handoff page without the capability = %d, want 403", resp.StatusCode)
 	}

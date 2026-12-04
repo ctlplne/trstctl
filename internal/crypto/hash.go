@@ -76,6 +76,15 @@ func LocalTunnelCapability(ticket []byte) string {
 	return out
 }
 
+// LocalTunnelBrowserHost names the loopback host a browser tunnel session is
+// served on: an unguessable label under .localhost derived from the session's
+// local capability (C0237). A cookie set on it is sent to no other loopback
+// host, whatever the port. The name does not reveal the capability.
+func LocalTunnelBrowserHost(capability string) string {
+	sum := sha256.Sum256([]byte("trstctl.local-http-tunnel-host/v1\x00" + capability))
+	return "t-" + hex.EncodeToString(sum[:12]) + ".localhost"
+}
+
 // SHA256HMACDigest streams bytes through SHA-256 and, when a key is supplied,
 // HMAC-SHA256. It lets callers verify large artifacts without importing crypto/*
 // outside this package or buffering the artifact in memory (AN-3).
