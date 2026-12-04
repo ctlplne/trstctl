@@ -997,7 +997,9 @@ func runFullRestore(
 	if len(key) == 0 {
 		return result, errors.New("full restore requires the deployment KEK for authenticated backup verification")
 	}
-	manifest, err := backup.ReadAuthenticatedFullManifest(filepath.Join(dir, backup.FullManifestName), key)
+	// C0118: the digest that names this restore comes from the same bytes that
+	// were authenticated here; the file is not read again for it.
+	manifest, manifestDigest, err := backup.ReadAuthenticatedFullManifestDigestContext(ctx, filepath.Join(dir, backup.FullManifestName), key)
 	if err != nil {
 		return result, err
 	}
@@ -1034,10 +1036,6 @@ func runFullRestore(
 	// The marker lives in the destination database and is committed before any
 	// signer file, event stream or imported PostgreSQL row can change. Its
 	// identity is stable across a retry of this artifact on this exact target.
-	manifestDigest, _, err := backup.HashFile(filepath.Join(dir, backup.FullManifestName))
-	if err != nil {
-		return result, fmt.Errorf("hash full restore manifest: %w", err)
-	}
 	targetID := crypto.SHA256Hex([]byte(cfg.Postgres.DSN + "\x00" + cfg.NATS.URL + "\x00" +
 		cfg.Signer.KeyStoreDir + "\x00" + cfg.Secrets.KEKFile))
 	marker := store.RestoreMarker{

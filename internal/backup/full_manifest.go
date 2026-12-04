@@ -147,10 +147,26 @@ func ReadAuthenticatedFullManifest(path string, key []byte) (FullManifest, error
 // ReadAuthenticatedFullManifestContext bounds the manifest read before
 // validating its deployment proof.
 func ReadAuthenticatedFullManifestContext(ctx context.Context, path string, key []byte) (FullManifest, error) {
-	m, err := ReadFullManifestContext(ctx, path)
+	m, _, err := ReadAuthenticatedFullManifestDigestContext(ctx, path, key)
+	return m, err
+}
+
+// ReadAuthenticatedFullManifestDigestContext also returns the SHA-256 of the
+// exact bytes that were authenticated, so a caller that needs the manifest's
+// file digest never reads the file a second time (C0118).
+func ReadAuthenticatedFullManifestDigestContext(ctx context.Context, path string, key []byte) (FullManifest, string, error) {
+	m, digest, err := readFullManifestDigest(ctx, path)
 	if err != nil {
-		return m, err
+		return m, "", err
 	}
+	m, err = authenticateFullManifest(m, key)
+	if err != nil {
+		return FullManifest{}, "", err
+	}
+	return m, digest, nil
+}
+
+func authenticateFullManifest(m FullManifest, key []byte) (FullManifest, error) {
 	if len(key) == 0 || m.HMACSHA256 == "" {
 		return FullManifest{}, errors.New("backup: full manifest has no HMAC integrity proof")
 	}
@@ -188,31 +204,44 @@ const maxFullManifestBytes = 64 << 20
 
 // ReadFullManifestContext reads one regular manifest within a fixed size bound.
 func ReadFullManifestContext(ctx context.Context, path string) (FullManifest, error) {
+	m, _, err := readFullManifestDigest(ctx, path)
+	return m, err
+}
+
+func readFullManifestDigest(ctx context.Context, path string) (FullManifest, string, error) {
+	m, data, err := readFullManifestBytes(ctx, path)
+	if err != nil {
+		return m, "", err
+	}
+	return m, crypto.SHA256Hex(data), nil
+}
+
+func readFullManifestBytes(ctx context.Context, path string) (FullManifest, []byte, error) {
 	var m FullManifest
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return m, fmt.Errorf("backup: open full manifest: %w", err)
+		return m, nil, fmt.Errorf("backup: open full manifest: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	data, err := safefile.ReadRegularFileNoFollow(ctx, root, filepath.Base(path), maxFullManifestBytes)
 	if err != nil {
-		return m, fmt.Errorf("backup: read full manifest: %w", err)
+		return m, nil, fmt.Errorf("backup: read full manifest: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&m); err != nil {
-		return m, fmt.Errorf("backup: decode full manifest: %w", err)
+		return m, nil, fmt.Errorf("backup: decode full manifest: %w", err)
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return FullManifest{}, errors.New("backup: full manifest has trailing data")
+		return FullManifest{}, nil, errors.New("backup: full manifest has trailing data")
 	}
 	if m.Format != fullFormatTag {
-		return m, fmt.Errorf("backup: not a trstctl full backup manifest (format %q)", m.Format)
+		return m, nil, fmt.Errorf("backup: not a trstctl full backup manifest (format %q)", m.Format)
 	}
 	if m.Version != fullVersion {
-		return m, fmt.Errorf("backup: unsupported full backup manifest version %d (want %d)", m.Version, fullVersion)
+		return m, nil, fmt.Errorf("backup: unsupported full backup manifest version %d (want %d)", m.Version, fullVersion)
 	}
-	return m, nil
+	return m, data, nil
 }
 
 func HashFile(path string) (string, int64, error) {
