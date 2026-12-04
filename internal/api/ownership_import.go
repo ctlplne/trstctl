@@ -101,6 +101,11 @@ func (a *API) importOwnership(w http.ResponseWriter, r *http.Request) {
 // permanent ownership.reconciled event (C0339).
 const maxOwnershipImportRows = 5000
 
+// maxOwnershipImportListedConflicts bounds the conflicts one import response
+// lists (C0339). The rest are still recorded in the conflict queue; the detail
+// line says how many were left out.
+const maxOwnershipImportListedConflicts = 1000
+
 // planOwnershipImport builds and bounds the complete response before the first
 // event is emitted, so a rejected import cannot leave partial read state.
 func planOwnershipImport(records []ownership.Record, owners []store.Owner, now time.Time) (ownershipImportResponse, []projections.OwnershipReconciled, error) {
@@ -114,7 +119,12 @@ func planOwnershipImport(records []ownership.Record, owners []store.Owner, now t
 	out := ownershipImportResponse{Conflicts: []ownershipConflict{}, Guidance: ownershipImportGuidance}
 	planned := make([]projections.OwnershipReconciled, 0, len(records))
 	responseBytes := len(out.Guidance) + 1024
+	omitted := 0
 	appendConflict := func(conflict ownershipConflict) error {
+		if len(out.Conflicts) >= maxOwnershipImportListedConflicts {
+			omitted++
+			return nil
+		}
 		encoded, err := json.Marshal(conflict)
 		if err != nil {
 			return err
@@ -160,6 +170,9 @@ func planOwnershipImport(records []ownership.Record, owners []store.Owner, now t
 			string(ownership.SourceCSVImport), rec.SourceRef, now, plan))
 	}
 	out.Detail = ownershipImportDetail(out)
+	if omitted > 0 {
+		out.Detail += fmt.Sprintf(" %d more conflicts are recorded in the conflict queue and not listed here.", omitted)
+	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		return ownershipImportResponse{}, nil, err

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,5 +22,21 @@ func TestC0339OwnershipImportRowsAreCapped(t *testing.T) {
 	}
 	if _, _, err := planOwnershipImport(records[:maxOwnershipImportRows], nil, time.Now()); err != nil {
 		t.Fatalf("an import at the cap was refused: %v", err)
+	}
+}
+
+// TestC0339OwnershipImportListsBoundedConflicts: a response lists at most the
+// cap and says how many it left out.
+func TestC0339OwnershipImportListsBoundedConflicts(t *testing.T) {
+	records := make([]ownership.Record, maxOwnershipImportListedConflicts+50)
+	for i := range records {
+		records[i] = ownership.Record{OwnerName: "nobody", SourceRef: "row"}
+	}
+	out, _, err := planOwnershipImport(records, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Conflicts) != maxOwnershipImportListedConflicts || !strings.Contains(out.Detail, "50 more conflicts") {
+		t.Fatalf("listed %d conflicts, detail %q", len(out.Conflicts), out.Detail)
 	}
 }
