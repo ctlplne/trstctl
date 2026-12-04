@@ -209,7 +209,7 @@ func (p *PGStore) ListBreakGlassGrants(ctx context.Context, tenantID string, lim
 
 const breakGlassSelect = `SELECT id, tenant_id::text, operator_id, operator_email, reason,
 	requested_at, expires_at, consented_at, consented_by, denied_at, denied_by, revoked_at, use_count,
-	consented_at_2, COALESCE(consented_by_2, '')
+	consented_at_2, COALESCE(consented_by_2, ''), consented_by_email, consented_by_2_email
 	FROM provider_breakglass_grants`
 
 func scanProviderTenant(row pgx.Row) (Tenant, error) {
@@ -227,7 +227,7 @@ func scanBreakGlassGrant(row pgx.Row) (BreakGlassGrant, error) {
 	var consentedAt, deniedAt, revokedAt, secondConsentedAt *time.Time
 	if err := row.Scan(&g.ID, &g.TenantID, &g.OperatorID, &g.OperatorEmail, &g.Reason,
 		&g.RequestedAt, &g.ExpiresAt, &consentedAt, &g.ConsentedBy, &deniedAt, &g.DeniedBy,
-		&revokedAt, &g.UseCount, &secondConsentedAt, &g.SecondConsentedBy); err != nil {
+		&revokedAt, &g.UseCount, &secondConsentedAt, &g.SecondConsentedBy, &g.ConsentedByEmail, &g.SecondConsentedByEmail); err != nil {
 		return BreakGlassGrant{}, err
 	}
 	if consentedAt != nil {

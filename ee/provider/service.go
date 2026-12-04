@@ -791,18 +791,25 @@ func (s *Service) consentBreakGlassFenced(ctx context.Context, actor Operator, t
 	// M0018: without Provider SCIM one person can sign in under two raw subjects (a
 	// SAML subject and an OIDC sub). The requester's directory identity is its login
 	// e-mail, so an approver presenting the same e-mail is the requester.
-	if e := strings.ToLower(strings.TrimSpace(actor.Email)); e != "" && e == strings.ToLower(strings.TrimSpace(grant.OperatorEmail)) {
+	approverEmail := strings.ToLower(strings.TrimSpace(actor.Email))
+	if e := approverEmail; e != "" && e == strings.ToLower(strings.TrimSpace(grant.OperatorEmail)) {
 		return BreakGlassGrant{}, ErrBreakGlassConsentByRequester
 	}
 	if grant.State(now) == GrantPending {
 		grant.ConsentedAt = now
 		grant.ConsentedBy = subject
+		grant.ConsentedByEmail = approverEmail
 	} else { // GrantAwaitingCoConsent
 		if subject == grant.ConsentedBy {
 			return BreakGlassGrant{}, ErrBreakGlassConsentNotDistinct
 		}
+		// M0018: the same person signing in by another method is not a second approver.
+		if approverEmail != "" && approverEmail == strings.ToLower(strings.TrimSpace(grant.ConsentedByEmail)) {
+			return BreakGlassGrant{}, ErrBreakGlassConsentNotDistinct
+		}
 		grant.SecondConsentedAt = now
 		grant.SecondConsentedBy = subject
+		grant.SecondConsentedByEmail = approverEmail
 	}
 	if s.mutations != nil {
 		canonical, emitErr := s.emit(ctx, AuditBreakGlassConsented, grant.TenantID, AuthorityEvent{Grant: &grant,

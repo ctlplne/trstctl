@@ -355,6 +355,8 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		licensedPrivacyRule("/break_glass_grant/reason", events.PrivacyFieldFreeTextClear),
 		licensedPrivacyRule("/break_glass_grant/consented_by", events.PrivacyFieldIdentityExact),
 		licensedPrivacyRule("/break_glass_grant/second_consented_by", events.PrivacyFieldIdentityExact),
+		licensedPrivacyRule("/break_glass_grant/consented_by_email", events.PrivacyFieldIdentityExact),
+		licensedPrivacyRule("/break_glass_grant/second_consented_by_email", events.PrivacyFieldIdentityExact),
 		licensedPrivacyRule("/break_glass_grant/denied_by", events.PrivacyFieldIdentityExact),
 	)
 	breakGlassAccessPolicy := providerPolicy[providerBreakGlassAccessAuthorityPayload](
@@ -363,6 +365,8 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		licensedPrivacyRule("/break_glass_grant/reason", events.PrivacyFieldFreeTextClear),
 		licensedPrivacyRule("/break_glass_grant/consented_by", events.PrivacyFieldIdentityExact),
 		licensedPrivacyRule("/break_glass_grant/second_consented_by", events.PrivacyFieldIdentityExact),
+		licensedPrivacyRule("/break_glass_grant/consented_by_email", events.PrivacyFieldIdentityExact),
+		licensedPrivacyRule("/break_glass_grant/second_consented_by_email", events.PrivacyFieldIdentityExact),
 		licensedPrivacyRule("/break_glass_grant/denied_by", events.PrivacyFieldIdentityExact),
 	)
 	// A90: a role definition names its author; the name and permissions are

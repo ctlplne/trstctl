@@ -1203,18 +1203,20 @@ func applyAuthorityEventTx(ctx context.Context, tx pgx.Tx, event eventspec.Event
 		_, err := tx.Exec(ctx, `INSERT INTO provider_breakglass_grants
 			(id, tenant_id, operator_id, operator_email, reason, requested_at, expires_at,
 			 consented_at, consented_by, denied_at, denied_by, revoked_at, use_count,
-			 consented_at_2, consented_by_2)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, ''))
+			 consented_at_2, consented_by_2, consented_by_email, consented_by_2_email)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, ''), $16, $17)
 			ON CONFLICT (id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id,
 			operator_id = EXCLUDED.operator_id, operator_email = EXCLUDED.operator_email,
 			reason = EXCLUDED.reason, requested_at = EXCLUDED.requested_at, expires_at = EXCLUDED.expires_at,
 			consented_at = EXCLUDED.consented_at, consented_by = EXCLUDED.consented_by,
 			denied_at = EXCLUDED.denied_at, denied_by = EXCLUDED.denied_by,
 			revoked_at = EXCLUDED.revoked_at, use_count = EXCLUDED.use_count,
-			consented_at_2 = EXCLUDED.consented_at_2, consented_by_2 = EXCLUDED.consented_by_2`,
+			consented_at_2 = EXCLUDED.consented_at_2, consented_by_2 = EXCLUDED.consented_by_2,
+			consented_by_email = EXCLUDED.consented_by_email, consented_by_2_email = EXCLUDED.consented_by_2_email`,
 			g.ID, g.TenantID, g.OperatorID, g.OperatorEmail, g.Reason, g.RequestedAt.UTC(), g.ExpiresAt.UTC(),
 			nullTime(g.ConsentedAt), g.ConsentedBy, nullTime(g.DeniedAt), g.DeniedBy,
-			nullTime(g.RevokedAt), g.UseCount, nullTime(g.SecondConsentedAt), g.SecondConsentedBy)
+			nullTime(g.RevokedAt), g.UseCount, nullTime(g.SecondConsentedAt), g.SecondConsentedBy,
+			g.ConsentedByEmail, g.SecondConsentedByEmail)
 		return err
 	}
 	if operation, ok := delegationOperationForEvent(event.Type); ok && payload.Audit.OperatorID != "" && event.TenantID != providerAuthorityTenant {

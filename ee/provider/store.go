@@ -166,16 +166,20 @@ type BreakGlassGrant struct {
 	ExpiresAt     time.Time `json:"expires_at"`
 	ConsentedAt   time.Time `json:"consented_at,omitempty"`
 	ConsentedBy   string    `json:"consented_by,omitempty"`
+	// ConsentedByEmail and SecondConsentedByEmail are the sign-in e-mails the
+	// approvers presented (M0018), so two raw subjects of one person are caught.
+	ConsentedByEmail string `json:"consented_by_email,omitempty"`
 	// SecondConsentedAt/By is the co-approver's consent (L4 dual consent). A
 	// grant is active only once BOTH are set, and the two approvers must be
 	// distinct operators, neither of them the requester — otherwise two-person
 	// control is a formality one person can satisfy alone.
-	SecondConsentedAt time.Time `json:"second_consented_at,omitempty"`
-	SecondConsentedBy string    `json:"second_consented_by,omitempty"`
-	DeniedAt          time.Time `json:"denied_at,omitempty"`
-	DeniedBy          string    `json:"denied_by,omitempty"`
-	RevokedAt         time.Time `json:"revoked_at,omitempty"`
-	UseCount          int       `json:"use_count"`
+	SecondConsentedAt      time.Time `json:"second_consented_at,omitempty"`
+	SecondConsentedBy      string    `json:"second_consented_by,omitempty"`
+	SecondConsentedByEmail string    `json:"second_consented_by_email,omitempty"`
+	DeniedAt               time.Time `json:"denied_at,omitempty"`
+	DeniedBy               string    `json:"denied_by,omitempty"`
+	RevokedAt              time.Time `json:"revoked_at,omitempty"`
+	UseCount               int       `json:"use_count"`
 }
 
 // BreakGlassGrantView is a stored grant with its state derived at read time.
