@@ -44,6 +44,17 @@ func reportHostCryptoInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	}
 }
 
+// startHostCryptoInventory runs the host-crypto inventory off the start-up
+// path and returns a channel closed when it ends (C0417).
+func startHostCryptoInventory(ctx context.Context, run func(context.Context)) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	return done
+}
+
 func reportKeystoreInventory(ctx context.Context, a *agent.Agent, ch agent.ChannelClient, paths []string, passwordFile string) error {
 	passwords, err := readKeystorePasswords(passwordFile)
 	if err != nil {

@@ -154,7 +154,7 @@ func parsePorts(raw string) ([]uint16, error) {
 	return ports, nil
 }
 
-func reportObservations(ctx context.Context, a *agent.Agent, ch agent.ChannelClient, iface string, agg *observe.Aggregate, stats observe.Stats) error {
+func reportObservations(ctx context.Context, a inventoryReporter, ch agent.ChannelClient, iface string, agg *observe.Aggregate, stats observe.Stats) error {
 	items, dropped := agg.Changed()
 	if len(items) == 0 {
 		return nil
