@@ -38,11 +38,12 @@ func (p *PGStore) collectResources(ctx context.Context, tenantID string, previou
 				counts[usage.MeterTenants] = 1
 				for meter, value := range counts {
 					if _, err := tx.Exec(ctx, `INSERT INTO provider_usage_meters
-						(tenant_id,meter,period_start,kind,value)
-						VALUES ($1,$2,$3,'gauge',$4)
+						(tenant_id,meter,period_start,kind,value,peak,sampled_at)
+						VALUES ($1,$2,$3,'gauge',$4,$4,$5)
 						ON CONFLICT (tenant_id,meter,period_start) DO UPDATE
-						SET kind='gauge',value=EXCLUDED.value,updated_at=now()`,
-						tenantID, meter, PeriodStart(next.at), value); err != nil {
+						SET kind='gauge',value=EXCLUDED.value,sampled_at=EXCLUDED.sampled_at,updated_at=now(),
+						peak=GREATEST(COALESCE(provider_usage_meters.peak,provider_usage_meters.value),EXCLUDED.value)`,
+						tenantID, meter, PeriodStart(next.at), value, next.at); err != nil {
 						return err
 					}
 				}

@@ -81,17 +81,19 @@ func addCounterRows(ctx context.Context, tx pgx.Tx, deltas []CounterDelta) error
 	return nil
 }
 
-// SetGauge overwrites. A gauge is a level, not a delta.
+// SetGauge records the latest sample and keeps the hour's highest one beside
+// it (C0207). A gauge is a level, not a delta.
 func (p *PGStore) SetGauge(ctx context.Context, tenantID, meter string, period time.Time, value int64) error {
 	if p == nil || p.store == nil {
 		return nil
 	}
 	return p.tx(ctx, tenantID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO provider_usage_meters (tenant_id, meter, period_start, kind, value)
-			 VALUES ($1, $2, $3, 'gauge', $4)
+			`INSERT INTO provider_usage_meters (tenant_id, meter, period_start, kind, value, peak, sampled_at)
+			 VALUES ($1, $2, $3, 'gauge', $4, $4, clock_timestamp())
 			 ON CONFLICT (tenant_id, meter, period_start)
-			 DO UPDATE SET value = EXCLUDED.value, kind = 'gauge', updated_at = now()`,
+			 DO UPDATE SET value = EXCLUDED.value, kind = 'gauge', sampled_at = EXCLUDED.sampled_at, updated_at = now(),
+			   peak = GREATEST(COALESCE(provider_usage_meters.peak, provider_usage_meters.value), EXCLUDED.value)`,
 			tenantID, meter, period, value); err != nil {
 			return err
 		}
@@ -211,7 +213,8 @@ func (p *PGStore) Query(ctx context.Context, from, to time.Time, tenantID string
 	}
 	err := p.tx(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT tenant_id::text, meter, kind, period_start, value
+			`SELECT tenant_id::text, meter, kind, period_start,
+			        CASE WHEN kind = 'gauge' THEN COALESCE(peak, value) ELSE value END, value, sampled_at
 			   FROM provider_usage_meters
 			  WHERE period_start >= $1 AND period_start < $2 AND ($3 = '' OR tenant_id::text = $3)
 			  ORDER BY period_start, meter`, from, to, tenantID)
@@ -221,8 +224,12 @@ func (p *PGStore) Query(ctx context.Context, from, to time.Time, tenantID string
 		defer rows.Close()
 		for rows.Next() {
 			var r UsageRecord
-			if err := rows.Scan(&r.TenantID, &r.Meter, &r.Kind, &r.PeriodStart, &r.Value); err != nil {
+			var sampledAt *time.Time
+			if err := rows.Scan(&r.TenantID, &r.Meter, &r.Kind, &r.PeriodStart, &r.Value, &r.Closing, &sampledAt); err != nil {
 				return err
+			}
+			if sampledAt != nil && r.Kind == KindGauge {
+				r.SampledAt = sampledAt.UTC()
 			}
 			r.PeriodEnd = r.PeriodStart.Add(time.Hour)
 			out = append(out, r)
@@ -311,7 +318,7 @@ func (p *PGStore) GaugeAt(ctx context.Context, tenantID, meter string, at time.T
 				WHERE tenant_id = $1 AND first_seen_at < $2 AND (offboarded_at IS NULL OR offboarded_at >= $2)`, tenantID, at).Scan(&out.Count); err != nil {
 				return err
 			}
-			out.Checked, out.Source = true, "agent lifecycle receipts (first heartbeat or renewal before the period end, not offboarded before it)"
+			out.Checked, out.Source = true, "agent lifecycle receipts (first heartbeat or renewal before the recount instant, not offboarded before it)"
 		case usage.MeterSecretsStored:
 			var application, credentials int64
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM (
@@ -326,7 +333,7 @@ func (p *PGStore) GaugeAt(ctx context.Context, tenantID, meter string, at time.T
 			}
 			out.Count = application + credentials
 			if credentials == 0 {
-				out.Checked, out.Source = true, "application-secret mutation receipts (latest create/rotate/recover/delete per name before the period end)"
+				out.Checked, out.Source = true, "application-secret mutation receipts (latest create/rotate/recover/delete per name before the recount instant)"
 			} else {
 				out.Note = fmt.Sprintf("application secrets recount from mutation receipts (%d); the %d connector credential(s) have no event history and are counted from their live table, so this meter is not vouched for as independent", application, credentials)
 			}

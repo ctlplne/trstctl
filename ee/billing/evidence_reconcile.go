@@ -113,13 +113,26 @@ func ReconcileEvidence(ctx context.Context, rec EvidenceReconciler, p EvidencePe
 			Note: "no independent event source for this meter; the metered value stands alone",
 		}
 		if gauges != nil {
-			// A91: a gauge is a stock at the period's end; recount it there.
-			recount, err := gauges.GaugeAt(ctx, p.CustomerID, l.Meter, p.End)
+			// A91: a gauge is a stock; recount it. C0207: the billed line is
+			// the period's peak, and what the history can vouch for is the
+			// closing sample at the instant it was taken, so a change between
+			// that sample and the period end is not a divergence. A bucket
+			// with no recorded instant is recounted at the period end.
+			at, metered := p.End, l.Value
+			if !l.closingAt.IsZero() {
+				at, metered = l.closingAt, l.closing
+			}
+			recount, err := gauges.GaugeAt(ctx, p.CustomerID, l.Meter, at)
 			if err != nil {
 				return nil, fmt.Errorf("billing: recount %s: %w", l.Meter, err)
 			}
+			line.Metered = metered
 			line.EventHistory, line.Checked, line.Source, line.Note = recount.Count, recount.Checked, recount.Source, recount.Note
-			line.Matches = recount.Checked && recount.Count == l.Value
+			line.Matches = recount.Checked && recount.Count == metered
+			if !l.closingAt.IsZero() && recount.Checked {
+				line.Note = fmt.Sprintf("the billed value is the period's peak (%d); the recount checks the closing sample taken at %s",
+					l.Value, l.closingAt.UTC().Format(time.RFC3339))
+			}
 		}
 		out = append(out, line)
 	}

@@ -80,6 +80,10 @@ func (m *MemStore) SetGauge(_ context.Context, tenantID, meter string, period ti
 	}
 	period = PeriodStart(period)
 	k := recordKey{tenant: tenantID, meter: meter, period: period}
+	peak := value
+	if prior, ok := m.records[k]; ok && prior.Kind == KindGauge && prior.Value > peak {
+		peak = prior.Value
+	}
 	m.records[k] = &UsageRecord{
 		TenantID:    tenantID,
 		TenantSlug:  m.slugLocked(tenantID),
@@ -87,8 +91,10 @@ func (m *MemStore) SetGauge(_ context.Context, tenantID, meter string, period ti
 		Kind:        KindGauge,
 		PeriodStart: period,
 		PeriodEnd:   period.Add(Period),
-		Value:       value,
+		Value:       peak,
 		Unit:        MeterUnit(meter),
+		Closing:     value,
+		SampledAt:   time.Now().UTC(),
 	}
 	return nil
 }

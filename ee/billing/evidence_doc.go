@@ -66,6 +66,10 @@ type EvidenceLine struct {
 	Meter string `json:"meter"`
 	Kind  string `json:"kind"`
 	Value int64  `json:"value"`
+	// A gauge line's Value is the period's peak. closing is the period's last
+	// sample and closingAt its instant, which is what reconciliation recounts.
+	closing   int64
+	closingAt time.Time
 }
 
 const evidenceGuidance = "This document states its own completeness. Read `signable` before the " +
@@ -84,6 +88,7 @@ const evidenceGuidance = "This document states its own completeness. Read `signa
 // assembles the numbers and the coverage verdict.
 func BuildEvidence(p EvidencePeriod, c Coverage, records []UsageRecord, now time.Time) EvidenceDocument {
 	totals := map[string]*EvidenceLine{}
+	latest := map[string]time.Time{}
 	for _, r := range records {
 		if r.TenantID != p.CustomerID {
 			continue
@@ -96,10 +101,17 @@ func BuildEvidence(p EvidencePeriod, c Coverage, records []UsageRecord, now time
 			line = &EvidenceLine{Meter: r.Meter, Kind: r.Kind}
 			totals[r.Meter] = line
 		}
-		// Counters sum; a gauge is a level and takes the latest value rather
-		// than accumulating, or the total would be meaningless.
+		// Counters sum. A gauge is a level: the line is the period's peak, so
+		// a dip near the period end cannot lower it (C0207), and the latest
+		// bucket's closing sample is kept for the recount.
 		if r.Kind == "gauge" {
-			line.Value = r.Value
+			if !ok || r.Value > line.Value {
+				line.Value = r.Value
+			}
+			if !ok || !r.PeriodStart.Before(latest[r.Meter]) {
+				latest[r.Meter] = r.PeriodStart
+				line.closing, line.closingAt = r.Closing, r.SampledAt
+			}
 			continue
 		}
 		line.Value += r.Value

@@ -56,8 +56,14 @@ type UsageRecord struct {
 	Kind        string    `json:"kind"`
 	PeriodStart time.Time `json:"period_start"`
 	PeriodEnd   time.Time `json:"period_end"`
-	Value       int64     `json:"value"`
-	Unit        string    `json:"unit"`
+	// Value is a counter's total for the bucket, or a gauge's highest sample
+	// in it (C0207).
+	Value int64  `json:"value"`
+	Unit  string `json:"unit"`
+	// Closing is a gauge bucket's latest sample and SampledAt the instant it
+	// was taken; SampledAt is zero where the store did not record it.
+	Closing   int64     `json:"-"`
+	SampledAt time.Time `json:"-"`
 }
 
 type CounterDelta struct {
