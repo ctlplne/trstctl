@@ -73,10 +73,11 @@ func TestAgentInventoryRejectsPoisonBatchBeforeAnyDiscoveryEvent(t *testing.T) {
 	client := transport.NewAgentClient(conn)
 	registerInventoryAgent(t, client)
 	before := servedEventCount(t, h, projections.EventDiscoverySourceUpserted)
+	// A batch with nothing valid is refused whole, before any event.
 	for _, findings := range [][]transport.InventoryFinding{
-		{{Kind: "api_key", Ref: "service-a", Fingerprint: "fp", Provenance: "first"},
-			{Kind: "api_key", Ref: "service-a", Fingerprint: "fp", Provenance: "changed"}},
 		{{Kind: "api_key", Ref: strings.Repeat("r", 1025), Fingerprint: "fp"}},
+		{{Kind: "api_key", Ref: strings.Repeat("r", 1025), Fingerprint: "fp"},
+			{Kind: "api_key", Ref: strings.Repeat("s", 1025), Fingerprint: "fp"}},
 	} {
 		_, err := client.ReportInventory(t.Context(), &transport.InventoryRequest{SourceKind: "filesystem", Findings: findings})
 		if status.Code(err) != codes.InvalidArgument {
@@ -88,6 +89,15 @@ func TestAgentInventoryRejectsPoisonBatchBeforeAnyDiscoveryEvent(t *testing.T) {
 	}
 	if _, err := client.ReportInventory(t.Context(), &transport.InventoryRequest{SourceKind: "filesystem", Findings: []transport.InventoryFinding{{Kind: "api_key", Ref: "service-a", Fingerprint: "fp"}}}); err != nil {
 		t.Fatalf("valid inventory after rejection: %v", err)
+	}
+	// C0258: a repeated key in an otherwise valid batch is refused on its own;
+	// the first one is recorded.
+	resp, err := client.ReportInventory(t.Context(), &transport.InventoryRequest{SourceKind: "filesystem", Findings: []transport.InventoryFinding{
+		{Kind: "api_key", Ref: "service-b", Fingerprint: "fp", Provenance: "first"},
+		{Kind: "api_key", Ref: "service-b", Fingerprint: "fp", Provenance: "changed"},
+	}})
+	if err != nil || resp.Recorded != 1 || resp.Rejected != 1 {
+		t.Fatalf("mixed inventory = %+v, %v; want 1 recorded and 1 rejected", resp, err)
 	}
 }
 

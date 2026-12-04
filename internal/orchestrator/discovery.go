@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1086,11 +1087,13 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 	if len(sourceKind) > discovery.MaxFindingKindBytes {
 		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 	}
-	// Preflight the complete batch before source/run events. A late invalid or
-	// repeated natural key would otherwise leave a partial run and an invalid
-	// event that stalls projection tails across tenants.
+	// Preflight the batch before source/run events so an invalid event never
+	// reaches the log. C0258: an oversized, invalid or repeated finding is
+	// refused and counted on its own; the other findings are still recorded.
 	seen := make(map[string]bool, len(findings))
-	for _, finding := range findings {
+	refused := make([]bool, len(findings))
+	valid := 0
+	for i, finding := range findings {
 		finding.Kind = strings.TrimSpace(finding.Kind)
 		finding.Ref = strings.TrimSpace(finding.Ref)
 		if finding.Kind == "" || finding.Ref == "" {
@@ -1100,13 +1103,21 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 			finding.Provenance = sourceKind + ":" + finding.Ref
 		}
 		if err := validateDiscoveryFinding(finding); err != nil {
-			return store.DiscoveryRun{}, 0, 0, err
+			refused[i] = true
+			continue
 		}
 		key := finding.Kind + "\x00" + finding.Ref + "\x00" + finding.Fingerprint
 		if seen[key] {
-			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
+			refused[i] = true
+			continue
 		}
 		seen[key] = true
+		valid++
+	}
+	// A batch whose every named finding is refused is refused whole, before any
+	// event, as before C0258: there is nothing in it to record.
+	if valid == 0 && slices.Contains(refused, true) {
+		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 	}
 	sourceID := uuid.NewSHA1(agentInventorySourceNamespace, []byte(tenantID+"\x00"+agentName+"\x00"+sourceKind)).String()
 	sourceName := sourcecatalog.AgentSourcePrefix + agentName + ":" + sourceKind
@@ -1137,10 +1148,10 @@ func (o *Orchestrator) RecordAgentInventory(ctx context.Context, tenantID, agent
 	}
 
 	recorded, rejected := 0, 0
-	for _, f := range findings {
+	for i, f := range findings {
 		f.Kind = strings.TrimSpace(f.Kind)
 		f.Ref = strings.TrimSpace(f.Ref)
-		if f.Kind == "" || f.Ref == "" {
+		if f.Kind == "" || f.Ref == "" || refused[i] {
 			rejected++
 			continue
 		}
