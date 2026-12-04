@@ -172,11 +172,16 @@ func (s *Store) NewSourceUses(ctx context.Context, tenantID, action string, sinc
 	}
 	var out []NewSourceUse
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// One candidate per credential and UTC day, the earliest: the detector
+		// names a finding by that pair, so further rows of the same pair cannot
+		// yield another finding and must not fill the page (C0217).
 		rows, err := tx.Query(ctx, `
-			SELECT w.credential_id, coalesce(u.principal, ''), w.source, w.window_start, w.max_count, src.days_seen,
+			SELECT credential_id, principal, source, window_start, max_count, days_seen, normal FROM (
+			SELECT DISTINCT ON (w.credential_id, (w.window_start AT TIME ZONE 'UTC')::date)
+			       w.credential_id, coalesce(u.principal, '') AS principal, w.source, w.window_start, w.max_count, src.days_seen,
 			       array(SELECT o.source FROM credential_usage_sources o
 			              WHERE o.tenant_id = w.tenant_id AND o.kind = w.kind AND o.credential_id = w.credential_id
-			                AND o.days_seen >= $4 ORDER BY o.source)
+			                AND o.days_seen >= $4 ORDER BY o.source) AS normal
 			  FROM credential_usage_windows w
 			  JOIN credential_usage_sources src ON src.tenant_id = w.tenant_id AND src.kind = w.kind
 			   AND src.credential_id = w.credential_id AND src.source_kind = 'network' AND src.source = w.source
@@ -186,7 +191,8 @@ func (s *Store) NewSourceUses(ctx context.Context, tenantID, action string, sinc
 			   AND EXISTS (SELECT 1 FROM credential_usage_sources o
 			                WHERE o.tenant_id = w.tenant_id AND o.kind = w.kind AND o.credential_id = w.credential_id
 			                  AND o.source <> w.source AND o.days_seen >= $4)
-			 ORDER BY w.window_start, w.credential_id, w.source
+			 ORDER BY w.credential_id, (w.window_start AT TIME ZONE 'UTC')::date, w.window_start, w.source) c
+			 ORDER BY window_start, credential_id, source
 			 LIMIT $5`, tenantID, action, since, normalDays, limit)
 		if err != nil {
 			return err
@@ -236,6 +242,8 @@ func (s *Store) UsageBursts(ctx context.Context, tenantID, action string, since 
 			       AND window_start >= $3::timestamptz - $6::double precision * interval '1 second'
 			     GROUP BY credential_id, window_start)
 			SELECT credential_id, principal, top_source, window_start, total, baseline FROM (
+			SELECT DISTINCT ON (credential_id, (window_start AT TIME ZONE 'UTC')::date)
+			       credential_id, principal, top_source, window_start, total, baseline FROM (
 			    SELECT h.credential_id, coalesce(u.principal, '') AS principal, h.top_source, h.window_start, h.total,
 			           coalesce((SELECT max(p.total) FROM hourly p
 			                      WHERE p.credential_id = h.credential_id
@@ -245,6 +253,7 @@ func (s *Store) UsageBursts(ctx context.Context, tenantID, action string, since 
 			      LEFT JOIN credential_usage u ON u.tenant_id = $1 AND u.kind = 'api_token' AND u.credential_id = h.credential_id
 			     WHERE h.window_start >= $3) c
 			 WHERE total >= greatest($4::integer, $5::integer * baseline)
+			 ORDER BY credential_id, (window_start AT TIME ZONE 'UTC')::date, window_start) d
 			 ORDER BY window_start, credential_id, top_source
 			 LIMIT $7`, tenantID, action, since, floor, factor, lookback.Seconds(), limit)
 		if err != nil {

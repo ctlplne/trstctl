@@ -3774,6 +3774,7 @@
 
 
 
+- **Misuse detection reads one candidate per token and day (C0217).** A token that leases from many new networks, or bursts in several hours, no longer fills the detector's page of candidates, so another token's deviation in the same window is still found and alerted.
 - **A configuration-disabled ACME external account credential cannot be rotated (C0372).** Rotation used to create an active successor from a credential the deployment had disabled in `protocols.acme_eab`; it is now refused, so configuration stays the floor for external-account enrollment.
 - **KMIP key release and signing work with audit on (N0039 follow-up).** The audit events for a released key, a signature and a refused operation now have privacy policies, so the event log accepts them; without them a wrapped or plain Get and a Sign were refused in a served deployment.
 - **Bootstrap tokens expire (C0193).** `trstctl token create` now gives the token the deployment's API token lifetime limit (`auth.api_tokens.max_lifetime`, 90 days unless set) and takes `--expires-in` for a shorter one; a longer lifetime is refused. Tokens minted earlier keep no expiry: revoke and re-mint them.
