@@ -193,8 +193,10 @@ function authorize(url, res) {
 
   cleanupExpiredLoginChallenges();
   if (!tenantUsers.length) return json(res, 503, { error: "temporarily_unavailable", error_description: "local evaluator users are not provisioned" });
-  if (loginChallenges.size >= maxLoginChallenges) {
-    return json(res, 503, { error: "temporarily_unavailable" });
+  // N0304: a full map drops its oldest challenge (Map keeps insertion order)
+  // instead of refusing new sign-ins until the entries expire.
+  while (loginChallenges.size >= maxLoginChallenges) {
+    loginChallenges.delete(loginChallenges.keys().next().value);
   }
   const challenge = randomBytes(32).toString("base64url");
   loginChallenges.set(challenge, {
