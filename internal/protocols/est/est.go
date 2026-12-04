@@ -537,6 +537,10 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 		idem := r.Header.Get("Idempotency-Key")
 		if idem == "" {
 			idem = estFallbackIdempotencyKey(opType, csrDER)
+		} else {
+			// A client-chosen key lives in its own namespace so it cannot
+			// name another protocol's issuance key (C0457).
+			idem = "est-client:" + idem
 		}
 		return s.serverKeygen.ServerKeygen(ctx, csrDER, s.profile, opType, idem)
 	})

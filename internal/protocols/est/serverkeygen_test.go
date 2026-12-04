@@ -98,7 +98,7 @@ func TestServerKeygenEnabledReturnsCertAndEnvelopedKeyWithoutSecretAudit(t *test
 	if keygen.calls != 1 {
 		t.Fatalf("serverkeygen calls = %d, want 1", keygen.calls)
 	}
-	if !bytes.Equal(keygen.gotCSR, csrDER) || keygen.gotProfile != "iot" || keygen.gotProto != "est-serverkeygen" || keygen.gotIdem != "idem-serverkeygen-1" {
+	if !bytes.Equal(keygen.gotCSR, csrDER) || keygen.gotProfile != "iot" || keygen.gotProto != "est-serverkeygen" || keygen.gotIdem != "est-client:idem-serverkeygen-1" {
 		t.Fatalf("serverkeygen signer request = csr:%t profile:%q proto:%q idem:%q", bytes.Equal(keygen.gotCSR, csrDER), keygen.gotProfile, keygen.gotProto, keygen.gotIdem)
 	}
 
