@@ -2112,6 +2112,17 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 			}
 			if err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
+				if pl.Approval != nil {
+					// N0218: a start whose approval was consumed by a different
+					// event lost the race; its retained event must not queue jobs.
+					request, err := o.store.GetOperationApprovalTx(ctx, tx, ev.TenantID, pl.Approval.RequestID)
+					if err != nil && !errors.Is(err, store.ErrApprovalRequestNotFound) {
+						return err
+					}
+					if err == nil && request.Status == store.ApprovalStatusConsumed && request.ConsumedEventID != ev.ID {
+						return nil
+					}
+				}
 				for _, reissue := range pl.Reissues {
 					if reissue.RunID == "" || reissue.AssetID == "" {
 						return fmt.Errorf("orchestrator: reconcile %s (seq %d): reissue requires run_id and asset_id", ev.Type, ev.Sequence)

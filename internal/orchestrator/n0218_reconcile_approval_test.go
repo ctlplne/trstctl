@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package orchestrator_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// N0218: a retained start event whose approval was consumed by another event
+// must not be healed into outbox jobs.
+func TestN0218ReconcileSkipsStartWhoseApprovalWentToAnotherEvent(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	const runID, assetID, requestID = "n0218-run", "n0218-asset", "22222222-2222-4222-8222-222222222222"
+	now := time.Now().UTC()
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.ApplyOperationApprovalRequestedTx(ctx, tx, store.OperationApprovalRequest{
+			ID: requestID, TenantID: tenantA, IntentDigest: "digest", ResourceKind: "pqc", ResourceID: "r",
+			Action: "start", Requester: "alice", RequiredApprovals: 1, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SystemPool().Exec(ctx, `UPDATE operation_approval_requests
+		SET status='consumed', consumed_at=now(), consumed_event_id=$2 WHERE tenant_id=$1 AND id=$3`,
+		tenantA, "00000000-0000-4000-8000-0000000000aa", requestID); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(projections.LicensedCryptoMigrationStarted{
+		RunID: runID, AssetIDs: []string{assetID}, Queued: 1,
+		Reissues: []projections.LicensedCryptoMigrationReissue{{RunID: runID, AssetID: assetID, Kind: "certificate-key"}},
+		Approval: &store.OperationApprovalUse{RequestID: requestID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := openLogWithOptions(t, events.WithAppendAdmission(func(ctx context.Context, event events.Event,
+		publish func(context.Context) (events.Event, error),
+	) (events.Event, error) {
+		if event.Type != projections.EventLicensedCryptoMigrationStarted || !bytes.Equal(event.Data, data) {
+			return events.Event{}, errors.New("unexpected fixture event")
+		}
+		return publish(ctx)
+	}))
+	if _, err := log.Append(ctx, events.Event{Type: projections.EventLicensedCryptoMigrationStarted, TenantID: tenantA, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.NewOrchestrator(log, s, orchestrator.NewOutbox(s))
+	healed, err := orch.ReconcileOutbox(ctx, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key := "licensed-crypto-migration:" + runID + ":" + assetID; healed != 0 || countOutbox(t, ctx, s.SystemPool(), tenantA, key) != 0 {
+		t.Fatalf("healed=%d, want 0 for a start that lost its approval", healed)
+	}
+}
