@@ -400,10 +400,30 @@ func (a *servedACMEDNS01Automation) CheckDNS01CAA(ctx context.Context, tenantID,
 		return err
 	}
 	cfg, err := a.selectProviderConfig(ctx, tenantID, domain)
-	if err != nil {
+	if err == nil {
+		return a.enforceLiveCAA(ctx, domain, cfg)
+	}
+	if !errors.Is(err, acme.ErrNoDNS01ProviderConfig) {
 		return err
 	}
-	return a.enforceLiveCAA(ctx, domain, cfg)
+	// The managed domain allows only other methods (for example dns-persist-01
+	// alone), so no dns-01 config is selectable. The CAA policy still applies
+	// (M0084): enforce the issuer of every most-specific config that covers the
+	// name, whatever methods it allows.
+	configs, listErr := a.store.ListACMEDNS01ProviderConfigs(ctx, tenantID)
+	if listErr != nil {
+		return listErr
+	}
+	wildcard := acme.IsWildcard(domain)
+	for _, c := range mostSpecificDNS01ProviderConfigs(configs, domain) {
+		if wildcard && !c.AllowWildcards {
+			continue
+		}
+		if err := a.enforceLiveCAA(ctx, domain, c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *servedACMEDNS01Automation) enforceLiveCAA(ctx context.Context, domain string, cfg store.ACMEDNS01ProviderConfig) error {
