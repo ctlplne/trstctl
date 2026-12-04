@@ -2038,3 +2038,5 @@ web sign-in from the template table. Request the session from the privileged ses
 save for it. The dialog requests every gateway session type the same way.
 
 The generic migration pause, resume and rollback routes refuse a run an incident owns, resuming a legacy fleet-reissuance run needs `certs:issue`, a sandbox rehearsal run needs `connectors:write` and its ABAC check, a PAM target of any type that names an account secret needs `secrets:read` on it, and a signed post-quantum campaign closure names the authenticated subject.
+
+PAM bypass detection anchors its sshd match to the start of the log line and fails the run, with a count, when acceptance lines cannot be read (C0402); privileged-account discovery hides only principals trstctl issued, not any account that starts with the provider prefix (N0177); and revoking a contained SQL Server user scrambles its password before ending its sessions (N0182).

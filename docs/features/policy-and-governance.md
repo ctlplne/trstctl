@@ -1606,3 +1606,5 @@ fixtures still owe final-image relay/provider replay; live vendor accounts are
 separate qualification inputs. See [configuration](../configuration.md#named-ticket-intake-schedules).
 
 An access bundle standing approval approves a session only while its granter is an active member who may still approve access.
+
+The XREC store inventory view admits a certificate to an internal CA's jurisdiction only when the CA's key signed it, and a duplicate issuer and serial no longer aborts the whole round (N0048). A privacy-retention pass keeps going past a tenant whose retention command fails and reports the errors together (N0215). A notification outbox lane that failed and never recovered is forgotten after 24 hours (C0438).

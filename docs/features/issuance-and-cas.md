@@ -1486,4 +1486,10 @@ Signing a subordinate CA from a CSR, under a ceremony or a standing approval, is
 
 An issuance request past its `expires_at` cannot be approved or prepared, and a ServiceNow intake schedule on a status-deciding table needs `certs:issue` to configure (C0437, N0026).
 
+A break-glass CA rotation carries every name constraint and custom-OID extended key usage of the predecessor, and a cross-certificate keeps a custom-OID-only CA restricted and marks excluded, IP, email and URI constraints critical (C0476, C0477).
+
+A ServiceNow intake schedule resolves the requester to the reference's `.email`, and an approval read can carry the mapped subject and profile so a decision binds to the content it was opened with (C0164, N0283).
+
 Issuance-request decision reasons have control characters replaced and the ticket note marker neutralized, so a reason cannot make the ticket work note fail or spoof it.
+
+An external CA's answer to an unprofiled request must be a non-CA leaf that binds the request's public key (N0119); the result wait backs off from 10 ms to 1 s instead of polling at a fixed 10 ms (N0120); and a requested DNS name with a comma, space or control character is refused before it reaches Vault PKI or Sectigo (N0122).

@@ -343,6 +343,8 @@ page (**Promote or restore**) for `secrets:write` holders.
 
 ### Migrating from another system (A243)
 
+A permission whose environment is not already in the project, or whose subject is over 256 bytes, is held for review rather than translated (N0241).
+
 A migration run moves an export into a project and lets the old system keep
 writing those secrets until their consumers have moved. It reads common formats,
 not products: dotenv, JSON and YAML, one file per environment (and, optionally,
@@ -570,7 +572,7 @@ certificates natively, for a public key you bring (`/api/v1/ssh/certificates`).
 The control plane mounts the lease lifecycle when `secrets.enable_api` is on and
 `secret_integrations.dynamic_providers` supplies tenant-bound endpoints, allowed roles,
 maximum TTLs, egress policy, and `file:`/`secret://` credential references
-(`buildRunDeps` wires the registry). A `postgresql`, `mysql` or `aws-iam` provider with
+(`buildRunDeps` wires the registry). AWS IAM machine login accepts only a header-form `Authorization` value of exactly `Credential`, `SignedHeaders` and `Signature` in the shape AWS signs (C0388). A `postgresql`, `mysql` or `aws-iam` provider with
 `allow_static_rotation: true` also serves the static-rotation worker (F37): it mints
 credentials with no native expiry for the roles in `allowed_roles`, and trstctl
 retires them explicitly after their successor is verified. Issuance commits a pending lease and sealed

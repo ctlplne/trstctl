@@ -814,3 +814,5 @@ glossary: [rotation](../glossary.md), [revocation](../glossary.md),
 [PQC](../glossary.md), [CBOM](../glossary.md)
 
 **Covers:** F6, F16, F57
+
+The misissuance monitor can report every algorithm-epoch equivocation in a scan instead of the first only (N0271), and the CA-key retirement gate's closed event set now names edge delegation issuance (N0123).

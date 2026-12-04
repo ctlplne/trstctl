@@ -314,6 +314,7 @@ The agent enrolls into the control plane with a one-time bootstrap token
 `POST /api/v1/agents/{id}/offboard` emits an `agent.offboarded` event, keeps the row
 visible as a tombstone with actor/reason evidence, and causes the agent's mTLS
 certificate to be rejected on future heartbeat, renewal, and inventory RPCs.
+When a SPIFFE registration entry names an agent, only a bootstrap token pinned to that name can enroll it (C0159).
 An agent name is one SPIFFE path segment: it cannot be empty, padded, or contain
 `/`, `\`, `%`, `?`, `#`, or control characters. A CSR with such a name gets HTTP
 400 before its bootstrap token is spent; correct the name and retry with that
@@ -2285,3 +2286,5 @@ An all-namespaces Kubernetes Secrets list or watch is reported as a read of ever
 A manual discovery source cannot carry `cloud_access_key` or `secret_store_api_key` findings, and a CBOM scan that selects `host_configs` needs `egress:private` because it reads the control-plane host (N0038, N0100).
 
 A repository secret-scan source's identity includes its clone URL and checkout path, so a scan of a different origin cannot close findings recorded for another.
+
+A discovery sweep that resolves a host name into a reserved range now reports that target as blocked instead of failed, with the same toggles as a literal address (C0553); an OAuth revoke or block refuses an app id or principal that is `.`, `..`, empty or holds control characters (N0171).

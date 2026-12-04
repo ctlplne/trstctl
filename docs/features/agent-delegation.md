@@ -352,6 +352,7 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
 - The offline relying-party verifier requires an expiry on every carriage form: a signed
   token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,
   and a caller-supplied window can only narrow the credential's own.
+- Chain-bound issuance is evaluated by the built-in default-allow policy engine, not by the lifecycle or tenant policy versions, and the broker policy now also sees the attested subject, selectors and requester (C0052, N0252). A credential recorded while a revocation directive was being written gets its own revocation job once its events are appended (C0284).
 - Provisioning-gated: the routes attach in every build, but a chain-bound request
   is refused until the signer trust floors above are provisioned.
 - A chain-bound request must name the head record's delegate as `agent_id`, and any

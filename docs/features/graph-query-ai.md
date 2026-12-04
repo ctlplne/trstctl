@@ -494,3 +494,5 @@ glossary: [event sourcing](../glossary.md), [RLS](../glossary.md)
 The AI query, root-cause and MCP evidence paths apply the same limits as the graph routes: the graph surface needs `access:read` as well as `graph:read`, and an ABAC deny rule on `certs:read`, `owners:read`, `risk:read` or `audit:read` denies that surface (N0022, N0023).
 
 The MCP tool rate limiter keeps one budget per tenant, so same-named principals in different tenants never share a limit.
+
+The access graph hides every restricted secret environment, not only those of the first 500 projects, and marks itself truncated past that bound (N0193); a broker agent_id no longer stands in for another principal's name (N0194).

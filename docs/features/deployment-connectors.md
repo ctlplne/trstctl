@@ -1749,4 +1749,6 @@ glossary: [certificate](../glossary.md), [outbox](../glossary.md),
 
 A host agent reads, writes and removes connector files through a handle opened on the approved root, so a directory swapped for a symlink after the path check cannot steer an operation outside it. An IIS target must give `binding` as a literal IP address and port, `app_id` as a braced GUID and `store` as `MY` or `WebHosting`, and the ACM listener and Key Vault rollbacks read at most 50 and 20 version pages.
 
-An appliance target (cisco, f5, fortigate, paloalto, netscaler, a10, kemp) must name an `https://` endpoint; plain http is accepted only for a loopback host (N0020).
+An appliance target (cisco, f5, fortigate, paloalto, netscaler, a10, kemp) must name an `https://` endpoint; plain http is accepted only for a loopback host (N0020). An aws-acm `elb_endpoint` is held to the same rule and its `region` to lowercase letters, digits and hyphens (N0137); a paloalto `ssl_tls_profile`, `commit_admin` and certificate object name must be 1-63 letters, digits, spaces, `.`, `_` or `-` (N0141).
+
+A java-keystore `reload_action` cannot name a host profile's containment stop or recovery action (C0259), and the post-deploy verification and predecessor-adoption TLS probes follow the agent's egress policy like every other agent probe (C0263).
