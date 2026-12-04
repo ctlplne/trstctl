@@ -258,8 +258,11 @@ var reviewedExecUses = map[string]map[string]bool{
 	"internal/secretscan/move.go": {
 		"unredactedReport": true,
 	},
+	// runGit wraps runGitUnbounded with the clone size watch (N0244); the
+	// process is started in the inner function, with the same fixed git
+	// binary and argv as before.
 	"internal/secretscan/repository.go": {
-		"runGit": true,
+		"runGitUnbounded": true,
 	},
 	"internal/secretscli/secretscli.go": {
 		"InjectIO": true,

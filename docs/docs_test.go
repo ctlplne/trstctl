@@ -3304,7 +3304,7 @@ func TestACMEChallengeValidationIsReal(t *testing.T) {
 	// multiplexer the docs rest on.
 	for file, syms := range map[string][]string{
 		"../internal/protocols/acme/dns01.go":    {"DNS01Validator", "LookupTXT"},
-		"../internal/protocols/acme/tlsalpn.go":  {"TLSALPN01Validator", "acme-tls/1", "ACMEIdentifier"},
+		"../internal/protocols/acme/tlsalpn.go":  {"TLSALPN01Validator", "acme-tls/1", "CheckACMETLSALPN01"},
 		"../internal/protocols/acme/dvmethod.go": {"Validators", "fail closed", "SelectMethod"},
 	} {
 		code := read(t, file)

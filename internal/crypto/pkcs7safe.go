@@ -22,6 +22,9 @@ package crypto
 import (
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/smallstep/pkcs7"
@@ -45,6 +48,9 @@ func safeParsePKCS7(der []byte) (p7 *pkcs7.PKCS7, err error) {
 			// N0143: the error carries the sentinel only. The panic value and
 			// stack can name library internals and travel to API problem
 			// details and audit events, so neither is put in the error.
+			// The stack goes to the server log only, so a parser crash stays
+			// diagnosable (FUZZ-011).
+			slog.Error("crypto: PKCS#7 parser panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 			p7 = nil
 			err = errPKCS7Panic
 		}

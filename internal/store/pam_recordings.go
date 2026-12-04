@@ -250,10 +250,10 @@ func (s *Store) ListOpenPAMRecordings(ctx context.Context, before time.Time, lim
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
+	// C0527: tenants are interleaved, so one tenant's open recordings do not
+	// hold another tenant's orphaned recording out of the window.
 	rows, err := s.pool.Query(ctx,
 		//trstctl:system-query — cross-tenant system worker: the PAM expiry worker finds recordings left open past their session; it reads index metadata only, and each seal is decided and recorded under the owning tenant's RLS context.
-		// C0527: tenants are interleaved, so one tenant's open recordings do not
-		// hold another tenant's orphaned recording out of the window.
 		`SELECT `+pamRecordingColumns+` FROM (
 		   SELECT r.*, row_number() OVER (PARTITION BY r.tenant_id ORDER BY r.last_chunk_at, r.session_id) AS tenant_rank
 		     FROM pam_session_recordings r
