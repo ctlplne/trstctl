@@ -234,3 +234,39 @@ func TestDiscoveredCertificateHasNoCustodyClaim(t *testing.T) {
 		t.Error("unrecorded custody must not answer the control-plane question either way")
 	}
 }
+
+// C0317: an observation of a trstctl-issued certificate (one with an issuance
+// key) fills an empty deployment location and never moves a recorded one.
+func TestC0317ObservationDoesNotMoveAnIssuedCertificateLocation(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "Acme"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	issued := store.Certificate{
+		ID: "10000000-0000-4000-8000-000000000317", TenantID: tenantA,
+		Subject: "CN=c0317.example.test", SANs: []string{"c0317.example.test"}, Issuer: "CN=Issuing CA",
+		Serial: "317", Fingerprint: "fp-c0317-location", KeyAlgorithm: "ECDSA-P256",
+		NotBefore: &now, NotAfter: &now, Source: "issued", CreatedAt: now,
+		IssuanceIdempotencyKey: "issue:c0317", DeploymentLocation: "lb-1.example.test:443",
+	}
+	apply := func(c store.Certificate) {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error { return s.ApplyCertificateRecordedTx(ctx, tx, c) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(issued)
+	observed := issued
+	observed.ID, observed.ObservationOnly, observed.IssuanceIdempotencyKey = "10000000-0000-4000-8000-000000000318", true, ""
+	observed.Source, observed.DeploymentLocation = "discovery:network", "elsewhere.example.test:443"
+	apply(observed)
+	got, err := s.GetCertificate(ctx, tenantA, issued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DeploymentLocation != issued.DeploymentLocation {
+		t.Fatalf("an observation moved the issued certificate to %q", got.DeploymentLocation)
+	}
+}

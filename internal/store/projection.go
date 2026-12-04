@@ -529,7 +529,10 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        not_before = CASE WHEN NOT $28::boolean AND validity_anchor IS NULL THEN $9 ELSE not_before END,
 		        not_after = CASE WHEN NOT $28::boolean AND validity_anchor IS NULL THEN $10 ELSE not_after END,
 		        validity_anchor = coalesce(validity_anchor, $23),
-		        deployment_location = $11,
+		        -- C0317: an observation of a certificate trstctl issued fills an empty
+		        -- location but never moves a recorded one.
+		        deployment_location = CASE WHEN $28::boolean AND issuance_idempotency_key <> '' AND deployment_location <> ''
+		          THEN deployment_location ELSE $11 END,
 		        source = CASE WHEN $28::boolean THEN source ELSE $12 END,
 		        certificate_der = CASE WHEN octet_length($13::bytea) > 0 THEN $13 ELSE certificate_der END,
 		        certificate_pem = CASE WHEN octet_length($14::bytea) > 0 THEN $14 ELSE certificate_pem END,
