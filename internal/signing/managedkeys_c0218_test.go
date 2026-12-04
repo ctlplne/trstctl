@@ -24,14 +24,14 @@ func TestC0218ManagedKeyRuntimeRefusesAKeystoreAnotherProcessHolds(t *testing.T)
 		t.Fatal(err)
 	}
 	defer func() { _ = other.Close() }()
-	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec G115 -- small descriptor
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec G115 -- a file descriptor is a small non-negative number
 		t.Fatal(err)
 	}
 	refused := newManagedKeyRuntime(root, map[string]crypto.RemoteKeyLifecycle{})
 	if refused.loadErr == nil || !strings.Contains(refused.loadErr.Error(), "one signer per keystore") {
 		t.Fatalf("runtime load error = %v, want a one-signer-per-keystore refusal", refused.loadErr)
 	}
-	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_UN); err != nil { // #nosec G115 -- small descriptor
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_UN); err != nil { // #nosec G115 -- a file descriptor is a small non-negative number
 		t.Fatal(err)
 	}
 	started := newManagedKeyRuntime(root, map[string]crypto.RemoteKeyLifecycle{})
