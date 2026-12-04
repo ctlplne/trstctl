@@ -217,6 +217,12 @@ func (s *revocationService) signedStatus(ctx context.Context, tenantID, serial s
 	if standing == issuedCertPending {
 		return nil, errors.New("server: issuer serial has a pending revocation decision")
 	}
+	if standing == issuedCertUnknown && !provision {
+		// The shared CA is one issuer to relying parties, but this ledger is the path
+		// tenant's: a serial it lacks may be another tenant's, revoked or good.
+		// Never sign an authoritative "unknown" for it (C0558).
+		return crypto.OCSPUnauthorizedResponse(), nil
+	}
 	status := crypto.OCSPUnknown
 	var revokedAt time.Time
 	reason := 0

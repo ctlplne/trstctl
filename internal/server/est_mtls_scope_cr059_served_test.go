@@ -438,8 +438,12 @@ func TestServedESTMTLSRefusesLeavesNotInGoodStandingCR058(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := servedOCSPStatus(t, s.h.srv, servedTestTenant, unknown.der, s.h.caPEM); got != crypto.OCSPUnknown {
-		t.Fatalf("OCSP for the leaf the ledger lacks = %q, want unknown", got)
+	// C0558: a serial the path tenant's ledger lacks gets the unsigned
+	// "unauthorized" answer, never a signed "unknown".
+	if reqDER, err := crypto.BuildOCSPRequest(unknown.der, caCertDER(t, s.h.caPEM)); err != nil {
+		t.Fatal(err)
+	} else if respDER, err := s.h.srv.OCSPResponse(t.Context(), servedTestTenant, reqDER); err != nil || !bytes.Equal(respDER, crypto.OCSPUnauthorizedResponse()) {
+		t.Fatalf("OCSP for the leaf the ledger lacks = %x, %v; want the unauthorized response", respDER, err)
 	}
 	s.refusedRenewal(t, "a leaf the responder does not know", unknown, servedTestTenant)
 

@@ -168,6 +168,8 @@ newest first, under Access → Privileged access → **Sign-ins to managed accou
 `trstctl access signins list`. Recorded sign-ins are kept for `pam.signin_retention`
 (default 90 days) and then purged; the findings they raised stay.
 
+Bypass detection counts only syslog lines tagged as the real `sshd` (the journal is read for the `sshd` processes only), and a host whose provider administrator can read none of its sign-in sources, or that has more than 5,000 matching sign-ins in one read, fails the run instead of reporting no sign-ins; a root-level intruder can still edit local logs, so ship them to a remote log host where that matters. Privileged account discovery marks every line of a host's authorized keys and sudoers files as content so no file can forge an account, a section or a key record.
+
 ### Fleet re-issuance for CA compromise (F32)
 
 If an X.509 CA is compromised, every active identity whose current certificate is
@@ -466,7 +468,7 @@ for any session.
 
 ##### Gateway pools (A278)
 
-Several gateways can share sessions: `PUT /api/v1/access/gateway-pools/{name}`
+Several gateways can share sessions (a session approval also binds the pool and its revision, so editing the pool after approval voids it): `PUT /api/v1/access/gateway-pools/{name}`
 (`access:targets.write`; `trstctl-cli access gateway-pools save <name> -f pool.json`) names
 1–16 gateway-role agents of the tenant and the `host:port` each is reached at, each in at
 most one pool, at the revision read (`{"members":[{"agent_id":"…","address":"gw1:8443"}],
@@ -995,7 +997,7 @@ opens access at once (`trstctl-cli access emergency open`): every approver is no
 approval channels and, when the operator's email channel sets `named_recipients`, also by name
 at their own address (A258-L2: each active member whose roles grant `access:approve`, other
 than the responder, with an address on record, at most 50); the grant lists whom it notified
-by name, and the console's emergency grants table shows them. The
+by name, and the console's emergency grants table shows them (the mail to a named approver leaves out the responder's written reason, which approvers read in the console). The
 session lasts at most an hour, and its post-incident review stays open until another
 approver records it. In the console, the **Emergency responders** panel names the
 responders (one per line), the session dialog's **Open now in an emergency** opens a session

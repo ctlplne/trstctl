@@ -48,6 +48,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/oauthgrant"
 	"trstctl.com/trstctl/internal/discovery/serviceaccount"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
+	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
@@ -440,6 +441,9 @@ func (d *issuanceDispatcher) executeCTLogDiscoveryRun(ctx context.Context, tenan
 		return netscan.Report{}, "failed", "ct_log discovery requires the served outbox", nil
 	}
 	logs, domains, maxBatch, client, err := ctLogDiscoverySettings(src.Config, d.tenantPrivateEgressCeiling, d.allowTestCTLogLoopbackHTTP)
+	if err == nil {
+		err = guardCTLogClient(d.egress, logs, client)
+	}
 	if err != nil {
 		return netscan.Report{}, "failed", err.Error(), nil
 	}
@@ -901,6 +905,22 @@ func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string, allowLoopback
 		}
 	}
 	return logs, domains, cfg.MaxBatch, client, nil
+}
+
+// guardCTLogClient puts the operator's air-gap egress guard in front of a CT log
+// client (M0061): with the guard enforcing, a tenant-named log host must be on the
+// operator's allowlist, and the client's transport re-checks every request.
+func guardCTLogClient(guard *egress.Guard, logs []string, client *http.Client) error {
+	if !guard.Enabled() {
+		return nil
+	}
+	for _, logURL := range logs {
+		if err := guard.CheckURL(logURL); err != nil {
+			return fmt.Errorf("ct_log %q: %w", logURL, err)
+		}
+	}
+	client.Transport = guard.WrapTransport(client.Transport)
+	return nil
 }
 
 func cleanedUnique(values []string) []string {

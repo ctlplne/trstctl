@@ -251,7 +251,7 @@ ceremonies: set `signature_algorithm` to `ml-dsa-44`, `ml-dsa-65` or `ml-dsa-87`
 on a root or intermediate spec and the signer mints that key (the ceremony
 purpose binds the key family, so approvals reviewed for `ecdsa-p256` cannot
 mint it). The authority issues classical and pure ML-DSA leaves under RFC 9881,
-its `/crl/{tenant}/authorities/{id}` and `/ocsp/{tenant}/authorities/{id}`
+its `/crl/{tenant}/authorities/{id}` and `/ocsp/{tenant}/authorities/{id}` (the platform CA's `/ocsp/{tenant}` answers a serial its path tenant's ledger lacks with the unsigned `unauthorized` response, never a signed `unknown`)
 responses carry its ML-DSA signature, each authority reports its
 `key_algorithm`, and OpenSSL 3.5 or newer verifies the chain, CRL and OCSP
 responses. Offline-root-signed intermediate CSRs and external-issuer import
@@ -1485,3 +1485,5 @@ A managed-CA issuance whose profile DNS suffixes are disjoint from the CA's perm
 Signing a subordinate CA from a CSR, under a ceremony or a standing approval, is refused unless the issuing authority is still active.
 
 An issuance request past its `expires_at` cannot be approved or prepared, and a ServiceNow intake schedule on a status-deciding table needs `certs:issue` to configure (C0437, N0026).
+
+Issuance-request decision reasons have control characters replaced and the ticket note marker neutralized, so a reason cannot make the ticket work note fail or spoof it.

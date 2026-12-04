@@ -516,8 +516,10 @@ func emergencyNotices(tenantID, sessionID, responder, targetType, targetID, role
 		alert, err := json.Marshal(notify.Alert{
 			Kind: notify.KindEmergencyAccess, TenantID: tenantID, OperationID: "emergency-" + sessionID + "-approver",
 			Subject: targetType + "/" + targetID,
-			Detail: fmt.Sprintf("%s opened emergency access to %s/%s as %s without approval: %s. You are notified as an approver; its post-incident review is pending.",
-				responder, targetType, targetID, role, reason),
+			// The tenant-written reason stays out of mail the operator's relay sends to
+			// addresses the tenant chose (N0256); approvers read it in the console.
+			Detail: fmt.Sprintf("%s opened emergency access to %s/%s as %s without approval. You are notified as an approver; read the stated reason and the post-incident review in the console.",
+				responder, targetType, targetID, role),
 			Severity:  notify.AlertSeverityCritical,
 			Recipient: &notify.AlertRecipient{Kind: "approver", Subject: m.Subject, DisplayName: m.DisplayName, Email: m.Email},
 		})

@@ -3337,6 +3337,8 @@ curl -fsS -H "Authorization: Bearer $TRSTCTL_TOKEN" \
 
 ## Pitfalls & limits
 
+A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowlists but cannot drop the default rules, add a global allowlist or disable rules, a clone that grows past 2 GiB is stopped, a service account key larger than 16 KiB is not checked for validity, and an artifact whose signature was verified can be re-checked after the scan with `ArtifactSignatureEvidence.ConfirmUnchanged`.
+
 - **Scope and bounds (C0347, C0349, C0355, C0356, C0359, C0384):** restricted environments also hide rotation commands, secret-sync jobs and scoped-sync definitions from non-members, applying a promotion or scoped sync needs secrets:read as well as secrets:write, served scans run at most four at a time, and Vault-compatible stock-client writes key off the secret's head version.
 - **Serving status:** rotation serves worker-queued connector-backed manual and
   scheduled variants and durable static-provider commands for PostgreSQL, MySQL and
@@ -3902,3 +3904,7 @@ A consumer label in a delivery report belongs to the subject that first reported
 Linking a leaked-secret finding to a stored secret needs `secrets:read` as well as `discovery:write`, a lease whose dynamic-secret provider is no longer configured answers as missing unless the caller holds `access:write`, a secret-migration assessment never looks up a secret the caller cannot read, only the creator of a migration run or an `access:write` holder may re-assess it, and a translated grant into a restricted environment the assessor cannot write is held for review.
 
 A secret sync's `remote_key` needs write access to that name's restricted environment when it differs from the source name, and a scoped sync stops exporting when its author is offboarded or no longer holds `secrets:read` (N0107, C0507).
+
+Issuing a PKI secret (native and Vault-compatible routes) needs certs:issue as well as secrets:write; new transit key names reject control and non-printable characters.
+
+An ephemeral API key minted with a short-lived bearer expires no later than that bearer.

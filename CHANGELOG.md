@@ -3774,6 +3774,8 @@
 
 
 
+- **Operator-visible hardening in the server (C0463, C0504, C0558, M0061, N0251, N0256).** An SSH KRL adoption refuses a serial range wider than 2^32 serials (C0463). A PAM session approval digest now also binds the target gateway's pool name and revision (C0504). The platform CA's OCSP responder answers `unauthorized` instead of a signed `unknown` for a serial the path tenant's ledger lacks (C0558). CT log discovery and CT finding reads honor the air-gap egress guard (M0061). Broker audit payloads for refused and task-bound requests are always valid JSON (N0251). Emergency-access mail to named approvers no longer carries the responder's written reason (N0256).
+
 - The emergency-access notice reconciler now looks first at grants whose notice was never queued and interleaves tenants, so one tenant opening many emergency grants cannot delay another tenant's lost notice. (C0528)
 - Privileged account discovery marks every line of a host's authorized keys and sudoers files as content and accepts each report section once, in order, so a host user's file can no longer forge accounts, key records or sudo rights, and one over-long line no longer fails the scan. (C0401)
 - Bypass detection counts only sshd-tagged log lines, reads the journal for the sshd processes, and fails the run when a report is truncated or no sign-in source on the host is readable, instead of reporting none. (C0402, N0144)

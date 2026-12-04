@@ -914,6 +914,7 @@ func (s *pamService) validateAttestedTarget(ctx context.Context, tenantID string
 
 func (s *pamService) targetDigest(ctx context.Context, tenantID string, req api.PAMSessionRequest) (string, error) {
 	var target any
+	var gatewayID string
 	switch {
 	case isPAMDatabaseType(req.TargetType):
 		configured, err := s.databaseTarget(ctx, tenantID, req.TargetType, req.TargetID)
@@ -924,6 +925,7 @@ func (s *pamService) targetDigest(ctx context.Context, tenantID string, req api.
 			Config           any
 			ProviderRevision string
 		}{Config: configured.digestConfig(), ProviderRevision: configured.providerRevision}
+		gatewayID = configured.cfg.GatewayAgentID
 	case req.TargetType == pamTargetSSH:
 		cfg, err := s.sshTarget(ctx, tenantID, req.TargetID)
 		if err != nil {
@@ -932,8 +934,25 @@ func (s *pamService) targetDigest(ctx context.Context, tenantID string, req api.
 		cfg.Principals = append([]string(nil), cfg.Principals...)
 		sort.Strings(cfg.Principals)
 		target = cfg
+		gatewayID = cfg.GatewayAgentID
 	default:
 		return "", fmt.Errorf("%w: unknown target type", api.ErrPAMInvalid)
+	}
+	// A pool replaces the configured gateway, so the approval also binds the pool
+	// and its revision: a pool edit after approval voids it (C0504). A gateway in
+	// no pool keeps the digest it always had.
+	if gatewayID != "" && s.store != nil {
+		pool, found, err := s.store.PAMGatewayPoolFor(ctx, tenantID, gatewayID)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			target = struct {
+				Target      any
+				GatewayPool string
+				PoolRev     int64
+			}{target, pool.Name, pool.Revision}
+		}
 	}
 	raw, err := json.Marshal(target)
 	if err != nil {

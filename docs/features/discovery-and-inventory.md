@@ -1716,6 +1716,8 @@ When you find a credential you didn't expect, follow it into the
 
 ## Pitfalls & limits
 
+Certificate Transparency monitoring passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.
+
 Be precise about what runs in the server today versus what ships as tested library
 code awaiting control-plane wiring (this matters for an honest evaluation — see also
 [Current limitations](../limitations.md)):
@@ -2281,3 +2283,5 @@ A private key found inside a secret is masked to its BEGIN line only, even when 
 An all-namespaces Kubernetes Secrets list or watch is reported as a read of every decoy token Secret on that cluster, one event is recorded per decoy and reader in an audit batch, a certificate import cannot use a source label trstctl reserves for its own observations, and an import never replaces the owner, location or source recorded for a certificate trstctl issued.
 
 A manual discovery source cannot carry `cloud_access_key` or `secret_store_api_key` findings, and a CBOM scan that selects `host_configs` needs `egress:private` because it reads the control-plane host (N0038, N0100).
+
+A repository secret-scan source's identity includes its clone URL and checkout path, so a scan of a different origin cannot close findings recorded for another.

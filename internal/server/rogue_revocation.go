@@ -151,6 +151,9 @@ func (d *issuanceDispatcher) ctFindingEntry(ctx context.Context, tenantID string
 		return ctlog.Entry{}, errors.New("server: the finding's source is not a CT monitor")
 	}
 	logs, _, _, client, err := ctLogDiscoverySettings(source.Config, d.tenantPrivateEgressCeiling, d.allowTestCTLogLoopbackHTTP)
+	if err == nil {
+		err = guardCTLogClient(d.egress, logs, client)
+	}
 	if err != nil {
 		return ctlog.Entry{}, fmt.Errorf("server: the finding's CT source: %w", err)
 	}

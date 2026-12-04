@@ -41,6 +41,10 @@ const (
 	maxSSHKRLAdoptedVersion = 1 << 62
 	maxSSHKRLKeyIDBytes     = 1024
 	maxSSHKRLKeyBlobBytes   = 4096
+	// maxSSHKRLSerialSpan bounds how many serials one adopted range may revoke.
+	// An adopted entry is permanent and hosts refuse any list that drops it, so a
+	// single 1..2^64-1 range would make the SSH CA unusable for good (C0463).
+	maxSSHKRLSerialSpan = uint64(1) << 32
 )
 
 var sshKRLAdoptionNamespace = uuid.MustParse("4f0f6f39-5c43-4b1c-9b0e-2b9d0d6b8a11")
@@ -145,6 +149,11 @@ func sshKRLAdoptionParts(adoptionID string, version uint64, carried sshkrl.Carri
 	total := len(carried.Serials) + len(carried.KeyIDs) + len(carried.Keys) + len(carried.SHA1) + len(carried.SHA256)
 	if total > maxSSHKRLAdoptionEntries {
 		return nil, fmt.Errorf("%w: the predecessor KRL holds %d revocation entries; at most %d can be adopted at once", api.ErrSSHWorkflowInvalid, total, maxSSHKRLAdoptionEntries)
+	}
+	for _, r := range carried.Serials {
+		if r.Hi < r.Lo || r.Hi-r.Lo >= maxSSHKRLSerialSpan {
+			return nil, fmt.Errorf("%w: a predecessor serial range revokes more than %d serials, which would be permanent for every certificate in the range; split it to the serials actually revoked", api.ErrSSHWorkflowInvalid, maxSSHKRLSerialSpan)
+		}
 	}
 	for _, id := range carried.KeyIDs {
 		if len(id) > maxSSHKRLKeyIDBytes || !utf8.ValidString(id) {

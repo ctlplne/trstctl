@@ -253,7 +253,7 @@ records tenant-scoped findings, and queues notifications via the outbox.
 An unexpected issuance is a **critical** notification, matching the rogue-certificate
 posture, so a severity-based routing rule can page the configured incident channel.
 Each CT log URL must be an absolute base URL without credentials, a query, or a
-fragment. The API and the worker both check this before polling a saved source.
+fragment. The API and the worker both check this before polling a saved source. With `air_gap.enabled`, a log host that is not on the egress allowlist is refused and every request to a log passes the same guard.
 
 Before the console exposes **Save and run now**, it sends the proposed `ct_log` source to
 `POST /api/v1/discovery/plans/preview`. The server uses the same CT validator as execution
@@ -825,3 +825,5 @@ configure [native TLS discovery](../configuration.md#native-tls-discovery-for-cr
 Its preview includes up to two connections per endpoint under the same deadline.
 Certificate inspection failures count as partial failures; a completed handshake
 alone is insufficient to claim a complete certificate inventory.
+
+The credential risk and contextual priority reports also need the certificate, identity, discovery and (for contextual priorities) access read permissions they are computed from.

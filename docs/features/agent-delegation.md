@@ -346,6 +346,8 @@ agent than it meant to are refused. Finding A2A endpoints is not part of this.
 
 ## Pitfalls & limits
 
+A delegated edge CA's name constraints cover DNS, IP, email and URI names only; reconcile now flags a reported leaf that carries any other name form (an otherName or directoryName identity), and a relying party that authorizes by subject or otherName should not trust edge-issued leaves.
+
 - The agent-delegation routes stay available (including revocation) after a commercial licence lapses, and the signer's attestation-only path refuses a designated authority class its policy does not name (C0022, C0055).
 - The offline relying-party verifier requires an expiry on every carriage form: a signed
   token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,

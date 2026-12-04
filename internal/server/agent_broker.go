@@ -343,8 +343,11 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 		// The certificate.recorded event above is authoritative for this binding.
 		// This additional audit notification is not the recovery source of truth.
 		_ = auditsink.Emit(ctx, s.audit, nil, "broker.agent_identity.task_bound", tenantID,
-			[]byte(fmt.Sprintf(`{"agent_id":%q,"credential_id":%q,"task_envelope_digest":%q}`,
-				req.AgentID, identity.CredentialID, resp.TaskEnvelopeDigest)))
+			brokerAuditJSON(struct {
+				AgentID            string `json:"agent_id"`
+				CredentialID       string `json:"credential_id"`
+				TaskEnvelopeDigest string `json:"task_envelope_digest"`
+			}{req.AgentID, identity.CredentialID, resp.TaskEnvelopeDigest}))
 	}
 	return resp, nil
 }
@@ -458,7 +461,10 @@ func (s *agentBrokerService) verifyAndAuthorize(ctx context.Context, tenantID st
 	}
 	if !dec.Allow {
 		_ = auditsink.Emit(ctx, s.audit, nil, "agent.identity.refused", tenantID,
-			[]byte(fmt.Sprintf(`{"agent_id":%q,"reason":%q}`, req.AgentID, dec.Reason)))
+			brokerAuditJSON(struct {
+				AgentID string `json:"agent_id"`
+				Reason  string `json:"reason"`
+			}{req.AgentID, dec.Reason}))
 		return attest.Attestation{}, fmt.Errorf("%w: policy denied agent %q: %s", api.ErrBrokerRejected, req.AgentID, dec.Reason)
 	}
 	attestors, err := resolveWorkloadAttestors(ctx, s.store, s.attestors, tenantID, strings.TrimSpace(req.Method))
@@ -569,4 +575,15 @@ func agentBrokerFromConfig(c config.AgentBroker) AgentBrokerConfig {
 		out.MaxTTL = d
 	}
 	return out
+}
+
+// brokerAuditJSON encodes an audit payload with encoding/json so a caller-chosen
+// control character in agent_id cannot make the payload invalid JSON, which the
+// audit sink would replace with a digest stub (N0251).
+func brokerAuditJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return []byte("{}")
+	}
+	return b
 }

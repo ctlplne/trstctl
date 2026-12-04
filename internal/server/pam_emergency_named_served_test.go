@@ -119,17 +119,20 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 	drain()
 	a201Await(t, "each approver's notice and the channel notice are sent", func() bool {
 		drain()
-		return len(mail.to("dana.a258l2@corp.example", reason)) == 1 && len(mail.to("eli.a258l2@corp.example", reason)) == 1 &&
+		return len(mail.to("dana.a258l2@corp.example", namedNoticeMarker)) == 1 && len(mail.to("eli.a258l2@corp.example", namedNoticeMarker)) == 1 &&
 			len(mail.to("approvals-a258l2@corp.example", reason)) == 1
 	})
 	for _, address := range []string{"dana.a258l2@corp.example", "eli.a258l2@corp.example"} {
-		msg := mail.to(address, reason)[0]
+		msg := mail.to(address, namedNoticeMarker)[0]
+		if strings.Contains(msg, reason) {
+			t.Fatalf("N0256: the notice to %s carries the tenant-written reason:\n%s", address, msg)
+		}
 		if !strings.Contains(msg, "To: "+address+"\r\n") || !strings.Contains(msg, "You are notified as an approver") || !strings.Contains(msg, responderSubject) {
 			t.Fatalf("the notice to %s reads:\n%s", address, msg)
 		}
 	}
 	for _, address := range []string{"gus.a258l2@corp.example", "oncall.a258l2@ops.example"} {
-		if got := mail.to(address, reason); len(got) != 0 {
+		if got := mail.to(address, namedNoticeMarker); len(got) != 0 {
 			t.Fatalf("%s was notified %d times", address, len(got))
 		}
 	}
@@ -157,8 +160,12 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 	h.srv.pam.reconcileEmergencyNotices(t.Context())
 	drain()
 	drain()
-	if len(mail.to("dana.a258l2@corp.example", reason)) != 1 || len(mail.to("eli.a258l2@corp.example", reason)) != 1 {
+	if len(mail.to("dana.a258l2@corp.example", namedNoticeMarker)) != 1 || len(mail.to("eli.a258l2@corp.example", namedNoticeMarker)) != 1 {
 		t.Fatal("the reconciler sent an approver a second notice")
 	}
 	t.Logf("A258L2_OK grant=%s notified=%s", opened.ID, strings.Join(notified, ","))
 }
+
+// namedNoticeMarker is fixed text of the named-approver notice; the tenant-written
+// reason is not in that mail (N0256).
+const namedNoticeMarker = "You are notified as an approver"
