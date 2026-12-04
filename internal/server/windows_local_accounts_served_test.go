@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -53,7 +54,15 @@ func TestServedEnrolledWindowsLocalAdministratorInventoryA268(t *testing.T) {
 	}
 	queued := queue(root, "read-local-admins")
 	sourceView, err := h.srv.pam.ListPAMDiscoverySources(ctx, h.tenant)
-	if err != nil || len(sourceView) != 1 || sourceView[0].LastRun == nil || sourceView[0].LastRun.ID != queued.ID || sourceView[0].LastRun.Status != "queued" {
+	// The tenant is shared with other served tests, so find this host's own
+	// source; it must appear exactly once and show the pending read.
+	var hostSources []api.PAMDiscoverySource
+	for _, src := range sourceView {
+		if src.ProviderID == store.WindowsHostAccountProviderID(hostID) {
+			hostSources = append(hostSources, src)
+		}
+	}
+	if err != nil || len(hostSources) != 1 || hostSources[0].LastRun == nil || hostSources[0].LastRun.ID != queued.ID || hostSources[0].LastRun.Status != "queued" {
 		t.Fatal("discovery source hid the host's pending read", err)
 	}
 	again := queue(root, "read-local-admins")
