@@ -2330,7 +2330,10 @@ until the definition sets `adopt_existing`. Deletes follow the reviewed delete s
 and `prefix` deletes every key under the destination prefix, including keys the sync
 didn't write. Two secrets on one key (`key_transform: env` maps `db-password` and
 `db_password` both to `DB_PASSWORD`), and a key that would also be a folder (`db` beside
-`db/password`), are blocked. Applying by the plan's digest fixes the plan in one event.
+`db/password`), are blocked. The plan digest folds in a managed key's destination state
+only as a keyed MAC bound to the tenant, the sync and the key, so it changes when the
+destination does but is no test for a guessed value; an adopted key the sync didn't
+write is never read back. Applying by the plan's digest fixes the plan in one event.
 It then queues the durable per-secret sync jobs for the writes and one outbox command
 per delete. A source or destination that changed since the preview makes the plan
 stale (`409`, code `plan_stale`). A crash after a remote write is settled on retry by

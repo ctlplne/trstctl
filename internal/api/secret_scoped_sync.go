@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -957,6 +958,36 @@ func scopedSyncNested(all []string, key string) string {
 	return ""
 }
 
+// scopedSyncDestinationDomain separates the plan's destination bindings from
+// every other use of the deployment's command MAC (C0352).
+const scopedSyncDestinationDomain = "trstctl.api.scoped-sync.destination-binding.v1"
+
+// scopedSyncDestinationBinding is the keyed form of a destination key's
+// read-back digest that the plan digest folds in.
+func (a *API) scopedSyncDestinationBinding(tenantID, syncID, key, current string) (string, error) {
+	if current == "" {
+		return "", nil
+	}
+	commandMAC := a.commandMAC
+	if a.secrets != nil && a.secrets.be.CommandMAC != nil {
+		commandMAC = a.secrets.be.CommandMAC
+	}
+	if commandMAC == nil {
+		return "", errStatus(http.StatusServiceUnavailable, "scoped sync plans need the deployment's command MAC")
+	}
+	material := make([]byte, 0, len(tenantID)+len(syncID)+len(key)+len(current)+32)
+	for _, part := range []string{tenantID, syncID, key, current} {
+		material = binary.BigEndian.AppendUint64(material, uint64(len(part)))
+		material = append(material, part...)
+	}
+	mac, err := commandMAC([]byte(scopedSyncDestinationDomain), material)
+	if err != nil {
+		return "", err
+	}
+	defer secret.Wipe(mac)
+	return "hmac-sha256:" + hex.EncodeToString(mac), nil
+}
+
 // scopedSyncWriteAction compares the source value with the destination by
 // digest: create, update or unchanged. The destination digest joins the plan
 // digest so a destination change makes a reviewed plan stale.
@@ -988,7 +1019,15 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 	if err != nil {
 		return "", errStatus(http.StatusBadGateway, "the target's key "+key+" could not be read back")
 	}
-	digests[key] = current
+	// C0352: the destination joins the plan digest only as a tenant- and
+	// definition-bound keyed MAC of what the target returned, so a published
+	// plan_digest still goes stale when the destination changes but is no
+	// offline test for a guessed value.
+	bound, err := a.scopedSyncDestinationBinding(tenantID, managed.SyncID, key, current)
+	if err != nil {
+		return "", err
+	}
+	digests[key] = bound
 	rec, err := a.secrets.be.Store.GetSecret(ctx, tenantID, src.Name)
 	if err != nil {
 		return "", err
