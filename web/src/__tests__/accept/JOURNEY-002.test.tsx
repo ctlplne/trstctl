@@ -56,6 +56,8 @@ describe("JOURNEY-002 discovery-to-action handoff", () => {
     await user.click(within(findingDetail).getByText("More actions"));
 
     await user.click(within(findingDetail).getByRole("button", { name: "Revoke" }));
+    // Each lifecycle action names the identity and waits for a confirmation.
+    await user.click(within(findingDetail).getByRole("button", { name: "Run action" }));
     await waitFor(() =>
       expect(apiMock.transitionIdentity).toHaveBeenCalledWith(
         "identity-api-key-1",
@@ -65,6 +67,8 @@ describe("JOURNEY-002 discovery-to-action handoff", () => {
     );
 
     await user.click(within(findingDetail).getByRole("button", { name: "Decommission" }));
+    // Each lifecycle action names the identity and waits for a confirmation.
+    await user.click(within(findingDetail).getByRole("button", { name: "Run action" }));
     await waitFor(() =>
       expect(apiMock.decommissionNHI).toHaveBeenCalledWith({
         reason: "Discovery finding finding-api-key: github:user/payments-ci/pat",
@@ -81,6 +85,8 @@ describe("JOURNEY-002 discovery-to-action handoff", () => {
     );
 
     await user.click(within(findingDetail).getByRole("button", { name: "Remediate" }));
+    // Each lifecycle action names the identity and waits for a confirmation.
+    await user.click(within(findingDetail).getByRole("button", { name: "Run action" }));
     await waitFor(() =>
       expect(apiMock.runRemediationPlaybook).toHaveBeenCalledWith("identity-revoke", {
         inventory_id: "identity/identity-api-key-1",
