@@ -73,6 +73,11 @@ func (s *pamService) savePAMGatewayPool(ctx context.Context, tenantID, actor str
 		if slices.ContainsFunc(members, func(x projections.PAMGatewayPoolMember) bool { return x.AgentID == m.AgentID }) {
 			return api.PAMGatewayPool{}, fmt.Errorf("%w: gateway %s is listed twice", api.ErrPAMInvalid, m.AgentID)
 		}
+		// C0504: a gateway pinned by a deployment-configured target is the
+		// operator's choice; a tenant pool must not add a rival member to it.
+		if s.operatorGatewayBinding(tenantID, m.AgentID) {
+			return api.PAMGatewayPool{}, fmt.Errorf("%w: gateway %s is the binding of a deployment-configured target and cannot join a tenant pool", api.ErrPAMInvalid, m.AgentID)
+		}
 		// A member is checked as a target's gateway binding is.
 		if err := s.validateGatewayBinding(ctx, tenantID, api.PAMTarget{GatewayAgentID: m.AgentID, GatewayAddress: m.Address}); err != nil {
 			return api.PAMGatewayPool{}, err
@@ -113,6 +118,25 @@ func (s *pamService) savePAMGatewayPool(ctx context.Context, tenantID, actor str
 		return api.PAMGatewayPool{}, err
 	}
 	return s.gatewayPoolView(ctx, tenantID, saved)
+}
+
+// operatorGatewayBinding reports whether agentID is the gateway of any
+// deployment-configured database or SSH target of the tenant.
+func (s *pamService) operatorGatewayBinding(tenantID, agentID string) bool {
+	if agentID == "" {
+		return false
+	}
+	for key, t := range s.databases {
+		if key.tenantID == tenantID && t != nil && t.cfg.GatewayAgentID == agentID {
+			return true
+		}
+	}
+	for key, t := range s.sshTargets {
+		if key.tenantID == tenantID && t.GatewayAgentID == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 // ListPAMGatewayPools returns the tenant's pools with each member's health
