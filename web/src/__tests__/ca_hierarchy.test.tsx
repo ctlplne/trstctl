@@ -139,7 +139,11 @@ function externalCAUnavailableRuntime(): CapabilityView {
   };
 }
 
-describe("CA hierarchy and custody surface", () => {
+// Each case here is a whole multi-step ceremony (generate, review, approve,
+// retry). Alone they take 1-4 s; under v8 coverage on a loaded shard runner
+// the longest crossed Vitest's 5 s default, so the suite gets a 15 s budget.
+// The assertions are unchanged.
+describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
   it("shows the public-only offline cross-sign import beside signer-backed lifecycle signing", async () => {
     renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
     expect(await screen.findByRole("heading", { name: "Import an offline-root cross-sign" })).toBeInTheDocument();
