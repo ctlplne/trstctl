@@ -471,3 +471,24 @@ func TestAccessWriteIncludesSessionsOpen(t *testing.T) {
 		t.Fatal("access:sessions.open does not grant itself")
 	}
 }
+
+// C0463: adopting a predecessor's SSH KRL is permanent, so it is its own
+// permission: only admin holds it among built-in roles, a custom role may grant it.
+func TestC0463SSHKRLAdoptIsSeparatelyGranted(t *testing.T) {
+	roles := authz.BuiltinRoles()
+	if !roles["admin"].Allows(authz.SSHKRLAdopt) {
+		t.Error("admin lacks ssh:krl.adopt")
+	}
+	for _, name := range []string{"operator", "viewer", "cli", "mcp", "agent", "auditor"} {
+		if roles[name].Allows(authz.SSHKRLAdopt) {
+			t.Errorf("built-in role %q holds %s", name, authz.SSHKRLAdopt)
+		}
+	}
+	granted := false
+	for _, p := range authz.CustomRoleVocabulary() {
+		granted = granted || p == authz.SSHKRLAdopt
+	}
+	if !granted {
+		t.Error("a custom role cannot grant ssh:krl.adopt")
+	}
+}

@@ -110,7 +110,13 @@ type krlAdoptionResult struct {
 // stock ssh-keygen reads it, and a cold replay of the log serves it unchanged.
 func TestServedSSHKRLAdoptionCarriesAPredecessorLineage(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}})
-	token := seedScopedToken(t, h.store, h.tenant, "certs:write", "certs:read")
+	token := seedScopedToken(t, h.store, h.tenant, "certs:write", "certs:read", "ssh:krl.adopt")
+
+	// C0463: certs:write alone no longer adopts a KRL.
+	writer := seedScopedToken(t, h.store, h.tenant, "certs:write", "certs:read")
+	if status, _ := adoptKRL(t, h, writer, "c0463-writer", sshca.NewKRL().DistributeKRL(1)); status != http.StatusForbidden {
+		t.Fatalf("a certs:write-only token adopted a KRL: status %d, want 403", status)
+	}
 
 	// The predecessor control plane's list as a host installed it: its own
 	// count (40), two adjacent serials, and a PAM key ID.

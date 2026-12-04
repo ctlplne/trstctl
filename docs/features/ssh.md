@@ -478,7 +478,7 @@ Use a separate approval workflow if your policy requires two people.
   for any CA keeps one scoped to a single CA). The installed list stays in
   force and the refusal counts what the served list would drop. To move hosts
   to a restored or replacement control plane, adopt the list they hold there:
-  `POST /api/v1/ssh/krl/adoptions` (`trstctl ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
+  `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
   the predecessor's binary KRL as served or as a host installed it, records
   every revocation it holds (serials and serial ranges, key IDs, revoked keys
   and key hashes; revocations the predecessor scoped to one CA are carried for

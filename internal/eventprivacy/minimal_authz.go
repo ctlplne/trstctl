@@ -84,6 +84,7 @@ var minimalAuthzPermissions = map[string]bool{
 	"recordings:export":      true,
 	"recordings:read":        true,
 	"risk:read":              true,
+	"ssh:krl.adopt":          true,
 	"secrets:members.manage": true,
 	"secrets:read":           true,
 	"secrets:session.self":   true,

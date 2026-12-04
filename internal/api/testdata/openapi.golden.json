@@ -116832,7 +116832,7 @@
           }
         ],
         "summary": "Carry a predecessor control plane's binary KRL into this one so hosts can move to its list",
-        "x-trstctl-permission": "certs:write"
+        "x-trstctl-permission": "ssh:krl.adopt"
       }
     },
     "/api/v1/ssh/krl/receipts": {

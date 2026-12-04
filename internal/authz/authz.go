@@ -36,12 +36,16 @@ const (
 	// (A234). It is separate from audit:read: of the built-in roles only admin
 	// and auditor hold it; a custom role or a scoped token can grant it.
 	AuditArchiveRead Permission = "audit:archive.read"
-	PrivacyRead      Permission = "privacy:read"
-	PrivacyWrite     Permission = "privacy:write"
-	GraphRead        Permission = "graph:read"
-	RiskRead         Permission = "risk:read"
-	AgentsRead       Permission = "agents:read"
-	AgentsWrite      Permission = "agents:write"
+	// SSHKRLAdopt carries a predecessor's SSH KRL into this tenant (C0463).
+	// Adopted revocations are permanent, so it is separate from certs:write:
+	// of the built-in roles only admin holds it; a custom role can grant it.
+	SSHKRLAdopt  Permission = "ssh:krl.adopt"
+	PrivacyRead  Permission = "privacy:read"
+	PrivacyWrite Permission = "privacy:write"
+	GraphRead    Permission = "graph:read"
+	RiskRead     Permission = "risk:read"
+	AgentsRead   Permission = "agents:read"
+	AgentsWrite  Permission = "agents:write"
 	// AgentsTrustManage registers signer-provisioned AGID roots and attestors.
 	// Trust placement must not come with routine fleet enrollment authority.
 	AgentsTrustManage  Permission = "agents:trust.manage"
@@ -207,7 +211,7 @@ func allResourcePermissions() []Permission {
 // permissions.
 func CustomRoleVocabulary() []Permission {
 	return withPermissions(withoutPermissions(allResourcePermissions(),
-		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport), AuditRead, AuditArchiveRead)
+		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport), AuditRead, AuditArchiveRead, SSHKRLAdopt)
 }
 
 // Role is a named set of permissions.
