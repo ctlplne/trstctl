@@ -109,7 +109,8 @@ type issuancePolicy interface {
 func newIssuanceWorker(core *corestore.Store, repo *agidstore.Repo, log *events.Log, policyEngine issuancePolicy, signerGate signing.IssuanceGate, verdictSigner crypto.Signer, verdictKey reach.VerdictKeyRef) *issuanceWorker {
 	// The production reachability engine over the tenant credential graph built under RLS
 	// (StoreGraphSource). The watermark binds the verdict's freshness to a real ledger
-	// position. StoreGraphSource supplies the live tenant graph watermark token; the signer
+	// position. StoreGraphSource watermarks each build with a digest of the graph's own
+	// content (C0282), so a changed inventory is always a new generation; the signer
 	// verifies that the verdict carries a non-empty watermark and can be given a stricter
 	// signer-held freshness policy later without changing the wire shape.
 	engine := reachengine.NewEngine(reachengine.StoreGraphSource{Store: core})

@@ -38,6 +38,8 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -159,20 +161,53 @@ func (s StoreGraphSource) GraphForTenant(ctx context.Context, tenantID string) (
 	if err != nil {
 		return nil, "", err
 	}
-	wm, err := s.watermarkFor(ctx, tenantID)
+	wm, err := s.watermarkFor(ctx, tenantID, g)
 	if err != nil {
 		return nil, "", err
 	}
 	return g, wm, nil
 }
 
-func (s StoreGraphSource) watermarkFor(ctx context.Context, tenantID string) (string, error) {
+func (s StoreGraphSource) watermarkFor(ctx context.Context, tenantID string, g *graph.Graph) (string, error) {
 	if s.Watermark != nil {
 		return s.Watermark(ctx, tenantID)
 	}
-	// No watermark function: derive a stable per-tenant token so the source is usable.
-	// This is NOT a freshness position; production supplies Watermark.
-	return "tenant:" + tenantID, nil
+	// C0282: with no ledger position supplied, the watermark names the exact
+	// inventory this graph was built from. A changed inventory is a new
+	// watermark, so the engine's cache can never serve an older graph, and
+	// the signed verdict binds the generation it was computed on.
+	return GraphWatermark(g)
+}
+
+// GraphWatermark is a content watermark for a built tenant graph: the SHA-256
+// of its nodes and edges in a canonical order. Two builds of the same
+// inventory share it; any added, removed or relabelled node or edge changes it.
+func GraphWatermark(g *graph.Graph) (string, error) {
+	if g == nil {
+		return "", errors.New("reach engine: no graph to watermark")
+	}
+	edges := g.Edges()
+	sort.Slice(edges, func(i, j int) bool {
+		a, b := edges[i], edges[j]
+		if a.From != b.From {
+			return a.From < b.From
+		}
+		if a.To != b.To {
+			return a.To < b.To
+		}
+		if a.Type != b.Type {
+			return a.Type < b.Type
+		}
+		return a.Source < b.Source
+	})
+	canonical, err := json.Marshal(struct {
+		Nodes []graph.Node `json:"nodes"`
+		Edges []graph.Edge `json:"edges"`
+	}{g.Nodes(), edges})
+	if err != nil {
+		return "", err
+	}
+	return "graph:sha256:" + crypto.SHA256Hex(canonical), nil
 }
 
 // Engine is the reachability engine (OUTSIDE the signer). It resolves a delegation
