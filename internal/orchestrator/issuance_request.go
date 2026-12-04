@@ -191,6 +191,14 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 	if _, err := issuancerequest.Transition(current.Status, to); err != nil {
 		return store.IssuanceRequest{}, err
 	}
+	// C0437: the deadline holds here too, not only in the sweep. A request past
+	// its expires_at is not approved or denied; the sweep or this call's caller
+	// expires it.
+	if current.Status == issuancerequest.StateRequested && (to == issuancerequest.StateApproved || to == issuancerequest.StateDenied) &&
+		!current.ExpiresAt.IsZero() && !time.Now().Before(current.ExpiresAt) {
+		return store.IssuanceRequest{}, fmt.Errorf("%w: request %s passed its expires_at; open a new request",
+			ErrIssuanceRequestNotReady, id)
+	}
 	// Expiry is the one transition with no decider: nobody chose it, time ran
 	// out. Every other decision needs a principal who is not the requester.
 	if to != issuancerequest.StateExpired && to != issuancerequest.StateIssued {
@@ -311,6 +319,11 @@ func (o *Orchestrator) PrepareIssuanceRequest(ctx context.Context, tenantID, id,
 		if current.Status != issuancerequest.StateApproved && current.Status != issuancerequest.StateIssued {
 			return fmt.Errorf("%w: request %s is %s; only an approved request can be prepared",
 				ErrIssuanceRequestNotReady, id, current.Status)
+		}
+		// C0437: an approval does not outlive the request's deadline. An issued
+		// request is recovered as before.
+		if current.Status == issuancerequest.StateApproved && !current.ExpiresAt.IsZero() && !time.Now().Before(current.ExpiresAt) {
+			return fmt.Errorf("%w: request %s passed its expires_at; open a new request", ErrIssuanceRequestNotReady, id)
 		}
 		if strings.TrimSpace(current.OwnerID) == "" {
 			return fmt.Errorf("%w: request %s has no owner_id; bind a real tenant owner before issuance",

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -37,6 +38,11 @@ func TestC0437ExpiredIssuanceRequestCannotBeApproved(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// The orchestrator repeats the deadline: it refuses even without the API check.
+	if _, err := orchestrator.NewOrchestrator(log, st, nil).DecideIssuanceRequest(ctx, tenantID, expired,
+		issuancerequest.StateApproved, "bob", "ok", ""); !errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {
+		t.Fatalf("orchestrator approved an expired request: %v", err)
 	}
 	a := New(st, nil, nil)
 	err := a.refuseExpiredIssuanceRequest(ctx, tenantID, expired, issuancerequest.StateRequested)

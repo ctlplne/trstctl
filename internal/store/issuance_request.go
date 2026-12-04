@@ -102,13 +102,13 @@ func (s *Store) ListIssuanceRequests(ctx context.Context, tenantID, status strin
 }
 
 // TenantsWithExpirableIssuanceRequests enumerates tenants holding a request that
-// is still waiting and past due, so the leader-only sweep can visit each under
+// is still waiting (or approved and not yet prepared, C0437) and past due, so the leader-only sweep can visit each under
 // its own RLS context.
 func (s *Store) TenantsWithExpirableIssuanceRequests(ctx context.Context, now time.Time) ([]string, error) {
 	rows, err := s.pool.Query(ctx,
 		//trstctl:system-query — cross-tenant by design: enumerates which tenants hold an overdue issuance request so the leader-only expiry sweep can visit each tenant under its own RLS context (AN-1 exemption).
 		`SELECT DISTINCT tenant_id::text FROM issuance_requests
-		  WHERE status = 'requested' AND expires_at <= $1 ORDER BY tenant_id`, now)
+		  WHERE (status = 'requested' OR (status = 'approved' AND identity_id IS NULL)) AND expires_at <= $1 ORDER BY tenant_id`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (s *Store) DueIssuanceRequests(ctx context.Context, tenantID string, now ti
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT `+issuanceRequestCols+` FROM issuance_requests
-			  WHERE tenant_id = $1 AND status = 'requested' AND expires_at <= $2
+			  WHERE tenant_id = $1 AND (status = 'requested' OR (status = 'approved' AND identity_id IS NULL)) AND expires_at <= $2
 			  ORDER BY expires_at LIMIT $3`, tenantID, now, limit)
 		if err != nil {
 			return err
