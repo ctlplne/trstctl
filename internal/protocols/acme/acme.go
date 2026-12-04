@@ -1960,7 +1960,14 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 			s.problemWithError(w, r, http.StatusBadRequest, problem, refusal.Error(), err)
 			return
 		}
-		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", "issuance failed", err)
+		// N0226: only a typed issuing-profile refusal is named to the client,
+		// because the operator needs it to fix the profile and it describes
+		// configuration, not internals. Store and signer errors stay closed.
+		detail := "issuance failed"
+		if crypto.IsLeafProfileViolation(err) {
+			detail = "issuance failed: " + leafProfileRefusalText(err)
+		}
+		s.problemWithError(w, r, http.StatusInternalServerError, "serverInternal", detail, err)
 		return
 	}
 	// P12-L2: a factory device's first boot over ACME is recorded as its EST
@@ -2715,4 +2722,17 @@ func (s *Server) accountOwns(ownerURL string, acct *account) bool {
 		return false
 	}
 	return ownerURL == acct.url
+}
+
+// leafProfileRefusalText returns the innermost message of a typed leaf-profile
+// refusal, so wrapping layers (which may carry request ids or store detail) are
+// not echoed to an ACME client.
+func leafProfileRefusalText(err error) string {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil || !crypto.IsLeafProfileViolation(next) {
+			return err.Error()
+		}
+		err = next
+	}
 }

@@ -481,9 +481,10 @@ func TestServedEstateWideCertificateExpiryHealthCAPDISC07(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "discovery:read", "discovery:write")
 
 	importedPEM := servedHealthLeafPEM(t, h.servedHarness, "imported-edge.example", 48*time.Hour)
-	issuedPEM := servedHealthLeafPEM(t, h.servedHarness, "issued-api.example", 15*24*time.Hour)
 	ingestServedHealthCertificate(t, h.servedHarness, tok, "cap-disc-07-imported", importedPEM, "import", "f5:/Common/imported-edge")
-	ingestServedHealthCertificate(t, h.servedHarness, tok, "cap-disc-07-issued", issuedPEM, "issued", "k8s:default/issued-api")
+	// An import can no longer claim the "issued" label, so the issued row comes
+	// from the recording path issuance itself uses.
+	issueCTFixtureCertificate(t, h.servedHarness, "issued-api.example")
 
 	status, body := secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/discovery/sources", tok, map[string]any{
 		"name": "loopback-health",

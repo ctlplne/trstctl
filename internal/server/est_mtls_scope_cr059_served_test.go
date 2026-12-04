@@ -532,8 +532,8 @@ func TestServedESTMTLSRenewsOnlyLeavesESTEnrollmentIssuedCR059(t *testing.T) {
 	// recording in the tenant until a rebuild.
 	importer := seedScopedToken(t, s.h.store, servedTestTenant, "certs:write")
 	if status, raw := secretsReqKey(t, s.h, http.MethodPost, "/api/v1/certificates", importer, "cr059-relabel-cmp-leaf",
-		map[string]any{"pem": certificatePEM(cmpLeaf.der), "source": "protocol:est"}); status != http.StatusCreated {
-		t.Fatalf("re-import the CMP leaf: %d %s", status, raw)
+		map[string]any{"pem": certificatePEM(cmpLeaf.der), "source": "protocol:est"}); status != http.StatusBadRequest {
+		t.Fatalf("re-import the CMP leaf under a reserved protocol label: %d %s, want 400", status, raw)
 	}
 	s.issuance(t)
 	if row := s.inventoryRow(t, servedTestTenant, cmpLeaf); row.Source != "protocol:cmp" || row.EnrollmentProtocol != "cmp" {
