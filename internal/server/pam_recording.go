@@ -326,7 +326,8 @@ func (s *pamService) sealIdleRecordings(ctx context.Context) {
 	if s.recordings == nil {
 		return
 	}
-	open, err := s.store.ListOpenPAMRecordings(ctx, s.clock().UTC().Add(-recordingIdleSeal), 200)
+	now := s.clock().UTC()
+	open, err := s.store.ListOpenPAMRecordingsSkipping(ctx, now.Add(-recordingIdleSeal), 200, s.sealBackoff.skipping(now))
 	if err != nil {
 		slog.Warn("PAM idle recording seal: listing open recordings failed", "error", err)
 		return
@@ -340,8 +341,74 @@ func (s *pamService) sealIdleRecordings(ctx context.Context) {
 		// row still gets its turn.
 		if err := s.sealRecording(ctx, rec.TenantID, rec.SessionID); err != nil {
 			slog.Warn("PAM idle recording seal failed", "tenant_id", rec.TenantID, "session_id", rec.SessionID, "error", err)
+			s.sealBackoff.fail(rec.SessionID, now)
+		} else {
+			s.sealBackoff.ok(rec.SessionID)
 		}
 	}
+}
+
+// sealBackoffFor is how long the idle worker leaves a recording alone after
+// its seal failed, and sealBackoffMax bounds how many it remembers (C0503).
+const (
+	sealBackoffFor = 10 * time.Minute
+	sealBackoffMax = 1000
+)
+
+// sealBackoff remembers recordings whose idle seal failed, so the worker
+// pages past them instead of retrying the same head of the list every pass.
+type sealBackoff struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+func (b *sealBackoff) fail(sessionID string, now time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.until == nil {
+		b.until = map[string]time.Time{}
+	}
+	if len(b.until) >= sealBackoffMax {
+		for id, t := range b.until {
+			if !now.Before(t) {
+				delete(b.until, id)
+			}
+		}
+		if len(b.until) >= sealBackoffMax {
+			return
+		}
+	}
+	b.until[sessionID] = now.Add(sealBackoffFor)
+}
+
+func (b *sealBackoff) ok(sessionID string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	delete(b.until, sessionID)
+	b.mu.Unlock()
+}
+
+// skipping returns the sessions still backing off and forgets the rest.
+func (b *sealBackoff) skipping(now time.Time) []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, 0, len(b.until))
+	for id, t := range b.until {
+		if now.Before(t) {
+			out = append(out, id)
+		} else {
+			delete(b.until, id)
+		}
+	}
+	return out
 }
 
 // recordingStoreBusy turns the object store's busy refusal into the retryable

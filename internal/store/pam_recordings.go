@@ -247,6 +247,16 @@ func (s *Store) ApplyPAMRecordingChunkRewrappedTx(ctx context.Context, tx pgx.Tx
 // older than before, across tenants, for the worker that seals recordings
 // whose gateway never sent its final chunk.
 func (s *Store) ListOpenPAMRecordings(ctx context.Context, before time.Time, limit int) ([]PAMRecording, error) {
+	return s.ListOpenPAMRecordingsSkipping(ctx, before, limit, nil)
+}
+
+// ListOpenPAMRecordingsSkipping is ListOpenPAMRecordings without the sessions
+// in skip: the worker passes the ones whose seal just failed, so rows that
+// keep failing cannot hold the window and starve the rest (C0503).
+func (s *Store) ListOpenPAMRecordingsSkipping(ctx context.Context, before time.Time, limit int, skip []string) ([]PAMRecording, error) {
+	if skip == nil {
+		skip = []string{}
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
@@ -257,8 +267,9 @@ func (s *Store) ListOpenPAMRecordings(ctx context.Context, before time.Time, lim
 		`SELECT `+pamRecordingColumns+` FROM (
 		   SELECT r.*, row_number() OVER (PARTITION BY r.tenant_id ORDER BY r.last_chunk_at, r.session_id) AS tenant_rank
 		     FROM pam_session_recordings r
-		    WHERE r.status = 'recording' AND r.last_chunk_at < $1) ranked
-		  ORDER BY tenant_rank, last_chunk_at, tenant_id, session_id LIMIT $2`, before.UTC(), limit)
+		    WHERE r.status = 'recording' AND r.last_chunk_at < $1
+		      AND r.session_id::text <> ALL($3::text[])) ranked
+		  ORDER BY tenant_rank, last_chunk_at, tenant_id, session_id LIMIT $2`, before.UTC(), limit, skip)
 	if err != nil {
 		return nil, err
 	}

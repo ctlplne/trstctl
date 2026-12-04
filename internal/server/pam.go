@@ -219,6 +219,8 @@ type PAMSSHTarget struct {
 }
 
 type pamService struct {
+	// sealBackoff pages the idle recording seal past rows that failed (C0503).
+	sealBackoff *sealBackoff
 	// signInSettle is how old a dated sign-in must be before a collection
 	// judges it (A274-L1), in nanoseconds; nil or zero is
 	// pamsignin.DefaultSlack.
@@ -443,7 +445,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &pamService{signInSettle: new(atomic.Int64), approverNoticesByName: d.ApproverNoticesByName, desktopJobEnabled: d.DesktopJobEnabled, adDesktopJobEnabled: d.ADDesktopJobEnabled, netDeviceJobEnabled: d.NetDeviceJobEnabled, webJobEnabled: d.WebJobEnabled,
+	return &pamService{signInSettle: new(atomic.Int64), sealBackoff: new(sealBackoff), approverNoticesByName: d.ApproverNoticesByName, desktopJobEnabled: d.DesktopJobEnabled, adDesktopJobEnabled: d.ADDesktopJobEnabled, netDeviceJobEnabled: d.NetDeviceJobEnabled, webJobEnabled: d.WebJobEnabled,
 		commandRuleJobKinds:                 d.CommandRuleJobKinds,
 		windowsDependentInventoryEnabled:    d.WindowsDependentInventoryEnabled,
 		windowsLocalAccountInventoryEnabled: d.WindowsLocalAccountInventoryEnabled,
