@@ -37,6 +37,8 @@ var vaultCompatCompleteRoutes = []vaultCompatRoute{
 	{method: http.MethodPost, pattern: "/v1/{mount}/keys/{name}", contractPath: "/v1/{mount}/keys/{name}", samplePath: "/v1/transit/keys/app", sampleBody: `{"type":"aes256-gcm96"}`, operationID: "vaultCompatTransitCreateKey", summary: "Create a Vault-compatible transit key", successCode: "204", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitCreateKey) }},
 	{method: http.MethodPut, pattern: "/v1/{mount}/keys/{name}", contractPath: "/v1/{mount}/keys/{name}", samplePath: "/v1/transit/keys/app", sampleBody: `{"type":"aes256-gcm96"}`, operationID: "vaultCompatTransitCreateKeyPut", summary: "Create a Vault-compatible transit key", successCode: "204", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitCreateKey) }},
 	{method: http.MethodPost, pattern: "/v1/{mount}/keys/{name}/rotate", contractPath: "/v1/{mount}/keys/{name}/rotate", samplePath: "/v1/transit/keys/app/rotate", sampleBody: `{}`, operationID: "vaultCompatTransitRotateKey", summary: "Rotate a Vault-compatible transit key", successCode: "204", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitRotateKey) }},
+	{method: http.MethodPost, pattern: "/v1/{mount}/keys/{name}/trim", contractPath: "/v1/{mount}/keys/{name}/trim", samplePath: "/v1/transit/keys/app/trim", sampleBody: `{"min_available_version":2}`, operationID: "vaultCompatTransitTrimKey", summary: "Destroy a Vault-compatible transit key's versions below min_available_version (keys:approve)", successCode: "204", permission: authz.KeysApprove, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysApprove, a.vaultTransitTrimKey) }},
+	{method: http.MethodDelete, pattern: "/v1/{mount}/keys/{name}", contractPath: "/v1/{mount}/keys/{name}", samplePath: "/v1/transit/keys/app", operationID: "vaultCompatTransitDeleteKey", summary: "Destroy a Vault-compatible transit key and every version (keys:approve)", successCode: "204", permission: authz.KeysApprove, tokenRequired: true, mutation: true, responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysApprove, a.vaultTransitDeleteKey) }},
 	{method: http.MethodPost, pattern: "/v1/{mount}/encrypt/{name}", contractPath: "/v1/{mount}/encrypt/{name}", samplePath: "/v1/transit/encrypt/app", sampleBody: `{"plaintext":"cGF5bG9hZA=="}`, operationID: "vaultCompatTransitEncrypt", summary: "Encrypt with a Vault-compatible transit key", successCode: "200", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitEncrypt) }},
 	{method: http.MethodPut, pattern: "/v1/{mount}/encrypt/{name}", contractPath: "/v1/{mount}/encrypt/{name}", samplePath: "/v1/transit/encrypt/app", sampleBody: `{"plaintext":"cGF5bG9hZA=="}`, operationID: "vaultCompatTransitEncryptPut", summary: "Encrypt with a Vault-compatible transit key", successCode: "200", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitEncrypt) }},
 	{method: http.MethodPost, pattern: "/v1/{mount}/decrypt/{name}", contractPath: "/v1/{mount}/decrypt/{name}", samplePath: "/v1/transit/decrypt/app", sampleBody: `{"ciphertext":"vault:v1:opaque"}`, operationID: "vaultCompatTransitDecrypt", summary: "Decrypt with a Vault-compatible transit key", successCode: "200", permission: authz.KeysWrite, tokenRequired: true, mutation: true, requestSchema: "VaultGenericRequest", responseSchema: "VaultGenericResponse", sensitiveResponse: true, handler: func(a *API) http.HandlerFunc { return a.vaultAuth(authz.KeysWrite, a.vaultTransitDecrypt) }},
@@ -728,6 +730,60 @@ func (a *API) vaultTransitRotateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		if _, err := a.transit.Rotate(ctx, tenantID, name); err != nil {
+			return 0, nil, mapTransitError(err)
+		}
+		return http.StatusNoContent, nil, nil
+	})
+}
+
+// vaultTransitTrimKey destroys a transit key's versions below
+// min_available_version (C0104). It is served to keys:approve, which the
+// stock Vault deletion_allowed/min_available_version policy does not
+// distinguish from key writers.
+func (a *API) vaultTransitTrimKey(w http.ResponseWriter, r *http.Request) {
+	name, ok := a.requireVaultTransit(w, r)
+	if !ok {
+		return
+	}
+	body, ok := a.captureVaultBody(w, r)
+	if !ok {
+		return
+	}
+	defer secret.Wipe(body)
+	key, ok := vaultMutationKey(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req struct {
+			MinAvailableVersion int `json:"min_available_version"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if req.MinAvailableVersion < 2 {
+			return 0, nil, errStatus(http.StatusBadRequest, "min_available_version must be at least 2")
+		}
+		if _, err := a.transit.TrimKey(ctx, tenantID, name, req.MinAvailableVersion); err != nil {
+			return 0, nil, mapTransitError(err)
+		}
+		return http.StatusNoContent, nil, nil
+	})
+}
+
+// vaultTransitDeleteKey destroys a transit key and every version of it
+// (C0104), served to keys:approve.
+func (a *API) vaultTransitDeleteKey(w http.ResponseWriter, r *http.Request) {
+	name, ok := a.requireVaultTransit(w, r)
+	if !ok {
+		return
+	}
+	key, ok := vaultMutationKey(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.transit.DeleteKey(ctx, tenantID, name); err != nil {
 			return 0, nil, mapTransitError(err)
 		}
 		return http.StatusNoContent, nil, nil

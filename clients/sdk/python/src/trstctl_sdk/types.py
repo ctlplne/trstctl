@@ -18510,6 +18510,15 @@ TransitDecryptRequest = TypedDict(
     total=False,
 )
 
+TransitDeleteRequest = TypedDict(
+    'TransitDeleteRequest',
+    {
+        'confirm_name': str,
+        'name': str,
+    },
+    total=False,
+)
+
 TransitEncryptRequest = TypedDict(
     'TransitEncryptRequest',
     {
@@ -18541,8 +18550,18 @@ TransitKey = TypedDict(
     'TransitKey',
     {
         'kind': str,
+        'min_available_version': int,
         'name': str,
         'version': int,
+    },
+    total=False,
+)
+
+TransitKeyDeleted = TypedDict(
+    'TransitKeyDeleted',
+    {
+        'deleted': bool,
+        'name': str,
     },
     total=False,
 )
@@ -18652,6 +18671,15 @@ TransitSignature = TypedDict(
     {
         'public_der': str,
         'signature': str,
+    },
+    total=False,
+)
+
+TransitTrimRequest = TypedDict(
+    'TransitTrimRequest',
+    {
+        'min_available_version': int,
+        'name': str,
     },
     total=False,
 )

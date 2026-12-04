@@ -8289,7 +8289,19 @@ func componentSchemas() map[string]*Schema {
 	}, "name")
 	transitKey := object(map[string]*Schema{
 		"name": str(), "kind": str(), "version": {Type: "integer"},
+		"min_available_version": {Type: "integer", Description: "Oldest retained version; versions below it were trimmed and can no longer decrypt or verify."},
 	}, "name", "kind", "version")
+	transitTrimReq := object(map[string]*Schema{
+		"name":                  str(),
+		"min_available_version": {Type: "integer", Description: "Oldest version the key keeps. Every version below it is destroyed, irreversibly."},
+	}, "name", "min_available_version")
+	transitDeleteReq := object(map[string]*Schema{
+		"name":         str(),
+		"confirm_name": {Type: "string", Description: "The key's name again. Deleting destroys every version irreversibly."},
+	}, "name", "confirm_name")
+	transitKeyDeleted := object(map[string]*Schema{
+		"name": str(), "deleted": {Type: "boolean"},
+	}, "name", "deleted")
 	transitKeyList := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("TransitKey")},
 	}, "items")
@@ -10057,6 +10069,9 @@ func componentSchemas() map[string]*Schema {
 		"TransitKeyRequest":                  transitKeyReq,
 		"TransitRotateRequest":               transitRotateReq,
 		"TransitKey":                         transitKey,
+		"TransitTrimRequest":                 transitTrimReq,
+		"TransitDeleteRequest":               transitDeleteReq,
+		"TransitKeyDeleted":                  transitKeyDeleted,
 		"TransitKeyList":                     transitKeyList,
 		"KMIPClient":                         kmipClient,
 		"KMIPClientList":                     kmipClientList,

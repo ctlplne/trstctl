@@ -44,6 +44,18 @@ const (
 	maxTransitKeysPerTenant   = 64
 	maxTransitVersionsPerKey  = 32
 	maxTransitSigningVersions = 64
+	// maxTransitVersionHistory bounds a key's version numbers, retained or
+	// trimmed (C0104). Trimmed versions keep only an empty slot, so this is
+	// what lets a key keep rotating within the retained-version limit.
+	maxTransitVersionHistory = 4096
+	// maxTransitLoadSigningVersions is how many retained signing versions a
+	// stored keyring may hold and still open. It is above the creation limit
+	// so a keyring saved before the limits existed opens and can be trimmed
+	// back under them; creating and rotating stay refused until it is.
+	maxTransitLoadSigningVersions = 4 * maxTransitSigningVersions
+	// maxTransitRetiredFacts bounds the trim and delete facts a keyring holds
+	// until the event log records them.
+	maxTransitRetiredFacts = 64
 )
 
 func validTransitKeyName(name string) bool {
@@ -67,7 +79,7 @@ func (k *Keyring) signingVersionCount() int {
 	count := 0
 	for _, key := range k.keys {
 		if key.kind == KindSign {
-			count += key.latest
+			count += key.retained()
 		}
 	}
 	return count
@@ -79,6 +91,11 @@ type Keyring struct {
 	audit    auditsink.Auditor
 	mu       sync.Mutex
 	keys     map[string]*namedKey
+	// retired holds the trim and delete facts saved with the keyring that
+	// the event log may not record yet (C0104). They are saved with the
+	// keyring, so a fact whose append fails is appended by the next
+	// reconcile, and pruned once the log holds them.
+	retired []Fact
 }
 
 // Service is the served, tenant-scoped transit composition. It is deliberately a
@@ -126,6 +143,9 @@ type KeyInfo struct {
 	Name    string
 	Kind    Kind
 	Version int
+	// MinAvailable is the oldest retained version; versions below it were
+	// trimmed (C0104).
+	MinAvailable int
 }
 
 // KeyVersionInfo is non-secret lifecycle metadata for one retained version.
@@ -148,6 +168,10 @@ type namedKey struct {
 	sign   []*crypto.LockedSigner // version -> signer
 	facts  []string               // version -> lifecycle fact ID (A126)
 	latest int
+	// minAvailable is the oldest retained version (C0104); 0 means every
+	// version from 1 is retained. A trim wipes the versions below it and
+	// leaves empty slots, so version numbers never move.
+	minAvailable int
 	// pending is the version a not-yet-saved create or rotate added. Data
 	// operations keep using the last saved version until commitPending runs,
 	// so a rolled-back save never leaves ciphertext under a discarded version.
@@ -161,6 +185,22 @@ func (nk *namedKey) current() int {
 		return nk.latest - 1
 	}
 	return nk.latest
+}
+
+// floor is the oldest retained version.
+func (nk *namedKey) floor() int {
+	if nk.minAvailable < 1 {
+		return 1
+	}
+	return nk.minAvailable
+}
+
+// retained is how many versions still hold material.
+func (nk *namedKey) retained() int {
+	if nk.latest < nk.floor() {
+		return 0
+	}
+	return nk.latest - nk.floor() + 1
 }
 
 // New constructs a Keyring.
@@ -577,14 +617,14 @@ func (k *Keyring) ListKeys() []KeyInfo {
 	defer k.mu.Unlock()
 	items := make([]KeyInfo, 0, len(k.keys))
 	for name, key := range k.keys {
-		items = append(items, KeyInfo{Name: name, Kind: key.kind, Version: key.latest})
+		items = append(items, KeyInfo{Name: name, Kind: key.kind, Version: key.latest, MinAvailable: key.floor()})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items
 }
 
-// ListKeyVersions returns dense 1-based version metadata without copying or
-// exposing any held key bytes.
+// ListKeyVersions returns the retained versions' metadata, oldest first,
+// without copying or exposing any held key bytes. Trimmed versions are gone.
 func (k *Keyring) ListKeyVersions(name string) (Kind, []KeyVersionInfo, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -592,8 +632,8 @@ func (k *Keyring) ListKeyVersions(name string) (Kind, []KeyVersionInfo, error) {
 	if !ok {
 		return "", nil, missf("transit: unknown key %q", name)
 	}
-	versions := make([]KeyVersionInfo, 0, nk.latest)
-	for version := 1; version <= nk.latest; version++ {
+	versions := make([]KeyVersionInfo, 0, nk.retained())
+	for version := nk.floor(); version <= nk.latest; version++ {
 		info := KeyVersionInfo{Version: version, Current: version == nk.latest}
 		if version < len(nk.facts) {
 			info.FactID = nk.facts[version]
@@ -630,7 +670,7 @@ func (k *Keyring) rotate(ctx context.Context, name string, stage bool) (int, err
 	if !ok {
 		return 0, missf("transit: unknown key %q", name)
 	}
-	if nk.latest >= maxTransitVersionsPerKey ||
+	if nk.retained() >= maxTransitVersionsPerKey || nk.latest >= maxTransitVersionHistory ||
 		(nk.kind == KindSign && k.signingVersionCount() >= maxTransitSigningVersions) {
 		return 0, ErrKeyringLimit
 	}
@@ -707,6 +747,9 @@ func (k *Keyring) Decrypt(ctx context.Context, name, ciphertext string, aad []by
 	}
 	if ver < 1 || ver >= len(nk.aead) {
 		return nil, missf("transit: unknown key version %d", ver)
+	}
+	if ver < nk.floor() || nk.aead[ver] == nil {
+		return nil, fmt.Errorf("transit: key version %d was trimmed", ver)
 	}
 	pt, err := crypto.AESGCMOpen(nk.aead[ver], ct, k.aad(name, aad))
 	if err != nil {
@@ -814,7 +857,7 @@ func (k *Keyring) VerifyNamed(ctx context.Context, name string, message, sig, pu
 	if nk.latest >= len(nk.sign) {
 		return fmt.Errorf("transit: signing key %q has incomplete version history", name)
 	}
-	for version := 1; version <= nk.latest; version++ {
+	for version := nk.floor(); version <= nk.latest; version++ {
 		signer := nk.sign[version]
 		if signer == nil || !bytes.Equal(signer.Public().DER, pubDER) {
 			continue
@@ -846,6 +889,7 @@ func (k *Keyring) Destroy() {
 		}
 	}
 	k.keys = map[string]*namedKey{}
+	k.retired = nil
 }
 
 // CiphertextVersion reports the transit version encoded in a ciphertext.

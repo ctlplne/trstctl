@@ -451,6 +451,9 @@ const (
 	// under the fact ID the transit service saved with the version's material.
 	EventTransitKeyCreated = transit.EventKeyCreated
 	EventTransitKeyRotated = transit.EventKeyRotated
+	// C0104: a trim or delete of transit key material, recorded the same way.
+	EventTransitKeyTrimmed = transit.EventKeyTrimmed
+	EventTransitKeyDeleted = transit.EventKeyDeleted
 
 	// initialIdentityStatus is the lifecycle status a newly-created identity
 	// holds until a transition moves it (matches the identities.status column
@@ -6378,6 +6381,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventTenantKeyDomainRotationFailed:            {1: true},
 	EventTransitKeyCreated:                        {1: true, transit.FactSchemaVersion: true},
 	EventTransitKeyRotated:                        {1: true, transit.FactSchemaVersion: true},
+	EventTransitKeyTrimmed:                        {1: true, transit.FactSchemaVersion: true},
+	EventTransitKeyDeleted:                        {1: true, transit.FactSchemaVersion: true},
 	EventDeploymentKEKRotationStarted:             {1: true},
 	EventDeploymentKEKRotationProgressed:          {1: true},
 	EventDeploymentKEKRotationCompleted:           {1: true},
@@ -10923,7 +10928,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			CampaignID: pl.CampaignID, SignedJWS: pl.SignedJWS, PublicJWKS: pl.PublicJWKS,
 			ClosedBy: pl.ClosedBy, ClosedAt: closedAt,
 		})
-	case EventTransitKeyCreated, EventTransitKeyRotated:
+	case EventTransitKeyCreated, EventTransitKeyRotated, EventTransitKeyTrimmed, EventTransitKeyDeleted:
 		return p.applyTransitKeyFactTx(ctx, tx, e)
 	case EventDeploymentKEKRotationStarted, EventDeploymentKEKRotationProgressed,
 		EventDeploymentKEKRotationCompleted, EventDeploymentKEKRotationFailed:

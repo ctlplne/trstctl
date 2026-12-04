@@ -56,6 +56,9 @@ type persistedTenantRing struct {
 	Format   string                  `json:"format"`
 	TenantID string                  `json:"tenant_id"`
 	Keys     map[string]persistedKey `json:"keys"`
+	// Retired holds the trim and delete facts the event log may not record
+	// yet (C0104).
+	Retired []persistedFact `json:"retired,omitempty"`
 }
 
 func sharedRingAAD(tenantID string) []byte { return []byte(sharedRingFormat + "|" + tenantID) }
@@ -268,7 +271,12 @@ func (s *Service) refreshLocked(ctx context.Context, p *sharedPersistence, tenan
 		wipePersistedRing(ring.Keys)
 		return err
 	}
-	if err := k.catchUp(ring.Keys); err != nil {
+	retired, err := restoreRetired(ring.Retired)
+	if err != nil {
+		wipePersistedRing(ring.Keys)
+		return err
+	}
+	if err := k.catchUp(ring.Keys, retired); err != nil {
 		return err
 	}
 	ts.revision = revision
@@ -283,7 +291,8 @@ func (s *Service) saveLocked(ctx context.Context, p *sharedPersistence, tenantID
 		return false, fmt.Errorf("transit: export the keyring: %w", err)
 	}
 	defer wipePersistedRing(keys)
-	plaintext, err := json.Marshal(persistedTenantRing{Format: sharedRingFormat, TenantID: tenantID, Keys: keys})
+	plaintext, err := json.Marshal(persistedTenantRing{Format: sharedRingFormat, TenantID: tenantID, Keys: keys,
+		Retired: persistFacts(k.retiredFacts())})
 	if err != nil {
 		return false, fmt.Errorf("transit: encode the keyring: %w", err)
 	}
@@ -342,12 +351,16 @@ func (s *Service) mutateSharedAdmitted(ctx context.Context, p *sharedPersistence
 	return errors.New("transit: the keyring kept changing on other replicas; retry the request")
 }
 
-// catchUp brings the ring up to a keyring another replica saved: keys this
-// ring lacks are added and newer versions appended. Rings only grow and every
-// save is a compare-and-swap, so a stored key never holds fewer versions than
-// this ring or another kind. Adopted buffers move into the ring and every
-// other buffer in keys is wiped (AN-8).
-func (k *Keyring) catchUp(keys map[string]persistedKey) error {
+// catchUp brings the ring up to a keyring another replica saved. Every save
+// is a compare-and-swap over the revision this ring last read, so the stored
+// keyring is the newer one: keys this ring lacks are added and newer versions
+// appended; a key the stored keyring no longer holds, or holds as a new key
+// under the same name, was deleted, and versions it trimmed are trimmed here
+// (C0104). A stored key of the same generation never holds fewer versions
+// than this ring or another kind. Adopted buffers move into the ring and
+// every other buffer in keys, and every buffer the ring drops, is wiped
+// (AN-8).
+func (k *Keyring) catchUp(keys map[string]persistedKey, retired []Fact) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.keys == nil {
@@ -358,13 +371,23 @@ func (k *Keyring) catchUp(keys map[string]persistedKey) error {
 			wipePersistedRing(keys)
 			return fmt.Errorf("transit: stored key %q: %w", name, err)
 		}
-		if nk, held := k.keys[name]; held && (nk.kind != p.Kind || p.Latest < nk.latest) {
+		if nk, held := k.keys[name]; held && sameGeneration(nk, p) && (nk.kind != p.Kind || p.Latest < nk.latest) {
 			wipePersistedRing(keys)
 			return fmt.Errorf("transit: stored key %q disagrees with this replica's", name)
 		}
 	}
+	for name, nk := range k.keys {
+		if p, stored := keys[name]; !stored || !sameGeneration(nk, p) {
+			destroyNamedKey(nk)
+			delete(k.keys, name)
+		}
+	}
+	k.retired = retired
 	for name, p := range keys {
 		nk, held := k.keys[name]
+		if held {
+			nk.trimTo(p.MinAvailable)
+		}
 		if !held {
 			restored, err := restoreKey(name, p)
 			if err != nil {
@@ -412,26 +435,83 @@ func (k *Keyring) catchUp(keys map[string]persistedKey) error {
 }
 
 // validPersistedKey checks a stored key's version history is dense for its
-// kind before anything is adopted from it.
+// kind before anything is adopted from it: one slot per version, empty
+// exactly for the trimmed versions below MinAvailable.
 func validPersistedKey(p persistedKey) error {
 	if p.Latest < 1 {
 		return errors.New("no versions")
 	}
-	var versions int
+	if p.MinAvailable < 0 || p.MinAvailable > p.Latest {
+		return fmt.Errorf("min_available %d outside 1..%d", p.MinAvailable, p.Latest)
+	}
+	var slots [][]byte
 	switch p.Kind {
 	case KindAEAD:
-		versions = len(p.AEAD)
+		slots = p.AEAD
 	case KindHMAC:
-		versions = len(p.HMAC)
+		slots = p.HMAC
 	case KindSign:
-		versions = len(p.SignPKCS8)
+		slots = p.SignPKCS8
 	default:
 		return fmt.Errorf("unknown kind %q", p.Kind)
 	}
-	if versions != p.Latest+1 {
-		return fmt.Errorf("%d stored versions for latest %d", versions-1, p.Latest)
+	if len(slots) != p.Latest+1 {
+		return fmt.Errorf("%d stored versions for latest %d", len(slots)-1, p.Latest)
+	}
+	floor := p.MinAvailable
+	if floor < 1 {
+		floor = 1
+	}
+	for v := 1; v <= p.Latest; v++ {
+		if (v < floor) != (len(slots[v]) == 0) {
+			return fmt.Errorf("version %d is not stored as its trim state says", v)
+		}
 	}
 	return validFacts(p.Facts, p.Latest)
+}
+
+// sameGeneration reports whether a held key and a stored one are the same
+// key rather than one deleted and created again under the name. A key's
+// first-version fact ID is random per creation; a key saved before facts
+// existed has none, and then only its kind and history can say.
+func sameGeneration(nk *namedKey, p persistedKey) bool {
+	held, stored := "", ""
+	if len(nk.facts) > 1 {
+		held = nk.facts[1]
+	}
+	if len(p.Facts) > 1 {
+		stored = p.Facts[1]
+	}
+	if held != "" && stored != "" {
+		return held == stored
+	}
+	return nk.kind == p.Kind && p.Latest >= nk.latest
+}
+
+// trimTo wipes the versions below minAvailable that another replica trimmed.
+// The caller holds k.mu.
+func (nk *namedKey) trimTo(minAvailable int) {
+	if minAvailable <= nk.floor() {
+		return
+	}
+	for v := nk.floor(); v < minAvailable; v++ {
+		if v < len(nk.aead) {
+			secret.Wipe(nk.aead[v])
+			nk.aead[v] = nil
+		}
+		if v < len(nk.hmac) {
+			secret.Wipe(nk.hmac[v])
+			nk.hmac[v] = nil
+		}
+		if v < len(nk.sign) && nk.sign[v] != nil {
+			nk.sign[v].Destroy()
+			nk.sign[v] = nil
+		}
+		if v < len(nk.facts) {
+			nk.facts[v] = ""
+		}
+	}
+	nk.minAvailable = minAvailable
 }
 
 func wipeKeyBytes(keys [][]byte) {

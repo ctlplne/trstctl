@@ -63580,6 +63580,22 @@
         ],
         "type": "object"
       },
+      "TransitDeleteRequest": {
+        "properties": {
+          "confirm_name": {
+            "description": "The key's name again. Deleting destroys every version irreversibly.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "confirm_name"
+        ],
+        "type": "object"
+      },
       "TransitEncryptRequest": {
         "properties": {
           "aad": {
@@ -63633,6 +63649,10 @@
           "kind": {
             "type": "string"
           },
+          "min_available_version": {
+            "description": "Oldest retained version; versions below it were trimmed and can no longer decrypt or verify.",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
@@ -63644,6 +63664,21 @@
           "name",
           "kind",
           "version"
+        ],
+        "type": "object"
+      },
+      "TransitKeyDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "deleted"
         ],
         "type": "object"
       },
@@ -63866,6 +63901,22 @@
         "required": [
           "signature",
           "public_der"
+        ],
+        "type": "object"
+      },
+      "TransitTrimRequest": {
+        "properties": {
+          "min_available_version": {
+            "description": "Oldest version the key keeps. Every version below it is destroyed, irreversibly.",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "min_available_version"
         ],
         "type": "object"
       },
@@ -118535,6 +118586,74 @@
         "x-trstctl-permission": "keys:write"
       }
     },
+    "/api/v1/transit/keys/delete": {
+      "post": {
+        "operationId": "deleteTransitKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitKeyDeleted"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Destroy a tenant transit key and every version of it (keys:approve)",
+        "x-trstctl-permission": "keys:approve"
+      }
+    },
     "/api/v1/transit/keys/rotate": {
       "post": {
         "operationId": "rotateTransitKey",
@@ -118601,6 +118720,74 @@
         ],
         "summary": "Rotate a tenant-scoped transit key",
         "x-trstctl-permission": "keys:write"
+      }
+    },
+    "/api/v1/transit/keys/trim": {
+      "post": {
+        "operationId": "trimTransitKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitTrimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitKey"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Destroy a tenant transit key's versions below a chosen version (keys:approve)",
+        "x-trstctl-permission": "keys:approve"
       }
     },
     "/api/v1/transit/keys/{name}/versions": {

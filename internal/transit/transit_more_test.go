@@ -33,9 +33,9 @@ func TestServiceListsOnlyTenantKeyMetadataInStableOrder(t *testing.T) {
 		t.Fatalf("ListKeys(tenant-a): %v", err)
 	}
 	want := []KeyInfo{
-		{Name: "encryption", Kind: KindAEAD, Version: 1},
-		{Name: "integrity", Kind: KindHMAC, Version: 1},
-		{Name: "signing", Kind: KindSign, Version: 1},
+		{Name: "encryption", Kind: KindAEAD, Version: 1, MinAvailable: 1},
+		{Name: "integrity", Kind: KindHMAC, Version: 1, MinAvailable: 1},
+		{Name: "signing", Kind: KindSign, Version: 1, MinAvailable: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListKeys(tenant-a) = %+v, want %+v", got, want)

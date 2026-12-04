@@ -26,27 +26,63 @@ import (
 const (
 	EventKeyCreated = "transit.key.created"
 	EventKeyRotated = "transit.key.rotated"
+	// EventKeyTrimmed records that a key's versions below Version were
+	// destroyed; EventKeyDeleted that the whole key, at latest Version, was
+	// (C0104). Their payloads have the same shape as a creation's.
+	EventKeyTrimmed = "transit.key.trimmed"
+	EventKeyDeleted = "transit.key.deleted"
 	// FactSchemaVersion is the lifecycle-fact payload: key, kind and version.
 	// Schema 1 was an audit record naming only the key.
 	FactSchemaVersion = 2
 	factIDPrefix      = "tf-"
 )
 
-// Fact is one key version's lifecycle fact. It never contains key bytes.
+// Retirement actions a Fact can carry (C0104).
+const (
+	FactTrimmed = "trimmed"
+	FactDeleted = "deleted"
+)
+
+// Fact is one key lifecycle fact. It never contains key bytes. With no
+// Action it is a version's creation or rotation; with FactTrimmed, Version is
+// the new oldest retained version; with FactDeleted, it is the deleted key's
+// latest version.
 type Fact struct {
 	ID      string
 	Key     string
 	Kind    Kind
 	Version int
+	Action  string
 }
 
-// EventType is the fact's event: the first version is a creation, every later
-// one a rotation.
+// EventType is the fact's event: a retirement by its action; otherwise the
+// first version is a creation and every later one a rotation.
 func (f Fact) EventType() string {
+	switch f.Action {
+	case FactTrimmed:
+		return EventKeyTrimmed
+	case FactDeleted:
+		return EventKeyDeleted
+	}
 	if f.Version == 1 {
 		return EventKeyCreated
 	}
 	return EventKeyRotated
+}
+
+// FactFromEvent rebuilds the fact an event of eventType records.
+func FactFromEvent(id, eventType, key string, kind Kind, version int) (Fact, bool) {
+	f := Fact{ID: id, Key: key, Kind: kind, Version: version}
+	switch eventType {
+	case EventKeyTrimmed:
+		f.Action = FactTrimmed
+	case EventKeyDeleted:
+		f.Action = FactDeleted
+	case EventKeyCreated, EventKeyRotated:
+	default:
+		return Fact{}, false
+	}
+	return f, f.EventType() == eventType
 }
 
 // FactRecorder keeps transit lifecycle facts in the event log.
@@ -152,7 +188,10 @@ func (s *Service) ReconcileFacts(ctx context.Context, tenantID string) error {
 		if err != nil {
 			return err
 		}
-		return s.recordFacts(held, rec, tenantID, k.allFacts())
+		if err := s.recordFacts(held, rec, tenantID, k.allFacts()); err != nil {
+			return err
+		}
+		return s.pruneRecordedRetired(held, p, rec, tenantID)
 	})
 }
 
@@ -168,7 +207,8 @@ func (k *Keyring) keyFacts(name string) []Fact {
 	return nk.factsOf(name)
 }
 
-// allFacts lists every key's facts, by key name and then version.
+// allFacts lists every key's facts, by key name and then version, then the
+// trim and delete facts the ring still holds.
 func (k *Keyring) allFacts() []Fact {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -181,12 +221,12 @@ func (k *Keyring) allFacts() []Fact {
 	for _, name := range names {
 		out = append(out, k.keys[name].factsOf(name)...)
 	}
-	return out
+	return append(out, k.retired...)
 }
 
 func (nk *namedKey) factsOf(name string) []Fact {
 	var out []Fact
-	for version := 1; version <= nk.latest && version < len(nk.facts); version++ {
+	for version := nk.floor(); version <= nk.latest && version < len(nk.facts); version++ {
 		if nk.facts[version] != "" {
 			out = append(out, Fact{ID: nk.facts[version], Key: name, Kind: nk.kind, Version: version})
 		}
@@ -207,7 +247,7 @@ func (k *Keyring) assignMissingFacts() (func(), error) {
 	var assigned []slot
 	for _, nk := range k.keys {
 		nk.padFacts()
-		for version := 1; version <= nk.latest; version++ {
+		for version := nk.floor(); version <= nk.latest; version++ {
 			if nk.facts[version] != "" {
 				continue
 			}

@@ -997,6 +997,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"transit", "status"}, Method: "GET", Path: "/api/v1/transit/status", Summary: "Read effect-free Transit restore and KMIP runtime posture"},
 	{Name: []string{"transit", "keys", "create"}, Method: "POST", Path: "/api/v1/transit/keys", Body: bodyFile, Summary: "Create a tenant-scoped transit key"},
 	{Name: []string{"transit", "keys", "rotate"}, Method: "POST", Path: "/api/v1/transit/keys/rotate", Body: bodyFile, Summary: "Rotate a tenant-scoped transit key"},
+	{Name: []string{"transit", "keys", "trim"}, Method: "POST", Path: "/api/v1/transit/keys/trim", Body: bodyFile, Summary: "Destroy a transit key's versions below min_available_version (keys:approve)"},
+	{Name: []string{"transit", "keys", "delete"}, Method: "POST", Path: "/api/v1/transit/keys/delete", Body: bodyFile, Summary: "Destroy a transit key and every version of it (keys:approve)"},
 	{Name: []string{"transit", "encrypt"}, Method: "POST", Path: "/api/v1/transit/encrypt", Body: bodyFile, Summary: "Encrypt plaintext with a transit key"},
 	{Name: []string{"transit", "decrypt"}, Method: "POST", Path: "/api/v1/transit/decrypt", Body: bodyFile, Summary: "Decrypt transit ciphertext"},
 	{Name: []string{"transit", "rewrap"}, Method: "POST", Path: "/api/v1/transit/rewrap", Body: bodyFile, Summary: "Re-encrypt transit ciphertext under the current key version"},

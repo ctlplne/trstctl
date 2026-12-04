@@ -243,7 +243,7 @@ func TestCapabilitiesViewIsAuthenticatedSanitizedAndAuthorizationAware(t *testin
 	if f66.RuntimeState != "partially_available" || !containsCapabilityString(f66.Actions.Allowed, "getTransitPosture") {
 		t.Fatalf("operator F66 runtime=%q allowed=%v, want independent recovery/KMIP posture", f66.RuntimeState, f66.Actions.Allowed)
 	}
-	for _, operationID := range []string{"listTransitKeys", "listTransitKeyVersions", "createTransitKey", "rotateTransitKey", "encryptTransit", "decryptTransit", "rewrapTransit", "hmacTransit", "signTransit", "verifyTransit"} {
+	for _, operationID := range []string{"listTransitKeys", "listTransitKeyVersions", "createTransitKey", "rotateTransitKey", "trimTransitKey", "deleteTransitKey", "encryptTransit", "decryptTransit", "rewrapTransit", "hmacTransit", "signTransit", "verifyTransit"} {
 		action := findUnavailableCapabilityAction(t, f66, operationID)
 		if action.Code != "dependency_not_configured" || !strings.Contains(action.Detail, "Transit cryptography service") {
 			t.Fatalf("F66 %s unavailable=%+v, want exact Transit dependency reason", operationID, action)

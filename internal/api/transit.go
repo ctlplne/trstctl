@@ -23,6 +23,8 @@ type TransitService interface {
 	ListKeyVersions(ctx context.Context, tenantID, name string) (transit.Kind, []transit.KeyVersionInfo, error)
 	CreateKey(ctx context.Context, tenantID, name string, kind transit.Kind) (transit.KeyInfo, error)
 	Rotate(ctx context.Context, tenantID, name string) (transit.KeyInfo, error)
+	TrimKey(ctx context.Context, tenantID, name string, minAvailable int) (transit.KeyInfo, error)
+	DeleteKey(ctx context.Context, tenantID, name string) error
 	Encrypt(ctx context.Context, tenantID, name string, plaintext, aad []byte) (string, error)
 	Decrypt(ctx context.Context, tenantID, name, ciphertext string, aad []byte) ([]byte, error)
 	Rewrap(ctx context.Context, tenantID, name, ciphertext string, aad []byte) (string, error)
@@ -138,9 +140,28 @@ type transitRotateRequest struct {
 }
 
 type transitKeyResponse struct {
+	Name                string `json:"name"`
+	Kind                string `json:"kind"`
+	Version             int    `json:"version"`
+	MinAvailableVersion int    `json:"min_available_version,omitempty"`
+}
+
+// transitTrimRequest names the oldest version a key keeps (C0104).
+type transitTrimRequest struct {
+	Name                string `json:"name"`
+	MinAvailableVersion int    `json:"min_available_version"`
+}
+
+// transitDeleteRequest repeats the key's name in confirm_name, so a delete
+// that destroys every version is never one mistyped field away (C0104).
+type transitDeleteRequest struct {
+	Name        string `json:"name"`
+	ConfirmName string `json:"confirm_name"`
+}
+
+type transitKeyDeletedResponse struct {
 	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Version int    `json:"version"`
+	Deleted bool   `json:"deleted"`
 }
 
 type transitKeyListResponse struct {
@@ -202,7 +223,7 @@ func transitDisabledProblem() *apiError {
 }
 
 func toTransitKeyResponse(info transit.KeyInfo) transitKeyResponse {
-	return transitKeyResponse{Name: info.Name, Kind: string(info.Kind), Version: info.Version}
+	return transitKeyResponse{Name: info.Name, Kind: string(info.Kind), Version: info.Version, MinAvailableVersion: info.MinAvailable}
 }
 
 func mapTransitError(err error) error {
@@ -212,13 +233,16 @@ func mapTransitError(err error) error {
 	if errors.Is(err, transit.ErrKeyringLimit) {
 		return errStatus(http.StatusTooManyRequests, "transit keyring limit reached")
 	}
+	if errors.Is(err, transit.ErrTrimRange) {
+		return errStatus(http.StatusBadRequest, "min_available_version must be above the oldest retained version and at most the current version")
+	}
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "unknown key"):
 		return errStatus(http.StatusNotFound, "no such transit key for this tenant")
 	case strings.Contains(msg, "exists"):
 		return errStatus(http.StatusConflict, msg)
-	case strings.Contains(msg, "unknown kind"), strings.Contains(msg, "malformed ciphertext"), strings.Contains(msg, "bad version"), strings.Contains(msg, "bad ciphertext encoding"), strings.Contains(msg, "not an AEAD key"), strings.Contains(msg, "not an HMAC key"), strings.Contains(msg, "not a signing key"):
+	case strings.Contains(msg, "unknown kind"), strings.Contains(msg, "malformed ciphertext"), strings.Contains(msg, "bad version"), strings.Contains(msg, "bad ciphertext encoding"), strings.Contains(msg, "not an AEAD key"), strings.Contains(msg, "not an HMAC key"), strings.Contains(msg, "not a signing key"), strings.Contains(msg, "was trimmed"):
 		return errStatus(http.StatusBadRequest, msg)
 	default:
 		return err
@@ -390,6 +414,68 @@ func (a *API) createTransitKey(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, mapTransitError(err)
 		}
 		return http.StatusCreated, toTransitKeyResponse(info), nil
+	})
+}
+
+// trimTransitKey destroys a key's versions below min_available_version
+// (C0104). Ciphertext under them can never be decrypted again, so the route
+// is served to the keys:approve authority, not to keys:write that creates
+// and rotates.
+//
+//trstctl:mutation
+func (a *API) trimTransitKey(w http.ResponseWriter, r *http.Request) {
+	if a.transit == nil {
+		a.writeError(w, transitDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req transitTrimRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "name is required")
+		}
+		if req.MinAvailableVersion < 2 {
+			return 0, nil, errStatus(http.StatusBadRequest, "min_available_version must be at least 2")
+		}
+		info, err := a.transit.TrimKey(ctx, tenantID, name, req.MinAvailableVersion)
+		if err != nil {
+			return 0, nil, mapTransitError(err)
+		}
+		return http.StatusOK, toTransitKeyResponse(info), nil
+	})
+}
+
+// deleteTransitKey destroys a key and every version of it (C0104). It is
+// served to the keys:approve authority and needs the name repeated in
+// confirm_name.
+//
+//trstctl:mutation
+func (a *API) deleteTransitKey(w http.ResponseWriter, r *http.Request) {
+	if a.transit == nil {
+		a.writeError(w, transitDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req transitDeleteRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "name is required")
+		}
+		if req.ConfirmName != name {
+			return 0, nil, errStatus(http.StatusBadRequest, "confirm_name must repeat the key's name exactly")
+		}
+		if err := a.transit.DeleteKey(ctx, tenantID, name); err != nil {
+			return 0, nil, mapTransitError(err)
+		}
+		return http.StatusOK, transitKeyDeletedResponse{Name: name, Deleted: true}, nil
 	})
 }
 

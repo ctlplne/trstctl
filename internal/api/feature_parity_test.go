@@ -416,8 +416,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// listIdentityApplicationApprovals and listIdentityApplicationAlerts (841).
 	// N0025 adds revokeSPIFFEUpstreamJWTKey (842).
 	// C0471 adds listSlackLinks and removeSlackLink (844).
-	if len(out) != 844 {
-		t.Fatalf("OpenAPI operationIds = %d, want 844", len(out))
+	// C0104 adds trimTransitKey and deleteTransitKey (846).
+	if len(out) != 846 {
+		t.Fatalf("OpenAPI operationIds = %d, want 846", len(out))
 	}
 	return out
 }

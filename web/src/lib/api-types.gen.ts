@@ -13316,6 +13316,11 @@ export interface TransitDecryptRequest {
   key: string;
 }
 
+export interface TransitDeleteRequest {
+  confirm_name: string;
+  name: string;
+}
+
 export interface TransitEncryptRequest {
   aad?: string;
   key: string;
@@ -13333,8 +13338,14 @@ export interface TransitHMACRequest {
 
 export interface TransitKey {
   kind: string;
+  min_available_version?: number;
   name: string;
   version: number;
+}
+
+export interface TransitKeyDeleted {
+  deleted: boolean;
+  name: string;
 }
 
 export interface TransitKeyList {
@@ -13400,6 +13411,11 @@ export interface TransitSignRequest {
 export interface TransitSignature {
   public_der: string;
   signature: string;
+}
+
+export interface TransitTrimRequest {
+  min_available_version: number;
+  name: string;
 }
 
 export interface TransitVerify {

@@ -455,8 +455,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// CR-126 publishes the AGID revocation evidence pin (911).
 	// N0025 adds `spiffe upstream-jwt-keys revoke` (912).
 	// C0471 adds `integrations slack links` and `unlink` (914).
-	if len(out) != 914 {
-		t.Fatalf("CLI commands = %d, want 914", len(out))
+	// C0104 adds `transit keys trim` and `transit keys delete` (916).
+	if len(out) != 916 {
+		t.Fatalf("CLI commands = %d, want 916", len(out))
 	}
 	return out
 }

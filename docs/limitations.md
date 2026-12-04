@@ -5799,6 +5799,15 @@ Three properties bound what this gives you:
   existed; until then the version reads `recorded: false`. Facts recorded before
   this change are schema-1 audit records that name only the key and project
   nothing.
+- **Trimming and deleting keep the same bounds (C0104).** Each retained signing
+  version still holds its own locked memory mapping, so a tenant's ring is bounded
+  by the 64 retained signing versions rather than pooled. A keyring saved before
+  the limits existed opens with up to 256 retained signing versions so it can be
+  trimmed back; one above that does not open and needs an operator restore. A
+  trim or delete fact whose append fails is kept with the sealed keyring (at most
+  64 at a time) until the reconcile records it; a further trim or delete returns
+  HTTP 429 until then. The Vault-compatible trim and delete routes are served to
+  `keys:approve`; there is no separate `deletion_allowed` key setting.
 
 **Private-egress allowlist entries must be exact network prefixes.** Every
 `allow_private_cidrs` / `private_egress_cidrs` surface (connectors, Rekor

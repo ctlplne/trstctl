@@ -561,7 +561,7 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "ssh.trust.added", "ssh.trust.removed", "ssh.trust.rollback_failed", "ssh.trust.rolled_back":
 		return shape(`{"detail":""}`), true
 	case "transit.decrypt", "transit.encrypt", "transit.hmac", "transit.key.created",
-		"transit.key.rotated", "transit.rewrap", "transit.sign", "transit.verify":
+		"transit.key.rotated", "transit.key.trimmed", "transit.key.deleted", "transit.rewrap", "transit.sign", "transit.verify":
 		return shape(`{"key":""}`), true
 	case "tsa.timestamp.issued":
 		return shape(`{"serial":1,"gen_time":""}`), true

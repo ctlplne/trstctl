@@ -621,7 +621,9 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 		entry("transit.encrypt", catalogPrivacyRule("/key", token)),
 		entry("transit.hmac", catalogPrivacyRule("/key", token)),
 		entry("transit.key.created", catalogPrivacyRule("/key", token)),
+		entry("transit.key.deleted", catalogPrivacyRule("/key", token)),
 		entry("transit.key.rotated", catalogPrivacyRule("/key", token)),
+		entry("transit.key.trimmed", catalogPrivacyRule("/key", token)),
 		entry("transit.rewrap", catalogPrivacyRule("/key", token)),
 		entry("transit.sign", catalogPrivacyRule("/key", token)),
 		entry("transit.verify", catalogPrivacyRule("/key", token)),
@@ -665,7 +667,7 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 	})
 	// A126: transit lifecycle facts. The key name may carry a subject, as in
 	// schema 1; the kind and version are opaque metadata.
-	for _, eventType := range []string{"transit.key.created", "transit.key.rotated"} {
+	for _, eventType := range []string{"transit.key.created", "transit.key.rotated", "transit.key.trimmed", "transit.key.deleted"} {
 		catalog = append(catalog, productionPrivacyEventPolicy{
 			ProductionPrivacyEventSchema: ProductionPrivacyEventSchema{EventType: eventType, SchemaVersion: 2},
 			Policy: catalogPrivacyPolicy(catalogPrivacyPayloadShape(`{"key":"","kind":"aead","version":1}`, catalogPrivacyShapeOptions{}),

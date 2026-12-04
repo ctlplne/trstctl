@@ -44,12 +44,14 @@ const (
 )
 
 // persistedKey is one named key's full version history. Versions are 1-based and
-// dense, mirroring the in-memory representation.
+// dense, mirroring the in-memory representation; a version below MinAvailable
+// was trimmed and keeps an empty slot (C0104).
 type persistedKey struct {
-	Kind   Kind     `json:"kind"`
-	Latest int      `json:"latest"`
-	AEAD   [][]byte `json:"aead,omitempty"`
-	HMAC   [][]byte `json:"hmac,omitempty"`
+	Kind         Kind     `json:"kind"`
+	Latest       int      `json:"latest"`
+	MinAvailable int      `json:"min_available,omitempty"`
+	AEAD         [][]byte `json:"aead,omitempty"`
+	HMAC         [][]byte `json:"hmac,omitempty"`
 	// SignPKCS8 holds each signing version as PKCS#8 DER. LockedSigner is not
 	// serializable, so the key is exported once here and re-locked on load.
 	SignPKCS8 [][]byte `json:"sign_pkcs8,omitempty"`
@@ -61,6 +63,54 @@ type persistedKey struct {
 type persistedState struct {
 	Format string                             `json:"format"`
 	Rings  map[string]map[string]persistedKey `json:"rings"`
+	// Retired holds, by tenant, the trim and delete facts the event log may
+	// not record yet (C0104).
+	Retired map[string][]persistedFact `json:"retired,omitempty"`
+}
+
+// persistedFact is a trim or delete fact saved with the keyring until the
+// event log records it.
+type persistedFact struct {
+	ID      string `json:"id"`
+	Key     string `json:"key"`
+	Kind    Kind   `json:"kind"`
+	Version int    `json:"version"`
+	Action  string `json:"action"`
+}
+
+func persistFacts(facts []Fact) []persistedFact {
+	if len(facts) == 0 {
+		return nil
+	}
+	out := make([]persistedFact, 0, len(facts))
+	for _, f := range facts {
+		out = append(out, persistedFact{ID: f.ID, Key: f.Key, Kind: f.Kind, Version: f.Version, Action: f.Action})
+	}
+	return out
+}
+
+// restoreRetired checks and rebuilds stored retirement facts.
+func restoreRetired(stored []persistedFact) ([]Fact, error) {
+	if len(stored) > maxTransitRetiredFacts {
+		return nil, ErrKeyringLimit
+	}
+	out := make([]Fact, 0, len(stored))
+	seen := map[string]bool{}
+	for _, p := range stored {
+		f := Fact{ID: p.ID, Key: p.Key, Kind: p.Kind, Version: p.Version, Action: p.Action}
+		if !ValidFactID(f.ID) || seen[f.ID] || f.Key == "" || len(f.Key) > maxTransitKeyNameBytes || f.Version < 1 ||
+			(f.Action != FactTrimmed && f.Action != FactDeleted) {
+			return nil, errors.New("transit: a stored trim or delete fact is malformed")
+		}
+		switch f.Kind {
+		case KindAEAD, KindHMAC, KindSign:
+		default:
+			return nil, errors.New("transit: a stored trim or delete fact has an unknown kind")
+		}
+		seen[f.ID] = true
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 // Store seals a transit keyring under the deployment KEK.
@@ -142,6 +192,12 @@ func (s *Store) Save(svc *Service) error {
 		}
 		if len(exported) > 0 {
 			state.Rings[tenantID] = exported
+		}
+		if retired := persistFacts(ring.retiredFacts()); len(retired) > 0 {
+			if state.Retired == nil {
+				state.Retired = map[string][]persistedFact{}
+			}
+			state.Retired[tenantID] = retired
 		}
 	}
 	return s.sealAndCommit(state)
@@ -312,29 +368,54 @@ func (s *Store) Load(svc *Service) error {
 			return err
 		}
 	}
+	retired := map[string][]Fact{}
+	for tenantID, stored := range state.Retired {
+		facts, err := restoreRetired(stored)
+		if err != nil {
+			wipePersistedKeys(state)
+			return err
+		}
+		retired[tenantID] = facts
+	}
 	for tenantID, keys := range state.Rings {
 		ring := svc.ring(tenantID)
 		if err := ring.restore(keys); err != nil {
 			return fmt.Errorf("transit: restore keyring for tenant %s: %w", tenantID, err)
 		}
 	}
+	for tenantID, facts := range retired {
+		ring := svc.ring(tenantID)
+		ring.mu.Lock()
+		ring.retired = facts
+		ring.mu.Unlock()
+	}
 	return nil
 }
 
+// validatePersistedRingLimits bounds what a stored keyring may hold before
+// anything is decoded into the ring. A keyring saved before the creation
+// limits existed may hold more versions than a key may now gain; it still
+// opens, within the history bound and the higher signing-version bound, so
+// it can be trimmed back under the limits (C0104).
 func validatePersistedRingLimits(keys map[string]persistedKey) error {
 	if len(keys) > maxTransitKeysPerTenant {
 		return ErrKeyringLimit
 	}
 	signingVersions := 0
 	for name, key := range keys {
-		if len(name) == 0 || len(name) > maxTransitKeyNameBytes || key.Latest > maxTransitVersionsPerKey {
+		if len(name) == 0 || len(name) > maxTransitKeyNameBytes || key.Latest > maxTransitVersionHistory ||
+			key.MinAvailable < 0 || key.MinAvailable > key.Latest {
 			return ErrKeyringLimit
 		}
 		if key.Kind == KindSign {
-			signingVersions += key.Latest
+			floor := key.MinAvailable
+			if floor < 1 {
+				floor = 1
+			}
+			signingVersions += key.Latest - floor + 1
 		}
 	}
-	if signingVersions > maxTransitSigningVersions {
+	if signingVersions > maxTransitLoadSigningVersions {
 		return ErrKeyringLimit
 	}
 	return nil
@@ -348,7 +429,7 @@ func (k *Keyring) export() (map[string]persistedKey, error) {
 	defer k.mu.Unlock()
 	out := make(map[string]persistedKey, len(k.keys))
 	for name, nk := range k.keys {
-		p := persistedKey{Kind: nk.kind, Latest: nk.latest}
+		p := persistedKey{Kind: nk.kind, Latest: nk.latest, MinAvailable: nk.minAvailable}
 		if nk.hasFacts() {
 			p.Facts = append([]string(nil), nk.facts...)
 			for len(p.Facts) < nk.latest+1 {
@@ -405,7 +486,7 @@ func (k *Keyring) restore(keys map[string]persistedKey) error {
 
 // restoreKey rebuilds one named key from its persisted form.
 func restoreKey(name string, p persistedKey) (*namedKey, error) {
-	nk := &namedKey{kind: p.Kind, latest: p.Latest, facts: append([]string(nil), p.Facts...)}
+	nk := &namedKey{kind: p.Kind, latest: p.Latest, minAvailable: p.MinAvailable, facts: append([]string(nil), p.Facts...)}
 	// The AEAD/HMAC buffers BECOME the live ring keys (the slice headers are
 	// copied, the key bytes are shared), so they must not be wiped here.
 	// Only the PKCS#8 DER is a transient copy: LockedKeyFromPKCS8 moves it

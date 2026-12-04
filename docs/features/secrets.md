@@ -482,6 +482,10 @@ Vault transit `verify/{name}` accepts a signature only when its public key belon
 to a retained version of that named key in the current tenant. Rotation keeps
 older signatures verifiable under the same name, while another name or tenant
 returns `valid: false`.
+`vault write transit/keys/<name>/trim min_available_version=<n>` and
+`vault delete transit/keys/<name>` (each with an explicit `Idempotency-Key`)
+destroy old versions or the whole key, as the native trim and delete do; they
+need the `keys:approve` authority, not `deletion_allowed` on the key.
 The stock CLI's `vault secrets enable/disable` and `vault policy write/delete`
 commands also work without a custom header: the fallback is bound to the last
 event for that exact mount or policy, so a retry does not append twice and a
@@ -1664,6 +1668,17 @@ New key names use 1–128 ASCII letters, digits, `.`, `_`, `-`, or `/`, starting
 with a letter or digit. A tenant may hold 64 named keys, each with at most 32
 retained versions; signing keys are additionally limited to 64 retained versions
 across that tenant. The API returns HTTP 429 when a new mutation reaches a limit.
+`POST /api/v1/transit/keys/trim` / `transit keys trim` with
+`{"name":"payments","min_available_version":5}` destroys every version below 5:
+ciphertext, MACs and signatures under them can no longer be decrypted or verified,
+the versions listing starts at 5, and the key can rotate again within its 32
+retained versions. `POST /api/v1/transit/keys/delete` / `transit keys delete` with
+`{"name":"payments","confirm_name":"payments"}` destroys the key and every version.
+Both are irreversible crypto-shredding, so they require the `keys:approve`
+authority rather than `keys:write`; rewrap data to the current version before a
+trim. A keyring saved before the limits existed still opens (up to 256 retained
+signing versions) and can be trimmed back under them; until it is, creating and
+rotating its keys return HTTP 429.
 
 Ciphertexts are versioned (`trv:<version>:...`) so rotation can rewrap old data to the
 newest version. Requests are tenant-bound and idempotent, auth-gated by `keys:write`
@@ -1678,7 +1693,8 @@ a row or file the original KEK cannot open fails the operation or the start inst
 silently replacing the keys. There is deliberately no browser upload/import path for
 key material.
 Events —
-`transit.key.created`, `transit.key.rotated`, `transit.encrypt`, `transit.rewrap`,
+`transit.key.created`, `transit.key.rotated`, `transit.key.trimmed`,
+`transit.key.deleted`, `transit.encrypt`, `transit.rewrap`,
 `transit.hmac`, `transit.sign` — give audit evidence without logging key bytes or
 plaintext. A successful encrypt, decrypt, rewrap, HMAC, sign or verify requires
 its audit append; if that append fails, the operation returns an error and does

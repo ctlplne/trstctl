@@ -12141,6 +12141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/transit/keys/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Destroy a tenant transit key and every version of it (keys:approve) */
+        post: operations["deleteTransitKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/transit/keys/rotate": {
         parameters: {
             query?: never;
@@ -12152,6 +12169,23 @@ export interface paths {
         put?: never;
         /** Rotate a tenant-scoped transit key */
         post: operations["rotateTransitKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transit/keys/trim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Destroy a tenant transit key's versions below a chosen version (keys:approve) */
+        post: operations["trimTransitKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29773,6 +29807,11 @@ export interface components {
             ciphertext: string;
             key: string;
         };
+        TransitDeleteRequest: {
+            /** @description The key's name again. Deleting destroys every version irreversibly. */
+            confirm_name: string;
+            name: string;
+        };
         TransitEncryptRequest: {
             /** Format: byte */
             aad?: string;
@@ -29791,8 +29830,14 @@ export interface components {
         };
         TransitKey: {
             kind: string;
+            /** @description Oldest retained version; versions below it were trimmed and can no longer decrypt or verify. */
+            min_available_version?: number;
             name: string;
             version: number;
+        };
+        TransitKeyDeleted: {
+            deleted: boolean;
+            name: string;
         };
         TransitKeyList: {
             items: components["schemas"]["TransitKey"][];
@@ -29856,6 +29901,11 @@ export interface components {
             public_der: string;
             /** Format: byte */
             signature: string;
+        };
+        TransitTrimRequest: {
+            /** @description Oldest version the key keeps. Every version below it is destroyed, irreversibly. */
+            min_available_version: number;
+            name: string;
         };
         TransitVerify: {
             valid: boolean;
@@ -65989,6 +66039,51 @@ export interface operations {
             };
         };
     };
+    deleteTransitKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransitKeyDeleted"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     rotateTransitKey: {
         parameters: {
             query?: never;
@@ -66002,6 +66097,51 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TransitRotateRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransitKey"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    trimTransitKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitTrimRequest"];
             };
         };
         responses: {

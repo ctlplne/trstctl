@@ -14,7 +14,9 @@ import (
 )
 
 // TransitKeyFact is the schema-2 payload of transit.key.created and
-// transit.key.rotated (A126): the key, its kind and the version. The event's ID
+// transit.key.rotated (A126), and of transit.key.trimmed and
+// transit.key.deleted (C0104): the key, its kind and the version (for a trim
+// the new oldest retained version, for a delete the latest). The event's ID
 // is the fact ID the transit service saved with the version's material.
 type TransitKeyFact struct {
 	Key     string `json:"key"`
@@ -42,8 +44,8 @@ func (p *Projector) applyTransitKeyFactTx(ctx context.Context, tx pgx.Tx, e even
 	default:
 		return fmt.Errorf("projections: %s has unknown key kind %q", e.Type, pl.Kind)
 	}
-	fact := transit.Fact{ID: e.ID, Key: pl.Key, Kind: transit.Kind(pl.Kind), Version: pl.Version}
-	if pl.Key == "" || pl.Version < 1 || fact.EventType() != e.Type {
+	fact, ok := transit.FactFromEvent(e.ID, e.Type, pl.Key, transit.Kind(pl.Kind), pl.Version)
+	if !ok || pl.Key == "" || pl.Version < 1 || (fact.Action == transit.FactTrimmed && pl.Version < 2) {
 		return fmt.Errorf("projections: %s needs a key and a version that matches the event (%d)", e.Type, pl.Version)
 	}
 	return p.store.ApplyTransitKeyFactTx(ctx, tx, store.TransitKeyFact{
