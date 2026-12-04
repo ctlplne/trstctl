@@ -98,6 +98,9 @@ func NoteEndpoints(intent NoteIntent) (read, write string, err error) {
 	if err != nil || base.Scheme == "" || base.Host == "" || base.User != nil {
 		return "", "", errors.New("ticket note: instance URL must be absolute")
 	}
+	if err := RequireHTTPS(base); err != nil {
+		return "", "", err
+	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/api/now/table/" + strings.TrimSpace(intent.SNTable) + "/" + url.PathEscape(intent.SourceRef)
 	base.RawQuery, base.Fragment = "", ""
 	write = base.String()

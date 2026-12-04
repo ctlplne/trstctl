@@ -50,3 +50,18 @@ func SourceSchedule(source, system string) (string, bool) {
 	}
 	return parts[1], true
 }
+
+// RequireHTTPS (C0358) refuses a cleartext instance URL: the relay sends the
+// ITSM token to it. A literal loopback host may use http as a local stand-in.
+func RequireHTTPS(u *url.URL) error {
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		ip := net.ParseIP(u.Hostname())
+		if u.Hostname() == "localhost" || ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return errors.New("ticket intake: instance URL must use https")
+}

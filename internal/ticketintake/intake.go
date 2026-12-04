@@ -126,6 +126,9 @@ func Endpoint(intent SyncIntent) (string, error) {
 	if err != nil || base.Scheme == "" || base.Host == "" {
 		return "", errors.New("ticket intake: instance URL must be absolute")
 	}
+	if err := RequireHTTPS(base); err != nil {
+		return "", err
+	}
 	if intent.PageLimit <= 0 || intent.PageLimit > MaxTickets {
 		return "", fmt.Errorf("ticket intake: page limit must be between 1 and %d", MaxTickets)
 	}

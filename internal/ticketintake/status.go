@@ -146,6 +146,9 @@ func StatusEndpoint(intent StatusIntent) (string, error) {
 	if err != nil || base.Scheme == "" || base.Host == "" {
 		return "", errors.New("ticket status: instance URL must be absolute")
 	}
+	if err := RequireHTTPS(base); err != nil {
+		return "", err
+	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/api/now/table/" + intent.SNTable
 	q := url.Values{}
 	q.Set("sysparm_query", "sys_idIN"+strings.Join(intent.SourceRefs, ","))
