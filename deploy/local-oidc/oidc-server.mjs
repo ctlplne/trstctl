@@ -64,8 +64,8 @@ if (usersPath) {
 // claims. This local IdP mints such a token for exactly one registered provider
 // client when OIDC_PROVIDER_CLIENT_ID is set: GET /provider/sign-in shows who
 // you are signing in as and a single-use form; POST /provider/token with that
-// form's nonce returns the bearer. Like the tenant flow, it asks no password:
-// this IdP is a loopback-only evaluation stand-in, never an internet identity. Provider
+// form's nonce and the generated provider operator password returns the bearer.
+// This IdP is a loopback-only evaluation stand-in, never an internet identity. Provider
 // routes answer only to the issuer Host (127.0.0.1 / localhost), not to any other name.
 const providerClientID = process.env.OIDC_PROVIDER_CLIENT_ID || "";
 const providerSubject = process.env.OIDC_PROVIDER_SUBJECT || "provider-admin";
@@ -82,6 +82,26 @@ for (const entry of (process.env.OIDC_PROVIDER_OPERATORS || "").split(";").map((
   const [subject, email, roles] = entry.split(":");
   if (!subject || !email || !roles) throw new Error(`OIDC_PROVIDER_OPERATORS entry must be subject:email:role[+role]: ${entry}`);
   providerOperators.push({ subject, email, name: subject, roles: roles.split("+").map((r) => r.trim()).filter(Boolean) });
+}
+// A registered provider client also needs OIDC_PROVIDER_VERIFIER_FILE, a private
+// (0600) {version, salt, password_hash} scrypt verifier made by oidc-usergen.mjs;
+// /provider/token asks for that password (C0538).
+let providerSalt = null;
+let providerVerifier = null;
+if (providerClientID) {
+  const verifierPath = process.env.OIDC_PROVIDER_VERIFIER_FILE || "";
+  if (!verifierPath) throw new Error("OIDC_PROVIDER_VERIFIER_FILE is required when OIDC_PROVIDER_CLIENT_ID is set");
+  const fd = openSync(verifierPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || (info.mode & 0o077) !== 0) throw new Error("OIDC_PROVIDER_VERIFIER_FILE must be a private regular file (0600)");
+    const document = JSON.parse(readFileSync(fd, "utf8"));
+    providerSalt = Buffer.from(document.salt || "", "base64url");
+    providerVerifier = Buffer.from(document.password_hash || "", "base64url");
+  } finally {
+    closeSync(fd);
+  }
+  if (providerSalt.length !== 16 || providerVerifier.length !== 32) throw new Error("OIDC_PROVIDER_VERIFIER_FILE is invalid");
 }
 const providerSignInNonces = new Map();
 const providerNonceTTL = 5 * 60 * 1000;
@@ -381,11 +401,12 @@ function providerSignInPage(res) {
   return html(res, 200, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Provider operator sign-in</title></head>
 <body style="font-family:system-ui;max-width:40rem;margin:3rem auto;line-height:1.5">
 <h1>Provider operator sign-in</h1>
-<p>Local evaluation identity provider for <code>${escapeHTML(issuer)}</code>. It asks no password: it is a loopback-only
+<p>Local evaluation identity provider for <code>${escapeHTML(issuer)}</code>. Enter the generated provider operator password. It is a loopback-only
 stand-in for your workforce identity provider. Tokens carry the operator's signed roles and MFA proof
 (<code>${escapeHTML(providerMFA.join(", "))}</code>) for client <code>${escapeHTML(providerClientID)}</code>.</p>
 <form method="post" action="/provider/token"><input type="hidden" name="nonce" value="${escapeHTML(nonce)}">
 <label>Sign in as <select name="subject">${options}</select></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">Sign in and show the operator token</button></form>
 <p>Paste the token into the console's Provider page (<code>/provider</code>). It expires after one hour.</p>
 </body></html>`);
@@ -403,6 +424,14 @@ async function providerToken(req, res) {
   providerSignInNonces.delete(nonce);
   if (!createdAt || Date.now() - createdAt > providerNonceTTL) {
     return json(res, 400, { error: "invalid_grant", error_description: "sign-in form nonce is missing, used, or expired" });
+  }
+  const password = Buffer.from(form.get("password") || "", "utf8");
+  const calculated = scryptSync(password, providerSalt, 32);
+  password.fill(0);
+  const passwordOK = timingSafeEqual(calculated, providerVerifier);
+  calculated.fill(0);
+  if (!passwordOK) {
+    return json(res, 401, { error: "invalid_grant", error_description: "provider operator password is incorrect" });
   }
   const requested = form.get("subject") || providerSubject;
   const operator = providerOperators.find((op) => op.subject === requested);

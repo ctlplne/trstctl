@@ -72,3 +72,39 @@ if (existingUsers) {
   }
   console.log("local evaluation OIDC operator identities are ready (new private credential pair)");
 }
+
+// Provider-operator password (C0538): when both paths are set, one random password
+// gates /provider/token. The verifier goes to the file the IdP reads; the password
+// goes to the operator-readable credentials file. An existing pair is kept.
+const providerVerifierPath = process.env.OIDC_PROVIDER_VERIFIER_FILE || "";
+const providerCredentialsPath = process.env.OIDC_PROVIDER_CREDENTIALS_FILE || "";
+if (providerVerifierPath && providerCredentialsPath) {
+  if (providerVerifierPath === providerCredentialsPath) throw new Error("provider verifier and credential paths must differ");
+  mkdirSync(dirname(providerVerifierPath), { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(providerCredentialsPath), { recursive: true, mode: 0o700 });
+  const haveVerifier = existsSync(providerVerifierPath);
+  const haveCredentials = existsSync(providerCredentialsPath);
+  if (haveVerifier !== haveCredentials) {
+    throw new Error("local OIDC provider credential pair is incomplete; inspect the private volume before recovery");
+  }
+  if (!haveVerifier) {
+    const password = randomBytes(32).toString("base64url");
+    const salt = randomBytes(16);
+    const verifier = scryptSync(password, salt, 32);
+    const suffix = randomBytes(8).toString("hex");
+    const verifierTemp = `${providerVerifierPath}.${suffix}.tmp`;
+    const credentialsTemp = `${providerCredentialsPath}.${suffix}.tmp`;
+    try {
+      writeFileSync(verifierTemp, JSON.stringify({ version: 1, salt: salt.toString("base64url"), password_hash: verifier.toString("base64url") }) + "\n", { mode: 0o600, flag: "wx" });
+      writeFileSync(credentialsTemp, JSON.stringify({ version: 1, password }) + "\n", { mode: 0o600, flag: "wx" });
+      renameSync(verifierTemp, providerVerifierPath);
+      renameSync(credentialsTemp, providerCredentialsPath);
+    } catch (error) {
+      for (const path of [verifierTemp, credentialsTemp]) if (existsSync(path)) unlinkSync(path);
+      throw error;
+    }
+    salt.fill(0);
+    verifier.fill(0);
+    console.log("local evaluation OIDC provider operator password is ready (new private credential pair)");
+  }
+}

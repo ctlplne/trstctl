@@ -168,7 +168,9 @@ from the clean `release` image target (not the demo target and its self-minted
 license), read the operator's license from the run-owned runtime volume, and
 the provider plane pins the lab's local identity provider offline so a provider
 operator can sign in at `/provider` with a token from
-`http://127.0.0.1:19081/provider/sign-in`. Delegations are bootstrapped with
+`http://127.0.0.1:19081/provider/sign-in`. That page asks for the generated provider
+operator password, kept in `provider-credentials.json` beside the other operator
+credentials in the identity provider's credentials volume. Delegations are bootstrapped with
 `trstctl provider-grant` inside the control-plane container (docs/editions.md).
 To renew the license, rerun the licensed `run.sh` command with the new `0600`
 file. The lab initializer must recopy it into the runtime volume before the

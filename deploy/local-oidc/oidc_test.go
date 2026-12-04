@@ -482,6 +482,23 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 		"OIDC_KEY_ID=trstctl-local-oidc-test-key",
 	)
 	runNode(t, node, keyEnv, "oidc-keygen.mjs")
+	// C0538: usergen writes the provider operator password pair the IdP requires.
+	secretDir := t.TempDir()
+	verifierPath := filepath.Join(secretDir, "provider-verifier.json")
+	credentialsPath := filepath.Join(secretDir, "provider-credentials.json")
+	runNode(t, node, append(os.Environ(),
+		"OIDC_USERS_FILE="+filepath.Join(secretDir, "users.json"),
+		"OIDC_CREDENTIALS_FILE="+filepath.Join(secretDir, "operator-credentials.json"),
+		"OIDC_PROVIDER_VERIFIER_FILE="+verifierPath,
+		"OIDC_PROVIDER_CREDENTIALS_FILE="+credentialsPath,
+	), "oidc-usergen.mjs")
+	var providerCreds struct {
+		Password string `json:"password"`
+	}
+	if err := json.Unmarshal(readFile(t, credentialsPath), &providerCreds); err != nil || providerCreds.Password == "" {
+		t.Fatalf("provider credential file: %v", err)
+	}
+	providerPassword := providerCreds.Password
 
 	start := func(t *testing.T, providerClient string) (string, *http.Client) {
 		t.Helper()
@@ -501,6 +518,7 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 			"OIDC_KEY_ID=trstctl-local-oidc-test-key",
 			"OIDC_PRIVATE_KEY="+filepath.Join(privateDir, "idp-private.pem"),
 			"OIDC_JWKS="+filepath.Join(publicDir, "jwks.json"),
+			"OIDC_PROVIDER_VERIFIER_FILE="+verifierPath,
 			"OIDC_PROVIDER_SUBJECT=op-1",
 			"OIDC_PROVIDER_EMAIL=op-1@provider.test",
 			"OIDC_PROVIDER_ROLES=provider-admin",
@@ -570,7 +588,7 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 	nonce = nonce[:strings.Index(nonce, `"`)]
 
 	mint := func(nonce string) *http.Response {
-		req, err := http.NewRequest(http.MethodPost, issuer+"/provider/token", strings.NewReader(url.Values{"nonce": {nonce}}.Encode()))
+		req, err := http.NewRequest(http.MethodPost, issuer+"/provider/token", strings.NewReader(url.Values{"nonce": {nonce}, "password": {providerPassword}}.Encode()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,6 +630,33 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 		t.Error("operator token must not carry the tenant login claim")
 	}
 
+	// C0538: a token request with no password, or a wrong one, is refused.
+	for name, form := range map[string]url.Values{"missing": {}, "wrong": {"password": {"not-the-password"}}} {
+		pg, err := client.Get(issuer + "/provider/sign-in")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pb := readBody(pg)
+		_ = pg.Body.Close()
+		k := strings.Index(pb, marker)
+		if k < 0 {
+			t.Fatalf("no nonce: %s", pb)
+		}
+		n := pb[k+len(marker):]
+		form.Set("nonce", n[:strings.Index(n, `"`)])
+		req, _ := http.NewRequest(http.MethodPost, issuer+"/provider/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("C0538: provider token with %s password = %d, want 401", name, resp.StatusCode)
+		}
+	}
+
 	replay := mint(nonce)
 	_ = replay.Body.Close()
 	if replay.StatusCode != http.StatusBadRequest {
@@ -632,7 +677,7 @@ func TestLocalEvaluationOIDCMintsProviderOperatorTokensOnlyWhenRegistered(t *tes
 		}
 		n := body[i+len(marker):]
 		n = n[:strings.Index(n, `"`)]
-		req, err := http.NewRequest(http.MethodPost, issuer+"/provider/token", strings.NewReader(url.Values{"nonce": {n}, "subject": {subject}}.Encode()))
+		req, err := http.NewRequest(http.MethodPost, issuer+"/provider/token", strings.NewReader(url.Values{"nonce": {n}, "subject": {subject}, "password": {providerPassword}}.Encode()))
 		if err != nil {
 			t.Fatal(err)
 		}
