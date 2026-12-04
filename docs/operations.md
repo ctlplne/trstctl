@@ -144,6 +144,9 @@ signer and dependencies, and the event log's head for freshness.
 Restore proof is the scheduled drill's verdict: it restores the newest backup
 into an isolated deployment and reads its events, CA keys and stored secrets back
 against the backup ([Disaster recovery drill](runbooks/disaster-recovery-drill.md)).
+On a deployment with more than one tenant, the drill record each tenant reads
+keeps the verdict, times, RPO, RTO and health checks and leaves out
+deployment-wide counts; those go to the server log.
 Before an upgrade, `trstctl --upgrade-preflight` checks it against the database
 without changing anything ([Database migrations & upgrades](migrations.md)).
 

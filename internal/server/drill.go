@@ -152,6 +152,28 @@ func (s *Server) RunRestoreDrillOnce(ctx context.Context) (backup.DrillAttestati
 	if len(tenants) == 0 {
 		return backup.DrillAttestation{}, errors.Join(err, errors.New("server: restore drill has no tenant history to record"))
 	}
+	// C0491: a drill restores the whole deployment, so on a deployment with
+	// more than one tenant each tenant's record carries the reduced view and
+	// the deployment-wide counts go to the operator's log only.
+	recorded := attestation
+	if len(tenants) > 1 {
+		recorded = attestation.TenantView()
+		if evidence, signErr = backup.SignDrillEvidence(
+			ctx, s.restoreDrillSigner, drillID, recorded, s.restoreDrillRPO, s.restoreDrillRTO,
+		); signErr != nil {
+			return backup.DrillAttestation{}, errors.Join(err, signErr)
+		}
+		if s.logger != nil {
+			s.logger.Info("restore drill deployment evidence",
+				"drill_id", drillID, "outcome", string(attestation.Outcome),
+				"events_restored", attestation.EventsRestored, "events_verified", attestation.EventsVerified,
+				"postgres_records_restored", attestation.PostgresRecordsRestored,
+				"postgres_tables_restored", attestation.PostgresTablesRestored,
+				"keys_verified", attestation.KeysVerified, "secrets_verified", attestation.SecretsVerified,
+				"sealed_tenants_not_opened", attestation.SealedTenantsNotOpened,
+				"reports_restored", attestation.ReportsRestored, "reports_missing_at_backup", attestation.ReportsMissingAtBackup)
+		}
+	}
 	var recordErr error
 	for _, tenant := range tenants {
 		attestationID := projections.RestoreDrillAttestationID(tenant.TenantID, drillID)
@@ -178,7 +200,7 @@ func (s *Server) RunRestoreDrillOnce(ctx context.Context) (backup.DrillAttestati
 	}
 	if recordErr == nil {
 		s.restoreDrillMu.Lock()
-		s.lastRestoreDrill = &attestation
+		s.lastRestoreDrill = &recorded
 		s.restoreDrillMu.Unlock()
 	}
 	return attestation, errors.Join(err, recordErr)
