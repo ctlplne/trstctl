@@ -5,7 +5,8 @@
 # every fuzzer disappear at compile time when the module advances.
 FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS trstctl-go-toolchain
 
-FROM gcr.io/oss-fuzz-base/base-builder-go
+# Digest-pinned like the toolchain stage (N0072); bump deliberately.
+FROM gcr.io/oss-fuzz-base/base-builder-go@sha256:0f5a23f3c8f236aaa8def44a3e2cdddcb67591738478500008fcf7fa1d27c8c3
 
 COPY --from=trstctl-go-toolchain /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}" \
