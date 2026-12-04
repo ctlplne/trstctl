@@ -229,6 +229,9 @@ func (b *Backend) SignerForKey(ctx context.Context, name, version string) (crypt
 
 type keyResponse struct {
 	Key keyJWK `json:"key"`
+	// Tags are the key's resource tags; the lifecycle reads the tenant tag
+	// back when it adopts a key it found by name (M0016).
+	Tags map[string]string `json:"tags,omitempty"`
 	// DER preserves compatibility with older private emulators. Real Azure
 	// responses use the JWK fields above.
 	DER string `json:"der,omitempty"`

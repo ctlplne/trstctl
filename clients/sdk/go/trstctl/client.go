@@ -44,8 +44,10 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -82,6 +84,11 @@ type Client struct {
 
 	// UserAgent overrides DefaultUserAgent when set.
 	UserAgent string
+
+	// AllowInsecureHTTP permits a cleartext http:// BaseURL on a host that is
+	// not loopback (C0393); the bearer token then crosses the network in clear
+	// text. TRSTCTL_ALLOW_INSECURE_HTTP=1 is the same opt-in.
+	AllowInsecureHTTP bool
 
 	// Retry controls automatic retries of idempotent failures. The zero value
 	// (DefaultRetry) retries 429/502/503/504 a few times with backoff.
@@ -141,6 +148,9 @@ func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.HTTPClie
 
 // WithUserAgent overrides the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *Client) { c.UserAgent = ua } }
+
+// WithAllowInsecureHTTP permits a cleartext http:// BaseURL on a non-loopback host.
+func WithAllowInsecureHTTP() Option { return func(c *Client) { c.AllowInsecureHTTP = true } }
 
 // WithRetry sets the retry policy.
 func WithRetry(p RetryPolicy) Option { return func(c *Client) { c.Retry = p } }
@@ -386,6 +396,9 @@ func (c *Client) doStatus(ctx context.Context, method, path string, opts request
 	if c.BaseURL == "" {
 		return 0, errors.New("trstctl: Client.BaseURL is empty")
 	}
+	if err := requireSecureBaseURL(c.BaseURL, c.AllowInsecureHTTP); err != nil {
+		return 0, err
+	}
 	u := strings.TrimRight(c.BaseURL, "/") + path
 	if len(opts.query) > 0 {
 		u += "?" + opts.query.Encode()
@@ -625,4 +638,25 @@ func parseRetryAfter(h string) time.Duration {
 		return d
 	}
 	return 0
+}
+
+// requireSecureBaseURL refuses a cleartext http:// base URL on a host that is
+// not loopback, because the bearer token would cross the network unprotected
+// (C0393). allow is the explicit, named opt-in; the same rule the CLI applies.
+func requireSecureBaseURL(raw string, allow bool) error {
+	if allow || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1" {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("trstctl: refusing http://%s: the API token would be sent in clear text; use https, or opt in with WithAllowInsecureHTTP (env TRSTCTL_ALLOW_INSECURE_HTTP=1)", u.Host)
 }

@@ -356,3 +356,64 @@ func clusterRoleCoversGroup(cr map[string]any, group string) bool {
 	}
 	return false
 }
+
+// C0435: every property that names a Kubernetes object in a CRD spec carries a
+// DNS-1123 subdomain pattern and a length bound, so a malformed name is
+// refused at admission instead of reaching an API-server path.
+func TestCRDNameFieldsAreDNS1123BoundedC0435(t *testing.T) {
+	b, err := os.ReadFile("crd.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := map[string]bool{
+		"authSecret": true, "kekSecret": true, "keyStorePVC": true, "adapterConfigSecret": true,
+		"signerSecret": true, "controlPlaneSecret": true, "tlsSecret": true, "className": true,
+		"sourceSecretName": true,
+	}
+	seen := map[string]int{}
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+		var walk func(node any, key string)
+		walk = func(node any, key string) {
+			switch v := node.(type) {
+			case map[string]any:
+				if props, ok := v["properties"].(map[string]any); ok {
+					for name, raw := range props {
+						prop, _ := raw.(map[string]any)
+						if named[name] || (name == "name" && prop["type"] == "string") {
+							pat, _ := prop["pattern"].(string)
+							if name == "name" && pat == "" {
+								// remoteRef.name is a store path, not an object name.
+								if _, ok := prop["maxLength"]; !ok {
+									t.Errorf("property %q has no maxLength", name)
+								}
+								continue
+							}
+							if !strings.Contains(pat, "a-z0-9") || prop["maxLength"] == nil {
+								t.Errorf("property %q lacks a DNS-1123 pattern and maxLength: %v", name, prop)
+							}
+							seen[name]++
+						}
+					}
+				}
+				for k, c := range v {
+					walk(c, k)
+				}
+			case []any:
+				for _, c := range v {
+					walk(c, key)
+				}
+			}
+		}
+		walk(doc, "")
+	}
+	for name := range named {
+		if seen[name] == 0 {
+			t.Errorf("CRD has no validated %q property", name)
+		}
+	}
+}

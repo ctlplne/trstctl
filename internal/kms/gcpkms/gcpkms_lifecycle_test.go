@@ -246,7 +246,7 @@ func (d *lifecycleDoer) cryptoKey(req *http.Request, path string) *http.Response
 	if key == nil {
 		return jsonResponse(req, http.StatusNotFound, map[string]any{"error": map[string]any{"code": 404, "status": "NOT_FOUND"}})
 	}
-	return jsonResponse(req, http.StatusOK, map[string]string{"name": path})
+	return jsonResponse(req, http.StatusOK, map[string]any{"name": path, "labels": key.labels})
 }
 
 func (d *lifecycleDoer) versionState(req *http.Request, path string) *http.Response {
@@ -498,5 +498,27 @@ func TestKeyDatesAreTheProvidersOwnA168L3(t *testing.T) {
 	}
 	if _, err := dater.KeyDates(ctx, crypto.KeyRef{ID: "projects/p/locations/us/keyRings/trstctl/cryptoKeys/missing/cryptoKeyVersions/1"}); err == nil {
 		t.Fatal("a missing version reported dates")
+	}
+}
+
+// M0016: a key found under the deterministic operation name is adopted only
+// when it carries the requesting tenant's label.
+func TestOperationKeyOfAnotherTenantIsNotAdoptedM0016(t *testing.T) {
+	doer := newLifecycleDoer(t, "gcp-token")
+	b := New("projects/p/locations/us/keyRings/trstctl", Credentials{BearerToken: []byte("gcp-token")},
+		WithEndpoint("https://cloudkms.test/v1"), WithHTTPClient(doer), WithOpTimeout(0))
+	ctx := context.Background()
+	const tenantA = "11111111-2222-4333-8444-555555555555"
+	const tenantB = "99999999-2222-4333-8444-555555555555"
+	_, ref, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.ForKeyTenant(tenantB).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048); err == nil {
+		t.Fatal("a key labeled for another tenant was adopted")
+	}
+	_, replay, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048)
+	if err != nil || replay != ref {
+		t.Fatalf("same-tenant replay = %+v, %v; want %+v", replay, err, ref)
 	}
 }

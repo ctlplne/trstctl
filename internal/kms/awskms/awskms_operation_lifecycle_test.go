@@ -571,3 +571,30 @@ func TestOperationAliasToUntaggedKeyIsRefusedN0018(t *testing.T) {
 		t.Fatal("an alias bound to an untagged key was accepted")
 	}
 }
+
+// M0016: a key found by the deterministic operation tag is adopted only when
+// it carries the requesting tenant's tag.
+func TestOperationKeyOfAnotherTenantIsNotAdoptedM0016(t *testing.T) {
+	f := newOperationKMS(t)
+	b := newOperationBackend(f)
+	ctx := context.Background()
+	const tenantA = "11111111-2222-4333-8444-555555555555"
+	const tenantB = "99999999-2222-4333-8444-555555555555"
+	_, ref, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.ForKeyTenant(tenantB).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.ECDSAP256); err == nil {
+		t.Fatal("a key tagged for another tenant was adopted via its alias")
+	}
+	f.mu.Lock()
+	f.aliases = map[string]string{}
+	f.mu.Unlock()
+	if _, _, err := b.ForKeyTenant(tenantB).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.ECDSAP256); err == nil {
+		t.Fatal("a key tagged for another tenant was adopted via the tag scan")
+	}
+	_, replay, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.ECDSAP256)
+	if err != nil || replay != ref {
+		t.Fatalf("same-tenant replay = %+v, %v; want %+v", replay, err, ref)
+	}
+}

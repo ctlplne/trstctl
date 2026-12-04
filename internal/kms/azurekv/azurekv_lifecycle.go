@@ -109,7 +109,7 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	name := azureOperationKeyName(kind, operationID, source, alg)
 	ctx, cancel := b.opContext(ctx)
 	defer cancel()
-	signer, ref, found, err := b.findManagedKey(ctx, name, alg)
+	signer, ref, found, err := b.findManagedKey(ctx, name, alg, tenant)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
@@ -145,13 +145,18 @@ func azureOperationKeyName(kind, operationID, source string, alg crypto.Algorith
 	return "trstctl-" + kind + "-" + managedkeystate.OperationFingerprint(kind, operationID, source, string(alg))
 }
 
-func (b *Backend) findManagedKey(ctx context.Context, name string, alg crypto.Algorithm) (crypto.Signer, crypto.KeyRef, bool, error) {
+func (b *Backend) findManagedKey(ctx context.Context, name string, alg crypto.Algorithm, tenant string) (crypto.Signer, crypto.KeyRef, bool, error) {
 	var resource keyResponse
 	if err := b.call(ctx, http.MethodGet, keyPath(name, ""), nil, &resource); err != nil {
 		if isAzureStatus(err, http.StatusNotFound) {
 			return nil, crypto.KeyRef{}, false, nil
 		}
 		return nil, crypto.KeyRef{}, false, fmt.Errorf("azure-key-vault: find operation-owned key: %w", err)
+	}
+	// M0016: the name is deterministic, so a key found under it is only ours
+	// if it carries this tenant's tag.
+	if tenant != "" && resource.Tags[tenantTagKey] != tenant {
+		return nil, crypto.KeyRef{}, true, fmt.Errorf("azure-key-vault: operation-owned key %q does not carry this tenant's %s tag; refusing to adopt it", name, tenantTagKey)
 	}
 	signer, ref, err := b.signerFromManagedResource(ctx, name, alg, resource)
 	return signer, ref, true, err

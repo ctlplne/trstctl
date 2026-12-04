@@ -8,6 +8,7 @@ problem parsing, and bounded retries that honor Retry-After.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import ssl
@@ -87,6 +88,32 @@ _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 _RETRYABLE = {429, 502, 503, 504}
 
 
+def _require_secure_base_url(base_url: str, allow_insecure_http: bool) -> None:
+    """Refuse cleartext http:// to a non-loopback host (C0393).
+
+    The bearer token would cross the network unprotected. The opt-in is the
+    ``allow_insecure_http`` argument or ``TRSTCTL_ALLOW_INSECURE_HTTP=1``.
+    """
+
+    if allow_insecure_http or os.environ.get("TRSTCTL_ALLOW_INSECURE_HTTP") == "1":
+        return
+    parsed = parse.urlsplit(base_url.strip())
+    if parsed.scheme.lower() != "http":
+        return
+    host = (parsed.hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return
+    except ValueError:
+        pass
+    raise ValueError(
+        f"trstctl: refusing http://{parsed.netloc}: the API token would be sent in clear text; "
+        "use https, or pass allow_insecure_http=True (env TRSTCTL_ALLOW_INSECURE_HTTP=1)"
+    )
+
+
 class _NoRedirectHandler(request.HTTPRedirectHandler):
     """Refuses every redirect.
 
@@ -113,9 +140,11 @@ class TrstctlClient:
         user_agent: str = DEFAULT_USER_AGENT,
         opener: Optional[request.OpenerDirector] = None,
         ca_file: Optional[str] = None,
+        allow_insecure_http: bool = False,
     ) -> None:
         if not base_url:
             raise ValueError("trstctl: base_url is required")
+        _require_secure_base_url(base_url, allow_insecure_http)
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.tenant = tenant

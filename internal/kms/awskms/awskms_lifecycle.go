@@ -141,12 +141,12 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	alias := operationAlias(tagValue)
 	// The alias is the O(1) index; the tag scan below only runs when it is
 	// missing and is bounded (see findKeyByOperationTag).
-	keyID, found, err := b.findKeyByAlias(ctx, alias, tagValue)
+	keyID, found, err := b.findKeyByAlias(ctx, alias, tagValue, tenant)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
 	if !found {
-		keyID, found, err = b.findKeyByOperationTag(ctx, tagValue)
+		keyID, found, err = b.findKeyByOperationTag(ctx, tagValue, tenant)
 		if err != nil {
 			return nil, crypto.KeyRef{}, err
 		}
@@ -226,7 +226,7 @@ func operationAlias(stamp string) string {
 // findKeyByAlias resolves the key an operation's alias names. The key's
 // operation tag is checked too: aliases are account-wide and writable by any
 // principal with kms:CreateAlias, so the alias alone is not proof of ownership.
-func (b *Backend) findKeyByAlias(ctx context.Context, alias, tagValue string) (string, bool, error) {
+func (b *Backend) findKeyByAlias(ctx context.Context, alias, tagValue, tenant string) (string, bool, error) {
 	out, err := b.client.DescribeKey(ctx, &awskmssdk.DescribeKeyInput{KeyId: awssdk.String(alias)})
 	if err != nil {
 		if isAWSNotFound(err) {
@@ -241,12 +241,15 @@ func (b *Backend) findKeyByAlias(ctx context.Context, alias, tagValue string) (s
 	if keyID == "" {
 		return "", false, fmt.Errorf("aws-kms: operation alias resolved to no key id")
 	}
-	owned, err := b.keyHasOperationTag(ctx, keyID, tagValue)
+	owned, keyTenant, err := b.keyHasOperationTag(ctx, keyID, tagValue)
 	if err != nil {
 		return "", false, err
 	}
 	if !owned {
 		return "", false, fmt.Errorf("aws-kms: operation alias points at key %q that does not carry the operation tag", keyID)
+	}
+	if err := checkAdoptedTenant(keyID, tenant, keyTenant); err != nil {
+		return "", false, err
 	}
 	return keyID, true, nil
 }
@@ -269,27 +272,45 @@ func (b *Backend) bindAlias(ctx context.Context, alias, keyID string) error {
 	return fmt.Errorf("aws-kms: bind operation alias: %w", err)
 }
 
-func (b *Backend) keyHasOperationTag(ctx context.Context, keyID, value string) (bool, error) {
+// checkAdoptedTenant refuses to adopt a found key whose tenant tag differs from
+// the tenant the operation runs for (M0016). A key found by the deterministic
+// operation tag alone could have been planted by another principal.
+func checkAdoptedTenant(keyID, want, got string) error {
+	if want != "" && got != want {
+		return fmt.Errorf("aws-kms: operation-owned key %q does not carry this tenant's %s tag; refusing to adopt it", keyID, tenantTagKey)
+	}
+	return nil
+}
+
+// keyHasOperationTag reports whether the key carries the operation tag with
+// value, and the tenant tag it carries (empty if none).
+func (b *Backend) keyHasOperationTag(ctx context.Context, keyID, value string) (bool, string, error) {
 	tags := awskmssdk.NewListResourceTagsPaginator(b.client, &awskmssdk.ListResourceTagsInput{KeyId: awssdk.String(keyID)})
+	owned, tenant := false, ""
 	for tags.HasMorePages() {
 		page, err := tags.NextPage(ctx)
 		if err != nil {
-			return false, fmt.Errorf("aws-kms: list tags for key %q: %w", keyID, err)
+			return false, "", fmt.Errorf("aws-kms: list tags for key %q: %w", keyID, err)
 		}
 		for _, tag := range page.Tags {
-			if awssdk.ToString(tag.TagKey) == operationTagKey && awssdk.ToString(tag.TagValue) == value {
-				return true, nil
+			switch awssdk.ToString(tag.TagKey) {
+			case operationTagKey:
+				if awssdk.ToString(tag.TagValue) == value {
+					owned = true
+				}
+			case tenantTagKey:
+				tenant = awssdk.ToString(tag.TagValue)
 			}
 		}
 	}
-	return false, nil
+	return owned, tenant, nil
 }
 
 // findKeyByOperationTag is the bounded fallback for keys with no alias. It stops
 // at the first match and examines at most maxOperationScanKeys keys across
 // maxOperationScanPages pages, under the caller's deadline; past that it
 // reports no match.
-func (b *Backend) findKeyByOperationTag(ctx context.Context, value string) (string, bool, error) {
+func (b *Backend) findKeyByOperationTag(ctx context.Context, value, tenant string) (string, bool, error) {
 	keys := awskmssdk.NewListKeysPaginator(b.client, &awskmssdk.ListKeysInput{Limit: awssdk.Int32(100)})
 	examined, pages := 0, 0
 	for keys.HasMorePages() {
@@ -310,7 +331,7 @@ func (b *Backend) findKeyByOperationTag(ctx context.Context, value string) (stri
 				return "", false, nil
 			}
 			examined++
-			owned, err := b.keyHasOperationTag(ctx, keyID, value)
+			owned, keyTenant, err := b.keyHasOperationTag(ctx, keyID, value)
 			if err != nil {
 				if isAWSNotFound(err) {
 					continue // deleted while scanning
@@ -318,6 +339,9 @@ func (b *Backend) findKeyByOperationTag(ctx context.Context, value string) (stri
 				return "", false, err
 			}
 			if owned {
+				if err := checkAdoptedTenant(keyID, tenant, keyTenant); err != nil {
+					return "", false, err
+				}
 				return keyID, true, nil
 			}
 		}

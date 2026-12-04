@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -91,6 +92,9 @@ func NewClient(baseURL, token, caFile string) (*Client, error) {
 	}
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("TRSTCTL_URL %q is not an http(s) URL", base)
+	}
+	if err := requireSecureBaseURL(base, false); err != nil {
+		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if file := strings.TrimSpace(caFile); file != "" {
@@ -283,4 +287,25 @@ func (e *APIError) ApprovalPending() bool {
 // rather than failing to answer.
 func (e *APIError) Denied() bool {
 	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+}
+
+// requireSecureBaseURL refuses a cleartext http:// base URL on a host that is
+// not loopback, because the bearer token would cross the network unprotected
+// (C0393). allow is the explicit, named opt-in; the same rule the CLI applies.
+func requireSecureBaseURL(raw string, allow bool) error {
+	if allow || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1" {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("refusing http://%s: the API token would be sent in clear text; use https, or opt in with allow-insecure-http (env TRSTCTL_ALLOW_INSECURE_HTTP=1)", u.Host)
 }

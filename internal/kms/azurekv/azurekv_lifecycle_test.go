@@ -252,6 +252,7 @@ func (d *lifecycleDoer) get(req *http.Request) *http.Response {
 			"key_ops": []string{"sign"},
 		},
 		"der":        base64.StdEncoding.EncodeToString(key.signer.Public().DER),
+		"tags":       key.tags,
 		"attributes": map[string]any{"enabled": !key.disabled, "created": key.created.Unix()},
 	})
 }
@@ -447,5 +448,27 @@ func TestKeyDatesAreTheProvidersOwnA168L3(t *testing.T) {
 	}
 	if _, err := dater.KeyDates(ctx, crypto.KeyRef{ID: "https://trstctl-test.managedhsm.azure.net/keys/missing/v9"}); err == nil {
 		t.Fatal("a missing key reported dates")
+	}
+}
+
+// M0016: a key found under the deterministic operation name is adopted only
+// when it carries the requesting tenant's tag.
+func TestOperationKeyOfAnotherTenantIsNotAdoptedM0016(t *testing.T) {
+	doer := newLifecycleDoer(t, "azure-token")
+	b := New("https://trstctl-test.managedhsm.azure.net", Credentials{BearerToken: []byte("azure-token")},
+		WithEndpoint("https://azure.test"), WithHTTPClient(doer), WithOpTimeout(0))
+	ctx := context.Background()
+	const tenantA = "11111111-2222-4333-8444-555555555555"
+	const tenantB = "99999999-2222-4333-8444-555555555555"
+	_, ref, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.ForKeyTenant(tenantB).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048); err == nil {
+		t.Fatal("a key tagged for another tenant was adopted")
+	}
+	_, replay, err := b.ForKeyTenant(tenantA).GenerateManagedKeyForOperation(ctx, "m0016-op", crypto.RSA2048)
+	if err != nil || replay != ref {
+		t.Fatalf("same-tenant replay = %+v, %v; want %+v", replay, err, ref)
 	}
 }

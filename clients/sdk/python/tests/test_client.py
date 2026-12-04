@@ -208,6 +208,22 @@ class ClientTests(unittest.TestCase):
                     self.assertEqual(bool(Handler.calls[-1]["idempotency"]), method == "POST")
 
 
+
+class CleartextBaseUrlTests(unittest.TestCase):
+    """C0393: the bearer token never goes over http:// to a non-loopback host."""
+
+    def test_refused_unless_loopback_or_opted_in(self) -> None:
+        import os
+
+        os.environ.pop("TRSTCTL_ALLOW_INSECURE_HTTP", None)
+        with self.assertRaises(ValueError):
+            TrstctlClient(base_url="http://control.example.com", token="t")
+        TrstctlClient(base_url="http://127.0.0.1:1", token="t")
+        TrstctlClient(base_url="http://localhost:1", token="t")
+        TrstctlClient(base_url="http://[::1]:1", token="t")
+        TrstctlClient(base_url="https://control.example.com", token="t")
+        TrstctlClient(base_url="http://control.example.com", token="t", allow_insecure_http=True)
+
 if __name__ == "__main__":
     unittest.main()
 

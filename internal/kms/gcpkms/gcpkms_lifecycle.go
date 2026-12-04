@@ -126,11 +126,16 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	cryptoKey := b.parent + "/cryptoKeys/" + keyID
 	ctx, cancel := b.opContext(ctx)
 	defer cancel()
-	foundName, found, err := b.findCryptoKey(ctx, cryptoKey)
+	foundName, foundLabels, found, err := b.findCryptoKey(ctx, cryptoKey)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
 	if found {
+		// M0016: the name is deterministic, so a key found under it is only
+		// ours if it carries this tenant's label.
+		if gcpLabelValue(tenant) && foundLabels[tenantLabelKey] != tenant {
+			return nil, crypto.KeyRef{}, fmt.Errorf("gcp-kms: operation-owned key %q does not carry this tenant's %s label; refusing to adopt it", foundName, tenantLabelKey)
+		}
 		return b.signerForManagedCryptoKey(ctx, foundName, alg)
 	}
 	create := map[string]any{
@@ -165,20 +170,21 @@ func gcpOperationKeyID(kind, operationID, source string, alg crypto.Algorithm) s
 	return prefix + managedkeystate.OperationFingerprint(kind, operationID, source, string(alg))
 }
 
-func (b *Backend) findCryptoKey(ctx context.Context, resourceName string) (string, bool, error) {
+func (b *Backend) findCryptoKey(ctx context.Context, resourceName string) (string, map[string]string, bool, error) {
 	var resource struct {
-		Name string `json:"name"`
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
 	}
 	if err := b.call(ctx, http.MethodGet, resourceName, nil, &resource); err != nil {
 		if isGCPStatus(err, http.StatusNotFound) {
-			return "", false, nil
+			return "", nil, false, nil
 		}
-		return "", false, fmt.Errorf("gcp-kms: find operation-owned key: %w", err)
+		return "", nil, false, fmt.Errorf("gcp-kms: find operation-owned key: %w", err)
 	}
 	if resource.Name == "" {
 		resource.Name = resourceName
 	}
-	return resource.Name, true, nil
+	return resource.Name, resource.Labels, true, nil
 }
 
 func (b *Backend) signerForManagedCryptoKey(ctx context.Context, cryptoKey string, alg crypto.Algorithm) (crypto.Signer, crypto.KeyRef, error) {

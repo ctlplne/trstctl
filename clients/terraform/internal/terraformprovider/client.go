@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +32,9 @@ type ClientConfig struct {
 	// HTTPClient is an injected transport override. It cannot be combined with
 	// CAFile because the provider cannot enforce trust on an arbitrary transport.
 	HTTPClient *http.Client
+	// AllowInsecureHTTP permits a cleartext http:// endpoint on a non-loopback
+	// host (C0393). TRSTCTL_ALLOW_INSECURE_HTTP=1 is the same opt-in.
+	AllowInsecureHTTP bool
 }
 
 type Error struct {
@@ -112,6 +116,9 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 			}
 			return nil
 		}
+	}
+	if err := requireSecureBaseURL(endpoint, cfg.AllowInsecureHTTP); err != nil {
+		return nil, err
 	}
 	return &Client{
 		endpoint: endpoint,
@@ -258,4 +265,25 @@ func problemDetail(raw []byte) string {
 
 func stableIdempotencyKey(parts ...string) string {
 	return "tf-" + sha256Hex([]byte(strings.Join(parts, "\x00")))[:32]
+}
+
+// requireSecureBaseURL refuses a cleartext http:// base URL on a host that is
+// not loopback, because the bearer token would cross the network unprotected
+// (C0393). allow is the explicit, named opt-in; the same rule the CLI applies.
+func requireSecureBaseURL(raw string, allow bool) error {
+	if allow || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1" {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("refusing http://%s: the API token would be sent in clear text; use https, or opt in with allow-insecure-http (env TRSTCTL_ALLOW_INSECURE_HTTP=1)", u.Host)
 }

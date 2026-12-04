@@ -36,14 +36,24 @@ spec:
                   properties:
                     authSecret:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     authSecretKey:
                       type: string
+                      maxLength: 253
+                      pattern: '^[A-Za-z0-9._-]+$'
                     kekSecret:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     kekSecretKey:
                       type: string
+                      maxLength: 253
+                      pattern: '^[A-Za-z0-9._-]+$'
                     keyStorePVC:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     authTokenCommand:
                       type: string
                       description: >-
@@ -80,8 +90,12 @@ spec:
                       properties:
                         signerSecret:
                           type: string
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                         controlPlaneSecret:
                           type: string
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                         serverName:
                           type: string
                 service:
@@ -105,10 +119,14 @@ spec:
                       type: boolean
                     className:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     host:
                       type: string
                     tlsSecret:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                     annotations:
                       type: object
                       additionalProperties:
@@ -224,6 +242,8 @@ spec:
                         /usr/local/bin/trstctl-kms-wrap by default.
                     adapterConfigSecret:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                       description: >-
                         The Secret holding the adapter's config.json and the credential
                         files it names, mounted read-only at /etc/trstctl/kms-wrap.
@@ -316,6 +336,7 @@ spec:
                         properties:
                           name:
                             type: string
+                            maxLength: 253
                 reload:
                   type: object
                   properties:
