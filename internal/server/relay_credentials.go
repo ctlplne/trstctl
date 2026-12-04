@@ -125,8 +125,20 @@ func (r *relayCredentialResolver) resolveJobCredential(
 	case revocationhealth.JobKind:
 		// A107: a batch of LDAP distribution points redeems the bind
 		// credential its AD CS binding names; an HTTP batch names no
-		// reference and its relay never asks.
-		return r.resolveJobReferences(ctx, tenantID, job)
+		// reference and its relay never asks. An LDAP batch redeems under
+		// the AD CS source's configurer, like the inventory jobs (C0376).
+		var intent struct {
+			LDAPBinding *struct {
+				SourceID string `json:"source_id"`
+			} `json:"ldap_binding"`
+		}
+		if err := json.Unmarshal(job.Payload, &intent); err != nil {
+			return redeemedMaterial{}, err
+		}
+		if intent.LDAPBinding == nil {
+			return r.resolveJobReferences(ctx, tenantID, job)
+		}
+		return r.resolveSourceReferenceNames(ctx, tenantID, intent.LDAPBinding.SourceID, collectSecretRefs(job.Payload))
 	case "cmdb.sync":
 		// I2: a CMDB read redeems the ServiceNow token the schedule names as a
 		// secret:// reference — same custody as the AD CS bind above: resolved

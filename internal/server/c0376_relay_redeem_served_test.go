@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/mdm"
+	"trstctl.com/trstctl/internal/revocationhealth"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -120,5 +121,71 @@ func TestC0376RelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	call(admin, http.MethodPut, "/api/v1/mdm/poll-schedule", "c0376-disable", body, http.StatusOK)
 	if err := redeem("mdm.sync", sync); !errors.Is(err, credref.ErrReadAuthorityRevoked) {
 		t.Fatalf("a disabled schedule's queued job redeemed its token: %v", err)
+	}
+}
+
+// TestC0376RevocationProbeLDAPBatchFollowsSourceConfigurer proves an LDAP
+// revocation-probe batch redeems the AD CS bind credential only while the
+// member who saved the source can still read it, and not for a reference the
+// source does not hold.
+func TestC0376RevocationProbeLDAPBatchFollowsSourceConfigurer(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "probe-admin", "access:write", "secrets:read", "secrets:write", "discovery:write", "discovery:read")
+	leaver := seedScopedTokenSubject(t, h.store, h.tenant, "probe-leaver", "secrets:read", "secrets:write", "discovery:write", "discovery:read")
+	call := func(tok, method, path, key string, body any, want int) []byte {
+		t.Helper()
+		status, raw := secretsReqKey(t, h, method, path, tok, key, body)
+		if status != want {
+			t.Fatalf("%s %s: HTTP %d %s, want %d", method, path, status, raw, want)
+		}
+		return raw
+	}
+	const relayID = "44444444-4444-4444-8444-44444444c377"
+	now := time.Now().UTC()
+	if err := h.store.UpsertAgent(t.Context(), store.Agent{ID: relayID, TenantID: h.tenant, Name: "c0376-probe-relay", Status: "active", Roles: []string{"network"}, LastSeenAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "c0376p-project", map[string]any{
+		"slug": "probevault", "environments": []any{map[string]any{"slug": "prod", "restricted": true}},
+	}, http.StatusCreated)
+	call(admin, http.MethodPut, "/api/v1/secrets/projects/probevault/members/probe-leaver", "c0376p-member",
+		map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
+	call(admin, http.MethodPut, "/api/v1/secrets/projects/probevault/members/probe-admin", "c0376p-admin",
+		map[string]any{"role": "admin", "environments": []string{"prod"}}, http.StatusOK)
+	call(leaver, http.MethodPost, "/api/v1/secrets/store", "c0376p-secret", map[string]any{
+		"name": "probevault/prod/bind", "value": "bind-v1",
+	}, http.StatusCreated)
+	raw := call(leaver, http.MethodPost, "/api/v1/discovery/sources", "c0376p-source", map[string]any{"name": "c0376p-adcs", "kind": "adcs", "config": map[string]any{ // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
+		"url": "ldaps://dc.example.test", "configuration_dn": "CN=Configuration,DC=example", "bind_dn": "CN=reader,DC=example",
+		"password_ref": "secret://probevault/prod/bind", "relay_agent_id": relayID}}, http.StatusCreated)
+	var source struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &source) != nil || source.ID == "" {
+		t.Fatalf("create source: %s", raw)
+	}
+	resolver := relayCredentialResolver{store: h.store, kek: h.kek, tenantCrypto: h.srv.tenantCrypto}
+	redeem := func(ref string) error {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"id": "probe", "ldap_binding": map[string]any{"source_id": source.ID, "password_ref": ref}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		material, err := resolver.resolveJobCredential(t.Context(), h.tenant, store.AgentJobForRedemption{Destination: revocationhealth.JobKind, Payload: payload})
+		if err == nil {
+			material.wipe()
+		}
+		return err
+	}
+	const bound = "secret://probevault/prod/bind" // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
+	if err := redeem(bound); err != nil {
+		t.Fatalf("authorized LDAP probe batch could not redeem: %v", err)
+	}
+	if err := redeem("secret://probevault/prod/other"); !errors.Is(err, credref.ErrReadAuthorityRevoked) { // #nosec G101 -- logical fixture reference, no value is real (CWE-798)
+		t.Fatalf("a probe batch naming a reference its source does not hold redeemed: %v", err)
+	}
+	call(admin, http.MethodDelete, "/api/v1/secrets/projects/probevault/members/probe-leaver", "c0376p-remove", nil, http.StatusOK)
+	if err := redeem(bound); !errors.Is(err, credref.ErrReadAuthorityRevoked) {
+		t.Fatalf("LDAP probe batch redeemed after the source's configurer lost read: %v", err)
 	}
 }
