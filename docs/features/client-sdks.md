@@ -309,6 +309,8 @@ a JDK is present.
   backoff on `429`/`502`/`503`/`504`, cursor iterators over
   `{ items, next_cursor }`.
 
+The Go and Python SDKs, the Terraform provider and the signing client refuse a cleartext `http://` server URL on a non-loopback host; opt in with the client's allow-insecure option or `TRSTCTL_ALLOW_INSECURE_HTTP=1`.
+
 ## See also
 
 [Platform & API](platform-and-api.md) (the contract these pin to) ·

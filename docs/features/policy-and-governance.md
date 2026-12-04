@@ -1588,7 +1588,11 @@ the approval and state of the change requests whose trstctl requests still wait 
 most 100, by `sys_id`, with the schedule's token redeemed for that one read). A change
 approved in ServiceNow approves the matching request once, attributed to the change
 (`servicenow:change_request:<number>`, "change <number> was approved in ServiceNow");
-a rejected change denies it. Separation of duties still applies, other approval
+a rejected change denies it. The approval decision is delegated to ServiceNow: the
+decider recorded is the ticket, not a person, so trstctl's requester-is-not-approver check
+cannot refuse here and separation of duties is whatever the ServiceNow workflow enforces
+(a request whose requester field names the ticket itself stays waiting without blocking
+the other tickets in the report). Other approval
 values change nothing, and reading the same approvals again records nothing new.
 Catalog requested items (`sc_req_item`) and requests (`sc_request`) decide the
 requests intake opened from them the same way (P13-L2), each schedule's read on its

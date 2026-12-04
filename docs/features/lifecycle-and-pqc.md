@@ -606,6 +606,8 @@ rotations and approvals:
 - **ended machine sessions** (`machine_session_revocation`);
 - **managed-key operations** (`managed_key_operation`): a completed custody check reads
   verified, another completed action delivered;
+  the cloud KMS adapters adopt a key found by an operation's name only when it carries
+  the requesting tenant's tag or label;
 - **SSH certificate revocations** (`ssh_certificate_revocation`, `certs:read`): one row per
   revocation, named by its serial or as "a key ID" (the key ID itself is never shown),
   with the operator's reason and who revoked it. It reads queued until the served KRL

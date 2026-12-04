@@ -742,7 +742,7 @@ DKIM-verified refusal events have a shared tenant budget of 120 per minute;
 additional refusals increment the same metric and receive their normal SMTP
 response without adding tenant history.
 
-**SPF and DMARC (P15-L6).** RFC 8823 asks only for DKIM. With `require_spf: true` the
+**SPF and DMARC (P15-L6).** RFC 8823 asks only for DKIM. The SPF and DKIM lookups for one reply share a 20-second deadline, after which the reply gets `451 4.7.24` (N0260). With `require_spf: true` the
 intake also checks SPF (RFC 7208) for the reply's envelope sender (its MAIL FROM, or
 postmaster at its HELO name for the null sender) and the address that delivered it, and
 refuses anything but pass, with the RFC 7372 codes: `550 5.7.23` for fail, softfail,

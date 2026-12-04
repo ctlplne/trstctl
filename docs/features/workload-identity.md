@@ -698,6 +698,8 @@ leaves its subject token unused.
 
 ### trstctl as the OpenID issuer clouds trust (N5)
 
+An alias spelling of `X-Tenant-ID`, such as upper case or hyphen-less, resolves to the configured exchange rather than a lazily created one (C0512).
+
 With `protocols.spiffe.exchange_all_tenants: true` and a
 `tenant_trust_domain_suffix` (N5-L2) the exchange serves every live tenant, not only
 the ones configured: a tenant's first exchange, or a cloud's first read of its issuer's

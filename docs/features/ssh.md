@@ -14,6 +14,8 @@ This page covers trstctl's three SSH pieces: the CA that signs host and user cer
 (F43), the agent that safely configures hosts to trust it (F44), and attestation-gated
 short-lived user certificates tying SSH access to verified identity (F45).
 
+A 503 from the SSH status, KRL receipt and preview routes names a fixed cause only; driver, signer and event-log error text goes to the server log (C0475).
+
 ## Why it exists
 
 Standing SSH keys are one of the most common audit findings and breach vectors: orphaned

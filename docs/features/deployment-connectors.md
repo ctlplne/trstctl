@@ -13,6 +13,8 @@ The mental model: the [CA](../glossary.md) cuts a new key; a connector is the co
 who drives it to the right door and fits it, carrying only a narrow, sealed
 instruction packet so it can't wander into rooms it has no business in.
 
+Control-plane WASM plugins load under a 64 MiB memory ceiling and a per-call timeout (C0465).
+
 ## Why it exists
 
 The painful, error-prone part of certificate management is the "last mile": copying a

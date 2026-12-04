@@ -3914,3 +3914,5 @@ Issuing a PKI secret (native and Vault-compatible routes) needs certs:issue as w
 An ephemeral API key minted with a short-lived bearer expires no later than that bearer.
 
 Applying a migration run's permissions holds any staged grant naming an environment the project does not have or a subject over 256 characters.
+
+A machine login's Idempotency-Key replays the recorded session bearer for two minutes only, later replays answer 409 (C0298); dynamic PKI-secret leaves are clamped to the issuing CA's lifetime and refuse the timeStamping usage (N0103).

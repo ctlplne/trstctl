@@ -449,3 +449,5 @@ glossary: [HSM/KMS](../glossary.md), [attestation](../glossary.md),
 **Covers:** F50, F51
 
 Signing requests refuse a `key_id`, `artifact_type` or `fulcio_san` with control characters or more than 512 bytes, and a timestamp-authority certificate cannot be revoked or rotated out with the `removeFromCRL` reason (N0101, C0470).
+
+A managed code-signing key's certificate request and certificate-chain attach now go through the same `code_sign` policy as signing (with an `operation` attribute of `csr` or `attach_certificate`), and with dual control on they also need `keys:approve` (C0374).

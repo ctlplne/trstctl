@@ -1833,6 +1833,10 @@ knows: an enrollment service an AD CS discovery run read from the directory
 Any other CA is refused with `409` and nothing is queued. The host is a name,
 never an IP address; the relay refuses an address too.
 
+AD CS template and enrollment-service posture is kept per discovery source: a
+sweep replaces only the rows its own source recorded, and template drift is
+compared with that source's previous sweep.
+
 ### Modernize an AD CS template
 
 Each row of the AD CS template grid has a **Modernize** action. Its effect-free
@@ -2290,3 +2294,5 @@ A repository secret-scan source's identity includes its clone URL and checkout p
 A discovery sweep that resolves a host name into a reserved range now reports that target as blocked instead of failed, with the same toggles as a literal address (C0553); an OAuth revoke or block refuses an app id or principal that is `.`, `..`, empty or holds control characters (N0171).
 
 The finding lifecycle actions (Rotate, Revoke, Decommission, Remediate) act only on the managed identity the server linked when the finding was claimed, and ask for confirmation naming that identity first; identity IDs inside agent-supplied metadata never select a target (N0297).
+
+The NHI inventory shows older attack-path findings with the same class-only reason and no refused origin that the findings view shows (C0338).

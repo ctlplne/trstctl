@@ -15,6 +15,8 @@ The point: you shouldn't have to re-flash a million devices to bring them under
 trstctl. If a device can already enroll over EST, SCEP, or CMP, it can enroll against
 trstctl unchanged.
 
+A certificate profile with `allowed_dns_suffixes` also requires every DNS name a protocol CSR asks for, including a common name used as one, to be a plain hostname (C0461).
+
 ## Why it exists
 
 Every certificate eventually expires, so every device needs a repeatable way to renew
@@ -453,7 +455,7 @@ anchor is still trusted. If the version write fails, keep the dialog open, revie
 the refreshed plan, and retry. A challenge refusal returns HTTP 403 without
 creating device evidence. Use the MDM's delivery status to distinguish a refusal
 from an offline device; bring an offline device online and trigger an MDM check-in
-(trstctl can ask for one behind approval, below). Do not weaken challenge, tenant,
+(trstctl can ask for one behind approval, below). That approval covers the poll schedule's base URL, token reference, relay and client IDs as well as the device, so changing the schedule afterward makes the approval unusable (C0559). Do not weaken challenge, tenant,
 CSR, or replay validation
 to make enrollment appear green.
 

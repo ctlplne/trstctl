@@ -597,3 +597,5 @@ The identity application view returns its owner, profile, destination, approval,
 On a deployment with a designated KEK operator or Provider tenant, deployment-wide figures (job-ledger counts, event and projection sequences, KEK rotation progress) are shown only to that tenant; a signed SAML response signs one session in per process, and a client-supplied access-change request ID that already exists is refused with 409.
 
 Subject erasure also needs access:write, because it offboards the subject and revokes their sessions and tokens.
+
+An issuance-request intake schedule must name `requester_field`, so the requester-cannot-approve rule can compare the ticket filer (M0026); the provider-access consent and the access-review item decision are approval routes, never MCP tools, and refuse delegated tokens (C0311); and the log line for an unclassified 500 masks quoted values, including escaped or unterminated ones, before it truncates (C0544).

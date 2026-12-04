@@ -10,6 +10,8 @@ certificate from a compromised CA; **just-in-time (JIT) issuance** that grants a
 only after approval; **JIT privileged access sessions** for Postgres and SSH; and
 **break-glass** emergency signing for when the control plane itself is down.
 
+With `breakglass.tenant_id` set, `POST /api/v1/breakglass/reconcile` refuses bundles submitted by any other tenant (C0399).
+
 The mental model: this is the fire department and the keymaster combined. The compromise
 workflow and fleet re-issuance are the fire response (contain and rebuild without leaving
 anyone locked out); JIT is the keymaster who only hands out a key after a second person
