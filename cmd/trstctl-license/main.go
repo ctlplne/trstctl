@@ -61,7 +61,9 @@ func runGenKey(args []string, stdout io.Writer) error {
 	if *privPath == "" || *pubPath == "" {
 		return errors.New("gen-key requires both --private-key and --public-key when writing files")
 	}
-	if err := os.WriteFile(*privPath, priv, 0o600); err != nil {
+	// C0201: the signing key is created new, private to this user, and never
+	// written through a link or over an existing file.
+	if err := writeNewPrivateKeyFile(*privPath, priv); err != nil {
 		return fmt.Errorf("write private key: %w", err)
 	}
 	if err := os.WriteFile(*pubPath, pub, 0o644); err != nil { // #nosec G306 -- writes the license PUBLIC key/inspection output; public material (CWE-276)
@@ -284,4 +286,22 @@ func inspectClaims(raw []byte) (license.Claims, error) {
 		return license.Claims{}, fmt.Errorf("malformed claims: %w", err)
 	}
 	return claims, nil
+}
+
+// writeNewPrivateKeyFile creates path as a new file readable only by its
+// owner. O_EXCL refuses an existing file and any link at path, so a key is
+// never written into a file whose mode or owner someone else chose.
+func writeNewPrivateKeyFile(path string, key []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- operator-named output path of an offline vendor tool (CWE-22)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%s already exists; choose a new path or remove it first", path)
+		}
+		return err
+	}
+	if _, err := f.Write(key); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

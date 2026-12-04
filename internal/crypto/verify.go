@@ -114,6 +114,20 @@ func ValidateEd25519PublicKeyDER(der []byte) error {
 	return nil
 }
 
+// Ed25519PublicKeyFingerprint is the SHA-256 of the 32 raw key bytes of an
+// Ed25519 public key, so two encodings of one key compare equal.
+func Ed25519PublicKeyFingerprint(der []byte) (string, error) {
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return "", fmt.Errorf("crypto: parse Ed25519 public key: %w", err)
+	}
+	key, ok := pub.(ed25519.PublicKey)
+	if !ok {
+		return "", fmt.Errorf("crypto: public key is not Ed25519")
+	}
+	return SHA256Hex(key), nil
+}
+
 func VerifyMessage(pubDER, msg, sig []byte) error {
 	pub, err := x509.ParsePKIXPublicKey(pubDER)
 	if err != nil {

@@ -1217,6 +1217,8 @@ func (a *API) authOIDCBackChannelLogout(w http.ResponseWriter, r *http.Request) 
 	if !a.allowSpecialRouteRequest(w, r, specialRouteAbuseRequest{}) {
 		return
 	}
+	// C0314: a logout token is a few KiB.
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid back-channel logout request"))
 		return

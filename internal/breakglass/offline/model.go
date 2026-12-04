@@ -165,6 +165,7 @@ func ValidateOfflinePolicy(policy OfflinePolicy) error {
 		return errors.New("breakglass: offline policy must bound at least one SAN identity type")
 	}
 	roster := make(map[string][]byte, len(policy.Custodians))
+	keys := make(map[string]string, len(policy.Custodians))
 	for _, custodian := range policy.Custodians {
 		if custodian.ID == "" || len(custodian.PublicKeyDER) == 0 || roster[custodian.ID] != nil {
 			return errors.New("breakglass: invalid or duplicate custodian in offline policy")
@@ -172,6 +173,16 @@ func ValidateOfflinePolicy(policy OfflinePolicy) error {
 		if err := crypto.ValidateEd25519PublicKeyDER(custodian.PublicKeyDER); err != nil {
 			return fmt.Errorf("breakglass: invalid custodian public key: %w", err)
 		}
+		// C0202: a quorum means distinct key holders. One key under two
+		// custodian names would let a single person meet it.
+		fingerprint, err := crypto.Ed25519PublicKeyFingerprint(custodian.PublicKeyDER)
+		if err != nil {
+			return fmt.Errorf("breakglass: invalid custodian public key: %w", err)
+		}
+		if other, dup := keys[fingerprint]; dup {
+			return fmt.Errorf("breakglass: custodians %q and %q share one public key in the offline policy", other, custodian.ID)
+		}
+		keys[fingerprint] = custodian.ID
 		roster[custodian.ID] = custodian.PublicKeyDER
 	}
 	return nil
