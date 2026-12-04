@@ -661,14 +661,23 @@ type eabOrderAuthorization struct {
 	required   bool
 }
 
+// eabUnboundAccountDenial is the refusal an account registered before the
+// operator required external account binding gets (C0454): it carries no
+// credential, so it has no scope, quota, expiry or kill switch.
+const eabUnboundAccountDenial = "this ACME server requires an external account binding; register a new account with one"
+
 // authorizeOrderAgainstEAB checks identifiers and captures the profile pin from
-// the same policy. Accounts created without EAB have no identifier constraints
-// here. The caller uses required and profile for the internal-trust mode gate.
+// the same policy. An account created without EAB has no identifier
+// constraints here while binding is optional, and is refused once it is
+// required. The caller uses required and profile for the internal-trust mode gate.
 func (s *Server) authorizeOrderAgainstEAB(acct *account, req OrderRequest) (eabOrderAuthorization, string) {
 	s.mu.Lock()
 	authorization := eabOrderAuthorization{required: s.meta.ExternalAccountRequired}
 	if acct == nil || acct.eabKeyID == "" {
 		s.mu.Unlock()
+		if authorization.required && acct != nil {
+			return authorization, eabUnboundAccountDenial
+		}
 		return authorization, ""
 	}
 	cred := s.eabCredentials[acct.eabKeyID]

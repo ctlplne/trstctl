@@ -1789,6 +1789,13 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		s.problem(w, r, http.StatusNotFound, "malformed", "no such order")
 		return
 	}
+	// C0454: an order opened before binding became mandatory is not finalized
+	// for an account that still has none.
+	if s.meta.ExternalAccountRequired && acct != nil && acct.eabKeyID == "" && o.status != statusValid {
+		s.mu.Unlock()
+		s.problem(w, r, http.StatusForbidden, "externalAccountRequired", eabUnboundAccountDenial)
+		return
+	}
 	replayValid := o.status == statusValid && o.certID != ""
 	var replayAuthzURLs []string
 	if replayValid {

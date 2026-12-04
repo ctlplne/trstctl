@@ -3774,6 +3774,7 @@
 
 
 
+- Turning on `protocols.acme_eab.required` now also stops accounts registered earlier without a binding: they are refused new orders and finalization until they register again with one. (C0454)
 - Subject erasure now also covers events stored under another spelling of the tenant's UUID (for example upper-case), and attestation audit events are stored under the canonical spelling. (N0188)
 - Subject erasure rewrites only the free-text fields of a stored approval and selects attester receipts by whole identity token, so a short subject can no longer change an approved command's digest, action or resource. (N0189)
 - **Two regressions from earlier hardening are repaired (A238-L5, AUD32).** The agent's secret renderer builds its lease-renewal idempotency key without a colon, which the API reserves for internal commands, so leases renew again instead of being replaced. A host rollback's durable command no longer carries the target revision, so editing a target between the automatic and the manual rollback of one transition reuses the same job instead of answering 409. A code-signing request also holds one tenant-key fence connection instead of two.

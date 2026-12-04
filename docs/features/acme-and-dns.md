@@ -156,6 +156,8 @@ When `protocols.acme_eab.required` is on, the directory advertises
 `externalAccountRequired`, bare `newAccount` requests fail closed, and each supplied
 binding is checked as an HS256 JWS over the account JWK using the configured `kid` and
 HMAC key.
+An account registered before the requirement was turned on has no binding: it is
+refused new orders and finalization until its client registers a new account with one.
 
 **A credential is an authorization, not a door key.** The account remembers which
 `kid` admitted it, and every order under that account is checked against that

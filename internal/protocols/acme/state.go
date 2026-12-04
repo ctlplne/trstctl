@@ -270,6 +270,9 @@ func (s *Server) appendStateEventAtPositionLocked(ctx context.Context, typ strin
 // s.mu is held by the caller throughout this sequence.
 func (s *Server) appendOrderWithEABQuotaLocked(ctx context.Context, payload acmeOrderCreatedEvent, acct *account, req OrderRequest, expectedProfile string) (string, error) {
 	if acct == nil || acct.eabKeyID == "" {
+		if acct != nil && s.meta.ExternalAccountRequired {
+			return eabUnboundAccountDenial, nil
+		}
 		return "", s.appendStateEventLocked(ctx, acmeEventOrderCreated, payload)
 	}
 	cred := s.eabCredentials[acct.eabKeyID]
