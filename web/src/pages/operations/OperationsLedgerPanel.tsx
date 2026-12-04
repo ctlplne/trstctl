@@ -65,7 +65,7 @@ export function OperationsLedgerPanel() {
   });
   const items = result.data?.items ?? [];
   return (
-    <section aria-labelledby="operations-ledger-heading" className="ui-panel grid gap-3 p-comfortable">
+    <section aria-labelledby="operations-ledger-heading" className="ui-panel grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-comfortable">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="operations-ledger-heading" className="text-title font-semibold">
@@ -96,19 +96,19 @@ export function OperationsLedgerPanel() {
       ) : items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("operations.ledger.empty")}</p>
       ) : (
-        <ul className="grid gap-2">
+        <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
           {items.map((item) => (
-            <li key={item.id} className="rounded-control border border-border p-3 text-sm">
+            <li key={item.id} className="min-w-0 rounded-control border border-border p-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge vocabulary="operation" value={item.state} />
-                <span className="font-medium">{item.subject.name || item.subject.id}</span>
+                <span className="min-w-0 break-all font-medium">{item.subject.name || item.subject.id}</span>
                 <span className="text-muted-foreground">{t(sourceCopy[item.source])}</span>
                 <span className="text-xs text-muted-foreground">{t("operations.ledger.updated", { at: formatDateTime(item.updated_at) })}</span>
                 <Button size="sm" variant="outline" className="ms-auto" onClick={() => setOpen(open === item.id ? null : item.id)}>
                   {t(open === item.id ? "operations.ledger.hide" : "operations.ledger.details")}
                 </Button>
               </div>
-              <p className="mt-1 text-muted-foreground">{item.state_reason}</p>
+              <p className="mt-1 break-words text-muted-foreground">{item.state_reason}</p>
               {open === item.id && <OperationDetail item={item} />}
             </li>
           ))}
@@ -126,7 +126,7 @@ function OperationDetail({ item }: { item: OperationLedgerItem }) {
   return (
     <div className="mt-2 grid gap-2 border-t border-border pt-2">
       <h3 className="font-medium">{t("operations.ledger.chain")}</h3>
-      <ol className="grid list-decimal gap-1 ps-5">
+      <ol className="grid min-w-0 list-decimal grid-cols-[minmax(0,1fr)] gap-1 break-words ps-5">
         {(detail.data.chain ?? []).map((link, index) => (
           <li key={`${link.step}-${index}`}>
             <span className="font-medium">{t(stepCopy[link.step])}</span> · {t(linkCopy[link.state])} · {link.detail}
