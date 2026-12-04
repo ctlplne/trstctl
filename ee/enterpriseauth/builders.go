@@ -75,6 +75,10 @@ func buildSAMLAuthConfig(s config.SAML, secure bool, newSessionIssuer func([]byt
 		EncryptionKeyPKCS8:  encryptionKeyPKCS8,
 		SingleLogout:        s.SingleLogout,
 		SLOURL:              s.SLOURL,
+		// C0292: with correlation required, an IdP-initiated response is
+		// refused; without it, one that names a request still must match
+		// this browser's own.
+		RequireRequestCorrelation: s.RequireRequestCorrelation,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server: configure SAML SP: %w", err)

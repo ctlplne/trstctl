@@ -99,3 +99,28 @@ func TestC0292InResponseToNeedsARequestIDFromThisBrowser(t *testing.T) {
 		t.Fatalf("a matching request ID was refused: %v", err)
 	}
 }
+
+// C0292: a response that names an AuthnRequest is never accepted as
+// unsolicited. With no request ID from this browser (the POST dropped
+// RelayState, so the request-ID cookie was never consulted) it is refused;
+// only a response with no InResponseTo passes as IdP-initiated, and only when
+// correlation is not required.
+func TestC0292InResponseToWithoutThisBrowsersRequestIsRefused(t *testing.T) {
+	open := aud58SAMLServiceProvider(t, false)
+	if !open.sp.AllowIDPInitiated {
+		t.Fatal("a tenant SP without required correlation refused IdP-initiated sign-in")
+	}
+	if err := open.sp.ValidateRequestID(saml.Response{InResponseTo: "id-sp-initiated"}, nil); err == nil {
+		t.Fatal("a response to an SP-initiated request passed as unsolicited without this browser's request ID")
+	}
+	if err := open.sp.ValidateRequestID(saml.Response{InResponseTo: "id-sp-initiated"}, []string{"id-other"}); err == nil {
+		t.Fatal("a response to another browser's request passed")
+	}
+	if err := open.sp.ValidateRequestID(saml.Response{}, nil); err != nil {
+		t.Fatalf("an IdP-initiated response was refused without required correlation: %v", err)
+	}
+	strict := aud58SAMLServiceProvider(t, true)
+	if err := strict.sp.ValidateRequestID(saml.Response{}, nil); err == nil {
+		t.Fatal("an IdP-initiated response passed with correlation required")
+	}
+}

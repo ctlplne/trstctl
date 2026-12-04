@@ -631,6 +631,13 @@ type SAML struct {
 	// /auth/saml/slo URL registered with the IdP.
 	SingleLogout bool   `json:"single_logout,omitempty"`
 	SLOURL       string `json:"slo_url,omitempty"`
+	// RequireRequestCorrelation accepts only responses that answer an
+	// AuthnRequest this browser started, refusing IdP-initiated (unsolicited)
+	// responses and the login CSRF they allow (C0292). Off by default, since
+	// IdP-initiated sign-in from the IdP's app portal is a documented flow. A
+	// response that names an AuthnRequest is matched to this browser's request
+	// either way.
+	RequireRequestCorrelation bool `json:"require_request_correlation,omitempty"`
 	// SessionSecretFile persists the HMAC secret that signs browser sessions.
 	SessionSecretFile string `json:"session_secret_file,omitempty"`
 	// SessionTTL is the lifetime of a session cookie. Empty defaults to 12h.
@@ -4589,6 +4596,7 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 	setBool(getenv, "TRSTCTL_AUTH_SAML_CLAIM_IS_TENANT", &a.SAML.ClaimIsTenant)
 	setString(getenv, "TRSTCTL_AUTH_SAML_DEFAULT_TENANT", &a.SAML.DefaultTenant)
 	setBool(getenv, "TRSTCTL_AUTH_SAML_ALLOW_DEFAULT_TENANT", &a.SAML.AllowDefaultTenant)
+	setBool(getenv, "TRSTCTL_AUTH_SAML_REQUIRE_REQUEST_CORRELATION", &a.SAML.RequireRequestCorrelation)
 	setCSV(getenv, "TRSTCTL_AUTH_SAML_DEFAULT_ROLES", &a.SAML.DefaultRoles)
 
 	setBool(getenv, "TRSTCTL_AUTH_LDAP_ENABLED", &a.LDAP.Enabled)

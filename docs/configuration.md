@@ -2298,6 +2298,7 @@ dropping a user into the wrong tenant.
 | `TRSTCTL_AUTH_SAML_TENANT_CLAIM` | unset | SAML attribute whose value feeds tenant mapping. |
 | `TRSTCTL_AUTH_SAML_GROUPS_CLAIM` | unset | SAML attribute whose values feed group-to-tenant mapping. |
 | `TRSTCTL_AUTH_SAML_DEFAULT_ROLES` | unset | Roles for a SAML session whose tenant mapping names none; member roles replace them as for OIDC. |
+| `TRSTCTL_AUTH_SAML_REQUIRE_REQUEST_CORRELATION` | `false` | Accept only responses to a sign-in this browser started; IdP-initiated (unsolicited) responses are refused. A response that names an AuthnRequest must match this browser's request whether or not this is set (C0292). |
 | `TRSTCTL_AUTH_LDAP_ENABLED` | `false` | Enables served LDAP / Active Directory login at `POST /auth/ldap/login`. |
 | `TRSTCTL_AUTH_LDAP_URL` | unset | Directory URL. Use `ldaps://` for production; login, password change and writeback verify the server name and check the runtime CA distrust list before any bind. `ldap://` is accepted only on loopback. |
 | `TRSTCTL_AUTH_LDAP_USER_DN_TEMPLATE` | unset | Direct-bind DN template such as `uid={username},ou=people,dc=example,dc=org`. After binding, the server reads the directory entry at that DN and uses its returned DN as the subject. The entry must be readable by the bound user or the configured service account; login fails closed if it cannot be read. |
