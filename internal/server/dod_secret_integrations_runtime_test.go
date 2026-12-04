@@ -1436,6 +1436,10 @@ func dodCreateSyncSource(t *testing.T, srv *Server, token, name string, value []
 func dodProveSecretSync(t *testing.T, entryID string, external *proof.ExternalSubstrate, srv *Server, token string, target dodSecretIntegrationTarget, sourceValue []byte) {
 	t.Helper()
 	remoteKey := "DOD_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(target.entryID))
+	if target.kind == "kubernetes" {
+		// N0107: a Kubernetes remote key is a Secret name, a DNS-1123 subdomain.
+		remoteKey = "dod-" + strings.ReplaceAll(strings.ReplaceAll(target.entryID, ".", "-"), "_", "-")
+	}
 	body, _ := json.Marshal(map[string]string{"name": "dod/sync/source", "target": target.id, "remote_key": remoteKey})
 	req := dodSecretAPIRequest(t, http.MethodPost, "/api/v1/secrets/syncs", token, "dod-"+strings.ReplaceAll(target.entryID, ".", "-"), body)
 	session := proof.Start(t, entryID, srv.Handler(), req)
