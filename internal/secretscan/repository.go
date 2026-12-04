@@ -24,6 +24,12 @@ const RepositorySourceKind = "secret_repo"
 
 const repositoryFetchTimeout = 2 * time.Minute
 
+// maxConcurrentRepositoryClones bounds the clones one process runs at once, so a
+// burst of scans or webhooks cannot fill the disk or the process table (N0244).
+const maxConcurrentRepositoryClones = 4
+
+var repositoryCloneSlots = make(chan struct{}, maxConcurrentRepositoryClones)
+
 var (
 	ErrRepositoryTargetRequired = errors.New("secretscan: repository scan requires checkout_path or clone_url")
 	ErrRepositoryUnsafeCloneURL = errors.New("secretscan: repository clone_url must not embed credentials")
@@ -170,6 +176,12 @@ func prepareRepositoryTargetWithGitEgress(ctx context.Context, cfg RepositorySca
 		return RepositoryTarget{}, err
 	}
 	gitConfig := append(guard, auth...)
+	select {
+	case repositoryCloneSlots <- struct{}{}:
+		defer func() { <-repositoryCloneSlots }()
+	case <-ctx.Done():
+		return RepositoryTarget{}, fmt.Errorf("secretscan: waiting for a repository clone slot: %w", ctx.Err())
+	}
 	tmp, err := os.MkdirTemp("", "trstctl-repo-secret-scan-*")
 	if err != nil {
 		return RepositoryTarget{}, fmt.Errorf("secretscan: create repo scan checkout: %w", err)

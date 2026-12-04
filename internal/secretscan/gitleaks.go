@@ -383,6 +383,14 @@ func (r *GitleaksRunner) ScanWithOptions(ctx context.Context, target string, opt
 	if configPath != "" {
 		args = append(args, "--config", configPath)
 	}
+	// The scanned tree's own .gitleaksignore must not hide findings (N0060): point
+	// Gitleaks at an empty directory outside the target.
+	ignoreDir, err := os.MkdirTemp("", "trstctl-gitleaks-ignore-*")
+	if err != nil {
+		return Report{}, fmt.Errorf("secretscan: create gitleaks ignore directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(ignoreDir) }()
+	args = append(args, "--gitleaks-ignore-path", ignoreDir)
 	if mode == ScanModeGitHistory {
 		args = append(args, "--log-opts", "--all")
 	}
