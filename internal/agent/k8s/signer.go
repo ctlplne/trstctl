@@ -59,6 +59,22 @@ func NewHTTPSigner(url string, client *http.Client, opts ...HTTPSignerOption) *H
 	return s
 }
 
+// SignerStatusError is a non-2xx answer from the control plane's signer route.
+type SignerStatusError struct {
+	Status int
+	Detail string
+}
+
+func (e *SignerStatusError) Error() string {
+	return fmt.Sprintf("k8s: signer status %d: %s", e.Status, e.Detail)
+}
+
+// Permanent reports a refusal retrying cannot change: a 4xx other than
+// timeout, conflict and rate limiting.
+func (e *SignerStatusError) Permanent() bool {
+	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 409 && e.Status != 425 && e.Status != 429
+}
+
 // Sign forwards the CSR to the control plane and returns the issued chain.
 func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration) ([]byte, error) {
 	if ttl < time.Second || ttl%time.Second != 0 {
@@ -99,7 +115,7 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 		if err := json.Unmarshal(data, &out); err != nil {
 			out.Error = ""
 		}
-		return nil, fmt.Errorf("k8s: signer status %d: %s", resp.StatusCode, signerErrorContext(data, out.Error))
+		return nil, &SignerStatusError{Status: resp.StatusCode, Detail: signerErrorContext(data, out.Error)}
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("k8s: decode signer response: %w", err)

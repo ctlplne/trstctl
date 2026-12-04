@@ -83,12 +83,70 @@ func (b *Bridge) Reconcile(ctx context.Context, namespace string) (int, error) {
 		if err := b.fulfil(ctx, namespace, cr); err != nil {
 			meta, _ := cr["metadata"].(map[string]any)
 			name, _ := meta["name"].(string)
+			if isPermanentFulfilError(err) {
+				// Mark it terminal so later passes stop retrying it (C0198).
+				if ferr := b.markFailed(ctx, namespace, cr, err); ferr != nil {
+					err = errors.Join(err, ferr)
+				}
+			}
 			failures = append(failures, fmt.Errorf("CertificateRequest %s/%s: %w", namespace, name, err))
 			continue
 		}
 		signed++
 	}
 	return signed, errors.Join(failures...)
+}
+
+// permanentRequestError is a request defect no retry can fix.
+type permanentRequestError struct{ err error }
+
+func (e *permanentRequestError) Error() string { return e.err.Error() }
+func (e *permanentRequestError) Unwrap() error { return e.err }
+
+func isPermanentFulfilError(err error) bool {
+	var p *permanentRequestError
+	if errors.As(err, &p) {
+		return true
+	}
+	var s *SignerStatusError
+	return errors.As(err, &s) && s.Permanent()
+}
+
+// markFailed writes Ready=False, reason Failed and status.failureTime so the
+// request is finished and later passes skip it.
+func (b *Bridge) markFailed(ctx context.Context, namespace string, cr map[string]any, cause error) error {
+	meta, _ := cr["metadata"].(map[string]any)
+	name, _ := meta["name"].(string)
+	now := time.Now().UTC().Format(time.RFC3339)
+	status, _ := cr["status"].(map[string]any)
+	if status == nil {
+		status = map[string]any{}
+	}
+	failed := map[string]any{
+		"type": "Ready", "status": "False", "reason": "Failed",
+		"message": "trstctl cannot sign this request: " + cause.Error(), "lastTransitionTime": now,
+	}
+	conds, _ := status["conditions"].([]any)
+	replaced := false
+	for i, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Ready" {
+			conds[i], replaced = failed, true
+		}
+	}
+	if !replaced {
+		conds = append(conds, failed)
+	}
+	status["conditions"] = conds
+	status["failureTime"] = now
+	cr["status"] = status
+	st, rb, err := b.client.request(ctx, http.MethodPut, certificateRequestsPath(namespace)+"/"+name+"/status", cr)
+	if err != nil {
+		return err
+	}
+	if st/100 != 2 {
+		return fmt.Errorf("k8s: mark CertificateRequest %s/%s failed: %d: %s", namespace, name, st, string(rb))
+	}
+	return nil
 }
 
 func (b *Bridge) isOurs(cr map[string]any) bool {
@@ -115,6 +173,10 @@ func isFinished(cr map[string]any) bool {
 		t, _ := m["type"].(string)
 		s, _ := m["status"].(string)
 		if (t == "Ready" || t == "Denied") && s == "True" {
+			return true
+		}
+		// A request marked permanently failed (C0198) is terminal too.
+		if t == "Ready" && s == "False" && m["reason"] == "Failed" {
 			return true
 		}
 	}
@@ -152,15 +214,15 @@ func (b *Bridge) fulfilWithCapResult(ctx context.Context, namespace string, cr m
 	reqB64, _ := spec["request"].(string)
 	pemCSR, err := base64.StdEncoding.DecodeString(reqB64)
 	if err != nil {
-		return nil, fmt.Errorf("k8s: decode CertificateRequest.spec.request: %w", err)
+		return nil, &permanentRequestError{fmt.Errorf("k8s: decode CertificateRequest.spec.request: %w", err)}
 	}
 	block, _ := pem.Decode(pemCSR)
 	if block == nil {
-		return nil, fmt.Errorf("k8s: CertificateRequest.spec.request is not a PEM CSR")
+		return nil, &permanentRequestError{fmt.Errorf("k8s: CertificateRequest.spec.request is not a PEM CSR")}
 	}
 	ttl, err := certificateRequestTTL(spec)
 	if err != nil {
-		return nil, err
+		return nil, &permanentRequestError{err}
 	}
 	if ttlCap > 0 && ttl > ttlCap {
 		ttl = ttlCap

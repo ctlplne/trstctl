@@ -361,3 +361,35 @@ func TestBridgeContinuesPastAPermanentlyFailingRequestC0198(t *testing.T) {
 		t.Fatal("the request after the failing one was not signed")
 	}
 }
+
+// C0198: a permanently failing request gets a terminal Ready=False/Failed
+// condition and is not retried on the next pass.
+func TestBridgeMarksPermanentFailureTerminalC0198(t *testing.T) {
+	signer, _ := caSigner(t)
+	bad := approveCertRequest(certRequest("a-bad", "trstctl", "trstctl.com", false))
+	bad["spec"].(map[string]any)["request"] = "!!not-base64!!"
+	cm := &fakeCertManager{items: []map[string]any{bad}}
+	srv := httptest.NewServer(cm.handler())
+	defer srv.Close()
+
+	bridge := k8s.NewBridge(k8s.New(srv.URL, "tok", "apps", srv.Client()), signer, "trstctl", "trstctl.com")
+	if _, err := bridge.Reconcile(context.Background(), "apps"); err == nil {
+		t.Fatal("first pass should report the failure")
+	}
+	put := cm.statusPut["a-bad"]
+	if put == nil {
+		t.Fatal("no terminal condition was written")
+	}
+	st, _ := put["status"].(map[string]any)
+	if st["failureTime"] == nil {
+		t.Fatal("status.failureTime missing")
+	}
+	if got, _ := readyCondition(t, put); got != "False" {
+		t.Fatalf("Ready = %q, want False", got)
+	}
+	// The API server now serves the updated object; the next pass skips it.
+	cm.items = []map[string]any{put}
+	if _, err := bridge.Reconcile(context.Background(), "apps"); err != nil {
+		t.Fatalf("second pass retried a terminal request: %v", err)
+	}
+}
