@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 )
 
@@ -78,6 +79,9 @@ func (s *Service) SetTenantBrand(ctx context.Context, actor Operator, customerID
 	if err := validateBrandDomain(brand.CustomDomain); err != nil {
 		return err
 	}
+	if s.reservedHosts[brand.CustomDomain] {
+		return ErrBrandDomainReserved
+	}
 	now := s.clock()
 	if s.mutations != nil {
 		if _, err := s.emit(ctx, EventTenantBrandSet, customerID, AuthorityEvent{Brand: &brand, BrandTokenOverrides: brand.TokenOverrides, BrandExpectedRevision: &expectedRevision,
@@ -143,6 +147,35 @@ func (s *Service) GetTenantBrand(ctx context.Context, actor Operator, customerID
 // ErrBrandDomainInvalid refuses a custom domain that is not a bindable public DNS host
 // name (C0221).
 var ErrBrandDomainInvalid = errors.New("provider: custom_domain must be a fully qualified DNS host name")
+
+// ErrBrandDomainReserved refuses a custom domain equal to one of the deployment's own
+// console or sign-in host names: a per-customer brand must not take over the host every
+// customer's users share (C0221).
+var ErrBrandDomainReserved = errors.New("provider: custom_domain is a host name this deployment serves its own console on")
+
+// reservedBrandHostSet lower-cases host names (or URLs) into a lookup set.
+func reservedBrandHostSet(values []string) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range values {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v == "" {
+			continue
+		}
+		if strings.Contains(v, "://") {
+			u, err := url.Parse(v)
+			if err != nil {
+				continue
+			}
+			v = u.Hostname()
+		} else if h, _, err := net.SplitHostPort(v); err == nil {
+			v = h
+		}
+		if v = strings.TrimSuffix(v, "."); v != "" {
+			out[v] = true
+		}
+	}
+	return out
+}
 
 // validateBrandDomain accepts an empty domain (no custom host) or a fully qualified DNS
 // host name: two or more LDH labels, no port, path, wildcard or IP literal, and not a

@@ -66,7 +66,7 @@ A mutation that names a customer is refused with `400` (`customer_identifier_inv
 unless the customer is a UUID, and with `403` unless you hold at least one operation on
 that customer, before any retry record is created for it. A custom brand domain must be a
 fully qualified public DNS name: IP literals, single-label names and `localhost`, `.local`
-or `.internal` style names are refused with `400` (`brand_domain_invalid`). Provisioning
+or `.internal` style names are refused with `400` (`brand_domain_invalid`), and so is the host of the deployment's own sign-in URLs (`brand_domain_reserved`). Provisioning
 an existing customer returns it unchanged when the request matches, and is a `409`
 otherwise; it never reactivates a suspended customer. Recording a new version of a
 template needs `provision` on every customer already bound to it. An approval whose

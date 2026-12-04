@@ -300,6 +300,7 @@ func attachEEProviderAPI(
 		Evidence:                 billingEvidence.deps,
 		EvidenceVerificationJWKS: billingEvidence.verificationJWKS,
 		Brands:                   providerBrandStore(brandInstall),
+		ReservedBrandHosts:       []string{cfg.Provider.SAML.MetadataURL, cfg.Provider.SAML.ACSURL, cfg.Provider.OIDC.Login.RedirectURL},
 		Drills:                   isolationDrillerAdapter{store: deps.Store, lanes: laneDrillFor(siloInstall, deps.Log)},
 		Templates:                eeprovider.TemplateDeps{Store: eeprovider.NewPGStore(deps.Store), ProviderTenantID: cfg.Server.ManagedOfferingProviderTenantID},
 		BillingTargets:           providerBillingTargets(cfg.Provider.BillingSync),

@@ -100,6 +100,9 @@ type Config struct {
 	// ADMINISTRATION REFUSES, like Quotas: a brand that cannot survive a
 	// restart is not a white-label guarantee.
 	Brands BrandStore
+	// ReservedBrandHosts are the deployment's own console and sign-in host names; a
+	// tenant brand may not bind one as its custom_domain (C0221).
+	ReservedBrandHosts []string
 	// Quotas is the durable per-customer limit store (L2). NIL MEANS QUOTA
 	// ADMINISTRATION REFUSES: accepting a cap that cannot survive a restart
 	// would tell a provider their customer is limited when nothing is.
@@ -251,6 +254,7 @@ type Service struct {
 	reports           api.TenantReportReader
 	clock             func() time.Time
 	maxBreakGlassTTL  time.Duration
+	reservedHosts     map[string]bool
 }
 
 func NewService(cfg Config) *Service {
@@ -287,7 +291,7 @@ func NewService(cfg Config) *Service {
 	// safe default answer is none.
 	return &Service{license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
 		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding,
-		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands,
+		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
 		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
 		billingTargets: append([]BillingTarget(nil), cfg.BillingTargets...), billingCompanies: cfg.BillingCompanies,
 		billingSyncPushes: cfg.BillingSyncPushes, psaTickets: cfg.PSATickets, rmmDevices: cfg.RMMDevices, rmmActions: cfg.RMMActions, docRecords: cfg.DocRecords}

@@ -1505,6 +1505,8 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusInternalServerError, "mutation_persistence_failed"
 	case errors.Is(err, ErrBrandDomainInvalid):
 		status, code = http.StatusBadRequest, "brand_domain_invalid"
+	case errors.Is(err, ErrBrandDomainReserved):
+		status, code = http.StatusBadRequest, "brand_domain_reserved"
 	case errors.Is(err, ErrCustomerIdentifierInvalid):
 		status, code = http.StatusBadRequest, "customer_identifier_invalid"
 	case providerDatabaseError(err):
