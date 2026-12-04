@@ -16,10 +16,12 @@ import (
 	"testing"
 )
 
-// ciCommand finds the template's trstctl-cli line for a subcommand.
+// ciCommand finds the template's trstctl-cli line for a subcommand. A line
+// may first drop a variable from the environment (N0085: the source scan
+// runs without the API token).
 func ciCommand(t *testing.T, template []byte, sub string) string {
 	t.Helper()
-	re := regexp.MustCompile(`(?m)^\s*(?:run:\s*|-\s*)?(trstctl-cli cbom ` + sub + ` .+)$`)
+	re := regexp.MustCompile(`(?m)^\s*(?:run:\s*|-\s*)?(?:env -u [A-Z_]+ )?(trstctl-cli cbom ` + sub + ` .+)$`)
 	m := re.FindSubmatch(template)
 	if m == nil {
 		t.Fatalf("the template runs no trstctl-cli cbom %s", sub)
