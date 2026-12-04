@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class TrstctlClientTest {
   public static void main(String[] args) throws Exception {
     testGeneratedSchemaMetadataIsCommitted();
+    testIdSegmentRefusesTraversal();
     testIssueAndSecretRoundTripSendsAuthTenantAndIdempotency();
     testProblemErrorParsesRetryAfterAndRetries();
     testRetryPreservesGeneratedMutationIdempotency();
@@ -67,6 +68,19 @@ public final class TrstctlClientTest {
     } finally {
       server.stop(0);
     }
+  }
+
+  // N0013: a single id that could name another path is refused before any request.
+  private static void testIdSegmentRefusesTraversal() {
+    for (String bad : new String[] {"", ".", "..", "../x", "a/b", "a\\b", "a\u0000"}) {
+      try {
+        TrstctlClient.idSegment(bad);
+        throw new AssertionError("id segment accepted: " + bad);
+      } catch (IllegalArgumentException expected) {
+        // refused
+      }
+    }
+    check(TrstctlClient.idSegment("id 1").equals("id%201"), "id segment escaped");
   }
 
   private static void testGeneratedSchemaMetadataIsCommitted() {

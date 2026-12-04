@@ -4,6 +4,7 @@ package trstctl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -162,6 +163,29 @@ func TestN0077SecretPathRejectsTraversal(t *testing.T) {
 	}
 	if p, err := secretPath("app/db password"); err != nil || p != "/api/v1/secrets/store/app/db%20password" {
 		t.Fatalf("secretPath = %q, %v", p, err)
+	}
+}
+
+// N0013: a single id that is empty, a dot segment, or carries a slash,
+// backslash or control character is refused before any request.
+func TestN0013IDSegmentRejectsTraversal(t *testing.T) {
+	for _, bad := range []string{"", ".", "..", "../x", "a/b", "a\\b", "a\x00"} {
+		if _, err := idSegment(bad); err == nil {
+			t.Fatalf("idSegment(%q) accepted", bad)
+		}
+	}
+	if seg, err := idSegment("id 1"); err != nil || seg != "id%201" {
+		t.Fatalf("idSegment = %q, %v", seg, err)
+	}
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer srv.Close()
+	c := New(srv.URL, "fixture-token", WithAllowInsecureHTTP())
+	if _, err := c.GetIdentity(context.Background(), ".."); err == nil {
+		t.Fatal("GetIdentity(\"..\") was sent")
+	}
+	if hits != 0 {
+		t.Fatalf("server saw %d requests", hits)
 	}
 }
 

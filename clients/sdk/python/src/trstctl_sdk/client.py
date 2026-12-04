@@ -235,7 +235,7 @@ class TrstctlClient:
     def preview_key_compromise(self, identity_id: str, target_id: str) -> Any:
         """Effect-free review of the exact CA records and host leaf."""
         return self.request(
-            "POST", f"/api/v1/identities/{parse.quote(identity_id, safe='')}/compromise/preview",
+            "POST", f"/api/v1/identities/{_id_segment(identity_id)}/compromise/preview",
             body={"target_id": target_id},
         )
 
@@ -244,14 +244,14 @@ class TrstctlClient:
         if not idempotency_key:
             raise ValueError("key compromise requires the reviewed Idempotency-Key")
         return self.request(
-            "POST", f"/api/v1/identities/{parse.quote(identity_id, safe='')}/compromise",
+            "POST", f"/api/v1/identities/{_id_segment(identity_id)}/compromise",
             body=dict(reviewed), idempotency_key=idempotency_key,
         )
 
     def key_compromise_status(self, identity_id: str, request_key: str) -> Any:
         """Read CA and host outcomes separately by the original request key."""
         return self.request(
-            "GET", f"/api/v1/identities/{parse.quote(identity_id, safe='')}/compromise",
+            "GET", f"/api/v1/identities/{_id_segment(identity_id)}/compromise",
             query={"request_key": request_key},
         )
 
@@ -336,6 +336,13 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
     except (TypeError, ValueError):
         return None
     return max(0, int(when.timestamp() - time.time()))
+
+
+def _id_segment(value: str) -> str:
+    """Escape one id for a URL path; refuse one that could name another path (N0013)."""
+    if value in ("", ".", "..") or "/" in value or "\\" in value or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise ValueError("trstctl: id is empty or has a dot, slash, backslash or control segment")
+    return parse.quote(value, safe="")
 
 
 def _secret_path(name: str) -> str:

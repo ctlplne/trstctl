@@ -246,7 +246,11 @@ func (c *Client) createIdentity(ctx context.Context, req IdentityRequest, key st
 // GetIdentity fetches one identity by id (GET /api/v1/identities/{id}).
 func (c *Client) GetIdentity(ctx context.Context, id string) (*Identity, error) {
 	var out Identity
-	err := c.do(ctx, http.MethodGet, "/api/v1/identities/"+url.PathEscape(id), requestOptions{}, &out)
+	idSeg, idErr := idSegment(id)
+	if idErr != nil {
+		return nil, idErr
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/identities/"+idSeg, requestOptions{}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +290,11 @@ func (c *Client) TransitionIdentityKeyed(ctx context.Context, id, to, reason, id
 func (c *Client) transitionIdentity(ctx context.Context, id, to, reason, key string) (*Identity, error) {
 	var out Identity
 	body := TransitionRequest{To: to, Reason: reason}
-	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+url.PathEscape(id)+"/transitions",
+	idSeg, idErr := idSegment(id)
+	if idErr != nil {
+		return nil, idErr
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+idSeg+"/transitions",
 		requestOptions{body: body, idempotencyKey: key}, &out)
 	if err != nil {
 		return nil, err
@@ -297,7 +305,11 @@ func (c *Client) transitionIdentity(ctx context.Context, id, to, reason, key str
 // PreviewKeyCompromise reviews both receiver effects without creating work.
 func (c *Client) PreviewKeyCompromise(ctx context.Context, identityID, targetID string) (*KeyCompromisePlan, error) {
 	var out KeyCompromisePlan
-	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+url.PathEscape(identityID)+"/compromise/preview",
+	idSeg, idErr := idSegment(identityID)
+	if idErr != nil {
+		return nil, idErr
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+idSeg+"/compromise/preview",
 		requestOptions{body: map[string]string{"target_id": targetID}}, &out)
 	if err != nil {
 		return nil, err
@@ -313,7 +325,11 @@ func (c *Client) ExecuteKeyCompromise(ctx context.Context, identityID string,
 		return nil, errors.New("trstctl: key compromise requires a caller-stable Idempotency-Key")
 	}
 	var out KeyCompromiseResult
-	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+url.PathEscape(identityID)+"/compromise",
+	idSeg, idErr := idSegment(identityID)
+	if idErr != nil {
+		return nil, idErr
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/identities/"+idSeg+"/compromise",
 		requestOptions{body: reviewed, idempotencyKey: key}, &out)
 	if err != nil {
 		return nil, err
@@ -325,7 +341,11 @@ func (c *Client) ExecuteKeyCompromise(ctx context.Context, identityID string,
 func (c *Client) KeyCompromiseStatus(ctx context.Context, identityID, key string) (*KeyCompromiseResult, error) {
 	var out KeyCompromiseResult
 	q := url.Values{"request_key": {key}}
-	err := c.do(ctx, http.MethodGet, "/api/v1/identities/"+url.PathEscape(identityID)+"/compromise?"+q.Encode(),
+	idSeg, idErr := idSegment(identityID)
+	if idErr != nil {
+		return nil, idErr
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/identities/"+idSeg+"/compromise?"+q.Encode(),
 		requestOptions{}, &out)
 	if err != nil {
 		return nil, err

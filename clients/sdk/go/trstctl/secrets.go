@@ -86,6 +86,15 @@ func (s secretText) MarshalJSON() ([]byte, error) {
 	return append(out, '"'), nil
 }
 
+// idSegment escapes one id for a URL path. It refuses an id that a client,
+// proxy or server could read as a different path (N0013).
+func idSegment(id string) (string, error) {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+		return "", errors.New("trstctl: id is empty or has a dot, slash, backslash or control segment")
+	}
+	return url.PathEscape(id), nil
+}
+
 func secretPath(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

@@ -341,3 +341,11 @@ class SecretPathTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 _secret_path(bad)
         self.assertEqual(_secret_path("app/db password"), "app/db%20password")
+
+    def test_n0013_single_id_segments_are_refused(self) -> None:
+        from trstctl_sdk.client import _id_segment
+
+        for bad in ("", ".", "..", "../x", "a/b", "a\\b", "a\x00"):
+            with self.assertRaises(ValueError, msg=bad):
+                _id_segment(bad)
+        self.assertEqual(_id_segment("id 1"), "id%201")

@@ -148,7 +148,7 @@ public final class TrstctlClient {
   /** Read-only review of exact CA records and one currently served host leaf. */
   public Map<String, Object> previewKeyCompromise(String identityId, String targetId)
       throws IOException, InterruptedException, ProblemException {
-    return Json.asObject(request("POST", "/api/v1/identities/" + encode(identityId) + "/compromise/preview",
+    return Json.asObject(request("POST", "/api/v1/identities/" + idSegment(identityId) + "/compromise/preview",
         Map.of("target_id", targetId), Map.of(), null));
   }
 
@@ -158,14 +158,14 @@ public final class TrstctlClient {
     if (idempotencyKey == null || idempotencyKey.isBlank()) {
       throw new IllegalArgumentException("key compromise requires a caller-stable Idempotency-Key");
     }
-    return Json.asObject(request("POST", "/api/v1/identities/" + encode(identityId) + "/compromise",
+    return Json.asObject(request("POST", "/api/v1/identities/" + idSegment(identityId) + "/compromise",
         reviewed, Map.of(), idempotencyKey));
   }
 
   /** Read the CA job and host receipt by the original request key. */
   public Map<String, Object> keyCompromiseStatus(String identityId, String requestKey)
       throws IOException, InterruptedException, ProblemException {
-    return Json.asObject(request("GET", "/api/v1/identities/" + encode(identityId) + "/compromise",
+    return Json.asObject(request("GET", "/api/v1/identities/" + idSegment(identityId) + "/compromise",
         null, Map.of("request_key", requestKey), null));
   }
 
@@ -283,6 +283,15 @@ public final class TrstctlClient {
       joiner.add(encode(part));
     }
     return joiner.toString();
+  }
+
+  // Escapes one id for a URL path and refuses one that could name another path (N0013).
+  static String idSegment(String id) {
+    if (id == null || id.isEmpty() || id.equals(".") || id.equals("..") || id.indexOf('/') >= 0
+        || id.indexOf('\\') >= 0 || id.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) {
+      throw new IllegalArgumentException("trstctl: id is empty or has a dot, slash, backslash or control segment");
+    }
+    return encode(id);
   }
 
   private static String encode(String value) {

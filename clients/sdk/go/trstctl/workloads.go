@@ -344,7 +344,11 @@ func (c *Client) BrokerAgentIdentities(opts BrokerAgentIdentityListOptions) *Ite
 // SPIFFEID remains nil; the SDK never fabricates it from Subject.
 func (c *Client) GetBrokerAgentIdentity(ctx context.Context, id string) (*BrokerAgentIdentityHistory, error) {
 	var out BrokerAgentIdentityHistory
-	path := "/api/v1/broker/agent-identities/" + url.PathEscape(id)
+	idSeg, idErr := idSegment(id)
+	if idErr != nil {
+		return nil, idErr
+	}
+	path := "/api/v1/broker/agent-identities/" + idSeg
 	_, err := c.doStatus(ctx, http.MethodGet, path, requestOptions{
 		expectedStatuses: []int{http.StatusOK}, requireBody: true,
 	}, &out)
@@ -449,7 +453,11 @@ func (c *Client) ApproveEphemeralCredentialKeyed(ctx context.Context, approvalRe
 
 func (c *Client) approveEphemeralCredential(ctx context.Context, approvalRequestID string, req EphemeralApprovalRequest, key string) (*EphemeralApproval, error) {
 	var out EphemeralApproval
-	path := "/api/v1/ephemeral/" + url.PathEscape(approvalRequestID) + "/approvals"
+	idSeg, idErr := idSegment(approvalRequestID)
+	if idErr != nil {
+		return nil, idErr
+	}
+	path := "/api/v1/ephemeral/" + idSeg + "/approvals"
 	_, err := c.doStatus(ctx, http.MethodPost, path, mutationRequest(req, key, http.StatusOK), &out)
 	if err != nil {
 		return nil, err
