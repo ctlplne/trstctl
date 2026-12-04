@@ -841,9 +841,12 @@ func signedChain(t *testing.T, tenant, agentID string, widened bool) []delegatio
 		Scopes:           []string{"read"},
 		Tools:            []string{"search"},
 		AuthorityClasses: []string{"agent-worker"},
-		Spend:            delegation.Budget{Amount: 100, Currency: "usd"},
-		Rate:             delegation.Rate{Limit: 100, Per: "minute"},
-		Depth:            2,
+		// C0053: a chain head must name resource selectors; the reachability bound
+		// is refused as vacuous otherwise.
+		Resources: []delegation.ResourceSelector{{Kind: "path", Value: "/data"}},
+		Spend:     delegation.Budget{Amount: 100, Currency: "usd"},
+		Rate:      delegation.Rate{Limit: 100, Per: "minute"},
+		Depth:     2,
 		Validity: delegation.Window{
 			NotBefore: now,
 			NotAfter:  later,
@@ -853,6 +856,7 @@ func signedChain(t *testing.T, tenant, agentID string, widened bool) []delegatio
 		Scopes:           []string{"read"},
 		Tools:            []string{"search"},
 		AuthorityClasses: []string{"agent-worker"},
+		Resources:        []delegation.ResourceSelector{{Kind: "path", Value: "/data"}},
 		Spend:            delegation.Budget{Amount: 50, Currency: "usd"},
 		Rate:             delegation.Rate{Limit: 50, Per: "minute"},
 		Depth:            1,
