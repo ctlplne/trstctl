@@ -148,3 +148,23 @@ func TestN0183RepeatedServerErrorAtOneOffsetAdvancesTheCursor(t *testing.T) {
 		t.Fatalf("after %d failures: err %v offset %d, want the chunk skipped", decoyStallLimit, err, next.Offset)
 	}
 }
+
+// C0489: a reused, truncated log file name (offset past its end) is read from the
+// start instead of leaving the cursor stuck beyond the data.
+func TestC0489OffsetPastEndOfReusedFileResetsToStart(t *testing.T) {
+	fresh := decoyRefusalLine("decoy_admin")
+	fake := &fakeDecoyLog{files: map[string]string{"log/pg.json": fresh}}
+	found, cursor, err := drainDecoyAuthLog(t.Context(), fake, "log/pg.json",
+		DecoyLogCursor{File: "log/pg.json", Offset: int64(len(fresh)) + 5000}, map[string]bool{"decoy_admin": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || cursor.Offset != int64(len(fresh)) {
+		t.Fatalf("found %d, cursor %+v; want the refusal and the file's end", len(found), cursor)
+	}
+	// At exactly the end nothing is replayed.
+	found, cursor, err = drainDecoyAuthLog(t.Context(), fake, "log/pg.json", cursor, map[string]bool{"decoy_admin": true})
+	if err != nil || len(found) != 0 || cursor.Offset != int64(len(fresh)) {
+		t.Fatalf("at end: found %d, cursor %+v, err %v", len(found), cursor, err)
+	}
+}

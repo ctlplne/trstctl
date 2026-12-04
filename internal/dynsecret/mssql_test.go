@@ -63,10 +63,11 @@ func TestMSSQLLoginLeaseStatementsA239(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, credential, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-0001", PrincipalSuffix: testPrincipalSuffix("lease-0001")})
+	ref, credential, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-0001", PrincipalSuffix: testPrincipalSuffix("lease-0001")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	user := leaseUser(ref) // N0178: the reference is bound to its target
 	var got struct{ Username, Password, Database string }
 	if err := json.Unmarshal(credential, &got); err != nil || got.Username != user || got.Database != "orders" || len(got.Password) != 32 {
 		t.Fatalf("credential %+v (%v)", got, err)
@@ -92,7 +93,7 @@ func TestMSSQLLoginLeaseStatementsA239(t *testing.T) {
 		t.Fatalf("user and role statements %+v", exec.calls[1:])
 	}
 	exec.calls = nil
-	if err := b.Revoke(context.Background(), user); err != nil {
+	if err := b.Revoke(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
 	if len(exec.calls) != 3 || exec.calls[0].query != mssqlEndSessions || exec.calls[0].args["contained"] != 0 ||

@@ -98,3 +98,35 @@ func TestN0178HANAAndOracleRevokeRefuseARepointedTarget(t *testing.T) {
 		t.Fatalf("Oracle re-pointed revoke: %v", err)
 	}
 }
+
+// N0178: an MSSQL lease is bound to its server and database; a re-pointed
+// provider, and a bare legacy name, are refused without any statement.
+func TestN0178MSSQLRevokeRefusesARepointedTarget(t *testing.T) {
+	newBackend := func(dsn string, exec *recordingMSSQL) *MSSQLBackend {
+		b, err := NewMSSQLBackend(exec, MSSQLConfig{Database: "orders", RoleBindings: map[string]string{"reader": "db_datareader"},
+			AdminDSN: []byte(dsn)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	execA, execB := &recordingMSSQL{}, &recordingMSSQL{}
+	a := newBackend("sqlserver://sa:pw@10.0.0.1:1433?database=orders", execA)
+	ref, _, err := a.CreateCredential(context.Background(), GenerateRequest{Role: "reader", LeaseID: "lease-n0178", PrincipalSuffix: testPrincipalSuffix("lease-n0178")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBackend("sqlserver://sa:pw@10.0.0.2:1433?database=orders", execB)
+	if err := b.Revoke(context.Background(), ref); err == nil {
+		t.Fatal("a provider re-pointed at another server reported the old server's login revoked")
+	}
+	if err := b.Revoke(context.Background(), leaseUser(ref)); err == nil {
+		t.Fatal("a legacy bare login name was revoked without a target binding")
+	}
+	if len(execB.calls) != 0 {
+		t.Fatalf("the wrong server received %d statements", len(execB.calls))
+	}
+	if err := a.Revoke(context.Background(), ref); err != nil {
+		t.Fatalf("the issuing target must still revoke: %v", err)
+	}
+}

@@ -85,7 +85,10 @@ const AWSSTSChainedSessionMaxDuration = time.Hour
 // not reach.
 const awsSTSNoChainingSessionPolicy = `{"Version":"2012-10-17","Statement":[` +
 	`{"Sid":"TrstctlLeaseKeepsItsRole","Effect":"Allow","Action":"*","Resource":"*"},` +
-	`{"Sid":"TrstctlLeaseCannotChainRoles","Effect":"Deny","Action":"sts:AssumeRole","Resource":"*"}]}`
+	`{"Sid":"TrstctlLeaseCannotChainRoles","Effect":"Deny","Action":"sts:AssumeRole","Resource":"*"},` +
+	// C0239: the lease also cannot mint other credentials through STS.
+	`{"Sid":"TrstctlLeaseCannotMintTokens","Effect":"Deny","Action":"sts:Get*Token","Resource":"*"},` +
+	`{"Sid":"TrstctlLeaseCannotAssumeOtherWays","Effect":"Deny","Action":"sts:AssumeRo*","Resource":"*"}]}`
 
 type AWSSTSBackend struct {
 	query *AWSIAMBackend

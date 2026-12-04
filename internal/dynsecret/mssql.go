@@ -274,7 +274,7 @@ func (b *MSSQLBackend) CreateCredential(ctx context.Context, req GenerateRequest
 	}
 	for _, role := range roles {
 		if err := b.inDatabase(ctx, mssqlAddRole, "@login sysname, @role sysname", login, sql.Named("role", role)); err != nil {
-			_ = b.Revoke(ctx, user)
+			_ = b.revokeUser(ctx, user)
 			return "", nil, fmt.Errorf("dynsecret mssql: add %s to role %s failed (%s)", user, role, mssqlErrorNumber(err))
 		}
 	}
@@ -286,7 +286,14 @@ func (b *MSSQLBackend) CreateCredential(ctx context.Context, req GenerateRequest
 	if err != nil {
 		return "", nil, err
 	}
-	return user, credential, nil
+	return b.leaseRef(user), credential, nil
+}
+
+// leaseRef binds a lease to the server and database that created its login
+// (N0178), so a re-pointed provider cannot report a principal it never held as
+// revoked. The administrator DSN's credentials are not part of the binding.
+func (b *MSSQLBackend) leaseRef(user string) string {
+	return boundPrincipalRef("mssql", b.prefix, user, b.targetParts()...)
 }
 
 // Revoke implements Backend: the login is disabled and the principal's open
@@ -299,6 +306,28 @@ func (b *MSSQLBackend) Revoke(ctx context.Context, ref string) error {
 		// A two-user account is retired, never dropped: its grants persist.
 		return b.retireTwoUser(ctx, ref)
 	}
+	if strings.HasPrefix(ref, "v1:") {
+		user, err := principalFromBoundRef(ref, "mssql", b.targetParts()...)
+		if err != nil {
+			return err
+		}
+		return b.revokeUser(ctx, user)
+	}
+	// A bare name is a lease issued before references carried their target
+	// (N0178); it needs manual revocation at its original server.
+	return fmt.Errorf("dynsecret mssql: lease reference %q is not bound to a target; revoke it manually at its original server", ref)
+}
+
+func (b *MSSQLBackend) targetParts() []string {
+	host := ""
+	if b.verifyURL != nil {
+		host = b.verifyURL.Host
+	}
+	return []string{host, b.database, fmt.Sprint(b.contained)}
+}
+
+// revokeUser drops one principal this provider issued, on the current target.
+func (b *MSSQLBackend) revokeUser(ctx context.Context, ref string) error {
 	if !mssqlUser.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret mssql: refusing to revoke %q, which this provider did not create", ref)
 	}

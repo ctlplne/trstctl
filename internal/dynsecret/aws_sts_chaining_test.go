@@ -80,16 +80,24 @@ func TestAWSSTSLeaseSessionCannotChainRolesN3L3(t *testing.T) {
 	if err := json.Unmarshal([]byte(standIn.policies[0]), &policy); err != nil {
 		t.Fatalf("session policy %q: %v", standIn.policies[0], err)
 	}
-	var allowsTheRole, deniesChaining bool
+	var allowsTheRole, deniesChaining, deniesTokens, deniesOtherAssume bool
 	for _, s := range policy.Statement {
 		switch {
 		case s.Effect == "Allow" && s.Action == "*" && s.Resource == "*":
 			allowsTheRole = true
 		case s.Effect == "Deny" && s.Action == "sts:AssumeRole" && s.Resource == "*":
 			deniesChaining = true
+		case s.Effect == "Deny" && s.Action == "sts:Get*Token" && s.Resource == "*":
+			deniesTokens = true
+		case s.Effect == "Deny" && s.Action == "sts:AssumeRo*" && s.Resource == "*":
+			deniesOtherAssume = true
 		default:
 			t.Fatalf("unexpected session policy statement %+v", s)
 		}
+	}
+	// C0239: no GetSessionToken/GetFederationToken/AssumeRoot/AssumeRoleWith*.
+	if !deniesTokens || !deniesOtherAssume {
+		t.Fatalf("C0239: session policy %s must also deny sts token minting and other assume actions", standIn.policies[0])
 	}
 	if policy.Version != "2012-10-17" || !allowsTheRole || !deniesChaining {
 		t.Fatalf("session policy %s must keep the role's permissions and deny sts:AssumeRole", standIn.policies[0])
@@ -143,5 +151,15 @@ func TestAWSSTSRoleChainingOptInWaitsForAChainedSessionN3L3(t *testing.T) {
 		AllowRoleChaining: true, RevokeWithDenyPolicy: true,
 	}); err == nil || !strings.Contains(err.Error(), "allow_role_chaining") {
 		t.Fatalf("role chaining with deny-policy revocation = %v, want refused", err)
+	}
+}
+
+// C0239: the default lease session policy denies every STS action that issues
+// credentials, not only sts:AssumeRole.
+func TestC0239SessionPolicyDeniesCredentialMintingActions(t *testing.T) {
+	for _, want := range []string{`"Action":"sts:AssumeRole"`, `"Action":"sts:Get*Token"`, `"Action":"sts:AssumeRo*"`} {
+		if !strings.Contains(awsSTSNoChainingSessionPolicy, want) {
+			t.Fatalf("session policy lacks Deny %s", want)
+		}
 	}
 }

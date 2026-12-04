@@ -789,8 +789,11 @@ same way.
 ## Workload-held PCAS co-signers
 
 An identity whose predecessor key lives in a workload agent (not in the isolated
-signer) is registered with `predecessor_custody: "workload"` and the agent key's
-public half, and the agent serves the co-sign RPC with
+signer) is registered with `predecessor_custody: "workload"`, the agent key's
+public half and its proof of possession (`trstctl-agent --workload-genesis-proof`
+with `--workload-tenant`, `--workload-identity`, `--workload-deployment` and
+`--workload-predecessor-key` prints the request body; the proof is the key's
+signature over that tenant, identity and deployment scope), and the agent serves the co-sign RPC with
 `trstctl-agent --workload-cosign-listen`. The listener also requires
 `--workload-cosign-approval-authority /path/to/authority-public.pem` and
 `--workload-cosign-approval-state-dir /path/to/agent-only-state` to verify
@@ -968,7 +971,9 @@ must provide distinct operation IDs to distinguish otherwise identical alerts.
 | `TRSTCTL_NOTIFICATIONS_EMAIL_TO` | empty | Comma-separated recipient addresses. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_USERNAME` | empty | Optional SMTP username. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD` / `TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD_FILE` | empty | Optional SMTP password as bytes or a file. |
+| `TRSTCTL_NOTIFICATIONS_EMAIL_REQUIRE_TLS` | `false` | Refuse an SMTP relay that does not offer STARTTLS (a relay on the loopback interface is exempt), so the relay password and the mail never cross the network in the clear (N0209). The ACME email relay has the same switch, `protocols.acme_email.relay_require_tls`. |
 | `TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS` | `false` | Let the email channel address one person (A258-L2): an emergency grant's notice to each approver by name goes to that approver's own address, from the tenant's member records, instead of the recipient list. A bare address only; anything else is refused and nothing is sent. |
+| `TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS` | empty | Comma-separated mail domains a named notice may go to (exact domain match, no subdomains). With it set, an approver whose member-record address is in any other domain is not mailed, so tenant-written addresses cannot aim the relay at arbitrary recipients. Empty allows every address. |
 | `TRSTCTL_NOTIFICATIONS_SLACK_ENABLED` | `false` | Enable Slack incoming-webhook delivery. |
 | `TRSTCTL_NOTIFICATIONS_SLACK_WEBHOOK_URL` | empty | Slack incoming-webhook URL. |
 | `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS` | empty | Comma-separated exact private CIDRs the Slack webhook may resolve into (an internal relay or proxy); everything else stays behind the SSRF guard. |
@@ -3556,8 +3561,8 @@ identity then also needs `iam:CreatePolicy`, `iam:AttachRolePolicy`,
 revocation, which is retried, and the session lapses at its expiry.
 
 A lease's session can't assume other roles (N3-L3): every `AssumeRole` passes a
-session policy that keeps what the role allows and denies `sts:AssumeRole`, so no
-session chained into another role outlives the lease's revocation. Set
+session policy that keeps what the role allows and denies `sts:AssumeRole`,
+`sts:AssumeRo*` and `sts:Get*Token`, so no session chained into another role outlives the lease's revocation. Set
 `allow_role_chaining: true` on an `aws-sts` (or `aws-iam`) provider whose workloads
 must chain roles: its leases are issued without the session policy, read
 `role_chaining: true`, and their revocation stays pending an hour past the

@@ -154,12 +154,32 @@ func drainDecoyAuthLogTracked(ctx context.Context, q decoyLogQueryer, current st
 			return keepProgress(found, cursor, err)
 		}
 		found = append(found, more...)
+		if chunks == 0 && done && next.Offset == cursor.Offset && cursor.Offset > 0 && decoyLogShrunk(ctx, q, cursor) {
+			// C0489: only on the first read of a call (the saved cursor, not one moved by a
+			// skipped chunk), the server reused this file name and truncated it (for example
+			// log_truncate_on_rotation), so the offset is past its end; read it afresh.
+			slog.Warn("decoy sign-in log is shorter than the saved offset; reading it from the start",
+				"file", cursor.File, "offset", cursor.Offset)
+			cursor.Offset = 0
+			continue
+		}
 		cursor = next
 		if done {
 			break
 		}
 	}
 	return found, cursor, nil
+}
+
+// decoyLogShrunk reports whether the byte just before the cursor is gone, which
+// means the file is now shorter than the offset. A read that merely sits at the
+// end of the file still returns that byte.
+func decoyLogShrunk(ctx context.Context, q decoyLogQueryer, cursor DecoyLogCursor) bool {
+	var chunk *[]byte
+	if err := q.QueryRow(ctx, `SELECT pg_read_binary_file($1, $2, $3, true)`, cursor.File, cursor.Offset-1, int64(1)).Scan(&chunk); err != nil {
+		return false
+	}
+	return chunk != nil && len(*chunk) == 0
 }
 
 // skipStalledChunk moves the cursor past a chunk the server keeps refusing and
