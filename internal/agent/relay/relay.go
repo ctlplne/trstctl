@@ -384,6 +384,7 @@ func RollbackExecutableKinds() []string {
 	sort.Strings(out)
 	return out
 }
+
 // requireApplianceHTTPS (N0020) refuses a cleartext appliance management
 // endpoint on every relay path (execute, rollback, readback, renew, takedown):
 // the credential and the private key go to it. http is allowed only for a
