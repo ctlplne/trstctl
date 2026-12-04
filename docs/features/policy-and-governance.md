@@ -505,6 +505,15 @@ the request through the API's own approval route as the linked member, with the 
 their membership holds at that moment: the requester's own press is refused like any
 self-approval, an unlinked Slack user is told to link first, a press is never matched
 by name or email, and the intent digest the message carries must still match.
+A link can be ended on its own: `GET /api/v1/integrations/slack/links`
+(`trstctl-cli integrations slack links`) lists the Slack users linked to the caller, or
+every link in the tenant for a caller holding `connectors:write`, and
+`DELETE /api/v1/integrations/slack/links/{slack_user_id}`
+(`trstctl-cli integrations slack unlink`) ends one, recorded as `slack.user.unlinked`.
+A member ends their own links; ending another member's needs `connectors:write`. The
+console's Slack panel shows the same list with a **Remove link** button. Installing
+the app into a different workspace drops every link, because a Slack user ID only
+means something inside the workspace it came from.
 **Deny** asks for the reason first (N8-L2): the press opens a Slack dialog and decides
 nothing, and its submission denies the request with the reason the member typed (3 to
 500 characters). trstctl records that reason with the decision, and the updated message

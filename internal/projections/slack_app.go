@@ -23,6 +23,7 @@ const (
 	EventSlackApprovalChannelSet = "slack.app.approval_channel_set"
 	EventSlackUninstalled        = "slack.app.uninstalled"
 	EventSlackUserLinked         = "slack.user.linked"
+	EventSlackUserUnlinked       = "slack.user.unlinked"
 	EventSlackApprovalPosted     = "slack.approval.posted"
 	EventSlackApprovalDecided    = "slack.approval.decided"
 )
@@ -60,6 +61,14 @@ type SlackUserLinked struct {
 	Subject     string `json:"subject"`
 }
 
+// SlackUserUnlinked is the payload of slack.user.unlinked (C0471): the link
+// that ended, the member it was for, and who ended it.
+type SlackUserUnlinked struct {
+	SlackUserID string `json:"slack_user_id"`
+	Subject     string `json:"subject"`
+	By          string `json:"by"`
+}
+
 // SlackApprovalPosted is the payload of slack.approval.posted.
 type SlackApprovalPosted struct {
 	ApprovalRequestID string `json:"approval_request_id"`
@@ -77,7 +86,7 @@ type SlackApprovalDecided struct {
 
 func init() {
 	for _, typ := range []string{EventSlackInstalled, EventSlackApprovalChannelSet, EventSlackUninstalled,
-		EventSlackUserLinked, EventSlackApprovalPosted, EventSlackApprovalDecided} {
+		EventSlackUserLinked, EventSlackUserUnlinked, EventSlackApprovalPosted, EventSlackApprovalDecided} {
 		knownSchemaVersions[typ] = map[int]bool{1: true}
 	}
 }
@@ -117,6 +126,15 @@ func (p *Projector) applySlackAppTx(ctx context.Context, tx pgx.Tx, e events.Eve
 			return true, errors.New("projections: a Slack link needs the Slack user and the member")
 		}
 		return true, p.store.ApplySlackUserLinkedTx(ctx, tx, e.TenantID, d.SlackUserID, d.Subject, e.Time, e.Sequence)
+	case EventSlackUserUnlinked:
+		var d SlackUserUnlinked
+		if err := decode(&d); err != nil {
+			return true, err
+		}
+		if d.SlackUserID == "" {
+			return true, errors.New("projections: an ended Slack link needs the Slack user")
+		}
+		return true, p.store.ApplySlackUserUnlinkedTx(ctx, tx, e.TenantID, d.SlackUserID, e.Sequence)
 	case EventSlackApprovalPosted:
 		var d SlackApprovalPosted
 		if err := decode(&d); err != nil {
@@ -153,6 +171,8 @@ func addSlackAppPrivacyPolicies(policies map[privacyEventPolicyKey]events.Privac
 		privacyRule("/channel_id", opaque), privacyRule("/channel_name", opaque), privacyRule("/set_by", exact))
 	policies[privacyEventPolicyKey{EventSlackUninstalled, 1}] = privacyRules(privacyRule("/team_id", opaque), privacyRule("/by", exact))
 	policies[privacyEventPolicyKey{EventSlackUserLinked, 1}] = privacyRules(privacyRule("/slack_user_id", exact), privacyRule("/subject", exact))
+	policies[privacyEventPolicyKey{EventSlackUserUnlinked, 1}] = privacyRules(
+		privacyRule("/slack_user_id", exact), privacyRule("/subject", exact), privacyRule("/by", exact))
 	policies[privacyEventPolicyKey{EventSlackApprovalPosted, 1}] = privacyRules(
 		privacyRule("/approval_request_id", opaque), privacyRule("/channel_id", opaque), privacyRule("/message_ts", opaque))
 	policies[privacyEventPolicyKey{EventSlackApprovalDecided, 1}] = privacyRules(
@@ -164,6 +184,7 @@ func addSlackAppPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPay
 	shapes[privacyEventPolicyKey{EventSlackApprovalChannelSet, 1}] = privacyPayloadShape[SlackApprovalChannelSet]()
 	shapes[privacyEventPolicyKey{EventSlackUninstalled, 1}] = privacyPayloadShape[SlackUninstalled]()
 	shapes[privacyEventPolicyKey{EventSlackUserLinked, 1}] = privacyPayloadShape[SlackUserLinked]()
+	shapes[privacyEventPolicyKey{EventSlackUserUnlinked, 1}] = privacyPayloadShape[SlackUserUnlinked]()
 	shapes[privacyEventPolicyKey{EventSlackApprovalPosted, 1}] = privacyPayloadShape[SlackApprovalPosted]()
 	shapes[privacyEventPolicyKey{EventSlackApprovalDecided, 1}] = privacyPayloadShape[SlackApprovalDecided]()
 }

@@ -12935,6 +12935,10 @@ export interface SlackLinkCode {
   expires_at: string;
 }
 
+export interface SlackLinkList {
+  items: { linked_at: string; slack_user_id: string; subject: string }[];
+}
+
 export interface SwitchingImport {
   completed_at?: string;
   counts: Record<string, unknown>;

@@ -46,7 +46,24 @@ type SlackAppService interface {
 	SetSlackApprovalChannel(ctx context.Context, tenantID, subject, channelID string) (SlackAppStatus, error)
 	NewSlackLinkCode(ctx context.Context, tenantID, subject string) (string, time.Time, error)
 	UninstallSlack(ctx context.Context, tenantID, subject string) error
+	// SlackLinks lists the tenant's Slack user links, or only one member's
+	// when subject is set; RemoveSlackLink ends one, for its own member when
+	// onlySubject is set (C0471).
+	SlackLinks(ctx context.Context, tenantID, subject string) ([]SlackLink, error)
+	RemoveSlackLink(ctx context.Context, tenantID, by, slackUserID, onlySubject string) error
 }
+
+// SlackLink is one Slack user linked to a member: that Slack user's Approve
+// and Deny presses count as the member's.
+type SlackLink struct {
+	SlackUserID string    `json:"slack_user_id"`
+	Subject     string    `json:"subject"`
+	LinkedAt    time.Time `json:"linked_at"`
+}
+
+// ErrSlackLinkNotFound is a link that does not exist, or is another member's
+// and the caller may not manage the install.
+var ErrSlackLinkNotFound = errors.New("no such Slack link")
 
 // ErrSlackNotConfigured is a deployment without the Slack app configured.
 var ErrSlackNotConfigured = errors.New("the Slack app is not configured: set slack_app in the server configuration")
@@ -123,6 +140,8 @@ func (a *API) slackAppRoutes() []route {
 		{method: "GET", path: "/api/v1/integrations/slack/channels", opID: "listSlackChannels", summary: "List the workspace's channels the app can see, for picking the approval channel", handler: a.listSlackChannels, resSchema: "SlackChannelList", successCode: "200", perm: authz.ConnectorsRead},
 		{method: "PUT", path: "/api/v1/integrations/slack/approval-channel", opID: "setSlackApprovalChannel", summary: "Pick the channel approval requests are posted to with Approve and Deny buttons", handler: a.setSlackApprovalChannel, reqSchema: "SlackApprovalChannel", resSchema: "SlackApp", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "POST", path: "/api/v1/integrations/slack/link-codes", opID: "createSlackLinkCode", summary: "Get a one-time code that links your Slack user to you: type /trstctl link <code> in Slack within ten minutes", handler: a.createSlackLinkCode, resSchema: "SlackLinkCode", successCode: "201", mutation: true, perm: authz.ApprovalsReview},
+		{method: "GET", path: "/api/v1/integrations/slack/links", opID: "listSlackLinks", summary: "List the Slack users linked to you; with connectors:write, every link in this tenant", handler: a.listSlackLinks, resSchema: "SlackLinkList", successCode: "200", perm: authz.ApprovalsReview},
+		{method: "DELETE", path: "/api/v1/integrations/slack/links/{slack_user_id}", opID: "removeSlackLink", summary: "End one Slack user's link, so its button presses no longer count as the member's: your own link, or any link with connectors:write", handler: a.removeSlackLink, successCode: "204", mutation: true, perm: authz.ApprovalsReview},
 		{method: "DELETE", path: "/api/v1/integrations/slack", opID: "uninstallSlackApp", summary: "Remove this tenant's Slack app install, its user links and its approval messages", handler: a.uninstallSlackApp, successCode: "204", mutation: true, perm: authz.ConnectorsWrite},
 	}
 }
@@ -143,6 +162,9 @@ func slackAppSchemas() map[string]*Schema {
 			"id": str(), "name": str(), "is_private": {Type: "boolean"}, "is_member": {Type: "boolean"},
 		}}}}, Required: []string{"items"}},
 		"SlackApprovalChannel": {Type: "object", Properties: map[string]*Schema{"channel_id": str()}, Required: []string{"channel_id"}},
+		"SlackLinkList": {Type: "object", Properties: map[string]*Schema{"items": {Type: "array", Items: &Schema{Type: "object", Properties: map[string]*Schema{
+			"slack_user_id": str(), "subject": str(), "linked_at": ts(),
+		}, Required: []string{"slack_user_id", "subject", "linked_at"}}}}, Required: []string{"items"}},
 		"SlackLinkCode": {Type: "object", Properties: map[string]*Schema{
 			"code": {Type: "string", Description: "type /trstctl link <code> in Slack; shown once"}, "expires_at": ts(),
 		}, Required: []string{"code", "expires_at"}},
@@ -161,6 +183,8 @@ func slackAPIError(err error) error {
 	switch {
 	case errors.Is(err, ErrSlackNotConfigured), errors.Is(err, ErrSlackNotInstalled):
 		return errStatusFrom(http.StatusConflict, err)
+	case errors.Is(err, ErrSlackLinkNotFound):
+		return errStatusFrom(http.StatusNotFound, err)
 	case errors.Is(err, slackapp.ErrRefused):
 		return errStatusFrom(http.StatusBadGateway, err)
 	}
@@ -282,6 +306,68 @@ func (a *API) uninstallSlackApp(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		if err := a.slackApp.UninstallSlack(ctx, tenantID, subject); err != nil {
+			return 0, nil, slackAPIError(err)
+		}
+		return http.StatusNoContent, nil, nil
+	})
+}
+
+// slackLinkManager says whether the caller may see and end other members'
+// links: the authority that installs and removes the app.
+func (a *API) slackLinkManager(r *http.Request, tenantID string) bool {
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	scope := authz.Scope{TenantID: tenantID}
+	return principal.Can(authz.ConnectorsWrite, scope) && a.checkABAC(r.Context(), r, principal, authz.ConnectorsWrite, scope) == nil
+}
+
+func (a *API) listSlackLinks(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if !a.slackService(w) {
+		return
+	}
+	subject, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if a.slackLinkManager(r, tenantID) {
+		subject = ""
+	}
+	links, err := a.slackApp.SlackLinks(r.Context(), tenantID, subject)
+	if err != nil {
+		a.writeError(w, slackAPIError(err))
+		return
+	}
+	if links == nil {
+		links = []SlackLink{}
+	}
+	a.writeJSON(w, http.StatusOK, map[string]any{"items": links})
+}
+
+//trstctl:mutation
+func (a *API) removeSlackLink(w http.ResponseWriter, r *http.Request) {
+	if !a.slackService(w) {
+		return
+	}
+	slackUserID := strings.TrimSpace(r.PathValue("slack_user_id"))
+	if !slackapp.ValidUserID(slackUserID) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "slack_user_id must be a Slack user ID from the link list"))
+		return
+	}
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		subject, err := requestPrincipalSubject(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		only := subject
+		if a.slackLinkManager(r, tenantID) {
+			only = ""
+		}
+		if err := a.slackApp.RemoveSlackLink(ctx, tenantID, subject, slackUserID, only); err != nil {
 			return 0, nil, slackAPIError(err)
 		}
 		return http.StatusNoContent, nil, nil

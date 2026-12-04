@@ -1274,6 +1274,7 @@ public final class OpenApiSchemas {
       "SlackChannelList",
       "SlackInstallStart",
       "SlackLinkCode",
+      "SlackLinkList",
       "SwitchingImport",
       "SwitchingImportList",
       "SwitchingImportPreview",

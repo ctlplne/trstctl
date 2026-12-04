@@ -53,8 +53,8 @@ func slackSequence(sequence uint64) (int64, error) {
 }
 
 // ApplySlackInstalledTx records an install; a reinstall replaces the
-// workspace and token and keeps the approval channel only for the same
-// workspace.
+// workspace and token and keeps the approval channel and the user links only
+// for the same workspace (C0471: a Slack user ID means nothing in another one).
 func (s *Store) ApplySlackInstalledTx(ctx context.Context, tx pgx.Tx, in SlackInstall, at time.Time, sequence uint64) error {
 	seq, err := slackSequence(sequence)
 	if err != nil {
@@ -67,6 +67,11 @@ func (s *Store) ApplySlackInstalledTx(ctx context.Context, tx pgx.Tx, in SlackIn
 	// serialize installs of one tenant so a replayed install cannot race into
 	// the workspace index (OPP-C01).
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "slack-install\x1f"+in.TenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM slack_user_links l USING slack_installs i
+		WHERE l.tenant_id = $1 AND i.tenant_id = l.tenant_id AND i.team_id <> $2 AND i.event_sequence < $3`,
+		in.TenantID, in.TeamID, seq); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO slack_installs
@@ -133,6 +138,53 @@ func (s *Store) ApplySlackUserLinkedTx(ctx context.Context, tx pgx.Tx, tenantID,
 		  event_sequence = EXCLUDED.event_sequence WHERE slack_user_links.event_sequence < EXCLUDED.event_sequence`,
 		tenantID, slackUserID, subject, at, seq)
 	return err
+}
+
+// ApplySlackUserUnlinkedTx ends one Slack user's link (C0471). A link made by
+// a later event stays.
+func (s *Store) ApplySlackUserUnlinkedTx(ctx context.Context, tx pgx.Tx, tenantID, slackUserID string, sequence uint64) error {
+	seq, err := slackSequence(sequence)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM slack_user_links WHERE tenant_id = $1 AND slack_user_id = $2 AND event_sequence < $3`,
+		tenantID, slackUserID, seq)
+	return err
+}
+
+// SlackUserLink is one Slack user linked to a member.
+type SlackUserLink struct {
+	SlackUserID string    `json:"slack_user_id"`
+	Subject     string    `json:"subject"`
+	LinkedAt    time.Time `json:"linked_at"`
+}
+
+// slackUserLinkListMax bounds one listing; a tenant's links are one per
+// Slack user of its workspace.
+const slackUserLinkListMax = 1000
+
+// ListSlackUserLinks lists a tenant's links, or only one member's when
+// subject is set (C0471).
+func (s *Store) ListSlackUserLinks(ctx context.Context, tenantID, subject string) ([]SlackUserLink, error) {
+	out := []SlackUserLink{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT slack_user_id, subject, linked_at FROM slack_user_links
+			WHERE tenant_id = $1 AND ($2 = '' OR subject = $2) ORDER BY linked_at, slack_user_id LIMIT $3`,
+			tenantID, subject, slackUserLinkListMax)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var l SlackUserLink
+			if err := rows.Scan(&l.SlackUserID, &l.Subject, &l.LinkedAt); err != nil {
+				return err
+			}
+			out = append(out, l)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // ApplySlackApprovalPostedTx records the message an approval was posted as.

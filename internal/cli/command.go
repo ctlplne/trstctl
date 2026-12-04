@@ -247,6 +247,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"integrations", "slack", "channels"}, Method: "GET", Path: "/api/v1/integrations/slack/channels", Summary: "List the workspace channels the Slack app can see"},
 	{Name: []string{"integrations", "slack", "approval-channel"}, Method: "PUT", Path: "/api/v1/integrations/slack/approval-channel", Body: bodyFile, Summary: "Pick the channel approval requests are posted to with Approve and Deny buttons"},
 	{Name: []string{"integrations", "slack", "link-code"}, Method: "POST", Path: "/api/v1/integrations/slack/link-codes", Summary: "Get a one-time code that links your Slack user to you: type /trstctl link <code> in Slack"},
+	{Name: []string{"integrations", "slack", "links"}, Method: "GET", Path: "/api/v1/integrations/slack/links", Summary: "List the Slack users linked to you; with connectors:write, every link in this tenant"},
+	{Name: []string{"integrations", "slack", "unlink"}, Method: "DELETE", Path: "/api/v1/integrations/slack/links/{slack_user_id}", Summary: "End one Slack user's link, so its button presses no longer count as the member's"},
 	{Name: []string{"integrations", "slack", "uninstall"}, Method: "DELETE", Path: "/api/v1/integrations/slack", Summary: "Remove this tenant's Slack app install, its user links and its approval messages"},
 
 	{Name: []string{"identities", "create"}, Method: "POST", Path: "/api/v1/identities", Body: bodyFile, Summary: "Create an identity"},

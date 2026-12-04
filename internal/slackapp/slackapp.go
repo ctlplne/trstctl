@@ -47,6 +47,7 @@ var (
 	ErrRefused   = errors.New("slackapp: Slack refused the call")
 	channelID    = regexp.MustCompile(`^[CGD][A-Z0-9]{2,20}$`)
 	teamIDFormat = regexp.MustCompile(`^T[A-Z0-9]{2,20}$`)
+	userIDFormat = regexp.MustCompile(`^[UW][A-Z0-9]{2,20}$`)
 )
 
 // Doer sends one HTTP request.
@@ -414,3 +415,6 @@ func ValidChannelID(id string) bool { return channelID.MatchString(id) }
 
 // ValidTeamID reports whether id is shaped like a Slack workspace ID.
 func ValidTeamID(id string) bool { return teamIDFormat.MatchString(id) }
+
+// ValidUserID reports whether id is shaped like a Slack user ID.
+func ValidUserID(id string) bool { return userIDFormat.MatchString(id) }

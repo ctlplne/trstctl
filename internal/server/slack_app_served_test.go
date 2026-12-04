@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/slackapp"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // n8SlackStandIn plays Slack's Web API from its reference: the OAuth code
@@ -422,6 +423,33 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 	stand.mu.Unlock()
 	if !strings.Contains(deniedText, "denied by slack-reviewer@example.test: the change window is closed") {
 		t.Fatalf("the denied message reads %q", deniedText)
+	}
+
+	// C0471: a member sees and ends their own link; another member's link is
+	// not theirs to end; the install's admin sees and ends any. An ended
+	// link's presses no longer count as the member's.
+	own := string(call(reviewer, http.MethodGet, "/api/v1/integrations/slack/links", "", nil, http.StatusOK))
+	if !strings.Contains(own, `"slack_user_id":"U0REVIEWER"`) || strings.Contains(own, "U0REQUESTER") {
+		t.Fatalf("C0471: the reviewer's own links = %s", own)
+	}
+	if all := string(call(admin, http.MethodGet, "/api/v1/integrations/slack/links", "", nil, http.StatusOK)); !strings.Contains(all, "U0REVIEWER") || !strings.Contains(all, "U0REQUESTER") {
+		t.Fatalf("C0471: the admin's view of the links = %s", all)
+	}
+	call(reviewer, http.MethodDelete, "/api/v1/integrations/slack/links/U0REQUESTER", "c0471-other", nil, http.StatusNotFound)
+	call(reviewer, http.MethodDelete, "/api/v1/integrations/slack/links/not-a-user", "c0471-bad", nil, http.StatusBadRequest)
+	call(reviewer, http.MethodDelete, "/api/v1/integrations/slack/links/U0REVIEWER", "c0471-own", nil, http.StatusNoContent)
+	if _, err := h.store.SlackLinkedSubject(t.Context(), h.tenant, "U0REVIEWER"); !store.IsNotFound(err) {
+		t.Fatalf("C0471: the reviewer's link after removal: %v", err)
+	}
+	if status, answer := press("U0REVIEWER", "approve"); status != http.StatusOK || !strings.Contains(answer, "not linked") {
+		t.Fatalf("C0471: a press after the link ended = %d %s", status, answer)
+	}
+	call(admin, http.MethodDelete, "/api/v1/integrations/slack/links/U0REQUESTER", "c0471-admin", nil, http.StatusNoContent)
+	if left := string(call(admin, http.MethodGet, "/api/v1/integrations/slack/links", "", nil, http.StatusOK)); strings.Contains(left, "U0RE") {
+		t.Fatalf("C0471: links after both were ended = %s", left)
+	}
+	if !h.logContains(t, `"slack_user_id":"U0REQUESTER","subject":"slack-requester@example.test","by":"slack-admin@example.test"`) {
+		t.Fatal("C0471: ending a link left no event")
 	}
 
 	call(admin, http.MethodDelete, "/api/v1/integrations/slack", "n8-uninstall", nil, http.StatusNoContent)

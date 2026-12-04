@@ -7,7 +7,7 @@ import { useCan } from "@/components/rbac";
 import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
-import { api, ApiError, type SlackApp, type SlackChannelList, type SlackInstallStart, type SlackLinkCode } from "@/lib/api";
+import { api, ApiError, type SlackApp, type SlackChannelList, type SlackInstallStart, type SlackLinkCode, type SlackLinkList } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 
 // N8: approval requests posted to one Slack channel with Approve and Deny
@@ -31,6 +31,7 @@ export function SlackApprovalsPanel() {
   const [channels, setChannels] = useState<SlackChannel[] | null>(null);
   const [channel, setChannel] = useState("");
   const [code, setCode] = useState<SlackLinkCode | null>(null);
+  const [links, setLinks] = useState<SlackLinkList["items"] | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +98,19 @@ export function SlackApprovalsPanel() {
     run(async () => {
       setCode(await api.createSlackLinkCode());
     }, "approvals.slack.linkFailed");
+
+  // C0471: a member sees the Slack users whose presses count as theirs and can
+  // end one; with connectors:write the list is every member's.
+  const loadLinks = () =>
+    run(async () => {
+      setLinks((await api.listSlackLinks()).items);
+    }, "approvals.slack.linksFailed");
+
+  const unlink = (slackUser: string) =>
+    run(async () => {
+      await api.removeSlackLink(slackUser);
+      setLinks((await api.listSlackLinks()).items);
+    }, "approvals.slack.unlinkFailed");
 
   const uninstall = () =>
     run(async () => {
@@ -203,6 +217,31 @@ export function SlackApprovalsPanel() {
             <p role="status" className="text-sm">
               {t("approvals.slack.linkCode", { code: code.code, at: formatDateTime(code.expires_at) })}
             </p>
+          ) : null}
+          <div>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => void loadLinks()}>
+              {t("approvals.slack.links")}
+            </Button>
+          </div>
+          {links && links.length === 0 ? <p className="text-sm text-muted-foreground">{t("approvals.slack.linksNone")}</p> : null}
+          {links && links.length > 0 ? (
+            <ul className="grid gap-1 text-sm">
+              {links.map((item) => (
+                <li key={item.slack_user_id} className="flex flex-wrap items-center gap-2">
+                  <span>{t("approvals.slack.linkRow", { slackUser: item.slack_user_id, subject: item.subject, at: formatDateTime(item.linked_at) })}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={t("approvals.slack.unlinkLabel", { slackUser: item.slack_user_id })}
+                    onClick={() => void unlink(item.slack_user_id)}
+                  >
+                    {t("approvals.slack.unlink")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
           ) : null}
         </div>
       ) : null}

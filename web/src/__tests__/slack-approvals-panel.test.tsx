@@ -11,6 +11,8 @@ const { apiMock, perms } = vi.hoisted(() => ({
     listSlackChannels: vi.fn(),
     setSlackApprovalChannel: vi.fn(),
     createSlackLinkCode: vi.fn(),
+    listSlackLinks: vi.fn(),
+    removeSlackLink: vi.fn(),
     uninstallSlackApp: vi.fn(),
   },
   perms: { value: new Set<string>() },
@@ -92,6 +94,21 @@ describe("N8 Slack approvals panel", () => {
     expect(await screen.findByText(/type \/trstctl link ab12-cd34 before/)).toBeInTheDocument();
     expect(apiMock.getSlackApp).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Install/ })).not.toBeInTheDocument();
+  });
+
+  it("lists the Slack users linked to a member and ends one link (C0471)", async () => {
+    perms.value = new Set(["approvals:review"]);
+    apiMock.listSlackLinks
+      .mockResolvedValueOnce({ items: [{ slack_user_id: "U0REVIEWER", subject: "reviewer@example.test", linked_at: "2026-11-11T07:00:00Z" }] })
+      .mockResolvedValueOnce({ items: [] });
+    apiMock.removeSlackLink.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<SlackApprovalsPanel />);
+    await user.click(screen.getByRole("button", { name: "Show linked Slack users" }));
+    expect(await screen.findByText(/U0REVIEWER decides as reviewer@example.test/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove the link for U0REVIEWER" }));
+    expect(apiMock.removeSlackLink).toHaveBeenCalledWith("U0REVIEWER");
+    expect(await screen.findByText("No Slack user is linked.")).toBeInTheDocument();
   });
 
   it("says when the control plane has no Slack app, and uninstalls only after a confirmation", async () => {

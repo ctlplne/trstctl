@@ -283,6 +283,33 @@ func (a *slackAppServer) UninstallSlack(ctx context.Context, tenantID, subject s
 	return a.s.orch.RecordSlackEvent(ctx, tenantID, projections.EventSlackUninstalled, projections.SlackUninstalled{TeamID: in.TeamID, By: subject})
 }
 
+// SlackLinks implements api.SlackAppService (C0471).
+func (a *slackAppServer) SlackLinks(ctx context.Context, tenantID, subject string) ([]api.SlackLink, error) {
+	links, err := a.s.store.ListSlackUserLinks(ctx, tenantID, subject)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.SlackLink, 0, len(links))
+	for _, l := range links {
+		out = append(out, api.SlackLink{SlackUserID: l.SlackUserID, Subject: l.Subject, LinkedAt: l.LinkedAt})
+	}
+	return out, nil
+}
+
+// RemoveSlackLink implements api.SlackAppService (C0471): it ends one link,
+// and only the named member's own when onlySubject is set.
+func (a *slackAppServer) RemoveSlackLink(ctx context.Context, tenantID, by, slackUserID, onlySubject string) error {
+	subject, err := a.s.store.SlackLinkedSubject(ctx, tenantID, slackUserID)
+	if store.IsNotFound(err) || (err == nil && onlySubject != "" && subject != onlySubject) {
+		return api.ErrSlackLinkNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return a.s.orch.RecordSlackEvent(ctx, tenantID, projections.EventSlackUserUnlinked,
+		projections.SlackUserUnlinked{SlackUserID: slackUserID, Subject: subject, By: by})
+}
+
 func slackPage(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

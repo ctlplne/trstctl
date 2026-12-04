@@ -61365,6 +61365,37 @@
         ],
         "type": "object"
       },
+      "SlackLinkList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "linked_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "slack_user_id": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slack_user_id",
+                "subject",
+                "linked_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "SwitchingImport": {
         "properties": {
           "completed_at": {
@@ -94072,6 +94103,104 @@
           }
         ],
         "summary": "Get a one-time code that links your Slack user to you: type /trstctl link \u003ccode\u003e in Slack within ten minutes",
+        "x-trstctl-permission": "approvals:review"
+      }
+    },
+    "/api/v1/integrations/slack/links": {
+      "get": {
+        "operationId": "listSlackLinks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackLinkList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the Slack users linked to you; with connectors:write, every link in this tenant",
+        "x-trstctl-permission": "approvals:review"
+      }
+    },
+    "/api/v1/integrations/slack/links/{slack_user_id}": {
+      "delete": {
+        "operationId": "removeSlackLink",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End one Slack user's link, so its button presses no longer count as the member's: your own link, or any link with connectors:write",
         "x-trstctl-permission": "approvals:review"
       }
     },

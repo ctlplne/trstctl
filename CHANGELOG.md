@@ -3770,6 +3770,12 @@
 
 ### Security
 
+- **Slack user links can be listed and ended one at a time (C0471).** A member sees the
+  Slack users whose Approve and Deny presses count as theirs and can end any of them
+  (`GET` and `DELETE /api/v1/integrations/slack/links`, `trstctl-cli integrations slack
+  links` and `unlink`, and the console's Slack panel); `connectors:write` sees and ends
+  any member's. Each removal is a `slack.user.unlinked` event. Installing the app into a
+  different workspace now drops the old workspace's links.
 - Native container-registry collection now bounds extracted entries (100,000 files), path depth (32) and length, and charges 4 KiB per extracted file and new directory to the byte budget, so an image of empty files or deep directories cannot exhaust the temp filesystem (M0005).
 - Dynamic PKI-secret leaves are clamped to the issuing CA's remaining lifetime, refuse the timeStamping usage, are capped at the profile's maximum TTL and are signed under a 30 second signer bound; the provider accepts the served CRL, OCSP and issuer URLs through `pkisecret.WithLeafProfile` (N0103).
 - A replay of a machine login's Idempotency-Key now returns the recorded session bearer for two minutes only; later replays answer 409 and the workload logs in again (C0298).

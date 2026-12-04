@@ -6732,6 +6732,16 @@ export const messages = {
     defaultMessage: "In Slack, type /trstctl link {code} before {at}. The code works once.",
     description: "How to use a Slack link code.",
   },
+  "approvals.slack.links": { defaultMessage: "Show linked Slack users", description: "Button that lists Slack user links." },
+  "approvals.slack.linksNone": { defaultMessage: "No Slack user is linked.", description: "Empty Slack link list." },
+  "approvals.slack.linkRow": {
+    defaultMessage: "{slackUser} decides as {subject} (linked {at})",
+    description: "One Slack user link: the Slack user ID, the member and when it was linked.",
+  },
+  "approvals.slack.unlink": { defaultMessage: "Remove link", description: "Button that ends one Slack user link." },
+  "approvals.slack.unlinkLabel": { defaultMessage: "Remove the link for {slackUser}", description: "Accessible name of the remove-link button." },
+  "approvals.slack.linksFailed": { defaultMessage: "The Slack links could not be read.", description: "Slack link list failure." },
+  "approvals.slack.unlinkFailed": { defaultMessage: "The Slack link could not be removed.", description: "Slack link removal failure." },
   "approvals.slack.uninstall": { defaultMessage: "Uninstall", description: "Button that starts uninstalling the Slack app." },
   "approvals.slack.uninstallConfirm": {
     defaultMessage: "Remove the install, its user links and its approval messages?",

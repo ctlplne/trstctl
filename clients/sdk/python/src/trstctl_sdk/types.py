@@ -17969,6 +17969,14 @@ SlackLinkCode = TypedDict(
     total=False,
 )
 
+SlackLinkList = TypedDict(
+    'SlackLinkList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 SwitchingImport = TypedDict(
     'SwitchingImport',
     {

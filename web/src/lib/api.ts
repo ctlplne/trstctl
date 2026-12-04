@@ -405,6 +405,7 @@ import type {
   SlackChannelList,
   SlackInstallStart,
   SlackLinkCode,
+  SlackLinkList,
   SecretAccessExplain,
   SecretProject,
   SecretProjectCreateRequest,
@@ -1008,7 +1009,7 @@ export type { GraphAccessGrant, GraphAccessLink } from "./api-types.gen";
 export type { DecoySecret, DecoySecretList, DecoySecretRegisterRequest } from "./api-types.gen";
 export type { DeletedSecret, DeletedSecretList } from "./api-types.gen";
 export type { MigrationPlannedCohort } from "./api-types.gen";
-export type { SlackApp, SlackApprovalChannel, SlackChannelList, SlackInstallStart, SlackLinkCode } from "./api-types.gen";
+export type { SlackApp, SlackApprovalChannel, SlackChannelList, SlackInstallStart, SlackLinkCode, SlackLinkList } from "./api-types.gen";
 export type { IdentityApplicationAlertPage, IdentityApplicationApprovalPage, IdentityApplicationView } from "./api-types.gen";
 export type {
   SecretAccessExplain,
@@ -3144,6 +3145,8 @@ export interface Api {
   listSlackChannels(): Promise<SlackChannelList>;
   setSlackApprovalChannel(input: SlackApprovalChannel, idempotencyKey?: string): Promise<SlackApp>;
   createSlackLinkCode(idempotencyKey?: string): Promise<SlackLinkCode>;
+  listSlackLinks(): Promise<SlackLinkList>;
+  removeSlackLink(slackUserId: string, idempotencyKey?: string): Promise<void>;
   uninstallSlackApp(idempotencyKey?: string): Promise<void>;
   listSecretProjects(): Promise<SecretProjectList>;
   getSecretProject(project: string): Promise<SecretProject>;
@@ -4397,6 +4400,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   listSlackChannels: slack.listSlackChannels,
   setSlackApprovalChannel: slack.setSlackApprovalChannel,
   createSlackLinkCode: slack.createSlackLinkCode,
+  listSlackLinks: slack.listSlackLinks,
+  removeSlackLink: slack.removeSlackLink,
   uninstallSlackApp: slack.uninstallSlackApp,
   listSecretProjects: secretProjects.listSecretProjects,
   getSecretProject: secretProjects.getSecretProject,
