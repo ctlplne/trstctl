@@ -43,6 +43,8 @@ type workloadAttesterTrustSourceRequest struct {
 	// AllowedAccounts binds a cloud source to the tenant's own AWS accounts,
 	// Google Cloud projects or Azure subscriptions.
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
+	// AllowedNamespaces optionally limits a k8s_sat source to these namespaces.
+	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
 }
 
 type workloadAttesterTrustSourceRotateRequest struct {
@@ -75,6 +77,7 @@ type workloadAttesterTrustSourceResponse struct {
 	ImmutablePinRequired   bool            `json:"immutable_pin_required"`
 	AllowedAccounts        []string        `json:"allowed_accounts"`
 	AccountBindingRequired bool            `json:"account_binding_required"`
+	AllowedNamespaces      []string        `json:"allowed_namespaces"`
 	Enabled                bool            `json:"enabled"`
 	ConfiguredEnabled      bool            `json:"configured_enabled"`
 	AuthorityPending       bool            `json:"authority_pending"`
@@ -451,7 +454,7 @@ func (a *API) emitWorkloadAttesterTrustSource(ctx context.Context, tenantID, id,
 		Enabled: *req.Enabled, IssuerAdminApproved: true, RotationVersion: rotationVersion,
 		SelfAuthenticating: req.SelfAuthenticating, AllowedOwners: req.AllowedOwners,
 		AllowedOwnerIDs: req.AllowedOwnerIDs, AllowedRepositoryIDs: req.AllowedRepositoryIDs,
-		AllowedAccounts: req.AllowedAccounts,
+		AllowedAccounts: req.AllowedAccounts, AllowedNamespaces: req.AllowedNamespaces,
 	})
 	if err != nil {
 		return err
@@ -582,6 +585,11 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 		return workloadAttesterTrustSourceRequest{}, err
 	}
 	req.AllowedAccounts = accounts
+	namespaces, err := normalizeWorkloadAttesterNamespaces(req)
+	if err != nil {
+		return workloadAttesterTrustSourceRequest{}, err
+	}
+	req.AllowedNamespaces = namespaces
 	req.JWKS = normalizeJWKSForMethod(req.Method, req.JWKS)
 	req.RootCertsPEM = normalizePEMList(req.RootCertsPEM)
 	return req, nil
@@ -607,6 +615,35 @@ func requireWorkloadAttesterAudience(req workloadAttesterTrustSourceRequest) err
 }
 
 const maxWorkloadAttesterAccounts = 256
+
+var kubernetesNamespacePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// normalizeWorkloadAttesterNamespaces validates the optional namespace list of
+// a k8s_sat source (C0066). Empty keeps any namespace of the named cluster.
+func normalizeWorkloadAttesterNamespaces(req workloadAttesterTrustSourceRequest) ([]string, error) {
+	if req.Method != "k8s_sat" {
+		if req.AllowedNamespaces != nil {
+			return nil, errStatus(http.StatusBadRequest, "allowed_namespaces applies to k8s_sat sources only")
+		}
+		return nil, nil
+	}
+	if len(req.AllowedNamespaces) > maxWorkloadAttesterAccounts {
+		return nil, errStatus(http.StatusBadRequest, "allowed_namespaces accepts at most 256 entries")
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, value := range req.AllowedNamespaces {
+		value = strings.TrimSpace(value)
+		if !kubernetesNamespacePattern.MatchString(value) {
+			return nil, errStatus(http.StatusBadRequest, "allowed_namespaces must contain Kubernetes namespace names")
+		}
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	return out, nil
+}
 
 var (
 	awsAccountIDPattern        = regexp.MustCompile(`^[0-9]{12}$`)
@@ -852,8 +889,13 @@ func toWorkloadAttesterTrustSourceResponse(rec store.WorkloadAttesterTrustSource
 	if accounts == nil {
 		accounts = []string{}
 	}
+	namespaces := rec.AllowedNamespaces
+	if namespaces == nil {
+		namespaces = []string{}
+	}
 	out := workloadAttesterTrustSourceResponse{
-		ID: rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
+		AllowedNamespaces: namespaces,
+		ID:                rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
 		Issuer: rec.Issuer, Audience: rec.Audience, JWKS: jwks, RootCertsPEM: roots,
 		ExpectedNonceBase64: rec.ExpectedNonceBase64, Enabled: rec.Enabled,
 		ConfiguredEnabled:  rec.ConfiguredEnabled,

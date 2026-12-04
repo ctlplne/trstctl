@@ -393,7 +393,12 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if err != nil {
 			return nil, fmt.Errorf("trust source %s jwks: %w", source.ID, err)
 		}
-		return &k8ssat.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience}, nil
+		namespaces := make(map[string]bool, len(source.AllowedNamespaces))
+		for _, ns := range source.AllowedNamespaces {
+			namespaces[ns] = true
+		}
+		return &k8ssat.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience,
+			AllowedNamespaces: namespaces}, nil
 	case "gcp_iit":
 		jwks, err := crypto.ParseJWKS(source.JWKS)
 		if err != nil {

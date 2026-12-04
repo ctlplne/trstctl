@@ -25,3 +25,25 @@ func TestC0066JWTTrustSourcesRequireAudience(t *testing.T) {
 		}
 	}
 }
+
+// TestC0066AllowedNamespacesValidated proves a k8s_sat source accepts only
+// Kubernetes namespace names and that other methods refuse the field.
+func TestC0066AllowedNamespacesValidated(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  workloadAttesterTrustSourceRequest
+		want []string
+		ok   bool
+	}{
+		{"valid, de-duplicated", workloadAttesterTrustSourceRequest{Method: "k8s_sat", AllowedNamespaces: []string{"prod", " prod ", "team-a"}}, []string{"prod", "team-a"}, true},
+		{"unset", workloadAttesterTrustSourceRequest{Method: "k8s_sat"}, nil, true},
+		{"upper case", workloadAttesterTrustSourceRequest{Method: "k8s_sat", AllowedNamespaces: []string{"Prod"}}, nil, false},
+		{"wildcard", workloadAttesterTrustSourceRequest{Method: "k8s_sat", AllowedNamespaces: []string{"*"}}, nil, false},
+		{"wrong method", workloadAttesterTrustSourceRequest{Method: "github_oidc", AllowedNamespaces: []string{"prod"}}, nil, false},
+	} {
+		got, err := normalizeWorkloadAttesterNamespaces(tc.req)
+		if (err == nil) != tc.ok || len(got) != len(tc.want) {
+			t.Errorf("%s: got %v err %v, want %v ok=%v", tc.name, got, err, tc.want, tc.ok)
+		}
+	}
+}

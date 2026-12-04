@@ -46,7 +46,9 @@ type WorkloadAttesterTrustSource struct {
 	AllowedRepositoryIDs []string
 	// AllowedAccounts binds a provider-wide cloud signing root to the tenant's own
 	// AWS accounts, Google Cloud projects or Azure subscriptions.
-	AllowedAccounts     []string
+	AllowedAccounts []string
+	// AllowedNamespaces restricts a k8s_sat source to these namespaces (C0066).
+	AllowedNamespaces   []string
 	Enabled             bool
 	ConfiguredEnabled   bool
 	AdminReviewRequired bool
@@ -109,6 +111,9 @@ func (s *Store) ApplyWorkloadAttesterTrustSourceUpsertedTx(ctx context.Context, 
 	if len(ts.AllowedAccounts) == 0 {
 		ts.AllowedAccounts = nil
 	}
+	if len(ts.AllowedNamespaces) == 0 {
+		ts.AllowedNamespaces = nil
+	}
 	if ts.RotationVersion <= 0 {
 		ts.RotationVersion = 1
 	}
@@ -154,14 +159,14 @@ func (s *Store) ApplyWorkloadAttesterTrustSourceUpsertedTx(ctx context.Context, 
 		    (id, tenant_id, name, method, issuer, audience, jwks, root_certs_pem,
 		     expected_nonce_base64, enabled, rotation_version, created_at, updated_at,
 	     self_authenticating, allowed_owners, allowed_owner_ids, allowed_repository_ids,
-	     admin_review_required, allowed_accounts)
+	     admin_review_required, allowed_accounts, allowed_namespaces)
 		 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8,
-	         $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+	         $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		 ON CONFLICT (id) DO NOTHING`,
 		ts.ID, ts.TenantID, ts.Name, ts.Method, ts.Issuer, ts.Audience, jsonbOrEmpty(ts.JWKS),
 		ts.RootCertsPEM, ts.ExpectedNonceBase64, ts.Enabled, ts.RotationVersion, ts.CreatedAt, ts.UpdatedAt,
 		ts.SelfAuthenticating, ts.AllowedOwners, ts.AllowedOwnerIDs, ts.AllowedRepositoryIDs,
-		ts.AdminReviewRequired, ts.AllowedAccounts)
+		ts.AdminReviewRequired, ts.AllowedAccounts, ts.AllowedNamespaces)
 	if err != nil {
 		return err
 	}
@@ -178,13 +183,13 @@ func (s *Store) ApplyWorkloadAttesterTrustSourceUpsertedTx(ctx context.Context, 
 		     enabled = $10, rotation_version = GREATEST(rotation_version, $11),
 		     updated_at = $12, self_authenticating = $13, allowed_owners = $14,
 	     allowed_owner_ids = $15, allowed_repository_ids = $16,
-	     admin_review_required = $17, allowed_accounts = $18,
+	     admin_review_required = $17, allowed_accounts = $18, allowed_namespaces = $19,
 		     revoked_at = NULL, revoked_reason = ''
 		 WHERE id = $1::uuid AND tenant_id = $2::uuid`,
 		ts.ID, ts.TenantID, ts.Name, ts.Method, ts.Issuer, ts.Audience, jsonbOrEmpty(ts.JWKS),
 		ts.RootCertsPEM, ts.ExpectedNonceBase64, ts.Enabled, ts.RotationVersion, ts.UpdatedAt,
 		ts.SelfAuthenticating, ts.AllowedOwners, ts.AllowedOwnerIDs, ts.AllowedRepositoryIDs,
-		ts.AdminReviewRequired, ts.AllowedAccounts)
+		ts.AdminReviewRequired, ts.AllowedAccounts, ts.AllowedNamespaces)
 	if err != nil {
 		return err
 	}
@@ -205,7 +210,7 @@ func (s *Store) GetWorkloadAttesterTrustSourceByName(ctx context.Context, tenant
 			        root_certs_pem, expected_nonce_base64, enabled, revoked_at, revoked_reason,
 			        rotation_version, last_rotated_at, created_at, updated_at,
 		        self_authenticating, allowed_owners, allowed_owner_ids, allowed_repository_ids,
-		        allowed_accounts, admin_review_required
+		        allowed_accounts, allowed_namespaces, admin_review_required
 			   FROM workload_attester_trust_sources
 			  WHERE tenant_id = $1 AND lower(name) = lower($2)`,
 			tenantID, strings.TrimSpace(name)), &out)
@@ -325,7 +330,7 @@ func (s *Store) GetWorkloadAttesterTrustSource(ctx context.Context, tenantID, id
 			        root_certs_pem, expected_nonce_base64, enabled, revoked_at, revoked_reason,
 			        rotation_version, last_rotated_at, created_at, updated_at,
 		        self_authenticating, allowed_owners, allowed_owner_ids, allowed_repository_ids,
-		        allowed_accounts, admin_review_required
+		        allowed_accounts, allowed_namespaces, admin_review_required
 			   FROM workload_attester_trust_sources
 			  WHERE tenant_id = $1 AND id = $2`,
 			tenantID, id), &out)
@@ -350,7 +355,7 @@ func (s *Store) GetEffectiveWorkloadAttesterTrustSource(ctx context.Context, ten
 			             THEN false ELSE trust.enabled END,
 			        trust.revoked_at, trust.revoked_reason, trust.rotation_version,
 			        trust.last_rotated_at, trust.created_at, trust.updated_at,
-		        trust.self_authenticating, trust.allowed_owners, trust.allowed_owner_ids, trust.allowed_repository_ids, trust.allowed_accounts,
+		        trust.self_authenticating, trust.allowed_owners, trust.allowed_owner_ids, trust.allowed_repository_ids, trust.allowed_accounts, trust.allowed_namespaces,
 		        trust.enabled,
 		        trust.admin_review_required,
 			        COALESCE(command.status='pending', false)
@@ -380,7 +385,7 @@ func (s *Store) ListEnabledWorkloadAttesterTrustSources(ctx context.Context, ten
 			        root_certs_pem, expected_nonce_base64, enabled, revoked_at, revoked_reason,
 			        rotation_version, last_rotated_at, created_at, updated_at,
 		        self_authenticating, allowed_owners, allowed_owner_ids, allowed_repository_ids,
-		        allowed_accounts, admin_review_required
+		        allowed_accounts, allowed_namespaces, admin_review_required
 			   FROM workload_attester_trust_sources AS trust
 		  WHERE trust.tenant_id = $1 AND trust.method = $2 AND trust.enabled = true
 		    AND NOT trust.admin_review_required
@@ -417,7 +422,7 @@ func (s *Store) listWorkloadAttesterTrustSources(ctx context.Context, tenantID, 
 		                 THEN false ELSE trust.enabled END,
 		               trust.revoked_at, trust.revoked_reason,
 		               trust.rotation_version, trust.last_rotated_at, trust.created_at, trust.updated_at,
-		               trust.self_authenticating, trust.allowed_owners, trust.allowed_owner_ids, trust.allowed_repository_ids, trust.allowed_accounts,
+		               trust.self_authenticating, trust.allowed_owners, trust.allowed_owner_ids, trust.allowed_repository_ids, trust.allowed_accounts, trust.allowed_namespaces,
 		               trust.enabled,
 		               trust.admin_review_required,
 		               EXISTS (SELECT 1 FROM workload_attester_trust_commands AS pending
@@ -453,7 +458,7 @@ func scanWorkloadAttesterTrustSource(row pgx.Row, ts *WorkloadAttesterTrustSourc
 		&ts.JWKS, &ts.RootCertsPEM, &ts.ExpectedNonceBase64, &ts.Enabled, &ts.RevokedAt,
 		&ts.RevokedReason, &ts.RotationVersion, &ts.LastRotatedAt, &ts.CreatedAt, &ts.UpdatedAt,
 		&ts.SelfAuthenticating, &ts.AllowedOwners, &ts.AllowedOwnerIDs, &ts.AllowedRepositoryIDs,
-		&ts.AllowedAccounts, &ts.AdminReviewRequired)
+		&ts.AllowedAccounts, &ts.AllowedNamespaces, &ts.AdminReviewRequired)
 	if err == nil {
 		ts.ConfiguredEnabled = ts.Enabled
 	}
@@ -465,7 +470,7 @@ func scanEffectiveWorkloadAttesterTrustSource(row pgx.Row, ts *WorkloadAttesterT
 		&ts.JWKS, &ts.RootCertsPEM, &ts.ExpectedNonceBase64, &ts.Enabled, &ts.RevokedAt,
 		&ts.RevokedReason, &ts.RotationVersion, &ts.LastRotatedAt, &ts.CreatedAt,
 		&ts.UpdatedAt, &ts.SelfAuthenticating, &ts.AllowedOwners, &ts.AllowedOwnerIDs,
-		&ts.AllowedRepositoryIDs, &ts.AllowedAccounts, &ts.ConfiguredEnabled, &ts.AdminReviewRequired, &ts.AuthorityPending)
+		&ts.AllowedRepositoryIDs, &ts.AllowedAccounts, &ts.AllowedNamespaces, &ts.ConfiguredEnabled, &ts.AdminReviewRequired, &ts.AuthorityPending)
 }
 
 // WorkloadAttesterTrustEventStaleTx reports whether a trust-source event is

@@ -1108,6 +1108,13 @@ A cloud source saved before this rule has no list. It reads back with
 `account_binding_required: true` and verifies no proof until an issuer
 administrator replaces it with `PUT` and an `allowed_accounts` list.
 
+### Kubernetes namespaces
+
+A `k8s_sat` trust source can also name the namespaces it serves in
+`allowed_namespaces` (Kubernetes namespace names, at most 256). A service-account
+token from any other namespace is refused. Leave it empty to accept any namespace of
+the cluster the issuer and audience name.
+
 ### GitHub OIDC trust pins
 
 Every `github_oidc` source needs an immutable pin: at least one owner ID or
