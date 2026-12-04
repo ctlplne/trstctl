@@ -122,7 +122,9 @@ func parseAbsolute(base string) (*url.URL, error) {
 	switch strings.ToLower(u.Scheme) {
 	case "https":
 	case "http":
-		if ip := net.ParseIP(u.Hostname()); !(u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()) {
+		ip := net.ParseIP(u.Hostname())
+		loopback := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+		if !loopback {
 			return nil, fmt.Errorf("mdm: base URL must use https")
 		}
 	default:
