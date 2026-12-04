@@ -1095,17 +1095,26 @@ func (sp *ServiceProvider) validateRequestID(response Response, possibleRequestI
 }
 
 func (sp *ServiceProvider) parseEncryptedAssertion(encryptedAssertionEl *etree.Element, possibleRequestIDs []string, now time.Time, signatureRequirement signatureRequirement) (*Assertion, error) {
-	assertionEl, err := sp.decryptElement(encryptedAssertionEl)
+	// AES-CBC carries no integrity check, so it is decrypted only after the
+	// enclosing Response (or ArtifactResponse) signature has been verified;
+	// signatureNotRequired here means exactly that. AES-GCM authenticates itself.
+	assertionEl, err := sp.decryptElement(encryptedAssertionEl, signatureRequirement == signatureNotRequired)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decrypt EncryptedAssertion: %v", err)
 	}
 	return sp.parseAssertion(assertionEl, possibleRequestIDs, now, signatureRequirement)
 }
 
-func (sp *ServiceProvider) decryptElement(encryptedEl *etree.Element) (*etree.Element, error) {
+func (sp *ServiceProvider) decryptElement(encryptedEl *etree.Element, outerSignatureVerified bool) (*etree.Element, error) {
 	encryptedDataEl, err := findOneChild(encryptedEl, "http://www.w3.org/2001/04/xmlenc#", "EncryptedData")
 	if err != nil {
 		return nil, err
+	}
+	if !outerSignatureVerified {
+		// Refuse before any private-key operation.
+		if m := encryptedDataEl.FindElement("./EncryptionMethod"); m != nil && strings.HasSuffix(m.SelectAttrValue("Algorithm", ""), "-cbc") {
+			return nil, fmt.Errorf("CBC content encryption requires a verified Response signature")
+		}
 	}
 
 	var key interface{} = sp.Key
