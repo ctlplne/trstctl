@@ -276,3 +276,61 @@ func TestN0068LegacyOversizedScopeStillLoads(t *testing.T) {
 		t.Fatal("new oversized scope accepted next to a legacy one")
 	}
 }
+
+// N0068: one tenant's floor raises do not grow the signer-wide file without
+// bound, and trimming its journal leaves another tenant's receipts alone.
+func TestN0068JournalIsBoundedPerTenant(t *testing.T) {
+	dir := t.TempDir()
+	store := delegation.NewDurableScopeStore(dir)
+	sign := durableTestSigner(t)
+	const busy = "11111111-1111-1111-1111-111111111111"
+	const quiet = "22222222-2222-2222-2222-222222222222"
+	quietRoot := delegation.Command{TenantID: quiet, OperationID: "quiet-root", Kind: "scope", ScopeID: "root", EpochFloor: 1}
+	quietFirst, err := store.Apply(quietRoot, sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Apply(delegation.Command{TenantID: busy, OperationID: "root", Kind: "scope", ScopeID: "root", EpochFloor: 1}, sign); err != nil {
+		t.Fatal(err)
+	}
+	total := delegation.MaxJournalPerTenant + 40
+	for i := 0; i < total; i++ {
+		cmd := delegation.Command{TenantID: busy, OperationID: fmt.Sprintf("raise-%d", i), Kind: "floor", ScopeID: "root", EpochFloor: uint64(i + 2)}
+		if _, err := store.Apply(cmd, sign); err != nil {
+			t.Fatalf("raise %d: %v", i, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "pcas-delegation-scopes-v2.json")) // #nosec G304 -- the test's own temp directory (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Operations map[string]json.RawMessage `json:"operations"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := len(state.Operations), delegation.MaxJournalPerTenant+1; got != want {
+		t.Fatalf("journal holds %d operations, want %d (the busy tenant's cap plus the quiet tenant's one)", got, want)
+	}
+	// A restart loads the trimmed file, still answers the quiet tenant's retry
+	// with its original receipt, and keeps the busy tenant's floor.
+	reopened := delegation.NewDurableScopeStore(dir)
+	again, err := reopened.Apply(quietRoot, sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(quietFirst)
+	b, _ := json.Marshal(again)
+	if !bytes.Equal(a, b) {
+		t.Fatal("the quiet tenant's retry lost its original receipt")
+	}
+	// A retry of a command whose receipt was trimmed is judged against the
+	// current state and cannot lower the floor.
+	if _, err := reopened.Apply(delegation.Command{TenantID: busy, OperationID: "raise-0", Kind: "floor", ScopeID: "root", EpochFloor: 2}, sign); err == nil {
+		t.Fatal("a trimmed floor command lowered the floor on retry")
+	}
+	if _, err := reopened.CheckAndBind(busy, "root", uint64(total)); err == nil {
+		t.Fatal("a mint below the floor passed after the journal was trimmed")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -69,6 +70,9 @@ type persistedScope struct {
 type persistedOperation struct {
 	Digest  string  `json:"digest"`
 	Receipt Receipt `json:"receipt"`
+	// Seq orders a tenant's journal so the oldest entries can be dropped
+	// (N0068). Entries written before it existed carry zero and go first.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 type durableScopes struct {
@@ -81,6 +85,11 @@ const (
 	MaxScopeIDLen = 128
 	// MaxScopesPerTenant bounds the scopes one tenant can create in the signer.
 	MaxScopesPerTenant = 1024
+	// MaxJournalPerTenant bounds the applied-operation receipts kept for one
+	// tenant (N0068). The journal only answers a retry of a recent command with
+	// its original receipt; a retry older than this is evaluated as a new
+	// command against the current scope state, which never loosens a floor.
+	MaxJournalPerTenant = 256
 )
 
 // ValidateScopeID refuses a scope or parent ID that is empty, longer than
@@ -113,8 +122,9 @@ type DurableScopeStore struct {
 	loadMu sync.Mutex  // serializes the one-time load
 	loaded atomic.Bool // set after ops and the index are populated
 
-	applyMu sync.Mutex // serializes Apply; guards ops
+	applyMu sync.Mutex // serializes Apply; guards ops and nextSeq
 	ops     map[string]persistedOperation
+	nextSeq uint64
 
 	idxMu  sync.RWMutex // guards scopes, trees and counts; held briefly, never across I/O
 	scopes map[string]persistedScope
@@ -153,6 +163,12 @@ func (s *DurableScopeStore) Load() error {
 		counts[sc.TenantID]++
 	}
 	s.ops = state.Operations
+	s.nextSeq = 1
+	for _, op := range s.ops {
+		if op.Seq >= s.nextSeq {
+			s.nextSeq = op.Seq + 1
+		}
+	}
 	s.idxMu.Lock()
 	s.scopes, s.trees, s.counts = scopes, trees, counts
 	s.idxMu.Unlock()
@@ -261,7 +277,8 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 	}
 	// Persist first, then publish to memory. ops is applyMu-owned, so the
 	// temporary insert is invisible to readers and is undone if the save fails.
-	s.ops[opKey] = persistedOperation{Digest: digestHex, Receipt: receipt}
+	s.ops[opKey] = persistedOperation{Digest: digestHex, Receipt: receipt, Seq: s.nextSeq}
+	dropped := s.compactJournalLocked(cmd.TenantID)
 	s.idxMu.RLock()
 	snapshot := make([]persistedScope, 0, len(s.scopes)+1)
 	for k, sc := range s.scopes {
@@ -273,8 +290,12 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 	snapshot = append(snapshot, next)
 	if err := s.saveLocked(durableScopes{Scopes: snapshot, Operations: s.ops}); err != nil {
 		delete(s.ops, opKey)
+		for k, op := range dropped {
+			s.ops[k] = op
+		}
 		return Receipt{}, err
 	}
+	s.nextSeq++
 	s.idxMu.Lock()
 	s.scopes[key] = next
 	if s.trees[cmd.TenantID] == nil {
@@ -286,6 +307,35 @@ func (s *DurableScopeStore) Apply(cmd Command, sign func(string, []byte) ([]byte
 	}
 	s.idxMu.Unlock()
 	return receipt, nil
+}
+
+// compactJournalLocked drops the tenant's oldest journal entries beyond
+// MaxJournalPerTenant and returns what it dropped, so a failed save can put
+// them back. One tenant's volume never touches another tenant's entries.
+func (s *DurableScopeStore) compactJournalLocked(tenantID string) map[string]persistedOperation {
+	prefix := tenantID + "\x00"
+	var keys []string
+	for k := range s.ops {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) <= MaxJournalPerTenant {
+		return nil
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := s.ops[keys[i]], s.ops[keys[j]]
+		if a.Seq != b.Seq {
+			return a.Seq < b.Seq
+		}
+		return keys[i] < keys[j]
+	})
+	dropped := map[string]persistedOperation{}
+	for _, k := range keys[:len(keys)-MaxJournalPerTenant] {
+		dropped[k] = s.ops[k]
+		delete(s.ops, k)
+	}
+	return dropped
 }
 
 // CheckAndBind answers from the in-memory tenant tree. After the one-time load
