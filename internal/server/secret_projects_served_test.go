@@ -39,8 +39,10 @@ func TestServedSecretsWorkspaceKeepsRestrictedEnvironmentsToMembersA235(t *testi
 	}
 	cliRun := func(token string, args ...string) (int, string) {
 		var stdout, stderr bytes.Buffer
-		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--token", token, "--tenant", h.tenant}, args...),
-			cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr)
+		// The token travels in the environment, as the CLI recommends; --token
+		// would add its warning to the captured output.
+		code := cli.Run(t.Context(), append([]string{"--server", h.ts.URL, "--tenant", h.tenant}, args...),
+			cli.Env{HTTPClient: h.ts.Client(), Token: token}, nil, &stdout, &stderr)
 		return code, stdout.String() + stderr.String()
 	}
 	if code, out := cliRun(teamA, "secrets", "projects", "create", "-f", write("p.json",
@@ -189,7 +191,11 @@ func TestServedSecretsWorkspaceKeepsRestrictedEnvironmentsToMembersA235(t *testi
 		`{"slug":"billing","owner_id":"`+owner.ID+`","environments":[{"slug":"prod","restricted":true}]}`)); code != 0 {
 		t.Fatalf("create billing: %s", out)
 	}
-	code, text := cliRun(admin, "secrets", "projects", "show", "billing")
+	// C0383: the owner's name and the owner's other resources are shown to a
+	// caller who may read owners, certificates and identities.
+	steward := seedScopedTokenSubject(t, h.store, h.tenant, "secrets-steward", "access:write", "secrets:read",
+		"owners:read", "certs:read", "identities:read")
+	code, text := cliRun(steward, "secrets", "projects", "show", "billing")
 	var billing struct {
 		Owner          string `json:"owner"`
 		OwnerResources *struct {

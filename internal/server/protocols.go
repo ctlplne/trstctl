@@ -576,12 +576,49 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 		URIs:           csrInfo.URIs,
 		Protocol:       protocolName,
 	}
+	if len(prof.AllowedDNSSuffixes) > 0 {
+		// C0461: the profile's suffix match is not a syntax check. A DNS identity
+		// under a suffix-constrained profile must be a plain hostname.
+		for _, name := range preq.DNSNames {
+			if !hostnameSyntaxOK(name) {
+				verr := fmt.Errorf("server: DNS name %q is not a valid hostname", name)
+				p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
+				return crypto.LeafProfile{}, 0, verr
+			}
+		}
+	}
 	if verr := prof.Validate(preq); verr != nil {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
 		return crypto.LeafProfile{}, 0, verr
 	}
 	p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "allow", "")
 	return tenantBoundPlatformRevocationProfile(leafProfileForCertificateProfile(p.leafProfile, prof, requestedEKUs), tenantID), ttl, nil
+}
+
+// hostnameSyntaxOK reports whether name is a dot-separated sequence of LDH labels
+// (letters, digits, hyphen; 1-63 bytes; no leading or trailing hyphen), allowing
+// one leading "*" label, within 253 bytes.
+func hostnameSyntaxOK(name string) bool {
+	name = strings.TrimSuffix(name, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	for i, label := range labels {
+		if i == 0 && label == "*" && len(labels) > 1 {
+			continue
+		}
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for j := 0; j < len(label); j++ {
+			c := label[j]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // protocolDNSNames is what a protocol CSR asks for as DNS names: its DNS SANs,

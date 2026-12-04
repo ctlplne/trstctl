@@ -30,7 +30,7 @@ func TestSignedTicketResultStaysRetryableUntilProjectionSucceeds(t *testing.T) {
 		"/api/v1/issuance-requests/intake-schedule", token, "ticket-result-config", map[string]any{
 			"system": "servicenow", "instance_url": "https://servicenow.internal.example",
 			"token_ref": servedTicketIntakeTokenRef, "sn_table": "incident",
-			"subject_field": "u_subject", "profile_field": "u_profile",
+			"subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 			"interval_seconds": 3600, "enabled": true,
 		})
 	if status != http.StatusOK {
@@ -52,7 +52,7 @@ func TestSignedTicketResultStaysRetryableUntilProjectionSucceeds(t *testing.T) {
 		"/api/v1/issuance-requests/intake-schedule", token, "ticket-result-config-2", map[string]any{
 			"system": "servicenow", "instance_url": "https://servicenow.internal.example",
 			"token_ref": servedTicketIntakeTokenRef, "sn_table": "sc_req_item",
-			"subject_field": "u_subject", "profile_field": "u_profile",
+			"subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 			"interval_seconds": 3600, "enabled": true,
 		})
 	if status != http.StatusConflict {
@@ -81,7 +81,7 @@ func TestSignedTicketResultStaysRetryableUntilProjectionSucceeds(t *testing.T) {
 	reportBytes, err := json.Marshal(ticketintake.SyncReport{
 		System: intent.System, SweepID: intent.SweepID, Cursor: intent.Cursor,
 		ObservedAt: time.Now().UTC(), SourceRefs: []string{"tick-77"},
-		Tickets:   []ticketintake.Ticket{{SourceRef: "tick-77", Subject: "api.example.test", Profile: "tls-server", Requester: "Dana Ops"}},
+		Tickets:   []ticketintake.Ticket{{SourceRef: "tick-77", Subject: "api.example.test", Profile: "tls-server", Requester: "Dana Ops", RequesterEmail: "dana.ops@example.test"}},
 		ReadCount: 1, ExpectedCount: &expected, Complete: true,
 	})
 	if err != nil {

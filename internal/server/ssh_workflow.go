@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"sort"
@@ -43,15 +44,15 @@ func (s *Server) SSHStatus(ctx context.Context, tenantID string) (api.SSHStatus,
 		return api.SSHStatus{}, err
 	}
 	if err := sp.syncRevocations(ctx, false); err != nil {
-		return api.SSHStatus{}, fmt.Errorf("%w: the revocation list cannot be brought up to date: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHStatus{}, sshWorkflowUnavailable("the revocation list cannot be brought up to date", err)
 	}
 	key, err := sp.AuthorityKey()
 	if err != nil {
-		return api.SSHStatus{}, fmt.Errorf("%w: authority key unavailable: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHStatus{}, sshWorkflowUnavailable("authority key unavailable", err)
 	}
 	attestors, err := s.sshWorkflowAttestorMethods(ctx, tenantID)
 	if err != nil {
-		return api.SSHStatus{}, fmt.Errorf("%w: list attester trust sources: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHStatus{}, sshWorkflowUnavailable("list attester trust sources", err)
 	}
 	return api.SSHStatus{
 		Served:       true,
@@ -367,7 +368,7 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 
 	authorityKey, err := sp.AuthorityKey()
 	if err != nil {
-		return normalizedSSHCertificate{}, nil, fmt.Errorf("%w: authority key unavailable: %v", api.ErrSSHWorkflowUnavailable, err)
+		return normalizedSSHCertificate{}, nil, sshWorkflowUnavailable("authority key unavailable", err)
 	}
 	authorityInfo, err := sshkeys.ParsePublicKey(authorityKey)
 	if err != nil {
@@ -536,7 +537,7 @@ func (s *Server) normalizeAttestedSSHUserCert(ctx context.Context, tenantID stri
 	plan.approver = actor.Subject
 	plan.supportedMethods, err = s.sshWorkflowAttestorMethods(ctx, tenantID)
 	if err != nil {
-		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: list attester trust sources: %v", api.ErrSSHWorkflowUnavailable, err)
+		return normalizedAttestedSSHUserCert{}, sshWorkflowUnavailable("list attester trust sources", err)
 	}
 
 	method := strings.TrimSpace(req.Method)
@@ -546,7 +547,7 @@ func (s *Server) normalizeAttestedSSHUserCert(ctx context.Context, tenantID stri
 	} else {
 		plan.attestors, err = s.attestedIssuance.attestorsForMethod(ctx, tenantID, method)
 		if err != nil {
-			return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: list attester trust sources: %v", api.ErrSSHWorkflowUnavailable, err)
+			return normalizedAttestedSSHUserCert{}, sshWorkflowUnavailable("list attester trust sources", err)
 		}
 		if len(plan.attestors) == 0 {
 			plan.blockers = append(plan.blockers, fmt.Sprintf("Attestation method %q is not configured for this tenant.", method))
@@ -622,7 +623,7 @@ func (s *Server) normalizeAttestedSSHUserCert(ctx context.Context, tenantID stri
 
 	authorityKey, err := sp.AuthorityKey()
 	if err != nil {
-		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: authority key unavailable: %v", api.ErrSSHWorkflowUnavailable, err)
+		return normalizedAttestedSSHUserCert{}, sshWorkflowUnavailable("authority key unavailable", err)
 	}
 	authorityInfo, err := sshkeys.ParsePublicKey(authorityKey)
 	if err != nil {
@@ -783,7 +784,7 @@ func (s *Server) RevokeSSHCertificate(ctx context.Context, tenantID, idempotency
 		return api.SSHStatus{}, err
 	}
 	if err := sp.syncRevocations(ctx, true); err != nil {
-		return api.SSHStatus{}, fmt.Errorf("%w: the revocation is recorded and will be listed once the event log is readable: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHStatus{}, sshWorkflowUnavailable("the revocation is recorded and will be listed once the event log is readable", err)
 	}
 	return s.SSHStatus(ctx, tenantID)
 }
@@ -850,7 +851,7 @@ func (s *Server) sshWorkflowAttestorMethods(ctx context.Context, tenantID string
 	if s.attestedIssuance.store != nil {
 		sources, err := s.attestedIssuance.store.ListWorkloadAttesterTrustSources(ctx, tenantID)
 		if err != nil {
-			return nil, err
+			return nil, sshWorkflowUnavailable("list attester trust sources", err)
 		}
 		for _, source := range sources {
 			if source.Enabled && !source.RequiresImmutableGitHubPin() && !source.RequiresAccountBinding() && strings.TrimSpace(source.Method) != "" {
@@ -906,4 +907,26 @@ func (s *Server) SSHFleetInventory(ctx context.Context, tenantID string) ([]api.
 		})
 	}
 	return out, nil
+}
+
+// sshWorkflowCause is an unavailable-workflow error whose text is the sentinel
+// plus a fixed operator hint. The lower-level cause stays reachable through
+// errors.Is/As and the server log, but never reaches the HTTP problem detail
+// (C0475).
+type sshWorkflowCause struct {
+	hint  string
+	cause error
+}
+
+func (e sshWorkflowCause) Error() string {
+	return api.ErrSSHWorkflowUnavailable.Error() + ": " + e.hint
+}
+
+func (e sshWorkflowCause) Unwrap() []error { return []error{api.ErrSSHWorkflowUnavailable, e.cause} }
+
+func sshWorkflowUnavailable(hint string, cause error) error {
+	if cause != nil {
+		slog.Warn("ssh workflow unavailable", "hint", hint, "error", cause.Error())
+	}
+	return sshWorkflowCause{hint: hint, cause: cause}
 }

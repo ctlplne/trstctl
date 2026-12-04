@@ -33,7 +33,7 @@ func TestServedSignInCollectionWaitsForTrstctlsOwnRecordA274L1(t *testing.T) {
 	const settle = 4 * time.Second
 	h.srv.pam.signInSettle.Store(int64(settle))
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1-registrar", "access:read", "access:targets.write", "secrets:read")
 	watcher := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1-watcher", "discovery:read", "discovery:write")
 	// The account's current DSN: an earlier test in this process may have
 	// rotated its password, and the secret store holds what it is now.

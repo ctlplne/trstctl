@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -25,8 +26,12 @@ type breakglassReconciler struct {
 	caCertDER  []byte
 	publicDER  []byte
 	offlineKit *signing.OfflineBreakglassKit
-	store      *store.Store
-	log        *events.Log
+	// tenantID is breakglass.tenant_id. When set, reconciliation refuses every
+	// other tenant (C0399): version 0/1 bundles carry no tenant in their signed
+	// manifest, so the pin is the only tenant fence for them.
+	tenantID string
+	store    *store.Store
+	log      *events.Log
 }
 
 type breakglassOnlineIssuer struct {
@@ -81,6 +86,7 @@ func buildBreakglassReconciler(d Deps) (api.BreakglassReconciler, error) {
 		caCertDER:  append([]byte(nil), d.BreakglassCACertDER...),
 		publicDER:  append([]byte(nil), d.BreakglassPublicKeyDER...),
 		offlineKit: d.BreakglassOfflineKit,
+		tenantID:   strings.TrimSpace(d.BreakglassTenantID),
 		store:      d.Store,
 		log:        d.Log,
 	}, nil
@@ -102,6 +108,9 @@ func buildBreakglassIssuer(d Deps, reconciler api.BreakglassReconciler) (api.Bre
 func (r breakglassReconciler) ReconcileBreakglass(ctx context.Context, tenantID string, bundles []breakglass.Bundle) (int, error) {
 	if tenantID == "" {
 		return 0, errors.New("server: break-glass reconciliation requires tenant scope")
+	}
+	if r.tenantID != "" && r.tenantID != tenantID {
+		return 0, fmt.Errorf("%w: break-glass reconciliation is pinned to a different tenant", api.ErrBreakglassInvalidBundle)
 	}
 	for _, bundle := range bundles {
 		var err error

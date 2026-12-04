@@ -25,7 +25,7 @@ func TestServedEveryHealthCheckBetweenRunsExplainsItsSignInA274L1L1(t *testing.T
 	f := startGatewayFixture(t, gatewayFixtureOptions{vaulted: true})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1l1-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1l1-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274l1l1-registrar", "access:read", "access:targets.write", "secrets:read")
 	if status, _ := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/secrets/store/"+twoUserRole, custodian, nil); status != http.StatusOK {
 		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/secrets/store", custodian, "a274l1l1-seed",
 			map[string]any{"name": twoUserRole, "value": f.vaultDSN}); status != http.StatusCreated && status != http.StatusOK {

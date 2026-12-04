@@ -5,7 +5,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/sshkrl"
@@ -29,12 +28,12 @@ func (s *Server) SSHKRLFleet(ctx context.Context, tenantID string) (api.SSHKRLFl
 		return api.SSHKRLFleet{}, err
 	}
 	if err := sp.syncRevocations(ctx, false); err != nil {
-		return api.SSHKRLFleet{}, fmt.Errorf("%w: the revocation list cannot be brought up to date: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHKRLFleet{}, sshWorkflowUnavailable("the revocation list cannot be brought up to date", err)
 	}
 	served := sp.KRLBytes()
 	version, err := sshkrl.Version(served)
 	if err != nil {
-		return api.SSHKRLFleet{}, fmt.Errorf("%w: read the served KRL: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHKRLFleet{}, sshWorkflowUnavailable("read the served KRL", err)
 	}
 	out := api.SSHKRLFleet{
 		TenantID: tenantID, Hosts: []api.SSHKRLHost{},
@@ -46,13 +45,13 @@ func (s *Server) SSHKRLFleet(ctx context.Context, tenantID string) (api.SSHKRLFl
 	}
 	rows, err := s.store.ListAgentSSHKRLReceipts(ctx, tenantID, 0)
 	if err != nil {
-		return api.SSHKRLFleet{}, err
+		return api.SSHKRLFleet{}, sshWorkflowUnavailable("read agent KRL receipts", err)
 	}
 	now := time.Now().UTC()
 	for _, row := range rows {
 		var receipt sshkrlreceipt.Receipt
 		if err := json.Unmarshal(row.Receipt, &receipt); err != nil {
-			return api.SSHKRLFleet{}, fmt.Errorf("decode SSH KRL receipt of agent %s: %w", row.AgentID, err)
+			return api.SSHKRLFleet{}, sshWorkflowUnavailable("an agent KRL receipt is unreadable", err)
 		}
 		host := api.SSHKRLHost{
 			AgentID: row.AgentID, Agent: row.AgentName, Outcome: receipt.Outcome,
@@ -118,7 +117,7 @@ func (s *Server) SSHRevocationAdoption(ctx context.Context, tenantID string, eve
 		return api.SSHRevocationAdoption{}, err
 	}
 	if err := sp.syncRevocations(ctx, false); err != nil {
-		return api.SSHRevocationAdoption{}, fmt.Errorf("%w: the revocation list cannot be brought up to date: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHRevocationAdoption{}, sshWorkflowUnavailable("the revocation list cannot be brought up to date", err)
 	}
 	out := api.SSHRevocationAdoption{ListedIn: sp.revocationsListedIn(eventIDs), HostInstalledVersions: []uint64{}}
 	if s.store == nil {
@@ -126,12 +125,12 @@ func (s *Server) SSHRevocationAdoption(ctx context.Context, tenantID string, eve
 	}
 	rows, err := s.store.ListAgentSSHKRLReceipts(ctx, tenantID, 0)
 	if err != nil {
-		return api.SSHRevocationAdoption{}, err
+		return api.SSHRevocationAdoption{}, sshWorkflowUnavailable("read agent KRL receipts", err)
 	}
 	for _, row := range rows {
 		var receipt sshkrlreceipt.Receipt
 		if err := json.Unmarshal(row.Receipt, &receipt); err != nil {
-			return api.SSHRevocationAdoption{}, fmt.Errorf("decode SSH KRL receipt of agent %s: %w", row.AgentID, err)
+			return api.SSHRevocationAdoption{}, sshWorkflowUnavailable("an agent KRL receipt is unreadable", err)
 		}
 		if receipt.KRLTenantID != tenantID {
 			continue

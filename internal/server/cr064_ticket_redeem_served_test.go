@@ -40,7 +40,7 @@ func TestCR064TicketRelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	}, http.StatusCreated)
 	call(leaver, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", "cr064-ticket-schedule", map[string]any{
 		"system": "servicenow", "instance_url": "https://tickets.example.test", "token_ref": "secret://ticketvault/prod/token",
-		"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile",
+		"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 		"interval_seconds": 3600, "enabled": true,
 	}, http.StatusOK)
 	schedule, found, err := h.store.GetTicketIntakeSchedule(t.Context(), h.tenant, ticketintake.SystemServiceNow)
@@ -112,7 +112,7 @@ func TestCR064TicketRelayStopsAfterConfigurerLosesSecretRead(t *testing.T) {
 	}
 	call(admin, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", "cr064-ticket-reauthorize", map[string]any{
 		"system": "servicenow", "instance_url": "https://tickets.example.test", "token_ref": "secret://ticketvault/prod/token",
-		"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile",
+		"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 		"interval_seconds": 3600, "enabled": true,
 	}, http.StatusOK)
 	if err := redeem(); !errors.Is(err, credref.ErrReadAuthorityRevoked) {
@@ -206,7 +206,7 @@ func TestCR064TicketReauthorizationResumesAnIncompleteSweep(t *testing.T) {
 	}
 	configBody := map[string]any{
 		"system": "servicenow", "instance_url": "https://tickets.example.test", "token_ref": "secret://ticket/recovery-token",
-		"sn_table": "incident", "subject_field": "u_subject", "profile_field": "u_profile",
+		"sn_table": "incident", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by",
 		"interval_seconds": 3600, "enabled": true,
 	}
 	configure := func(token, key string) int {

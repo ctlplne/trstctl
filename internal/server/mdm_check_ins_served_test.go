@@ -203,6 +203,22 @@ func TestServedMDMDeviceCheckInBehindApprovalN9(t *testing.T) {
 		t.Fatalf("the check-in approval is not in the reviewer's list: %+v", pending.Items)
 	}
 	approve(ai, "n9-review-intune")
+	// C0559: the approval covers the schedule's route. Pointing the schedule at
+	// another MDM server after approval makes the approval unusable until the
+	// route is restored.
+	reroute := func(base, key string) {
+		t.Helper()
+		call(requester, http.MethodPut, "/api/v1/mdm/poll-schedule", key, map[string]any{
+			"mdm": mdm.MDMIntune, "base_url": base, "token_ref": "secret://n9-graph-token", "interval_seconds": 3600,
+			"enabled": true, "execution": "relay", "required_agent_id": agentRowID(h.tenant, h.agent),
+		}, http.StatusOK)
+	}
+	reroute(stand.URL+"/graph-other", "c0559-reroute")
+	execute(mdm.MDMIntune, intuneDevice, ai, "c0559-exec-rerouted", http.StatusConflict)
+	reroute(stand.URL+"/graph", "c0559-restore")
+	if got := mdmCalls(); len(got) != 0 {
+		t.Fatalf("the MDM was called through a changed schedule: %q", got)
+	}
 	// An approval for one device cannot check in another.
 	execute(mdm.MDMJamf, "417", ai, "n9-exec-wrong-device", http.StatusConflict)
 	var queued checkInView

@@ -861,7 +861,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		CACertFile:                      cfg.CA.CertFile, CAPublicCertFile: cfg.CA.PublicCertFile, LeafProfile: leafProfileFromConfig(cfg), TenantDNSNamespaces: cfg.CA.TenantDNSNamespaces, HierarchyRevocationBaseURL: cfg.CA.HierarchyRevocationBaseURL, CAHierarchyRequireRevocationPointers: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, CACeremonyMinApprovals: cfg.CA.CeremonyApprovalFloor(), CARolloverDraftBandMonths: cfg.CA.RolloverDraftBandMonths, APITokenMaxLifetime: apiTokenMaxLifetimeFromConfig(cfg), DefaultProfile: cfg.CA.DefaultProfile,
 		PolicyModule: cfg.CA.Policy.Module, EnablePolicyGate: cfg.CA.Policy.Enabled,
 		ABACModule: cfg.Auth.ABAC.Module, EnableABAC: cfg.Auth.ABAC.Enabled, ABACEnvironment: cfg.Auth.ABAC.Environment,
-		BreakglassCACertDER: breakglassCACertDER, BreakglassPublicKeyDER: breakglassPublicKeyDER, BreakglassOfflineKit: breakglassOfflineKit,
+		BreakglassCACertDER: breakglassCACertDER, BreakglassPublicKeyDER: breakglassPublicKeyDER, BreakglassOfflineKit: breakglassOfflineKit, BreakglassTenantID: cfg.Breakglass.TenantID,
 		BreakglassIssuer: breakglassIssuer, BreakglassCeremonies: breakglassCeremonies,
 		BreakglassRotation: breakglassRotation, BreakglassReconciler: breakglassReconciler,
 		RequireApproval: cfg.CA.Policy.RequireApproval, RequiredApprovals: cfg.CA.Policy.RequiredApprovals,

@@ -156,7 +156,7 @@ func TestServedAutoApprovalRecoversDecisionAndChecksOutA261(t *testing.T) {
 	const duplicateWindow = 100 * time.Millisecond
 	f := startGatewayFixture(t, gatewayFixtureOptions{vaulted: true, duplicateWindow: duplicateWindow, autoApprovalAlone: true})
 	h := f.h
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a261-auto-recovery-admin", "access:read", "access:write", "access:approve", "access:targets.write")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a261-auto-recovery-admin", "access:read", "access:write", "access:approve", "access:targets.write", "secrets:read")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a261-auto-recovery-user", "access:read", "access:sessions.open")
 	ruleID := uuid.NewString()
 	a261CleanupRule(t, h, admin, ruleID)

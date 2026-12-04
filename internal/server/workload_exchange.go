@@ -31,13 +31,23 @@ type workloadExchange struct {
 	jwtKeys     *workloadJWTKeyRing
 }
 
+// canonicalExchangeTenant is the hyphenated lower-case spelling of a tenant UUID
+// (C0512), so alias spellings (upper case, hyphen-less) name the same tenant.
+// Anything that is not a UUID comes back unchanged.
+func canonicalExchangeTenant(raw string) string {
+	if id, err := uuid.Parse(raw); err == nil {
+		return id.String()
+	}
+	return raw
+}
+
 // exchangeFor is the exchange serving tenantID, or nil.
 func (s *Server) exchangeFor(tenantID string) *workloadExchange {
 	sp := s.spiffeForExchange()
 	if sp == nil || tenantID == "" {
 		return nil
 	}
-	if tenantID == sp.tenantID {
+	if canonicalExchangeTenant(tenantID) == canonicalExchangeTenant(sp.tenantID) {
 		return &workloadExchange{tenantID: sp.tenantID, trustDomain: sp.trustDomain, issuer: sp.issuer, jwtKeys: sp.jwtKeys}
 	}
 	if ex := sp.exchanges[strings.ToLower(tenantID)]; ex != nil {

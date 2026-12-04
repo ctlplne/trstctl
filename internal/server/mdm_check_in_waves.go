@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -76,6 +77,7 @@ func (s *Server) RequestMDMCheckInWaveApproval(ctx context.Context, tenantID, re
 		refs = append(refs, "mdm-device:"+provider+":"+d.MDMDeviceID)
 		views = append(views, api.MDMCheckInWaveDevice{DeviceID: d.MDMDeviceID, DeviceName: d.DeviceName})
 	}
+	refs = append(refs, mdmScheduleEvidenceRef(sched))
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "mdm_check_in_wave", ResourceID: mdmCheckInWaveResourceID(provider, deviceIDs),
 		ResourceName: fmt.Sprintf("%s check-in wave of %d devices", provider, len(deviceIDs)),
@@ -120,6 +122,9 @@ func (s *Server) QueueMDMCheckInWave(ctx context.Context, tenantID, requester, p
 		return existing, nil
 	} else if !errors.Is(err, store.ErrMDMCheckInWaveNotFound) {
 		return store.MDMCheckInWave{}, err
+	}
+	if !slices.Contains(request.EvidenceRefs, mdmScheduleEvidenceRef(sched)) {
+		return store.MDMCheckInWave{}, store.ErrApprovalDigestMismatch // the schedule changed after approval
 	}
 	devices, err := s.mdmCheckInWaveDevices(ctx, tenantID, provider, deviceIDs)
 	if err != nil {

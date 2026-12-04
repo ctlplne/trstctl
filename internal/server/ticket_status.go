@@ -177,6 +177,14 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 		// attributed to its own table and number.
 		if _, err := a.orch.DecideIssuanceRequestFromTicket(ctx, tenantID, request.ID, to,
 			"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" was "+verb+" in ServiceNow"); err != nil {
+			if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
+				// C0480: one ticket's separation-of-duties refusal must not stall
+				// the other tickets in the same status report.
+				if a.logger != nil {
+					a.logger.Warn("ticket status: request left waiting, requester cannot decide", slog.String("tenant_id", tenantID), slog.String("request_id", request.ID))
+				}
+				continue
+			}
 			return err
 		}
 	}

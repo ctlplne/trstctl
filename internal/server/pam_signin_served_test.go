@@ -336,7 +336,7 @@ func TestServedBypassDetectionOnADatabaseA274(t *testing.T) {
 	// waits before judging one is proven by A274-L1's test.
 	h.srv.pam.signInSettle.Store(int64(time.Millisecond))
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a274-db-secrets", "secrets:read", "secrets:write")
-	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274-db-registrar", "access:read", "access:targets.write")
+	registrar := seedScopedTokenSubject(t, h.store, h.tenant, "a274-db-registrar", "access:read", "access:targets.write", "secrets:read")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a274-db-requester", "access:read", "access:sessions.open")
 	reviewers := []string{
 		seedScopedTokenSubject(t, h.store, h.tenant, "a274-db-reviewer-1", "access:read", "access:approve"),

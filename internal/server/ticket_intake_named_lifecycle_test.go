@@ -21,7 +21,7 @@ func TestNamedIntakeRemovalAndOwnerMappingKeepTenantAndSweepBoundaries(t *testin
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:write", "secrets:read")
 	configure := func(name string) {
 		t.Helper()
-		status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok, "named-set-"+name, map[string]any{"name": name, "system": "servicenow", "instance_url": "https://tickets.example.test", "token_ref": servedIntakeTokenRef, "sn_table": "incident", "subject_field": "u_subject", "profile_field": "u_profile", "owner_field": "u_owner_email", "interval_seconds": 3600, "enabled": true})
+		status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok, "named-set-"+name, map[string]any{"name": name, "system": "servicenow", "instance_url": "https://tickets.example.test", "token_ref": servedIntakeTokenRef, "sn_table": "incident", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by", "owner_field": "u_owner_email", "interval_seconds": 3600, "enabled": true})
 		if status != http.StatusOK {
 			t.Fatalf("configure %s: %d %s", name, status, body)
 		}
@@ -93,7 +93,7 @@ func TestNamedIntakeRemovalAndOwnerMappingKeepTenantAndSweepBoundaries(t *testin
 		intent := ticketSyncIntent(sched)
 		intent.SweepID = uuid.NewString()
 		ref := []string{"ambiguous-ticket", "foreign-ticket"}[i]
-		report := ticketintake.SyncReport{Schedule: intent.Schedule, System: intent.System, SweepID: intent.SweepID, ObservedAt: time.Now().UTC(), SourceRefs: []string{ref}, Tickets: []ticketintake.Ticket{{SourceRef: ref, Subject: ref + ".example.test", Profile: "tls-server", OwnerEmail: email}}, ReadCount: 1, Complete: true}
+		report := ticketintake.SyncReport{Schedule: intent.Schedule, System: intent.System, SweepID: intent.SweepID, ObservedAt: time.Now().UTC(), SourceRefs: []string{ref}, Tickets: []ticketintake.Ticket{{SourceRef: ref, Subject: ref + ".example.test", Profile: "tls-server", OwnerEmail: email, Requester: "Dana Ops", RequesterEmail: "dana.ops@example.test"}}, ReadCount: 1, Complete: true}
 		if _, err = h.srv.ingestTicketReport(ctx, h.tenant, "owner-lookup-"+ref, intent, report); err != nil {
 			t.Fatal(err)
 		}

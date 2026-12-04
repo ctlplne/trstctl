@@ -102,11 +102,11 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 		},
 	}
 	if err := sp.syncRevocations(ctx, true); err != nil {
-		return api.SSHKRLAdoption{}, fmt.Errorf("%w: the revocation list cannot be brought up to date: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHKRLAdoption{}, sshWorkflowUnavailable("the revocation list cannot be brought up to date", err)
 	}
 	served, err := sshkrl.ParseRevocations(sp.KRLBytes())
 	if err != nil {
-		return api.SSHKRLAdoption{}, fmt.Errorf("%w: read the served KRL: %v", api.ErrSSHWorkflowUnavailable, err)
+		return api.SSHKRLAdoption{}, sshWorkflowUnavailable("read the served KRL", err)
 	}
 	if drop := served.Dropped(predecessor); drop.Empty() && served.Version > predecessor.Version {
 		out.AlreadyCarried = true
@@ -123,7 +123,7 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 		}
 		out.Parts = len(parts)
 		if err := sp.syncRevocations(ctx, true); err != nil {
-			return api.SSHKRLAdoption{}, fmt.Errorf("%w: the adoption is recorded and will be listed once the event log is readable: %v", api.ErrSSHWorkflowUnavailable, err)
+			return api.SSHKRLAdoption{}, sshWorkflowUnavailable("the adoption is recorded and will be listed once the event log is readable", err)
 		}
 	}
 	status, err := s.SSHStatus(ctx, tenantID)

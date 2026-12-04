@@ -233,7 +233,8 @@ func (pm *PluginManager) loadDir(ctx context.Context, dir string, grant pluginho
 			// the served path never instantiates an unsigned plugin.
 			return fmt.Errorf("server: plugin %q has no detached signature (%s.sig); refusing (SUPPLY-004): %w", name, fname, err)
 		}
-		p, err := pm.host.LoadVerified(ctx, wasm, sig, pm.trust, grant)
+		// C0465: bounded memory and per-call timeout (zero Limits take the host defaults).
+		p, _, err := pm.host.LoadVerifiedModule(ctx, wasm, sig, pm.trust, grant, pluginhost.Limits{})
 		if err != nil {
 			return fmt.Errorf("server: plugin %q failed provenance verification: %w", name, err)
 		}

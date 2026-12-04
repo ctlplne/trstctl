@@ -269,9 +269,17 @@ func (s *Server) acmeEmailIntakeSession(ctx context.Context, conn net.Conn, tlsC
 	reply("421 4.7.0 too many commands")
 }
 
+// acmeEmailReplyCheckTimeout bounds the sender-authentication work on one reply.
+var acmeEmailReplyCheckTimeout = 20 * time.Second
+
 // acceptACMEEmailReply checks one received message and answers it with an
 // SMTP reply line.
 func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope smtpEnvelope) string {
+	// N0260: SPF and DKIM lookups go to DNS zones the sender controls. One bound
+	// for the whole reply (RFC 7208 section 4.6.4 suggests 20 seconds) keeps a
+	// slow zone from holding an intake slot past it.
+	checkCtx, cancel := context.WithTimeout(ctx, acmeEmailReplyCheckTimeout)
+	defer cancel()
 	// C0462: DKIM splits fields on CRLF and the reply parser on LF. A message
 	// with a bare LF or CR is read as two different messages by the two, so it
 	// is refused before either runs.
@@ -288,7 +296,7 @@ func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope 
 	if s.acmeEmailIntake.requireSPF {
 		// P15-L6: SPF for the envelope sender and the delivering address, with
 		// the enhanced status codes of RFC 7372.
-		result, reason := s.acmeEmailIntake.spf.Check(ctx, envelope.ip, envelope.mailFrom, envelope.helo)
+		result, reason := s.acmeEmailIntake.spf.Check(checkCtx, envelope.ip, envelope.mailFrom, envelope.helo)
 		switch result {
 		case spf.Pass:
 		case spf.TempError:
@@ -302,7 +310,7 @@ func (s *Server) acceptACMEEmailReply(ctx context.Context, msg []byte, envelope 
 			return "550 5.7.23 SPF validation failed (" + string(result) + ")"
 		}
 	}
-	if err := s.acmeEmailIntake.verifier.VerifyDomain(ctx, msg, domain); err != nil {
+	if err := s.acmeEmailIntake.verifier.VerifyDomain(checkCtx, msg, domain); err != nil {
 		s.refuseACMEEmailReply(ctx, acme.EmailReplyRefusedDKIM, domain, "")
 		return "550 5.7.20 no valid DKIM signature from " + domain
 	}

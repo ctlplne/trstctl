@@ -139,7 +139,7 @@ func TestServedNetworkDeviceSessionsA270(t *testing.T) {
 	f.requester = seedScopedTokenSubject(t, h.store, h.tenant, "a270-requester", "access:read", "access:write")
 	f.reviewerOne = seedScopedTokenSubject(t, h.store, h.tenant, "a270-reviewer-one", "access:approve")
 	f.reviewerTwo = seedScopedTokenSubject(t, h.store, h.tenant, "a270-reviewer-two", "access:approve")
-	f.operator = seedScopedTokenSubject(t, h.store, h.tenant, "a270-operator", "access:read", "access:targets.write", "access:terminate")
+	f.operator = seedScopedTokenSubject(t, h.store, h.tenant, "a270-operator", "access:read", "access:targets.write", "access:terminate", "secrets:read")
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a270-custodian", "secrets:read", "secrets:write")
 
 	register := func(key, id, provider, role string) (int, []byte) {

@@ -34,7 +34,7 @@ func TestServedOrphanedAccountActionIsApprovedAppliedAndReadBackA276(t *testing.
 	}})
 	h := f.h
 	custodian := seedScopedTokenSubject(t, h.store, h.tenant, "a276-secrets", "secrets:read", "secrets:write")
-	stewardScopes := []string{"access:read", "access:write", "access:targets.write", "access:role.assign", "owners:read", "owners:write"}
+	stewardScopes := []string{"access:read", "access:write", "access:targets.write", "access:role.assign", "owners:read", "owners:write", "secrets:read"}
 	for _, permission := range authz.BuiltinRoles()["viewer"].Permissions {
 		stewardScopes = append(stewardScopes, string(permission))
 	}

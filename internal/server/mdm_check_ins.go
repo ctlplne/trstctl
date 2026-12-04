@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/mdm"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -61,6 +63,16 @@ func (s *Server) mdmCheckInDevice(ctx context.Context, tenantID, provider, devic
 	return device, err
 }
 
+// mdmScheduleEvidenceRef fingerprints where a check-in will be sent: the MDM
+// base URL, token reference, relay and client identifiers of the schedule. It
+// rides in the approval's evidence refs, so reviewers approve that exact route
+// and a later schedule change makes the approval unusable (C0559).
+func mdmScheduleEvidenceRef(sched store.MDMPollSchedule) string {
+	parts := []string{sched.BaseURL, sched.TokenRef, sched.RequiredAgentID, sched.EntraAuthority,
+		sched.EntraDirectoryTenantID, sched.EntraClientID, sched.JamfClientID}
+	return "mdm-schedule:" + crypto.SHA256Hex([]byte(strings.Join(parts, "\x00")))
+}
+
 // mdmDeviceResourceID names one device at one MDM.
 func mdmDeviceResourceID(provider, deviceID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("mdm-device\x00"+provider+"\x00"+deviceID)).String()
@@ -97,7 +109,7 @@ func (s *Server) RequestMDMCheckInApproval(ctx context.Context, tenantID, reques
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "mdm_device", ResourceID: mdmDeviceResourceID(provider, deviceID), ResourceName: name,
 		Action: "check_in", Requester: requester, FromState: "managed", ToState: "check_in_requested", TargetVersion: 1,
-		Reason: input.Reason, EvidenceRefs: []string{"mdm-device:" + provider + ":" + deviceID}, RequiredApprovals: required,
+		Reason: input.Reason, EvidenceRefs: []string{"mdm-device:" + provider + ":" + deviceID, mdmScheduleEvidenceRef(sched)}, RequiredApprovals: required,
 		TTL: mdmCheckInApprovalTTL,
 	})
 	if err != nil {
@@ -133,6 +145,9 @@ func (s *Server) QueueMDMCheckIn(ctx context.Context, tenantID, requester, provi
 		return existing, nil
 	} else if !errors.Is(err, store.ErrMDMCheckInNotFound) {
 		return store.MDMCheckIn{}, err
+	}
+	if !slices.Contains(request.EvidenceRefs, mdmScheduleEvidenceRef(sched)) {
+		return store.MDMCheckIn{}, store.ErrApprovalDigestMismatch // the schedule changed after approval
 	}
 	device, err := s.mdmCheckInDevice(ctx, tenantID, provider, deviceID)
 	if err != nil {

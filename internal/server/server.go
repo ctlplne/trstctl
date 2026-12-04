@@ -353,6 +353,9 @@ type Deps struct {
 	BreakglassCACertDER    []byte
 	BreakglassPublicKeyDER []byte
 	BreakglassOfflineKit   *signing.OfflineBreakglassKit
+	// BreakglassTenantID is breakglass.tenant_id; when set, reconciliation refuses
+	// every other tenant.
+	BreakglassTenantID string
 	// BreakglassIssuer/Ceremonies/Rotation are the production-assembled online
 	// lifecycle. BreakglassOfflineIssuer is retained only for the standalone
 	// offline service adapter; shipped assembly binds the interfaces below to a

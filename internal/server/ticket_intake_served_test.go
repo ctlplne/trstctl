@@ -45,7 +45,7 @@ func TestServedTicketIntakeOpensRequestsIdempotently(t *testing.T) {
 	status, out = secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok,
 		"intake-bad", map[string]any{
 			"system": "servicenow", "instance_url": "https://servicenow.internal.example", "token_ref": servedIntakeTokenRef,
-			"sn_table": "sys_user_password", "subject_field": "a", "profile_field": "b",
+			"sn_table": "sys_user_password", "subject_field": "a", "profile_field": "b", "requester_field": "requested_by",
 			"interval_seconds": 3600, "enabled": true,
 		})
 	if status != http.StatusBadRequest || !strings.Contains(string(out), "sn_table") {

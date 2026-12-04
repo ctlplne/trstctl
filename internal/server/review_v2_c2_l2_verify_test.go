@@ -171,7 +171,7 @@ func TestReviewV2C2L2JiraKeysCollideAcrossInstances(t *testing.T) {
 	for _, source := range []struct{ name, url string }{{"jira-a", "https://jira-a.example.test"}, {"jira-b", "https://jira-b.example.test"}} {
 		if status, out := secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok, "v2-"+source.name,
 			map[string]any{"system": "jira", "name": source.name, "instance_url": source.url, "token_ref": servedIntakeTokenRef, "jira_project": "SEC",
-				"subject_field": "u_subject", "profile_field": "u_profile", "interval_seconds": 3600, "enabled": true}); status != http.StatusOK {
+				"subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by", "interval_seconds": 3600, "enabled": true}); status != http.StatusOK {
 			t.Fatalf("configure %s: %d %s", source.name, status, out)
 		}
 	}
@@ -227,7 +227,7 @@ func TestCR002ServiceNowStatusAndNotesStayWithOpeningSource(t *testing.T) {
 		t.Helper()
 		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", admin, uuid.NewString(),
 			map[string]any{"system": "servicenow", "name": name, "instance_url": endpoint, "token_ref": "secret://" + tokenName,
-				"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile", "interval_seconds": 3600, "enabled": true}); status != http.StatusOK {
+				"sn_table": "change_request", "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by", "interval_seconds": 3600, "enabled": true}); status != http.StatusOK {
 			t.Fatalf("configure %s: %d %s", name, status, body)
 		}
 		sched, found, err := h.store.GetTicketIntakeSchedule(ctx, h.tenant, "servicenow", name)

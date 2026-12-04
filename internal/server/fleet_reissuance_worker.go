@@ -159,6 +159,10 @@ func (d *issuanceDispatcher) publishFleetBatchReplacements(
 	return nil
 }
 
+// fleetLegacyRevocationReason is the RFC 5280 reason the revocation.publish
+// worker accepts; the run's narrative reason stays in the run evidence (C0497).
+const fleetLegacyRevocationReason = "keyCompromise"
+
 func (d *issuanceDispatcher) revokeVerifiedFleetBatch(
 	ctx context.Context, tenantID string, run *store.IncidentFleetReissuanceRun, batch store.FleetReissuanceBatch,
 ) error {
@@ -170,7 +174,7 @@ func (d *issuanceDispatcher) revokeVerifiedFleetBatch(
 		if state != orchestrator.StateRevoked && state != orchestrator.StateRetired {
 			key := fmt.Sprintf("fleet:%s:batch:%d:revoke:%s", run.ID, batch.Index, identityID)
 			if err := d.orch.TransitionWithIdempotency(ctx, tenantID, identityID, orchestrator.StateRevoked,
-				"compromised identity revoked only after signed replacement verification: "+run.Reason, key); err != nil {
+				fleetLegacyRevocationReason, key); err != nil {
 				return err
 			}
 		}

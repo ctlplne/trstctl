@@ -25,7 +25,7 @@ func TestServedNamedTicketIntakesKeepTheirSourcesAndMapTenantOwners(t *testing.T
 		{"jira", "platform", "", "PLAT", "PLAT-1"},
 	}
 	for _, source := range sources {
-		input := map[string]any{"system": source.system, "name": source.name, "instance_url": "https://tickets.example.test", "token_ref": servedIntakeTokenRef, "sn_table": source.table, "jira_project": source.project, "subject_field": "u_subject", "profile_field": "u_profile", "owner_field": "u_owner_email", "interval_seconds": 3600, "enabled": true}
+		input := map[string]any{"system": source.system, "name": source.name, "instance_url": "https://tickets.example.test", "token_ref": servedIntakeTokenRef, "sn_table": source.table, "jira_project": source.project, "subject_field": "u_subject", "profile_field": "u_profile", "requester_field": "requested_by", "owner_field": "u_owner_email", "interval_seconds": 3600, "enabled": true}
 		status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/issuance-requests/intake-schedule", tok, "configure-"+source.name, input)
 		if status != http.StatusOK {
 			t.Fatalf("save %s = %d %s", source.name, status, body)

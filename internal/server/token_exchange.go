@@ -112,7 +112,7 @@ func (s *Server) tokenExchangeJWKSHandler() http.Handler {
 		}
 		tenantID := sp.tenantID
 		if asked := r.URL.Query().Get("tenant_id"); asked != "" {
-			tenantID = asked
+			tenantID = canonicalExchangeTenant(asked)
 		}
 		ex := s.exchangeForCtx(r.Context(), tenantID)
 		if ex == nil {
@@ -152,7 +152,7 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	if form.Get("grant_type") != tokenExchangeGrant {
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "unsupported_grant_type", "only token exchange is supported")
 	}
-	tenantID := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
+	tenantID := canonicalExchangeTenant(strings.TrimSpace(r.Header.Get("X-Tenant-ID")))
 	subject := form.Get("subject_token")
 	if tenantID == "" || subject == "" {
 		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_request", "X-Tenant-ID and subject_token are required")
