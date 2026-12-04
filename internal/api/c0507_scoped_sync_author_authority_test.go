@@ -50,3 +50,40 @@ func TestC0507ScopedSyncAuthorMustStillHoldSecretsRead(t *testing.T) {
 		t.Fatal("a definition with no recorded author was treated as authorized")
 	}
 }
+
+// TestC0507AuthorStandingAuthorityChangesTheScopeDigest proves losing
+// secrets:read changes the author's scope digest, so the definition re-plans.
+func TestC0507AuthorStandingAuthorityChangesTheScopeDigest(t *testing.T) {
+	st, log := newTenantLifecycleProjectionStore(t)
+	ctx := t.Context()
+	tenantID := guuid.NewString()
+	if err := orchestrator.NewOrchestrator(log, st, nil).RegisterTenant(ctx, tenantID, "Author", "author"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	setRole := func(role string) {
+		t.Helper()
+		if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			return st.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{
+				TenantID: tenantID, Subject: "keeper", Roles: []string{role}, Source: "test", Status: "active", CreatedAt: now, UpdatedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := New(st, nil, nil)
+	d := store.SecretScopedSync{DefinedBy: "keeper", SourcePrefix: "app"}
+	setRole("operator")
+	before, err := a.scopedSyncAuthorScopeDigest(ctx, tenantID, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRole("auditor")
+	after, err := a.scopedSyncAuthorScopeDigest(ctx, tenantID, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("author scope digest did not change when the author lost secrets:read")
+	}
+}

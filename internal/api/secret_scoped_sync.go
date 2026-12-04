@@ -930,7 +930,13 @@ func (a *API) scopedSyncAuthorScopeDigest(ctx context.Context, tenantID string, 
 	}
 	hidden = slices.Clone(hidden)
 	slices.Sort(hidden)
-	return crypto.SHA256Hex([]byte(fmt.Sprintf("trstctl.scoped-sync.author-scope.v1\x00%t\x00%s", allowed, strings.Join(hidden, "\x00")))), nil
+	// C0507: standing secrets:read authority is part of the fingerprint, so
+	// losing the role or the token re-plans the definition at once.
+	standing, err := a.authorHoldsSecretsRead(ctx, tenantID, d.DefinedBy)
+	if err != nil {
+		return "", err
+	}
+	return crypto.SHA256Hex([]byte(fmt.Sprintf("trstctl.scoped-sync.author-scope.v2\x00%t\x00%t\x00%s", allowed, standing, strings.Join(hidden, "\x00")))), nil
 }
 
 // scopedSyncKeyHint suggests the env transform when a path key is refused.
