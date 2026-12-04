@@ -377,7 +377,7 @@ func (a *API) getSSHStatus(w http.ResponseWriter, r *http.Request) {
 		if a.writeSSHWorkflowError(w, err) {
 			return
 		}
-		a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, status)
@@ -403,7 +403,7 @@ func (a *API) previewSSHCertificate(w http.ResponseWriter, r *http.Request) {
 		if a.writeSSHWorkflowError(w, err) {
 			return
 		}
-		a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, preview)
@@ -472,7 +472,7 @@ func (a *API) previewAttestedSSHUserCert(w http.ResponseWriter, r *http.Request)
 		if a.writeSSHWorkflowError(w, err) {
 			return
 		}
-		a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, preview)
@@ -532,7 +532,7 @@ func (a *API) getSSHKRLFleet(w http.ResponseWriter, r *http.Request) {
 		if a.writeSSHWorkflowError(w, err) {
 			return
 		}
-		a.writeError(w, errStatusFrom(http.StatusInternalServerError, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, fleet)
