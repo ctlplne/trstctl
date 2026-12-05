@@ -188,8 +188,10 @@ func TestSubscribeToLocalBundleRootsOnlyAndRefusalsA205L3(t *testing.T) {
 // local bundle still carries the X.509 root.
 func TestN0264OversizedJWTKeyListKeepsRootPropagating(t *testing.T) {
 	backend := &bundleServer{rootDER: []byte{0x30, 0x03, 0x02, 0x01, 0x01}}
-	big := make([]trstctlJWTKey, 0, 6000)
-	for i := 0; i < 6000; i++ {
+	// About 2.4 MB of JSON: past the 1 MiB cap, small enough that a slow
+	// runner encodes it well inside the response-header timeout.
+	big := make([]trstctlJWTKey, 0, 600)
+	for i := 0; i < 600; i++ {
 		big = append(big, trstctlJWTKey{KeyID: fmt.Sprintf("key-%d", i), PublicKey: bytes.Repeat([]byte{1}, 3000)})
 	}
 	backend.keys = big

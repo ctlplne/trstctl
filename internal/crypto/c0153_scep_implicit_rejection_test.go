@@ -56,12 +56,22 @@ func TestSCEPKeyTransportUsesImplicitRejectionC0153(t *testing.T) {
 
 	// The same request opened with another RSA key: the block decrypts to
 	// bytes that are not valid padding.
-	_, err = ParseSCEPRequest(requestDER, raCertDER, otherKeyPKCS8)
-	if err == nil {
-		t.Fatal("a request for another key was accepted")
-	}
-	if strings.Contains(err.Error(), "crypto/rsa") {
-		t.Fatalf("the refusal came from the RSA padding check: %v", err)
+	// A block that, read as a number, is not below the other key's modulus is
+	// refused by the RSA operation itself. That check reads public values only
+	// and is not the padding oracle, but which key hits it is chance (about one
+	// in four), so a fresh key is tried until the block is in range.
+	for attempt := 0; ; attempt++ {
+		_, err = ParseSCEPRequest(requestDER, raCertDER, otherKeyPKCS8)
+		if err == nil {
+			t.Fatal("a request for another key was accepted")
+		}
+		if !strings.Contains(err.Error(), "crypto/rsa") {
+			break
+		}
+		if attempt == 15 {
+			t.Fatalf("the refusal came from the RSA operation for 16 different keys: %v", err)
+		}
+		_, _, otherKeyPKCS8 = newRSA("SCEP other")
 	}
 
 	// The wrapper itself: a block with invalid padding gives a key, not an error.
