@@ -23,7 +23,9 @@ services:
     command: !override
       - "--socket=/run/trstctl/signer.sock"
       - "--keystore=/data/signer/keys"
-      - "--kek=/data/secrets/kek.bin"
+      - "--kek=/data/signer-kek/kek.bin"
+      - "--kek-migrate-from=/data/secrets/kek.bin"
+      - "--create-deployment-kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
       - "--legacy-audit-key=/run/trstctl-legacy-audit/signing-key.pem"
     volumes:

@@ -288,27 +288,87 @@ func TestC0204LegacyAuditKeyFlagIsOptIn(t *testing.T) {
 	}
 }
 
-// TestC0032SignerKekSecretIsNotMountedIntoControlPlane: with signer.kek.existingSecret
-// set, the sidecar signer container mounts that Secret (not the shared deployment KEK),
-// and the control-plane container keeps the deployment KEK only.
-func TestC0032SignerKekSecretIsNotMountedIntoControlPlane(t *testing.T) {
+// c0032Values returns values with the deployment and signer KEK choices set.
+func c0032Values(deployment, signerKek map[string]any) map[string]any {
 	v := defaultishValues()
-	v["kek"] = map[string]any{"existingSecret": "cp-kek", "existingSecretKey": "kek.bin"}
+	v["kek"] = deployment
 	signer, _ := v["signer"].(map[string]any)
 	if signer == nil {
 		signer = map[string]any{}
 		v["signer"] = signer
 	}
-	signer["kek"] = map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin"} // #nosec G101 -- Kubernetes Secret object and key names, not credentials (CWE-798)
-	out := renderChartFile(t, "deployment.yaml", v)
-	if !strings.Contains(out, "secretName: signer-only-kek") {
-		t.Fatalf("signer-only KEK Secret not rendered:\n%s", out)
+	if signerKek != nil {
+		signer["kek"] = signerKek
 	}
-	if strings.Count(out, "mountPath: /etc/trstctl/kek") != 2 {
-		t.Fatalf("expected the signer and control-plane KEK mounts:\n%s", out)
+	return v
+}
+
+// TestC0032SignerKekSecretIsNotMountedIntoControlPlane: the sidecar signer
+// container mounts its own KEK Secret, and the control-plane container keeps
+// the deployment KEK only. That holds for a named Secret and for the one the
+// chart generates in an evaluation install; only signer.kek.shared goes back
+// to the one shared Secret.
+func TestC0032SignerKekSecretIsNotMountedIntoControlPlane(t *testing.T) {
+	for name, tc := range map[string]struct {
+		values     map[string]any
+		object     string
+		migrate    bool
+		sharedOnly bool
+	}{
+		"named secret": {values: c0032Values(map[string]any{"existingSecret": "cp-kek", "existingSecretKey": "kek.bin"},
+			map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin"}), object: "signer-only-kek"}, // #nosec G101 -- Kubernetes Secret object and key names, not credentials (CWE-798)
+		"named secret, migrating": {values: c0032Values(map[string]any{"existingSecret": "cp-kek", "existingSecretKey": "kek.bin"},
+			map[string]any{"existingSecret": "signer-only-kek", "existingSecretKey": "kek.bin", "migrateFromDeploymentKek": true}), object: "signer-only-kek", migrate: true}, // #nosec G101 -- Kubernetes Secret object and key names, not credentials (CWE-798)
+		"generated for evaluation": {values: c0032Values(map[string]any{"generate": true, "existingSecretKey": "kek.bin"}, nil),
+			object: "trstctl-signer-kek", migrate: true},
+		"legacy shared": {values: c0032Values(map[string]any{"existingSecret": "cp-kek", "existingSecretKey": "kek.bin"},
+			map[string]any{"shared": true}), sharedOnly: true},
+	} {
+		out := renderChartFile(t, "deployment.yaml", tc.values)
+		signerMounts := strings.Count(out, "- name: signer-kek\n              mountPath: /etc/trstctl/kek\n")
+		previous := strings.Count(out, "- name: kek\n              mountPath: /etc/trstctl/kek-previous\n")
+		migrateArg := strings.Contains(out, "--kek-migrate-from=/etc/trstctl/kek-previous/kek.bin")
+		if tc.sharedOnly {
+			if strings.Contains(out, "signer-kek") || strings.Count(out, "- name: kek\n              mountPath: /etc/trstctl/kek\n") != 2 || migrateArg {
+				t.Fatalf("%s: both containers must mount the one shared KEK:\n%s", name, out)
+			}
+			continue
+		}
+		if !strings.Contains(out, "secretName: "+tc.object) || signerMounts != 1 {
+			t.Fatalf("%s: the signer container does not mount its own KEK Secret %s:\n%s", name, tc.object, out)
+		}
+		if strings.Count(out, "- name: kek\n              mountPath: /etc/trstctl/kek\n") != 1 {
+			t.Fatalf("%s: the control-plane container must mount the deployment KEK and nothing else must:\n%s", name, out)
+		}
+		if want := map[bool]int{true: 1, false: 0}[tc.migrate]; previous != want || migrateArg != tc.migrate {
+			t.Fatalf("%s: migration mount/flag = %d/%v, want %d/%v", name, previous, migrateArg, want, tc.migrate)
+		}
 	}
-	if !strings.Contains(out, "name: signer-kek") {
-		t.Fatalf("signer container does not use the signer-kek volume")
+}
+
+// TestC0032ProductionInstallMustChooseTheSignerKEK: a production install that
+// names a deployment KEK but no signer KEK, external KMS or explicit shared
+// mode does not render.
+func TestC0032ProductionInstallMustChooseTheSignerKEK(t *testing.T) {
+	prod := productionishValues()
+	signer := prod["signer"].(map[string]any)
+	delete(signer, "kek")
+	err := renderRequiredInputsGuard(t, prod)
+	if err == nil || !strings.Contains(err.Error(), "C0032") || !strings.Contains(err.Error(), "signer.kek.existingSecret") {
+		t.Fatalf("a production install with no signer KEK rendered: %v", err)
+	}
+	signer["kek"] = map[string]any{"shared": true}
+	if err := renderRequiredInputsGuard(t, prod); err != nil {
+		t.Fatalf("explicit signer.kek.shared must render: %v", err)
+	}
+	signer["kek"] = map[string]any{"existingSecret": "trstctl-signer-kek"} // #nosec G101 -- Kubernetes Secret object name, not a credential (CWE-798)
+	if err := renderRequiredInputsGuard(t, prod); err != nil {
+		t.Fatalf("a named signer KEK must render: %v", err)
+	}
+	delete(signer, "kek")
+	prod["externalKMS"] = map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111122223333:key/signer", "wrapCommand": "/opt/kms/bin/wrap"}
+	if err := renderRequiredInputsGuard(t, prod); err != nil {
+		t.Fatalf("external KMS custody needs no signer KEK: %v", err)
 	}
 }
 

@@ -66,6 +66,7 @@ func TestAirGapOverlayRendersTelemetryExplicitlyDisabled(t *testing.T) {
 		"--set", "nats.url=tls://nats.internal:4222",
 		"--set", "nats.existingSecret=trstctl-nats",
 		"--set", "kek.existingSecret=trstctl-kek",
+		"--set", "signer.kek.existingSecret=trstctl-signer-kek",
 		"--set", "signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider",
 	)
 	output, err := cmd.CombinedOutput()

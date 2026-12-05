@@ -112,6 +112,7 @@ helm install trstctl deploy/helm/trstctl \
   --set nats.url='tls://nats-host:4222' \
   --set nats.existingSecret=trstctl-nats-auth \
   --set kek.existingSecret=trstctl-kek \
+  --set signer.kek.existingSecret=trstctl-signer-kek \
   --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider
 ```
 
@@ -121,6 +122,22 @@ recovery copy of the event key; the broker must not receive it. Configure the
 broker to trust the public NKey and require TLS. The chart mounts the seed from
 the Secret; never put credentials in `nats.url`. For a private broker CA, add
 its PEM to the Secret and set `nats.caKey=ca.crt`.
+
+Create two KEK Secrets, each 32 random bytes under the key `kek.bin`:
+`trstctl-kek` seals the control plane's stored credentials, and
+`trstctl-signer-kek` seals the CA keys. Only the signer mounts the second, so
+someone who takes over the control plane and also gets a copy of the key store
+still cannot unseal a CA key. The chart refuses a production install that
+names neither `signer.kek.existingSecret` nor external KMS custody.
+
+```bash
+head -c 32 /dev/urandom > kek.bin && kubectl -n trstctl create secret generic trstctl-kek --from-file=kek.bin && rm kek.bin
+head -c 32 /dev/urandom > kek.bin && kubectl -n trstctl create secret generic trstctl-signer-kek --from-file=kek.bin && rm kek.bin
+```
+
+Back both up, separately from each other. An install made before the signer
+had its own KEK adds `--set signer.kek.migrateFromDeploymentKek=true` for one
+rollout; see [the signer's own KEK](configuration.md#the-signers-own-kek).
 
 For a single-replica evaluation only, the co-resident authorizer is an explicit
 weaker topology. It is accepted only together with single-replica NATS:

@@ -44,7 +44,10 @@ func main() {
 	kmsKeyRef := flag.String("kms-key-ref", "", "external KMS/HSM key identifier used by the signer keystore wrapper")
 	kmsWrapCommand := flag.String("kms-wrap-command", "", "absolute path to signer-local KMS/HSM wrapper command; receives wrap|unwrap provider keyRef and DEK bytes on stdin")
 	kmsTimeout := flag.Duration("kms-timeout", 10*time.Second, "deadline for each external KMS/HSM wrap/unwrap operation")
-	rewrapKeystore := flag.Bool("rewrap-keystore", false, "one-shot: move the --keystore directory from the --kek that sealed it onto the --kms-provider/--kms-key-ref/--kms-wrap-command adapter, keeping the original as a rollback copy, then exit (stop the signer first)")
+	rewrapKeystore := flag.Bool("rewrap-keystore", false, "one-shot: move the --keystore directory from the --kek that sealed it onto the --kms-provider/--kms-key-ref/--kms-wrap-command adapter, or onto another KEK file with --rewrap-to-kek, keeping the original as a rollback copy, then exit (stop the signer first)")
+	rewrapToKEK := flag.String("rewrap-to-kek", "", "with --rewrap-keystore: the KEK file the key store moves to (created 0600 if absent), for giving the signer a KEK the control plane cannot read")
+	createDeploymentKEK := flag.String("create-deployment-kek", "", "create this KEK file (random, 0600) when it does not exist, for a control plane that mounts it read-only as its own credential KEK; the signer never seals with it")
+	kekMigrateFrom := flag.String("kek-migrate-from", "", "the KEK file an older install sealed the key store under (the deployment KEK the control plane also reads); when the key store is not yet under --kek, the signer re-wraps it onto --kek once before serving and keeps the original as a rollback copy")
 	initImportOfferIdentity := flag.Bool("init-import-offer-identity", false, "one-shot: initialize the CA import offer identity in an existing signer keystore and print its fingerprint")
 	importOfferFingerprint := flag.Bool("import-offer-fingerprint", false, "one-shot: print the fingerprint of the existing CA import offer identity")
 	successorAttestationKey := flag.Bool("pcas-successor-attestation-key", false, "one-shot: create the PCAS successor-attestation key in --keystore if absent, print its public key PEM to stdout and the SHA-256 of its DER to stderr, then exit; pin the PEM on workload agents with --workload-cosign-signer-attestation-key")
@@ -194,7 +197,7 @@ func main() {
 		return
 	}
 	if *rewrapKeystore {
-		if err := runRewrapKeystore(*keystore, *kekFile, *kmsProvider, *kmsKeyRef, *kmsWrapCommand, *kmsTimeout, os.Stdout); err != nil {
+		if err := runRewrapKeystore(*keystore, *kekFile, *rewrapToKEK, *kmsProvider, *kmsKeyRef, *kmsWrapCommand, *kmsTimeout, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "trstctl-signer: re-wrap the key store: %v\n", err)
 			os.Exit(1)
 		}
@@ -310,6 +313,16 @@ func main() {
 	cleanup := func() {}
 	if *keystore != "" {
 		var err error
+		if _, err := migrateKeystoreKEK(*keystore, *kekFile, *kekMigrateFrom, time.Now(), os.Stderr); err != nil {
+			fmt.Fprintf(os.Stderr, "trstctl-signer: %v\n", err)
+			os.Exit(1)
+		}
+		// After the migration check, so a missing old KEK is never mistaken
+		// for one that sealed the key store.
+		if err := ensureDeploymentKEK(*createDeploymentKEK, *kekFile); err != nil {
+			fmt.Fprintf(os.Stderr, "trstctl-signer: %v\n", err)
+			os.Exit(1)
+		}
 		wrapper, cleanup, err = signerKeystoreWrapper(*kekFile, *kmsProvider, *kmsKeyRef, *kmsWrapCommand, *kmsTimeout)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "trstctl-signer: configure key store wrapper: %v\n", err)

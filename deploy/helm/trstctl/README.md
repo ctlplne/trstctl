@@ -60,6 +60,7 @@ helm install trstctl deploy/helm/trstctl \
   --set nats.url='tls://nats-host:4222' \
   --set nats.existingSecret=trstctl-nats-auth \
   --set kek.existingSecret=trstctl-kek \
+  --set signer.kek.existingSecret=trstctl-signer-kek \
   --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider
 ```
 
@@ -126,7 +127,9 @@ turn off certificate verification to force a localhost port-forward to work.
 | `metrics.serviceMonitor.tlsConfig` | `{}` | Optional Prometheus Operator TLS settings for scraping the HTTPS metrics endpoint. Use a CA-backed config in production; eval/self-signed installs can opt into `insecureSkipVerify`. |
 | `replicaCount` | `2` | Multi-replica control plane by default; leader election gates continuous workers. |
 | `bulkheads.<subsystem>.workers` / `bulkheads.<subsystem>.queue` | see `values.yaml` | Per-subsystem AN-7 worker and queue limits rendered into `TRSTCTL_BULKHEAD_*`; tune agent/protocol/outbox separately for fleet size. |
-| `signer.kek.existingSecret` / `signer.kek.existingSecretKey` | `""` / `kek.bin` | A KEK Secret mounted only into the signer (C0032). Empty keeps the shared deployment KEK, which the control plane also mounts; re-seal an existing keystore before switching. `externalKMS` supersedes both. |
+| `signer.kek.existingSecret` / `signer.kek.existingSecretKey` | `""` / `kek.bin` | The signer's own KEK Secret, mounted only into the signer (C0032). **Required in production** unless `externalKMS.enabled`; an evaluation install (`kek.generate`) gets a generated one. |
+| `signer.kek.migrateFromDeploymentKek` | `false` | For one rollout on an install whose key store is sealed under the deployment KEK: the signer also mounts that KEK read-only and re-seals the key store onto its own before serving. Turn off afterwards. |
+| `signer.kek.shared` | `false` | Keep the legacy shared deployment KEK, which the control plane also mounts. Not recommended. |
 | `signer.legacyAuditKeyMigration.enabled` | `false` | One-time import of a pre-migration audit PEM (`--legacy-audit-key`). Enable for a single upgrade rollout, then turn it off (C0204). Needs `signer.legacyAuditKeyMigration.existingSecret` (no import flag is rendered without it) (key `existingSecretKey`, default `audit-signing.key`), a Secret mounted only into the signer; the data volume is no longer read. |
 | `signer.mode` | `sidecar` | `sidecar` uses a co-located UDS-only signer; `isolated` renders a separate signer pod over mTLS. |
 | `signer.mtls.serverName` | `""` | Required for `signer.mode=isolated`; must match the signer certificate SAN. |

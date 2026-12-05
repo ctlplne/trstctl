@@ -117,9 +117,14 @@ spec:
               readOnly: true
             {{- end }}
             {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
-            - name: {{ if and .Values.signer .Values.signer.kek .Values.signer.kek.existingSecret }}signer-kek{{ else }}kek{{ end }}
+            - name: {{ if eq (include "trstctl.signerKekMode" .) "shared" }}kek{{ else }}signer-kek{{ end }}
               mountPath: /etc/trstctl/kek
               readOnly: true
+            {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
+            - name: kek
+              mountPath: /etc/trstctl/kek-previous
+              readOnly: true
+            {{- end }}
             {{- end }}
             {{- if $kmsWrapSecret }}
             - name: kms-wrap
@@ -283,13 +288,13 @@ spec:
           secret:
             secretName: {{ include "trstctl.kekSecretName" . }}
             defaultMode: 0440
-        {{- if and .Values.signer .Values.signer.kek .Values.signer.kek.existingSecret (not (and .Values.externalKMS .Values.externalKMS.enabled)) }}
+        {{- if or (eq (include "trstctl.signerKekMode" .) "own") (eq (include "trstctl.signerKekMode" .) "generated") }}
         - name: signer-kek
           secret:
-            secretName: {{ .Values.signer.kek.existingSecret }}
+            secretName: {{ include "trstctl.signerKekSecretName" . }}
             defaultMode: 0440
             items:
-              - key: {{ .Values.signer.kek.existingSecretKey | default "kek.bin" }}
+              - key: {{ include "trstctl.signerKekSecretKey" . }}
                 path: kek.bin
         {{- end }}
         {{- if and .Values.metrics .Values.metrics.existingSecret }}

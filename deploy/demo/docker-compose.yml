@@ -136,7 +136,9 @@ services:
     command:
       - "--socket=/run/trstctl/signer.sock"
       - "--keystore=/data/signer/keys"
-      - "--kek=/data/secrets/kek.bin"
+      - "--kek=/data/signer-kek/kek.bin"
+      - "--kek-migrate-from=/data/secrets/kek.bin"
+      - "--create-deployment-kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
       - "--license=/etc/trstctl/demo-provider-license.json"
       - "--license-environment=non_production"
@@ -145,6 +147,7 @@ services:
       - signersock:/run/trstctl
       - signerkeys:/data/signer
       - secrets:/data/secrets
+      - signerkek:/data/signer-kek
       - managedkeys:/demo-managed-keys:ro
 
   trstctl:
@@ -540,6 +543,7 @@ volumes:
   localstack:
   signersock:
   signerkeys:
+  signerkek:
   seedstate:
   secrets:
   trstctldata:

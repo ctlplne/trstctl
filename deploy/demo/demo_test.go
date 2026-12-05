@@ -570,7 +570,7 @@ func TestDemoSeedCustodyGuardRejectsMissingOrWrongConfigurationAUD68(t *testing.
 			want: "signer command",
 			mutate: func(cf *composeFile) {
 				signer := cf.Services["signer"]
-				signer.Command = withoutString(signer.Command, "--kek=/data/secrets/kek.bin")
+				signer.Command = withoutString(signer.Command, "--kek=/data/signer-kek/kek.bin")
 				signer.Command = append(signer.Command, "--kek=/other/kek.bin")
 				cf.Services["signer"] = signer
 			},
@@ -698,7 +698,7 @@ func TestDemoSeedCustodyGuardMutatesEverySharedAuthorityAUD68(t *testing.T) {
 	}
 	for _, command := range []string{
 		"--socket=/run/trstctl/signer.sock",
-		"--kek=/data/secrets/kek.bin",
+		"--kek=/data/signer-kek/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
 	} {
 		command := command
@@ -739,7 +739,7 @@ func TestDemoSeedCustodyGuardMutatesEverySharedAuthorityAUD68(t *testing.T) {
 func TestDemoSignerCustodyGuardRejectsDuplicateFlagsAndKeyMountDriftAUD68(t *testing.T) {
 	for _, command := range []string{
 		"--socket=/run/trstctl/signer.sock",
-		"--kek=/data/secrets/kek.bin",
+		"--kek=/data/signer-kek/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
 	} {
 		command := command
@@ -1544,7 +1544,9 @@ func validateDemoSeedCustody(cf composeFile) error {
 	wantSignerCommand := []string{
 		"--socket=/run/trstctl/signer.sock",
 		"--keystore=/data/signer/keys",
-		"--kek=/data/secrets/kek.bin",
+		"--kek=/data/signer-kek/kek.bin",
+		"--kek-migrate-from=/data/secrets/kek.bin",
+		"--create-deployment-kek=/data/secrets/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
 		"--license=/etc/trstctl/demo-provider-license.json",
 		"--license-environment=non_production",
@@ -1596,6 +1598,7 @@ func validateDemoSeedCustody(cf composeFile) error {
 		"signersock:/run/trstctl",
 		"signerkeys:/data/signer",
 		"secrets:/data/secrets",
+		"signerkek:/data/signer-kek",
 		"managedkeys:/demo-managed-keys:ro",
 	}
 	// The control plane's data volume never reaches the signer: a PEM the

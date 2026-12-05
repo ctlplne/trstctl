@@ -105,6 +105,11 @@ spec:
             - name: kek
               mountPath: /etc/trstctl/kek
               readOnly: true
+            {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
+            - name: kek-previous
+              mountPath: /etc/trstctl/kek-previous
+              readOnly: true
+            {{- end }}
             {{- end }}
             {{- if $kmsWrapSecret }}
             - name: kms-wrap
@@ -149,13 +154,20 @@ spec:
         {{- if not (and .Values.externalKMS .Values.externalKMS.enabled) }}
         - name: kek
           secret:
-            secretName: {{ if and .Values.signer.kek .Values.signer.kek.existingSecret }}{{ .Values.signer.kek.existingSecret }}{{ else }}{{ include "trstctl.kekSecretName" . }}{{ end }}
+            secretName: {{ include "trstctl.signerKekSecretName" . }}
             defaultMode: 0440
-            {{- if and .Values.signer.kek .Values.signer.kek.existingSecret }}
             items:
-              - key: {{ .Values.signer.kek.existingSecretKey | default "kek.bin" }}
+              - key: {{ include "trstctl.signerKekSecretKey" . }}
                 path: kek.bin
-            {{- end }}
+        {{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
+        - name: kek-previous
+          secret:
+            secretName: {{ include "trstctl.kekSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.kek.existingSecretKey | default "kek.bin" }}
+                path: kek.bin
+        {{- end }}
         {{- end }}
         {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
         - name: legacy-audit-key

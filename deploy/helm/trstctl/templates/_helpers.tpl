@@ -25,7 +25,73 @@
 - {{ printf "--kms-timeout=%s" (.Values.externalKMS.timeout | default "10s") | quote }}
 {{- else }}
 - "--kek=/etc/trstctl/kek/kek.bin"
+{{- if eq (include "trstctl.signerKekMigrate" .) "true" }}
+- "--kek-migrate-from=/etc/trstctl/kek-previous/kek.bin"
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Which key seals the signer's key store (C0032):
+  kms        externalKMS.enabled: no KEK file at all
+  own        signer.kek.existingSecret: a Secret only the signer mounts
+  generated  evaluation (kek.generate): the chart creates a signer-only Secret
+  shared     signer.kek.shared=true: the legacy deployment KEK, which the
+             control-plane container also mounts
+  unset      a production install that chose none of these; the chart refuses
+*/}}
+{{- define "trstctl.signerKekMode" -}}
+{{- $own := "" -}}
+{{- $shared := false -}}
+{{- with .Values.signer }}{{- with .kek }}
+{{- with .existingSecret }}{{- $own = . }}{{- end }}
+{{- if .shared }}{{- $shared = true }}{{- end }}
+{{- end }}{{- end -}}
+{{- if and .Values.externalKMS .Values.externalKMS.enabled -}}kms
+{{- else if $own -}}own
+{{- else if $shared -}}shared
+{{- else if and (not .Values.kek.existingSecret) .Values.kek.generate -}}generated
+{{- else -}}unset
+{{- end -}}
+{{- end -}}
+
+{{- define "trstctl.signerKekSecretName" -}}
+{{- $mode := include "trstctl.signerKekMode" . -}}
+{{- if eq $mode "own" -}}
+{{- .Values.signer.kek.existingSecret -}}
+{{- else if eq $mode "generated" -}}
+{{- printf "%s-signer-kek" (include "trstctl.fullname" .) -}}
+{{- else -}}
+{{- include "trstctl.kekSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "trstctl.signerKekSecretKey" -}}
+{{- $mode := include "trstctl.signerKekMode" . -}}
+{{- if eq $mode "own" -}}
+{{- .Values.signer.kek.existingSecretKey | default "kek.bin" -}}
+{{- else if eq $mode "generated" -}}
+kek.bin
+{{- else -}}
+{{- .Values.kek.existingSecretKey | default "kek.bin" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the signer also mounts the deployment KEK, read-only, to move an
+older install's key store onto its own KEK once (--kek-migrate-from). A
+generated evaluation KEK always does, so an upgrade needs no manual step; a
+production install asks for it with signer.kek.migrateFromDeploymentKek for
+the one rollout that migrates.
+*/}}
+{{- define "trstctl.signerKekMigrate" -}}
+{{- $mode := include "trstctl.signerKekMode" . -}}
+{{- $asked := false -}}
+{{- with .Values.signer }}{{- with .kek }}{{- if .migrateFromDeploymentKek }}{{- $asked = true }}{{- end }}{{- end }}{{- end -}}
+{{- if eq $mode "generated" -}}true
+{{- else if and (eq $mode "own") $asked -}}true
+{{- else -}}false
+{{- end -}}
 {{- end -}}
 
 {{- define "trstctl.chart" -}}
@@ -244,6 +310,9 @@ startup because their Secret references were never rendered.
 {{- end -}}
 {{- if and (not .Values.nats.allowSingleReplica) (not $signerTokenCommand) -}}
 {{- fail "CRYPTO-001: signer.auth.tokenCommand is required for production-style external NATS values so privileged CA handles use an independent signer authorization token provider. For a single-node evaluation, set nats.allowSingleReplica=true and signer.auth.allowCoResidentAuthorizer=true." -}}
+{{- end -}}
+{{- if eq (include "trstctl.signerKekMode" .) "unset" -}}
+{{- fail "C0032: signer.kek.existingSecret is required. The signer seals CA keys under its own key-encryption key, in a Secret only the signer mounts, so a compromised control plane holding a copy of the key store cannot unseal it. Create that Secret (32 random bytes under key kek.bin) and set signer.kek.existingSecret; an install whose key store is sealed under the deployment KEK also sets signer.kek.migrateFromDeploymentKek=true for one rollout. Or set externalKMS.enabled=true. signer.kek.shared=true keeps the legacy shared KEK." -}}
 {{- end -}}
 {{- include "trstctl.externalKMS.guard" . -}}
 {{- end -}}

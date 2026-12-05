@@ -5231,6 +5231,52 @@ data volume mounted, then start the signer with `externalKMS.enabled=true` (no
 `--kek`). Keep the rollback copy and the KEK until the signer has served from
 the re-wrapped store.
 
+### The signer's own KEK
+
+The signer seals CA keys under a key-encryption key (KEK) that the control
+plane cannot read (C0032). The control plane has its own KEK
+(`secrets.kek_file`) for stored credentials. Kept apart, a control-plane
+compromise plus a stolen copy of the key store does not add up to a CA key.
+
+- **Helm, production:** `signer.kek.existingSecret` names a Secret only the
+  signer mounts. It is required unless `externalKMS.enabled=true`.
+- **Helm, evaluation (`kek.generate=true`):** the chart creates and keeps a
+  signer-only Secret.
+- **Compose:** the signer keeps its KEK in the `signerkek` volume, which no
+  other service mounts. It still creates the control plane's KEK file in the
+  shared `secrets` volume (`--create-deployment-kek`), because the control
+  plane mounts that volume read-only.
+- **Single binary (child signer):** evaluation only; the signer child uses
+  the deployment KEK.
+
+An install whose key store was sealed under the shared deployment KEK moves
+once. Either way the original store is kept beside the new one as
+`<keystore>.pre-rewrap-<UTC time>`, which the old KEK still opens.
+
+- Automatic: start the signer with `--kek <its own KEK file>` and
+  `--kek-migrate-from <the old KEK file>`. Before it serves, it re-seals the
+  key store onto its own KEK, then writes `<keystore>.kek-settled` and never
+  migrates again. A signer that starts on an empty key store only writes the
+  marker. The Compose stacks pass the flag always; the chart passes it in an
+  evaluation install and, in production, while
+  `signer.kek.migrateFromDeploymentKek=true` (set it for one rollout, then
+  remove it so the signer stops mounting the deployment KEK).
+- By hand, with the signer stopped:
+
+  ```sh
+  trstctl-signer --rewrap-keystore \
+    --keystore /data/signer/keys \
+    --kek /etc/trstctl/kek-previous/kek.bin \
+    --rewrap-to-kek /etc/trstctl/kek/kek.bin
+  ```
+
+  The destination file is created (mode 0600) when it does not exist. The
+  checks are the ones described for the adapter re-wrap above.
+
+`signer.kek.shared=true` keeps the old shared KEK and is not recommended.
+Back up the signer's KEK with the key store's recovery set, apart from the
+control plane's KEK.
+
 Back up the sealed key store, the signer custody input, and the CA cert together
 (the CA-key recovery set) per the [disaster-recovery runbook](disaster-recovery.md).
 For local-KEK mode that custody input is the signer KEK Secret; for externalKMS

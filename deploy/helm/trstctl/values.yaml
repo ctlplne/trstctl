@@ -412,16 +412,29 @@ signer:
     enabled: false
     existingSecret: ""
     existingSecretKey: audit-signing.key
-  # The signer's OWN key-encryption Secret (C0032). Empty keeps the legacy shared
-  # deployment KEK (kek.existingSecret), which the control-plane container also mounts:
-  # control-plane code execution plus a copy of the sealed keystore could then unseal it
-  # offline. Set existingSecret to a Secret mounted ONLY into the signer (sidecar: only
-  # the signer container; isolated: only the signer pod). Changing it on a populated
-  # keystore requires re-sealing that keystore under the new KEK first (the signer cannot
-  # open keys sealed under the old one). externalKMS.enabled supersedes both.
+  # The signer's OWN key-encryption Secret (C0032), mounted ONLY into the signer
+  # (sidecar: only the signer container; isolated: only the signer pod). The
+  # control plane never sees it, so control-plane code execution plus a copy of
+  # the sealed key store cannot unseal CA keys offline.
+  #   - Production (kek.existingSecret): existingSecret is REQUIRED unless
+  #     externalKMS.enabled=true. Create it with 32 random bytes under
+  #     existingSecretKey.
+  #   - Evaluation (kek.generate=true): the chart creates and preserves a
+  #     signer-only Secret; nothing to set.
+  # An install whose key store is still sealed under the deployment KEK sets
+  # migrateFromDeploymentKek=true for one rollout: the signer then also mounts
+  # the deployment KEK read-only, re-seals the key store onto its own KEK once
+  # before serving (the original is kept beside it as keys.pre-rewrap-<time>),
+  # and does nothing on later starts. Turn it off again afterwards. The same
+  # move can be run by hand with
+  # `trstctl-signer --rewrap-keystore --kek <old> --rewrap-to-kek <new>`.
+  # shared=true keeps the legacy shared deployment KEK. externalKMS.enabled
+  # supersedes all of these.
   kek:
     existingSecret: ""
     existingSecretKey: kek.bin
+    migrateFromDeploymentKek: false
+    shared: false
   # The isolated signer pod's own Kubernetes service account (A200-L1). With
   # create=false and no name it runs under the namespace's default account.
   # Create one with annotations to give the signer, and only the signer, a

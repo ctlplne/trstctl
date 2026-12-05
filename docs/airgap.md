@@ -195,6 +195,7 @@ helm upgrade --install trstctl charts/trstctl \
   --set nats.url='tls://nats.internal:4222' \
   --set nats.existingSecret=trstctl-nats \
   --set kek.existingSecret=trstctl-kek \
+  --set signer.kek.existingSecret=trstctl-signer-kek \
   --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider
 ```
 
@@ -284,6 +285,7 @@ Before opening the service to users, prove the no-phone-home posture:
      --set nats.url='tls://nats.internal:4222' \
      --set nats.existingSecret=trstctl-nats \
      --set kek.existingSecret=trstctl-kek \
+     --set signer.kek.existingSecret=trstctl-signer-kek \
      --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider |
      grep -A20 'kind: NetworkPolicy'
    ```

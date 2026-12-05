@@ -49,6 +49,7 @@ func helmTemplateA200L3(t *testing.T, extra ...string) ([]map[string]any, string
 		"--set", "nats.url=tls://nats.internal:4222",
 		"--set", "nats.existingSecret=trstctl-nats",
 		"--set", "kek.existingSecret=trstctl-kek",
+		"--set", "signer.kek.existingSecret=trstctl-signer-kek",
 		"--set", "signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider",
 	}, extra...)
 	out, err := exec.Command("helm", args...).CombinedOutput() // #nosec G204 -- the chart test's own helm template invocation (CWE-78)

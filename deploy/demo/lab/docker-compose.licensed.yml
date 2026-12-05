@@ -41,7 +41,9 @@ services:
     command: !override
       - "--socket=/run/trstctl/signer.sock"
       - "--keystore=/data/signer/keys"
-      - "--kek=/data/secrets/kek.bin"
+      - "--kek=/data/signer-kek/kek.bin"
+      - "--kek-migrate-from=/data/secrets/kek.bin"
+      - "--create-deployment-kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
       - "--license=/lab-runtime/license.json"
       - "--license-install-id=${TRSTCTL_LAB_LICENSE_INSTALL_ID:?set TRSTCTL_LAB_LICENSE_INSTALL_ID to the ID `trstctl license install-id` printed}"

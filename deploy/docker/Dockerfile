@@ -126,9 +126,10 @@ RUN if [ "${GOFIPS140}" != "off" ]; then \
 # create the KEK ("provision credential KEK: open /data/secrets/kek.bin: permission
 # denied"). Distroless has no shell, so we stage the tree here and COPY --chown it in.
 # 0700 keeps the secret-bearing dirs owner-only; signer and control plane share the
-# same uid, so they can both read the shared KEK and reach the UDS.
+# same uid, so both can read the deployment KEK and reach the UDS. /data/signer-kek
+# holds the signer's own KEK and is a volume only the signer mounts (C0032).
 RUN install -d -m 0700 -o 65532 -g 65532 \
-      /mnt-skel/data /mnt-skel/data/secrets /mnt-skel/data/natsauth /mnt-skel/data/natsconf /mnt-skel/data/signer /mnt-skel/data/ca /mnt-skel/data/tls \
+      /mnt-skel/data /mnt-skel/data/secrets /mnt-skel/data/natsauth /mnt-skel/data/natsconf /mnt-skel/data/signer /mnt-skel/data/signer-kek /mnt-skel/data/ca /mnt-skel/data/tls \
       /mnt-skel/run/trstctl /mnt-skel/run/trstctl-spiffe
 RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 

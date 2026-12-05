@@ -1276,11 +1276,11 @@ func TestSecretTemplateRendersEvalSecretsAsSeparateDocuments(t *testing.T) {
 
 	rendered := renderChartFile(t, "secret.yaml", v)
 	docs := decodeAllYAML(t, rendered)
-	if len(docs) != 3 {
-		t.Fatalf("secret.yaml rendered %d objects, want KEK, signer auth, and Postgres Secret:\n%s", len(docs), rendered)
+	if len(docs) != 4 {
+		t.Fatalf("secret.yaml rendered %d objects, want KEK, signer KEK (C0032), signer auth, and Postgres Secret:\n%s", len(docs), rendered)
 	}
 
-	wantNames := []string{"trstctl-kek", "trstctl-signer-auth", "trstctl-db"}
+	wantNames := []string{"trstctl-kek", "trstctl-signer-kek", "trstctl-signer-auth", "trstctl-db"}
 	for i, want := range wantNames {
 		if got := docs[i]["kind"]; got != "Secret" {
 			t.Fatalf("rendered object %d kind = %v, want Secret:\n%s", i+1, got, rendered)
@@ -1321,6 +1321,14 @@ func helmRenderFuncs() template.FuncMap {
 				return renderedImageRef(data)
 			case "trstctl.signerCustodyArgs":
 				return renderSignerCustodyArgs(data)
+			case "trstctl.signerKekMode":
+				return signerKekFixture(data).mode
+			case "trstctl.signerKekSecretName":
+				return signerKekFixture(data).object
+			case "trstctl.signerKekSecretKey":
+				return "kek.bin"
+			case "trstctl.signerKekMigrate":
+				return strconv.FormatBool(signerKekFixture(data).migrate)
 			case "trstctl.requiredInputs.guard", "trstctl.signer.guardMode":
 				return ""
 			}
@@ -1389,12 +1397,45 @@ func renderedImageRef(data any) string {
 	return repo + ":" + tag
 }
 
+// signerKekChoice mirrors the chart's trstctl.signerKek* helpers (C0032).
+type signerKekChoice struct {
+	mode    string
+	object  string
+	migrate bool
+}
+
+func signerKekFixture(data any) signerKekChoice {
+	ctx, _ := data.(map[string]any)
+	values, _ := ctx["Values"].(map[string]any)
+	ext, _ := values["externalKMS"].(map[string]any)
+	deployment, _ := values["kek"].(map[string]any)
+	signer, _ := values["signer"].(map[string]any)
+	own, _ := signer["kek"].(map[string]any)
+	asked, _ := own["migrateFromDeploymentKek"].(bool)
+	shared, _ := own["shared"].(bool)
+	generate, _ := deployment["generate"].(bool)
+	switch enabled, _ := ext["enabled"].(bool); {
+	case enabled:
+		return signerKekChoice{mode: "kms", object: "trstctl-kek"}
+	case asString(own["existingSecret"]) != "":
+		return signerKekChoice{mode: "own", object: asString(own["existingSecret"]), migrate: asked}
+	case shared:
+		return signerKekChoice{mode: "shared", object: "trstctl-kek"}
+	case asString(deployment["existingSecret"]) == "" && generate:
+		return signerKekChoice{mode: "generated", object: "trstctl-signer-kek", migrate: true}
+	}
+	return signerKekChoice{mode: "unset", object: "trstctl-kek"}
+}
+
 func renderSignerCustodyArgs(data any) string {
 	ctx, _ := data.(map[string]any)
 	values, _ := ctx["Values"].(map[string]any)
 	ext, _ := values["externalKMS"].(map[string]any)
 	enabled, _ := ext["enabled"].(bool)
 	if !enabled {
+		if signerKekFixture(data).migrate {
+			return `- "--kek=/etc/trstctl/kek/kek.bin"` + "\n" + `- "--kek-migrate-from=/etc/trstctl/kek-previous/kek.bin"`
+		}
 		return `- "--kek=/etc/trstctl/kek/kek.bin"`
 	}
 	timeout := asString(ext["timeout"])
@@ -1630,6 +1671,7 @@ func productionishValues() map[string]any {
 	auth := signer["auth"].(map[string]any)
 	auth["tokenCommand"] = "/usr/local/bin/trstctl-sign-approve"
 	auth["allowCoResidentAuthorizer"] = false
+	signer["kek"] = map[string]any{"existingSecret": "trstctl-signer-kek", "existingSecretKey": "kek.bin"} // #nosec G101 -- Kubernetes Secret object and key names, not credentials (CWE-798)
 	return v
 }
 

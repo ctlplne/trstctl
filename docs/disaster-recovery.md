@@ -724,7 +724,12 @@ is back. (The drilled step-by-step procedure is the
    with `TRSTCTL_KMS_WRAP_CONFIG` naming the adapter's restored configuration.
    A key-store backup taken before a `trstctl-signer --rewrap-keystore` run
    (A200-L2) is still sealed by the local KEK: restore it with that KEK, then
-   re-wrap it again if the deployment now runs external custody.
+   re-wrap it again if the deployment now runs external custody. The signer's
+   KEK is its own file (C0032): the `signerkek` volume in Compose, the
+   `signer.kek.existingSecret` Secret in Helm. It is not in the full backup
+   and not the control plane's `secrets.kek_file`; back it up separately. A
+   key-store backup taken before the signer moved to its own KEK opens with
+   the deployment KEK of that time.
 4. Restore `TRSTCTL_CA_CERT_FILE` so the control plane reuses the same CA
    certificate. The signer reloads the sealed CA key, enforces content
    authorization, and the CA identity is unchanged; already-issued certificates keep
