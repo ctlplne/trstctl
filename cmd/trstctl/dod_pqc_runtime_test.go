@@ -210,7 +210,13 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 	consentCtx, cancelConsent := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancelConsent()
 	if err := dodPQCEnableKeyGeneration(consentCtx, runtime.client, runtime.baseURL, keygenAdmin, 500*time.Millisecond); err != nil {
-		t.Fatal(err)
+		// Say what the control plane was doing: a consent that times out is a
+		// server that was busy, and only its own log names with what.
+		logs := control.Logs()
+		if len(logs) > 16<<10 {
+			logs = logs[len(logs)-16<<10:]
+		}
+		t.Fatalf("%v\ncontrol plane log tail:\n%s", err, logs)
 	}
 	dodPQCWaitForSocket(t, runtime.cfg.Protocols.SPIFFE.SocketPath)
 	connection, err := grpc.NewClient("unix://"+runtime.cfg.Protocols.SPIFFE.SocketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
