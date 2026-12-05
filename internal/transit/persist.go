@@ -84,7 +84,7 @@ func persistFacts(facts []Fact) []persistedFact {
 	}
 	out := make([]persistedFact, 0, len(facts))
 	for _, f := range facts {
-		out = append(out, persistedFact{ID: f.ID, Key: f.Key, Kind: f.Kind, Version: f.Version, Action: f.Action})
+		out = append(out, persistedFact(f))
 	}
 	return out
 }
@@ -97,7 +97,7 @@ func restoreRetired(stored []persistedFact) ([]Fact, error) {
 	out := make([]Fact, 0, len(stored))
 	seen := map[string]bool{}
 	for _, p := range stored {
-		f := Fact{ID: p.ID, Key: p.Key, Kind: p.Kind, Version: p.Version, Action: p.Action}
+		f := Fact(p)
 		if !ValidFactID(f.ID) || seen[f.ID] || f.Key == "" || len(f.Key) > maxTransitKeyNameBytes || f.Version < 1 ||
 			(f.Action != FactTrimmed && f.Action != FactDeleted) {
 			return nil, errors.New("transit: a stored trim or delete fact is malformed")
