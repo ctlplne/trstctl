@@ -36,7 +36,10 @@ func TestVerifyVH40BootTailReadinessCrossTenant(t *testing.T) {
 	// The served loop (Server.RunProjectionTail): re-run the worker after each error with a 1s backoff.
 	tailCtx, cancelTail := context.WithCancel(ctx)
 	defer cancelTail()
-	tail := projections.NewTailWorker(log, projections.New(st), nil, 0)
+	// The served tail's projector carries the canonical event source
+	// (as the server wires it); without it the tail refuses an event whose writer has not
+	// settled its command projection yet, which is a wiring fault of the test.
+	tail := projections.NewTailWorker(log, projections.New(st, projections.WithCanonicalEventSource(log)), nil, 0)
 	var mu sync.Mutex
 	var tailErrs []string
 	tailDone := make(chan struct{})
