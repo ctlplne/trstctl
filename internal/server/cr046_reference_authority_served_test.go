@@ -12,7 +12,8 @@ import (
 )
 
 func TestCR046NotifierCannotSelectOrRepointAnotherPrincipalsSecret(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
+	var deps *Deps
+	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) { deps = d })
 	h.srv.notifications.SetChannelResolver(notify.NewStoreChannelResolver(h.store))
 	owner := seedScopedTokenSubject(t, h.store, h.tenant, "cr046-owner", "secrets:read", "secrets:write", "notifications:read", "notifications:write")
 	notifier := seedScopedTokenSubject(t, h.store, h.tenant, "cr046-notifier", "notifications:read", "notifications:write")
@@ -36,8 +37,15 @@ func TestCR046NotifierCannotSelectOrRepointAnotherPrincipalsSecret(t *testing.T)
 	if status, body := secretsReq(t, h, http.MethodPut, "/api/v1/notification-channels/webhook", notifier, channel(second)); status != http.StatusForbidden {
 		t.Fatalf("notifier repointed owner's secret: HTTP %d %s, want 403", status, body)
 	}
+	// C0294: the row shows only the redacted endpoint; the destination is the
+	// URL its seal opens to.
 	stored, err := h.store.GetNotificationChannel(context.Background(), h.tenant, "webhook")
-	if err != nil || stored.EndpointURL != first {
-		t.Fatalf("channel destination changed after refused repoint: endpoint=%q err=%v", stored.EndpointURL, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := integrationCredentialResolver{store: deps.Store, kek: deps.KEK, crypto: deps.TenantCrypto}
+	endpoint, err := resolver.OpenNotificationEndpoint(context.Background(), h.tenant, "webhook", stored.EndpointURLSealed)
+	if err != nil || endpoint != first {
+		t.Fatalf("channel destination changed after refused repoint: endpoint=%q err=%v", endpoint, err)
 	}
 }
