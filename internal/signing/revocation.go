@@ -333,7 +333,7 @@ func (v revocationCheckedSigner) Public() crypto.PublicKey {
 func (v revocationCheckedSigner) Algorithm() crypto.Algorithm { return v.alg }
 
 func (v revocationCheckedSigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	held, err := v.server.lookupSigning(&signerpb.KeyHandle{Id: v.handle})
+	held, err := v.server.lookupSigningInside(&signerpb.KeyHandle{Id: v.handle})
 	if err != nil {
 		return nil, err
 	}

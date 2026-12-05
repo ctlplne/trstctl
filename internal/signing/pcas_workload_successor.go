@@ -81,14 +81,14 @@ func (s *Server) SignPCASWorkloadHeldSuccessor(_ context.Context, req *signerpb.
 	if err := refuseReservedAttestationHandle(handle); err != nil {
 		return nil, err
 	}
-	held, err := s.lookupSigning(&signerpb.KeyHandle{Id: handle})
+	held, err := s.lookupSigningInside(&signerpb.KeyHandle{Id: handle})
 	// A successor generated before the agent approved the succession waits
 	// under its pending handle; it is bound to the epoch handle below, only
 	// once the predecessor co-signature verifies (N0273).
 	pending := ""
 	if status.Code(err) == codes.NotFound {
 		pending = succession.TenantPendingKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch, fields.SuccessorAlg)
-		held, err = s.lookupSigning(&signerpb.KeyHandle{Id: pending})
+		held, err = s.lookupSigningInside(&signerpb.KeyHandle{Id: pending})
 	}
 	if status.Code(err) == codes.NotFound {
 		return nil, status.Error(codes.FailedPrecondition, "signer holds no successor key for this tenant, identity and epoch")
@@ -104,7 +104,7 @@ func (s *Server) SignPCASWorkloadHeldSuccessor(_ context.Context, req *signerpb.
 	}
 	// From epoch 2 the predecessor is the successor key held at the previous epoch.
 	if fields.PredecessorEpoch >= 1 {
-		prev, err := s.lookupSigning(&signerpb.KeyHandle{Id: succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.PredecessorEpoch)})
+		prev, err := s.lookupSigningInside(&signerpb.KeyHandle{Id: succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.PredecessorEpoch)})
 		if err != nil {
 			if status.Code(err) == codes.NotFound {
 				return nil, status.Error(codes.FailedPrecondition, "signer holds no predecessor key for this tenant, identity and epoch")

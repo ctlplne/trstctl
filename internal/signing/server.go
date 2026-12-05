@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -125,6 +127,13 @@ type Server struct {
 	// process that chooses the digest. nil = dual-control keys cannot be created or
 	// used (the signer fails closed on them).
 	authorizer *crypto.SignAuthorizer
+
+	// tenantApprovers, when non-empty, holds the approver public keys pinned
+	// per tenant (zero-trust operator mode). A key sealed to one of those
+	// tenants signs only with that tenant's fresh approval. Set at
+	// construction and never changed, so it needs no lock.
+	tenantApprovers    TenantApprovers
+	tenantApprovalSeen *tenantApprovalNonces
 
 	// signGate, when non-nil, is called inside Sign while it holds its in-flight
 	// bulkhead slot. It is a test-only seam (set via export_test.go) used to make
@@ -382,6 +391,13 @@ func (s *Server) GetPublicKey(ctx context.Context, req *signerpb.GetPublicKeyReq
 	if owner != "" && (reservedTenantCAHandle(req.GetHandle().GetId()) || !held.constraints.isTenantCAFor(owner)) {
 		return nil, status.Error(codes.PermissionDenied, "signer key is not an importable CA owned by this tenant")
 	}
+	// Tell the caller a tenant's approval is needed before it asks for a
+	// signature, so it can go and get one (the wire proto stays frozen).
+	if s.tenantApprovalBound(held.constraints) {
+		if err := grpc.SetHeader(ctx, metadata.Pairs(mdApprovalTenant, held.constraints.ownerTenantID)); err != nil {
+			return nil, status.Errorf(codes.Internal, "report tenant approval requirement: %v", err)
+		}
+	}
 	revoked, err := s.revoked(req.GetHandle().GetId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read key revocation: %v", err)
@@ -443,6 +459,15 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 	// bytes. Enforced AFTER the purpose/hash constraints (both must pass).
 	if held.constraints.requireAuth {
 		if err := s.enforceDualControl(req); err != nil {
+			return nil, err
+		}
+	}
+	// Tenant approval gate (zero-trust operator mode): a key sealed to a
+	// tenant with a pinned approver also needs that tenant's own approval of
+	// this exact object. The dual-control token above is the operator's; this
+	// one only the tenant can make.
+	if s.tenantApprovalBound(held.constraints) {
+		if err := s.enforceTenantApproval(ctx, held.constraints.ownerTenantID, req); err != nil {
 			return nil, err
 		}
 	}

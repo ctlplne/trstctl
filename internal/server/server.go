@@ -207,6 +207,9 @@ type Deps struct {
 	SignerMode        string
 	SignAuthorizer    *crypto.SignAuthorizer    // test/eval token provider; production should use SignTokenProvider
 	SignTokenProvider signing.SignTokenProvider // independent approval-token source for dual-control signer handles
+	// TenantApprovalProvider reaches a tenant's own sign approver for a CA key
+	// the signer has bound to that tenant's approval (zero-trust operator mode).
+	TenantApprovalProvider signing.TenantApprovalProvider
 	// SignerKeyStoreDir is the local signer provisioning/keystore directory when
 	// the deployment has one. Licensed APIs may use it through generic, file-based
 	// provisioning seams; external signer deployments can leave it empty or point it
@@ -1371,6 +1374,11 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 			// The signer wants this authorization to destroy, zeroize or revoke a
 			// dual-control or hierarchy key (C0518).
 			c.SetLifecycleTokenProvider(tp)
+		}
+	}
+	if d.TenantApprovalProvider != nil && d.Signer != nil {
+		if c := d.Signer.Client(); c != nil {
+			c.SetTenantApprovalProvider(d.TenantApprovalProvider)
 		}
 	}
 	s = &Server{

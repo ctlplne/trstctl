@@ -62,7 +62,7 @@ func (s *Server) AttestPCASSuccessorKey(_ context.Context, req *signerpb.AttestP
 		return nil, status.Error(codes.InvalidArgument, "incomplete or oversized successor attestation request")
 	}
 	handle := succession.TenantKeyHandle(req.GetTenantId(), req.GetIdentityId(), req.GetSuccessorEpoch())
-	successor, err := s.lookupSigning(&signerpb.KeyHandle{Id: handle})
+	successor, err := s.lookupSigningInside(&signerpb.KeyHandle{Id: handle})
 	if status.Code(err) == codes.NotFound && req.GetSuccessorAlgorithm() != signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
 		// No key is bound at the epoch handle yet: attest the workload-held
 		// successor pending for the requested algorithm (N0273). The attested
@@ -71,7 +71,7 @@ func (s *Server) AttestPCASSuccessorKey(_ context.Context, req *signerpb.AttestP
 		if algErr != nil {
 			return nil, algErr
 		}
-		successor, err = s.lookupSigning(&signerpb.KeyHandle{Id: succession.TenantPendingKeyHandle(
+		successor, err = s.lookupSigningInside(&signerpb.KeyHandle{Id: succession.TenantPendingKeyHandle(
 			req.GetTenantId(), req.GetIdentityId(), req.GetSuccessorEpoch(), alg)})
 	}
 	if status.Code(err) == codes.NotFound {

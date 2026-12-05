@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,12 @@ type Client struct {
 	rpcObserver atomic.Pointer[func(method string, d time.Duration)]
 	// lifecycle mints the destroy/zeroize/revoke authorization (C0518).
 	lifecycle atomic.Pointer[SignTokenProvider]
+	// tenantApproval relays a tenant-owned CA key's signatures to the tenant's
+	// own approver (zero-trust operator mode).
+	tenantApproval atomic.Pointer[TenantApprovalProvider]
+	// approvalTenants caches, per key handle, the tenant whose approval the
+	// signer says the key needs.
+	approvalTenants sync.Map
 }
 
 // ObserveRPCs has every later RPC on this connection report its method and wall
@@ -792,6 +799,17 @@ func (r *RemoteSigner) signDigest(approval crypto.SignApproval, message, digest 
 		}
 		defer secret.Wipe(token)
 		req.AuthorizationToken = token
+	}
+	// A tenant-owned CA key may also need the tenant's own approval of this
+	// exact object (zero-trust operator mode). Only dual-control keys can be
+	// tenant-owned, so other keys skip the lookup.
+	if r.requiresAuthorization {
+		intent := intentFor(req).WithMessage(message)
+		intent.Approval = approval
+		var err error
+		if ctx, err = r.client.withTenantApproval(ctx, r.handle.GetId(), intent); err != nil {
+			return nil, err
+		}
 	}
 	resp, err := r.client.svc.Sign(ctx, req)
 	if err != nil {

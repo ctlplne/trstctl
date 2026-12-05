@@ -1307,6 +1307,7 @@ func proveFullRestoreRuntime(
 		Log:                       log,
 		Signer:                    signerRuntime.signer,
 		SignTokenProvider:         signerRuntime.tokenProvider,
+		TenantApprovalProvider:    signerRuntime.tenantApproval,
 		SignerKeyStoreDir:         cfg.Signer.KeyStoreDir,
 		AuditSigningKey:           auditKey,
 		CACertFile:                cfg.CA.CertFile,

@@ -3757,6 +3757,17 @@ type Signer struct {
 	// AuthTokenCommand is an independent approval-token authority. The control
 	// plane writes sign-intent JSON to stdin and reads a base64 token from stdout.
 	AuthTokenCommand string `json:"auth_token_command,omitempty"`
+	// TenantApproversDir is a directory of "<tenant-id>.pem" files the child
+	// signer pins: the public keys of each listed tenant's own sign approver.
+	// A CA key sealed to a listed tenant signs only with that tenant's fresh
+	// approval. An external signer takes the same directory as
+	// --tenant-approvers on its own host.
+	TenantApproversDir string `json:"tenant_approvers_dir,omitempty"`
+	// TenantApprovalCommand carries a signing request to the tenant's own
+	// approver and returns its approval. The control plane writes the request
+	// JSON to stdin and reads a base64 approval from stdout. The command is a
+	// messenger: the approver key and its policy stay on the tenant's side.
+	TenantApprovalCommand string `json:"tenant_approval_command,omitempty"`
 	// AllowCoResidentAuthorizer is an evaluation-only escape hatch that lets the
 	// control plane load AuthSecretFile and mint signer tokens locally. Production-
 	// like external NATS deployments reject it.
@@ -4339,6 +4350,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_KEY_STORE_DIR", &c.Signer.KeyStoreDir)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_SECRET_FILE", &c.Signer.AuthSecretFile)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND", &c.Signer.AuthTokenCommand)
+	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVERS_DIR", &c.Signer.TenantApproversDir)
+	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND", &c.Signer.TenantApprovalCommand)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX", &c.Signer.AllowInsecureDevNonLinux)
 	setString(getenv, "TRSTCTL_SIGNER_MTLS_ADDRESS", &c.Signer.MTLSAddress)
@@ -5902,6 +5915,18 @@ func validateOutboundEnvCredentialRefs(c *Config) []error {
 
 func validateSignerConfig(c *Config) []error {
 	var errs []error
+	if c.Signer.TenantApproversDir != "" && !filepath.IsAbs(c.Signer.TenantApproversDir) {
+		errs = append(errs, errors.New("signer.tenant_approvers_dir must be an absolute path"))
+	}
+	if c.Signer.TenantApproversDir != "" && c.Signer.Mode == SignerExternal {
+		errs = append(errs, errors.New("signer.tenant_approvers_dir applies to the child signer; give an external signer --tenant-approvers on its own host"))
+	}
+	if c.Signer.TenantApprovalCommand != "" && !filepath.IsAbs(c.Signer.TenantApprovalCommand) {
+		errs = append(errs, errors.New("signer.tenant_approval_command must be an absolute path"))
+	}
+	if c.Signer.TenantApproversDir != "" && c.Signer.TenantApprovalCommand == "" {
+		errs = append(errs, errors.New("signer.tenant_approvers_dir pins tenant approvers, so signer.tenant_approval_command is required to reach them"))
+	}
 	if c.Signer.AuthTokenCommand != "" && c.Signer.AllowCoResidentAuthorizer {
 		errs = append(errs, errors.New("signer.auth_token_command and signer.allow_co_resident_authorizer are mutually exclusive"))
 	}

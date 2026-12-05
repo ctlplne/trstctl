@@ -334,6 +334,81 @@ worthless. The claim exists for certificates issued through `device-attest-01`.
 A host agent that generates endpoint keys in its own TPM, so certificates for
 agent-executed targets carry the same claim, is what comes next.
 
+## When someone else runs your control plane
+
+A service provider that runs trstctl for you runs the control plane, and usually
+the signer that holds your CA key. Two controls keep the last word with you. Both
+live in files on your side that no control-plane setting can change.
+
+**Your hosts install only what your own rule allows.** A host exec profile's
+`certificate_trust` pins the CA roots and the names a host accepts. See
+[host exec profiles](configuration.md#agent-mtls-channel).
+
+**Your CA signs only what your own approver approves.** You hold an approver key.
+The signer pins its public half. From then on a CA key sealed to your tenant signs
+only when the request carries a fresh approval made by your key over that exact
+certificate or revocation list. The provider's control plane can ask. It cannot
+approve.
+
+Set it up in three steps:
+
+1. On a machine you control, create the approver key. The private key stays there;
+   the command prints the public key.
+
+   ```bash
+   trstctl-agent --sign-approver-keygen --sign-approver-key /etc/trstctl/approver.key > approver.pub.pem
+   ```
+
+2. Write the policy your approver enforces, for example
+   `/etc/trstctl/approver-policy.json`:
+
+   ```json
+   {
+     "tenant_id": "7c1f0a52-3b1e-4f0e-9a51-3f6d2c8e4b10",
+     "allowed_dns_names": ["*.corp.example.com"],
+     "allowed_ip_ranges": ["10.20.0.0/16"],
+     "max_validity": "2160h",
+     "allow_ocsp_responders": true,
+     "allow_crls": true
+   }
+   ```
+
+   A name list left out allows no name of that kind. `allow_ca_certificates` is
+   off unless you set it: a new intermediate CA could sign anything your hosts
+   trust. `key_handles` can limit the approver to named signer keys.
+
+3. Give `approver.pub.pem` to whoever runs the signer. They save it as
+   `<tenant-id>.pem` in the signer's approver directory (`--tenant-approvers`, or
+   `signer.tenant_approvers_dir` for a child signer) and restart the signer. The
+   strongest arrangement is a signer on your own network, reached by the provider's
+   control plane over mutual TLS (`signer.mode: external`): then your CA key, the
+   pin and the approver are all yours.
+
+For each signature, the control plane runs `signer.tenant_approval_command` with
+the request as JSON on stdin. That command is a messenger the provider supplies.
+It must deliver the request to your approver and print the answer:
+
+```bash
+trstctl-agent --sign-approver-policy /etc/trstctl/approver-policy.json \
+  --sign-approver-key /etc/trstctl/approver.key \
+  --sign-approver-log /var/log/trstctl/approver.log < request.json
+```
+
+The approver hashes the content it is shown, checks that the hash is the digest
+being signed, reads the certificate, and holds it to your policy: names, lifetime,
+start time, and kind. It prints an approval that is valid for one signature of that
+content, for one minute by default. A refusal exits non-zero with the reason, which
+the requester sees. Every decision, approved or refused, is appended to
+`--sign-approver-log` before the answer leaves, so your log is a record of
+everything your CA was allowed to sign.
+
+What this does not cover: a provider who runs the signer host can remove the pin
+there, so with a provider-hosted signer the approval is a control on the control
+plane and its operators, not on the signer's administrator. Run the signer yourself
+to close that. Keys the signer holds that are not sealed to your tenant (platform
+keys, an operator-configured issuing CA) are outside it; hosts that pin your own
+roots do not accept certificates from those.
+
 ## What this page does not claim
 
 Custody is about the *subject* key. It says nothing about whether a certificate

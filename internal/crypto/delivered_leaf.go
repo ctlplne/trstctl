@@ -38,6 +38,11 @@ func (p DeliveredLeafPolicy) Validate() error {
 	if _, err := pinnedRootPool(p.PinnedRootsPEM); err != nil {
 		return err
 	}
+	return p.validateNames()
+}
+
+// validateNames checks the allow-lists alone.
+func (p DeliveredLeafPolicy) validateNames() error {
 	for _, name := range p.AllowedDNSNames {
 		base := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "*.")
 		if base == "" || strings.ContainsAny(base, "*/ \t") || strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".") {
@@ -135,31 +140,37 @@ func CheckDeliveredLeaf(chainPEM []byte, policy DeliveredLeafPolicy, now time.Ti
 	}); err != nil {
 		return fmt.Errorf("crypto: the delivered certificate does not chain to a root this host pins: %w", err)
 	}
+	return checkLeafNames(leaf, policy, "delivered")
+}
+
+// checkLeafNames holds every name a certificate carries to the policy's
+// allow-lists. what names the certificate in errors ("delivered", "requested").
+func checkLeafNames(leaf *x509.Certificate, policy DeliveredLeafPolicy, what string) error {
 	if tags, err := otherSANTags(leaf.Extensions); err != nil {
-		return fmt.Errorf("crypto: the delivered certificate's names do not parse: %w", err)
+		return fmt.Errorf("crypto: the %s certificate's names do not parse: %w", what, err)
 	} else if len(tags) != 0 {
-		return fmt.Errorf("crypto: the delivered certificate carries a name form this host's policy cannot allow (subjectAltName tag %d)", tags[0])
+		return fmt.Errorf("crypto: the %s certificate carries a name form the policy cannot allow (subjectAltName tag %d)", what, tags[0])
 	}
 	if len(leaf.EmailAddresses) != 0 {
-		return errors.New("crypto: the delivered certificate carries a mail address, which this host's policy cannot allow")
+		return fmt.Errorf("crypto: the %s certificate carries a mail address, which the policy cannot allow", what)
 	}
 	dnsNames := leaf.DNSNames
 	if len(dnsNames) == 0 && len(leaf.IPAddresses) == 0 && len(leaf.URIs) == 0 {
 		// No subject alternative name: software that still reads the common
 		// name would treat it as the host name, so it is held to the DNS list.
 		if strings.TrimSpace(leaf.Subject.CommonName) == "" {
-			return errors.New("crypto: the delivered certificate names nothing")
+			return fmt.Errorf("crypto: the %s certificate names nothing", what)
 		}
 		dnsNames = []string{leaf.Subject.CommonName}
 	}
 	for _, name := range dnsNames {
 		if !deliveredDNSNameAllowed(name, policy.AllowedDNSNames) {
-			return fmt.Errorf("crypto: the delivered certificate names %q, which this host's policy does not allow", name)
+			return fmt.Errorf("crypto: the %s certificate names %q, which the policy does not allow", what, name)
 		}
 	}
 	for _, ip := range leaf.IPAddresses {
 		if !deliveredIPAllowed(ip, policy.AllowedIPRanges) {
-			return fmt.Errorf("crypto: the delivered certificate names %s, which this host's policy does not allow", ip)
+			return fmt.Errorf("crypto: the %s certificate names %s, which the policy does not allow", what, ip)
 		}
 	}
 	for _, uri := range leaf.URIs {
@@ -172,7 +183,7 @@ func CheckDeliveredLeaf(chainPEM []byte, policy DeliveredLeafPolicy, now time.Ti
 			}
 		}
 		if !allowed {
-			return fmt.Errorf("crypto: the delivered certificate names %q, which this host's policy does not allow", text)
+			return fmt.Errorf("crypto: the %s certificate names %q, which the policy does not allow", what, text)
 		}
 	}
 	return nil

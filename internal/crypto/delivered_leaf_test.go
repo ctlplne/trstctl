@@ -197,10 +197,12 @@ func FuzzCheckDeliveredLeaf(f *testing.F) {
 	root, err := buildDeliveredLeafCA("root", nil)
 	if err != nil {
 		f.Fatal(err)
+		return
 	}
 	seed, err := root.buildLeaf(func(c *x509.Certificate) { c.DNSNames = []string{"app.example.test"} })
 	if err != nil {
 		f.Fatal(err)
+		return
 	}
 	policy := DeliveredLeafPolicy{PinnedRootsPEM: root.pem, AllowedDNSNames: []string{"*.example.test"}}
 	f.Add(seed)

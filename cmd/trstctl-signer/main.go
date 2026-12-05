@@ -52,6 +52,7 @@ func main() {
 	managedKeysConfig := flag.String("managed-keys-config", "", "path to signer-local managed-key provider JSON (credentials must be file references, never argv/env)")
 	tenantKEKConfig := flag.String("tenant-kek-config", "", "path to signer-local tenant KEK custody JSON: the PKCS#11 token and the HSM AES keys that wrap tenant domain KEKs, and the wrapper keys a cloud KMS key wraps through the KMS wrap adapter with an optional cache time limit (credentials must be file references)")
 	authSecret := flag.String("auth-secret", "", "path to the signer content-authorization secret (required for dual-control CA handles)")
+	tenantApprovers := flag.String("tenant-approvers", "", "signer-local directory of <tenant-id>.pem files, each the ECDSA public keys of that tenant's own sign approver; a CA key sealed to a listed tenant signs only with a fresh approval made by one of them")
 	legacyAuditKey := flag.String("legacy-audit-key", "", "signer-local path to a historical audit PKCS#8 PEM; migrated once into the sealed audit-export handle, then deleted")
 	offlineInitPolicy := flag.String("offline-init-policy", "", "initialize a separate sealed offline recovery authority from a public policy JSON file")
 	offlineCATTL := flag.Duration("offline-ca-ttl", 365*24*time.Hour, "lifetime of a newly initialized offline recovery CA")
@@ -266,6 +267,14 @@ func main() {
 		}
 		defer authz.Destroy()
 		opts = append(opts, signing.WithAuthorizer(authz))
+	}
+	if *tenantApprovers != "" {
+		approvers, err := signing.LoadTenantApprovers(*tenantApprovers)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "trstctl-signer: %v\n", err)
+			os.Exit(1)
+		}
+		opts = append(opts, signing.WithTenantApprovers(approvers))
 	}
 	managedOpts, err := appendManagedKeyOptions(opts, lic, *managedKeysConfig, *keystore)
 	if err != nil {

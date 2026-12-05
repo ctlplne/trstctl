@@ -354,6 +354,9 @@ func loadRunSecrets(cfg *config.Config) (runSecrets, error) {
 type runSigner struct {
 	signer        SignerProvider
 	tokenProvider signing.SignTokenProvider
+	// tenantApproval reaches each tenant's own sign approver (zero-trust
+	// operator mode); nil when no command is configured.
+	tenantApproval signing.TenantApprovalProvider
 	topology      string
 	close         func()
 }
@@ -388,6 +391,9 @@ func openRunSigner(ctx context.Context, cfg *config.Config) (runSigner, error) {
 		return runSigner{}, err
 	}
 	out.tokenProvider = tokenProvider
+	if cfg.Signer.TenantApprovalCommand != "" {
+		out.tenantApproval = newTenantApprovalCommand(cfg.Signer.TenantApprovalCommand)
+	}
 	return out, nil
 }
 
@@ -490,6 +496,9 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 		"--kek", cfg.Secrets.KEKFile,
 		"--auth-secret", cfg.Signer.AuthSecretFile,
 		"--legacy-audit-key", cfg.Audit.SigningKeyFile,
+	}
+	if cfg.Signer.TenantApproversDir != "" {
+		args = append(args, "--tenant-approvers", cfg.Signer.TenantApproversDir)
 	}
 	managedKeysCleanup := func() {}
 	if cfg.ManagedKeys.Enabled {
@@ -846,7 +855,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		RestoreDrillInterval: drillInterval,
 		RestoreDrillRPO:      drillRPO,
 		RestoreDrillRTO:      drillRTO,
-		Store:                st, Log: log, Signer: signer.signer, SignerMode: signer.topology, SignTokenProvider: signer.tokenProvider,
+		Store:                st, Log: log, Signer: signer.signer, SignerMode: signer.topology, SignTokenProvider: signer.tokenProvider, TenantApprovalProvider: signer.tenantApproval,
 		SignerKeyStoreDir:      cfg.Signer.KeyStoreDir,
 		ManagedKeyCustody:      managedKeyCustodyFromConfig(cfg.ManagedKeys),
 		EgressGuard:            egressGuard,

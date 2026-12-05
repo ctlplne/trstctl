@@ -40,7 +40,7 @@ func (s *Server) BindSuccessorKey(from, to string) (crypto.Signer, error) {
 	if reservedAttestationHandle(from) || reservedAttestationHandle(to) {
 		return nil, errReservedAttestationHandle
 	}
-	source, err := s.lookupSigning(&signerpb.KeyHandle{Id: from})
+	source, err := s.lookupSigningInside(&signerpb.KeyHandle{Id: from})
 	if err != nil {
 		return nil, fmt.Errorf("signing: successor bind source: %w", err)
 	}
@@ -75,7 +75,7 @@ func (s *Server) BindSuccessorKey(from, to string) (crypto.Signer, error) {
 // boundSuccessor reports whether to already holds a key, and if so whether it
 // is source's key.
 func (s *Server) boundSuccessor(to string, source *heldKey) (crypto.Signer, bool, error) {
-	existing, err := s.lookupSigning(&signerpb.KeyHandle{Id: to})
+	existing, err := s.lookupSigningInside(&signerpb.KeyHandle{Id: to})
 	if status.Code(err) == codes.NotFound {
 		return nil, false, nil
 	}

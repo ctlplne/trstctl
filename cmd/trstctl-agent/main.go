@@ -76,6 +76,10 @@ func main() {
 	caBundle := flag.String("ca-bundle", "", "path to the control-plane CA certificate (PEM)")
 	relayCABundle := flag.String("relay-ca-bundle", "", "optional PEM CA bundle for private HTTPS appliance APIs reached by this network relay; adds to OS roots, does not change control-plane trust")
 	deployFailureLog := flag.String("deploy-failure-log", "", "file where this relay keeps its newest failed deploys: when, the job, the step that failed and why, with redeemed values, private keys and credential-shaped tokens removed (the control plane receives only a closed phrase). Empty keeps it beside --key as deploy-failures.jsonl")
+	signApproverPolicy := flag.String("sign-approver-policy", "", "one-shot tenant sign approver: read one signing request (JSON) on stdin, hold it to this tenant-owned policy file, and print a base64 approval signed with --sign-approver-key; a refusal exits non-zero with the reason on stderr")
+	signApproverKey := flag.String("sign-approver-key", "", "0600 PKCS#8 PEM file holding the tenant's sign approver private key (ECDSA)")
+	signApproverLog := flag.String("sign-approver-log", "", "file where the sign approver appends one JSON line per decision, approved or refused")
+	signApproverKeygen := flag.Bool("sign-approver-keygen", false, "one-shot: create the tenant's sign approver key at --sign-approver-key (never overwritten) and print the public key to pin on the signer")
 	showDeployFailures := flag.Bool("show-deploy-failures", false, "print this relay's deploy failure log (--deploy-failure-log, or beside --key) and exit")
 	relayEgressAllow := flag.String("relay-egress-allow", "", "comma-separated CIDRs, addresses and address:port pairs the connections this agent opens to run jobs may reach; everything else is refused. Link-local, cloud metadata, unspecified and multicast addresses are always refused")
 	connectorIsolation := flag.String("connector-isolation", connector.IsolationWASM, "where this agent runs the shipped connector families: wasm (each operation in a fresh instance of the embedded connector module, reaching only its capability-gated sandbox) or in_process")
@@ -264,6 +268,20 @@ func main() {
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: unexpected command or argument; use --help for usage")
 		os.Exit(2)
+	}
+	if *signApproverKeygen {
+		if err := runSignApproverKeygen(*signApproverKey, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *signApproverPolicy != "" {
+		if err := runSignApprover(*signApproverPolicy, *signApproverKey, *signApproverLog, os.Stdin, os.Stdout, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := applyConnectorIsolation(*connectorIsolation); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
