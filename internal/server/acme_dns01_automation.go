@@ -426,6 +426,29 @@ func (a *servedACMEDNS01Automation) CheckDNS01CAA(ctx context.Context, tenantID,
 	return nil
 }
 
+// CheckTenantCAA applies the tenant's own CAA issuer, when it has set one, to
+// one name of an order (M0084). mail checks an S/MIME order's mail domain
+// against the issuemail property.
+func (a *servedACMEDNS01Automation) CheckTenantCAA(ctx context.Context, tenantID, name string, mail bool) error {
+	policy, found, err := a.store.ACMECAAPolicyFor(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	issuer := strings.TrimSpace(policy.IssuerDomain)
+	if !found || issuer == "" {
+		return nil
+	}
+	resolver := a.caaResolver
+	if resolver == nil {
+		resolver = acme.DefaultCAAResolver()
+	}
+	checker := acme.CAAChecker{Resolver: resolver, IssuerDomain: issuer, Mail: mail}
+	if err := checker.Check(ctx, name, acme.IsWildcard(name)); err != nil {
+		return fmt.Errorf("acme: the tenant CAA policy rejected %s: %w", name, err)
+	}
+	return nil
+}
+
 func (a *servedACMEDNS01Automation) enforceLiveCAA(ctx context.Context, domain string, cfg store.ACMEDNS01ProviderConfig) error {
 	issuer := strings.TrimSpace(cfg.CAAIssuerDomain)
 	if issuer == "" {

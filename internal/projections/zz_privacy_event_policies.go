@@ -284,6 +284,11 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/evidence/workload_api_socket", opaque),
 		privacyRule("/evidence/deprecation_events", opaque),
 	)
+	// M0084: the CAA issuer setting names who set it; the issuer domain is a
+	// public DNS name.
+	acmeCAAPolicy := privacyRules(
+		privacyRule("/issuer_domain", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
+	)
 	// A95: the customer's Provider-access policy names who set it; a consent
 	// names the deciding subject and may carry a free-text reason.
 	providerAccessPolicy := privacyRules(
@@ -1044,6 +1049,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventProviderAccessPolicySet, 1}:                            providerAccessPolicy,
 		{EventProviderAccessConsented, 1}:                            providerAccessConsent,
 		{EventControlPlaneKeygenSet, 1}:                              controlPlaneKeygen,
+		{EventACMECAAPolicySet, 1}:                                   acmeCAAPolicy,
 		{EventSCIMWritebackRecorded, 1}:                              scimWriteback,
 		{EventLDAPWritebackRecorded, 1}:                              ldapWriteback,
 		{EventTenantMemberUpserted, TenantMemberSCIMSchemaVersion}:   tenantMemberSCIM,
@@ -1872,6 +1878,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventProviderAccessPolicySet, 1}:                                                    privacyPayloadShape[ProviderAccessPolicySet](),
 		{EventProviderAccessConsented, 1}:                                                    privacyPayloadShape[ProviderAccessConsented](),
 		{EventControlPlaneKeygenSet, 1}:                                                      privacyPayloadShape[ControlPlaneKeygenSet](),
+		{EventACMECAAPolicySet, 1}:                                                           privacyPayloadShape[ACMECAAPolicySet](),
 		{EventTenantMemberOffboarded, 1}:                                                     privacyPayloadShape[privacyTenantMemberOffboardedV1](),
 		{EventAPITokenCreated, 1}:                                                            privacyPayloadShape[APITokenCreated](),
 		{EventAPITokenRevoked, 1}:                                                            privacyPayloadShape[APITokenRevoked](),

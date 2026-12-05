@@ -388,7 +388,21 @@ secret references inside the outbox worker; TXT values and credential refs are n
 written to the audit events. When the provider config sets `caa_issuer_domain`, the
 served DNS-01 path checks authoritative live CAA before validating the challenge,
 including when the client publishes the TXT record. The check refuses the challenge
-if the governing CAA set denies that issuer or cannot be read. When the
+if the governing CAA set denies that issuer or cannot be read.
+
+A tenant can also name one CAA issuer for all of its ACME orders:
+`PUT /api/v1/acme/caa-policy` with `{"issuer_domain": "ca.example.com"}`
+(`trstctl acme caa-policy set`). With an issuer set, every order is checked
+against live CAA records just before it is finalized, whichever challenge
+validated it and whether or not a managed zone covers the name. Server
+certificates read the `issue` or `issuewild` property; S/MIME orders read
+`issuemail` on the mail domain. An order is refused with the ACME `caa` error
+when the records name another CA or cannot be read. A name with no CAA record
+anywhere up its tree is not restricted. An empty `issuer_domain` turns the
+tenant-wide check off, which is also the state of a tenant that never set one.
+The console has no page for this setting yet; use the API or the CLI.
+
+When the
 provider config sets `delegation_target`, the outbox worker verifies the live
 `_acme-challenge` CNAME against that configured target and publishes/cleans up the TXT
 only at the delegated validation name. A delegated config's `_validation-persist` names

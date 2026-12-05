@@ -308,6 +308,46 @@
         ],
         "type": "object"
       },
+      "ACMECAAPolicy": {
+        "properties": {
+          "enforced": {
+            "description": "True when an issuer is set: every ACME order in this tenant is checked against live CAA records before it is finalized.",
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "issuer_domain": {
+            "description": "The CA identifier CAA records must name, for example ca.example.com. Empty means no tenant-wide check.",
+            "type": "string"
+          },
+          "set_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "set_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enforced",
+          "issuer_domain",
+          "guidance"
+        ],
+        "type": "object"
+      },
+      "ACMECAAPolicyInput": {
+        "properties": {
+          "issuer_domain": {
+            "description": "The CA identifier CAA records must name; an empty string turns the tenant-wide check off.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer_domain"
+        ],
+        "type": "object"
+      },
       "ACMEChallenge": {
         "properties": {
           "id": {
@@ -74735,6 +74775,119 @@
         ],
         "summary": "Get ACME Renewal Information publication and lifecycle-consumption posture",
         "x-trstctl-permission": "lifecycle:read"
+      }
+    },
+    "/api/v1/acme/caa-policy": {
+      "get": {
+        "operationId": "getACMECAAPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACMECAAPolicy"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read the CAA issuer this tenant's ACME server checks every order against",
+        "x-trstctl-permission": "issuers:read"
+      },
+      "put": {
+        "operationId": "putACMECAAPolicy",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ACMECAAPolicyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACMECAAPolicy"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Set or clear the CAA issuer this tenant's ACME server checks every order against",
+        "x-trstctl-permission": "issuers:write"
       }
     },
     "/api/v1/acme/dns-01/preflight": {

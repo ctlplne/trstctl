@@ -100,6 +100,26 @@ ACMEAuthorization = TypedDict(
     total=False,
 )
 
+ACMECAAPolicy = TypedDict(
+    'ACMECAAPolicy',
+    {
+        'enforced': bool,
+        'guidance': str,
+        'issuer_domain': str,
+        'set_at': str,
+        'set_by': str,
+    },
+    total=False,
+)
+
+ACMECAAPolicyInput = TypedDict(
+    'ACMECAAPolicyInput',
+    {
+        'issuer_domain': str,
+    },
+    total=False,
+)
+
 ACMEChallenge = TypedDict(
     'ACMEChallenge',
     {

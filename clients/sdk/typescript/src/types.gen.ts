@@ -1898,6 +1898,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/acme/caa-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the CAA issuer this tenant's ACME server checks every order against */
+        get: operations["getACMECAAPolicy"];
+        /** Set or clear the CAA issuer this tenant's ACME server checks every order against */
+        put: operations["putACMECAAPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/acme/dns-01/preflight": {
         parameters: {
             query?: never;
@@ -12537,6 +12555,20 @@ export interface components {
             domain: string;
             id: string;
             status: string;
+        };
+        ACMECAAPolicy: {
+            /** @description True when an issuer is set: every ACME order in this tenant is checked against live CAA records before it is finalized. */
+            enforced: boolean;
+            guidance: string;
+            /** @description The CA identifier CAA records must name, for example ca.example.com. Empty means no tenant-wide check. */
+            issuer_domain: string;
+            /** Format: date-time */
+            set_at?: string;
+            set_by?: string;
+        };
+        ACMECAAPolicyInput: {
+            /** @description The CA identifier CAA records must name; an empty string turns the tenant-wide check off. */
+            issuer_domain: string;
         };
         ACMEChallenge: {
             id: string;
@@ -36251,6 +36283,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ACMEARIPosture"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getACMECAAPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ACMECAAPolicy"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putACMECAAPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ACMECAAPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ACMECAAPolicy"];
                 };
             };
             /** @description client error */

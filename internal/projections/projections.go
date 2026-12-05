@@ -160,6 +160,8 @@ const (
 	// Owner decision 2026-10-24 (A120/A130/A132): whether the control plane may
 	// generate a subject private key for a requester in this tenant.
 	EventControlPlaneKeygenSet = "tenant.control_plane_keygen.set"
+	// EventACMECAAPolicySet records the tenant's CAA issuer setting (M0084).
+	EventACMECAAPolicySet = "tenant.acme_caa_policy.set"
 	// A5: a staged agent-upgrade campaign and every state change on it. The
 	// halt is the product, so it is an event: an automatic halt that lived only
 	// in a mutable column could not be audited after the fact.
@@ -726,6 +728,15 @@ type ControlPlaneKeygenSet struct {
 	SetBy    string                            `json:"set_by"`
 	SetAt    time.Time                         `json:"set_at"`
 	Evidence *store.ControlPlaneKeygenEvidence `json:"evidence,omitempty"`
+}
+
+// ACMECAAPolicySet is the payload of tenant.acme_caa_policy.set (M0084): the
+// CA identifier that live CAA records must name before this tenant's ACME
+// server finalizes an order. An empty issuer domain turns the check off.
+type ACMECAAPolicySet struct {
+	IssuerDomain string    `json:"issuer_domain"`
+	SetBy        string    `json:"set_by"`
+	SetAt        time.Time `json:"set_at"`
 }
 
 // ProviderAccessPolicySet is the payload of tenant.provider_access.policy_set
@@ -6130,6 +6141,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventProviderAccessPolicySet:                  {1: true},
 	EventProviderAccessConsented:                  {1: true},
 	EventControlPlaneKeygenSet:                    {1: true},
+	EventACMECAAPolicySet:                         {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
 	EventAgentUpgradeRingAssigned:                 {1: true},
@@ -6889,6 +6901,14 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyControlPlaneKeygenSetTx(ctx, tx, store.ControlPlaneKeygenPolicy{
 			TenantID: e.TenantID, Enabled: pl.Enabled, Source: pl.Source, Reason: pl.Reason, SetBy: pl.SetBy,
 			SetAt: pl.SetAt, Evidence: pl.Evidence,
+		})
+	case EventACMECAAPolicySet:
+		var pl ACMECAAPolicySet
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyACMECAAPolicySetTx(ctx, tx, store.ACMECAAPolicy{
+			TenantID: e.TenantID, IssuerDomain: pl.IssuerDomain, SetBy: pl.SetBy, SetAt: pl.SetAt,
 		})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet

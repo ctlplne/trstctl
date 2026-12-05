@@ -6053,6 +6053,8 @@
             "api_surface": [
                 "listACMEDNS01Providers",
                 "createACMEDNS01ProviderConfig",
+                "putACMECAAPolicy",
+                "getACMECAAPolicy",
                 "listACMEDNS01ProviderConfigs",
                 "getACMEDNS01ProviderConfig",
                 "updateACMEDNS01ProviderConfig",
@@ -6069,6 +6071,8 @@
                 "acme dns-01 providers",
                 "acme dns-01 provider-configs create",
                 "acme dns-01 upstream-authorizations",
+                "acme caa-policy set",
+                "acme caa-policy show",
                 "acme dns-01 provider-configs list",
                 "acme dns-01 provider-configs get",
                 "acme dns-01 provider-configs update",

@@ -410,7 +410,9 @@ import (
 // Version 146 carries the staged parts of a CRL published across several events
 // (C0182); an older payload would drop parts its covered offset hides and the
 // CRL's last part could then never be assembled.
-const SnapshotFormatVersion = 146
+// Version 147 carries the tenant's CAA issuer setting (M0084); an older
+// snapshot would restore a tenant with the tenant-wide CAA check off.
+const SnapshotFormatVersion = 147
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -579,7 +581,10 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"provider_access_policy", "provider_access_requests", "provider_access_consents",
 	// Format 60: the tenant's control-plane key generation decision; same
 	// pairing with ReadModelTables.
-	"tenant_control_plane_keygen"}
+	"tenant_control_plane_keygen",
+	// Format 147 (M0084): the tenant's CAA issuer setting; same pairing with
+	// ReadModelTables.
+	"tenant_acme_caa_policy"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -973,7 +978,8 @@ SELECT jsonb_build_object(
   'agent_certificate_bindings', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM agent_certificate_bindings t),
   'projection_applied_event_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM projection_applied_event_receipts t),
   'kubernetes_cluster_controllers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM kubernetes_cluster_controllers t),
-  'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t)
+  'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t),
+  'tenant_acme_caa_policy', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_acme_caa_policy t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

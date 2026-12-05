@@ -379,6 +379,8 @@ var TenantScopedTables = []string{
 	"provider_access_consents",
 	// Owner decision 2026-10-24: the tenant's control-plane key generation decision.
 	"tenant_control_plane_keygen",
+	// M0084: the tenant's CAA issuer setting.
+	"tenant_acme_caa_policy",
 	// A5: staged upgrade campaigns and their dispatch ledger are the tenant's
 	// own rollout history.
 	"agent_upgrade_campaigns",

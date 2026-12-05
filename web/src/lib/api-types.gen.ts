@@ -78,6 +78,18 @@ export interface ACMEAuthorization {
   status: string;
 }
 
+export interface ACMECAAPolicy {
+  enforced: boolean;
+  guidance: string;
+  issuer_domain: string;
+  set_at?: string;
+  set_by?: string;
+}
+
+export interface ACMECAAPolicyInput {
+  issuer_domain: string;
+}
+
 export interface ACMEChallenge {
   id: string;
   status: string;

@@ -715,6 +715,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"owners", "cmdb-schedule", "show"}, Method: "GET", Path: "/api/v1/owners/cmdb-schedule", Summary: "Show the CMDB schedule, bounded-page coverage, retained cursor, terminal run, and last failure"},
 	{Name: []string{"tenant", "key-generation", "show"}, Method: "GET", Path: "/api/v1/tenant/key-generation", Summary: "Show whether the control plane may generate subject private keys for this tenant, who decided and why"},
 	{Name: []string{"tenant", "key-generation", "set"}, Method: "PUT", Path: "/api/v1/tenant/key-generation", Body: bodyFile, Summary: "Turn control-plane key generation on or off for this tenant, with a reason"},
+	{Name: []string{"acme", "caa-policy", "show"}, Method: "GET", Path: "/api/v1/acme/caa-policy", Summary: "Show the CAA issuer this tenant's ACME server checks every order against"},
+	{Name: []string{"acme", "caa-policy", "set"}, Method: "PUT", Path: "/api/v1/acme/caa-policy", Body: bodyFile, Summary: "Set or clear the CAA issuer this tenant's ACME server checks every order against"},
 	{Name: []string{"provider-access", "policy", "show"}, Method: "GET", Path: "/api/v1/provider-access/policy", Summary: "Show whether this tenant's own consent is required before a Provider emergency grant may be used"},
 	{Name: []string{"provider-access", "policy", "set"}, Method: "PUT", Path: "/api/v1/provider-access/policy", Body: bodyFile, Summary: "Require or stop requiring this tenant's own consent for Provider emergency access"},
 	{Name: []string{"provider-access", "requests"}, Method: "GET", Path: "/api/v1/provider-access/requests", Summary: "List the Provider emergency requests this tenant can decide on"},

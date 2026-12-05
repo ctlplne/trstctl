@@ -6937,6 +6937,14 @@ func componentSchemas() map[string]*Schema {
 		"enabled": {Type: "boolean"},
 		"reason":  {Type: "string", Description: "Why the tenant changes it; recorded in the event (up to 512 bytes)."},
 	}, "enabled", "reason")
+	acmeCAAPolicy := object(map[string]*Schema{
+		"enforced":      {Type: "boolean", Description: "True when an issuer is set: every ACME order in this tenant is checked against live CAA records before it is finalized."},
+		"issuer_domain": {Type: "string", Description: "The CA identifier CAA records must name, for example ca.example.com. Empty means no tenant-wide check."},
+		"set_by":        str(), "set_at": timestamp(), "guidance": str(),
+	}, "enforced", "issuer_domain", "guidance")
+	acmeCAAPolicyInput := object(map[string]*Schema{
+		"issuer_domain": {Type: "string", Description: "The CA identifier CAA records must name; an empty string turns the tenant-wide check off."},
+	}, "issuer_domain")
 	providerAccessPolicy := object(map[string]*Schema{
 		"configured": {Type: "boolean"}, "require_tenant_consent": {Type: "boolean", Description: "A95: the Provider may use an emergency grant only after this tenant records the configured approvals and no denial for it."},
 		"approvals": {Type: "integer"}, "set_by": str(), "set_at": timestamp(), "guidance": str(),
@@ -9665,6 +9673,8 @@ func componentSchemas() map[string]*Schema {
 		"CMDBReconcileRunNow":                     cmdbReconcileRunNow,
 		"ControlPlaneKeygen":                      controlPlaneKeygen,
 		"ControlPlaneKeygenInput":                 controlPlaneKeygenInput,
+		"ACMECAAPolicy":                           acmeCAAPolicy,
+		"ACMECAAPolicyInput":                      acmeCAAPolicyInput,
 		"ProviderAccessPolicy":                    providerAccessPolicy,
 		"ProviderAccessPolicyInput":               providerAccessPolicyInput,
 		"ProviderAccessRequestList":               providerAccessRequestList,

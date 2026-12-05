@@ -18,6 +18,8 @@ public final class OpenApiSchemas {
       "ACMEAccount",
       "ACMEAccountList",
       "ACMEAuthorization",
+      "ACMECAAPolicy",
+      "ACMECAAPolicyInput",
       "ACMEChallenge",
       "ACMEDNS01CAAPolicyEvidence",
       "ACMEDNS01CAAPolicyRecord",

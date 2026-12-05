@@ -503,6 +503,36 @@ func (s *Server) WithAccountOrderLimiter(l AccountOrderLimiter) *Server {
 	return s
 }
 
+// tenantCAAPolicy is the tenant-wide CAA rule (M0084): when the tenant has
+// named its CAA issuer, every order is checked against live CAA records
+// before it is finalized, whichever challenge validated it. mail selects the
+// issuemail property for an S/MIME order's mail domain.
+type tenantCAAPolicy interface {
+	CheckTenantCAA(ctx context.Context, tenantID, name string, mail bool) error
+}
+
+// checkTenantCAA applies the tenant-wide CAA rule to every identifier of an
+// order. names is a copy taken under the state lock.
+func (s *Server) checkTenantCAA(ctx context.Context, names []string, mail bool) error {
+	policy, ok := s.dvPolicy.(tenantCAAPolicy)
+	if !ok {
+		return nil
+	}
+	for _, name := range names {
+		if mail {
+			_, domain, found := strings.Cut(name, "@")
+			if !found {
+				return fmt.Errorf("acme: %q is not a mail address", name)
+			}
+			name = domain
+		}
+		if err := policy.CheckTenantCAA(ctx, s.stateTenantID, name, mail); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // WithDNS01Automation wires managed DNS-01 publish/cleanup for accounts with
 // an active EAB credential whose explicit scope covers the order identifier.
 // Other accounts publish DNS-01 TXT records out of band before accepting the
@@ -1894,6 +1924,22 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 				_ = s.shared.ReleaseFinalize(context.WithoutCancel(r.Context()), o.id)
 			}
 		}()
+	}
+	// M0084: the tenant's own CAA issuer, when set, is checked for every
+	// identifier at the one step every order passes, so no challenge type and
+	// no pre-authorized order goes around it.
+	s.mu.Lock()
+	orderNames := make([]string, 0, len(o.authzIDs))
+	for _, id := range o.authzIDs {
+		if az := s.authzs[id]; az != nil {
+			orderNames = append(orderNames, az.domain)
+		}
+	}
+	s.mu.Unlock()
+	if err := s.checkTenantCAA(r.Context(), orderNames, o.identType == IdentifierEmail); err != nil {
+		// The cause (resolver text, the governing name) stays server-side (C0450).
+		s.problemWithError(w, r, http.StatusForbidden, "caa", "the CAA records for this order do not allow this CA to issue", err)
+		return
 	}
 	if o.authMode == profile.ACMEAuthModeTrustAuthenticated {
 		// Recheck the retained profile and the account's current pin. An

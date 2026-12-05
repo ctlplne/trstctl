@@ -47,6 +47,9 @@ type CAAInspection struct {
 type CAAChecker struct {
 	Resolver     CAAResolver
 	IssuerDomain string // the CA identifier matched against issue/issuewild values
+	// Mail checks an S/MIME order: the issuemail property decides (RFC 9495),
+	// and a CAA set without one places no limit on mail certificates.
+	Mail bool
 }
 
 // Check reports whether the configured issuer may issue for domain. For a wildcard
@@ -90,13 +93,15 @@ func (c CAAChecker) Inspect(ctx context.Context, domain string, wildcard bool) (
 }
 
 func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) (CAAInspection, error) {
-	var issue, issuewild []CAARecord
+	var issue, issuewild, issuemail []CAARecord
 	for _, r := range inspection.Records {
 		switch strings.ToLower(r.Tag) {
 		case "issue":
 			issue = append(issue, r)
 		case "issuewild":
 			issuewild = append(issuewild, r)
+		case "issuemail":
+			issuemail = append(issuemail, r)
 		case "iodef":
 		default:
 			// RFC 8659 section 4.1: an unknown property with the issuer-critical
@@ -107,7 +112,16 @@ func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) 
 		}
 	}
 	relevant := issue
-	if wildcard && len(issuewild) > 0 {
+	if c.Mail {
+		inspection.RelevantTag = "issuemail"
+		if len(issuemail) == 0 {
+			// RFC 9495 section 4: no issuemail property, no restriction.
+			inspection.Unrestricted = true
+			inspection.Authorized = true
+			return inspection, nil
+		}
+		relevant = issuemail
+	} else if wildcard && len(issuewild) > 0 {
 		relevant = issuewild
 		inspection.RelevantTag = "issuewild"
 	} else {
