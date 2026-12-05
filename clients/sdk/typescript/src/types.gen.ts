@@ -27687,11 +27687,11 @@ export interface components {
         SSHKRLAdoption: {
             already_carried: boolean;
             carried: {
-                /** @description revocations the predecessor scoped to one CA, now revoked for any CA */
-                broadened_to_any_ca: number;
                 key_hashes: number;
                 key_ids: number;
                 keys: number;
+                /** @description serial ranges and key IDs the predecessor revoked under one named CA; they stay under that CA */
+                scoped_to_ca: number;
                 serial_ranges: number;
             };
             krl: components["schemas"]["SSHStatus"];

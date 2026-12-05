@@ -55720,10 +55720,6 @@
           },
           "carried": {
             "properties": {
-              "broadened_to_any_ca": {
-                "description": "revocations the predecessor scoped to one CA, now revoked for any CA",
-                "type": "integer"
-              },
               "key_hashes": {
                 "type": "integer"
               },
@@ -55731,6 +55727,10 @@
                 "type": "integer"
               },
               "keys": {
+                "type": "integer"
+              },
+              "scoped_to_ca": {
+                "description": "serial ranges and key IDs the predecessor revoked under one named CA; they stay under that CA",
                 "type": "integer"
               },
               "serial_ranges": {
@@ -55742,7 +55742,7 @@
               "key_ids",
               "keys",
               "key_hashes",
-              "broadened_to_any_ca"
+              "scoped_to_ca"
             ],
             "type": "object"
           },

@@ -245,8 +245,8 @@ type SSHRevokeCertificateRequest struct {
 const MaxSSHKRLAdoptionBytes = 4 << 20
 
 // SSHKRLAdoption reports a predecessor control plane's KRL carried into this
-// one (A110): what it revoked, now revoked here for any CA, and this list's
-// version, which has moved past the predecessor's.
+// one (A110): what it revoked, now revoked here under the same CA scope, and
+// this list's version, which has moved past the predecessor's.
 type SSHKRLAdoption struct {
 	PredecessorSHA256  string                `json:"predecessor_sha256"`
 	PredecessorVersion uint64                `json:"predecessor_version"`
@@ -258,11 +258,13 @@ type SSHKRLAdoption struct {
 
 // SSHKRLAdoptionCarried counts what an adopted list revokes.
 type SSHKRLAdoptionCarried struct {
-	SerialRanges     int `json:"serial_ranges"`
-	KeyIDs           int `json:"key_ids"`
-	Keys             int `json:"keys"`
-	KeyHashes        int `json:"key_hashes"`
-	BroadenedToAnyCA int `json:"broadened_to_any_ca"`
+	SerialRanges int `json:"serial_ranges"`
+	KeyIDs       int `json:"key_ids"`
+	Keys         int `json:"keys"`
+	KeyHashes    int `json:"key_hashes"`
+	// ScopedToCA counts the serial ranges and key IDs the predecessor revoked
+	// under one named CA; they stay under that CA here (C0463).
+	ScopedToCA int `json:"scoped_to_ca"`
 }
 
 // SSHRevocationAdoption is where SSH revocations stand in the served KRL and

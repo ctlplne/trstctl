@@ -277,14 +277,35 @@ type KRL struct {
 	keys    map[string]bool
 	sha1    map[string]bool
 	sha256  map[string]bool
+	// scoped holds certificate revocations adopted for one named CA, by that
+	// CA's SSH wire-format public key. A predecessor that revoked a serial
+	// under its own CA revoked nothing under any other (C0463).
+	scoped map[string]*scopedRevocations
 }
 
 type serialRange struct{ lo, hi uint64 }
 
+// scopedRevocations is what a list revokes under one CA.
+type scopedRevocations struct {
+	ranges []serialRange // sorted, merged, disjoint
+	keyIDs map[string]bool
+}
+
+// covers reports whether the scope revokes every serial in r.
+func (s *scopedRevocations) covers(r serialRange) bool {
+	for _, have := range s.ranges {
+		if have.lo <= r.lo && have.hi >= r.hi {
+			return true
+		}
+	}
+	return false
+}
+
 // NewKRL constructs an empty KRL.
 func NewKRL() *KRL {
 	return &KRL{serials: map[uint64]bool{}, keyIDs: map[string]bool{},
-		keys: map[string]bool{}, sha1: map[string]bool{}, sha256: map[string]bool{}}
+		keys: map[string]bool{}, sha1: map[string]bool{}, sha256: map[string]bool{},
+		scoped: map[string]*scopedRevocations{}}
 }
 
 // Clone returns an independent copy.
@@ -303,6 +324,13 @@ func (k *KRL) Clone() *KRL {
 		for blob := range pair.from {
 			pair.to[blob] = true
 		}
+	}
+	for ca, scope := range k.scoped {
+		copied := &scopedRevocations{ranges: append([]serialRange(nil), scope.ranges...), keyIDs: make(map[string]bool, len(scope.keyIDs))}
+		for id := range scope.keyIDs {
+			copied.keyIDs[id] = true
+		}
+		out.scoped[ca] = copied
 	}
 	return out
 }
@@ -343,6 +371,25 @@ func (k *KRL) ContainsAll(older *KRL) bool {
 			}
 		}
 	}
+	// A revocation under one CA is kept by the same revocation under that CA
+	// or under any CA.
+	for ca, old := range previous.scoped {
+		now := current.scoped[ca]
+		for _, r := range old.ranges {
+			covered := now != nil && now.covers(r)
+			for _, any := range current.ranges {
+				covered = covered || (any.lo <= r.lo && any.hi >= r.hi)
+			}
+			if !covered {
+				return false
+			}
+		}
+		for id := range old.keyIDs {
+			if !current.keyIDs[id] && (now == nil || !now.keyIDs[id]) {
+				return false
+			}
+		}
+	}
 	return true
 }
 
@@ -357,9 +404,13 @@ func (k *KRL) RevokeSerialRanges(pairs [][2]uint64) {
 			k.ranges = append(k.ranges, serialRange{p[0], p[1]})
 		}
 	}
-	sort.Slice(k.ranges, func(i, j int) bool { return k.ranges[i].lo < k.ranges[j].lo })
-	merged := k.ranges[:0]
-	for _, r := range k.ranges {
+	k.ranges = mergeSerialRanges(k.ranges)
+}
+
+func mergeSerialRanges(ranges []serialRange) []serialRange {
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].lo < ranges[j].lo })
+	merged := ranges[:0]
+	for _, r := range ranges {
 		if n := len(merged); n > 0 && (r.lo <= merged[n-1].hi || (merged[n-1].hi != math.MaxUint64 && r.lo == merged[n-1].hi+1)) {
 			if r.hi > merged[n-1].hi {
 				merged[n-1].hi = r.hi
@@ -368,7 +419,48 @@ func (k *KRL) RevokeSerialRanges(pairs [][2]uint64) {
 		}
 		merged = append(merged, r)
 	}
-	k.ranges = merged
+	return merged
+}
+
+// scope returns the revocations under one CA, creating them. Caller holds mu.
+func (k *KRL) scope(caKey []byte) *scopedRevocations {
+	scope := k.scoped[string(caKey)]
+	if scope == nil {
+		scope = &scopedRevocations{keyIDs: map[string]bool{}}
+		k.scoped[string(caKey)] = scope
+	}
+	return scope
+}
+
+// RevokeSerialRangesForCA revokes every serial in each inclusive [lo, hi] pair
+// for certificates the CA with this SSH wire-format public key signed, and
+// for no other CA's. An empty key means any CA.
+func (k *KRL) RevokeSerialRangesForCA(caKey []byte, pairs [][2]uint64) {
+	if len(caKey) == 0 {
+		k.RevokeSerialRanges(pairs)
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	scope := k.scope(caKey)
+	for _, p := range pairs {
+		if p[0] != 0 && p[0] <= p[1] {
+			scope.ranges = append(scope.ranges, serialRange{p[0], p[1]})
+		}
+	}
+	scope.ranges = mergeSerialRanges(scope.ranges)
+}
+
+// RevokeKeyIDForCA revokes the certificates with this key ID that the CA with
+// this SSH wire-format public key signed. An empty key means any CA.
+func (k *KRL) RevokeKeyIDForCA(caKey []byte, keyID string) {
+	if len(caKey) == 0 {
+		k.RevokeKeyID(keyID)
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.scope(caKey).keyIDs[keyID] = true
 }
 
 // RevokeKey revokes a public key outright, by its SSH wire-format blob.
@@ -394,7 +486,11 @@ func (k *KRL) revokeBlob(into map[string]bool, blob []byte) {
 func (k *KRL) Count() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return len(k.serials) + len(k.keyIDs) + len(k.ranges) + len(k.keys) + len(k.sha1) + len(k.sha256)
+	n := len(k.serials) + len(k.keyIDs) + len(k.ranges) + len(k.keys) + len(k.sha1) + len(k.sha256)
+	for _, scope := range k.scoped {
+		n += len(scope.ranges) + len(scope.keyIDs)
+	}
+	return n
 }
 
 // inRange reports whether serial is inside an adopted range. Caller holds mu.
@@ -474,9 +570,9 @@ const (
 // is the monotonic KRL version number a host uses to reject an older KRL; pass a
 // counter that increases each time the revocation set changes.
 //
-// The revocations are emitted under the "wildcard" CA (an empty ca_key string), so
-// they apply to certificates from any issuing CA — matching this KRL's CA-agnostic
-// serial/key-id model. Serials are written as an explicit serial list and key IDs as
+// This control plane's own revocations are emitted under the "wildcard" CA (an
+// empty ca_key string), so they apply to certificates from any issuing CA. What
+// an adopted list revoked under one named CA follows in that CA's own section. Serials are written as an explicit serial list and key IDs as
 // a key-id list; both sub-sections are omitted when empty.
 func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 	k.mu.Lock()
@@ -493,6 +589,23 @@ func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 	}
 	ranges := append([]serialRange(nil), k.ranges...)
 	keys, sha1s, sha256s := sortedBlobs(k.keys), sortedBlobs(k.sha1), sortedBlobs(k.sha256)
+	type scopedSection struct {
+		caKey  string
+		ranges []serialRange
+		keyIDs []string
+	}
+	scopedSections := make([]scopedSection, 0, len(k.scoped))
+	for ca, scope := range k.scoped {
+		section := scopedSection{caKey: ca, ranges: append([]serialRange(nil), scope.ranges...)}
+		for id := range scope.keyIDs {
+			section.keyIDs = append(section.keyIDs, id)
+		}
+		sort.Strings(section.keyIDs)
+		if len(section.ranges)+len(section.keyIDs) > 0 {
+			scopedSections = append(scopedSections, section)
+		}
+	}
+	sort.Slice(scopedSections, func(i, j int) bool { return scopedSections[i].caKey < scopedSections[j].caKey })
 	k.mu.Unlock()
 	// Deterministic output (stable across runs) so the artifact is reproducible and
 	// testable.
@@ -513,23 +626,7 @@ func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 		cert.WriteByte(krlSectionCertSerialList)
 		sshWriteString(&cert, serialList.Bytes())
 	}
-	// Each adopted range is its own sub-section: OpenSSH reads exactly one
-	// range from each.
-	for _, r := range ranges {
-		var rangeBody bytes.Buffer
-		sshWriteUint64(&rangeBody, r.lo)
-		sshWriteUint64(&rangeBody, r.hi)
-		cert.WriteByte(krlSectionCertSerialRange)
-		sshWriteString(&cert, rangeBody.Bytes())
-	}
-	if len(keyIDs) > 0 {
-		var keyIDList bytes.Buffer
-		for _, id := range keyIDs {
-			sshWriteString(&keyIDList, []byte(id))
-		}
-		cert.WriteByte(krlSectionCertKeyID)
-		sshWriteString(&cert, keyIDList.Bytes())
-	}
+	writeCertRangesAndKeyIDs(&cert, ranges, keyIDs)
 
 	// Assemble the full KRL: magic, header, then the one certificates section.
 	var out bytes.Buffer
@@ -543,6 +640,15 @@ func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 
 	out.WriteByte(krlSectionCertificates)
 	sshWriteString(&out, cert.Bytes())
+	// One certificates section for each CA an adopted list named.
+	for _, section := range scopedSections {
+		var scoped bytes.Buffer
+		sshWriteString(&scoped, []byte(section.caKey))
+		sshWriteString(&scoped, nil) // reserved
+		writeCertRangesAndKeyIDs(&scoped, section.ranges, section.keyIDs)
+		out.WriteByte(krlSectionCertificates)
+		sshWriteString(&out, scoped.Bytes())
+	}
 	for _, section := range []struct {
 		kind  byte
 		blobs [][]byte
@@ -559,6 +665,26 @@ func (k *KRL) DistributeKRL(krlVersion uint64) []byte {
 	}
 
 	return out.Bytes()
+}
+
+// writeCertRangesAndKeyIDs writes serial-range and key-ID sub-sections. Each
+// range is its own sub-section: OpenSSH reads exactly one range from each.
+func writeCertRangesAndKeyIDs(cert *bytes.Buffer, ranges []serialRange, keyIDs []string) {
+	for _, r := range ranges {
+		var rangeBody bytes.Buffer
+		sshWriteUint64(&rangeBody, r.lo)
+		sshWriteUint64(&rangeBody, r.hi)
+		cert.WriteByte(krlSectionCertSerialRange)
+		sshWriteString(cert, rangeBody.Bytes())
+	}
+	if len(keyIDs) > 0 {
+		var keyIDList bytes.Buffer
+		for _, id := range keyIDs {
+			sshWriteString(&keyIDList, []byte(id))
+		}
+		cert.WriteByte(krlSectionCertKeyID)
+		sshWriteString(cert, keyIDList.Bytes())
+	}
 }
 
 func sortedBlobs(set map[string]bool) [][]byte {

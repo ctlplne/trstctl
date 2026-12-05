@@ -23,8 +23,9 @@ import (
 // revokes everything it does and has a newer version. A restored or
 // replacement control plane counts its own versions and knows nothing of its
 // predecessor's revocations, so an operator carries the predecessor's list in:
-// every revocation it holds is recorded here, scoped to any CA, and this
-// control plane's KRL version moves past the predecessor's. Hosts then take
+// every revocation it holds is recorded here, under the CA the predecessor
+// named or under any CA where it named none (C0463), and this control
+// plane's KRL version moves past the predecessor's. Hosts then take
 // the new list on their next poll.
 
 const eventSSHKRLAdopted = "ssh.krl.adopted"
@@ -60,6 +61,15 @@ type sshKRLAdoptedEvent struct {
 	Keys               []string         `json:"keys,omitempty"`       // base64 SSH wire-format public keys
 	KeySHA1            []string         `json:"key_sha1,omitempty"`   // hex
 	KeySHA256          []string         `json:"key_sha256,omitempty"` // hex
+	// Scopes holds what the predecessor revoked under one named CA (C0463).
+	Scopes []sshKRLAdoptedScope `json:"scopes,omitempty"`
+}
+
+// sshKRLAdoptedScope is the part of an adopted list that applies to one CA.
+type sshKRLAdoptedScope struct {
+	CAKey        string           `json:"ca_key"` // base64 SSH wire-format public key
+	SerialRanges []sshSerialRange `json:"serial_ranges,omitempty"`
+	KeyIDs       []string         `json:"key_ids,omitempty"`
 }
 
 type sshSerialRange struct {
@@ -68,7 +78,20 @@ type sshSerialRange struct {
 }
 
 func (e sshKRLAdoptedEvent) entries() int {
-	return len(e.SerialRanges) + len(e.KeyIDs) + len(e.Keys) + len(e.KeySHA1) + len(e.KeySHA256)
+	n := len(e.SerialRanges) + len(e.KeyIDs) + len(e.Keys) + len(e.KeySHA1) + len(e.KeySHA256)
+	for _, scope := range e.Scopes {
+		n += len(scope.SerialRanges) + len(scope.KeyIDs)
+	}
+	return n
+}
+
+// scope returns the part's entry for one CA, adding it.
+func (e *sshKRLAdoptedEvent) scope(caKey string) *sshKRLAdoptedScope {
+	if n := len(e.Scopes); n > 0 && e.Scopes[n-1].CAKey == caKey {
+		return &e.Scopes[n-1]
+	}
+	e.Scopes = append(e.Scopes, sshKRLAdoptedScope{CAKey: caKey})
+	return &e.Scopes[len(e.Scopes)-1]
 }
 
 // AdoptSSHKRL carries a predecessor's binary KRL into this control plane's
@@ -98,7 +121,7 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 		PredecessorSHA256: crypto.SHA256Hex(krl), PredecessorVersion: predecessor.Version,
 		Carried: api.SSHKRLAdoptionCarried{
 			SerialRanges: len(carried.Serials), KeyIDs: len(carried.KeyIDs), Keys: len(carried.Keys),
-			KeyHashes: len(carried.SHA1) + len(carried.SHA256), BroadenedToAnyCA: carried.Broadened,
+			KeyHashes: len(carried.SHA1) + len(carried.SHA256), ScopedToCA: carried.ScopedEntries(),
 		},
 	}
 	if err := sp.syncRevocations(ctx, true); err != nil {
@@ -146,18 +169,35 @@ func (s *Server) appendSSHKRLAdoptionPart(ctx context.Context, tenantID, id stri
 // entry is permanent, and one OpenSSH cannot read would make every host refuse
 // the whole list.
 func sshKRLAdoptionParts(adoptionID string, version uint64, carried sshkrl.Carried) ([]sshKRLAdoptedEvent, error) {
-	total := len(carried.Serials) + len(carried.KeyIDs) + len(carried.Keys) + len(carried.SHA1) + len(carried.SHA256)
+	total := len(carried.Serials) + len(carried.KeyIDs) + len(carried.Keys) + len(carried.SHA1) + len(carried.SHA256) + carried.ScopedEntries()
 	if total > maxSSHKRLAdoptionEntries {
 		return nil, fmt.Errorf("%w: the predecessor KRL holds %d revocation entries; at most %d can be adopted at once", api.ErrSSHWorkflowInvalid, total, maxSSHKRLAdoptionEntries)
 	}
-	for _, r := range carried.Serials {
-		if r.Hi < r.Lo || r.Hi-r.Lo >= maxSSHKRLSerialSpan {
-			return nil, fmt.Errorf("%w: a predecessor serial range revokes more than %d serials, which would be permanent for every certificate in the range; split it to the serials actually revoked", api.ErrSSHWorkflowInvalid, maxSSHKRLSerialSpan)
+	checkCerts := func(serials []sshkrl.SerialRange, keyIDs []string) error {
+		for _, r := range serials {
+			if r.Hi < r.Lo || r.Hi-r.Lo >= maxSSHKRLSerialSpan {
+				return fmt.Errorf("%w: a predecessor serial range revokes more than %d serials, which would be permanent for every certificate in the range; split it to the serials actually revoked", api.ErrSSHWorkflowInvalid, maxSSHKRLSerialSpan)
+			}
 		}
+		for _, id := range keyIDs {
+			if len(id) > maxSSHKRLKeyIDBytes || !utf8.ValidString(id) {
+				return fmt.Errorf("%w: a predecessor key ID is longer than %d bytes or not UTF-8, so it cannot be carried exactly", api.ErrSSHWorkflowInvalid, maxSSHKRLKeyIDBytes)
+			}
+		}
+		return nil
 	}
-	for _, id := range carried.KeyIDs {
-		if len(id) > maxSSHKRLKeyIDBytes || !utf8.ValidString(id) {
-			return nil, fmt.Errorf("%w: a predecessor key ID is longer than %d bytes or not UTF-8, so it cannot be carried exactly", api.ErrSSHWorkflowInvalid, maxSSHKRLKeyIDBytes)
+	if err := checkCerts(carried.Serials, carried.KeyIDs); err != nil {
+		return nil, err
+	}
+	for _, scope := range carried.Scoped {
+		if len(scope.CAKey) > maxSSHKRLKeyBlobBytes {
+			return nil, fmt.Errorf("%w: a CA key in the predecessor KRL is larger than %d bytes", api.ErrSSHWorkflowInvalid, maxSSHKRLKeyBlobBytes)
+		}
+		if _, err := sshkeys.ParseWireKey(scope.CAKey); err != nil {
+			return nil, fmt.Errorf("%w: the predecessor KRL scopes revocations to a CA that is not an SSH public key: %v", api.ErrSSHWorkflowInvalid, err)
+		}
+		if err := checkCerts(scope.Serials, scope.KeyIDs); err != nil {
+			return nil, err
 		}
 	}
 	for _, blob := range carried.Keys {
@@ -188,6 +228,23 @@ func sshKRLAdoptionParts(adoptionID string, version uint64, carried sshkrl.Carri
 	for _, id := range carried.KeyIDs {
 		encoded, _ := json.Marshal(id)
 		add(len(encoded)+1, func(e *sshKRLAdoptedEvent) { e.KeyIDs = append(e.KeyIDs, id) })
+	}
+	for _, scope := range carried.Scoped {
+		ca := base64.StdEncoding.EncodeToString(scope.CAKey)
+		// Each part that holds entries for this CA repeats its key.
+		for _, r := range scope.Serials {
+			add(48+len(ca), func(e *sshKRLAdoptedEvent) {
+				entry := e.scope(ca)
+				entry.SerialRanges = append(entry.SerialRanges, sshSerialRange{Lo: r.Lo, Hi: r.Hi})
+			})
+		}
+		for _, id := range scope.KeyIDs {
+			encoded, _ := json.Marshal(id)
+			add(len(encoded)+1+len(ca), func(e *sshKRLAdoptedEvent) {
+				entry := e.scope(ca)
+				entry.KeyIDs = append(entry.KeyIDs, id)
+			})
+		}
 	}
 	for _, blob := range carried.Keys {
 		encoded := base64.StdEncoding.EncodeToString(blob)
@@ -252,6 +309,37 @@ func (p *sshProtocol) applySSHKRLAdoption(event events.Event) error {
 	for _, id := range part.KeyIDs {
 		if events.ContainsPrivacyErasurePlaceholder(id) {
 			return fmt.Errorf("decode %s event %d: key_id is not a durable revocation selector", eventSSHKRLAdopted, event.Sequence)
+		}
+	}
+	type scopedPart struct {
+		caKey  []byte
+		ranges [][2]uint64
+		keyIDs []string
+	}
+	scopes := make([]scopedPart, 0, len(part.Scopes))
+	for _, scope := range part.Scopes {
+		caKey, err := base64.StdEncoding.DecodeString(scope.CAKey)
+		if err != nil || len(caKey) == 0 {
+			return fmt.Errorf("decode %s event %d: invalid CA key", eventSSHKRLAdopted, event.Sequence)
+		}
+		entry := scopedPart{caKey: caKey, keyIDs: scope.KeyIDs}
+		for _, r := range scope.SerialRanges {
+			if r.Lo == 0 || r.Lo > r.Hi {
+				return fmt.Errorf("decode %s event %d: invalid serial range", eventSSHKRLAdopted, event.Sequence)
+			}
+			entry.ranges = append(entry.ranges, [2]uint64{r.Lo, r.Hi})
+		}
+		for _, id := range scope.KeyIDs {
+			if events.ContainsPrivacyErasurePlaceholder(id) {
+				return fmt.Errorf("decode %s event %d: key_id is not a durable revocation selector", eventSSHKRLAdopted, event.Sequence)
+			}
+		}
+		scopes = append(scopes, entry)
+	}
+	for _, scope := range scopes {
+		p.krl.RevokeSerialRangesForCA(scope.caKey, scope.ranges)
+		for _, id := range scope.keyIDs {
+			p.krl.RevokeKeyIDForCA(scope.caKey, id)
 		}
 	}
 	p.krl.RevokeSerialRanges(ranges)

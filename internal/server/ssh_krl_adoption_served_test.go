@@ -92,9 +92,9 @@ type krlAdoptionResult struct {
 	Parts          int  `json:"parts"`
 	AlreadyCarried bool `json:"already_carried"`
 	Carried        struct {
-		SerialRanges     int `json:"serial_ranges"`
-		KeyIDs           int `json:"key_ids"`
-		BroadenedToAnyCA int `json:"broadened_to_any_ca"`
+		SerialRanges int `json:"serial_ranges"`
+		KeyIDs       int `json:"key_ids"`
+		ScopedToCA   int `json:"scoped_to_ca"`
 	} `json:"carried"`
 	PredecessorVersion uint64 `json:"predecessor_version"`
 	KRL                struct {
@@ -175,17 +175,31 @@ func TestServedSSHKRLAdoptionCarriesAPredecessorLineage(t *testing.T) {
 	}
 
 	// An operator's own CA-scoped list (written by stock ssh-keygen) is carried
-	// for any CA, so a host holding it also takes the served list.
+	// under the CA it names (C0463), so a host holding it also takes the
+	// served list and no other CA's certificates are revoked by it.
 	scoped, err := os.ReadFile(filepath.Join("..", "agent", "sshkrl", "testdata", "ssh-keygen-ca-scoped.krl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	status, body = adoptKRL(t, h, token, "a110-adopt-scoped", scoped)
-	var broadened krlAdoptionResult
-	if status != http.StatusOK || json.Unmarshal(body, &broadened) != nil || broadened.Carried.BroadenedToAnyCA != 3 || broadened.Parts != 1 {
+	var kept krlAdoptionResult
+	if status != http.StatusOK || json.Unmarshal(body, &kept) != nil || kept.Carried.ScopedToCA != 3 || kept.Carried.SerialRanges != 0 || kept.Carried.KeyIDs != 0 || kept.Parts != 1 {
 		t.Fatalf("adopt CA-scoped list = %d %s", status, body)
 	}
 	served = servedKRL(t, h)
+	wantScoped, err := sshkrl.ParseRevocations(scoped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterScoped, err := sshkrl.ParseRevocations(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := afterScoped.Carried(), wantScoped.Carried(); len(got.Scoped) != 1 || len(want.Scoped) != 1 ||
+		!bytes.Equal(got.Scoped[0].CAKey, want.Scoped[0].CAKey) || got.ScopedEntries() != 3 ||
+		len(got.Serials) != len(installed.Carried().Serials) || len(got.KeyIDs) != len(installed.Carried().KeyIDs) {
+		t.Fatalf("the CA-scoped entries were not kept under their CA alone: scoped=%d any-CA serial ranges %d key IDs %d", got.ScopedEntries(), len(got.Serials), len(got.KeyIDs))
+	}
 	if _, err := sshkrl.Apply(t.Context(), relyingHost(t, scoped), served, crypto.SHA256Hex(served)); err != nil {
 		t.Fatalf("host holding the operator list refused the served list: %v", err)
 	}

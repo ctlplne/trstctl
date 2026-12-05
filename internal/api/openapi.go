@@ -5902,8 +5902,8 @@ func componentSchemas() map[string]*Schema {
 			"key_ids":             {Type: "integer"},
 			"keys":                {Type: "integer"},
 			"key_hashes":          {Type: "integer"},
-			"broadened_to_any_ca": {Type: "integer", Description: "revocations the predecessor scoped to one CA, now revoked for any CA"},
-		}, "serial_ranges", "key_ids", "keys", "key_hashes", "broadened_to_any_ca"),
+			"scoped_to_ca": {Type: "integer", Description: "serial ranges and key IDs the predecessor revoked under one named CA; they stay under that CA"},
+		}, "serial_ranges", "key_ids", "keys", "key_hashes", "scoped_to_ca"),
 		"krl": ref("SSHStatus"),
 	}, "predecessor_sha256", "predecessor_version", "parts", "already_carried", "carried", "krl")
 	sshKRLHost := object(map[string]*Schema{

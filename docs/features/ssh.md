@@ -481,8 +481,9 @@ Use a separate approval workflow if your policy requires two people.
   `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
   the predecessor's binary KRL as served or as a host installed it, records
   every revocation it holds (serials and serial ranges, key IDs, revoked keys
-  and key hashes; revocations the predecessor scoped to one CA are carried for
-  any CA, and the response counts them), and moves this list's version past
+  and key hashes; a revocation the predecessor scoped to one CA stays under
+  that CA, so it revokes no other CA's certificates, and the response counts
+  them as `scoped_to_ca`), and moves this list's version past
   the predecessor's. Hosts take the new list on their next poll. Adopting a
   list already carried at a newer version records nothing. One adoption reads
   at most 4 MiB and 100,000 entries, and refuses a list with signatures, a

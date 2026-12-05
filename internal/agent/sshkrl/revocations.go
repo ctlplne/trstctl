@@ -307,40 +307,60 @@ func (r *Revocations) parseBlobs(body []byte, into map[string]struct{}, size int
 // SerialRange is an inclusive range of certificate serials.
 type SerialRange struct{ Lo, Hi uint64 }
 
-// Carried is what a list revokes, in the form a list for any CA carries it:
-// what a replacement control plane adopts from its predecessor (A110).
+// Carried is what a list revokes, in the form a replacement control plane
+// adopts it from its predecessor (A110).
 type Carried struct {
-	Serials   []SerialRange // merged across CA scopes
-	KeyIDs    []string      // sorted
-	Keys      [][]byte      // explicitly revoked public key blobs, sorted
-	SHA1      [][]byte      // revoked key SHA-1 hashes, sorted
-	SHA256    [][]byte      // revoked key SHA-256 hashes, sorted
-	Broadened int           // CA-scoped serial ranges and key IDs now carried for any CA
+	Serials []SerialRange  // revoked for any CA
+	KeyIDs  []string       // revoked for any CA, sorted
+	Scoped  []CarriedScope // revoked under one named CA, sorted by CA key
+	Keys    [][]byte       // explicitly revoked public key blobs, sorted
+	SHA1    [][]byte       // revoked key SHA-1 hashes, sorted
+	SHA256  [][]byte       // revoked key SHA-256 hashes, sorted
 }
 
-// Carried returns r's revocations for a list that revokes them for any CA. A
-// revocation scoped to one CA becomes one for every CA, which still revokes
-// what the list did, so a host comparing the two keeps nothing less.
+// CarriedScope is what a list revokes under one CA.
+type CarriedScope struct {
+	CAKey   []byte // the CA's SSH wire-format public key
+	Serials []SerialRange
+	KeyIDs  []string // sorted
+}
+
+// ScopedEntries counts the serial ranges and key IDs carried under a named CA.
+func (c Carried) ScopedEntries() int {
+	n := 0
+	for _, scope := range c.Scoped {
+		n += len(scope.Serials) + len(scope.KeyIDs)
+	}
+	return n
+}
+
+// Carried returns r's revocations with each CA scope kept as the list wrote
+// it: a revocation under one CA stays under that CA, so adopting a list never
+// revokes another CA's certificates (C0463).
 func (r Revocations) Carried() Carried {
 	var out Carried
-	var all []serialRange
-	ids := map[string]struct{}{}
-	for ca, scope := range r.certs {
-		all = append(all, scope.serials...)
+	cas := make([]string, 0, len(r.certs))
+	for ca := range r.certs {
+		cas = append(cas, ca)
+	}
+	sort.Strings(cas)
+	for _, ca := range cas {
+		scope := r.certs[ca]
+		var serials []SerialRange
+		for _, s := range mergeSerialRanges(append([]serialRange(nil), scope.serials...)) {
+			serials = append(serials, SerialRange{Lo: s.lo, Hi: s.hi})
+		}
+		ids := make([]string, 0, len(scope.keyIDs))
 		for id := range scope.keyIDs {
-			ids[id] = struct{}{}
+			ids = append(ids, id)
 		}
-		if ca != "" {
-			out.Broadened += len(scope.serials) + len(scope.keyIDs)
+		sort.Strings(ids)
+		if ca == "" {
+			out.Serials, out.KeyIDs = serials, ids
+		} else if len(serials)+len(ids) > 0 {
+			out.Scoped = append(out.Scoped, CarriedScope{CAKey: []byte(ca), Serials: serials, KeyIDs: ids})
 		}
 	}
-	for _, s := range mergeSerialRanges(all) {
-		out.Serials = append(out.Serials, SerialRange{Lo: s.lo, Hi: s.hi})
-	}
-	for id := range ids {
-		out.KeyIDs = append(out.KeyIDs, id)
-	}
-	sort.Strings(out.KeyIDs)
 	out.Keys, out.SHA1, out.SHA256 = sortedBlobs(r.keys), sortedBlobs(r.sha1), sortedBlobs(r.sha256)
 	return out
 }

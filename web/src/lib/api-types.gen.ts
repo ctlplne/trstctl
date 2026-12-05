@@ -11734,7 +11734,7 @@ export interface SSHHostTrustView {
 
 export interface SSHKRLAdoption {
   already_carried: boolean;
-  carried: { broadened_to_any_ca: number; key_hashes: number; key_ids: number; keys: number; serial_ranges: number };
+  carried: { key_hashes: number; key_ids: number; keys: number; scoped_to_ca: number; serial_ranges: number };
   krl: SSHStatus;
   parts: number;
   predecessor_sha256: string;
