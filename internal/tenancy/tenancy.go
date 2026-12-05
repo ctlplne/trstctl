@@ -112,6 +112,42 @@ func EventSubject(ctx context.Context, tenantID, prefix, eventType string) (stri
 	return prefix + "." + targets.JetStreamSubjectLane + "." + eventType, nil
 }
 
+// SubjectLaneOwner is implemented by a router whose lanes name their tenant, so
+// a lane can be tied to a tenant without the tenant's current registry row
+// (history keeps the lanes a tenant had before a rename or a model change).
+type SubjectLaneOwner interface {
+	SubjectLaneBelongsTo(tenantID, lane string) bool
+}
+
+// CheckEventSubject reports whether subject is a subject this tenant's event of
+// this type can have been published under: prefix.type, or prefix.lane.type
+// with a well-formed lane that the installed router, when it can tell, ties to
+// the tenant.
+func CheckEventSubject(tenantID, prefix, eventType, subject string) error {
+	prefix = strings.Trim(prefix, ".")
+	eventType = strings.Trim(eventType, ".")
+	if prefix == "" || eventType == "" {
+		return fmt.Errorf("tenancy: event subject requires prefix and event type")
+	}
+	if subject == prefix+"."+eventType {
+		return nil
+	}
+	lane, ok := strings.CutPrefix(subject, prefix+".")
+	if ok {
+		lane, ok = strings.CutSuffix(lane, "."+eventType)
+	}
+	if !ok || lane == "" {
+		return fmt.Errorf("tenancy: subject does not match the event type")
+	}
+	if err := validateSubjectLane(lane); err != nil {
+		return err
+	}
+	if owner, ok := CurrentRouter().(SubjectLaneOwner); ok && !owner.SubjectLaneBelongsTo(tenantID, lane) {
+		return fmt.Errorf("tenancy: subject lane %q does not belong to the event's tenant", lane)
+	}
+	return nil
+}
+
 func ObjectPrefix(ctx context.Context, tenantID string) (string, error) {
 	targets, err := CurrentRouter().TargetsFor(ctx, tenantID)
 	if err != nil {

@@ -45,6 +45,16 @@ func SubjectLane(tenantID, slug string) string {
 	return "t-" + id
 }
 
+// LaneBelongsTo reports whether lane is a subject lane of this tenant under any
+// slug it has had: every lane ends in the tenant's id.
+func LaneBelongsTo(tenantID, lane string) bool {
+	id := identifierPart(strings.ReplaceAll(tenantID, "-", ""), "-")
+	if id == "" {
+		return false
+	}
+	return lane == "t-"+id || (strings.HasPrefix(lane, "t-") && strings.HasSuffix(lane, "-"+id))
+}
+
 func ObjectPrefix(tenantID string) string {
 	return "silo/" + strings.ToLower(strings.Trim(tenantID, "/")) + "/"
 }

@@ -120,6 +120,11 @@ func (r *Router) TargetsFor(ctx context.Context, tenantID string) (tenancy.Targe
 	return targets, nil
 }
 
+// SubjectLaneBelongsTo ties a lane found in history to its tenant.
+func (r *Router) SubjectLaneBelongsTo(tenantID, lane string) bool {
+	return LaneBelongsTo(tenantID, lane)
+}
+
 func (r *Router) JetStreamSubjectLanes(ctx context.Context) ([]string, error) {
 	snapshot, err := r.load(ctx)
 	if err != nil {
