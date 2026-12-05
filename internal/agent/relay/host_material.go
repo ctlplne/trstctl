@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -41,6 +42,15 @@ func validateHostMaterial(profile connector.LocalOpsConfig, intent DeployIntent,
 			return nil, nil, errors.New("relay: redeemed certificate chain is not X.509 PEM")
 		}
 		serving = append(serving, chain...)
+	}
+	// The host's own rule comes before any key handling or write: the chain
+	// must lead to a root this host pins and name only what this host allows.
+	// The fingerprint above came with the job, so it proves the bytes match
+	// the job, not that the job is one this host's owner would accept.
+	if profile.CertificateTrust != nil {
+		if err := crypto.CheckDeliveredLeaf(serving, deliveredLeafPolicy(profile.CertificateTrust), time.Now()); err != nil {
+			return nil, nil, fmt.Errorf("relay: refused by this host's certificate_trust: %w", err)
+		}
 	}
 	keyRaw := material["credential.key_pem"]
 	if len(keyRaw) == 0 {

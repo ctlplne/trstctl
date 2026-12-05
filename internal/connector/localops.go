@@ -52,6 +52,15 @@ type LocalAction struct {
 // LocalOpsConfig is the trusted boundary for co-resident/shared-volume targets.
 // AllowedRoots and Action come from operator startup config, never from a tenant
 // deployment target.
+// CertificateTrustConfig is the host profile's certificate rule, with the
+// pinned roots already read from their file.
+type CertificateTrustConfig struct {
+	PinnedRootsPEM     []byte
+	AllowedDNSNames    []string
+	AllowedIPRanges    []string
+	AllowedURIPrefixes []string
+}
+
 type LocalOpsConfig struct {
 	// WindowsLocalAccountsInventory grants read-only local-SAM discovery.
 	// It grants no password write, file access, or general process execution.
@@ -83,6 +92,12 @@ type LocalOpsConfig struct {
 	// key was made in it. Like the roots and actions it comes only from the
 	// operator's profile.
 	HostKeyTPM *HostKeyTPMConfig
+	// CertificateTrust, when set, is this host's own rule for the certificates
+	// it installs: the CA roots it pins and the names it accepts. Like the
+	// roots and actions it comes only from the operator's profile; a job
+	// cannot widen it, so a control plane the host's owner does not run
+	// cannot place another party's certificate here.
+	CertificateTrust *CertificateTrustConfig
 }
 
 // LocalAccountWriteGrant carries an already validated host profile tuple to the

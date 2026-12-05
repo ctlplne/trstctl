@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/mysql"
 	"trstctl.com/trstctl/internal/connector/nginx"
 	"trstctl.com/trstctl/internal/connector/tomcat"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/crypto/windependents"
@@ -116,6 +118,62 @@ type HostProfile struct {
 	// HostKeyTPM names this host's TPM for the renewal keys a profile
 	// requires to be TPM-held (TPM-O1).
 	HostKeyTPM *HostKeyTPMProfile `json:"host_key_tpm,omitempty"`
+	// CertificateTrust is this host's own rule for what it installs: the CA
+	// roots it pins and the names a certificate here may carry. With it set,
+	// the agent refuses a delivered certificate that does not chain to a
+	// pinned root or names anything outside the lists, whatever the control
+	// plane says.
+	CertificateTrust *HostCertificateTrust `json:"certificate_trust,omitempty"`
+}
+
+// HostCertificateTrust is the host profile's certificate rule. The roots file
+// is an absolute path to PEM CA certificates the host's owner obtained
+// directly from the CA's owner, not from the control plane's API.
+type HostCertificateTrust struct {
+	PinnedRootsFile    string   `json:"pinned_roots_file"`
+	AllowedDNSNames    []string `json:"allowed_dns_names,omitempty"`
+	AllowedIPRanges    []string `json:"allowed_ip_ranges,omitempty"`
+	AllowedURIPrefixes []string `json:"allowed_uri_prefixes,omitempty"`
+}
+
+// maxPinnedRootsBytes bounds the pinned roots file a profile names.
+const maxPinnedRootsBytes = 1 << 20
+
+func (p *HostCertificateTrust) config() (*connector.CertificateTrustConfig, error) {
+	if p == nil {
+		return nil, nil
+	}
+	if !filepath.IsAbs(p.PinnedRootsFile) {
+		return nil, errors.New("relay: certificate_trust needs pinned_roots_file as an absolute path")
+	}
+	file, err := os.Open(p.PinnedRootsFile) // #nosec G304 -- operator-supplied profile path, read at their instruction (CWE-22)
+	if err != nil {
+		return nil, fmt.Errorf("relay: read certificate_trust pinned roots: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	roots, err := io.ReadAll(io.LimitReader(file, maxPinnedRootsBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("relay: read certificate_trust pinned roots: %w", err)
+	}
+	if len(roots) > maxPinnedRootsBytes {
+		return nil, errors.New("relay: certificate_trust pinned roots file exceeds 1 MiB")
+	}
+	if len(p.AllowedDNSNames) > 1024 || len(p.AllowedIPRanges) > 1024 || len(p.AllowedURIPrefixes) > 1024 {
+		return nil, errors.New("relay: certificate_trust allow-list exceeds 1024 entries")
+	}
+	trust := &connector.CertificateTrustConfig{PinnedRootsPEM: roots,
+		AllowedDNSNames:    append([]string(nil), p.AllowedDNSNames...),
+		AllowedIPRanges:    append([]string(nil), p.AllowedIPRanges...),
+		AllowedURIPrefixes: append([]string(nil), p.AllowedURIPrefixes...)}
+	if err := deliveredLeafPolicy(trust).Validate(); err != nil {
+		return nil, fmt.Errorf("relay: certificate_trust: %w", err)
+	}
+	return trust, nil
+}
+
+func deliveredLeafPolicy(trust *connector.CertificateTrustConfig) crypto.DeliveredLeafPolicy {
+	return crypto.DeliveredLeafPolicy{PinnedRootsPEM: trust.PinnedRootsPEM, AllowedDNSNames: trust.AllowedDNSNames,
+		AllowedIPRanges: trust.AllowedIPRanges, AllowedURIPrefixes: trust.AllowedURIPrefixes}
 }
 
 // HostKeyTPMProfile is the host profile's TPM for host renewal keys
@@ -221,6 +279,10 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	if err != nil {
 		return connector.LocalOpsConfig{}, err
 	}
+	certificateTrust, err := profile.CertificateTrust.config()
+	if err != nil {
+		return connector.LocalOpsConfig{}, err
+	}
 	if len(profile.AllowedRoots) == 0 {
 		// A cluster agent writes Secrets through the API and touches no host
 		// files, so it carries no roots, commands or listener containments.
@@ -235,7 +297,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 				return connector.LocalOpsConfig{}, err
 			}
 		}
-		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes}, nil
+		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, CertificateTrust: certificateTrust}, nil
 	}
 	if profile.TLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(profile.TLSProbeOpenSSL); err != nil {
@@ -269,7 +331,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		})
 	}
 	configured := connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, WindowsDependentSIDs: profile.WindowsDependentSIDs, AllowedRoots: profile.AllowedRoots, Actions: actions,
-		Containments: containments, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, KubernetesSecretNamespaces: namespaces, HostKeyTPM: hostKeyTPM}
+		Containments: containments, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, KubernetesSecretNamespaces: namespaces, HostKeyTPM: hostKeyTPM, CertificateTrust: certificateTrust}
 	if _, err := connector.NewLocalOps(configured); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
 	}

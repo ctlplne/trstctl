@@ -5713,6 +5713,32 @@ then `/dev/tpm0`), the absolute paths of the TPM attestation key's handle file
 must also name allowed roots. See
 [Keep host keys in the host's TPM](features/deployment-connectors.md#keep-host-keys-in-the-hosts-tpm).
 
+A host exec profile may also carry the host's own rule for the certificates it
+installs, `certificate_trust`:
+
+```json
+"certificate_trust": {
+  "pinned_roots_file": "/etc/trstctl/pinned-roots.pem",
+  "allowed_dns_names": ["app-1.example.com", "*.payments.example.com"],
+  "allowed_ip_ranges": ["10.20.0.0/16"],
+  "allowed_uri_prefixes": ["spiffe://example.com/ns/payments/"]
+}
+```
+
+With it set, the agent installs a delivered certificate only when its chain leads
+to a CA root in `pinned_roots_file`, it is valid now, and every name it carries is
+in one of the lists. An exact DNS entry matches that name only; `*.suffix` matches
+any name under the suffix, at any depth, and a wildcard certificate name under it.
+A list left out allows no name of that kind, and a certificate with a mail address
+or another name form the lists cannot express is refused. The check runs before any
+key is handled or file written, and the refusal is reported as the job's failure.
+The profile is a file on the host: no job, target or control-plane setting can
+widen it. Obtain the roots file from the CA's owner directly, not from the control
+plane's API, so the host does not depend on whoever runs the control plane to say
+which CA it trusts. A profile whose rule cannot be enforced (an unreadable roots
+file, a root that is not a CA certificate, no allowed name at all) stops the agent
+at startup.
+
 For host connector execution, `trstctl-agent --host-exec-profile <file>` also
 initializes an encrypted two-generation predecessor ledger. Set
 `--host-rollback-dir <absolute-directory>` to choose its durable location; when
