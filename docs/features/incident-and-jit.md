@@ -471,7 +471,7 @@ for any session.
 ##### Gateway pools (A278)
 
 Several gateways can share sessions (a session approval also binds the pool and its revision, so editing the pool after approval voids it): `PUT /api/v1/access/gateway-pools/{name}`
-(`access:targets.write`; `trstctl-cli access gateway-pools save <name> -f pool.json`) names
+(`access:targets.write` and `agents:relay.grant`, because a pool decides which gateways receive session credentials; the built-in admin and operator roles hold both; `trstctl-cli access gateway-pools save <name> -f pool.json`) names
 1–16 gateway-role agents of the tenant and the `host:port` each is reached at, each in at
 most one pool, at the revision read (`{"members":[{"agent_id":"…","address":"gw1:8443"}],
 "revision":3}`). A target bound to any member is then served by every member: a session

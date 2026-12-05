@@ -113,7 +113,7 @@ func TestServedDrainedUpgradeLosesNoRecordingA278(t *testing.T) {
 		return errA == nil && errB == nil
 	})
 
-	operator := seedScopedTokenSubject(t, h.store, h.tenant, "a278d-operator", "access:read", "access:targets.write")
+	operator := seedScopedTokenSubject(t, h.store, h.tenant, "a278d-operator", "access:read", "access:targets.write", "agents:relay.grant")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a278d-requester", "access:read", "access:write")
 	reviewerOne := seedScopedTokenSubject(t, h.store, h.tenant, "a278d-reviewer-1", "access:approve")
 	reviewerTwo := seedScopedTokenSubject(t, h.store, h.tenant, "a278d-reviewer-2", "access:approve")

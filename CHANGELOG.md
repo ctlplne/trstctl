@@ -3770,6 +3770,7 @@
 
 ### Security
 
+- **Gateway pool changes need the relay grant (C0504).** Saving or deleting a gateway pool now needs `agents:relay.grant` as well as `access:targets.write`: a pool decides which gateways receive session credentials. The built-in admin and operator roles hold both; a custom role that edits pools needs the grant added.
 - **Issuance request deadline at mint (C0437).** A prepared, approved issuance request can start its mint only before its `expires_at`. The expiry sweep now also closes a prepared request whose mint never began; a mint already in flight is left alone.
 - **Agent revocation by record digest (C0054).** A revocation that names a delegation record by its digest now also refuses later issuance over that record. The cascade already matched the digest; the read the signer gate uses matched only the record's parties.
 - **The projection tail waits out a writer's brief hold on a tenant's event protection (TAILBUSY).** Opening a protected event takes the tenant's protection fence, which a writer holds while it publishes; the tail reading the event just published failed with "tenant event protection is in use" and stopped. Opening is a read, so it now waits up to five seconds for the fence and stops at once when its context ends.

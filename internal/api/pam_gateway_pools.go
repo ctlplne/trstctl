@@ -61,6 +61,18 @@ func (a *API) pamGatewayPoolRoutes() []route {
 	}
 }
 
+// requireGatewayPoolAuthority refuses a pool change from a principal without
+// agents:relay.grant (C0504). A pool decides which gateways receive a session's
+// upstream credential, the same decision as granting an agent the gateway
+// role, so access:targets.write alone does not carry it.
+func (a *API) requireGatewayPoolAuthority(w http.ResponseWriter, r *http.Request) bool {
+	if a.canGrantRelayRole(r) {
+		return true
+	}
+	a.writeError(w, errStatus(http.StatusForbidden, "changing a gateway pool needs agents:relay.grant as well as access:targets.write: a pool decides which gateways receive session credentials"))
+	return false
+}
+
 func (a *API) gatewayPools() (PAMGatewayPoolService, error) {
 	svc, ok := a.pam.(PAMGatewayPoolService)
 	if a.pam == nil || !ok {
@@ -97,6 +109,9 @@ func (a *API) listPAMGatewayPools(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) savePAMGatewayPool(w http.ResponseWriter, r *http.Request) {
+	if !a.requireGatewayPoolAuthority(w, r) {
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.gatewayPools()
 		if err != nil {
@@ -120,6 +135,9 @@ func (a *API) savePAMGatewayPool(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) deletePAMGatewayPool(w http.ResponseWriter, r *http.Request) {
+	if !a.requireGatewayPoolAuthority(w, r) {
+		return
+	}
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 		svc, err := a.gatewayPools()
 		if err != nil {

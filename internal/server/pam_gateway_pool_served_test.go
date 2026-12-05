@@ -115,7 +115,7 @@ func TestServedGatewayPoolFailsOverA278(t *testing.T) {
 		}()
 	}
 
-	operator := seedScopedTokenSubject(t, h.store, h.tenant, "a278-operator", "access:read", "access:targets.write")
+	operator := seedScopedTokenSubject(t, h.store, h.tenant, "a278-operator", "access:read", "access:targets.write", "agents:relay.grant")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "a278-requester", "access:read", "access:write")
 	reviewerOne := seedScopedTokenSubject(t, h.store, h.tenant, "a278-reviewer-1", "access:approve")
 	reviewerTwo := seedScopedTokenSubject(t, h.store, h.tenant, "a278-reviewer-2", "access:approve")
