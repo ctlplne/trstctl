@@ -129,6 +129,10 @@ func TestRejectProjectorPrivacyPayloadShapesCoverEveryVersionCoordinate(t *testi
 	for _, version := range []int{ApplicationSecretMutationSchemaVersion, ApplicationSecretPrivacyDispositionSchemaVersion} {
 		externallyRegistered[privacyEventPolicyKey{EventType: EventApplicationSecretUndeleted, Version: version}] = struct{}{}
 	}
+	// C0117: the quarantine resolution registers its own exact policy.
+	externallyRegistered[privacyEventPolicyKey{
+		EventType: EventProjectionTenantQuarantineResolved, Version: ProjectionTenantQuarantineResolvedSchemaVersion,
+	}] = struct{}{}
 	for _, version := range []int{ApplicationSecretBatchImportSchemaVersion,
 		ApplicationSecretBatchImportPrivacyTombstoneSchemaVersion} {
 		externallyRegistered[privacyEventPolicyKey{

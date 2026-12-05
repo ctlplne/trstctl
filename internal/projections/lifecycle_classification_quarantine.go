@@ -77,6 +77,14 @@ func classifyRetainedTenantLifecycle(
 		})
 		return plan, err
 	}
+	if !quarantine.resolutionsLoaded {
+		// Every replay classifies lifecycles first, so this one read gives
+		// each of them the audited resolutions up to the same cut.
+		if err := quarantine.loadResolutions(ctx, log, head); err != nil {
+			return nil, err
+		}
+		quarantine.resolutionsLoaded = true
+	}
 	blocked := make(map[string]bool)
 	seen := make(map[string]bool)
 	periodStart := make(map[string]uint64)
@@ -86,8 +94,11 @@ func classifyRetainedTenantLifecycle(
 			_, err := observe(event)
 			return err
 		}
+		if quarantine.resolutionSkips(event) {
+			return nil
+		}
 		if !seen[event.TenantID] {
-			present, err := quarantine.store.ProjectionTenantQuarantined(ctx, event.TenantID)
+			present, err := quarantine.durablyQuarantined(ctx, nil, event.TenantID)
 			if err != nil {
 				return err
 			}

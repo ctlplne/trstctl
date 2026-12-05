@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -29,6 +30,32 @@ import (
 var errProductionIngressCustodyUnavailable = errors.New("server: production event ingress requires tenant custody")
 var errProjectionAdmissionNotReady = errors.New("server: projection admission requires a caught-up read model")
 var errProjectionTenantQuarantined = errors.New("server: tenant projection requires recovery")
+
+// errQuarantineResolutionMismatch refuses a resolution that does not name the
+// tenant's current quarantine coordinate.
+var errQuarantineResolutionMismatch = errors.New("server: quarantine resolution does not match the tenant's current quarantine")
+
+// requireCurrentQuarantineResolution admits a resolution only for the exact
+// failed event and reason the tenant's durable marker records, and only from
+// the host recovery command. A resolution is the one ordinary event a quarantined tenant
+// accepts, so it cannot name an event replay never rejected.
+func requireCurrentQuarantineResolution(ctx context.Context, st *store.Store, event events.Event) error {
+	payload, err := projections.DecodeProjectionTenantQuarantineResolved(event)
+	if err != nil {
+		return err
+	}
+	if event.Actor == nil || event.Actor.Subject != eventspec.LocalQuarantineResolveActor {
+		return fmt.Errorf("%w: only the host recovery command may resolve a quarantine", errQuarantineResolutionMismatch)
+	}
+	seq, reason, found, err := st.ProjectionTenantQuarantineMarker(ctx, event.TenantID)
+	if err != nil {
+		return err
+	}
+	if !found || seq != payload.FailedSequence || reason != payload.ReasonCode {
+		return errQuarantineResolutionMismatch
+	}
+	return nil
+}
 
 // protectedStageDigestFromKey binds producer admission and direct projection
 // to the same purpose-bound deployment receipt key.
@@ -285,6 +312,11 @@ func restoreEventIngressAdmissionWithCustody(st *store.Store, access func() tena
 				return admitErr
 			})
 			return published, err
+		}
+		if event.Type == projections.EventProjectionTenantQuarantineResolved {
+			if err := requireCurrentQuarantineResolution(admitCtx, st, event); err != nil {
+				return events.Event{}, err
+			}
 		}
 		var published events.Event
 		err := st.WithRestoreEventIngress(admitCtx, event.TenantID, event.ID, event.Type,

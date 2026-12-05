@@ -164,6 +164,8 @@ type rootFlags struct {
 	backupKeyFile        string
 	allowPlainFullBackup bool
 	rebuild              bool
+	resolveQuarantine    string
+	quarantineReference  string
 	migrateStatus        bool
 	upgradePreflight     bool
 	upgradePreflightFmt  string
@@ -193,6 +195,8 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	fs.StringVar(&flags.fullBackupFetchDir, "full-backup-download-dir", "", "new or empty directory --full-backup-download fills; restore it afterwards with --full-restore-dir")
 	fs.StringVar(&flags.backupKeyFile, "backup-encryption-key-file", "", "raw key file used to encrypt/decrypt sensitive full-backup artifacts")
 	fs.BoolVar(&flags.allowPlainFullBackup, "allow-unencrypted-full-backup", false, "explicit lab override: allow sensitive full-backup artifacts to remain plaintext")
+	fs.StringVar(&flags.resolveQuarantine, "resolve-projection-quarantine", "", "record an audited resolution for TENANT's projection quarantine, rebuild the read model without the one failed event, then exit (requires --quarantine-reference)")
+	fs.StringVar(&flags.quarantineReference, "quarantine-reference", "", "change-record identifier stored in the quarantine resolution event")
 	fs.BoolVar(&flags.rebuild, "rebuild", false, "atomically rebuild the read model from the existing event log, then exit (DR recovery)")
 	fs.BoolVar(&flags.migrateStatus, "migrate-status", false, "list pending database migrations (the dry-run plan), then exit")
 	fs.BoolVar(&flags.upgradePreflight, "upgrade-preflight", false, "check an upgrade of the database to this binary without changing anything: what it applies, what blocks it, how to roll it back; exit 1 when not ready")
@@ -275,6 +279,16 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 			return true, fmt.Errorf("full restore: %w", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", flags.fullRestoreDir, summary.Records)
+		return true, nil
+	}
+	if flags.resolveQuarantine != "" {
+		resolved, n, err := server.RunResolveProjectionQuarantine(ctx, cfg, flags.resolveQuarantine,
+			flags.quarantineReference, extraMigrationSources(), attachEEProjectionOptions)
+		if err != nil {
+			return true, fmt.Errorf("resolve projection quarantine: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "resolved the projection quarantine of tenant %s (failed event sequence %d, reason %s, resolution event %s) and rebuilt the read model from %d events\n",
+			resolved.TenantID, resolved.FailedSequence, resolved.ReasonCode, resolved.EventID, n)
 		return true, nil
 	}
 	if flags.rebuild {

@@ -5694,6 +5694,10 @@ func (p *Projector) applyCore(ctx context.Context, e events.Event) error {
 	if events.IsLegacyProviderCoreProjectionNoop(e) {
 		return ValidateSchemaVersion(e)
 	}
+	if e.Type == EventProjectionTenantQuarantineResolved {
+		// Replay reads resolutions before it projects; they own no tenant rows.
+		return nil
+	}
 	if e.Type == EventTenantRegistered {
 		if err := ValidateSchemaVersion(e); err != nil {
 			return err
@@ -12406,6 +12410,9 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 		}
 		eventCheckpoints := map[string]audit.Checkpoint{}
 		quarantine := newTenantPoisonQuarantine(p.store)
+		// This rebuild re-derives every tenant from the start of history, so it
+		// alone may end a quarantine whose failed event has an audited resolution.
+		quarantine.clearResolved = true
 		secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: preflight secret-sync lifecycle: %w", err)

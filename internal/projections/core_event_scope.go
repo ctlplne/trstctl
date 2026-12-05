@@ -29,6 +29,9 @@ func tenantCoreProjectionCandidate(event events.Event) bool {
 	return CoreEventTypeKnown(event.Type) &&
 		!events.RequiresExclusiveKeyStateAdmission(event.Type) &&
 		event.Type != audit.EventTypeArchived &&
+		// A quarantine resolution has no tenant rows and must be admissible
+		// while its tenant is quarantined; admission checks it separately.
+		event.Type != EventProjectionTenantQuarantineResolved &&
 		event.Type != EventTenantRegistered &&
 		event.Type != EventTenantOffboarded &&
 		event.Type != EventTenantEventProtectionRequested &&

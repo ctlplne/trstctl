@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -37,6 +38,38 @@ func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, te
 		return false, fmt.Errorf("store: read projection tenant quarantine in transaction: %w", err)
 	}
 	return quarantined, nil
+}
+
+// ProjectionTenantQuarantineMarker returns the tenant's quarantine coordinate:
+// the first event that could not be projected and its fixed reason code.
+func (s *Store) ProjectionTenantQuarantineMarker(ctx context.Context, tenantID string) (seq uint64, reasonCode string, found bool, err error) {
+	return scanProjectionTenantQuarantineMarker(s.poolFor(ctx).QueryRow(ctx,
+		`SELECT first_failed_seq, reason_code FROM projection_tenant_quarantines WHERE tenant_id=$1`, tenantID))
+}
+
+// ProjectionTenantQuarantineMarkerTx is ProjectionTenantQuarantineMarker inside
+// an atomic rebuild, under the tenant's marker lock.
+func (s *Store) ProjectionTenantQuarantineMarkerTx(ctx context.Context, tx pgx.Tx, tenantID string) (seq uint64, reasonCode string, found bool, err error) {
+	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
+		return 0, "", false, err
+	}
+	return scanProjectionTenantQuarantineMarker(tx.QueryRow(ctx,
+		`SELECT first_failed_seq, reason_code FROM projection_tenant_quarantines WHERE tenant_id=$1`, tenantID))
+}
+
+func scanProjectionTenantQuarantineMarker(row pgx.Row) (uint64, string, bool, error) {
+	var seq int64
+	var reason string
+	if err := row.Scan(&seq, &reason); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, "", false, nil
+		}
+		return 0, "", false, fmt.Errorf("store: read projection tenant quarantine marker: %w", err)
+	}
+	if seq <= 0 {
+		return 0, "", false, fmt.Errorf("store: projection tenant quarantine marker has no sequence")
+	}
+	return uint64(seq), reason, true, nil // #nosec G115 -- checked positive above (CWE-190)
 }
 
 // DeleteProjectionTenantQuarantineTx ends the old tenant lifecycle during an

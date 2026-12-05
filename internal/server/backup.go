@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/historycontinuity"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/projections"
@@ -1415,14 +1416,94 @@ func RunRebuildWithMigrations(ctx context.Context, cfg *config.Config, extraMigr
 	err = st.WithRestoreActivity(ctx, store.RestoreControlTenantID, uuid.NewString(),
 		"maintenance", "standalone-rebuild", func(admitted context.Context) error {
 			var runErr error
-			rebuilt, runErr = runRebuildAdmitted(admitted, cfg, st, extraMigrations, factories)
+			rebuilt, runErr = runRebuildAdmitted(admitted, cfg, st, extraMigrations, factories, nil)
 			return runErr
 		})
 	return rebuilt, err
 }
 
+// QuarantineResolution is the coordinate an operator resolved.
+type QuarantineResolution struct {
+	TenantID       string
+	FailedSequence uint64
+	ReasonCode     string
+	EventID        string
+}
+
+// ErrTenantNotQuarantined reports that the tenant has no projection quarantine
+// to resolve.
+var ErrTenantNotQuarantined = errors.New("tenant has no projection quarantine")
+
+// RunResolveProjectionQuarantine is the audited recovery for a tenant whose
+// read model replay quarantined (C0117). Under the same maintenance admission
+// as RunRebuild it appends one resolution event naming the tenant's current
+// failed event, then rebuilds the read model atomically: the rebuild skips that
+// one event, projects the tenant's other history, and clears the marker in the
+// rebuild transaction. reference is the operator's change-record identifier and
+// is required, because a host command has no authenticated principal. If the
+// rebuild fails after the append, the resolution stays in the log and a plain
+// --rebuild completes the recovery.
+func RunResolveProjectionQuarantine(ctx context.Context, cfg *config.Config, tenantID, reference string,
+	extraMigrations []fs.FS, factories ...EditionProjectionOptionsFactory,
+) (QuarantineResolution, int, error) {
+	var resolved QuarantineResolution
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return resolved, 0, errors.New("resolve quarantine requires a tenant UUID")
+	}
+	if reference == "" {
+		return resolved, 0, errors.New("resolve quarantine requires a change-record reference")
+	}
+	if _, err := projections.NewProjectionTenantQuarantineResolved(tenantID, 1, "check", reference); err != nil {
+		return resolved, 0, errors.New("resolve quarantine reference must be at most 64 letters, digits, '.', '_' or '-'")
+	}
+	if cfg.NATS.Mode != config.NATSExternal || cfg.NATS.URL == "" {
+		return resolved, 0, errors.New("resolve quarantine requires an external event store (set TRSTCTL_NATS_MODE=external and TRSTCTL_NATS_URL)")
+	}
+	if cfg.Postgres.Mode != config.PostgresExternal || cfg.Postgres.DSN == "" {
+		return resolved, 0, errors.New("resolve quarantine requires an external Postgres (set TRSTCTL_POSTGRES_MODE=external and TRSTCTL_POSTGRES_DSN)")
+	}
+	st, err := store.Open(ctx, cfg.Postgres.DSN)
+	if err != nil {
+		return resolved, 0, fmt.Errorf("open store: %w", err)
+	}
+	defer st.Close()
+	if err := st.BootstrapRestoreAdmission(ctx); err != nil {
+		return resolved, 0, fmt.Errorf("bootstrap rebuild admission: %w", err)
+	}
+	var rebuilt int
+	err = st.WithRestoreActivity(ctx, store.RestoreControlTenantID, uuid.NewString(),
+		"maintenance", "standalone-rebuild", func(admitted context.Context) error {
+			var runErr error
+			rebuilt, runErr = runRebuildAdmitted(admitted, cfg, st, extraMigrations, factories,
+				func(ctx context.Context, log *events.Log) error {
+					seq, reason, found, err := st.ProjectionTenantQuarantineMarker(ctx, tenantID)
+					if err != nil {
+						return store.RestoreActivityNoEffect(err)
+					}
+					if !found {
+						return store.RestoreActivityNoEffect(ErrTenantNotQuarantined)
+					}
+					event, err := projections.NewProjectionTenantQuarantineResolved(tenantID, seq, reason, reference)
+					if err != nil {
+						return store.RestoreActivityNoEffect(err)
+					}
+					appended, err := log.Append(events.ContextWithActor(ctx,
+						events.Actor{Subject: eventspec.LocalQuarantineResolveActor}), event)
+					if err != nil {
+						return fmt.Errorf("append quarantine resolution: %w", err)
+					}
+					resolved = QuarantineResolution{TenantID: tenantID, FailedSequence: seq,
+						ReasonCode: reason, EventID: appended.ID}
+					return nil
+				})
+			return runErr
+		})
+	return resolved, rebuilt, err
+}
+
 func runRebuildAdmitted(ctx context.Context, cfg *config.Config, st *store.Store,
 	extraMigrations []fs.FS, factories []EditionProjectionOptionsFactory,
+	beforeRebuild func(context.Context, *events.Log) error,
 ) (int, error) {
 	deployment, err := kek.Load(cfg.Secrets.KEKFile)
 	if err != nil {
@@ -1452,6 +1533,11 @@ func runRebuildAdmitted(ctx context.Context, cfg *config.Config, st *store.Store
 	defer func() { _ = protection.Close() }()
 	defer func() { _ = log.Close() }()
 
+	if beforeRebuild != nil {
+		if err := beforeRebuild(ctx, log); err != nil {
+			return 0, err
+		}
+	}
 	// Count what we replay so the operator gets a concrete confirmation.
 	n := 0
 	if err := log.Replay(ctx, 0, func(events.Event) error { n++; return nil }); err != nil {

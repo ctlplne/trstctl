@@ -32,6 +32,13 @@ type tenantPoisonQuarantine struct {
 	store                    *store.Store
 	known                    map[string]bool
 	lastAppliedEventSequence uint64
+	// resolved holds audited resolutions by tenant and failed sequence;
+	// clearResolved is set only by a rebuild from the start of history, and
+	// cleared names the tenants whose marker that rebuild is removing.
+	resolved          map[string]map[uint64]bool
+	clearResolved     bool
+	resolutionsLoaded bool
+	cleared           map[string]bool
 }
 
 // ErrTenantProjectionData marks a deterministic tenant read-model rejection.
@@ -63,14 +70,13 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 	if events.IsLegacyProviderGlobalAudit(e) {
 		return false, events.ValidateEventText(e)
 	}
+	if q.resolutionSkips(e) {
+		return true, nil
+	}
 	quarantined, seen := q.known[e.TenantID]
 	if !seen {
 		var err error
-		if tx == nil {
-			quarantined, err = q.store.ProjectionTenantQuarantined(ctx, e.TenantID)
-		} else {
-			quarantined, err = q.store.ProjectionTenantQuarantinedTx(ctx, tx, e.TenantID)
-		}
+		quarantined, err = q.durablyQuarantined(ctx, tx, e.TenantID)
 		if err != nil {
 			return false, err
 		}
@@ -243,6 +249,7 @@ func (q *tenantPoisonQuarantine) skipWithReplayTx(ctx context.Context, e events.
 }
 
 func (q *tenantPoisonQuarantine) record(ctx context.Context, tx pgx.Tx, tenantID string, seq uint64, reasonCode string) error {
+	delete(q.cleared, tenantID)
 	if tx != nil {
 		return q.store.RecordProjectionTenantQuarantineTx(ctx, tx, tenantID, seq, reasonCode)
 	}

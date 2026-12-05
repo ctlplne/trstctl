@@ -52,9 +52,49 @@ an advanced checkpoint mean the healthy tenants can progress; they do not mean
 the quarantined tenant's inventory is complete.
 
 Preserve both PostgreSQL and JetStream backups. Investigate the exact producer
-and event schema, then deploy and test an explicit recovery that can project
-the retained event safely and rebuild that tenant's view. Quarantine is durable
-across restart and rebuild. Deleting the quarantine row alone is not recovery:
-the same retained event is rediscovered on replay, and serving incomplete
-read state would be unsafe. Keep the tenant unavailable until its recovered
-view and key custody are verified against the immutable event history.
+and event schema first. If a newer binary can project the retained event,
+deploy it and run `trstctl --rebuild`. Quarantine is durable across restart and
+rebuild. Deleting the quarantine row alone is not recovery: the same retained
+event is rediscovered on replay, and serving incomplete read state would be
+unsafe.
+
+## Resolve a quarantine by accepting the loss of the one event
+
+When the retained event can never be projected (for example a genuine
+workload-identity target conflict or a malformed historical payload) and the
+tenant owner accepts that this one change is absent from the read model, use
+the audited recovery command. It runs on external PostgreSQL and external
+NATS, with every control-plane replica stopped, like `--rebuild`:
+
+```sh
+trstctl --resolve-projection-quarantine TENANT_UUID --quarantine-reference CHANGE-1234
+```
+
+The command:
+
+1. reads the tenant's marker (`first_failed_seq`, `reason_code`);
+2. appends a `projection.tenant_quarantine.resolved` event for that tenant
+   naming the exact failed sequence and reason, with disposition `skip_event`,
+   your change-record reference, and the fixed actor
+   `trstctl:local-quarantine-resolve`;
+3. rebuilds the read model atomically. The rebuild skips only the named event,
+   projects the tenant's other history, and deletes the marker in the same
+   transaction.
+
+The reference is required and limited to 64 letters, digits, `.`, `_` and `-`,
+because a host command has no authenticated principal; record who ran it in
+that change record. Append admission accepts a resolution only from this
+command and only when it matches the tenant's current marker, so a resolution
+cannot name an event replay never rejected. The API has no route for it.
+
+The resolution is permanent history: every later replay skips the named event.
+A resolution alone does not restore service; only the rebuild from the start of
+history clears the marker, and a snapshot-accelerated restore leaves it in
+place. If the rebuild fails after the event is appended, run `trstctl --rebuild`
+to finish. A later unprojectable event quarantines the tenant again at its own
+sequence and needs its own resolution. Key-custody and tenant-lifecycle events
+are never skipped; a failure there still stops replay.
+
+After recovery, verify the tenant's inventory and key custody against the
+event history before returning it to users, and re-create the dropped change
+through the API if it is still wanted.

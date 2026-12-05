@@ -54,6 +54,11 @@ type Event struct {
 // #nosec G101 -- an actor name, not a credential (CWE-798)
 const LocalTokenCreateActor = "trstctl:local-token-create"
 
+// LocalQuarantineResolveActor is the one actor that may resolve a projection
+// quarantine: the host command `trstctl --resolve-projection-quarantine`. Like
+// LocalTokenCreateActor it is a fixed name, never a prefix (C0117).
+const LocalQuarantineResolveActor = "trstctl:local-quarantine-resolve"
+
 // Actor identifies the authenticated caller responsible for an event — the "who" of
 // the who-did-what-when-under-what-authorization audit trail (R2.1, F9). It is
 // recorded on every event appended under a request context that carries it;
