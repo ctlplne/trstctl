@@ -342,7 +342,7 @@ func TestN0088TerraformInitRequiresACommittedLockFile(t *testing.T) {
 		"gitops/base/trstctl-terraform-apply-job.yaml",
 		"gitlab/trstctl-iac.gitlab-ci.yml",
 	} {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 -- test reads its own shipped example (CWE-22)
 		if err != nil {
 			t.Fatal(err)
 		}
