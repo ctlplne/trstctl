@@ -239,6 +239,9 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		if subject == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "member subject is required")
 		}
+		if auth.ReservedSubject(subject) {
+			return 0, nil, errStatus(http.StatusBadRequest, "member subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")
+		}
 		var req memberRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)

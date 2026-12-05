@@ -950,6 +950,13 @@ func (a *API) admitLoginSource(ctx context.Context, tenantID, subject, source st
 
 func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Request, claims auth.Claims, tenantID string, roles []string, returnTo string, binding *auth.OIDCSessionBinding, samlBinding *auth.SAMLSessionBinding, clearCookies ...string) {
 	source := auth.LoginSource(claims.Method)
+	// C0448: every browser sign-in ends here (OIDC, SAML, LDAP, Kerberos, NTLM).
+	// A directory or IdP that supplies a subject in the control plane's own
+	// namespace gets no session, whichever source verified it.
+	if auth.ReservedSubject(claims.Subject) {
+		a.writeError(w, errStatus(http.StatusForbidden, "sign-in subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane"))
+		return
+	}
 	if err := a.admitLoginSource(r.Context(), tenantID, claims.Subject, source); err != nil {
 		a.writeError(w, err)
 		return

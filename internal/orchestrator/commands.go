@@ -2523,6 +2523,10 @@ func (o *Orchestrator) UpsertTenantMember(ctx context.Context, tenantID string, 
 	return o.upsertTenantMember(ctx, tenantID, member, false, nil)
 }
 
+// ErrReservedMemberSubject refuses a member whose subject is in the control
+// plane's own system-actor namespace.
+var ErrReservedMemberSubject = fmt.Errorf("orchestrator: member subjects starting with %q are reserved for the control plane", auth.ReservedSubjectPrefix)
+
 // UpsertTenantMemberWithAdmission checks tenant API authority in the durable
 // command claim, where the target member cannot change between read and claim.
 func (o *Orchestrator) UpsertTenantMemberWithAdmission(ctx context.Context, tenantID string, member store.TenantMember, admit store.TenantMemberAdmission) (store.TenantMember, error) {
@@ -2557,6 +2561,11 @@ func (o *Orchestrator) BindMemberLoginSource(ctx context.Context, tenantID, subj
 }
 
 func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, member store.TenantMember, scimOnly bool, admit store.TenantMemberAdmission) (store.TenantMember, error) {
+	// C0448: no member record, whichever path writes it (manual, SCIM, a
+	// baseline or a change set), may carry the control plane's own namespace.
+	if auth.ReservedSubject(member.Subject) {
+		return store.TenantMember{}, ErrReservedMemberSubject
+	}
 	if member.Source == "" {
 		member.Source = "manual"
 	}

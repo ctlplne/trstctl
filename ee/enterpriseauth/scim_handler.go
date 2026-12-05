@@ -19,6 +19,7 @@ import (
 
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -304,6 +305,10 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	}
 	if currentErr == nil && current.SCIM != nil && current.SCIM.SubjectAttribute != tok.SubjectAttribute {
 		return store.TenantMember{}, scimHTTPError{status: http.StatusConflict, scimType: "mutability", detail: "this principal already has a different explicit SCIM subject binding"}
+	}
+	if auth.ReservedSubject(subject) {
+		// C0448: a provisioned user may not take the control plane's own namespace.
+		return store.TenantMember{}, scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "subjects starting with " + auth.ReservedSubjectPrefix + " are reserved"}
 	}
 	identity := &store.SCIMIdentity{UserName: strings.TrimSpace(in.UserName), ExternalID: strings.TrimSpace(in.ExternalID), SubjectAttribute: tok.SubjectAttribute}
 	exists, err := a.store.TenantMemberSCIMUserNameExists(ctx, tenantID, identity.UserName, subject)
