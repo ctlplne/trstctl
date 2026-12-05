@@ -58,6 +58,19 @@ type SignIntent struct {
 	// Digest, and decide on what the content says. An authority that approves
 	// from Digest alone approves whatever its caller chose to hash.
 	Message []byte
+	// Approval names the tenant, authenticated principal and durable
+	// operation the signature is for, when the caller knows them. Like Message
+	// it is not part of the token; it tells the approval authority whom to
+	// hold to account and which recorded operation to check (M0012).
+	Approval SignApproval
+}
+
+// SignApproval is the request context shown to a dual-control approval
+// authority. Empty fields were not known on the signing path.
+type SignApproval struct {
+	TenantID    string
+	Principal   string
+	OperationID string
 }
 
 // WithMessage returns the intent carrying message, when message hashes to the

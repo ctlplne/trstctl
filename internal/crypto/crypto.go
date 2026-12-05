@@ -157,6 +157,13 @@ type MessageDigestSigner interface {
 	SignDigestOfMessage(message, digest []byte, opts SignOptions) (signature []byte, err error)
 }
 
+// ApprovalDigestSigner is a MessageDigestSigner that can also tell its approver
+// which tenant, principal and durable operation the signature is for (M0012).
+type ApprovalDigestSigner interface {
+	MessageDigestSigner
+	SignDigestOfMessageWithApproval(approval SignApproval, message, digest []byte, opts SignOptions) (signature []byte, err error)
+}
+
 // SignDigestOfMessage signs digest, handing message to signers that can show
 // it to an approver. Callers pass the exact bytes digest was computed over.
 func SignDigestOfMessage(signer DigestSigner, message, digest []byte, opts SignOptions) ([]byte, error) {

@@ -10,6 +10,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -51,6 +52,19 @@ type journaledLeafSigner interface {
 type leafOperationSigner struct {
 	journaledLeafSigner
 	operationID string
+	// approval names the tenant and authenticated principal for a
+	// dual-control key's approval authority (M0012).
+	approval crypto.SignApproval
+}
+
+// newLeafOperationSigner binds a durable leaf signature to its operation and
+// to the tenant and principal the approval authority is shown.
+func newLeafOperationSigner(ctx context.Context, signer journaledLeafSigner, tenantID, operationID string) leafOperationSigner {
+	approval := crypto.SignApproval{TenantID: tenantID, OperationID: operationID}
+	if actor, ok := events.ActorFromContext(ctx); ok {
+		approval.Principal = actor.Subject
+	}
+	return leafOperationSigner{journaledLeafSigner: signer, operationID: operationID, approval: approval}
 }
 
 func (s leafOperationSigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
@@ -60,6 +74,11 @@ func (s leafOperationSigner) SignDigest(digest []byte, opts crypto.SignOptions) 
 // SignDigestOfMessage keeps the to-be-signed body with the digest on its way
 // to a signer whose approval authority reads it (crypto.MessageDigestSigner).
 func (s leafOperationSigner) SignDigestOfMessage(message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	if aware, ok := s.journaledLeafSigner.(crypto.ApprovalDigestSigner); ok {
+		approval := s.approval
+		approval.OperationID = s.operationID
+		return aware.SignDigestOfMessageWithApproval(approval, message, digest, opts)
+	}
 	if aware, ok := s.journaledLeafSigner.(interface {
 		SignDigestOfMessageForOperation(string, []byte, []byte, crypto.SignOptions) ([]byte, error)
 	}); ok {
@@ -139,5 +158,5 @@ func signLifecycleLeafUsing(ctx context.Context, caDER []byte, signer crypto.Dig
 	if err != nil {
 		return crypto.IssuedLeaf{}, err
 	}
-	return issue(caDER, leafOperationSigner{journal, crypto.SHA256Hex(operation)}, csr, ttl, profile, prepared)
+	return issue(caDER, newLeafOperationSigner(ctx, journal, command.tenantID, crypto.SHA256Hex(operation)), csr, ttl, profile, prepared)
 }

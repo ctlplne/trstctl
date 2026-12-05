@@ -149,7 +149,11 @@ fully mitigate; defense in depth lives upstream and around it:
   digest. When the signing path holds only a digest (OCSP responses,
   managed-key signatures over caller content) or the content is over 4 MiB,
   `message_b64` is absent and `message_omitted` says `unavailable` or
-  `too_large`. Dual control contains a control-plane compromise only when
+  `too_large`. A durable certificate signature also names `tenant_id`, the
+  authenticated `principal` when the request carried one, and the
+  `operation_id` the signer journals it under, so the authority can match the
+  request against its own copy of the audit trail. The control plane asserts
+  these fields; the authority must verify them, not trust them. Dual control contains a control-plane compromise only when
   the command forwards this input to an authority the control plane cannot
   reach into (another host, container or account, over an authenticated
   channel), and that authority hashes `message_b64`, compares it with

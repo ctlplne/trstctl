@@ -717,13 +717,20 @@ func (r *RemoteSigner) RequiresAuthorization() bool { return r.requiresAuthoriza
 // asserts the signer's bound purpose; if the key is purpose-constrained and the
 // purpose is not permitted, the signer refuses with FailedPrecondition.
 func (r *RemoteSigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	return r.signDigest("", nil, digest, opts)
+	return r.signDigest(crypto.SignApproval{}, nil, digest, opts)
 }
 
 // SignDigestOfMessage signs digest and shows message, the content the digest
 // was taken over, to the key's approval authority (crypto.MessageDigestSigner).
 func (r *RemoteSigner) SignDigestOfMessage(message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	return r.signDigest("", message, digest, opts)
+	return r.signDigest(crypto.SignApproval{}, message, digest, opts)
+}
+
+// SignDigestOfMessageWithApproval also names the tenant, principal and
+// operation for the key's approval authority (crypto.ApprovalDigestSigner). A
+// non-empty OperationID makes the signature durable, as SignDigestForOperation.
+func (r *RemoteSigner) SignDigestOfMessageWithApproval(approval crypto.SignApproval, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	return r.signDigest(approval, message, digest, opts)
 }
 
 // SignDigestOfMessageForOperation is SignDigestForOperation with the content
@@ -732,7 +739,7 @@ func (r *RemoteSigner) SignDigestOfMessageForOperation(operationID string, messa
 	if operationID == "" {
 		return nil, fmt.Errorf("signing: operation id is required for durable signing")
 	}
-	return r.signDigest(operationID, message, digest, opts)
+	return r.signDigest(crypto.SignApproval{OperationID: operationID}, message, digest, opts)
 }
 
 // SignDigestForOperation asks the persistent signer to journal the exact result
@@ -743,10 +750,11 @@ func (r *RemoteSigner) SignDigestForOperation(operationID string, digest []byte,
 	if operationID == "" {
 		return nil, fmt.Errorf("signing: operation id is required for durable signing")
 	}
-	return r.signDigest(operationID, nil, digest, opts)
+	return r.signDigest(crypto.SignApproval{OperationID: operationID}, nil, digest, opts)
 }
 
-func (r *RemoteSigner) signDigest(operationID string, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+func (r *RemoteSigner) signDigest(approval crypto.SignApproval, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	operationID := approval.OperationID
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	req := &signerpb.SignRequest{
@@ -767,7 +775,9 @@ func (r *RemoteSigner) signDigest(operationID string, message, digest []byte, op
 	if r.authorizer != nil {
 		// The approver also gets the content the digest covers, when the caller
 		// had it, so it can decide on what is being signed (M0012).
-		token, err := r.authorizer.Authorize(intentFor(req).WithMessage(message))
+		intent := intentFor(req).WithMessage(message)
+		intent.Approval = approval
+		token, err := r.authorizer.Authorize(intent)
 		if err != nil {
 			return nil, fmt.Errorf("mint sign authorization: %w", err)
 		}

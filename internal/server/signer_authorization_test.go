@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/signing"
 )
 
@@ -187,6 +188,11 @@ func TestSignTokenCommandHandsTheHelperTheSignedContent(t *testing.T) {
 	if got := ask(base); got.MessageB64 != "" || got.MessageOmitted != "unavailable" {
 		t.Fatalf("a digest-only intent reached the helper as %+v", got)
 	}
+	named := base.WithMessage(content)
+	named.Approval = crypto.SignApproval{TenantID: "tenant-a", Principal: "alice", OperationID: "op-1"}
+	if got := ask(named); got.TenantID != "tenant-a" || got.Principal != "alice" || got.OperationID != "op-1" {
+		t.Fatalf("helper was not told whom the signature is for: %+v", got)
+	}
 	large := bytes.Repeat([]byte{1}, signTokenCommandMessageLimit+1)
 	oversized := crypto.SignIntent{KeyHandle: "issuing-ca", Hash: crypto.SHA256, Digest: crypto.SHA256Sum(large)}.WithMessage(large)
 	if got := ask(oversized); got.MessageB64 != "" || got.MessageOmitted != "too_large" {
@@ -240,4 +246,39 @@ func signerTokenHelperCommand(t *testing.T, secret []byte) string {
 		t.Fatalf("write signer token helper: %v", err)
 	}
 	return script
+}
+
+type approvalRecordingLeafSigner struct {
+	crypto.DigestSigner
+	approval crypto.SignApproval
+	message  []byte
+}
+
+func (s *approvalRecordingLeafSigner) SignDigestForOperation(string, []byte, crypto.SignOptions) ([]byte, error) {
+	return nil, errors.New("the approval-aware path was skipped")
+}
+
+func (s *approvalRecordingLeafSigner) SignDigestOfMessage([]byte, []byte, crypto.SignOptions) ([]byte, error) {
+	return nil, errors.New("the approval-aware path was skipped")
+}
+
+func (s *approvalRecordingLeafSigner) SignDigestOfMessageWithApproval(approval crypto.SignApproval, message, _ []byte, _ crypto.SignOptions) ([]byte, error) {
+	s.approval, s.message = approval, message
+	return []byte("signature"), nil
+}
+
+// M0012: a durable leaf signature names its tenant, the authenticated
+// principal and the operation for the approval authority.
+func TestLeafOperationSignerNamesTenantPrincipalAndOperation(t *testing.T) {
+	inner := &approvalRecordingLeafSigner{}
+	ctx := events.ContextWithActor(context.Background(), events.Actor{Subject: "alice"})
+	signer := newLeafOperationSigner(ctx, inner, "tenant-a", "op-1")
+	content := []byte("to-be-signed certificate body")
+	if _, err := signer.SignDigestOfMessage(content, crypto.SHA256Sum(content), crypto.SignOptions{Hash: crypto.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	want := crypto.SignApproval{TenantID: "tenant-a", Principal: "alice", OperationID: "op-1"}
+	if inner.approval != want || !bytes.Equal(inner.message, content) {
+		t.Fatalf("approval context = %+v with %q; want %+v with the content", inner.approval, inner.message, want)
+	}
 }

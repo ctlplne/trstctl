@@ -36,6 +36,13 @@ type signTokenCommandIntent struct {
 	// MessageOmitted says why message_b64 is absent: "too_large", or
 	// "unavailable" when the signing path holds only the digest.
 	MessageOmitted string `json:"message_omitted,omitempty"`
+	// TenantID, Principal and OperationID name the request the signature is
+	// for when the signing path knows them, so the authority can check the
+	// recorded operation and hold its principal to account. The control plane
+	// asserts them; an authority must verify them against its own records.
+	TenantID    string `json:"tenant_id,omitempty"`
+	Principal   string `json:"principal,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
 }
 
 // signTokenCommandMessageLimit bounds the content handed to the helper.
@@ -68,6 +75,10 @@ func (p signTokenCommand) Authorize(intent crypto.SignIntent) ([]byte, error) {
 		Hash:      string(intent.Hash),
 		Padding:   string(intent.Padding),
 		DigestB64: base64.StdEncoding.EncodeToString(intent.Digest),
+
+		TenantID:    intent.Approval.TenantID,
+		Principal:   intent.Approval.Principal,
+		OperationID: intent.Approval.OperationID,
 	}
 	switch {
 	case len(intent.Message) == 0:
