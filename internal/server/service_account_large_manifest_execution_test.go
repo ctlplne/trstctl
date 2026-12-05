@@ -136,7 +136,8 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 		lastRank = rank
 		lastOrdinal = position.EntryOrdinal
 		if step.Action == servicedependents.Preflight && directory.applied != 0 || step.Action != servicedependents.Preflight && (counts[servicedependents.Preflight] != len(entries) || directory.applied != 1) {
-			t.Fatal("directory reset crossed an incomplete account preflight barrier")
+			t.Fatalf("directory reset crossed an incomplete account preflight barrier: step %s action %s ordinal %d attempt %d, preflights %d of %d, directory resets %d, counts %v",
+				step.ID, step.Action, position.EntryOrdinal, job.Attempt, counts[servicedependents.Preflight], len(entries), directory.applied, counts)
 		}
 		if step.Action == servicedependents.Update {
 			material, err := selected.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: job.JobID, Attempt: job.Attempt})

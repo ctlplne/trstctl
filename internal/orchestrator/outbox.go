@@ -779,8 +779,10 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	}
 	workCtx, release, admissionErr := o.store.BeginTenantService(ctx, claim.msg.TenantID)
 	var deliverErr error
+	admission := ""
 	if admissionErr != nil {
 		deliverErr = DeferDelivery(admissionErr)
+		admission = tenantAdmissionRefusalClass(admissionErr)
 	} else {
 		defer release()
 		ctx = workCtx
@@ -810,8 +812,12 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		// Use the same closed class as durable storage at every level.
 		logger := slog.Default()
 		class := persistedDeliveryError(deliverErr)
-		logger.Warn("outbox delivery failed", "destination", claim.msg.Destination, "attempt", claim.attempts,
-			"class", class, "deferred", IsDeliveryDeferred(deliverErr))
+		attrs := []any{"destination", claim.msg.Destination, "attempt", claim.attempts,
+			"class", class, "deferred", IsDeliveryDeferred(deliverErr)}
+		if admission != "" {
+			attrs = append(attrs, "admission", admission)
+		}
+		logger.Warn("outbox delivery failed", attrs...)
 		logger.Debug("outbox delivery error", "destination", claim.msg.Destination, "attempt", claim.attempts, "class", class)
 	}
 	destroyDeliveryError(deliverErr)
@@ -1408,6 +1414,23 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// tenantAdmissionRefusalClass names, from a closed set, why a delivery could
+// not enter its tenant's service fence. The raw error is never logged.
+func tenantAdmissionRefusalClass(err error) string {
+	switch {
+	case errors.Is(err, store.ErrTenantServiceBusy):
+		return "tenant_service_busy"
+	case errors.Is(err, store.ErrDatastoreBusy):
+		return "datastore_busy"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "refused"
+	}
 }
 
 func persistedDeliveryError(err error) string {

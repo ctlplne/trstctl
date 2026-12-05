@@ -274,6 +274,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	t.Cleanup(func() { logAdvisoryLockHoldersOnFailure(t, st) })
 
 	return &servedHarness{
 		srv: srv, ts: ts, tenant: servedTestTenant, caPEM: srv.CACertPEM(),
@@ -2279,4 +2280,42 @@ func protoContains(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// logAdvisoryLockHoldersOnFailure prints, for a failed test, every session
+// that holds or waits for an advisory lock while the server is still up. A
+// fence held by another session is otherwise invisible in a timeout failure.
+func logAdvisoryLockHoldersOnFailure(t *testing.T, st *store.Store) {
+	if !t.Failed() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT l.pid, l.mode, l.granted, l.classid::bigint, l.objid::bigint,
+		        coalesce(a.state, ''), coalesce(a.wait_event, ''),
+		        coalesce(extract(epoch FROM now() - a.state_change), 0)::float8, left(coalesce(a.query, ''), 160)
+		   FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid = l.pid
+		  WHERE l.locktype = 'advisory' ORDER BY l.pid, l.classid, l.objid`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pid int
+			var mode, state, wait, query string
+			var granted bool
+			var class, obj int64
+			var idle float64
+			if err := rows.Scan(&pid, &mode, &granted, &class, &obj, &state, &wait, &idle, &query); err != nil {
+				return err
+			}
+			t.Logf("advisory lock: pid=%d mode=%s granted=%v key=%d/%d state=%s wait=%s since=%.1fs query=%q",
+				pid, mode, granted, class, obj, state, wait, idle, query)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Logf("advisory lock holders: %v", err)
+	}
 }

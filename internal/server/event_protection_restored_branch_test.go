@@ -78,6 +78,7 @@ func TestEventProtectionFullRestoreContinuesBeyondOriginalOffboardPosition(t *te
 			t.Error("restored branch tail did not stop within 5s")
 		}
 	}()
+	defer logAdvisoryLockHoldersOnFailure(t, restored)
 	id := uuid.NewString()
 	wire, err := json.Marshal(projections.OwnerCreated{ID: id, Kind: "team", Name: "Restored tail", Email: "restored-tail@example.invalid"})
 	if err != nil {
