@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,10 +23,9 @@ import (
 // a pinned root and names nothing else, so whoever runs the control plane
 // cannot place another party's certificate on the host.
 func TestHostCertificateTrustRefusesWhatTheHostDidNotPin(t *testing.T) {
-	command, err := exec.LookPath("true")
-	if err != nil {
-		t.Skip("no true(1) on this host")
-	}
+	// The resolved regular file: some runners make true(1) a symlink, which
+	// a host profile refuses as a command.
+	command := trueAction("haproxy", true).Command
 	dir := t.TempDir()
 	cert, key, chain, fingerprint := hostServerCredentialWithChain(t, "app-1.example.test")
 	otherCert, otherKey, otherChain, otherFingerprint := hostServerCredentialWithChain(t, "app-1.example.test")
@@ -121,10 +119,9 @@ func writeFile(t *testing.T, dir, name string, data []byte) string {
 // pinned root alone is not enough: whoever holds the CA key could sign for an
 // allowed name, and this host would still refuse it.
 func TestHostCertificateTrustDemandsTheTenantsReceipt(t *testing.T) {
-	command, err := exec.LookPath("true")
-	if err != nil {
-		t.Skip("no true(1) on this host")
-	}
+	// The resolved regular file: some runners make true(1) a symlink, which
+	// a host profile refuses as a command.
+	command := trueAction("haproxy", true).Command
 	const tenant = "7c1f0a52-3b1e-4f0e-9a51-3f6d2c8e4b10"
 	dir := t.TempDir()
 	cert, key, chain, fingerprint := hostServerCredentialWithChain(t, "app-1.example.test")
