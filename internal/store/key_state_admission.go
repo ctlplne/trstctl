@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // These are deliberately different PostgreSQL advisory resources. Session
@@ -53,6 +55,11 @@ type keyStateAdmissionGrant struct {
 	mode   KeyStateAdmissionMode
 	active atomic.Bool
 	check  func(context.Context) error
+	// conn and use are set when the grant holds its own lock-pool session. A
+	// projection lock taken under the grant runs on that session instead of
+	// waiting for a second one; use serializes the statements of both.
+	conn *pgxpool.Conn
+	use  *sync.Mutex
 }
 
 // HasKeyStateOwnerContext identifies a caller that arrived with an already
@@ -85,6 +92,27 @@ func (s *Store) WithGlobalKeyStateAdmission(
 			return context.Cause(ctx)
 		}
 		return fn(ctx)
+	}
+	// The projection-lock holder must not wait for a second lock-pool session:
+	// callers parked on the projection lock can hold every lock-pool connection,
+	// so that wait never ends. A shared admission stacks on the holder's own
+	// session instead; the projection lock is still taken first, as before.
+	if mode == KeyStateShared {
+		if projection, _ := ctx.Value(projectionSessionKey{}).(*projectionSession); projection != nil {
+			if projection.store != s || !projection.active.Load() {
+				return ErrKeyStateAdmissionUnavailable
+			}
+			return s.withSharedKeyStateAdmissionOnProjectionSession(ctx, projection, fn)
+		}
+		// A tenant request already parks one lock-pool session in its service
+		// fence. Waiting for a second one convoys the same way once every
+		// lock-pool connection is parked in a fence, so the shared admission
+		// stacks on the fence's session, as the shared key-domain fence does.
+		if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); fence != nil {
+			if handled, err := s.withSharedKeyStateAdmissionOnTenantService(ctx, fence, fn); handled {
+				return err
+			}
+		}
 	}
 	// A tail may use the two-connection reserved pool for its history view and
 	// projection transaction. Keep the outer key-state session on the lock pool
@@ -120,10 +148,10 @@ func (s *Store) WithGlobalKeyStateAdmission(
 		return fmt.Errorf("store: acquire key-state admission: %w", err)
 	}
 	locked = true
-	grant := &keyStateAdmissionGrant{store: s, mode: mode,
+	use := new(sync.Mutex)
+	grant := &keyStateAdmissionGrant{store: s, mode: mode, conn: conn, use: use,
 		check: func(checkCtx context.Context) error {
-			_, err := conn.Exec(checkCtx, `SELECT 1`)
-			return err
+			return checkStackedSession(checkCtx, use, conn)
 		}}
 	grant.active.Store(true)
 	defer grant.active.Store(false)
@@ -131,6 +159,138 @@ func (s *Store) WithGlobalKeyStateAdmission(
 		return context.Cause(ctx)
 	}
 	return fn(context.WithValue(ctx, keyStateAdmissionContextKey{}, grant))
+}
+
+// withSharedKeyStateAdmissionOnProjectionSession takes the shared admission on
+// the projection session that ctx already holds. Session advisory locks are
+// re-entrant, so only the shared mode may stack: two exclusive holders on one
+// session would both succeed. The session's use mutex is held only while a
+// statement runs, so nested users of the same session keep working.
+func (s *Store) withSharedKeyStateAdmissionOnProjectionSession(
+	ctx context.Context,
+	projection *projectionSession,
+	fn func(context.Context) error,
+) (retErr error) {
+	conn := projection.conn
+	if !projection.use.TryLock() {
+		return ErrDatastoreBusy
+	}
+	if err := acquireHistoryRewriteLock(ctx, conn, keyStateAdmissionLockKey, true); err != nil {
+		// The lock may or may not be held. Close the session so nothing it
+		// might hold outlives this call; the projection holder then fails closed.
+		closeProjectionSessionConn(conn)
+		projection.use.Unlock()
+		return fmt.Errorf("store: acquire key-state admission: %w", err)
+	}
+	projection.use.Unlock()
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared,
+		check: func(checkCtx context.Context) error {
+			if !projection.active.Load() {
+				return errors.New("projection session has ended")
+			}
+			return checkStackedSession(checkCtx, projection.use, conn)
+		}}
+	grant.active.Store(true)
+	defer func() {
+		grant.active.Store(false)
+		projection.use.Lock()
+		defer projection.use.Unlock()
+		if err := releaseHistoryRewriteLock(conn, keyStateAdmissionLockKey, true); err != nil {
+			closeProjectionSessionConn(conn)
+			retErr = errors.Join(retErr, fmt.Errorf("store: release key-state admission: %w", err))
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
+	return fn(context.WithValue(ctx, keyStateAdmissionContextKey{}, grant))
+}
+
+// withSharedKeyStateAdmissionOnTenantService takes the shared admission as a
+// session lock on the request's tenant service session. handled is false when
+// the session is in use right now or the fence has ended; the caller then
+// takes the admission on a session of its own.
+func (s *Store) withSharedKeyStateAdmissionOnTenantService(
+	ctx context.Context,
+	fence *tenantServiceFence,
+	fn func(context.Context) error,
+) (handled bool, retErr error) {
+	if fence.store != s || !fence.use.TryLock() {
+		return false, nil
+	}
+	if !fence.active.Load() {
+		fence.use.Unlock()
+		return false, nil
+	}
+	conn := fence.conn
+	if err := acquireHistoryRewriteLock(ctx, conn, keyStateAdmissionLockKey, true); err != nil {
+		// The lock may or may not be held: end the fence so its release
+		// closes the session instead of pooling it.
+		fence.active.Store(false)
+		closeProjectionSessionConn(conn)
+		fence.use.Unlock()
+		return true, fmt.Errorf("store: acquire key-state admission: %w", err)
+	}
+	fence.stacked++
+	fence.use.Unlock()
+	grant := &keyStateAdmissionGrant{store: s, mode: KeyStateShared,
+		check: func(checkCtx context.Context) error {
+			if !fence.active.Load() {
+				return errors.New("tenant service session has ended")
+			}
+			return checkStackedSession(checkCtx, &fence.use, conn)
+		}}
+	grant.active.Store(true)
+	defer func() {
+		grant.active.Store(false)
+		fence.use.Lock()
+		defer fence.use.Unlock()
+		if err := releaseHistoryRewriteLock(conn, keyStateAdmissionLockKey, true); err != nil {
+			fence.active.Store(false)
+			retErr = errors.Join(retErr, fmt.Errorf("store: release key-state admission: %w", err))
+			return
+		}
+		fence.stacked--
+	}()
+	if err := ctx.Err(); err != nil {
+		return true, context.Cause(ctx)
+	}
+	return true, fn(context.WithValue(ctx, keyStateAdmissionContextKey{}, grant))
+}
+
+// checkStackedSession proves a session that carries a key-state admission is
+// still alive. The statement takes the session's use mutex; when a caller in
+// this call tree already holds the session across its callback (a projection
+// session or an event-protection grant on the same connection), that caller is
+// suspended in the callback and the statement runs on its turn. Anyone else
+// holding the session gets a retryable busy, never a wait.
+func checkStackedSession(ctx context.Context, use *sync.Mutex, conn *pgxpool.Conn) error {
+	if use.TryLock() {
+		defer use.Unlock()
+	} else if !sessionHeldByCallTree(ctx, conn) {
+		return ErrDatastoreBusy
+	}
+	_, err := conn.Exec(ctx, `SELECT 1`)
+	return err
+}
+
+func sessionHeldByCallTree(ctx context.Context, conn *pgxpool.Conn) bool {
+	if p, _ := ctx.Value(projectionSessionKey{}).(*projectionSession); p != nil && p.conn == conn && p.active.Load() {
+		return true
+	}
+	if g, _ := ctx.Value(eventProtectionGuardKey{}).(*eventProtectionGuard); g != nil && g.conn == conn && g.active.Load() {
+		return true
+	}
+	return false
+}
+
+// closeProjectionSessionConn closes a borrowed session whose advisory-lock
+// state is uncertain. The pool drops a closed connection on release, and the
+// projection lock's own release then fails closed.
+func closeProjectionSessionConn(conn *pgxpool.Conn) {
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = conn.Conn().Close(closeCtx)
 }
 
 // LockGlobalKeyStateCommitTx takes the transaction half of the same admission.

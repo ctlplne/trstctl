@@ -75,6 +75,9 @@ type tenantServiceFence struct {
 	conn      *pgxpool.Conn
 	active    atomic.Bool
 	use       sync.Mutex
+	// stacked counts session locks other fences hold on this session for the
+	// request (holdOnTenantServiceSession). Guarded by use.
+	stacked int
 }
 
 // BeginTenantService keeps an admitted operation on the shared side of the
@@ -177,6 +180,13 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 			defer fence.use.Unlock()
 			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 			defer stop()
+			if fence.stacked > 0 {
+				// A lock stacked on this session was not released. Never hand
+				// a session that still holds it back to the pool.
+				_ = conn.Conn().Close(cleanup)
+				conn.Release()
+				return
+			}
 			var released bool
 			if !exclusive {
 				if err := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock_shared(hashtextextended($1,0))`,
@@ -212,4 +222,58 @@ func (s *Store) borrowTenantServiceSession(ctx context.Context) (*pgxpool.Conn, 
 		return nil, nil, errors.New("store: tenant service fence has ended")
 	}
 	return fence.conn, fence.use.Unlock, nil
+}
+
+// holdOnTenantServiceSession takes a session-level advisory lock on the
+// request's tenant service session, so a fence held for a whole request costs
+// no connection of its own: a transaction held open for the request would pin
+// a request-pool connection while its nested work needs a second one, and a
+// burst of such requests starves the pool. ok is false when the context holds
+// no usable fence for tenantID, or its session is in use right now; the caller
+// then takes its own fence. The session's other users run between lock and
+// unlock, never during them.
+func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQL, unlockSQL, key string) (release func(), ok bool, err error) {
+	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+	canonical, parseErr := uuid.Parse(tenantID)
+	if fence == nil || parseErr != nil || fence.store != s || fence.tenantID != canonical.String() || !fence.active.Load() {
+		return nil, false, nil
+	}
+	if !fence.use.TryLock() {
+		return nil, false, nil
+	}
+	if !fence.active.Load() {
+		fence.use.Unlock()
+		return nil, false, nil
+	}
+	if _, err := fence.conn.Exec(ctx, lockSQL, key); err != nil {
+		// A canceled wait may have taken the lock before losing its result.
+		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
+		var released bool
+		if unlockErr := fence.conn.QueryRow(cleanup, unlockSQL, key).Scan(&released); unlockErr != nil {
+			fence.active.Store(false)
+			_ = fence.conn.Conn().Close(cleanup)
+		}
+		stop()
+		fence.use.Unlock()
+		return nil, false, err
+	}
+	fence.stacked++
+	fence.use.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			fence.use.Lock()
+			defer fence.use.Unlock()
+			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
+			defer stop()
+			var released bool
+			if err := fence.conn.QueryRow(cleanup, unlockSQL, key).Scan(&released); err != nil || !released {
+				// The lock's state is unknown; end the fence so its release
+				// closes the session instead of pooling it.
+				fence.active.Store(false)
+				return
+			}
+			fence.stacked--
+		})
+	}, true, nil
 }

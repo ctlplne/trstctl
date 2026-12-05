@@ -233,6 +233,36 @@ func (s *Store) WithTenantKeyDomainSharedDeployment(
 	if fn == nil {
 		return errors.New("store: tenant key-domain access callback is required")
 	}
+	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID); err != nil {
+		return err
+	} else if held {
+		// The shared fence is held on the request's service session, so the
+		// reads below commit at once and fn runs without a request-pool
+		// transaction held open around it. A rotation's re-wrap of this tenant
+		// still waits for the fence.
+		defer release()
+		var domain *TenantKeyDomain
+		var deployment *DeploymentKEKDomain
+		if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			if d, found, err := s.DeploymentKEKDomainTx(ctx, tx); err != nil {
+				return fmt.Errorf("store: read the deployment KEK under the tenant fence: %w", err)
+			} else if found {
+				deployment = &d
+			}
+			got, err := s.GetTenantKeyDomainTx(ctx, tx, tenantID)
+			if errors.Is(err, ErrTenantKeyDomainNotFound) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("store: read tenant key domain under shared fence: %w", err)
+			}
+			domain = &got
+			return nil
+		}); err != nil {
+			return err
+		}
+		return fn(domain, deployment)
+	}
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := s.LockTenantKeyDomainSharedTx(ctx, tx, tenantID); err != nil {
 			return err

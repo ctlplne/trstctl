@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // DP2-061: a burst of distinct profile creates must not convoy. Every create
@@ -26,7 +27,14 @@ import (
 // steps, shed 503s and left clients timing out (cmd-0132 on g309; the
 // blocker chain showed every waiter on pg_advisory_lock behind an idle holder).
 func TestServedDistinctProfileCreatesDoNotConvoy(t *testing.T) {
-	h := newServedHarness(t, config.Protocols{})
+	// The burst comes from 24 distinct clients behind the loopback proxy, so
+	// the per-client in-flight limit (a slow-body guard, not the convoy under
+	// test) stays active without refusing a caller that never exceeds it.
+	proxy, err := netsec.ParseTrustedProxies([]string{"127.0.0.1/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newServedHarness(t, config.Protocols{}, func(d *Deps) { d.TrustedProxies = proxy })
 	registerServedTenant(t, h, "profile convoy tenant")
 	tok := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
 
@@ -67,7 +75,7 @@ func TestServedDistinctProfileCreatesDoNotConvoy(t *testing.T) {
 	var wg sync.WaitGroup
 	for c := 0; c < callers; c++ {
 		wg.Add(1)
-		go func() {
+		go func(c int) {
 			defer wg.Done()
 			for n := range jobs {
 				body, _ := json.Marshal(map[string]any{"name": fmt.Sprintf("convoy-%d", n), "spec": map[string]any{"max_validity": "24h"}})
@@ -75,6 +83,7 @@ func TestServedDistinctProfileCreatesDoNotConvoy(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer "+tok)
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Idempotency-Key", fmt.Sprintf("convoy-%d", n))
+				req.Header.Set("X-Forwarded-For", fmt.Sprintf("10.61.0.%d", c+1))
 				start := time.Now()
 				resp, err := client.Do(req)
 				o := outcome{n: n, took: time.Since(start), err: err}
@@ -85,7 +94,7 @@ func TestServedDistinctProfileCreatesDoNotConvoy(t *testing.T) {
 				}
 				results <- o
 			}
-		}()
+		}(c)
 	}
 	for n := 0; n < creates; n++ {
 		jobs <- n

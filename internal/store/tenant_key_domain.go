@@ -206,6 +206,26 @@ func (s *Store) WithTenantKeyDomainShared(
 	if fn == nil {
 		return errors.New("store: tenant key-domain access callback is required")
 	}
+	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID); err != nil {
+		return err
+	} else if held {
+		defer release()
+		var domain *TenantKeyDomain
+		if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			got, err := s.GetTenantKeyDomainTx(ctx, tx, tenantID)
+			if errors.Is(err, ErrTenantKeyDomainNotFound) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("store: read tenant key domain under shared fence: %w", err)
+			}
+			domain = &got
+			return nil
+		}); err != nil {
+			return err
+		}
+		return fn(domain)
+	}
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := s.LockTenantKeyDomainSharedTx(ctx, tx, tenantID); err != nil {
 			return err
@@ -280,6 +300,22 @@ func (s *Store) LockTenantKeyDomainSharedTx(ctx context.Context, tx pgx.Tx, tena
 // transitions for one tenant without pausing independent tenants.
 func (s *Store) LockTenantKeyDomainExclusiveTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	return lockTenantKeyDomainTx(ctx, tx, tenantID, false)
+}
+
+// holdTenantKeyDomainSharedOnServiceSession takes the tenant's shared
+// key-domain fence as a session lock on the request's tenant service session
+// when it has one. The lock conflicts with LockTenantKeyDomainExclusiveTx
+// exactly as the transaction lock does, so a transition still waits for it;
+// the callback then runs without a transaction held open around it.
+func (s *Store) holdTenantKeyDomainSharedOnServiceSession(ctx context.Context, tenantID string) (func(), bool, error) {
+	release, held, err := s.holdOnTenantServiceSession(ctx, tenantID,
+		`SELECT pg_advisory_lock_shared(hashtextextended($1, 0))`,
+		`SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))`,
+		tenantKeyDomainLockNamespace+tenantID)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: acquire tenant key-domain shared lock: %w", err)
+	}
+	return release, held, nil
 }
 
 func lockTenantKeyDomainTx(ctx context.Context, tx pgx.Tx, tenantID string, shared bool) error {

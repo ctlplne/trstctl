@@ -40,7 +40,9 @@ type projectionSession struct {
 	store  *Store
 	conn   *pgxpool.Conn
 	active atomic.Bool
-	use    sync.Mutex
+	// use serializes statements on conn. It is shared with the key-state
+	// admission grant when the lock was taken on that grant's session.
+	use *sync.Mutex
 }
 
 // ProjectionTailHealth is the persisted, tenant-neutral state of the ordered
@@ -68,6 +70,7 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 	// it into the acquire window (DP2-061). The callback still runs its own
 	// transactions on the pool ctx is entitled to.
 	var conn *pgxpool.Conn
+	var sessionUse *sync.Mutex
 	if parent, _ := ctx.Value(projectionSessionKey{}).(*projectionSession); parent != nil &&
 		(parent.store != s || !parent.active.Load()) {
 		return errors.New("store: projection session has ended or belongs to another store")
@@ -88,6 +91,17 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 			return errors.New("store: identity issuance fence has ended")
 		}
 		conn = fence.conn
+	} else if keyState, _ := ctx.Value(keyStateAdmissionContextKey{}).(*keyStateAdmissionGrant); keyState != nil && keyState.conn != nil {
+		// The key-state admission already holds a lock-pool session. Waiting
+		// for a second one can wait forever: with every lock-pool connection
+		// held by admissions that each need one more, none is ever returned
+		// (a one-connection pool deadlocked at boot restore). The projection
+		// lock is a different advisory key, so it stacks on that session; the
+		// shared mutex keeps the two users' statements apart.
+		if keyState.store != s || !keyState.active.Load() {
+			return ErrKeyStateAdmissionUnavailable
+		}
+		conn, sessionUse = keyState.conn, keyState.use
 	} else {
 		borrowed, release, err := s.borrowTenantServiceSession(ctx)
 		if err != nil {
@@ -103,10 +117,21 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 			defer conn.Release()
 		}
 	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", ProjectionAdvisoryLockKey); err != nil {
-		return fmt.Errorf("store: acquire projection lock: %w", err)
+	if sessionUse != nil {
+		sessionUse.Lock()
+	}
+	_, lockErr := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", ProjectionAdvisoryLockKey)
+	if sessionUse != nil {
+		sessionUse.Unlock()
+	}
+	if lockErr != nil {
+		return fmt.Errorf("store: acquire projection lock: %w", lockErr)
 	}
 	defer func() {
+		if sessionUse != nil {
+			sessionUse.Lock()
+			defer sessionUse.Unlock()
+		}
 		// Release on a fresh context so the lock drops even if ctx is done.
 		unlockCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -114,7 +139,10 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 			_ = conn.Conn().Close(unlockCtx)
 		}
 	}()
-	grant := &projectionSession{store: s, conn: conn}
+	if sessionUse == nil {
+		sessionUse = new(sync.Mutex)
+	}
+	grant := &projectionSession{store: s, conn: conn, use: sessionUse}
 	grant.active.Store(true)
 	defer grant.active.Store(false)
 	return fn(context.WithValue(ctx, projectionSessionKey{}, grant))
