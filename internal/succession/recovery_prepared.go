@@ -214,6 +214,15 @@ func RecoverySuccessorSigningMessage(p RecoverySuccessorPreparedV1) ([]byte, err
 	return append([]byte(recoverySuccessorDomain), bound...), nil
 }
 
+// IsRecoverySuccessorHandle reports whether handle is where a prepared recovery
+// successor for this tenant, identity and epoch is held: the recovery handle
+// (N0273), or the epoch's own key handle for a receipt an earlier signer
+// recorded before preparations had their own handle.
+func IsRecoverySuccessorHandle(handle, tenantID, identityID string, epoch uint64) bool {
+	return handle == TenantRecoveryKeyHandle(tenantID, identityID, epoch) ||
+		handle == TenantKeyHandle(tenantID, identityID, epoch)
+}
+
 // VerifyRecoverySuccessorPrepared proves that the signer holding the exact
 // tenant-scoped key acknowledged this immutable public receipt.
 func VerifyRecoverySuccessorPrepared(p RecoverySuccessorPreparedV1) error {
@@ -222,7 +231,7 @@ func VerifyRecoverySuccessorPrepared(p RecoverySuccessorPreparedV1) error {
 		len(p.PublicKeyDER) == 0 || len(p.SignerSignature) == 0 {
 		return errors.New("pcas recovery: incomplete prepared successor receipt")
 	}
-	if p.Handle != TenantKeyHandle(p.TenantID, p.IdentityID, p.Epoch) {
+	if !IsRecoverySuccessorHandle(p.Handle, p.TenantID, p.IdentityID, p.Epoch) {
 		return errors.New("pcas recovery: prepared successor handle is not tenant bound")
 	}
 	message, err := RecoverySuccessorSigningMessage(p)

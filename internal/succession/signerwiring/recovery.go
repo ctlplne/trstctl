@@ -35,9 +35,18 @@ func (p *ProductionMinter) PrepareRecoverySuccessor(_ context.Context, req signi
 		strings.TrimSpace(req.RequestID) != req.RequestID {
 		return nil, errors.New("invalid recovery preparation identity, scope or epoch")
 	}
-	handle := succession.TenantKeyHandle(req.TenantID, req.IdentityID, req.Epoch)
+	// A preparation is not an approval: its key lives under the recovery
+	// handle, never the epoch's own handle, so it cannot occupy the key an
+	// ordinary or workload-held succession of the epoch generates. MintRecovery
+	// binds it to the epoch handle once the recovery quorum approved (N0273).
+	handle := succession.TenantRecoveryKeyHandle(req.TenantID, req.IdentityID, req.Epoch)
+	if req.EpochHandle {
+		// Read back a successor an earlier signer prepared under the epoch
+		// handle; never generate there.
+		handle = succession.TenantKeyHandle(req.TenantID, req.IdentityID, req.Epoch)
+	}
 	key, err := p.custody.ResolvePredecessor(handle)
-	if status.Code(err) == codes.NotFound {
+	if status.Code(err) == codes.NotFound && !req.EpochHandle {
 		key, err = p.custody.GenerateSuccessorKey(handle, req.Algorithm)
 		if err != nil {
 			if existing, readErr := p.custody.ResolvePredecessor(handle); readErr == nil {
@@ -150,7 +159,15 @@ func (p *ProductionMinter) MintRecovery(_ context.Context, req signing.RecoveryM
 	// Recovery policy's trust root is an operator-configured offline authority,
 	// distinct from the signer's PCAS genesis root. The control-plane policy
 	// check binds this key to the identity before invoking the signer.
-	successor, err := p.custody.ResolvePredecessor(succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch))
+	// A successor prepared by this signer waits under the recovery handle; one
+	// an earlier signer prepared sits at the epoch handle already.
+	epochHandle := succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)
+	preparedHandle := succession.TenantRecoveryKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)
+	successor, err := p.custody.ResolvePredecessor(preparedHandle)
+	if status.Code(err) == codes.NotFound {
+		preparedHandle = ""
+		successor, err = p.custody.ResolvePredecessor(epochHandle)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve prepared recovery successor: %w", err)
 	}
@@ -164,6 +181,16 @@ func (p *ProductionMinter) MintRecovery(_ context.Context, req signing.RecoveryM
 		record, err := recovery.Mint(fields, auth, req.TrustRootPublicDER, successor, req.HighWaterEpoch)
 		if err != nil {
 			return nil, err
+		}
+		if preparedHandle != "" {
+			// The quorum approved this successor: it becomes the epoch's key.
+			binder, ok := p.custody.(signing.SuccessorKeyBinder)
+			if !ok {
+				return nil, errors.New("recovery signer custody cannot bind the approved successor")
+			}
+			if _, err := binder.BindSuccessorKey(preparedHandle, epochHandle); err != nil {
+				return nil, fmt.Errorf("bind approved recovery successor: %w", err)
+			}
 		}
 		return json.Marshal(record)
 	})

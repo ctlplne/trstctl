@@ -91,8 +91,8 @@ func (k kemCustodyKeys) SignWorkloadHeldSuccessor(ctx context.Context, fields su
 	return k.custody.SignPCASWorkloadHeldSuccessor(ctx, fields, predecessorCoSignature)
 }
 
-func (k kemCustodyKeys) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error) {
-	a, err := k.custody.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
+func (k kemCustodyKeys) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (SuccessorKeyAttestation, error) {
+	a, err := k.custody.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch, algorithm)
 	if err != nil {
 		return SuccessorKeyAttestation{}, err
 	}

@@ -28,8 +28,10 @@ type KeyCustody interface {
 	SignerForHandle(ctx context.Context, handle string) (crypto.Signer, error)
 	GenerateKeyHandle(ctx context.Context, algorithm crypto.Algorithm, handle string) (crypto.Signer, error)
 	// AttestSuccessorKey has the isolated signer attest the successor key it holds
-	// at succession.TenantKeyHandle(tenant, identity, epoch) (N0071).
-	AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorKeyAttestation, error)
+	// at succession.TenantKeyHandle(tenant, identity, epoch) (N0071), or, while
+	// none is bound there, the one pending approval under
+	// succession.TenantPendingKeyHandle for algorithm (N0273).
+	AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (SuccessorKeyAttestation, error)
 	// SignWorkloadHeldSuccessor returns the held successor key's possession
 	// signature over the commitment built from fields. The signer rebuilds the
 	// commitment, verifies the predecessor co-signature and signs only then; the
@@ -96,10 +98,20 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 	if !bytes.Equal(root.Public().DER, anchor.TrustRootPublicDER) {
 		return errors.New("pcas succession: isolated trust root differs from the genesis anchor")
 	}
-	successorHandle := succession.TenantKeyHandle(tenantID, p.IdentityID, epoch+1)
-	successor, err := w.custody.GenerateKeyHandle(ctx, crypto.Algorithm(p.TargetAlgorithm), successorHandle)
-	if status.Code(err) == codes.AlreadyExists {
-		successor, err = w.custody.SignerForHandle(ctx, successorHandle)
+	// The agent has not approved this succession yet, so the successor is
+	// generated under the pending handle for its algorithm, not the epoch's own
+	// handle. The signer binds it to the epoch handle only after it verifies the
+	// agent's co-signature, so an unapproved request cannot occupy the epoch or
+	// fix its algorithm (N0273). A key already bound there (a retried approved
+	// request, or one an earlier binary generated) is used as it is.
+	targetAlgorithm := crypto.Algorithm(p.TargetAlgorithm)
+	successor, err := w.custody.SignerForHandle(ctx, succession.TenantKeyHandle(tenantID, p.IdentityID, epoch+1))
+	if status.Code(err) == codes.NotFound {
+		pendingHandle := succession.TenantPendingKeyHandle(tenantID, p.IdentityID, epoch+1, targetAlgorithm)
+		successor, err = w.custody.GenerateKeyHandle(ctx, targetAlgorithm, pendingHandle)
+		if status.Code(err) == codes.AlreadyExists {
+			successor, err = w.custody.SignerForHandle(ctx, pendingHandle)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("pcas succession: successor key in the isolated signer: %w", err)
@@ -110,7 +122,7 @@ func (w *SuccessionRequestWorker) handleWorkloadHeld(ctx context.Context, tenant
 	// The signer, not this process, vouches that it holds this successor key. The
 	// workload agent checks the attestation against a key pinned on its own host,
 	// so a compromised control plane cannot substitute a key it holds itself.
-	attestation, err := w.custody.AttestSuccessorKey(ctx, tenantID, p.IdentityID, epoch+1)
+	attestation, err := w.custody.AttestSuccessorKey(ctx, tenantID, p.IdentityID, epoch+1, targetAlgorithm)
 	if err != nil {
 		return fmt.Errorf("pcas succession: signer attestation of the successor key: %w", err)
 	}

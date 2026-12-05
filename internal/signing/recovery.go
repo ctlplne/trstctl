@@ -18,6 +18,9 @@ type RecoveryPrepareRequest struct {
 	TenantID, IdentityID, DeploymentScope, RequestID string
 	Epoch                                            uint64
 	Algorithm                                        crypto.Algorithm
+	// EpochHandle reads back a successor an earlier signer prepared under the
+	// epoch's own key handle; it never generates one (N0273).
+	EpochHandle bool
 }
 
 type RecoveryMintRequest struct {
@@ -46,6 +49,7 @@ func (s *Server) PrepareRecoverySuccessor(ctx context.Context, req *signerpb.Pre
 	encoded, err := minter.PrepareRecoverySuccessor(ctx, RecoveryPrepareRequest{
 		TenantID: req.GetTenantId(), IdentityID: req.GetIdentityId(), DeploymentScope: req.GetDeploymentScope(),
 		RequestID: req.GetRequestId(), Epoch: req.GetEpoch(), Algorithm: alg,
+		EpochHandle: req.GetEpochHandle(),
 	})
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "prepare recovery successor: %v", err)

@@ -650,7 +650,8 @@ func (s *service) GetRecoverySuccessor(ctx context.Context, tenantID, identityID
 		encoded, err := s.kem.PrepareRecoverySuccessor(ctx, signing.RecoveryPrepareRequest{
 			TenantID: tenantID, IdentityID: identityID, Epoch: epoch,
 			Algorithm: crypto.Algorithm(prepared.Algorithm), DeploymentScope: prepared.DeploymentScope,
-			RequestID: prepared.RequestID,
+			RequestID:   prepared.RequestID,
+			EpochHandle: prepared.Handle == succession.TenantKeyHandle(tenantID, identityID, epoch),
 		})
 		if err != nil {
 			return RecoverySuccessorResponse{}, api.ErrStatus(http.StatusServiceUnavailable,
@@ -682,7 +683,7 @@ func (s *service) RequestRecovery(ctx context.Context, tenantID string, req Reco
 	// The signed approval names one successor key. A caller-selected signer
 	// handle would let a tenant ask the isolated signer to use another identity's
 	// key, so derive the only accepted handle from authenticated tenancy here.
-	if req.SuccessorHandle != succession.TenantKeyHandle(tenantID, req.IdentityID, req.Epoch) {
+	if !succession.IsRecoverySuccessorHandle(req.SuccessorHandle, tenantID, req.IdentityID, req.Epoch) {
 		return AsyncRequestResponse{}, api.ErrStatus(http.StatusConflict,
 			"recovery successor handle must name this tenant, identity and epoch")
 	}

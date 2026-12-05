@@ -40,8 +40,11 @@ type softwareCustody struct {
 
 // AttestSuccessorKey attests the successor key held at the tenant-bound handle,
 // the way the isolated signer's AttestPCASSuccessorKey RPC does.
-func (c *softwareCustody) AttestSuccessorKey(_ context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
+func (c *softwareCustody) AttestSuccessorKey(_ context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (orchestrator.SuccessorKeyAttestation, error) {
 	held, ok := c.keys[succession.TenantKeyHandle(tenantID, identityID, epoch)]
+	if !ok && algorithm != "" {
+		held, ok = c.keys[succession.TenantPendingKeyHandle(tenantID, identityID, epoch, algorithm)]
+	}
 	if !ok {
 		return orchestrator.SuccessorKeyAttestation{}, status.Error(codes.FailedPrecondition, "signer holds no successor key")
 	}
@@ -61,7 +64,13 @@ func (c *softwareCustody) AttestSuccessorKey(_ context.Context, tenantID, identi
 // be the commitment's successor key, applies the shared structural check, verifies
 // the predecessor co-signature over the rebuilt commitment, and only then signs.
 func (c *softwareCustody) SignWorkloadHeldSuccessor(_ context.Context, fields succession.CommitmentFields, coSignature []byte) ([]byte, error) {
-	held, ok := c.keys[succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)]
+	epochHandle := succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)
+	held, ok := c.keys[epochHandle]
+	pending := false
+	if !ok {
+		held, ok = c.keys[succession.TenantPendingKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch, fields.SuccessorAlg)]
+		pending = ok
+	}
 	if !ok {
 		return nil, status.Error(codes.FailedPrecondition, "signer holds no successor key")
 	}
@@ -77,6 +86,10 @@ func (c *softwareCustody) SignWorkloadHeldSuccessor(_ context.Context, fields su
 	}
 	if err := crypto.VerifyAlgorithmMessage(crypto.PublicKey{Algorithm: fields.PredecessorAlg, DER: fields.PredecessorPub}, commitment, coSignature); err != nil {
 		return nil, status.Error(codes.PermissionDenied, "predecessor co-signature does not verify")
+	}
+	if pending {
+		// The approved co-signature binds the pending key to the epoch (N0273).
+		c.keys[epochHandle] = held
 	}
 	return held.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
 }

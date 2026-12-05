@@ -958,7 +958,9 @@ func (st *int20Stack) recoveryMint(t *testing.T) {
 	if err != nil || chain.Genesis == nil {
 		t.Fatalf("read recovery predecessor genesis: %+v err=%v", chain, err)
 	}
-	successorHandle := succession.TenantKeyHandle(st.tenantID, id, 1)
+	// A recovery preparation holds its successor under the recovery handle,
+	// never the epoch's own handle, until the approved mint binds it (N0273).
+	successorHandle := succession.TenantRecoveryKeyHandle(st.tenantID, id, 1)
 	trustRoot, auth, successor := recoveryAuthForSigner(t, st.ctx, st.signer, id, st.tenantID, successorHandle, 1)
 	if _, err := st.svc.ConfigureRecoveryPolicy(st.ctx, st.tenantID, succapi.RecoveryPolicyRequest{
 		IdentityID: id, Threshold: 2, Roster: mustJSON(t, auth.Roster), TrustRootDER: trustRoot.Public().DER,
@@ -1002,6 +1004,12 @@ func (st *int20Stack) recoveryMint(t *testing.T) {
 	rows, err := st.repo.FetchChain(st.ctx, st.tenantID, id)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("recovery rows len=%d err=%v, want 1", len(rows), err)
+	}
+	// The approved recovery bound the prepared key to the epoch handle, where
+	// the identity's next succession resolves its predecessor.
+	epochKey, err := st.signer.SignerForHandle(st.ctx, succession.TenantKeyHandle(st.tenantID, id, 1))
+	if err != nil || !bytes.Equal(epochKey.Public().DER, successor.Public().DER) {
+		t.Fatalf("recovered epoch handle does not hold the approved successor: err=%v", err)
 	}
 	var rec recovery.RecoveryRecord
 	if err := json.Unmarshal(rows[0].Encoded, &rec); err != nil {

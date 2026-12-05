@@ -5,6 +5,7 @@ package signing
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -81,6 +82,14 @@ func (s *Server) SignPCASWorkloadHeldSuccessor(_ context.Context, req *signerpb.
 		return nil, err
 	}
 	held, err := s.lookupSigning(&signerpb.KeyHandle{Id: handle})
+	// A successor generated before the agent approved the succession waits
+	// under its pending handle; it is bound to the epoch handle below, only
+	// once the predecessor co-signature verifies (N0273).
+	pending := ""
+	if status.Code(err) == codes.NotFound {
+		pending = succession.TenantPendingKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch, fields.SuccessorAlg)
+		held, err = s.lookupSigning(&signerpb.KeyHandle{Id: pending})
+	}
 	if status.Code(err) == codes.NotFound {
 		return nil, status.Error(codes.FailedPrecondition, "signer holds no successor key for this tenant, identity and epoch")
 	}
@@ -113,7 +122,18 @@ func (s *Server) SignPCASWorkloadHeldSuccessor(_ context.Context, req *signerpb.
 	if err := crypto.VerifyAlgorithmMessage(crypto.PublicKey{Algorithm: fields.PredecessorAlg, DER: fields.PredecessorPub}, commitment, req.GetPredecessorCosignature()); err != nil {
 		return nil, status.Error(codes.PermissionDenied, "predecessor co-signature does not verify over the commitment")
 	}
-	sig, err := crypto.SignerFromDigestSigner(held.signer).Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
+	possession := crypto.SignerFromDigestSigner(held.signer)
+	if pending != "" {
+		bound, err := s.BindSuccessorKey(pending, handle)
+		if errors.Is(err, ErrSuccessorHandleTaken) {
+			return nil, status.Error(codes.FailedPrecondition, "another successor key is already bound for this tenant, identity and epoch")
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "bind approved successor key: %v", err)
+		}
+		possession = bound
+	}
+	sig, err := possession.Sign(commitment, crypto.SignOptions{Hash: crypto.SHA256})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sign successor possession: %v", err)
 	}

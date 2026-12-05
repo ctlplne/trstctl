@@ -81,6 +81,20 @@ func isPCASGenericPairedHandle(handle string) bool {
 	return err == nil && epoch > 0 && strconv.FormatUint(epoch, 10) == parts[3]
 }
 
+// isPCASPendingSuccessorHandle recognizes succession.TenantPendingKeyHandle:
+// a workload-held successor generated before its approval. GenerateKey marks
+// it custody-only, so it never signs through generic Sign and the workload
+// possession path accepts it (N0273).
+func isPCASPendingSuccessorHandle(handle string) bool {
+	parts := strings.Split(handle, ":")
+	if len(parts) != 6 || parts[0] != "pcas" || parts[1] != "v2" || !isLowerHexSHA256(parts[2]) ||
+		parts[3] != "pending" || !isLowerHexSHA256(parts[4]) {
+		return false
+	}
+	epoch, err := strconv.ParseUint(parts[5], 10, 64)
+	return err == nil && epoch > 0 && strconv.FormatUint(epoch, 10) == parts[5]
+}
+
 // keyConstraints are the signer-enforceable usage limits attached to a key at
 // creation (design §4.5, SIGNER-002/003). They are the one cheap defense the
 // signer can apply against an abused-but-authorized control plane: a key minted

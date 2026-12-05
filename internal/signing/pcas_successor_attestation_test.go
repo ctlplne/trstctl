@@ -244,7 +244,7 @@ func TestN0071AttestOverTheServedTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	att, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 1)
+	att, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 1, "")
 	if err != nil {
 		t.Fatalf("AttestPCASSuccessorKey: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestN0071AttestOverTheServedTransport(t *testing.T) {
 			t.Fatalf("attestation verified for another %s", name)
 		}
 	}
-	if _, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 2); status.Code(err) != codes.FailedPrecondition {
+	if _, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 2, ""); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("attest for an epoch with no key = %v, want FailedPrecondition", err)
 	}
 	// The generic RPCs, over the wire, still cannot touch the reserved key.
@@ -287,7 +287,7 @@ func TestN0071AttestOverTheServedTransport(t *testing.T) {
 	// Restart on the same keystore: the same attestation key signs.
 	client, stop = serve(t)
 	defer stop()
-	again, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 1)
+	again, err := client.AttestPCASSuccessorKey(ctx, "tenant-a", "spiffe://d/app", 1, "")
 	if err != nil {
 		t.Fatalf("attest after restart: %v", err)
 	}

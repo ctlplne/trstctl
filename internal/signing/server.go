@@ -259,6 +259,13 @@ func (s *Server) GenerateKey(ctx context.Context, req *signerpb.GenerateKeyReque
 		// all successor handles regardless of that legacy marker.
 		constraints.genericPCAS = true
 	}
+	if isPCASPendingSuccessorHandle(id) {
+		if owner != "" || constraints.requireAuth {
+			ls.Destroy()
+			return nil, status.Error(codes.InvalidArgument, "a pending PCAS successor key carries no ownership or dual-control marker")
+		}
+		constraints.custodyOnly = true
+	}
 	if id == "audit-export" {
 		constraints.artifactOnly = true
 	}

@@ -63,6 +63,17 @@ func (s *Server) AttestPCASSuccessorKey(_ context.Context, req *signerpb.AttestP
 	}
 	handle := succession.TenantKeyHandle(req.GetTenantId(), req.GetIdentityId(), req.GetSuccessorEpoch())
 	successor, err := s.lookupSigning(&signerpb.KeyHandle{Id: handle})
+	if status.Code(err) == codes.NotFound && req.GetSuccessorAlgorithm() != signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
+		// No key is bound at the epoch handle yet: attest the workload-held
+		// successor pending for the requested algorithm (N0273). The attested
+		// binding names the tenant, identity and epoch either way.
+		alg, algErr := algorithmFromProto(req.GetSuccessorAlgorithm())
+		if algErr != nil {
+			return nil, algErr
+		}
+		successor, err = s.lookupSigning(&signerpb.KeyHandle{Id: succession.TenantPendingKeyHandle(
+			req.GetTenantId(), req.GetIdentityId(), req.GetSuccessorEpoch(), alg)})
+	}
 	if status.Code(err) == codes.NotFound {
 		return nil, status.Error(codes.FailedPrecondition, "signer holds no successor key for this tenant, identity and epoch")
 	}

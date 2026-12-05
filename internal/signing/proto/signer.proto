@@ -591,6 +591,11 @@ message PrepareRecoverySuccessorRequest {
   Algorithm algorithm = 4;
   string deployment_scope = 5;
   string request_id = 6;
+  // epoch_handle reads back a receipt an earlier signer prepared under the
+  // epoch's own key handle. It never generates a key: new preparations use the
+  // separate recovery handle, bound to the epoch handle only by the approved
+  // recovery mint (N0273).
+  bool epoch_handle = 7;
 }
 
 message PrepareRecoverySuccessorResponse {
@@ -933,6 +938,11 @@ message AttestPCASSuccessorKeyRequest {
   string tenant_id = 1;
   string identity_id = 2;
   uint64 successor_epoch = 3;
+  // successor_algorithm, when set, attests the workload-held successor the
+  // signer holds under the pending handle for that algorithm until the agent's
+  // approved co-signature binds it to the epoch handle (N0273). Empty attests
+  // the key at the epoch handle.
+  Algorithm successor_algorithm = 4;
 }
 
 message AttestPCASSuccessorKeyResponse {

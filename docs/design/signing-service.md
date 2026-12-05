@@ -181,6 +181,17 @@ fully mitigate; defense in depth lives upstream and around it:
   signer operations. Older paired keys retain sealed `genericPCAS` provenance
   for readback, but that marker grants no generic signing permission; generic
   `Sign` refuses their handles before and after a restart.
+  A successor generated before its approval is verified never occupies the
+  epoch's own handle. A recovery preparation holds its key under a separate
+  recovery handle, and a workload-held successor waits under a pending handle
+  per algorithm. The signer binds either key to the epoch handle only inside
+  the approved operation: the recovery mint after the quorum authorization
+  verifies, the workload-held possession signature after the agent's
+  predecessor co-signature verifies. The bound key is a separate sealed,
+  custody-only copy, and a different key already at the epoch handle is never
+  replaced. An ordinary mint that finds the epoch handle occupied is refused
+  before its dual-control or break-glass token is read, so the token is not
+  spent.
 
 What the signer guarantees is narrower and absolute: the private key bytes
 never leave the process, even under full control-plane compromise. A

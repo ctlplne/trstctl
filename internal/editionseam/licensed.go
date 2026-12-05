@@ -136,8 +136,9 @@ type KEMCustody interface {
 	SignerForHandleWithPurpose(ctx context.Context, handle string, purpose signing.KeyPurpose) (*signing.RemoteSigner, error)
 	GenerateKeyHandle(ctx context.Context, algorithm crypto.Algorithm, handle string) (*signing.RemoteSigner, error)
 	// AttestPCASSuccessorKey has the isolated signer attest the successor key it holds
-	// at the tenant-bound handle for an epoch (N0071).
-	AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (signing.SuccessorAttestation, error)
+	// at the tenant-bound handle for an epoch (N0071), or with an algorithm the
+	// workload-held successor still pending approval for it (N0273).
+	AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (signing.SuccessorAttestation, error)
 	// SignPCASWorkloadHeldSuccessor has the isolated signer sign the successor
 	// possession proof of a workload-held succession after it verifies the
 	// predecessor co-signature over the commitment it rebuilds.

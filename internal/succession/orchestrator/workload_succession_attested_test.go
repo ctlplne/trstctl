@@ -52,8 +52,8 @@ func (c substitutingCustody) GenerateKeyHandle(ctx context.Context, alg crypto.A
 	return c.attacker, nil
 }
 
-func (c substitutingCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
-	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
+func (c substitutingCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (orchestrator.SuccessorKeyAttestation, error) {
+	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch, algorithm)
 	return orchestrator.SuccessorKeyAttestation{Algorithm: a.Algorithm, PublicKeyDER: a.PublicKeyDER, Signature: a.Signature}, err
 }
 
@@ -77,8 +77,8 @@ func (c realCustody) GenerateKeyHandle(ctx context.Context, alg crypto.Algorithm
 	return crypto.SignerFromDigestSigner(rs), nil
 }
 
-func (c realCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (orchestrator.SuccessorKeyAttestation, error) {
-	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch)
+func (c realCustody) AttestSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (orchestrator.SuccessorKeyAttestation, error) {
+	a, err := c.AttestPCASSuccessorKey(ctx, tenantID, identityID, epoch, algorithm)
 	return orchestrator.SuccessorKeyAttestation{Algorithm: a.Algorithm, PublicKeyDER: a.PublicKeyDER, Signature: a.Signature}, err
 }
 
@@ -228,7 +228,7 @@ func TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	remote := agent.NewRemoteCoSigner(conn)
-	genuine, err := client.AttestPCASSuccessorKey(ctx, tenantA, identity, 1) // the signer holds the genuine epoch-1 key from the attempt above
+	genuine, err := client.AttestPCASSuccessorKey(ctx, tenantA, identity, 1, crypto.ECDSAP384) // the signer holds the genuine epoch-1 key from the attempt above
 	if err != nil {
 		t.Fatalf("signer attestation of the genuine successor: %v", err)
 	}
@@ -278,7 +278,13 @@ func TestN0071WorkloadHeldSuccessionNeedsTheSignersAttestation(t *testing.T) {
 	//    independent approval, and the successor's possession signature comes from the
 	//    signer's typed call (generic Sign refuses the custody handle). The assembled
 	//    record passes the normal chain and workload-held verification.
-	successorRemote, err := client.SignerForHandle(ctx, succession.TenantKeyHandle(tenantA, identity, 1))
+	// Nothing is bound at the epoch handle before an approved co-signature:
+	// the attempts above generated the successor under its pending handle
+	// (N0273).
+	if _, err := client.SignerForHandle(ctx, succession.TenantKeyHandle(tenantA, identity, 1)); status.Code(err) != codes.NotFound {
+		t.Fatalf("an unapproved attempt bound the epoch successor handle: %v", err)
+	}
+	successorRemote, err := client.SignerForHandle(ctx, succession.TenantPendingKeyHandle(tenantA, identity, 1, crypto.ECDSAP384))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -225,6 +225,7 @@ func (c *Client) PrepareRecoverySuccessor(ctx context.Context, req RecoveryPrepa
 	resp, err := c.svc.PrepareRecoverySuccessor(ctx, &signerpb.PrepareRecoverySuccessorRequest{
 		TenantId: req.TenantID, IdentityId: req.IdentityID, DeploymentScope: req.DeploymentScope,
 		RequestId: req.RequestID, Epoch: req.Epoch, Algorithm: alg,
+		EpochHandle: req.EpochHandle,
 	})
 	if err != nil {
 		return nil, err
@@ -251,11 +252,19 @@ type SuccessorAttestation struct {
 }
 
 // AttestPCASSuccessorKey asks the isolated signer to attest the successor key it
-// holds at succession.TenantKeyHandle(tenantID, identityID, epoch).
-func (c *Client) AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64) (SuccessorAttestation, error) {
-	resp, err := c.svc.AttestPCASSuccessorKey(ctx, &signerpb.AttestPCASSuccessorKeyRequest{
-		TenantId: tenantID, IdentityId: identityID, SuccessorEpoch: epoch,
-	})
+// holds at succession.TenantKeyHandle(tenantID, identityID, epoch). With an
+// algorithm, and no key yet bound at that handle, it attests the workload-held
+// successor pending under succession.TenantPendingKeyHandle for that algorithm
+// (N0273).
+func (c *Client) AttestPCASSuccessorKey(ctx context.Context, tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) (SuccessorAttestation, error) {
+	req := &signerpb.AttestPCASSuccessorKeyRequest{TenantId: tenantID, IdentityId: identityID, SuccessorEpoch: epoch}
+	if algorithm != "" {
+		req.SuccessorAlgorithm = algorithmToProto(algorithm)
+		if req.SuccessorAlgorithm == signerpb.Algorithm_ALGORITHM_UNSPECIFIED {
+			return SuccessorAttestation{}, fmt.Errorf("signing: unsupported successor algorithm %q", algorithm)
+		}
+	}
+	resp, err := c.svc.AttestPCASSuccessorKey(ctx, req)
 	if err != nil {
 		return SuccessorAttestation{}, err
 	}

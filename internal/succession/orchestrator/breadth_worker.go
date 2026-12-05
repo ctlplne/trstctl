@@ -159,13 +159,15 @@ func (w *BreadthWorker) handleRecoverySuccessorPrepare(ctx context.Context, tena
 	if p.Epoch != highWater+1 {
 		return errors.New("pcas recovery prepare: epoch is not next after current high-water")
 	}
-	handle := succession.TenantKeyHandle(tenantID, p.IdentityID, p.Epoch)
+	// New preparations are held under the recovery handle (N0273); a receipt an
+	// earlier binary recorded names the epoch handle and is read back there.
+	handle := succession.TenantRecoveryKeyHandle(tenantID, p.IdentityID, p.Epoch)
 	eventID := succession.RecoverySuccessorEventID(tenantID, p.IdentityID, p.Epoch)
 	if prior, exists, err := w.log.EventByID(ctx, eventID); err != nil {
 		return err
 	} else if exists {
 		return w.verifyPreparedSuccessorReadback(ctx, prior, tenantID, p.IdentityID,
-			p.Epoch, p.Algorithm, p.DeploymentScope, handle)
+			p.Epoch, p.Algorithm, p.DeploymentScope, "")
 	}
 	encodedReceipt, err := w.kem.PrepareRecoverySuccessor(ctx, signing.RecoveryPrepareRequest{
 		TenantID: tenantID, IdentityID: p.IdentityID, Epoch: p.Epoch,
@@ -210,9 +212,14 @@ func (w *BreadthWorker) verifyPreparedSuccessorReadback(ctx context.Context, ev 
 		return err
 	}
 	receipt, ok := decoded.(succession.RecoverySuccessorPreparedV1)
+	if handle == "" && ok {
+		// A recorded receipt: either handle form it was prepared under.
+		handle = receipt.Handle
+	}
 	if !ok || receipt.TenantID != tenantID || receipt.IdentityID != identityID ||
 		receipt.Epoch != epoch || receipt.Algorithm != algorithm ||
-		receipt.DeploymentScope != deploymentScope || receipt.Handle != handle {
+		receipt.DeploymentScope != deploymentScope || receipt.Handle != handle ||
+		!succession.IsRecoverySuccessorHandle(handle, tenantID, identityID, epoch) {
 		return errors.New("pcas recovery prepare: existing receipt binds different key or scope")
 	}
 	if err := succession.VerifyRecoverySuccessorPrepared(receipt); err != nil {
@@ -478,7 +485,7 @@ func (w *BreadthWorker) handleRecovery(ctx context.Context, tenantID string, pay
 		return fmt.Errorf("pcas recovery: decode payload: %w", err)
 	}
 	p := env.Request
-	if p.SuccessorHandle != succession.TenantKeyHandle(tenantID, p.IdentityID, p.Epoch) {
+	if !succession.IsRecoverySuccessorHandle(p.SuccessorHandle, tenantID, p.IdentityID, p.Epoch) {
 		return errors.New("pcas recovery: successor handle is not bound to tenant, identity and epoch")
 	}
 	if env.RequestID == "" || w.log == nil {

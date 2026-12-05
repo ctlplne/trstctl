@@ -177,7 +177,10 @@ in the reviewed intent and omit `delegation_scope`. The agent verifies the
 approval against identity, tenant, deployment, predecessor epoch, target
 algorithm, policy and the signed custody mode. A signer-held approval cannot
 authorize a workload-held co-signature. Once the successor is signer-held, use `signer` for
-later approvals.
+later approvals. Until the agent approves, the signer holds the new successor
+under a pending handle for the requested algorithm; it becomes the epoch's key
+only after the agent's co-signature verifies, so a request the agent refuses
+fixes neither the epoch's key nor its algorithm.
 
 `assemble` verifies the detached signature and exact request digest before
 writing the API body. The Posture console accepts the resulting
@@ -352,7 +355,11 @@ Before asking custodians to sign, run
 `identity_id`, its exact `deployment_scope`, the next `epoch`, and a signature
 `algorithm` the isolated signer can generate. Preparation creates a tenant,
 identity and epoch-bound key inside signer custody and appends its signed public
-receipt to the event log. Poll the returned request status to `delivered`, then
+receipt to the event log. The key is held under the recovery handle the receipt
+names, not the epoch's own key handle, so an unapproved preparation never blocks
+the identity's ordinary or workload-held succession of that epoch. The approved
+recovery binds it to the epoch handle. A receipt recorded by an earlier release
+names the epoch handle and is read back there. Poll the returned request status to `delivered`, then
 read `trstctl pcas recovery successor get --identity_id ID --epoch N` (or GET
 `/api/v1/pcas/recovery/successors?identity_id=ID&epoch=N`). Compare the public
 key and signer receipt independently. Give the custodians the **public key from

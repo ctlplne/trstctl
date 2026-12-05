@@ -32,6 +32,24 @@ func TenantKeyHandle(tenantID, identityID string, epoch uint64) string {
 	return fmt.Sprintf("%s:%d", TenantIdentityKey(tenantID, identityID), epoch)
 }
 
+// TenantRecoveryKeyHandle names the signer-held key a recovery preparation
+// generates for an epoch. It is not the epoch's key handle: a prepared but
+// unapproved recovery successor must not occupy the handle an ordinary or
+// workload-held succession of the same epoch generates (N0273). The signer
+// binds it to TenantKeyHandle only when it mints the approved recovery record.
+func TenantRecoveryKeyHandle(tenantID, identityID string, epoch uint64) string {
+	return fmt.Sprintf("%s:recovery:%d", TenantIdentityKey(tenantID, identityID), epoch)
+}
+
+// TenantPendingKeyHandle names a workload-held successor key generated before
+// the workload agent has approved the succession. One handle per algorithm, so
+// an unapproved request cannot fix the algorithm of the epoch's key; the signer
+// binds it to TenantKeyHandle only after it verifies the agent's predecessor
+// co-signature over the commitment (N0273).
+func TenantPendingKeyHandle(tenantID, identityID string, epoch uint64, algorithm crypto.Algorithm) string {
+	return fmt.Sprintf("%s:pending:%x:%d", TenantIdentityKey(tenantID, identityID), crypto.SHA256Sum([]byte(algorithm)), epoch)
+}
+
 // TenantKEMKeyHandle names the separate, signer-held KEM key for one epoch.
 // The purpose tag prevents a signing handle from being mistaken for KEM custody.
 func TenantKEMKeyHandle(tenantID, identityID string, epoch uint64) string {

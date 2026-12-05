@@ -221,3 +221,92 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 		t.Fatalf("recovery successor generic Sign available: %v", err)
 	}
 }
+
+// A recovery preparation is not an approval (N0273). Its successor is held
+// under the recovery handle, so the identity's approved succession of the same
+// epoch still generates its own key at the epoch handle, and a legacy read-back
+// of the epoch handle never generates a key there.
+func TestN0273RecoveryPreparationDoesNotOccupyTheEpochHandle(t *testing.T) {
+	dir := t.TempDir()
+	wrapper, err := kek.LoadOrCreate(filepath.Join(dir, "kek.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrapper.Destroy()
+	const identity = "spiffe://example.test/n0273"
+	tenant := uuid.NewString()
+	authority := approvalAuthority(t)
+	m, err := signerwiring.NewProductionMinter(signerwiring.Config{
+		FloorDir: filepath.Join(dir, "keys"), JournalWrapper: wrapper,
+		DualControlAuthorityPubDER: authority.Public().DER,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kems, err := kemcustody.NewStore(filepath.Join(dir, "keys"), wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := signing.NewPersistentServer(signing.NewKeyStore(filepath.Join(dir, "keys"), wrapper),
+		signing.WithKEMCustody(kems), signing.WithSuccessionMinter(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Shutdown)
+	client := serveSigner(t, svc)
+	if _, err := svc.GenerateSuccessorKey(succession.TenantKeyHandle(tenant, identity, 0), crypto.ECDSAP256); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// The squat: a certs:write holder prepares a recovery successor for epoch 1
+	// at another algorithm, with no approval.
+	encoded, err := client.PrepareRecoverySuccessor(ctx, signing.RecoveryPrepareRequest{
+		TenantID: tenant, IdentityID: identity, Epoch: 1, Algorithm: crypto.ECDSAP384,
+		DeploymentScope: "spiffe://example.test", RequestID: uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatalf("recovery preparation: %v", err)
+	}
+	var receipt succession.RecoverySuccessorPreparedV1
+	if err := json.Unmarshal(encoded, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Handle != succession.TenantRecoveryKeyHandle(tenant, identity, 1) {
+		t.Fatalf("prepared handle = %q, want the recovery handle", receipt.Handle)
+	}
+	if err := succession.VerifyRecoverySuccessorPrepared(receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ResolvePredecessor(succession.TenantKeyHandle(tenant, identity, 1)); status.Code(err) != codes.NotFound {
+		t.Fatalf("a recovery preparation occupied the epoch handle: %v", err)
+	}
+	// A legacy read-back names the epoch handle and never generates there.
+	if _, err := client.PrepareRecoverySuccessor(ctx, signing.RecoveryPrepareRequest{
+		TenantID: tenant, IdentityID: identity, Epoch: 1, Algorithm: crypto.ECDSAP384,
+		DeploymentScope: "spiffe://example.test", RequestID: receipt.RequestID, EpochHandle: true,
+	}); err == nil {
+		t.Fatal("a legacy read-back answered with no key at the epoch handle")
+	}
+	if _, err := svc.ResolvePredecessor(succession.TenantKeyHandle(tenant, identity, 1)); status.Code(err) != codes.NotFound {
+		t.Fatalf("a legacy read-back generated a key at the epoch handle: %v", err)
+	}
+	// The approved succession of the same epoch, at its own algorithm, completes.
+	request := signing.PairedKEMMintRequest{
+		TenantID: tenant, IdentityID: identity, RequestID: uuid.NewString(),
+		PredecessorEpoch: 0, SigningAlgorithm: crypto.ECDSAP256,
+		KEMAlgorithm: pqc.KEMAlgorithmToProto(pqc.MLKEM768),
+	}
+	request.Authorization = approveMint(t, authority, minter.PairedKEMGateRequest(request.TenantID, request.IdentityID,
+		request.RequestID, request.PredecessorEpoch, request.SigningAlgorithm, string(pqc.MLKEM768)), "n0273-1")
+	minted, err := client.MintPairedKEM(ctx, request)
+	if err != nil {
+		t.Fatalf("approved succession after a recovery preparation: %v", err)
+	}
+	var record kem.PairedRecord
+	if err := json.Unmarshal(minted, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Base.Fields.SuccessorAlg != crypto.ECDSAP256 || bytes.Equal(record.Base.Fields.SuccessorPub, receipt.PublicKeyDER) {
+		t.Fatal("the approved succession took the prepared recovery key")
+	}
+}
