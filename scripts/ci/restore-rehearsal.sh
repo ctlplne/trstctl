@@ -264,8 +264,14 @@ for _ in $(seq 1 30); do
 done
 [ "${CERTS:-0}" -ge 1 ] || fail "instance A minted no certificate within SLA"
 say "instance A seeded (owner=$OWNER cert(s)=$CERTS)"
-python3 "$REPO_ROOT/scripts/ci/wait_outbox_terminal.py" "$A_PG_ID" "$TENANT" ca.issue \
-	|| fail "instance A CA delivery did not settle before shutdown"
+if ! python3 "$REPO_ROOT/scripts/ci/wait_outbox_terminal.py" "$A_PG_ID" "$TENANT" ca.issue; then
+	# Say what the delivery was waiting on: the row's closed error class and
+	# the server's own warnings. Neither carries payloads or credentials.
+	docker exec "$A_PG_ID" psql -XAt -U postgres -d postgres -c \
+		"SELECT destination, status, attempts, coalesce(last_error,''), cardinality(receiver_pending_ids), next_attempt_at - now() FROM outbox WHERE tenant_id='$TENANT' ORDER BY id" >&2 || true
+	grep -E 'level=(WARN|ERROR)| WARN | ERROR ' "$ROOT/a.log" | tail -40 >&2 || true
+	fail "instance A CA delivery did not settle before shutdown"
+fi
 stop_server
 
 # ---------------------------------------------------------------- backup
