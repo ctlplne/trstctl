@@ -1004,7 +1004,7 @@ one with `template_id`). When the reviewers cannot be reached, a named emergency
 opens access at once (`trstctl-cli access emergency open`): every approver is notified on the
 approval channels and, when the operator's email channel sets `named_recipients`, also by name
 at their own address (A258-L2: each active member whose roles grant `access:approve`, other
-than the responder, with an address on record, at most 50, and only those in the mail domains the operator lists in `named_recipient_domains` when it is set); the grant lists whom it notified
+than the responder, with an address on record, at most 50, and only those in the mail domains the operator lists in `named_recipient_domains` when it is set; one tenant's named notices are limited to 200 an hour per control-plane process, and a notice past the limit waits for a retry); the grant lists whom it notified
 by name, and the console's emergency grants table shows them (the mail to a named approver leaves out the responder's written reason, which approvers read in the console). The
 session lasts at most an hour, and its post-incident review stays open until another
 approver records it. In the console, the **Emergency responders** panel names the

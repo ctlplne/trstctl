@@ -3771,6 +3771,7 @@
 
 ### Security
 
+- **Named email notices are rate limited per tenant (N0256).** The email channel now sends at most 200 named notices for one tenant in an hour (per control-plane process). A notice past the limit is refused and retried by its delivery, so member records a tenant writes cannot turn the operator's relay into a bulk sender.
 - **SSH risk categories count what they cannot see (N0095).** The credential-read category now also matches a stored credential handed to any program that is not metadata-only (so a copied or renamed reader counts), a file reader whose operands arrive through `xargs`, and a relative path after a `cd` to a variable or command-substitution directory. A template that denies or reviews on the category may match more commands than before.
 - **A configured code-signing chain must link (C0374).** The chain in `code_signing.keys[].certificate_chain_file` is now checked like one attached over the API: each certificate must be signed by the next and the leaf must already be valid, or the control plane refuses to start with that configuration.
 - **A full CRL never publishes `removeFromCRL` (C0470).** CRL signing now writes a recorded reason code 8 into a full CRL as a revocation with no reason, so the serial cannot be read as not revoked; a delta CRL keeps the code. Served revocation routes already refuse the reason.

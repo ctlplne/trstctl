@@ -37,6 +37,7 @@ import (
 	"net"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -67,7 +68,19 @@ type Channel struct {
 	// domains, when set, limits named recipients to these mail domains
 	// (lowercase, no leading @) (N0256).
 	domains map[string]struct{}
+	// namedLimit bounds the named notices one tenant can have sent in
+	// namedWindow (N0256); namedSent holds each tenant's recent deliveries.
+	namedLimit  int
+	namedWindow time.Duration
+	namedMu     sync.Mutex
+	namedSent   map[string]map[string]time.Time
+	now         func() time.Time
 }
+
+// DefaultNamedNoticesPerHour is how many named notices one tenant can have
+// sent through the channel in an hour. An emergency notifies at most fifty
+// approvers, so the default leaves room for several.
+const DefaultNamedNoticesPerHour = 200
 
 // Option configures a Channel.
 type Option func(*Channel)
@@ -137,6 +150,47 @@ func WithNamedRecipientDomains(domains []string) Option {
 	}
 }
 
+// WithNamedRecipientRate sets how many named notices one tenant can have sent
+// in an hour (N0256); the default is DefaultNamedNoticesPerHour. A notice past
+// the limit is refused and stays with its caller to retry, so a tenant cannot
+// turn the operator's relay into a bulk sender.
+func WithNamedRecipientRate(perHour int) Option {
+	return func(c *Channel) {
+		if perHour > 0 {
+			c.namedLimit = perHour
+		}
+	}
+}
+
+// admitNamed counts one named delivery against its tenant's hourly limit. A
+// retry of a delivery already counted is admitted again without a new count.
+func (c *Channel) admitNamed(tenantID, deliveryID string) bool {
+	c.namedMu.Lock()
+	defer c.namedMu.Unlock()
+	now := c.now()
+	if c.namedSent == nil {
+		c.namedSent = map[string]map[string]time.Time{}
+	}
+	sent := c.namedSent[tenantID]
+	for id, at := range sent {
+		if now.Sub(at) >= c.namedWindow {
+			delete(sent, id)
+		}
+	}
+	if _, ok := sent[deliveryID]; ok {
+		return true
+	}
+	if len(sent) >= c.namedLimit {
+		return false
+	}
+	if sent == nil {
+		sent = map[string]time.Time{}
+		c.namedSent[tenantID] = sent
+	}
+	sent[deliveryID] = now
+	return true
+}
+
 // AddressesRecipients reports whether the channel sends an alert addressed to
 // one person to that person (notify.RecipientChannel).
 func (c *Channel) AddressesRecipients() bool { return c.named }
@@ -177,9 +231,10 @@ func (c *Channel) allowedNamedDomain(address string) bool {
 // WithSender to inject a fake (tests) and WithAuth to enable PLAIN authentication.
 func New(addr, from string, to []string, opts ...Option) *Channel {
 	c := &Channel{
-		from:   from,
-		to:     append([]string(nil), to...),
-		sender: &realSender{addr: addr, from: from},
+		from:       from,
+		to:         append([]string(nil), to...),
+		sender:     &realSender{addr: addr, from: from},
+		namedLimit: DefaultNamedNoticesPerHour, namedWindow: time.Hour, now: time.Now,
 	}
 	for _, o := range opts {
 		o(c)
@@ -224,6 +279,9 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 		}
 		if !c.allowedNamedDomain(address) {
 			return fmt.Errorf("email: the named recipient's domain is not in the configured recipient domains")
+		}
+		if !c.admitNamed(alert.TenantID, delivery.ID) {
+			return fmt.Errorf("email: this tenant has reached the hourly limit on named notices; retry later")
 		}
 		to = []string{address}
 	}
