@@ -40,6 +40,9 @@ type headMemoHooks[T any] struct {
 	Copy   func(T) T
 	Fold   func(*T, events.Event) error
 	Replay func(context.Context, uint64, uint64, func(events.Event) error) error
+	// Finish, when set, runs on a caught-up value before it is stored, as the
+	// rebuild's own last step does for a from-zero value.
+	Finish func(*T)
 }
 
 // get returns the tenant's projection at the current log head. rebuild replays
@@ -98,6 +101,9 @@ func (m *headMemo[T]) getAtHistory(
 			m.scannedEvents.Add(1)
 			return hooks.Fold(&built, ev)
 		}); err == nil {
+			if hooks.Finish != nil {
+				hooks.Finish(&built)
+			}
 			m.store(cacheKey, built, head)
 			return built, nil
 		}

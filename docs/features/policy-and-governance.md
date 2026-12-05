@@ -104,8 +104,13 @@ Later rollbacks reuse a retained version with the same module hash. Creating a
 version with the same module hash as an existing version is refused. The list
 returns version metadata and hashes without module text; create and activation
 responses still return the selected version's module.
-Tenants with older retained history above either limit need an operator-reviewed
-history migration before their version list or policy changes can be served.
+History recorded before these limits always loads: listing, activation and
+rollback keep working for a tenant over either limit, and only new authoring is
+refused until the tenant is back under 31 versions. The server keeps module
+text in memory for each kind's active version and its rollback module, and for
+the newest other versions within 32 versions and 32 × 64 KiB per tenant. Older
+text is read back from the event that recorded it, checked against the
+version's tenant, ID and module hash, when an activation needs it (C0097).
 Disabling `ca.policy.enabled` disables this gate; a readable policy history alone
 does not prove enforcement is enabled. The list response includes
 `enforcement.enabled` from this running server and, when enabled,

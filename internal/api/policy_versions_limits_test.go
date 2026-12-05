@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -39,28 +40,62 @@ func TestPolicyRollbackReusesMatchingVersion(t *testing.T) {
 	}
 }
 
+// C0097: replay never refuses history. A tenant whose versions predate the
+// limits folds without error, keeps the active text, withholds older text
+// past the retained budget (each withheld version still names the event that
+// holds it), and is still refused new versions while over the limit.
 func TestPolicyVersionReplayKeepsRetainedStateBounded(t *testing.T) {
 	state := &policyVersionState{items: map[string]*policyVersionResponse{}, activeByKind: map[string]string{}}
-	for i := 0; i < policyVersionMaxPerTenant; i++ {
-		id := strings.Repeat("v", i+1)
-		payload, err := json.Marshal(policyVersionAuthoredEvent{ID: id, Kind: "lifecycle", Module: "package trstctl.policy", ModuleSHA256: id})
+	total := policyVersionMaxPerTenant + 8
+	for i := 0; i < total; i++ {
+		id := fmt.Sprintf("v%02d", i)
+		module := "package trstctl.policy\n# " + id + "\n"
+		if i == 1 {
+			module += "#" + strings.Repeat("a", policyVersionMaxModuleBytes) // a legacy module over today's size limit
+		}
+		payload, err := json.Marshal(policyVersionAuthoredEvent{ID: id, Kind: "lifecycle", Module: module, ModuleSHA256: id})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := foldPolicyVersionEvent(state, "tenant-a", events.Event{TenantID: "tenant-a", Type: policyVersionAuthoredEventType, Data: payload}); err != nil {
-			t.Fatalf("retained version %d: %v", i, err)
+		if err := foldPolicyVersionEvent(state, "tenant-a", events.Event{ID: "ev-" + id, TenantID: "tenant-a", Type: policyVersionAuthoredEventType, Data: payload}); err != nil {
+			t.Fatalf("legacy version %d: %v", i, err)
 		}
 	}
-	tooMany, _ := json.Marshal(policyVersionAuthoredEvent{ID: "extra", Kind: "lifecycle", Module: "package trstctl.policy", ModuleSHA256: "extra"})
-	if err := foldPolicyVersionEvent(state, "tenant-a", events.Event{TenantID: "tenant-a", Type: policyVersionAuthoredEventType, Data: tooMany}); err == nil {
-		t.Fatal("retained history exceeded the version limit")
+	activated, _ := json.Marshal(policyVersionActivatedEvent{ID: "v00", Kind: "lifecycle", PreviousModule: strings.Repeat("b", policyVersionMaxModuleBytes+1)})
+	if err := foldPolicyVersionEvent(state, "tenant-a", events.Event{ID: "ev-act", TenantID: "tenant-a", Type: policyVersionActivatedEventType, Data: activated}); err != nil {
+		t.Fatalf("legacy activation: %v", err)
 	}
-	if len(state.order) != policyVersionMaxPerTenant {
-		t.Fatalf("retained version count = %d", len(state.order))
+	retainPolicyVersionText(state)
+	if len(state.order) != total {
+		t.Fatalf("folded version count = %d, want %d", len(state.order), total)
 	}
-	tooLarge, _ := json.Marshal(policyVersionAuthoredEvent{ID: state.order[0], Kind: "lifecycle", Module: strings.Repeat("a", policyVersionMaxModuleBytes+1), ModuleSHA256: "new"})
-	if err := foldPolicyVersionEvent(state, "tenant-a", events.Event{TenantID: "tenant-a", Type: policyVersionAuthoredEventType, Data: tooLarge}); err == nil {
-		t.Fatal("retained module exceeded the size limit")
+	active := state.items["v00"]
+	if active.moduleWithheld || !strings.Contains(active.Module, "# v00") || active.previousModule == "" {
+		t.Fatalf("active version lost its text or rollback module: %+v", active)
+	}
+	kept, bytes := 0, 0
+	for _, id := range state.order {
+		rec := state.items[id]
+		if rec.moduleWithheld {
+			if rec.Module != "" || rec.moduleEventID != "ev-"+id {
+				t.Fatalf("withheld version %s: module=%q event=%q", id, rec.Module, rec.moduleEventID)
+			}
+			continue
+		}
+		if id != "v00" && rec.previousModule != "" {
+			t.Fatalf("inactive version %s kept a rollback module", id)
+		}
+		kept++
+		bytes += len(rec.Module)
+	}
+	if kept > policyVersionMaxPerTenant || bytes > policyVersionMaxPerTenant*policyVersionMaxModuleBytes+len(active.Module) {
+		t.Fatalf("retained %d texts, %d bytes", kept, bytes)
+	}
+	if !state.items["v01"].moduleWithheld || state.items[fmt.Sprintf("v%02d", total-1)].moduleWithheld {
+		t.Fatal("the oldest texts should be withheld and the newest kept")
+	}
+	if err := checkPolicyVersionBudget(state, "package trstctl.policy"); err == nil {
+		t.Fatal("a tenant over the version limit authored a new version")
 	}
 }
 

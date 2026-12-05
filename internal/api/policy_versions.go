@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	guuid "github.com/google/uuid"
@@ -111,6 +112,12 @@ type policyVersionResponse struct {
 	previousID     string
 	previousModule string
 	previousInfo   policy.ModuleInfo
+	// moduleEventID names the event whose payload holds this version's
+	// module text: its authored event, or the rollback that created it.
+	// moduleWithheld says the text is not kept in memory (C0097) and is read
+	// back from that event when it is needed.
+	moduleEventID  string
+	moduleWithheld bool
 }
 
 type policyVersionListResponse struct {
@@ -329,9 +336,13 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if rec.Kind != string(policy.DryRunKindLifecycle) {
 			return errStatus(http.StatusBadRequest, "only lifecycle policy versions can be activated")
 		}
+		text, err := a.policyVersionModuleText(ctx, rec)
+		if err != nil {
+			return err
+		}
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		_, info, module, err = live.PrepareModuleContext(compileCtx, rec.Module)
+		_, info, module, err = live.PrepareModuleContext(compileCtx, text)
 		if err != nil {
 			return policyVersionCompileError(err)
 		}
@@ -357,7 +368,7 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		rec := state.items[id]
-		if rec == nil || rec.Kind != string(policy.DryRunKindLifecycle) || rec.Module != module || state.activeByKind[string(policy.DryRunKindLifecycle)] != previousID {
+		if rec == nil || rec.Kind != string(policy.DryRunKindLifecycle) || rec.ModuleSHA256 != info.ModuleSHA256 || state.activeByKind[string(policy.DryRunKindLifecycle)] != previousID {
 			return 0, nil, errPolicyVersionStateChanged
 		}
 		payloadPreviousID := previousID
@@ -545,6 +556,7 @@ func (a *API) policyVersions(ctx context.Context, tenantID string) (*policyVersi
 					Fold: func(state **policyVersionState, ev events.Event) error {
 						return foldPolicyVersionEvent(*state, tenantID, ev)
 					},
+					Finish: func(state **policyVersionState) { retainPolicyVersionText(*state) },
 				})
 			return err
 		})
@@ -567,6 +579,7 @@ func (a *API) replayPolicyVersions(ctx context.Context, tenantID string, first u
 	if err != nil {
 		return nil, 0, err
 	}
+	retainPolicyVersionText(state)
 	return state, through, nil
 }
 
@@ -586,15 +599,13 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		if pl.ID == "" || pl.Kind == "" || pl.ModuleSHA256 == "" {
 			return fmt.Errorf("policy version authored event is missing id, kind, or module hash")
 		}
-		if err := checkRetainedPolicyVersionBudget(state, pl.ID, pl.Module); err != nil {
-			return err
-		}
 		createdAt := ev.Time
 		rec := &policyVersionResponse{
 			ID: pl.ID, TenantID: ev.TenantID, Kind: pl.Kind, Module: pl.Module,
 			ModuleSHA256: pl.ModuleSHA256, Package: pl.Package, Query: pl.Query,
 			Description: pl.Description, ChangeRef: pl.ChangeRef, EvidenceRefs: cloneStrings(pl.EvidenceRefs),
 			Status: "draft", CreatedBy: pl.Author, CreatedAt: &createdAt, UpdatedAt: &createdAt,
+			moduleEventID: ev.ID,
 		}
 		if _, exists := state.items[pl.ID]; !exists {
 			state.order = append(state.order, pl.ID)
@@ -604,9 +615,6 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		var pl policyVersionActivatedEvent
 		if err := json.Unmarshal(ev.Data, &pl); err != nil {
 			return fmt.Errorf("policy version activated event: %w", err)
-		}
-		if len(pl.PreviousModule) > policyVersionMaxModuleBytes {
-			return errStatus(http.StatusServiceUnavailable, "retained policy version exceeds the module limit")
 		}
 		rec := state.items[pl.ID]
 		if rec == nil {
@@ -633,9 +641,6 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 		if err := json.Unmarshal(ev.Data, &pl); err != nil {
 			return fmt.Errorf("policy version rolled-back event: %w", err)
 		}
-		if err := checkRetainedPolicyVersionBudget(state, pl.RollbackToID, pl.RollbackToModule); err != nil {
-			return err
-		}
 		if rec := state.items[pl.ID]; rec != nil {
 			rec.Status = "rolled_back"
 			rec.Active = false
@@ -656,7 +661,7 @@ func foldPolicyVersionEvent(state *policyVersionState, tenantID string, ev event
 			Description: "Rollback target for " + pl.ID, EvidenceRefs: cloneStrings(pl.EvidenceRefs),
 			Status: "active", Active: true, CreatedBy: pl.RolledBackBy, ActivatedBy: pl.RolledBackBy,
 			CreatedAt: timePtr(ev.Time), ActivatedAt: timePtr(ev.Time), UpdatedAt: timePtr(ev.Time),
-			RollbackFromID: pl.ID,
+			RollbackFromID: pl.ID, moduleEventID: ev.ID,
 		}
 		if existing := state.items[target.ID]; existing != nil {
 			target.CreatedAt = existing.CreatedAt
@@ -725,14 +730,134 @@ func checkPolicyVersionBudget(state *policyVersionState, module string) error {
 	return nil
 }
 
-func checkRetainedPolicyVersionBudget(state *policyVersionState, id, module string) error {
-	if len(module) > policyVersionMaxModuleBytes {
-		return errStatus(http.StatusServiceUnavailable, "retained policy version exceeds the module limit")
+// retainPolicyVersionText bounds the module text a tenant's projection keeps
+// in memory (C0097). History is never refused: a tenant whose versions were
+// authored before the limits existed still loads, lists, activates and rolls
+// back. The active versions keep their text and the module a rollback would
+// restore; the newest other versions keep theirs within the per-tenant
+// version and byte budget; every other version's text is withheld and read
+// back from its own event when an activation needs it.
+func retainPolicyVersionText(state *policyVersionState) {
+	if state == nil {
+		return
 	}
-	if state != nil && state.items[id] == nil && len(state.order) >= policyVersionMaxPerTenant {
-		return errStatus(http.StatusServiceUnavailable, "retained policy history exceeds the version limit")
+	active := map[string]bool{}
+	kept, bytes := 0, 0
+	for _, id := range state.activeByKind {
+		active[id] = true
+		if rec := state.items[id]; rec != nil {
+			kept++
+			bytes += len(rec.Module)
+		}
 	}
-	return nil
+	for i := len(state.order) - 1; i >= 0; i-- {
+		rec := state.items[state.order[i]]
+		if rec == nil || active[rec.ID] {
+			continue
+		}
+		rec.previousModule = ""
+		if rec.moduleWithheld {
+			continue
+		}
+		if kept < policyVersionMaxPerTenant && bytes+len(rec.Module) <= policyVersionMaxPerTenant*policyVersionMaxModuleBytes {
+			kept++
+			bytes += len(rec.Module)
+			continue
+		}
+		if rec.moduleEventID != "" {
+			rec.Module = ""
+			rec.moduleWithheld = true
+		}
+	}
+}
+
+// policyVersionModuleText returns a version's module text, reading a withheld
+// one back from the event that recorded it. The event must be this tenant's,
+// name this version and carry its module hash, so a read-back can never
+// substitute another module.
+func (a *API) policyVersionModuleText(ctx context.Context, rec *policyVersionResponse) (string, error) {
+	if rec == nil {
+		return "", errStatus(http.StatusNotFound, "policy version not found")
+	}
+	if !rec.moduleWithheld {
+		return rec.Module, nil
+	}
+	if text, ok := a.policyModuleText.get(rec.TenantID, rec.ID, rec.ModuleSHA256); ok {
+		return text, nil
+	}
+	if a.log == nil {
+		return "", errStatus(http.StatusServiceUnavailable, "policy version event log is not configured")
+	}
+	ev, found, err := a.log.EventByID(ctx, rec.moduleEventID)
+	if err != nil {
+		return "", err
+	}
+	if !found || ev.TenantID != rec.TenantID {
+		return "", fmt.Errorf("policy: the event that recorded version %s is not retained", rec.ID)
+	}
+	var text, hash string
+	switch ev.Type {
+	case policyVersionAuthoredEventType:
+		var pl policyVersionAuthoredEvent
+		if err := json.Unmarshal(ev.Data, &pl); err != nil {
+			return "", fmt.Errorf("policy version authored event: %w", err)
+		}
+		if pl.ID != rec.ID {
+			return "", fmt.Errorf("policy: event %s does not record version %s", ev.ID, rec.ID)
+		}
+		text, hash = pl.Module, pl.ModuleSHA256
+	case policyVersionRolledBackEventType:
+		var pl policyVersionRolledBackEvent
+		if err := json.Unmarshal(ev.Data, &pl); err != nil {
+			return "", fmt.Errorf("policy version rolled-back event: %w", err)
+		}
+		if pl.RollbackToID != rec.ID {
+			return "", fmt.Errorf("policy: event %s does not record version %s", ev.ID, rec.ID)
+		}
+		text, hash = pl.RollbackToModule, pl.RollbackToModuleSHA256
+	default:
+		return "", fmt.Errorf("policy: event %s does not record a module", ev.ID)
+	}
+	if hash != rec.ModuleSHA256 || strings.TrimSpace(text) == "" {
+		return "", fmt.Errorf("policy: event %s does not hold version %s's module", ev.ID, rec.ID)
+	}
+	a.policyModuleText.put(rec.TenantID, rec.ID, rec.ModuleSHA256, text)
+	return text, nil
+}
+
+// policyModuleTextCache keeps the few withheld module texts read back most
+// recently, so a withheld active version is not re-read on every decision.
+type policyModuleTextCache struct {
+	mu    sync.Mutex
+	order []string
+	texts map[string]string
+}
+
+const policyModuleTextCacheEntries = 16
+
+func (c *policyModuleTextCache) get(tenantID, id, hash string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	text, ok := c.texts[tenantID+"\x00"+id+"\x00"+hash]
+	return text, ok
+}
+
+func (c *policyModuleTextCache) put(tenantID, id, hash, text string) {
+	key := tenantID + "\x00" + id + "\x00" + hash
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.texts == nil {
+		c.texts = map[string]string{}
+	}
+	if _, ok := c.texts[key]; ok {
+		return
+	}
+	c.texts[key] = text
+	c.order = append(c.order, key)
+	for len(c.order) > policyModuleTextCacheEntries {
+		delete(c.texts, c.order[0])
+		c.order = c.order[1:]
+	}
 }
 
 func policyRollbackTargetID(state *policyVersionState, currentID, kind, moduleHash string) string {
@@ -858,10 +983,14 @@ func (a *API) bindLifecyclePolicy() {
 			return bootModule, bootInfo, nil
 		}
 		rec := state.items[id]
-		if rec == nil || !rec.Active || rec.Status != "active" || strings.TrimSpace(rec.Module) == "" {
+		if rec == nil || !rec.Active || rec.Status != "active" {
 			return "", policy.ModuleInfo{}, fmt.Errorf("policy: active version is incomplete")
 		}
-		return rec.Module, policy.ModuleInfo{Kind: policy.DryRunKindLifecycle, ModuleSHA256: rec.ModuleSHA256, Package: rec.Package, Query: rec.Query}, nil
+		text, err := a.policyVersionModuleText(ctx, rec)
+		if err != nil || strings.TrimSpace(text) == "" {
+			return "", policy.ModuleInfo{}, fmt.Errorf("policy: active version is incomplete")
+		}
+		return text, policy.ModuleInfo{Kind: policy.DryRunKindLifecycle, ModuleSHA256: rec.ModuleSHA256, Package: rec.Package, Query: rec.Query}, nil
 	})
 }
 

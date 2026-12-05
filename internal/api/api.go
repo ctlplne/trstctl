@@ -84,6 +84,9 @@ type API struct {
 	// event-log head so GET /api/v1/policy/versions stops replaying the whole
 	// log per request.
 	policyVersionMemo headMemo[*policyVersionState]
+	// policyModuleText holds the few withheld policy module texts read back
+	// from the event log (C0097).
+	policyModuleText policyModuleTextCache
 	// mdmTelemetryMemo memoizes the MDM SCEP challenge telemetry fold the same
 	// way (F5/V21) — its cost grew with the very traffic it reports on.
 	mdmTelemetryMemo headMemo[mdmSCEPTelemetryResponse]
