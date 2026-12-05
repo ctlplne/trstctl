@@ -184,6 +184,11 @@ most eight included certificates. The signer certificate must support RSA
 encryption so trstctl can return the encrypted reply. The core verifier checks
 the enclosed CSR's public key before signature verification. Invalid messages
 receive a request error; public protocol HTTP work has its own bounded worker pool.
+The request envelope's RSA key transport is opened with implicit rejection: a
+block with bad padding yields a random content key instead of an early error, so
+a forged block and a well-formed one do the same work. A source that sends 20
+messages that fail within a minute gets `429` until the minute passes, before the
+RA key is used again (`trstctl_scep_unverified_requests_total{stage="message_rate"}`).
 
 SCEP also has per-profile SCEP RA material (distinct RA certificates and keys per
 profile, same issuance path), a per-device rate limiter capping repeated attempts, and

@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/protocols/bodylimit"
 )
 
@@ -88,6 +89,7 @@ type Server struct {
 	deviceLimit      int
 	deviceWindow     time.Duration
 	deviceLimiter    *deviceWindowCounter
+	messageFailures  *failureWindow
 	onFailure        func(context.Context, enrollmentdiag.Diagnosis)
 	onRefusal        func(string)
 	verifyCSR        func([]byte) error
@@ -141,7 +143,7 @@ func New(cfg Config) *Server {
 		raKeyPKCS8: cfg.RAKeyPKCS8, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		challenge: cfg.ChallengeValidator, challengeProfile: cfg.ChallengeProfileValidator,
 		deviceLimit:  cfg.MaxEnrollmentsPerDevice,
-		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), onFailure: cfg.FailureDiagnosis,
+		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
 		onRefusal: cfg.RefusalCount,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector,
 	}
@@ -210,8 +212,17 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// A source that keeps sending messages that fail is refused before the RA
+	// key is used again (C0153, C0156).
+	source := tenantFromCtx(r.Context()) + "|" + netsec.ClientIP(r)
+	if s.messageFailures.blocked(source) {
+		s.countRefusal("message_rate")
+		http.Error(w, "scep: too many failed requests; retry later", http.StatusTooManyRequests)
+		return
+	}
 	req, err := crypto.ParseSCEPRequestWithVerifier(body, s.raCertDER, s.raKeyPKCS8, s.verifyCSR)
 	if err != nil {
+		s.messageFailures.record(source)
 		s.countRefusal("message")
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return

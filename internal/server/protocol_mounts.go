@@ -435,7 +435,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	if s.registry != nil {
 		counter := s.registry.CounterVec("trstctl_scep_unverified_requests_total",
 			"SCEP requests refused before enrollment authorization by fixed validation stage.", []string{"stage"})
-		for _, stage := range []string{"body", "message", "csr", "challenge"} {
+		for _, stage := range []string{"body", "message", "message_rate", "csr", "challenge"} {
 			counter.WithLabelValues(stage)
 		}
 		countRefusal = func(stage string) { counter.WithLabelValues(stage).Inc() }

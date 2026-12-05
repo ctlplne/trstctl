@@ -147,7 +147,11 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if err != nil {
 		return nil, fmt.Errorf("scep: parse pkcsPKIEnvelope: %w", err)
 	}
-	csrDER, err := safeDecryptPKCS7(env, raCert, raKey)
+	// Implicit rejection (C0153, C0156): a forged key-transport block does the
+	// same work as a well-formed one and fails at the content, not the padding.
+	csrDER, err := safeDecryptPKCS7(env, raCert, scepImplicitRejectionKey{
+		key: raKey, sessionKeyLen: cmsEnvelopeContentKeyLen(p7.Content),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("scep: decrypt pkcsPKIEnvelope: %w", err)
 	}
