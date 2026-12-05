@@ -328,6 +328,7 @@ var agentServiceDesc = grpc.ServiceDesc{
 		{MethodName: methodReportEdgeJournal, Handler: reportEdgeJournalHandler},
 		{MethodName: methodRenewEdgeDelegation, Handler: renewEdgeDelegationHandler},
 		{MethodName: methodReportDecoys, Handler: reportDecoysHandler},
+		{MethodName: methodFetchTenantSignReceipt, Handler: fetchTenantSignReceiptHandler},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "trstctl.agent.v1",

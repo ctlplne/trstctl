@@ -273,6 +273,14 @@ var reviewedExecUses = map[string]map[string]bool{
 	"internal/server/signer_token_command.go": {
 		"Authorize": true,
 	},
+	// The tenant approval messenger (zero-trust operator mode) runs one
+	// operator-configured absolute path with no arguments, the request on
+	// stdin, under a timeout, like the sign-token command above. Pinned by
+	// TestReviewedExecAllowlistPinsTenantApprovalCommand; internal/server's
+	// TestTenantApprovalCommandCarriesTheRequestAndTheAnswer pins the behavior.
+	"internal/server/tenant_approval_command.go": {
+		"ApproveTenantSign": true,
+	},
 	"internal/signing/supervisor.go": {
 		"Start":      true,
 		"StartChild": true,

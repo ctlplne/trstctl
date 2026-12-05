@@ -337,8 +337,8 @@ agent-executed targets carry the same claim, is what comes next.
 ## When someone else runs your control plane
 
 A service provider that runs trstctl for you runs the control plane, and usually
-the signer that holds your CA key. Two controls keep the last word with you. Both
-live in files on your side that no control-plane setting can change.
+the signer that holds your CA key. Three controls keep the last word with you. All
+three live in files on your side that no control-plane setting can change.
 
 **Your hosts install only what your own rule allows.** A host exec profile's
 `certificate_trust` pins the CA roots and the names a host accepts. See
@@ -402,12 +402,49 @@ the requester sees. Every decision, approved or refused, is appended to
 `--sign-approver-log` before the answer leaves, so your log is a record of
 everything your CA was allowed to sign.
 
+**Your hosts can demand your approval of each certificate.** Each signature your
+approver lets through leaves a receipt in the signer: your approval and the exact
+certificate body it covers. Add your approver's public key to a host's profile and
+the agent installs a certificate only when its receipt verifies under that key:
+
+```json
+"certificate_trust": {
+  "pinned_roots_file": "/etc/trstctl/pinned-roots.pem",
+  "allowed_dns_names": ["app-1.corp.example.com"],
+  "tenant_approval": {
+    "tenant_id": "7c1f0a52-3b1e-4f0e-9a51-3f6d2c8e4b10",
+    "approver_keys_file": "/etc/trstctl/approver.pub.pem"
+  }
+}
+```
+
+The agent asks the control plane for the receipt and trusts nothing in the answer:
+a receipt counts only if your key signed it for your tenant and for that exact
+certificate. A certificate your CA key signed by any other route (a signer whose
+pin was removed, a copied key) has no receipt, and such a host refuses it before
+any key is handled or file written.
+
 What this does not cover: a provider who runs the signer host can remove the pin
 there, so with a provider-hosted signer the approval is a control on the control
-plane and its operators, not on the signer's administrator. Run the signer yourself
-to close that. Keys the signer holds that are not sealed to your tenant (platform
-keys, an operator-configured issuing CA) are outside it; hosts that pin your own
-roots do not accept certificates from those.
+plane and its operators, not on the signer's administrator. Hosts that demand a
+receipt still refuse what such a signer issues. Other parties that trust your CA
+do not check receipts, so run the signer yourself to close that. Receipts are kept
+in the signer's keystore directory (`tenant-receipts/`), one small file per
+certificate; back it up with the keystore, because a host cannot install a
+certificate whose receipt is gone. Keys the signer holds that are not sealed to
+your tenant (platform keys, an operator-configured issuing CA) are outside it;
+hosts that pin your own roots do not accept certificates from those.
+
+There is no "operator cannot issue" switch in the control plane, on purpose. In
+this arrangement the control plane is the party you are checking, so a setting it
+stores would be a promise it could take back. Each control above sits where the
+provider's control plane cannot reach it: on your hosts, in your approver, and in
+the signer's pin.
+
+Where the CA key can live today: in a signer you host, which is the recommended
+arrangement above; or, for an external CA of the Azure Key Vault type, in your own
+vault, which performs each signature itself. Signing a tenant CA hierarchy's own
+keys inside your cloud KMS, with no signer of yours to run, is what comes next.
 
 ## What this page does not claim
 

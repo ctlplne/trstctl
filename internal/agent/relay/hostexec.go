@@ -134,6 +134,17 @@ type HostCertificateTrust struct {
 	AllowedDNSNames    []string `json:"allowed_dns_names,omitempty"`
 	AllowedIPRanges    []string `json:"allowed_ip_ranges,omitempty"`
 	AllowedURIPrefixes []string `json:"allowed_uri_prefixes,omitempty"`
+	// TenantApproval, when set, also requires the tenant's own approval of
+	// each certificate: the control plane must deliver a receipt that verifies
+	// under an approver key in this host's file.
+	TenantApproval *HostTenantApproval `json:"tenant_approval,omitempty"`
+}
+
+// HostTenantApproval names the tenant and the file of its sign approver
+// public keys (PEM), obtained from the tenant's own administrator.
+type HostTenantApproval struct {
+	TenantID         string `json:"tenant_id"`
+	ApproverKeysFile string `json:"approver_keys_file"`
 }
 
 // maxPinnedRootsBytes bounds the pinned roots file a profile names.
@@ -165,6 +176,19 @@ func (p *HostCertificateTrust) config() (*connector.CertificateTrustConfig, erro
 		AllowedDNSNames:    append([]string(nil), p.AllowedDNSNames...),
 		AllowedIPRanges:    append([]string(nil), p.AllowedIPRanges...),
 		AllowedURIPrefixes: append([]string(nil), p.AllowedURIPrefixes...)}
+	if p.TenantApproval != nil {
+		if !filepath.IsAbs(p.TenantApproval.ApproverKeysFile) {
+			return nil, errors.New("relay: certificate_trust.tenant_approval needs approver_keys_file as an absolute path")
+		}
+		keys, err := os.ReadFile(p.TenantApproval.ApproverKeysFile) // #nosec G304 -- operator-supplied profile path, read at their instruction (CWE-22)
+		if err != nil {
+			return nil, fmt.Errorf("relay: read certificate_trust approver keys: %w", err)
+		}
+		if len(keys) > maxPinnedRootsBytes {
+			return nil, errors.New("relay: certificate_trust approver keys file exceeds 1 MiB")
+		}
+		trust.ApprovalTenantID, trust.ApproverKeysPEM = p.TenantApproval.TenantID, keys
+	}
 	if err := deliveredLeafPolicy(trust).Validate(); err != nil {
 		return nil, fmt.Errorf("relay: certificate_trust: %w", err)
 	}
@@ -173,7 +197,8 @@ func (p *HostCertificateTrust) config() (*connector.CertificateTrustConfig, erro
 
 func deliveredLeafPolicy(trust *connector.CertificateTrustConfig) crypto.DeliveredLeafPolicy {
 	return crypto.DeliveredLeafPolicy{PinnedRootsPEM: trust.PinnedRootsPEM, AllowedDNSNames: trust.AllowedDNSNames,
-		AllowedIPRanges: trust.AllowedIPRanges, AllowedURIPrefixes: trust.AllowedURIPrefixes}
+		AllowedIPRanges: trust.AllowedIPRanges, AllowedURIPrefixes: trust.AllowedURIPrefixes,
+		ApprovalTenantID: trust.ApprovalTenantID, ApproverKeysPEM: trust.ApproverKeysPEM}
 }
 
 // HostKeyTPMProfile is the host profile's TPM for host renewal keys

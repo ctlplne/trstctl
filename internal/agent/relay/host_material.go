@@ -4,6 +4,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,6 +18,10 @@ import (
 )
 
 // validateHostMaterial runs before any host connector writes or network calls.
+// MaterialTenantSignReceipt is the redeemed item holding the receipt of the
+// tenant's approval of the delivered certificate (zero-trust operator mode).
+const MaterialTenantSignReceipt = "credential.tenant_sign_receipt"
+
 // The job's bytes are data only after their certificate, key and advertised
 // identity agree. The returned key must be destroyed after connector.Run.
 func validateHostMaterial(profile connector.LocalOpsConfig, intent DeployIntent, material Material) ([]byte, *secret.Buffer, error) {
@@ -49,6 +54,12 @@ func validateHostMaterial(profile connector.LocalOpsConfig, intent DeployIntent,
 	// the job, not that the job is one this host's owner would accept.
 	if profile.CertificateTrust != nil {
 		if err := crypto.CheckDeliveredLeaf(serving, deliveredLeafPolicy(profile.CertificateTrust), time.Now()); err != nil {
+			return nil, nil, fmt.Errorf("relay: refused by this host's certificate_trust: %w", err)
+		}
+		// With a tenant approver pinned, the certificate must also come with
+		// the tenant's own approval of it. A certificate the tenant's CA key
+		// signed by any route the tenant did not approve has none.
+		if err := checkTenantSignReceipt(profile.CertificateTrust, leaf, material[MaterialTenantSignReceipt]); err != nil {
 			return nil, nil, fmt.Errorf("relay: refused by this host's certificate_trust: %w", err)
 		}
 	}
@@ -102,4 +113,29 @@ func validateHostMaterial(profile connector.LocalOpsConfig, intent DeployIntent,
 		return nil, nil, errors.New("relay: private key does not match the redeemed certificate")
 	}
 	return serving, key, nil
+}
+
+// tenantSignReceiptFetchTimeout bounds the one question a host asks the
+// control plane before it installs a certificate under tenant approval.
+const tenantSignReceiptFetchTimeout = 30 * time.Second
+
+// checkTenantSignReceipt applies the profile's tenant-approval rule. The
+// receipt comes with the material or is fetched over the agent channel; in
+// both cases the control plane supplied it, so it counts only after it
+// verifies under an approver key this host pins.
+func checkTenantSignReceipt(trust *connector.CertificateTrustConfig, leafPEM, receipt []byte) error {
+	policy := deliveredLeafPolicy(trust)
+	if !policy.RequiresTenantApproval() {
+		return nil
+	}
+	if len(receipt) == 0 && trust.FetchReceipt != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), tenantSignReceiptFetchTimeout)
+		defer cancel()
+		fetched, err := trust.FetchReceipt(ctx, leafPEM)
+		if err != nil {
+			return fmt.Errorf("the receipt of the tenant's approval could not be fetched: %w", err)
+		}
+		receipt = fetched
+	}
+	return crypto.CheckDeliveredLeafReceipt(leafPEM, policy, receipt)
 }

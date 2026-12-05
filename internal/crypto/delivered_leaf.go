@@ -30,6 +30,33 @@ type DeliveredLeafPolicy struct {
 	// AllowedURIPrefixes are exact URI prefixes, for example
 	// "spiffe://example.org/ns/payments/". An empty list allows no URI.
 	AllowedURIPrefixes []string
+	// ApprovalTenantID and ApproverKeysPEM, when set, add a second rule: the
+	// certificate must come with a receipt showing that this tenant's own sign
+	// approver approved it. ApproverKeysPEM holds the approver public keys,
+	// from a file the host's owner got from the tenant's administrator.
+	ApprovalTenantID string
+	ApproverKeysPEM  []byte
+}
+
+// RequiresTenantApproval reports whether the policy demands a receipt.
+func (p DeliveredLeafPolicy) RequiresTenantApproval() bool {
+	return p.ApprovalTenantID != "" || len(p.ApproverKeysPEM) != 0
+}
+
+// CheckDeliveredLeafReceipt applies the policy's tenant-approval rule to the
+// delivered leaf certificate. With no such rule it accepts.
+func CheckDeliveredLeafReceipt(leafPEM []byte, policy DeliveredLeafPolicy, receipt []byte) error {
+	if !policy.RequiresTenantApproval() {
+		return nil
+	}
+	approvers, err := ParseTenantSignApprovers(policy.ApproverKeysPEM)
+	if err != nil {
+		return err
+	}
+	if len(receipt) == 0 {
+		return errors.New("crypto: the delivered certificate came with no receipt of the tenant's approval")
+	}
+	return VerifyTenantSignReceipt(approvers, policy.ApprovalTenantID, leafPEM, receipt)
 }
 
 // Validate reports a policy that could not be enforced as written, so a host
@@ -38,7 +65,36 @@ func (p DeliveredLeafPolicy) Validate() error {
 	if _, err := pinnedRootPool(p.PinnedRootsPEM); err != nil {
 		return err
 	}
+	if p.RequiresTenantApproval() {
+		if !canonicalTenantUUID(p.ApprovalTenantID) {
+			return errors.New("crypto: tenant_approval needs the tenant's ID, a lower-case UUID")
+		}
+		if _, err := ParseTenantSignApprovers(p.ApproverKeysPEM); err != nil {
+			return err
+		}
+	}
 	return p.validateNames()
+}
+
+// canonicalTenantUUID reports a lower-case, hyphenated UUID.
+func canonicalTenantUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i := range value {
+		c := value[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // validateNames checks the allow-lists alone.

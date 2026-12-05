@@ -5911,6 +5911,104 @@ func (x *SignPCASWorkloadHeldSuccessorResponse) GetSignature() []byte {
 	return nil
 }
 
+type GetTenantSignReceiptRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// digest is the exact digest the signature was made over.
+	Digest        []byte `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTenantSignReceiptRequest) Reset() {
+	*x = GetTenantSignReceiptRequest{}
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTenantSignReceiptRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTenantSignReceiptRequest) ProtoMessage() {}
+
+func (x *GetTenantSignReceiptRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTenantSignReceiptRequest.ProtoReflect.Descriptor instead.
+func (*GetTenantSignReceiptRequest) Descriptor() ([]byte, []int) {
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *GetTenantSignReceiptRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *GetTenantSignReceiptRequest) GetDigest() []byte {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+type GetTenantSignReceiptResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// receipt is the encoded internal/crypto.TenantSignReceipt.
+	Receipt       []byte `protobuf:"bytes,1,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTenantSignReceiptResponse) Reset() {
+	*x = GetTenantSignReceiptResponse{}
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTenantSignReceiptResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTenantSignReceiptResponse) ProtoMessage() {}
+
+func (x *GetTenantSignReceiptResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTenantSignReceiptResponse.ProtoReflect.Descriptor instead.
+func (*GetTenantSignReceiptResponse) Descriptor() ([]byte, []int) {
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *GetTenantSignReceiptResponse) GetReceipt() []byte {
+	if x != nil {
+		return x.Receipt
+	}
+	return nil
+}
+
 var File_internal_signing_proto_signer_proto protoreflect.FileDescriptor
 
 const file_internal_signing_proto_signer_proto_rawDesc = "" +
@@ -6348,7 +6446,12 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x06fields\x18\x01 \x01(\v2*.trstctl.signing.v1.PCASWorkloadHeldFieldsR\x06fields\x127\n" +
 	"\x17predecessor_cosignature\x18\x02 \x01(\fR\x16predecessorCosignature\"E\n" +
 	"%SignPCASWorkloadHeldSuccessorResponse\x12\x1c\n" +
-	"\tsignature\x18\x01 \x01(\fR\tsignature*\xf2\x02\n" +
+	"\tsignature\x18\x01 \x01(\fR\tsignature\"R\n" +
+	"\x1bGetTenantSignReceiptRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
+	"\x06digest\x18\x02 \x01(\fR\x06digest\"8\n" +
+	"\x1cGetTenantSignReceiptResponse\x12\x18\n" +
+	"\areceipt\x18\x01 \x01(\fR\areceipt*\xf2\x02\n" +
 	"\tAlgorithm\x12\x19\n" +
 	"\x15ALGORITHM_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ALGORITHM_RSA_2048\x10\x01\x12\x16\n" +
@@ -6392,7 +6495,7 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x19MANAGED_KEY_ACTION_ROTATE\x10\x02\x12\x1d\n" +
 	"\x19MANAGED_KEY_ACTION_REVOKE\x10\x03\x12\x1e\n" +
 	"\x1aMANAGED_KEY_ACTION_ZEROIZE\x10\x04\x12%\n" +
-	"!MANAGED_KEY_ACTION_VERIFY_CUSTODY\x10\x052\xd6\"\n" +
+	"!MANAGED_KEY_ACTION_VERIFY_CUSTODY\x10\x052\xd1#\n" +
 	"\rSignerService\x12^\n" +
 	"\vGenerateKey\x12&.trstctl.signing.v1.GenerateKeyRequest\x1a'.trstctl.signing.v1.GenerateKeyResponse\x12a\n" +
 	"\fGetPublicKey\x12'.trstctl.signing.v1.GetPublicKeyRequest\x1a(.trstctl.signing.v1.GetPublicKeyResponse\x12I\n" +
@@ -6436,7 +6539,8 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x12PrepareKeyImportV2\x12-.trstctl.signing.v1.PrepareKeyImportV2Request\x1a..trstctl.signing.v1.PrepareKeyImportV2Response\x12s\n" +
 	"\x12ImportWrappedKeyV2\x12-.trstctl.signing.v1.ImportWrappedKeyV2Request\x1a..trstctl.signing.v1.ImportWrappedKeyV2Response\x12\x7f\n" +
 	"\x16AttestPCASSuccessorKey\x121.trstctl.signing.v1.AttestPCASSuccessorKeyRequest\x1a2.trstctl.signing.v1.AttestPCASSuccessorKeyResponse\x12\x94\x01\n" +
-	"\x1dSignPCASWorkloadHeldSuccessor\x128.trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest\x1a9.trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponseB5Z3trstctl.com/trstctl/internal/signing/proto;signerpbb\x06proto3"
+	"\x1dSignPCASWorkloadHeldSuccessor\x128.trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest\x1a9.trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse\x12y\n" +
+	"\x14GetTenantSignReceipt\x12/.trstctl.signing.v1.GetTenantSignReceiptRequest\x1a0.trstctl.signing.v1.GetTenantSignReceiptResponseB5Z3trstctl.com/trstctl/internal/signing/proto;signerpbb\x06proto3"
 
 var (
 	file_internal_signing_proto_signer_proto_rawDescOnce sync.Once
@@ -6451,7 +6555,7 @@ func file_internal_signing_proto_signer_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_signing_proto_signer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_internal_signing_proto_signer_proto_msgTypes = make([]protoimpl.MessageInfo, 84)
+var file_internal_signing_proto_signer_proto_msgTypes = make([]protoimpl.MessageInfo, 86)
 var file_internal_signing_proto_signer_proto_goTypes = []any{
 	(Algorithm)(0),                                // 0: trstctl.signing.v1.Algorithm
 	(Hash)(0),                                     // 1: trstctl.signing.v1.Hash
@@ -6543,6 +6647,8 @@ var file_internal_signing_proto_signer_proto_goTypes = []any{
 	(*PCASWorkloadHeldFields)(nil),                // 87: trstctl.signing.v1.PCASWorkloadHeldFields
 	(*SignPCASWorkloadHeldSuccessorRequest)(nil),  // 88: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
 	(*SignPCASWorkloadHeldSuccessorResponse)(nil), // 89: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
+	(*GetTenantSignReceiptRequest)(nil),           // 90: trstctl.signing.v1.GetTenantSignReceiptRequest
+	(*GetTenantSignReceiptResponse)(nil),          // 91: trstctl.signing.v1.GetTenantSignReceiptResponse
 }
 var file_internal_signing_proto_signer_proto_depIdxs = []int32{
 	0,  // 0: trstctl.signing.v1.GenerateKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
@@ -6633,48 +6739,50 @@ var file_internal_signing_proto_signer_proto_depIdxs = []int32{
 	83, // 85: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:input_type -> trstctl.signing.v1.ImportWrappedKeyV2Request
 	85, // 86: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:input_type -> trstctl.signing.v1.AttestPCASSuccessorKeyRequest
 	88, // 87: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:input_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
-	8,  // 88: trstctl.signing.v1.SignerService.GenerateKey:output_type -> trstctl.signing.v1.GenerateKeyResponse
-	10, // 89: trstctl.signing.v1.SignerService.GetPublicKey:output_type -> trstctl.signing.v1.GetPublicKeyResponse
-	12, // 90: trstctl.signing.v1.SignerService.Sign:output_type -> trstctl.signing.v1.SignResponse
-	14, // 91: trstctl.signing.v1.SignerService.SignArtifact:output_type -> trstctl.signing.v1.SignArtifactResponse
-	16, // 92: trstctl.signing.v1.SignerService.VerifyOperation:output_type -> trstctl.signing.v1.OperationResponse
-	18, // 93: trstctl.signing.v1.SignerService.GatedDestroy:output_type -> trstctl.signing.v1.GatedDestroyResponse
-	20, // 94: trstctl.signing.v1.SignerService.GatedDestroyStream:output_type -> trstctl.signing.v1.GatedDestroyStreamResponse
-	22, // 95: trstctl.signing.v1.SignerService.DestroyKey:output_type -> trstctl.signing.v1.DestroyKeyResponse
-	24, // 96: trstctl.signing.v1.SignerService.ManageKey:output_type -> trstctl.signing.v1.ManageKeyResponse
-	26, // 97: trstctl.signing.v1.SignerService.SignManagedKey:output_type -> trstctl.signing.v1.SignManagedKeyResponse
-	28, // 98: trstctl.signing.v1.SignerService.Health:output_type -> trstctl.signing.v1.HealthResponse
-	31, // 99: trstctl.signing.v1.SignerService.MintSuccessor:output_type -> trstctl.signing.v1.MintSuccessorResponse
-	33, // 100: trstctl.signing.v1.SignerService.MintPairedKEM:output_type -> trstctl.signing.v1.MintPairedKEMResponse
-	35, // 101: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:output_type -> trstctl.signing.v1.PrepareRecoverySuccessorResponse
-	37, // 102: trstctl.signing.v1.SignerService.MintRecovery:output_type -> trstctl.signing.v1.MintRecoveryResponse
-	39, // 103: trstctl.signing.v1.SignerService.ApplyDelegation:output_type -> trstctl.signing.v1.ApplyDelegationResponse
-	41, // 104: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:output_type -> trstctl.signing.v1.GenerateSuccessorKEMResponse
-	43, // 105: trstctl.signing.v1.SignerService.Decapsulate:output_type -> trstctl.signing.v1.DecapsulateResponse
-	45, // 106: trstctl.signing.v1.SignerService.RewrapKEMDataKey:output_type -> trstctl.signing.v1.RewrapKEMDataKeyResponse
-	47, // 107: trstctl.signing.v1.SignerService.VerifyKEMDataKey:output_type -> trstctl.signing.v1.VerifyKEMDataKeyResponse
-	49, // 108: trstctl.signing.v1.SignerService.ZeroizeKey:output_type -> trstctl.signing.v1.ZeroizeKeyResponse
-	51, // 109: trstctl.signing.v1.SignerService.GatedIssue:output_type -> trstctl.signing.v1.GatedIssueResponse
-	53, // 110: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:output_type -> trstctl.signing.v1.ProvisionAgentRootAnchorResponse
-	55, // 111: trstctl.signing.v1.SignerService.GetAgentRootAnchor:output_type -> trstctl.signing.v1.GetAgentRootAnchorResponse
-	57, // 112: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:output_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
-	59, // 113: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:output_type -> trstctl.signing.v1.GetAgentReachabilityKeyResponse
-	61, // 114: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:output_type -> trstctl.signing.v1.ProvisionAgentAttestorResponse
-	63, // 115: trstctl.signing.v1.SignerService.GetAgentAttestor:output_type -> trstctl.signing.v1.GetAgentAttestorResponse
-	65, // 116: trstctl.signing.v1.SignerService.GetAgentIssuingCA:output_type -> trstctl.signing.v1.GetAgentIssuingCAResponse
-	67, // 117: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:output_type -> trstctl.signing.v1.CreateTenantDomainKEKResponse
-	69, // 118: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:output_type -> trstctl.signing.v1.OpenTenantDomainKEKResponse
-	71, // 119: trstctl.signing.v1.SignerService.WrapTenantDataKey:output_type -> trstctl.signing.v1.WrapTenantDataKeyResponse
-	73, // 120: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:output_type -> trstctl.signing.v1.UnwrapTenantDataKeyResponse
-	75, // 121: trstctl.signing.v1.SignerService.RevokeKey:output_type -> trstctl.signing.v1.RevokeKeyResponse
-	77, // 122: trstctl.signing.v1.SignerService.PrepareKeyImport:output_type -> trstctl.signing.v1.PrepareKeyImportResponse
-	79, // 123: trstctl.signing.v1.SignerService.ImportWrappedKey:output_type -> trstctl.signing.v1.ImportWrappedKeyResponse
-	82, // 124: trstctl.signing.v1.SignerService.PrepareKeyImportV2:output_type -> trstctl.signing.v1.PrepareKeyImportV2Response
-	84, // 125: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:output_type -> trstctl.signing.v1.ImportWrappedKeyV2Response
-	86, // 126: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:output_type -> trstctl.signing.v1.AttestPCASSuccessorKeyResponse
-	89, // 127: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:output_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
-	88, // [88:128] is the sub-list for method output_type
-	48, // [48:88] is the sub-list for method input_type
+	90, // 88: trstctl.signing.v1.SignerService.GetTenantSignReceipt:input_type -> trstctl.signing.v1.GetTenantSignReceiptRequest
+	8,  // 89: trstctl.signing.v1.SignerService.GenerateKey:output_type -> trstctl.signing.v1.GenerateKeyResponse
+	10, // 90: trstctl.signing.v1.SignerService.GetPublicKey:output_type -> trstctl.signing.v1.GetPublicKeyResponse
+	12, // 91: trstctl.signing.v1.SignerService.Sign:output_type -> trstctl.signing.v1.SignResponse
+	14, // 92: trstctl.signing.v1.SignerService.SignArtifact:output_type -> trstctl.signing.v1.SignArtifactResponse
+	16, // 93: trstctl.signing.v1.SignerService.VerifyOperation:output_type -> trstctl.signing.v1.OperationResponse
+	18, // 94: trstctl.signing.v1.SignerService.GatedDestroy:output_type -> trstctl.signing.v1.GatedDestroyResponse
+	20, // 95: trstctl.signing.v1.SignerService.GatedDestroyStream:output_type -> trstctl.signing.v1.GatedDestroyStreamResponse
+	22, // 96: trstctl.signing.v1.SignerService.DestroyKey:output_type -> trstctl.signing.v1.DestroyKeyResponse
+	24, // 97: trstctl.signing.v1.SignerService.ManageKey:output_type -> trstctl.signing.v1.ManageKeyResponse
+	26, // 98: trstctl.signing.v1.SignerService.SignManagedKey:output_type -> trstctl.signing.v1.SignManagedKeyResponse
+	28, // 99: trstctl.signing.v1.SignerService.Health:output_type -> trstctl.signing.v1.HealthResponse
+	31, // 100: trstctl.signing.v1.SignerService.MintSuccessor:output_type -> trstctl.signing.v1.MintSuccessorResponse
+	33, // 101: trstctl.signing.v1.SignerService.MintPairedKEM:output_type -> trstctl.signing.v1.MintPairedKEMResponse
+	35, // 102: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:output_type -> trstctl.signing.v1.PrepareRecoverySuccessorResponse
+	37, // 103: trstctl.signing.v1.SignerService.MintRecovery:output_type -> trstctl.signing.v1.MintRecoveryResponse
+	39, // 104: trstctl.signing.v1.SignerService.ApplyDelegation:output_type -> trstctl.signing.v1.ApplyDelegationResponse
+	41, // 105: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:output_type -> trstctl.signing.v1.GenerateSuccessorKEMResponse
+	43, // 106: trstctl.signing.v1.SignerService.Decapsulate:output_type -> trstctl.signing.v1.DecapsulateResponse
+	45, // 107: trstctl.signing.v1.SignerService.RewrapKEMDataKey:output_type -> trstctl.signing.v1.RewrapKEMDataKeyResponse
+	47, // 108: trstctl.signing.v1.SignerService.VerifyKEMDataKey:output_type -> trstctl.signing.v1.VerifyKEMDataKeyResponse
+	49, // 109: trstctl.signing.v1.SignerService.ZeroizeKey:output_type -> trstctl.signing.v1.ZeroizeKeyResponse
+	51, // 110: trstctl.signing.v1.SignerService.GatedIssue:output_type -> trstctl.signing.v1.GatedIssueResponse
+	53, // 111: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:output_type -> trstctl.signing.v1.ProvisionAgentRootAnchorResponse
+	55, // 112: trstctl.signing.v1.SignerService.GetAgentRootAnchor:output_type -> trstctl.signing.v1.GetAgentRootAnchorResponse
+	57, // 113: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:output_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
+	59, // 114: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:output_type -> trstctl.signing.v1.GetAgentReachabilityKeyResponse
+	61, // 115: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:output_type -> trstctl.signing.v1.ProvisionAgentAttestorResponse
+	63, // 116: trstctl.signing.v1.SignerService.GetAgentAttestor:output_type -> trstctl.signing.v1.GetAgentAttestorResponse
+	65, // 117: trstctl.signing.v1.SignerService.GetAgentIssuingCA:output_type -> trstctl.signing.v1.GetAgentIssuingCAResponse
+	67, // 118: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:output_type -> trstctl.signing.v1.CreateTenantDomainKEKResponse
+	69, // 119: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:output_type -> trstctl.signing.v1.OpenTenantDomainKEKResponse
+	71, // 120: trstctl.signing.v1.SignerService.WrapTenantDataKey:output_type -> trstctl.signing.v1.WrapTenantDataKeyResponse
+	73, // 121: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:output_type -> trstctl.signing.v1.UnwrapTenantDataKeyResponse
+	75, // 122: trstctl.signing.v1.SignerService.RevokeKey:output_type -> trstctl.signing.v1.RevokeKeyResponse
+	77, // 123: trstctl.signing.v1.SignerService.PrepareKeyImport:output_type -> trstctl.signing.v1.PrepareKeyImportResponse
+	79, // 124: trstctl.signing.v1.SignerService.ImportWrappedKey:output_type -> trstctl.signing.v1.ImportWrappedKeyResponse
+	82, // 125: trstctl.signing.v1.SignerService.PrepareKeyImportV2:output_type -> trstctl.signing.v1.PrepareKeyImportV2Response
+	84, // 126: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:output_type -> trstctl.signing.v1.ImportWrappedKeyV2Response
+	86, // 127: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:output_type -> trstctl.signing.v1.AttestPCASSuccessorKeyResponse
+	89, // 128: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:output_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
+	91, // 129: trstctl.signing.v1.SignerService.GetTenantSignReceipt:output_type -> trstctl.signing.v1.GetTenantSignReceiptResponse
+	89, // [89:130] is the sub-list for method output_type
+	48, // [48:89] is the sub-list for method input_type
 	48, // [48:48] is the sub-list for extension type_name
 	48, // [48:48] is the sub-list for extension extendee
 	0,  // [0:48] is the sub-list for field type_name
@@ -6691,7 +6799,7 @@ func file_internal_signing_proto_signer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_signing_proto_signer_proto_rawDesc), len(file_internal_signing_proto_signer_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   84,
+			NumMessages:   86,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

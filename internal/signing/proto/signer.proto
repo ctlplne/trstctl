@@ -218,6 +218,13 @@ service SignerService {
   // the predecessor co-signature must verify over that commitment, and the key
   // held there must be the commitment's successor key. Returns the signature only.
   rpc SignPCASWorkloadHeldSuccessor(SignPCASWorkloadHeldSuccessorRequest) returns (SignPCASWorkloadHeldSuccessorResponse);
+
+  // Return the receipt the signer kept for a signature it made with a tenant's
+  // approval: the approval itself and the signing tuple it covers. The receipt
+  // is public; a host that pins the tenant's approver key checks it against a
+  // certificate before installing it. NOT_FOUND when the signer made no such
+  // signature for that tenant.
+  rpc GetTenantSignReceipt(GetTenantSignReceiptRequest) returns (GetTenantSignReceiptResponse);
 }
 
 // Algorithm mirrors internal/crypto.Algorithm. Proprietary algorithms use
@@ -981,4 +988,15 @@ message SignPCASWorkloadHeldSuccessorRequest {
 
 message SignPCASWorkloadHeldSuccessorResponse {
   bytes signature = 1;
+}
+
+message GetTenantSignReceiptRequest {
+  string tenant_id = 1;
+  // digest is the exact digest the signature was made over.
+  bytes digest = 2;
+}
+
+message GetTenantSignReceiptResponse {
+  // receipt is the encoded internal/crypto.TenantSignReceipt.
+  bytes receipt = 1;
 }

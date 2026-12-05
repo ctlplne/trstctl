@@ -252,6 +252,9 @@ func currentAgentContract() agentContract {
 			"DecoyOpen":           {Fields: jsonFieldsOf(DecoyOpen{})},
 			"DecoyReportRequest":  {Fields: jsonFieldsOf(DecoyReportRequest{})},
 			"DecoyReportResponse": {Fields: jsonFieldsOf(DecoyReportResponse{})},
+			// A certificate up, the tenant's signed approval of it down.
+			"TenantSignReceiptRequest":  {Fields: jsonFieldsOf(TenantSignReceiptRequest{})},
+			"TenantSignReceiptResponse": {Fields: jsonFieldsOf(TenantSignReceiptResponse{})},
 		},
 	}
 }
@@ -280,6 +283,8 @@ func methodMessageTypes(method string) struct{ request, response string } {
 		return struct{ request, response string }{"EdgeRenewalRequest", "EdgeRenewalResponse"}
 	case methodReportDecoys:
 		return struct{ request, response string }{"DecoyReportRequest", "DecoyReportResponse"}
+	case methodFetchTenantSignReceipt:
+		return struct{ request, response string }{"TenantSignReceiptRequest", "TenantSignReceiptResponse"}
 	default:
 		return struct{ request, response string }{"", ""}
 	}

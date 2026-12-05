@@ -357,8 +357,8 @@ type runSigner struct {
 	// tenantApproval reaches each tenant's own sign approver (zero-trust
 	// operator mode); nil when no command is configured.
 	tenantApproval signing.TenantApprovalProvider
-	topology      string
-	close         func()
+	topology       string
+	close          func()
 }
 
 func (r runSigner) Close() {

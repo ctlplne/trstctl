@@ -59,6 +59,14 @@ type CertificateTrustConfig struct {
 	AllowedDNSNames    []string
 	AllowedIPRanges    []string
 	AllowedURIPrefixes []string
+	// ApprovalTenantID and ApproverKeysPEM, when set, make the host install a
+	// certificate only with a receipt showing that tenant's own sign approver
+	// approved that exact certificate.
+	ApprovalTenantID string
+	ApproverKeysPEM  []byte
+	// FetchReceipt asks the control plane for the receipt of a certificate.
+	// The answer is untrusted; it is verified against ApproverKeysPEM.
+	FetchReceipt func(ctx context.Context, leafPEM []byte) ([]byte, error)
 }
 
 type LocalOpsConfig struct {

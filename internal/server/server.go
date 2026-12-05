@@ -3023,6 +3023,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		controlPlaneServerName:    s.agentChannelServerName,
 		withholdGatewayUpgrade:    s.pamWithholdGatewayUpgrade(),
 		signGatewayServerCSR:      s.signGatewayServerCSR,
+		tenantSignReceipt:         s.tenantSignReceiptLookup(),
 		signGatewaySSHKey:         s.pamSignGatewaySSHKey(),
 		storeRecordingChunk:       s.pamStoreRecordingChunk(),
 		evaluatePAMCommand:        s.pamEvaluateCommand(),

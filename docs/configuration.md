@@ -5741,6 +5741,12 @@ which CA it trusts. A profile whose rule cannot be enforced (an unreadable roots
 file, a root that is not a CA certificate, no allowed name at all) stops the agent
 at startup.
 
+`certificate_trust` may also carry `tenant_approval`, with the tenant's ID
+(`tenant_id`) and the absolute path of its sign approver public keys
+(`approver_keys_file`). The agent then installs a certificate only with a receipt
+showing that approver approved that exact certificate. See
+[When someone else runs your control plane](custody.md#when-someone-else-runs-your-control-plane).
+
 For host connector execution, `trstctl-agent --host-exec-profile <file>` also
 initializes an encrypted two-generation predecessor ledger. Set
 `--host-rollback-dir <absolute-directory>` to choose its durable location; when

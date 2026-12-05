@@ -134,6 +134,10 @@ type Server struct {
 	// construction and never changed, so it needs no lock.
 	tenantApprovers    TenantApprovers
 	tenantApprovalSeen *tenantApprovalNonces
+	// tenantReceiptStore keeps the receipt of every signature a tenant's
+	// approval let through. Built on first use, after the keystore is known.
+	tenantReceiptOnce  sync.Once
+	tenantReceiptStore *tenantReceipts
 
 	// signGate, when non-nil, is called inside Sign while it holds its in-flight
 	// bulkhead slot. It is a test-only seam (set via export_test.go) used to make
@@ -467,7 +471,11 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 	// this exact object. The dual-control token above is the operator's; this
 	// one only the tenant can make.
 	if s.tenantApprovalBound(held.constraints) {
-		if err := s.enforceTenantApproval(ctx, held.constraints.ownerTenantID, req); err != nil {
+		approval, err := s.enforceTenantApproval(ctx, held.constraints.ownerTenantID, req)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.keepTenantSignReceipt(held.constraints.ownerTenantID, req, approval); err != nil {
 			return nil, err
 		}
 	}

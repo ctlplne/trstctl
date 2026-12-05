@@ -211,3 +211,56 @@ func TestLoadTenantApproversRefusesAnythingButTenantPEMFiles(t *testing.T) {
 		}
 	}
 }
+
+// Every certificate a tenant-approved CA key signs leaves a receipt in the
+// signer: the tenant's approval of that exact certificate. A certificate the
+// same key would sign without an approval gets none.
+func TestTenantApprovedCertificateLeavesAReceipt(t *testing.T) {
+	authz := dualControlAuthorizer(t)
+	approver := newTenantApprover(t)
+	approvers := []crypto.PublicKey{approver.key.Public()}
+	client := serveWithApprovers(t, authz, signing.TenantApprovers{approvalTenant: approvers})
+	defer func() { _ = client.Close() }()
+	client.SetTenantApprovalProvider(approver)
+	ctx := context.Background()
+
+	ca, err := client.GenerateOwnedDualControlCAKeyHandle(ctx, approvalTenant, crypto.ECDSAP256, "tenant-ca-receipts", authz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caDER, err := crypto.SelfSignedCACert(ca, "tenant root", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leafKey.Destroy()
+	csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: "db.corp.example.test"}, leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPEM, err := crypto.SignServerCertFromCSR(caDER, ca, csr, []string{"db.corp.example.test"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digest, err := crypto.CertificateSignedDigest(leafPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, found, err := client.TenantSignReceipt(ctx, approvalTenant, digest)
+	if err != nil || !found {
+		t.Fatalf("receipt for an approved certificate: found=%v err=%v", found, err)
+	}
+	if err := crypto.VerifyTenantSignReceipt(approvers, approvalTenant, leafPEM, receipt); err != nil {
+		t.Fatalf("the signer's receipt does not prove the tenant's approval: %v", err)
+	}
+	if _, found, err := client.TenantSignReceipt(ctx, otherTenant, digest); err != nil || found {
+		t.Fatalf("another tenant's receipt lookup: found=%v err=%v", found, err)
+	}
+	if _, found, err := client.TenantSignReceipt(ctx, approvalTenant, digestOf(t, "never signed")); err != nil || found {
+		t.Fatalf("receipt for a digest never signed: found=%v err=%v", found, err)
+	}
+}

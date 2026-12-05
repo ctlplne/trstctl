@@ -63,6 +63,13 @@ func relayLoopFor(o agentOptions, a *agent.Agent, conn *grpc.ClientConn) (*time.
 			fmt.Fprintln(os.Stderr, "trstctl-agent: file and reload deploys will not be claimed on this host")
 		} else {
 			hostProfile = loaded
+			if trust := hostProfile.CertificateTrust; trust != nil && len(trust.ApproverKeysPEM) != 0 {
+				// The host demands the tenant's own approval of each certificate.
+				// The receipt is fetched over the agent channel and verified
+				// against the approver key in the host's own file.
+				receipts := transport.NewAgentClient(conn, transport.WithAgentVersion(buildinfo.Version()))
+				trust.FetchReceipt = receipts.FetchTenantSignReceipt
+			}
 			fmt.Printf("trstctl-agent: host exec profile loaded (%d allowed roots, %d permitted commands, %d Kubernetes namespaces)\n",
 				len(hostProfile.AllowedRoots), len(hostProfile.Actions), len(hostProfile.KubernetesSecretNamespaces))
 		}

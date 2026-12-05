@@ -311,6 +311,9 @@ type agentService struct {
 	// job from it while it owns live sessions; nil when PAM is not served.
 	withholdGatewayUpgrade func(ctx context.Context, tenantID, agentID string) bool
 	signGatewayServerCSR   func(csr []byte, hosts, uris []string, ttl time.Duration) ([]byte, error)
+	// tenantSignReceipt asks the signer for the receipt of a signature made
+	// with a tenant's approval (zero-trust operator mode); nil with no signer.
+	tenantSignReceipt func(ctx context.Context, tenantID string, digest []byte) ([]byte, bool, error)
 	// signGatewaySSHKey certifies a gateway's per-session SSH key for a
 	// session job it holds (A254 part 2).
 	signGatewaySSHKey func(ctx context.Context, tenantID, agentID string, payload, publicKey []byte) ([]byte, time.Time, error)

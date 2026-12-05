@@ -137,36 +137,37 @@ func (s *Server) tenantApprovalBound(kc keyConstraints) bool {
 }
 
 // enforceTenantApproval is called by Sign for a tenant-approval-bound key,
-// after the dual-control check. Both must pass.
-func (s *Server) enforceTenantApproval(ctx context.Context, tenantID string, req *signerpb.SignRequest) error {
+// after the dual-control check. Both must pass. It returns the approval it
+// honored, which becomes the signature's receipt.
+func (s *Server) enforceTenantApproval(ctx context.Context, tenantID string, req *signerpb.SignRequest) ([]byte, error) {
 	var approval []byte
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		values := md.Get(mdTenantApproval)
 		if len(values) > 1 {
-			return status.Error(codes.InvalidArgument, "more than one tenant approval was presented")
+			return nil, status.Error(codes.InvalidArgument, "more than one tenant approval was presented")
 		}
 		if len(values) == 1 {
 			approval = []byte(values[0])
 		}
 	}
 	if len(approval) == 0 {
-		return status.Error(codes.PermissionDenied,
+		return nil, status.Error(codes.PermissionDenied,
 			"this key signs only with its tenant's approval; none was presented")
 	}
 	now := time.Now()
 	nonce, notAfter, err := crypto.VerifyTenantSignApproval(s.tenantApprovers[tenantID], tenantID, intentFor(req), approval, now)
 	if err != nil {
-		return status.Error(codes.PermissionDenied,
+		return nil, status.Error(codes.PermissionDenied,
 			"the tenant approval is not valid for this signing request")
 	}
 	fresh, err := s.tenantApprovalSeen.use(nonce, notAfter, now)
 	if err != nil {
-		return status.Error(codes.ResourceExhausted, err.Error())
+		return nil, status.Error(codes.ResourceExhausted, err.Error())
 	}
 	if !fresh {
-		return status.Error(codes.PermissionDenied, "the tenant approval was already used")
+		return nil, status.Error(codes.PermissionDenied, "the tenant approval was already used")
 	}
-	return nil
+	return approval, nil
 }
 
 // lookupSigningInside is lookupSigning for a signature the signer makes

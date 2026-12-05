@@ -70,6 +70,7 @@ const (
 	SignerService_ImportWrappedKeyV2_FullMethodName            = "/trstctl.signing.v1.SignerService/ImportWrappedKeyV2"
 	SignerService_AttestPCASSuccessorKey_FullMethodName        = "/trstctl.signing.v1.SignerService/AttestPCASSuccessorKey"
 	SignerService_SignPCASWorkloadHeldSuccessor_FullMethodName = "/trstctl.signing.v1.SignerService/SignPCASWorkloadHeldSuccessor"
+	SignerService_GetTenantSignReceipt_FullMethodName          = "/trstctl.signing.v1.SignerService/GetTenantSignReceipt"
 )
 
 // SignerServiceClient is the client API for SignerService service.
@@ -251,6 +252,12 @@ type SignerServiceClient interface {
 	// the predecessor co-signature must verify over that commitment, and the key
 	// held there must be the commitment's successor key. Returns the signature only.
 	SignPCASWorkloadHeldSuccessor(ctx context.Context, in *SignPCASWorkloadHeldSuccessorRequest, opts ...grpc.CallOption) (*SignPCASWorkloadHeldSuccessorResponse, error)
+	// Return the receipt the signer kept for a signature it made with a tenant's
+	// approval: the approval itself and the signing tuple it covers. The receipt
+	// is public; a host that pins the tenant's approver key checks it against a
+	// certificate before installing it. NOT_FOUND when the signer made no such
+	// signature for that tenant.
+	GetTenantSignReceipt(ctx context.Context, in *GetTenantSignReceiptRequest, opts ...grpc.CallOption) (*GetTenantSignReceiptResponse, error)
 }
 
 type signerServiceClient struct {
@@ -664,6 +671,16 @@ func (c *signerServiceClient) SignPCASWorkloadHeldSuccessor(ctx context.Context,
 	return out, nil
 }
 
+func (c *signerServiceClient) GetTenantSignReceipt(ctx context.Context, in *GetTenantSignReceiptRequest, opts ...grpc.CallOption) (*GetTenantSignReceiptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTenantSignReceiptResponse)
+	err := c.cc.Invoke(ctx, SignerService_GetTenantSignReceipt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SignerServiceServer is the server API for SignerService service.
 // All implementations must embed UnimplementedSignerServiceServer
 // for forward compatibility.
@@ -843,6 +860,12 @@ type SignerServiceServer interface {
 	// the predecessor co-signature must verify over that commitment, and the key
 	// held there must be the commitment's successor key. Returns the signature only.
 	SignPCASWorkloadHeldSuccessor(context.Context, *SignPCASWorkloadHeldSuccessorRequest) (*SignPCASWorkloadHeldSuccessorResponse, error)
+	// Return the receipt the signer kept for a signature it made with a tenant's
+	// approval: the approval itself and the signing tuple it covers. The receipt
+	// is public; a host that pins the tenant's approver key checks it against a
+	// certificate before installing it. NOT_FOUND when the signer made no such
+	// signature for that tenant.
+	GetTenantSignReceipt(context.Context, *GetTenantSignReceiptRequest) (*GetTenantSignReceiptResponse, error)
 	mustEmbedUnimplementedSignerServiceServer()
 }
 
@@ -972,6 +995,9 @@ func (UnimplementedSignerServiceServer) AttestPCASSuccessorKey(context.Context, 
 }
 func (UnimplementedSignerServiceServer) SignPCASWorkloadHeldSuccessor(context.Context, *SignPCASWorkloadHeldSuccessorRequest) (*SignPCASWorkloadHeldSuccessorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignPCASWorkloadHeldSuccessor not implemented")
+}
+func (UnimplementedSignerServiceServer) GetTenantSignReceipt(context.Context, *GetTenantSignReceiptRequest) (*GetTenantSignReceiptResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTenantSignReceipt not implemented")
 }
 func (UnimplementedSignerServiceServer) mustEmbedUnimplementedSignerServiceServer() {}
 func (UnimplementedSignerServiceServer) testEmbeddedByValue()                       {}
@@ -1703,6 +1729,24 @@ func _SignerService_SignPCASWorkloadHeldSuccessor_Handler(srv interface{}, ctx c
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SignerService_GetTenantSignReceipt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTenantSignReceiptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SignerServiceServer).GetTenantSignReceipt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SignerService_GetTenantSignReceipt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SignerServiceServer).GetTenantSignReceipt(ctx, req.(*GetTenantSignReceiptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SignerService_ServiceDesc is the grpc.ServiceDesc for SignerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1865,6 +1909,10 @@ var SignerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SignPCASWorkloadHeldSuccessor",
 			Handler:    _SignerService_SignPCASWorkloadHeldSuccessor_Handler,
+		},
+		{
+			MethodName: "GetTenantSignReceipt",
+			Handler:    _SignerService_GetTenantSignReceipt_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

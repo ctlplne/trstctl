@@ -996,6 +996,24 @@
         }
       ]
     },
+    "TenantSignReceiptRequest": {
+      "fields": [
+        {
+          "go_type": "bytes_base64",
+          "name": "certificate_pem",
+          "presence": "required"
+        }
+      ]
+    },
+    "TenantSignReceiptResponse": {
+      "fields": [
+        {
+          "go_type": "bytes_base64",
+          "name": "receipt",
+          "presence": "optional"
+        }
+      ]
+    },
     "WorkloadJWTSVID": {
       "fields": [
         {
@@ -1157,6 +1175,12 @@
         "name": "ReportDecoys",
         "request": "DecoyReportRequest",
         "response": "DecoyReportResponse"
+      },
+      {
+        "full_method": "/trstctl.agent.v1.AgentService/FetchTenantSignReceipt",
+        "name": "FetchTenantSignReceipt",
+        "request": "TenantSignReceiptRequest",
+        "response": "TenantSignReceiptResponse"
       }
     ],
     "name": "trstctl.agent.v1.AgentService"

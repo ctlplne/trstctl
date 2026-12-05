@@ -101,6 +101,20 @@ func tenantSignApproverAlgorithm(algorithm Algorithm) bool {
 // caller can refuse a second use until the approval has expired. It does not
 // track nonces itself.
 func VerifyTenantSignApproval(approvers []PublicKey, tenantID string, intent SignIntent, approval []byte, now time.Time) (nonce []byte, notAfter time.Time, err error) {
+	nonce, notAfter, err = verifyTenantSignApprovalSignature(approvers, tenantID, intent, approval)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !now.Before(notAfter) || notAfter.Sub(now) > TenantSignApprovalMaxLifetime {
+		return nil, time.Time{}, ErrTenantSignApproval
+	}
+	return nonce, notAfter, nil
+}
+
+// verifyTenantSignApprovalSignature checks everything about an approval but
+// its freshness: the form, and that a pinned approver signed it over this
+// tenant and intent.
+func verifyTenantSignApprovalSignature(approvers []PublicKey, tenantID string, intent SignIntent, approval []byte) (nonce []byte, notAfter time.Time, err error) {
 	if len(approvers) == 0 || tenantID == "" {
 		return nil, time.Time{}, ErrTenantSignApproval
 	}
@@ -113,9 +127,6 @@ func VerifyTenantSignApproval(approvers []PublicKey, tenantID string, intent Sig
 		return nil, time.Time{}, ErrTenantSignApproval
 	}
 	notAfter = time.Unix(int64(rawWhen), 0) // #nosec G115 -- bounded above (CWE-190)
-	if !now.Before(notAfter) || notAfter.Sub(now) > TenantSignApprovalMaxLifetime {
-		return nil, time.Time{}, ErrTenantSignApproval
-	}
 	nonce = append([]byte(nil), approval[9:tenantSignApprovalHeaderSize]...)
 	signature := approval[tenantSignApprovalHeaderSize:]
 	message := tenantSignApprovalMessage(tenantID, intent, notAfter.Unix(), nonce)
