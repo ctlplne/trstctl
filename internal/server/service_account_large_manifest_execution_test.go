@@ -19,7 +19,16 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// This test drives 6,656 native effects one at a time. Under the race detector
+// a CI runner completes about one effect every two seconds, so the 1,536
+// preflights cannot finish inside the product's 15-minute review window (CI
+// runs through 47509866194). CI runs it uninstrumented in its own lane (make
+// test-large-manifest); the race slices cover the same execution path at
+// small size and the large review without execution.
 func TestServedLargeSealedManifestExecutesEveryDependentA267(t *testing.T) {
+	if raceDetectorOn {
+		t.Skip("runs uninstrumented: make test-large-manifest")
+	}
 	servedDependentRotationScenario(t, nil, false, dependentRotationOptions{ManifestLargeReview: true, ManifestExecution: true})
 }
 func largeDependentSuccessReport(step servicedependents.RotationStep) servicedependents.StepReport {
@@ -78,7 +87,8 @@ func servedLargeDependentExecution(t *testing.T, h, second *roleHarness, token, 
 	ranks := map[string]int{servicedependents.Preflight: 0, servicedependents.Stop: 1, servicedependents.Update: 2, servicedependents.Start: 3, servicedependents.Probe: 4}
 	lastRank := -1
 	lastOrdinal := int64(-1)
-	deadline := time.Now().Add(18 * time.Minute)
+	// The lane allows 35 minutes; the review window still bounds the preflights.
+	deadline := time.Now().Add(30 * time.Minute)
 	var final store.SecretStaticRotationCommand
 	for time.Now().Before(deadline) {
 		command, err := h.store.GetSecretStaticRotationCommand(ctx, h.tenant, queued.Rotation.CommandID)

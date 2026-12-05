@@ -114,6 +114,7 @@ var branchProtectionUmbrellaLanes = map[string]string{
 	"p9-windows-signtool":         ciUmbrellaCheck,
 	"x5-session-observer":         ciUmbrellaCheck,
 	"a266-scale-smoke":            ciUmbrellaCheck,
+	"a267-large-manifest":         ciUmbrellaCheck,
 	"a271-device-labs":            ciUmbrellaCheck,
 	"dod-census":                  dodUmbrellaCheck,
 	"dod-selftests":               dodUmbrellaCheck,

@@ -77,6 +77,7 @@ LIVE_PERF_SLO_TEST := ^TestPerfLiveMutationHotPathsMeetSLOFromFreshStack$$
 SERVER_IMPORT := $(MODULE)/internal/server
 SERVER_ROTATION_CURSOR_TEST := ^TestServedScheduledRotationFairCursorReachesRow501AcrossRestartAUD111AUD113$$
 SERVER_COMPLEMENTARY_TIMEOUT := 60m
+SERVER_LARGE_MANIFEST_TEST := ^TestServedLargeSealedManifestExecutesEveryDependentA267$$
 
 GOLANGCI_LINT_VERSION ?= v2.12.2
 ACTIONLINT_VERSION ?= v1.7.7
@@ -284,6 +285,16 @@ test-server: ## internal/server census slice SERVER_SLICE of SERVER_SLICES (race
 .PHONY: server-test-binary
 server-test-binary: ## Build the internal/server race + coverage test binary the CI server slices share
 	@$(GO) test -c -race -covermode=atomic -coverpkg=$(GO_COVER_PACKAGES) -o $(SERVER_TEST_BINARY_OUT) ./internal/server
+
+.PHONY: test-large-manifest
+test-large-manifest: ## The 1,536-dependent sealed rotation, uninstrumented (too slow for its review window under -race)
+	@echo ">> go test internal/server large sealed manifest execution (uninstrumented)"
+	@log="$${TMPDIR:-/tmp}/trstctl-large-manifest.log"; status=0; \
+	$(GO) test -count=1 -p=1 -run '$(SERVER_LARGE_MANIFEST_TEST)' -timeout=35m -v ./internal/server > "$$log" 2>&1 || status=$$?; \
+	grep -E '^(--- |ok|FAIL|PASS)|A267_LARGE' "$$log"; \
+	if [ $$status -ne 0 ] || ! grep -q -- '^--- PASS: TestServedLargeSealedManifestExecutesEveryDependentA267' "$$log"; then \
+		echo "FAIL: the large sealed manifest test did not pass (exit $$status); last output:"; tail -n 200 "$$log"; exit 1; \
+	fi
 
 .PHONY: test-extra
 test-extra: ## The internal/server row-501 fairness shard and the live perf correctness lane (race + coverage)
