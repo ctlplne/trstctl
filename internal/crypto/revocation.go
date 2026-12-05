@@ -482,10 +482,17 @@ func CreateCRLWithOptions(caCertDER []byte, caSigner DigestSigner, revoked []Rev
 		if !ok {
 			return nil, fmt.Errorf("crypto: invalid revoked serial %q", r.Serial)
 		}
+		reason := r.Reason
+		if reason == ValidRevocationReasons[RevocationReasonRemoveFromCRL] && opts.DeltaBaseNumber <= 0 {
+			// C0470: removeFromCRL belongs only in a delta CRL. A full CRL that
+			// carried it would list a serial some consumers read as not revoked,
+			// so a recorded code 8 is published as a revocation with no reason.
+			reason = 0
+		}
 		entries = append(entries, x509.RevocationListEntry{
 			SerialNumber:   serial,
 			RevocationTime: r.RevokedAt.UTC(),
-			ReasonCode:     r.Reason,
+			ReasonCode:     reason,
 		})
 	}
 	extra, err := crlExtraExtensions(opts)
