@@ -347,7 +347,7 @@ func ntlmClaims(account, pinnedDomain string) (auth.Claims, bool) {
 	if domain != "" {
 		subject = user + "@" + domain
 	}
-	return auth.Claims{Subject: subject, Issuer: domain, IssuedAt: time.Now().Unix()}, true
+	return auth.Claims{Subject: subject, Issuer: domain, Method: "ntlm", IssuedAt: time.Now().Unix()}, true
 }
 
 func buildNTLMAuthConfig(n config.NTLM, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*api.AuthConfig, error) {

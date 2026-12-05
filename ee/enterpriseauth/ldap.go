@@ -128,6 +128,7 @@ func (v LDAPVerifier) Verify(ctx context.Context, username string, password []by
 		Subject: userDN,
 		Email:   email,
 		Issuer:  "ldap:" + v.URL,
+		Method:  "ldap",
 		Groups:  groups,
 	}, nil
 }

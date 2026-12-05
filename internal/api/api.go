@@ -2104,11 +2104,16 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 func (a *API) sessionRoleNames(ctx context.Context, sess auth.Session) ([]string, error) {
 	roleNames := append([]string(nil), sess.Roles...)
 	if a.store != nil && sess.TenantID != "" && sess.Subject != "" {
-		roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, sess.TenantID, sess.Subject)
+		roles, status, bound, found, pending, err := a.store.MemberSessionAuthorityWithSource(ctx, sess.TenantID, sess.Subject)
 		if err != nil {
 			return nil, err
 		}
 		if pending || status == "offboarded" {
+			return nil, nil
+		}
+		if found && bound != "" && sess.Source != "" && sess.Source != bound {
+			// C0065: the member record belongs to another login source's
+			// identity. This session holds no access under its name.
 			return nil, nil
 		}
 		if found {

@@ -2539,6 +2539,23 @@ func (o *Orchestrator) UpsertSCIMTenantMember(ctx context.Context, tenantID stri
 	return o.upsertTenantMember(ctx, tenantID, member, true, nil)
 }
 
+// BindMemberLoginSource records that a member record is bound to the browser
+// login source of a sign-in (C0065). previous is the source it moves from when
+// that method is no longer enabled, else empty. The person signing in is the
+// event's actor.
+func (o *Orchestrator) BindMemberLoginSource(ctx context.Context, tenantID, subject, source, previous string) error {
+	if subject == "" || !store.ValidMemberLoginSource(source) || (previous != "" && !store.ValidMemberLoginSource(previous)) {
+		return errors.New("orchestrator: invalid member login source")
+	}
+	payload, err := json.Marshal(projections.TenantMemberLoginSourceBound{Subject: subject, Source: source, Previous: previous})
+	if err != nil {
+		return err
+	}
+	_, err = o.emit(events.ContextWithActor(ctx, events.Actor{Subject: subject}),
+		projections.EventTenantMemberLoginSourceBound, tenantID, payload)
+	return err
+}
+
 func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, member store.TenantMember, scimOnly bool, admit store.TenantMemberAdmission) (store.TenantMember, error) {
 	if member.Source == "" {
 		member.Source = "manual"

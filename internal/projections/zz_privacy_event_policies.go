@@ -1048,6 +1048,9 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventLDAPWritebackRecorded, 1}:                              ldapWriteback,
 		{EventTenantMemberUpserted, TenantMemberSCIMSchemaVersion}:   tenantMemberSCIM,
 		{EventTenantMemberOffboarded, TenantMemberSCIMSchemaVersion}: tenantMemberOffboardSCIM,
+		{EventTenantMemberLoginSourceBound, 1}: privacyRules(
+			privacyRule("/subject", exact), privacyRule("/source", opaque), privacyRule("/previous", opaque),
+		),
 		{EventTenantMemberOffboarded, 1}: privacyRules(
 			privacyRule("/subject", exact), privacyRule("/reason", clear),
 			privacyRule("/offboarded_by", exact), privacyRule("/revoked_token_count", opaque),
@@ -1864,6 +1867,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventIdentityCreated, 1}:                                                            privacyPayloadShape[IdentityCreated](),
 		{EventTenantMemberUpserted, TenantMemberSCIMSchemaVersion}:                           privacyPayloadShape[TenantMemberUpserted](),
 		{EventTenantMemberOffboarded, TenantMemberSCIMSchemaVersion}:                         privacyPayloadShape[TenantMemberOffboarded](),
+		{EventTenantMemberLoginSourceBound, 1}:                                               privacyPayloadShape[TenantMemberLoginSourceBound](),
 		{EventTenantMemberUpserted, 1}:                                                       privacyPayloadShape[privacyTenantMemberUpsertedV1](),
 		{EventProviderAccessPolicySet, 1}:                                                    privacyPayloadShape[ProviderAccessPolicySet](),
 		{EventProviderAccessConsented, 1}:                                                    privacyPayloadShape[ProviderAccessConsented](),

@@ -384,23 +384,34 @@ func (s *Store) ListPendingTenantMemberUpsertCommands(ctx context.Context, tenan
 // MemberSessionAuthority is a single RLS snapshot of projected roles and the
 // pending command fence. A failed read is never interpreted as sign-in roles.
 func (s *Store) MemberSessionAuthority(ctx context.Context, tenantID, subject string) ([]string, string, bool, bool, error) {
+	roles, status, _, found, pending, err := s.MemberSessionAuthorityWithSource(ctx, tenantID, subject)
+	return roles, status, found, pending, err
+}
+
+// MemberSessionAuthorityWithSource also returns the browser login source the
+// member record is bound to, or "" while it is unbound (C0065).
+func (s *Store) MemberSessionAuthorityWithSource(ctx context.Context, tenantID, subject string) ([]string, string, string, bool, bool, error) {
 	var roles []string
-	var status *string
+	var status, source *string
 	var pending bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT m.roles, m.status,
+		return tx.QueryRow(ctx, `SELECT m.roles, m.status, m.login_source,
 		 EXISTS (SELECT 1 FROM tenant_member_upsert_commands AS c
 		         WHERE c.tenant_id = $1 AND c.subject_ref = $3 AND c.status = 'pending')
 		 FROM (SELECT 1) AS seed
-		 LEFT JOIN LATERAL (SELECT roles, status FROM tenant_members
+		 LEFT JOIN LATERAL (SELECT roles, status, login_source FROM tenant_members
 		                    WHERE tenant_id = $1 AND subject = $2) AS m ON true`,
-			tenantID, subject, privacy.SubjectRef(tenantID, subject)).Scan(&roles, &status, &pending)
+			tenantID, subject, privacy.SubjectRef(tenantID, subject)).Scan(&roles, &status, &source, &pending)
 	})
 	if err != nil {
-		return nil, "", false, false, err
+		return nil, "", "", false, false, err
 	}
 	if status == nil {
-		return nil, "", false, pending, nil
+		return nil, "", "", false, pending, nil
 	}
-	return roles, *status, true, pending, nil
+	bound := ""
+	if source != nil {
+		bound = *source
+	}
+	return roles, *status, bound, true, pending, nil
 }

@@ -31,10 +31,14 @@ type Claims struct {
 	SAMLAssertionID string
 	Email           string
 	Issuer          string
-	Audience        string
-	Nonce           string
-	ExpiresAt       int64
-	IssuedAt        int64
+	// Method is the browser login method that verified these claims: "oidc",
+	// "saml", "ldap", "kerberos" or "ntlm" (C0065). LoginSource maps it to
+	// the source a member record is bound to.
+	Method    string
+	Audience  string
+	Nonce     string
+	ExpiresAt int64
+	IssuedAt  int64
 	// Tenant is the value of the verifier's configured tenant claim
 	// (OIDCVerifier.TenantClaim), extracted from the id_token during Verify, or ""
 	// when no tenant claim is configured or the token does not carry it. It is the
@@ -156,7 +160,7 @@ func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
 		return Claims{}, ErrReservedSubject
 	}
 	out := Claims{
-		Subject: c.Sub, SID: c.SID, Email: c.Email, Issuer: c.Iss, Audience: v.ClientID,
+		Subject: c.Sub, SID: c.SID, Email: c.Email, Issuer: c.Iss, Audience: v.ClientID, Method: "oidc",
 		Nonce: c.Nonce, ExpiresAt: c.Exp, IssuedAt: c.Iat, AuthTime: c.AuthTime,
 	}
 	// Per-user → tenant mapping inputs (TENANT-004): extract the configured tenant /

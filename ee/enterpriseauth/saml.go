@@ -79,6 +79,7 @@ func (v SAMLVerifier) Verify(r *http.Request, possibleRequestIDs []string) (auth
 		Subject:          subject,
 		Email:            email,
 		Issuer:           assertion.Issuer,
+		Method:           "saml",
 		Tenant:           firstAttribute(assertion.Attributes, v.TenantClaim),
 		Groups:           attributeValues(assertion.Attributes, v.GroupsClaim),
 		SAMLNameID:       assertion.Subject,

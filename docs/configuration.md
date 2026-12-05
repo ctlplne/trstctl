@@ -2401,6 +2401,31 @@ A token minted through the API for a different subject is delegated: it works wi
 subject's scopes, but approval and denial routes refuse it (see
 [Policy & governance](features/policy-and-governance.md)).
 
+### One member record, one login method
+
+Subjects from every enabled browser login method (OIDC, SAML, LDAP, Kerberos,
+NTLM) share one namespace per tenant, and a member record's roles apply to
+whoever presents its subject. To keep a second method from inheriting a
+member's roles by issuing the same subject string, a member record is bound to
+the login method of the first sign-in for its subject (Kerberos and NTLM count
+as one method, the Windows directory):
+
+- A sign-in for that subject from another enabled method is refused with 403.
+- A session from another method that already exists receives none of the
+  record's access.
+- Offboarding clears the binding; after a rehire the next sign-in binds again.
+- If the bound method is no longer enabled, the record moves to the method
+  that signs in. To move people to a new identity provider, disable the old
+  method rather than running both.
+
+The binding is recorded as a `tenant.member.login_source_bound` event with the
+person as actor. A subject with no member record is not bound and holds only
+the roles its own method's tenant mapping gives it. Until a member's first
+sign-in the record is unbound, so with more than one method enabled, have
+members sign in before granting broad roles, and enable only methods whose
+identity source does not let users choose their own identifier. Startup warns
+when more than one method is enabled.
+
 ### Session roles
 
 A browser session starts with the roles of the tenant mapping that matched

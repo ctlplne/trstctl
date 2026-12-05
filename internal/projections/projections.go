@@ -331,6 +331,9 @@ const (
 	EventPrivacyArchiveErasureAttested            = "privacy.archive_erasure.attested"
 	EventTenantMemberUpserted                     = "tenant.member.upserted"
 	EventTenantMemberOffboarded                   = "tenant.member.offboarded"
+	// EventTenantMemberLoginSourceBound binds a member record to the browser
+	// login source of a sign-in (C0065).
+	EventTenantMemberLoginSourceBound = "tenant.member.login_source_bound"
 	// EventSCIMWritebackRecorded is the audit record of one directory
 	// writeback (A73): what trstctl wrote to the directory's User for a
 	// member an operator changed here, and whether the readback agreed.
@@ -4879,6 +4882,15 @@ type TenantMemberOffboarded struct {
 	RevokedTokenCount int                 `json:"revoked_token_count"`
 }
 
+// TenantMemberLoginSourceBound is the payload of a
+// tenant.member.login_source_bound event. Previous is set only when the record
+// moves from a login method that is no longer enabled.
+type TenantMemberLoginSourceBound struct {
+	Subject  string `json:"subject"`
+	Source   string `json:"source"`
+	Previous string `json:"previous,omitempty"`
+}
+
 // APITokenCreated is the payload of an api_token.created event. It carries the
 // token hash and metadata only; the raw bearer token is reveal-once response
 // material and is never stored in the event log.
@@ -6268,6 +6280,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPrivacyArchiveErasureAttested:            {1: true},
 	EventTenantMemberUpserted:                     {1: true, TenantMemberSCIMSchemaVersion: true},
 	EventTenantMemberOffboarded:                   {1: true, TenantMemberSCIMSchemaVersion: true},
+	EventTenantMemberLoginSourceBound:             {1: true},
 	EventSCIMWritebackRecorded:                    {1: true},
 	EventLDAPWritebackRecorded:                    {1: true},
 	EventAPITokenCreated:                          {1: true},
@@ -9793,6 +9806,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Email: pl.Email, Roles: pl.Roles, Source: source, Status: "active",
 			CreatedAt: e.Time, UpdatedAt: e.Time, EventSequence: e.Sequence,
 		})
+	case EventTenantMemberLoginSourceBound:
+		var pl TenantMemberLoginSourceBound
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.Subject == "" {
+			return fmt.Errorf("projections: %s requires subject", e.Type)
+		}
+		return p.store.BindTenantMemberLoginSourceTx(ctx, tx, e.TenantID, pl.Subject, pl.Source, pl.Previous)
 	case EventTenantMemberOffboarded:
 		var pl TenantMemberOffboarded
 		if err := decode(e, &pl); err != nil {

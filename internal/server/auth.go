@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,8 +132,8 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 		}
 	}
 	if methods := browserLoginMethods(oidcCfg, extra); len(methods) > 1 && d.Logger != nil {
-		d.Logger.Warn("more than one browser login method is enabled: subjects share one namespace per tenant, "+
-			"so an identity source that lets a user choose their identifier can collide with another source's member (C0065)",
+		d.Logger.Warn("more than one browser login method is enabled: a member record is bound to the method that first signs in, "+
+			"so until a member has signed in, another method that can issue the same subject could claim the record (C0065)",
 			"methods", strings.Join(methods, ","))
 	}
 	base := oidcCfg
@@ -157,6 +158,12 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 		mergeNTLMAuthConfig(base, extra.NTLM)
 	}
 	if base != nil {
+		// C0065: the login sources a member record can be bound to.
+		for _, method := range browserLoginMethods(oidcCfg, extra) {
+			if source := auth.LoginSource(method); source != "" && !slices.Contains(base.LoginSources, source) {
+				base.LoginSources = append(base.LoginSources, source)
+			}
+		}
 		options = append(options, api.WithAuth(*base))
 	}
 	if extra.SCIM != nil {

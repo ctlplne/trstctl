@@ -47,6 +47,22 @@ type Session struct {
 	// proved it (Unix seconds; 0 when the sign-in path cannot say). It rides
 	// the signed cookie, so a fresh-sign-in check reads what was verified.
 	AuthTime int64 `json:"auth_time,omitempty"`
+	// Source is the login source that vouched for Subject (C0065); see
+	// LoginSource. Empty on a session minted before sources were recorded.
+	Source string `json:"src,omitempty"`
+}
+
+// LoginSource maps a browser login method to the identity source a member
+// record is bound to. Kerberos and NTLM both authenticate the same Windows
+// directory account, so they are one source. An unknown method has no source.
+func LoginSource(method string) string {
+	switch method {
+	case "oidc", "saml", "ldap":
+		return method
+	case "kerberos", "ntlm":
+		return "windows"
+	}
+	return ""
 }
 
 // SignIn is a verified sign-in to mint a browser session from (A277).
@@ -58,8 +74,10 @@ type SignIn struct {
 	// directory password was verified. Zero when the sign-in path cannot
 	// say; such a session never counts as a fresh sign-in.
 	AuthTime time.Time
-	OIDC     *OIDCSessionBinding
-	SAML     *SAMLSessionBinding
+	// Source is LoginSource of the method that verified the sign-in (C0065).
+	Source string
+	OIDC   *OIDCSessionBinding
+	SAML   *SAMLSessionBinding
 }
 
 // SAMLSessionBinding is the IdP-side identity of a SAML login (A78).
@@ -321,7 +339,7 @@ func (s *SessionIssuer) IssueSignIn(ctx context.Context, in SignIn) (string, err
 	case in.SAML != nil && (in.SAML.NameID == "" || in.Subject == ""):
 		return "", ErrSessionInvalid
 	}
-	return s.issueContextFull(ctx, in.Subject, in.TenantID, in.Email, in.Roles, in.OIDC, in.SAML, in.AuthTime)
+	return s.issueContextFull(ctx, in.Subject, in.TenantID, in.Email, in.Roles, in.OIDC, in.SAML, in.AuthTime, in.Source)
 }
 
 // IssueSAMLContext mints a session that remembers the IdP's NameID and
@@ -334,14 +352,14 @@ func (s *SessionIssuer) IssueSAMLContext(ctx context.Context, subject, tenantID,
 }
 
 func (s *SessionIssuer) issueContext(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, binding, nil, time.Time{})
+	return s.issueContextFull(ctx, subject, tenantID, email, roles, binding, nil, time.Time{}, "")
 }
 
 func (s *SessionIssuer) issueContextWithSAML(ctx context.Context, subject, tenantID, email string, roles []string, saml *SAMLSessionBinding) (string, error) {
-	return s.issueContextFull(ctx, subject, tenantID, email, roles, nil, saml, time.Time{})
+	return s.issueContextFull(ctx, subject, tenantID, email, roles, nil, saml, time.Time{}, "")
 }
 
-func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding, saml *SAMLSessionBinding, authTime time.Time) (string, error) {
+func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID, email string, roles []string, binding *OIDCSessionBinding, saml *SAMLSessionBinding, authTime time.Time, source string) (string, error) {
 	now := s.now()
 	id, err := randomSessionID()
 	if err != nil {
@@ -351,7 +369,7 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID,
 	storedID := crypto.SHA256Hex([]byte(id))
 	session := Session{
 		ID: id, Subject: subject, TenantID: tenantID, Email: email, Roles: append([]string(nil), roles...),
-		ExpiresAt: expiresAt.Unix(),
+		ExpiresAt: expiresAt.Unix(), Source: source,
 	}
 	if saml != nil {
 		session.SAMLNameID, session.SAMLSessionIndex = saml.NameID, saml.SessionIndex

@@ -136,6 +136,7 @@ func (s *Store) ApplyTenantMemberOffboardedTx(ctx context.Context, tx pgx.Tx, m 
 		 ON CONFLICT (tenant_id, subject) DO UPDATE
 		    SET subject_ref = EXCLUDED.subject_ref,
 		        status = 'offboarded',
+		        login_source = NULL,
 		        scim_identity = COALESCE(EXCLUDED.scim_identity, tenant_members.scim_identity),
 		        updated_at = EXCLUDED.updated_at,
 		        offboarded_at = COALESCE(tenant_members.offboarded_at, EXCLUDED.offboarded_at),
@@ -145,6 +146,34 @@ func (s *Store) ApplyTenantMemberOffboardedTx(ctx context.Context, tx pgx.Tx, m 
 		  WHERE tenant_members.last_event_sequence < EXCLUDED.last_event_sequence
 		     OR (tenant_members.last_event_sequence = 0 AND EXCLUDED.last_event_sequence = 0)`,
 		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.UpdatedAt, m.OffboardedBy, m.OffboardReason, m.SCIM, strconv.FormatUint(m.EventSequence, 10))
+	return err
+}
+
+// ValidMemberLoginSource reports a browser login source a member record can
+// be bound to (auth.LoginSource's range).
+func ValidMemberLoginSource(source string) bool {
+	switch source {
+	case "oidc", "saml", "ldap", "windows":
+		return true
+	}
+	return false
+}
+
+// BindTenantMemberLoginSourceTx binds an active member record to the browser
+// login source of a sign-in (C0065). It binds an unbound record, or moves a
+// record from previous when the caller established that previous is no longer
+// an enabled login method. Any other state is left as it is.
+func (s *Store) BindTenantMemberLoginSourceTx(ctx context.Context, tx pgx.Tx, tenantID, subject, source, previous string) error {
+	if !ValidMemberLoginSource(source) || (previous != "" && !ValidMemberLoginSource(previous)) {
+		return fmt.Errorf("store: invalid member login source")
+	}
+	if err := lockTenantMemberProjection(ctx, tx, tenantID, subject); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE tenant_members SET login_source = $3
+		 WHERE tenant_id = $1 AND subject = $2 AND status = 'active'
+		   AND (login_source IS NULL OR login_source = NULLIF($4, ''))`,
+		tenantID, subject, source, previous)
 	return err
 }
 

@@ -28,7 +28,7 @@ type KerberosVerifier struct {
 func (v KerberosVerifier) Login(next func(http.ResponseWriter, *http.Request, auth.Claims)) http.Handler {
 	return v.Service.Handler(func(w http.ResponseWriter, r *http.Request, id kerberos.Identity) {
 		next(w, r, auth.Claims{
-			Subject: id.Principal, Issuer: id.Realm, Groups: append([]string(nil), id.GroupSIDs...),
+			Subject: id.Principal, Issuer: id.Realm, Method: "kerberos", Groups: append([]string(nil), id.GroupSIDs...),
 			IssuedAt: id.AuthTime.Unix(),
 		})
 	})

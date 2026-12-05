@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,12 @@ type AuthTenantMapping struct {
 // id_token verification are seams so production wires the real provider while
 // tests inject fakes.
 type AuthConfig struct {
+	// LoginSources are the browser login sources enabled in this deployment
+	// (auth.LoginSource values). A member record bound to one of them refuses
+	// a sign-in from another; a record bound to a source that is no longer
+	// enabled moves to the source that signs in (C0065). Empty means the set
+	// is unknown, and every bound source is treated as still enabled.
+	LoginSources []string
 	OIDCEnabled  bool
 	Issuer       string // provider issuer expected in id_token and, when advertised, callback iss
 	AuthEndpoint string // provider authorization endpoint
@@ -917,8 +924,37 @@ func (a *API) issueLoginSessionWithReturn(w http.ResponseWriter, r *http.Request
 // issueLoginSessionWithBindings mints the browser session, remembering the IdP
 // session binding the login path verified: OIDC (back-channel logout) or SAML
 // (single logout, A78). A SAML binding without a NameID issues a plain session.
+// admitLoginSource keeps one member record on one login source (C0065). A
+// member record's roles replace the sign-in's roles for whoever presents its
+// subject, so a second login method that can produce the same subject string
+// must not inherit them. The first sign-in binds an unbound record. A sign-in
+// from another enabled source is refused; if the bound source is no longer
+// enabled, the record moves to the source that signs in. A subject with no
+// active member record is not bound: it holds only its own method's roles.
+func (a *API) admitLoginSource(ctx context.Context, tenantID, subject, source string) error {
+	if a.store == nil || a.orch == nil || source == "" || tenantID == "" || subject == "" {
+		return nil
+	}
+	_, status, bound, found, _, err := a.store.MemberSessionAuthorityWithSource(ctx, tenantID, subject)
+	if err != nil {
+		return err
+	}
+	if !found || status != "active" || bound == source {
+		return nil
+	}
+	if bound != "" && (len(a.auth.LoginSources) == 0 || slices.Contains(a.auth.LoginSources, bound)) {
+		return errStatus(http.StatusForbidden, "this account signs in with another login method")
+	}
+	return a.orch.BindMemberLoginSource(ctx, tenantID, subject, source, bound)
+}
+
 func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Request, claims auth.Claims, tenantID string, roles []string, returnTo string, binding *auth.OIDCSessionBinding, samlBinding *auth.SAMLSessionBinding, clearCookies ...string) {
-	in := auth.SignIn{Subject: claims.Subject, TenantID: tenantID, Email: claims.Email, Roles: roles, OIDC: binding}
+	source := auth.LoginSource(claims.Method)
+	if err := a.admitLoginSource(r.Context(), tenantID, claims.Subject, source); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	in := auth.SignIn{Subject: claims.Subject, TenantID: tenantID, Email: claims.Email, Roles: roles, OIDC: binding, Source: source}
 	if samlBinding != nil && samlBinding.NameID != "" && binding == nil {
 		in.SAML = samlBinding
 	}
