@@ -46,7 +46,7 @@ func (c tenantGatedCA) SignDigestOfMessage(message, digest []byte, opts crypto.S
 	if _, _, err := crypto.VerifyTenantSignApproval(c.pinned, approverTestTenant, intent, approval, time.Now()); err != nil {
 		return nil, err
 	}
-	return c.DigestSigner.SignDigest(digest, opts)
+	return c.SignDigest(digest, opts)
 }
 
 // A tenant creates its approver key, writes its policy, and from then on its
@@ -104,7 +104,7 @@ func TestSignApproverLetsTheTenantDecideWhatItsCASigns(t *testing.T) {
 		t.Fatal("certificate valid for longer than the tenant's policy was signed")
 	}
 
-	raw, err := os.ReadFile(logPath)
+	raw, err := os.ReadFile(logPath) // #nosec G304 -- a path under this test's temp dir
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestSignApproverLetsTheTenantDecideWhatItsCASigns(t *testing.T) {
 	}
 
 	// A key file others can read is refused: whoever reads it approves.
-	if err := os.Chmod(keyPath, 0o644); err != nil {
+	if err := os.Chmod(keyPath, 0o644); err != nil { // #nosec G302 -- the test needs a readable key file to prove it is refused
 		t.Fatal(err)
 	}
 	if _, err := crypto.SignServerCertFromCSR(caDER, ca, csr, []string{"db.corp.example.test"}, time.Hour); err == nil {

@@ -45,7 +45,7 @@ func TestTheEnterpriseNumberIsWrittenInOneFile(t *testing.T) {
 				strings.HasSuffix(filepath.ToSlash(path), "internal/enterpriseoid/enterpriseoid.go") {
 				return nil
 			}
-			raw, err := os.ReadFile(path) // #nosec G304 -- walks this repository's own source
+			raw, err := os.ReadFile(path) // #nosec G304 G122 -- walks this repository's own source
 			if err != nil {
 				return err
 			}
