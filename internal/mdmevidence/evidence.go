@@ -90,7 +90,7 @@ func load(ctx context.Context, log *events.Log, tenantID string, first uint64, d
 	if first == 0 {
 		first = 1
 	}
-	err = log.ReplayTenantTypesThrough(ctx, tenantID, first, head,
+	err = log.ReplayTenantIndexedTypesThrough(ctx, tenantID, first, head,
 		[]string{scep.EventRequestObserved, scep.EventIssuanceObserved, "protocol.scep.enroll"}, func(ev events.Event) error {
 			switch ev.Type {
 			case scep.EventRequestObserved, scep.EventIssuanceObserved:

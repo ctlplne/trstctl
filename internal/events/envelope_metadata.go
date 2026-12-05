@@ -39,6 +39,28 @@ func envelopeMetadata(e Event) EnvelopeMetadata {
 // retained source digest, tenant and type. Callers must keep results private until
 // this method succeeds, including its final history-generation check.
 func (l *Log) ReplayTenantMetadataTypesThrough(ctx context.Context, tenantID string, from, through uint64, types []string, visit func(EnvelopeMetadata) error) error {
+	if visit == nil {
+		return errors.New("events: metadata replay requires bounded tenant/type scope")
+	}
+	return l.replayTenantIndexedTypes(ctx, tenantID, from, through, types, false, func(event Event) error {
+		return visit(envelopeMetadata(event))
+	})
+}
+
+// ReplayTenantIndexedTypesThrough visits the opened events of at most sixteen
+// types for one tenant, in source order, through the tenant index. Unlike
+// ReplayTenantTypesThrough it never fetches another tenant's events, so its
+// cost follows the tenant's own history of those types. Callers must keep
+// results private until this method succeeds, including its final
+// history-generation check.
+func (l *Log) ReplayTenantIndexedTypesThrough(ctx context.Context, tenantID string, from, through uint64, types []string, fn func(Event) error) error {
+	if fn == nil {
+		return errors.New("events: indexed typed replay requires bounded tenant/type scope")
+	}
+	return l.replayTenantIndexedTypes(ctx, tenantID, from, through, types, true, fn)
+}
+
+func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, from, through uint64, types []string, open bool, visit func(Event) error) error {
 	if l == nil || tenantID == "" || visit == nil || len(types) > 16 {
 		return errors.New("events: metadata replay requires bounded tenant/type scope")
 	}
@@ -148,7 +170,12 @@ func (l *Log) ReplayTenantMetadataTypesThrough(ctx context.Context, tenantID str
 					if err := l.verifyAuthenticatedPosition(readCtx, event); err != nil {
 						return err
 					}
-					if err := visit(envelopeMetadata(event)); err != nil {
+					if open {
+						if event, err = l.openProtectedEvent(readCtx, event); err != nil {
+							return err
+						}
+					}
+					if err := visit(event); err != nil {
 						return err
 					}
 				}

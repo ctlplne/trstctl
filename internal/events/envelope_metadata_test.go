@@ -276,3 +276,63 @@ func TestMetadataIndexUpgradePreservesSourceAndRebuildsPointers(t *testing.T) {
 		t.Fatal("index upgrade changed original source bytes")
 	}
 }
+
+// C0335: request paths read one tenant's typed history through the tenant
+// index, so the walk never visits another tenant's events. Bodies are opened
+// through the same custody as a logical read.
+func TestTenantIndexedTypesOpenOnlyTheTenantsSelectedEvents(t *testing.T) {
+	cfg := config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "nats")}
+	log, err := openFixture(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	for i, item := range []struct{ tenant, kind string }{
+		{"a", "scep.request"}, {"b", "scep.request"}, {"a", "scep.other"},
+		{"a", "scep.issued"}, {"b", "scep.issued"}, {"a", "scep.request"},
+	} {
+		if _, err := log.Append(t.Context(), Event{ID: string(rune('a' + i)), TenantID: item.tenant, Type: item.kind,
+			Data: []byte(`{"n":` + string(rune('0'+i)) + `}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(from, through uint64) (got []string) {
+		t.Helper()
+		if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", from, through, []string{"scep.request", "scep.issued"}, func(e Event) error {
+			got = append(got, e.ID+":"+string(e.Data))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(1, 6); !slices.Equal(got, []string{`a:{"n":0}`, `d:{"n":3}`, `f:{"n":5}`}) {
+		t.Fatalf("indexed typed replay=%v", got)
+	}
+	if got := read(2, 4); !slices.Equal(got, []string{`d:{"n":3}`}) {
+		t.Fatalf("finite indexed typed range=%v", got)
+	}
+	if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", 1, 6, make([]string, 17), func(Event) error { return nil }); err == nil {
+		t.Fatal("unbounded type scope accepted")
+	}
+	if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", 1, 6, []string{"scep.request"}, nil); err == nil {
+		t.Fatal("missing visitor accepted")
+	}
+
+	protected, _, _ := protectedStorageFixture(t)
+	input := Event{ID: "indexed-protected", Type: protectedStorageTestType, TenantID: "d59b4292-1adc-4d43-a405-781f95b1779c", Data: []byte(`{"email":"private@example.invalid"}`)}
+	appended, err := protected.Append(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened []Event
+	if err := protected.ReplayTenantIndexedTypesThrough(t.Context(), input.TenantID, 1, appended.Sequence, []string{input.Type}, func(e Event) error {
+		opened = append(opened, e)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || string(opened[0].Data) != string(input.Data) {
+		t.Fatalf("protected body was not opened: %+v", opened)
+	}
+}
