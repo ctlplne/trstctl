@@ -49,6 +49,10 @@ const MaxBrokerTaskEnvelopeLifetime = 7 * 24 * time.Hour
 // missing or longer than MaxBrokerTaskEnvelopeLifetime.
 var ErrBrokerTaskEnvelopeExpiry = errors.New("delegation: a broker task envelope needs a not_after within " + MaxBrokerTaskEnvelopeLifetime.String())
 
+// ErrBrokerTaskEnvelopeAudience is returned for an envelope whose signed
+// audience does not name the tenant binding it.
+var ErrBrokerTaskEnvelopeAudience = errors.New("delegation: a broker task envelope needs a signed audience naming this tenant")
+
 // NewTenantBrokerTaskEnvelopeGate is NewBrokerTaskEnvelopeGate with the requester
 // trust resolved per tenant, so a requester key registered for one tenant cannot
 // authorize an envelope bound in another (C0056). The envelope must also carry a
@@ -74,6 +78,9 @@ func NewTenantBrokerTaskEnvelopeGate(forTenant func(tenantID string) taskenv.Tru
 		}
 		if notAfter := env.Expiry.NotAfter; notAfter == 0 || notAfter > now.Add(MaxBrokerTaskEnvelopeLifetime).Unix() {
 			return nil, ErrBrokerTaskEnvelopeExpiry
+		}
+		if tenantID == "" || env.Audience == nil || env.Audience.TenantID != tenantID {
+			return nil, ErrBrokerTaskEnvelopeAudience
 		}
 		// The digest is computed from the envelope we just verified, so the
 		// value bound into the credential is the value that passed the check —

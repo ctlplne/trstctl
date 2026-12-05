@@ -14,6 +14,11 @@ import (
 
 func signedEnvelope(t *testing.T, keyID string, window taskenv.Window) (taskenv.Envelope, []byte) {
 	t.Helper()
+	return signedEnvelopeFor(t, keyID, window, &taskenv.Audience{TenantID: "tenant-a"})
+}
+
+func signedEnvelopeFor(t *testing.T, keyID string, window taskenv.Window, audience *taskenv.Audience) (taskenv.Envelope, []byte) {
+	t.Helper()
 	signer, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
@@ -23,6 +28,7 @@ func signedEnvelope(t *testing.T, keyID string, window taskenv.Window) (taskenv.
 		RequesterKey: taskenv.KeyRef{ID: keyID, Algorithm: string(crypto.ECDSAP256)},
 		Task:         taskenv.TaskIntent{Description: "rotate the payments certificate"},
 		Expiry:       window,
+		Audience:     audience,
 	}
 	signed, err := env.Sign(signer)
 	if err != nil {

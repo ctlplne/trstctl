@@ -912,7 +912,7 @@ restriction. Preview exposes this as a blocker without consuming task proof.
 Requested scopes are issuance-policy inputs: the certificate proves identity,
 while each receiving service must enforce its own access policy.
 
-The broker reads task-requester public keys per tenant, from `agid-task-requester-keys/<tenant id>/<key id>.der` under the signer key store, and refuses an envelope whose `not_after` is missing or more than seven days ahead.
+The broker reads task-requester public keys per tenant, from `agid-task-requester-keys/<tenant id>/<key id>.der` under the signer key store, and refuses an envelope whose `not_after` is missing or more than seven days ahead. The envelope must also carry a signed `audience.tenant_id` equal to the calling tenant; an envelope signed for one tenant cannot be bound in another, and one with no audience is refused.
 
 The default lifetime is ten minutes and the default maximum is one hour unless
 the operator configures tighter or different bounds. A nonpositive request uses

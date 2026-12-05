@@ -448,7 +448,7 @@ func (g *Gate) verify(req signing.IssuancePreconditions) verifyResult {
 	// AGID-04b behavior is exactly preserved (no regression). teres.chainHead here
 	// carries the VERIFIED ENVELOPE DIGEST to bind (reusing the chainHead field as the
 	// result's digest channel), not a chain digest.
-	teres := g.verifyTaskEnvelope(headTaskDigest(body.Chain), body.Envelope, now)
+	teres := g.verifyTaskEnvelope(req.TenantID, headTaskDigest(body.Chain), body.Envelope, now)
 	if teres.refused {
 		return teres
 	}

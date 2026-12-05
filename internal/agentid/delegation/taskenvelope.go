@@ -78,7 +78,7 @@ func decodeTaskEnvelope(b []byte) (taskenv.Envelope, error) {
 //     envelope digest (== headTaskDigest) is returned to be bound.
 //
 // Any refusal names CheckTaskEnvelope. It performs NO key op.
-func (g *Gate) verifyTaskEnvelope(headTaskDigest, envelopeBody []byte, now time.Time) verifyResult {
+func (g *Gate) verifyTaskEnvelope(tenantID string, headTaskDigest, envelopeBody []byte, now time.Time) verifyResult {
 	if len(headTaskDigest) == 0 {
 		// No record references a task envelope: the extension is inert. (If a stray
 		// envelope was supplied without a reference, it is simply ignored -- there is no
@@ -111,6 +111,10 @@ func (g *Gate) verifyTaskEnvelope(headTaskDigest, envelopeBody []byte, now time.
 	}
 	if err := taskenv.VerifySignatureAndExpiry(env, now, taskenv.TrustLookup(g.cfg.TaskEnvelopeTrust)); err != nil {
 		return refusal(CheckTaskEnvelope, -1, err.Error())
+	}
+	// A signed audience binds the envelope to one tenant (C0056).
+	if env.Audience != nil && env.Audience.TenantID != tenantID {
+		return refusal(CheckTaskEnvelope, -1, "task envelope audience names another tenant")
 	}
 	// The verified envelope digest (== the record's reference) is what the credential
 	// binds, alongside the chain-head + agent-stack representation.

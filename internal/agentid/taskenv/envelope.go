@@ -97,7 +97,17 @@ type Envelope struct {
 	RequesterKey KeyRef     `json:"requester_key"`
 	Task         TaskIntent `json:"task"`
 	Expiry       Window     `json:"expiry"`
-	Signature    []byte     `json:"signature,omitempty"` // requester signature over CanonicalBytes
+	// Audience names where the requester authorized this task. It is signed.
+	// The broker binds only an envelope whose audience tenant is the caller's
+	// tenant, so a signed envelope cannot be re-bound in another tenant (C0056).
+	Audience  *Audience `json:"audience,omitempty"`
+	Signature []byte    `json:"signature,omitempty"` // requester signature over CanonicalBytes
+}
+
+// Audience is the signed statement of where a task envelope may be bound.
+type Audience struct {
+	// TenantID is the tenant the requester authorized the task in.
+	TenantID string `json:"tenant_id"`
 }
 
 // Envelope errors.
@@ -169,6 +179,12 @@ func (e Envelope) CanonicalBytes() []byte {
 	writeField(&b, "expiry")
 	writeI64(&b, e.Expiry.NotBefore)
 	writeI64(&b, e.Expiry.NotAfter)
+	// An envelope without an audience keeps its earlier canonical bytes and
+	// digest; a present audience is appended as its own named field.
+	if e.Audience != nil {
+		writeField(&b, "audience")
+		writeStr(&b, e.Audience.TenantID)
+	}
 	return b.Bytes()
 }
 
