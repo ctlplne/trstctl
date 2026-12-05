@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -48,22 +49,38 @@ func TestCR064RemovedSecretMemberCannotRedeemRotatedNotificationCredential(t *te
 		"id": "siem", "channel_type": "siem", "label": "CR-064 SIEM", "endpoint_url": "https://notifications.example.test/siem",
 		"credential_ref": "secret://vault64/prod/token", "enabled": true,
 	}, http.StatusCreated)
-	trigger := func(tok, key string) {
+	// Each test alert carries its own subject, so a delivery is counted against
+	// the alert it belongs to. The alert refused after the removal stays in the
+	// outbox and is retried on its backoff; once a current member re-authorizes
+	// the channel that retry may deliver, sooner on a slow machine. A total
+	// count would then depend on timing, not on who may redeem the credential.
+	trigger := func(tok, subject string) {
 		t.Helper()
-		call(tok, http.MethodPost, "/api/v1/notification-channels/siem/test", key,
-			map[string]any{"subject": "CR-064", "severity": "critical"}, http.StatusAccepted)
+		call(tok, http.MethodPost, "/api/v1/notification-channels/siem/test", "cr064-"+subject,
+			map[string]any{"subject": subject, "severity": "critical"}, http.StatusAccepted)
 		if err := h.srv.Drain(t.Context()); err != nil {
 			t.Fatalf("drain notification: %v", err)
 		}
 	}
-	deliveries := func() int {
+	deliveries := func(subject string) int {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
-		return len(sink.headers["/siem"])
+		count := 0
+		for _, body := range sink.bodies["/siem"] {
+			if bytes.Contains(body, []byte(subject)) {
+				count++
+			}
+		}
+		return count
 	}
-	trigger(leaver, "cr064-before-removal")
-	if got := deliveries(); got != 1 {
-		t.Fatalf("authorized channel delivered %d times, want one", got)
+	total := func() int {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return len(sink.bodies["/siem"])
+	}
+	trigger(leaver, "before-removal")
+	if got := deliveries("before-removal"); got != 1 || total() != 1 {
+		t.Fatalf("authorized channel delivered %d times (%d in all), want one", got, total())
 	}
 	status, body := secretsReqKey(t, h, http.MethodDelete, "/api/v1/secrets/projects/vault64/members/cr064-leaver", admin, "cr064-remove", nil)
 	if status/100 != 2 {
@@ -73,16 +90,18 @@ func TestCR064RemovedSecretMemberCannotRedeemRotatedNotificationCredential(t *te
 	if status, body := secretsReq(t, h, http.MethodGet, "/api/v1/secrets/store/vault64/prod/token", leaver, nil); status == http.StatusOK {
 		t.Fatalf("removed member retained direct read: %s", body)
 	}
-	trigger(leaver, "cr064-after-removal")
-	if got := deliveries(); got != 1 {
+	trigger(leaver, "after-removal")
+	// Nothing has re-authorized the channel yet, so no delivery of any alert,
+	// first attempt or retry, can have used the rotated credential.
+	if got := total(); got != 1 {
 		t.Fatalf("removed configurer's channel delivered again after secret rotation: %d deliveries", got)
 	}
 	call(stayer, http.MethodPut, "/api/v1/notification-channels/siem", "cr064-reauthorize", map[string]any{
 		"id": "siem", "channel_type": "siem", "label": "CR-064 SIEM", "endpoint_url": "https://notifications.example.test/siem",
 		"credential_ref": "secret://vault64/prod/token", "enabled": true,
 	}, http.StatusOK)
-	trigger(stayer, "cr064-after-reauthorization")
-	if got := deliveries(); got != 2 {
+	trigger(stayer, "after-reauthorization")
+	if got := deliveries("after-reauthorization"); got != 1 {
 		t.Fatalf("currently authorized member could not restore channel delivery: %d deliveries", got)
 	}
 	tokens, err := h.store.ListAPITokensPage(context.Background(), h.tenant, "00000000-0000-0000-0000-000000000000", "cr064-stayer", false, 10)
@@ -90,8 +109,9 @@ func TestCR064RemovedSecretMemberCannotRedeemRotatedNotificationCredential(t *te
 		t.Fatalf("find current configurer's token: count=%d err=%v", len(tokens), err)
 	}
 	call(admin, http.MethodDelete, "/api/v1/access/api-tokens/"+tokens[0].ID, "cr064-revoke-read", nil, http.StatusNoContent)
-	trigger(admin, "cr064-after-read-revocation")
-	if got := deliveries(); got != 2 {
-		t.Fatalf("channel delivered after configurer lost secrets:read: %d deliveries", got)
+	settled := total()
+	trigger(admin, "after-read-revocation")
+	if got := deliveries("after-read-revocation"); got != 0 || total() != settled {
+		t.Fatalf("channel delivered after configurer lost secrets:read: %d deliveries of the new alert, %d in all (was %d)", got, total(), settled)
 	}
 }

@@ -507,7 +507,10 @@ func TestServedNHIStaticCredentialCAPPOST03EndToEnd(t *testing.T) {
 		}
 	}
 	if got.Summary.TotalAnalyzed != 4 || got.Summary.Findings != 2 || got.Summary.LongLived != 1 || got.Summary.StaticCredentials != 2 || got.Summary.NoExpiry != 1 || got.Summary.RotationOverdue != 2 || got.Summary.Recommendations != 2 {
-		t.Fatalf("summary = %+v, want 4 analyzed / 2 findings / 1 long-lived / 2 static / 1 no-expiry / 2 rotation-overdue / 2 recommendations", got.Summary)
+		// Name what was analyzed: a count that is off by one says nothing about
+		// which inventory row the harness or a worker added.
+		_, inventory := secretsReq(t, h, http.MethodGet, "/api/v1/nhi/inventory", tok, nil)
+		t.Fatalf("summary = %+v, want 4 analyzed / 2 findings / 1 long-lived / 2 static / 1 no-expiry / 2 rotation-overdue / 2 recommendations; inventory: %s", got.Summary, inventory)
 	}
 	byName := map[string]struct {
 		types  []string
