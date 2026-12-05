@@ -49,14 +49,16 @@ func TestSignerSocketDirRefusesASymlink(t *testing.T) {
 }
 
 // TestSignerSocketDirTightensAWidePreexistingDir keeps the behavior that
-// mattered: a real directory that already exists with loose permissions is
-// narrowed to 0700 rather than rejected.
+// mattered: a real directory the signer owns that already exists with group
+// access is narrowed to 0700 rather than rejected. A world-writable one is
+// refused and left untouched (C0121): other local users may already have
+// written into it.
 func TestSignerSocketDirTightensAWidePreexistingDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run")
-	if err := os.MkdirAll(dir, 0o777); err != nil { // #nosec G301 -- the wide mode IS the precondition this test proves gets narrowed (CWE-276)
+	if err := os.MkdirAll(dir, 0o775); err != nil { // #nosec G301 -- the wide mode IS the precondition this test proves gets narrowed (CWE-276)
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o777); err != nil { // #nosec G302 -- deliberately widened so enforceExactSocketDirMode has something to tighten (CWE-276)
+	if err := os.Chmod(dir, 0o775); err != nil { // #nosec G302 -- deliberately widened so enforceExactSocketDirMode has something to tighten (CWE-276)
 		t.Fatal(err)
 	}
 	if err := enforceExactSocketDirMode(dir, 0o700); err != nil {
@@ -67,7 +69,21 @@ func TestSignerSocketDirTightensAWidePreexistingDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o700 {
-		t.Errorf("socket dir mode = %04o, want 0700; a world-writable dir was left as-is", info.Mode().Perm())
+		t.Errorf("socket dir mode = %04o, want 0700; a group-writable dir was left as-is", info.Mode().Perm())
+	}
+
+	open := filepath.Join(t.TempDir(), "open")
+	if err := os.MkdirAll(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil { // #nosec G302 -- the world-writable mode is the case this test proves is refused (CWE-276)
+		t.Fatal(err)
+	}
+	if err := enforceExactSocketDirMode(open, 0o700); err == nil {
+		t.Fatal("a world-writable socket dir was accepted")
+	}
+	if info, err := os.Lstat(open); err != nil || info.Mode().Perm() != 0o777 {
+		t.Fatalf("a refused world-writable dir was re-moded: %v, %v", info, err)
 	}
 }
 

@@ -232,6 +232,12 @@ func enforceExactSocketDirMode(dir string, want os.FileMode) error {
 	if info.Mode()&os.ModeSticky != 0 {
 		return fmt.Errorf("socket dir %s is shared (sticky, like /tmp); refusing to change its mode, choose a private directory", dir)
 	}
+	// A directory any local user can write may already hold entries the signer
+	// did not put there; tightening it afterwards does not make it private.
+	if info.Mode().Perm()&0o002 != 0 {
+		return fmt.Errorf("socket dir %s is world-writable (%04o); refusing to change its mode, "+
+			"choose a private directory or set it to %04o yourself", dir, info.Mode().Perm(), want.Perm())
+	}
 	// #nosec G302 -- 0700 on a directory: the execute bit is required to traverse it (CWE-276)
 	if err := os.Chmod(dir, want.Perm()); err != nil {
 		return fmt.Errorf("chmod socket dir: %w", err)
