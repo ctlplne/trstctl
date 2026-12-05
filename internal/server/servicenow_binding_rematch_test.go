@@ -30,7 +30,7 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 	t.Setenv("TRSTCTL_CR008_OTHER_TOKEN", "cr008-other-token")
 	sink := newRematchServiceNowSink(t, closeNotes)
 	sinkCIDR := serviceNowSinkCIDR(t, sink.server.URL)
-	queuedUnder := api.ServiceNowBinding{InstanceURL: sink.server.URL, TokenRef: ref, AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{sinkCIDR}}
+	queuedUnder := api.ServiceNowBinding{TenantID: servedTestTenant, InstanceURL: sink.server.URL, TokenRef: ref, AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{sinkCIDR}}
 	changed := func(change func(*api.ServiceNowBinding)) []api.ServiceNowBinding {
 		b := queuedUnder
 		b.PrivateEgressCIDRs = append([]string(nil), queuedUnder.PrivateEgressCIDRs...)
@@ -56,7 +56,7 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 				b.PrivateEgressCIDRs = []string{"10.250.0.0/24", sinkCIDR}
 			})},
 		{name: "a withdrawn binding", rowPrivate: true, refusal: rematch,
-			bindings: []api.ServiceNowBinding{{InstanceURL: "https://cr008.service-now.example", TokenRef: ref}}},
+			bindings: []api.ServiceNowBinding{{TenantID: servedTestTenant, InstanceURL: "https://cr008.service-now.example", TokenRef: ref}}},
 		{name: "no bindings at all", rowPrivate: true, refusal: rematch},
 		{name: "a narrowed private grant", rowPrivate: true, refusal: "refusing to connect to a non-public address", dialed: true,
 			bindings: changed(func(b *api.ServiceNowBinding) { b.PrivateEgressCIDRs = []string{"10.250.0.0/24"} })},

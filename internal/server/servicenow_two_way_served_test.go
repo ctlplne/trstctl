@@ -207,7 +207,7 @@ func TestServedClosingAnIncidentResolvesItsServiceNowTicketOnceP13(t *testing.T)
 	stand := httptest.NewServer(sn.handler(t))
 	t.Cleanup(stand.Close)
 	t.Setenv("TRSTCTL_P13_SERVICENOW_TOKEN", "servicenow-test-token")
-	binding := api.ServiceNowBinding{InstanceURL: stand.URL, TokenRef: "env:TRSTCTL_P13_SERVICENOW_TOKEN", // #nosec G101 -- an env: reference to a test-only value (CWE-798)
+	binding := api.ServiceNowBinding{TenantID: servedTestTenant, InstanceURL: stand.URL, TokenRef: "env:TRSTCTL_P13_SERVICENOW_TOKEN", // #nosec G101 -- an env: reference to a test-only value (CWE-798)
 		AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{serviceNowSinkCIDR(t, stand.URL)}}
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.ServiceNowBindings = []api.ServiceNowBinding{binding} })
 	ctx := t.Context()

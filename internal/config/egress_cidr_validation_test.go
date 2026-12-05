@@ -61,7 +61,7 @@ func TestEveryEgressCIDRSurfaceRejectsHostBits(t *testing.T) {
 	})
 	t.Run("itsm servicenow", func(t *testing.T) {
 		cfg := Default()
-		cfg.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{
+		cfg.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f",
 			InstanceURL: "https://example.service-now.com", TokenRef: "env:X",
 			AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{hostBits},
 		}}

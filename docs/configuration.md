@@ -1345,15 +1345,16 @@ match that binding exactly; callers cannot send the ServiceNow token to an arbit
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_SERVICENOW_INSTANCE_URL` | — | Approved ServiceNow instance base URL, for example `https://example.service-now.com`. |
-| `TRSTCTL_SERVICENOW_TENANT_ID` | — | Tenant UUID the binding is limited to. Set it on a multi-tenant deployment so no other tenant can aim the ticket credential at this instance; empty leaves the binding open to every tenant. |
+| `TRSTCTL_SERVICENOW_TENANT_ID` | — | Required with an instance URL: the UUID of the one tenant that may use the binding. No other tenant can aim the ticket credential at this instance. Startup fails when it is missing; to let a second tenant use the same instance, add a binding for it under `itsm.servicenow.bindings` in the config file. |
 | `TRSTCTL_SERVICENOW_TOKEN_REF` | `env:TRSTCTL_SERVICENOW_TOKEN` when an instance URL is set | Credential reference resolved by the outbox worker. This is a reference, not the token value. |
 | `TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT` | `false` | Allows an approved `http://` or private endpoint binding for lab/private ServiceNow gateways. Leave false for normal hosted ServiceNow. |
 | `TRSTCTL_SERVICENOW_PRIVATE_EGRESS_CIDRS` | — | Comma-separated CIDR grants for a private ServiceNow binding. Required when `TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT=true`. |
 
 JSON config supports the same policy as `itsm.servicenow.bindings[]` with
 `instance_url`, `token_ref`, `relay_only`, `allow_private_endpoint`,
-`private_egress_cidrs`, and an optional `tenant_id` (a tenant UUID) that limits the
-binding to that tenant; without it every tenant of the deployment may use it. Ticket and response-dispatch bindings use `env:NAME` and
+`private_egress_cidrs`, and a required `tenant_id`: the UUID of the one tenant
+that may use the binding. A binding with no `tenant_id` stops startup with an
+error that names it. Ticket and response-dispatch bindings use `env:NAME` and
 `relay_only: false`; private endpoint requests also require the caller to hold
 the dedicated `egress:private` permission.
 
@@ -1368,9 +1369,8 @@ That binding cannot authorize a control-plane ticket or response dispatch.
 The control plane never polls the CMDB directly. The legacy `env:` default
 above is for ticket dispatch and cannot activate CMDB reconciliation.
 
-These bindings name no tenant: every tenant on the control plane may ticket into
-every bound instance, with that binding's token, until per-tenant ServiceNow bindings
-land. Bind only instances every tenant may ticket into. A queued ticket or incident
+Each binding serves the tenant it names and no other: a second tenant that
+tickets into the same instance needs its own binding. A queued ticket or incident
 closure is matched again against the current bindings when it is delivered, as the
 API matched it: a binding withdrawn, made relay-only, made private or public, or
 naming another token stops it with nothing sent, and a private row reaches only the

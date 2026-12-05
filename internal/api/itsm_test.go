@@ -11,6 +11,7 @@ import (
 
 func TestServiceNowBindingApprovalRequiresConfiguredURLTokenAndPrivateFlag(t *testing.T) {
 	a := New(nil, nil, nil, WithServiceNowBindings(ServiceNowBinding{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		TenantID:             "c0910000-0000-4000-8000-000000000001",
 		InstanceURL:          "https://example.service-now.com/",
 		TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 		AllowPrivateEndpoint: false,
@@ -19,7 +20,7 @@ func TestServiceNowBindingApprovalRequiresConfiguredURLTokenAndPrivateFlag(t *te
 	if _, err := a.approvedServiceNowBinding(serviceNowTicketRequest{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		InstanceURL:      "https://example.service-now.com",
 		TokenRef:         "env:TRSTCTL_SERVICENOW_TOKEN",
-		ShortDescription: "ok",
+		ShortDescription: "ok", tenantID: "c0910000-0000-4000-8000-000000000001",
 	}, false); err != nil {
 		t.Fatalf("approved binding rejected: %v", err)
 	}
@@ -38,11 +39,12 @@ func TestServiceNowBindingApprovalRequiresConfiguredURLTokenAndPrivateFlag(t *te
 func TestServiceNowRelayBindingCannotAuthorizeControlPlaneTicket(t *testing.T) {
 	ref := "secret://itsm/cmdb-qa-token"
 	a := New(nil, nil, nil, WithServiceNowBindings(ServiceNowBinding{
+		TenantID:    "c0910000-0000-4000-8000-000000000001",
 		InstanceURL: "https://cmdb.qa.invalid",
 		TokenRef:    ref,
 		RelayOnly:   true,
 	}))
-	req := serviceNowTicketRequest{InstanceURL: "https://cmdb.qa.invalid", TokenRef: ref}
+	req := serviceNowTicketRequest{InstanceURL: "https://cmdb.qa.invalid", TokenRef: ref, tenantID: "c0910000-0000-4000-8000-000000000001"}
 	if _, err := a.approvedServiceNowBinding(req, false); err == nil {
 		t.Fatal("relay-only CMDB binding authorized control-plane ticket dispatch")
 	}

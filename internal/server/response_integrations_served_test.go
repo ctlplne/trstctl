@@ -28,7 +28,7 @@ func TestServedResponseIntegrationsCAPREM03EndToEnd(t *testing.T) {
 
 	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("response_integration", []string{httpSink.URL("/")},
 		"env:TRSTCTL_SPLUNK_TOKEN", "env:TRSTCTL_JIRA_TOKEN"), func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 			InstanceURL:          serviceNowSink.URL(),
 			TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 			AllowPrivateEndpoint: true,

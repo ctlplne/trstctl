@@ -2016,9 +2016,9 @@ type ServiceNowITSM struct {
 // reference. Ticket bindings use env:NAME; relay-only CMDB bindings use
 // secret://NAME, which only the enrolled relay can redeem per attempt.
 type ServiceNowBinding struct {
-	// TenantID, when set, limits the binding to that tenant: no other tenant
+	// TenantID names the one tenant that may use the binding: no other tenant
 	// can aim the control plane's ticket credential at this instance (C0091).
-	// Empty keeps the binding open to every tenant of the deployment.
+	// It is required; a second tenant gets its own binding.
 	TenantID             string   `json:"tenant_id,omitempty"`
 	InstanceURL          string   `json:"instance_url,omitempty"`
 	TokenRef             string   `json:"token_ref,omitempty"`
@@ -5790,10 +5790,13 @@ func validateITSM(c *Config) []error {
 			errs = append(errs, fmt.Errorf("%s.instance_url is required", prefix))
 			continue
 		}
-		if tenant := strings.TrimSpace(b.TenantID); tenant != "" {
-			if _, err := uuid.Parse(tenant); err != nil {
-				errs = append(errs, fmt.Errorf("%s.tenant_id must be a tenant UUID", prefix))
-			}
+		// Every binding names the one tenant that may use it. A binding with no
+		// tenant would let any tenant of the deployment write tickets with the
+		// operator's ServiceNow credential, so it is refused at startup (C0091).
+		if tenant := strings.TrimSpace(b.TenantID); tenant == "" {
+			errs = append(errs, fmt.Errorf("%s.tenant_id is required: name the tenant UUID that may use this binding (add one binding per tenant to share an instance)", prefix))
+		} else if _, err := uuid.Parse(tenant); err != nil {
+			errs = append(errs, fmt.Errorf("%s.tenant_id must be a tenant UUID", prefix))
 		}
 		u, err := url.Parse(instanceURL)
 		if err != nil || u.Scheme == "" || u.Host == "" {

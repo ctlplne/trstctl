@@ -1660,7 +1660,7 @@ func TestStoredReferenceConfigurationGatesRejectAliases(t *testing.T) {
 		t.Error("CMDB export configuration accepted a noncanonical stored reference")
 	}
 	cfg := Default()
-	cfg.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: endpoint, TokenRef: ref, RelayOnly: true}}
+	cfg.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: endpoint, TokenRef: ref, RelayOnly: true}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "token_ref") {
 		t.Errorf("ServiceNow relay configuration accepted a noncanonical stored reference: %v", err)
 	}

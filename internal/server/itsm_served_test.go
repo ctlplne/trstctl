@@ -24,7 +24,7 @@ func TestServedServiceNowITSMTicketCAPDEP04EndToEnd(t *testing.T) {
 	sink := newServiceNowSink(t)
 	t.Setenv("TRSTCTL_SERVICENOW_TOKEN", "servicenow-test-token")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 			InstanceURL:          sink.URL(),
 			TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 			AllowPrivateEndpoint: true,
@@ -125,7 +125,7 @@ func TestServedServiceNowTicketRejectsUnapprovedSecretBackedEgress(t *testing.T)
 	t.Setenv("TRSTCTL_SERVICENOW_TOKEN", "servicenow-test-token")
 	t.Setenv("TRSTCTL_AWS_SECRET_ACCESS_KEY", "do-not-send-this-to-servicenow")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 			InstanceURL:          approved.URL(),
 			TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 			AllowPrivateEndpoint: true,
@@ -183,7 +183,7 @@ func TestServedServiceNowPrivateEndpointRequiresPrivateEgressPermission(t *testi
 	sink := newServiceNowSink(t)
 	t.Setenv("TRSTCTL_SERVICENOW_TOKEN", "servicenow-test-token")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 			InstanceURL:          sink.URL(),
 			TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 			AllowPrivateEndpoint: true,
@@ -211,7 +211,7 @@ func TestServedServiceNowPrivateEndpointRequiresCIDRGrant(t *testing.T) {
 	sink := newServiceNowSink(t)
 	t.Setenv("TRSTCTL_SERVICENOW_TOKEN", "servicenow-test-token")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 			InstanceURL:          sink.URL(),
 			TokenRef:             "env:TRSTCTL_SERVICENOW_TOKEN",
 			AllowPrivateEndpoint: true,

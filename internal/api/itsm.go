@@ -37,8 +37,8 @@ type serviceNowTicketRequest struct {
 // can submit ticket content, but they cannot choose a new destination URL or
 // credential reference at request time.
 type ServiceNowBinding struct {
-	// TenantID limits the binding to one tenant; empty leaves it open to every
-	// tenant of the deployment (C0091).
+	// TenantID names the one tenant that may use the binding (C0091). A
+	// binding without one matches no request.
 	TenantID             string   `json:"tenant_id,omitempty"`
 	InstanceURL          string   `json:"instance_url"`
 	TokenRef             string   `json:"token_ref"`
@@ -157,7 +157,11 @@ func matchServiceNowBinding(bindings []ServiceNowBinding, req serviceNowTicketRe
 		if err != nil {
 			continue
 		}
-		if bound := strings.TrimSpace(raw.TenantID); bound != "" && !req.anyTenant && bound != req.tenantID {
+		// A binding with no tenant matches nobody: configuration refuses one,
+		// and a binding built some other way must not open the operator's
+		// credential to every tenant (C0091).
+		bound := strings.TrimSpace(raw.TenantID)
+		if bound == "" || (!req.anyTenant && bound != req.tenantID) {
 			continue
 		}
 		if instanceURL == allowedURL &&

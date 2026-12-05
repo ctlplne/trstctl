@@ -71,6 +71,7 @@ func TestEnvOverridesFile(t *testing.T) {
 		"TRSTCTL_AIRGAP_ALLOW_CIDRS":                                    "10.0.0.0/8,192.168.0.0/16",
 		"TRSTCTL_OUTBOUND_ENV_CREDENTIAL_REFS":                          "env:TRSTCTL_SPLUNK_TOKEN,env:TRSTCTL_DISCOVERY_AWS_SECRET_ACCESS_KEY",
 		"TRSTCTL_SERVICENOW_INSTANCE_URL":                               "https://example.service-now.com",
+		"TRSTCTL_SERVICENOW_TENANT_ID":                                  "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f",
 		"TRSTCTL_SERVICENOW_TOKEN_REF":                                  "env:TRSTCTL_SERVICENOW_TOKEN",
 		"TRSTCTL_SERVICENOW_ALLOW_PRIVATE_ENDPOINT":                     "true",
 		"TRSTCTL_SERVICENOW_PRIVATE_EGRESS_CIDRS":                       "10.25.0.0/16,127.0.0.1/32",
@@ -426,22 +427,22 @@ func TestValidateRejectsBadValues(t *testing.T) {
 			c.OutboundEnvCredentialRefs = []string{"env:TRSTCTL_SPLUNK_TOKEN", "env:TRSTCTL_SPLUNK_TOKEN"}
 		},
 		"servicenow missing instance": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN"}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN"}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		},
 		"servicenow bad token ref": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: "https://example.service-now.com", TokenRef: "env:"}}
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: "https://example.service-now.com", TokenRef: "env:"}}
 		},
 		"servicenow http without private approval": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: "http://127.0.0.1:8080", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN"}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: "http://127.0.0.1:8080", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN"}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		},
 		"servicenow private missing cidr grant": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", AllowPrivateEndpoint: true}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", AllowPrivateEndpoint: true}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		},
 		"servicenow private bad cidr grant": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"not-a-cidr"}}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"not-a-cidr"}}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		},
 		"servicenow cidr without private approval": func(c *Config) {
-			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", PrivateEgressCIDRs: []string{"10.0.0.0/8"}}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
+			c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: "6f0c7d5e-2a8b-4c1d-9e3f-5a6b7c8d9e0f", InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN", PrivateEgressCIDRs: []string{"10.0.0.0/8"}}} // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
 		},
 		"telemetry missing instance id file": func(c *Config) {
 			c.Telemetry.Enabled = true

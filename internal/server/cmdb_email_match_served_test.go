@@ -21,7 +21,7 @@ import (
 // notice goes. A CI matching neither is counted as unattributed, never created.
 func TestServedCMDBReconcileMatchesOwnersByEmailA88(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{InstanceURL: "https://cmdb.internal.example", TokenRef: servedCMDBSecretRef, RelayOnly: true}}
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, InstanceURL: "https://cmdb.internal.example", TokenRef: servedCMDBSecretRef, RelayOnly: true}}
 	})
 	byEmail, err := h.store.CreateOwner(t.Context(), store.Owner{TenantID: h.tenant, Kind: store.OwnerTeam, Name: "payments", Email: "Payments@Example.test"})
 	if err != nil {

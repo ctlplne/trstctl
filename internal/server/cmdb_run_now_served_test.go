@@ -27,7 +27,7 @@ func TestServedCMDBScheduleRunNowA87(t *testing.T) {
 	// A network relay is enrolled so the sweep can be claimed and reported
 	// the way production settles it: the job ledger, not a direct call.
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork}, []string{"cmdb.sync"}, func(d *Deps) {
-		d.ServiceNowBindings = []api.ServiceNowBinding{{InstanceURL: "https://cmdb.internal.example", TokenRef: servedCMDBSecretRef, RelayOnly: true}}
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, InstanceURL: "https://cmdb.internal.example", TokenRef: servedCMDBSecretRef, RelayOnly: true}}
 	})
 	if _, err := h.client.Heartbeat(t.Context(), &transport.HeartbeatRequest{AgentID: h.agent, Version: "relay-test", Status: "active"}); err != nil {
 		t.Fatalf("heartbeat: %v", err)

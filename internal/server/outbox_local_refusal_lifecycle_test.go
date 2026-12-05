@@ -48,7 +48,7 @@ func TestServedTicketLocalRefusalDoesNotInventRemoteWork(t *testing.T) {
 			t.Setenv("TRSTCTL_LIFECYCLE_TICKET_FIXTURE", tc.credential)
 			const ref = "env:TRSTCTL_LIFECYCLE_TICKET_FIXTURE"
 			h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
-				d.ServiceNowBindings = []api.ServiceNowBinding{{
+				d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant,
 					InstanceURL: receiver.URL, TokenRef: ref, AllowPrivateEndpoint: true,
 					PrivateEgressCIDRs: []string{serviceNowSinkCIDR(t, receiver.URL)},
 				}}

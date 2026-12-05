@@ -45,7 +45,7 @@ func TestServedScheduledReportDispatchAnnouncesCompletedRuns(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.AuditArchiveDir = archiveRoot
 		d.APIOptions = append(d.APIOptions, api.WithComplianceEvidence(signer))
-		d.ServiceNowBindings = []api.ServiceNowBinding{{InstanceURL: instanceURL, TokenRef: tokenRef}}
+		d.ServiceNowBindings = []api.ServiceNowBinding{{TenantID: servedTestTenant, InstanceURL: instanceURL, TokenRef: tokenRef}}
 	})
 	ctx := t.Context()
 	// The tenant webhook's public URL stays the contract; only this injected
