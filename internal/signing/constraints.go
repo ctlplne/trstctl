@@ -37,7 +37,8 @@ func isCustodyHandleNamespace(handle string) bool {
 
 // PCAS bootstrap predates the typed custody minter: its tenant trust root,
 // epoch-zero identity key and delegation receipt are generated through the
-// generic key RPC and use generic Sign during initial registration. Successor
+// generic key RPC and use generic Sign during initial registration (the
+// receipt key only from inside ApplyDelegation, C0532). Successor
 // keys are minted through GenerateSuccessorKey (and carry custodyOnly), while
 // their legacy epoch handles stay denied here even if the sealed flag is absent.
 // Keep this compatibility aperture to three exact, fixed-shape handle classes.

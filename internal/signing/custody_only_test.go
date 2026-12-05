@@ -115,8 +115,7 @@ func TestCR188LegacyCustodyHandleNamespacesRefuseGenericSign(t *testing.T) {
 		})
 		if handle == "ordinary-app-key" ||
 			handle == "pcas:tenant-root:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ||
-			handle == "pcas:v2:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0" ||
-			handle == "pcas:delegation:receipt:v1" {
+			handle == "pcas:v2:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0" {
 			if err != nil {
 				t.Fatalf("ordinary key generic Sign = %v, want success", err)
 			}

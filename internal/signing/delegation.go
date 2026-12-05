@@ -19,6 +19,11 @@ import (
 
 const delegationReceiptHandle = "pcas:delegation:receipt:v1"
 
+// delegationReceiptSigning marks the one Sign call ApplyDelegation makes for
+// its own receipt. A context value cannot arrive over gRPC, so a caller of the
+// Sign RPC cannot make the receipt key sign a digest of its choosing (C0532).
+type delegationReceiptSigning struct{}
+
 // DelegationStore is signer-owned PCAS constraint state. Core signer transport
 // exposes only a narrow command; the concrete tree stays in the core family.
 type DelegationStore interface {
@@ -66,7 +71,7 @@ func (s *Server) ApplyDelegation(ctx context.Context, req *signerpb.ApplyDelegat
 		if public.GetAlgorithm() != signerpb.Algorithm_ALGORITHM_ECDSA_P256 {
 			return nil, nil, errors.New("delegation receipt key algorithm mismatch")
 		}
-		signed, signErr := s.Sign(ctx, &signerpb.SignRequest{
+		signed, signErr := s.Sign(context.WithValue(ctx, delegationReceiptSigning{}, true), &signerpb.SignRequest{
 			Handle: key, Digest: crypto.SHA256Sum(body), Hash: signerpb.Hash_HASH_SHA256,
 			Purpose:     signerpb.KeyPurpose_KEY_PURPOSE_AUDIT_EVIDENCE,
 			OperationId: "pcas-delegation-receipt:" + command.TenantID + ":" + operationID,

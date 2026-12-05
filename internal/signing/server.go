@@ -416,6 +416,12 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 	if isCustodyHandleNamespace(req.GetHandle().GetId()) {
 		return nil, status.Error(codes.FailedPrecondition, "custody key handle cannot be used through generic Sign")
 	}
+	// C0532: the delegation receipt key signs only the receipt ApplyDelegation
+	// forms. A receipt made through the Sign RPC would carry the signer's own
+	// key and so pass the pin a verifier applies.
+	if req.GetHandle().GetId() == delegationReceiptHandle && ctx.Value(delegationReceiptSigning{}) == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the delegation receipt key signs only inside ApplyDelegation")
+	}
 	// Older audit-export keys predate the sealed artifactOnly bit. The fixed
 	// handle reservation closes their raw Sign path without a key rotation.
 	if req.GetHandle().GetId() == "audit-export" || held.constraints.artifactOnly {
