@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -62,7 +61,7 @@ func TestRestoreVerifiesAndCopiesOnlyRegularTreesC0119(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := syscall.Mkfifo(filepath.Join(tree, "keys", "fifo"), 0o600); err != nil {
+	if err := makeTestFIFO(filepath.Join(tree, "keys", "fifo")); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	done := make(chan error, 2)
