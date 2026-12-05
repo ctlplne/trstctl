@@ -14,7 +14,9 @@ trstctl:terraform:plan:
   image: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
   script:
     - cd "$TRSTCTL_TERRAFORM_DIR"
-    - terraform init -input=false
+    # Provider hashes come only from the committed lock file; init never adds new ones.
+    - test -s .terraform.lock.hcl || { echo "commit .terraform.lock.hcl (terraform providers lock) for the provider version you vetted; nothing was planned or applied" >&2; exit 1; }
+    - terraform init -input=false -lockfile=readonly
     - terraform plan -input=false
       -var="trstctl_endpoint=${TRSTCTL_ENDPOINT}"
       -var="trstctl_token=${TRSTCTL_TOKEN}"
@@ -28,7 +30,9 @@ trstctl:terraform:apply:
   needs: ["trstctl:terraform:plan"]
   script:
     - cd "$TRSTCTL_TERRAFORM_DIR"
-    - terraform init -input=false
+    # Provider hashes come only from the committed lock file; init never adds new ones.
+    - test -s .terraform.lock.hcl || { echo "commit .terraform.lock.hcl (terraform providers lock) for the provider version you vetted; nothing was planned or applied" >&2; exit 1; }
+    - terraform init -input=false -lockfile=readonly
     - terraform apply -input=false -auto-approve
       -var="trstctl_endpoint=${TRSTCTL_ENDPOINT}"
       -var="trstctl_token=${TRSTCTL_TOKEN}"

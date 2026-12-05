@@ -20,5 +20,8 @@ Before you copy the GitOps examples: the ArgoCD and Flux manifests carry placeho
 `<your-org>/<your-repo>` and `<reviewed-commit-sha>` values. Point them at your own fork
 or mirror and pin a reviewed commit, because both prune and self-heal whatever that
 revision contains, and the Job hands your trstctl token to the Terraform provider. Pin
-the provider to an exact version, commit its `.terraform.lock.hcl` hashes (or use a
-provider mirror), and give ArgoCD a dedicated restricted AppProject (`gitops/argocd/appproject.yaml` is one; put your fork URL in it). The apply Job runs as non-root with a read-only root filesystem.
+the provider to an exact version and commit its `.terraform.lock.hcl` hashes (from
+`terraform providers lock`, against the registry or your provider mirror): the Job reads
+them from the ConfigMap key `terraform.lock.hcl`, the GitLab template from the working
+directory, and both stop before `init` when the file is missing and run
+`terraform init -lockfile=readonly`, so a provider build you did not review is refused. Give ArgoCD a dedicated restricted AppProject (`gitops/argocd/appproject.yaml` is one; put your fork URL in it). The apply Job runs as non-root with a read-only root filesystem.

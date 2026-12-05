@@ -10,8 +10,10 @@ data:
       required_providers {
         trstctl = {
           source  = "trstctl/trstctl"
-          # Exact version (N0088): replace with the release you vetted and commit its
-          # .terraform.lock.hcl hashes, or serve it from your own provider mirror.
+          # Exact version (N0088): replace with the release you vetted. The Job
+          # refuses to run until this ConfigMap also carries its lock file as the
+          # key terraform.lock.hcl (from `terraform providers lock`), and init
+          # runs with -lockfile=readonly so no unreviewed hash is accepted.
           version = "= 0.1.0"
         }
       }

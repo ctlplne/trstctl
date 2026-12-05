@@ -334,3 +334,26 @@ func TestN0089PulumiExampleKeepsKeyMaterialOutOfState(t *testing.T) {
 		t.Fatal("Pulumi example persists the raw server response (including any private key) in state")
 	}
 }
+
+// The copyable examples never let terraform init choose provider hashes: both
+// stop without a committed lock file and run init with -lockfile=readonly.
+func TestN0088TerraformInitRequiresACommittedLockFile(t *testing.T) {
+	for _, path := range []string{
+		"gitops/base/trstctl-terraform-apply-job.yaml",
+		"gitlab/trstctl-iac.gitlab-ci.yml",
+	} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		inits := strings.Count(text, "terraform init")
+		if inits == 0 || inits != strings.Count(text, "terraform init -input=false -lockfile=readonly") {
+			t.Errorf("%s: every terraform init must run with -lockfile=readonly", path)
+		}
+		check := strings.Index(text, "terraform.lock.hcl")
+		if check < 0 || check > strings.Index(text, "terraform init") {
+			t.Errorf("%s: the lock file must be required before terraform init", path)
+		}
+	}
+}
