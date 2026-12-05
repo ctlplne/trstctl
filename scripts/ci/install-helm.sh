@@ -27,7 +27,7 @@ if [[ "${TRSTCTL_HELM_DRY_RUN:-0}" == "1" ]]; then
   exit 0
 fi
 
-: "${RUNNER_TEMP:?RUNNER_TEMP must name the job's temporary directory}"
+: "${RUNNER_TEMP:?RUNNER_TEMP must name the job temporary directory}"
 work="$(mktemp -d "${RUNNER_TEMP}/helm.XXXXXX")"
 curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
   --retry 3 --output "${work}/${asset}" "$url"
