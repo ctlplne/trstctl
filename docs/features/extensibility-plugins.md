@@ -60,6 +60,10 @@ certificate or private key into the body where the request names it
 through the agent's egress policy, and removes every redeemed value from the
 response before the plugin reads it. A plugin may not set `Authorization`,
 `Proxy-Authorization`, `Cookie`, or the `auth_header` it asked the relay to set.
+A request that carries the credential or the private key must use `https` and
+goes only to the `endpoint` (host, `host:port` or an `https` URL) in the target's
+configuration; a target with no `endpoint` gets neither. Plain `http` is refused
+unless a `net.http` constraint names that exact host and a port other than 443.
 So a plugin deploys as the appliance's administrator without ever holding the
 password or the key. `plugins/connectors/reference/reference-http-connector.wat`
 is the reference.

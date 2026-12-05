@@ -15,7 +15,7 @@ import (
 )
 
 // C0445: a request carrying the target's credential or the private key must use
-// https and, when the target names an endpoint, go only there.
+// https and go only to the endpoint the target names; with none it is refused.
 func TestC0445CredentialedRequestsAreBoundToTheTarget(t *testing.T) {
 	var hits int
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++ }))
@@ -43,10 +43,14 @@ func TestC0445CredentialedRequestsAreBoundToTheTarget(t *testing.T) {
 	if err := do(call(host), pluginhost.HTTPRequest{Method: "GET", URL: srv.URL, Auth: "basic"}); err != nil {
 		t.Fatalf("a credentialed request to the target's endpoint: %v", err)
 	}
-	if err := do(call(""), pluginhost.HTTPRequest{Method: "GET", URL: srv.URL, Auth: "basic"}); err != nil {
-		t.Fatalf("a credentialed request with no endpoint configured: %v", err)
-	}
 	before := hits
+	if err := do(call(""), pluginhost.HTTPRequest{Method: "GET", URL: srv.URL, Auth: "basic"}); err == nil ||
+		!strings.Contains(err.Error(), "needs the target's endpoint") {
+		t.Errorf("a credentialed request with no endpoint configured: %v", err)
+	}
+	if err := do(call(""), pluginhost.HTTPRequest{Method: "PUT", URL: srv.URL, BodyInput: "private_key_pem"}); err == nil {
+		t.Error("the private key was sent with no endpoint configured")
+	}
 	if err := do(call(host), pluginhost.HTTPRequest{Method: "GET", URL: "http://" + host, Auth: "basic"}); err == nil {
 		t.Error("a credentialed request over plain http was sent")
 	}

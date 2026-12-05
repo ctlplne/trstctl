@@ -159,6 +159,9 @@ func (s *sandbox) hostHTTP(ctx context.Context, m api.Module, reqPtr, reqLen, ou
 	if !s.grant.Allows(CapHTTP, authority) {
 		return s.refuse(errDenied)
 	}
+	if u.Scheme == "http" && !s.grant.AllowsCleartextHTTP(authority) {
+		return s.refuse(fmt.Errorf("pluginhost: plain http needs a net.http grant that names this host and port: %w", errDenied))
+	}
 	// The credential is part of the grant too (A242): a module that declared
 	// bearer auth cannot have the host add the target's password instead.
 	if req.Auth != "" && !s.grant.AllowsCredential(req.Auth, req.AuthHeader) {

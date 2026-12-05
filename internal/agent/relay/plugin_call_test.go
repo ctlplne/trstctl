@@ -62,7 +62,7 @@ func TestAReferencePluginDeploysWithHostInjectedAuthAndTestsReadOnly(t *testing.
 		t.Cleanup(func() { _ = rt.Close(ctx) })
 		return rt
 	}
-	targetConfig, err := json.Marshal(map[string]string{"username": "admin", "password_ref": "secret://lb-admin"}) // #nosec G101 -- a reference name (CWE-798)
+	targetConfig, err := json.Marshal(map[string]string{"username": "admin", "password_ref": "secret://lb-admin", "endpoint": host}) // #nosec G101 -- a reference name (CWE-798)
 	if err != nil {
 		t.Fatal(err)
 	}

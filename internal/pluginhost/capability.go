@@ -226,6 +226,28 @@ func (g Grant) Allows(cap Capability, resource string) bool {
 	return false
 }
 
+// AllowsCleartextHTTP reports whether a plain http request to authority
+// (host:port) is inside the grant. Cleartext is an explicit choice: a constraint
+// must name that exact host and port, and the port is not 443. An unconstrained
+// net.http grant, a host-only constraint and a host:443 constraint all mean
+// https (C0445).
+func (g Grant) AllowsCleartextHTTP(authority string) bool {
+	if !g.caps[CapHTTP] {
+		return false
+	}
+	host, port := splitAuthority(authority)
+	if host == "" || port == "" || port == "443" {
+		return false
+	}
+	for _, c := range g.prefixes[CapHTTP] {
+		grantedHost, grantedPort := splitAuthority(c)
+		if grantedHost == host && grantedPort == port {
+			return true
+		}
+	}
+	return false
+}
+
 // pathPrefixAllows reports whether resource resolves to the granted prefix or to
 // something beneath it, with both sides canonicalized first and the match forced
 // onto a separator boundary.

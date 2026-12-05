@@ -56,8 +56,8 @@ type pluginTargetConfig struct {
 	Username    string `json:"username"`
 	PasswordRef string `json:"password_ref"`
 	TokenRef    string `json:"token_ref"`
-	// Endpoint, when set, is the one host (host, host:port or an https URL) the
-	// target's credential and key may be sent to (C0445).
+	// Endpoint is the one host (host, host:port or an https URL) the target's
+	// credential and key may be sent to; without it neither is sent (C0445).
 	Endpoint string `json:"endpoint"`
 }
 
@@ -199,10 +199,10 @@ func redactReflectedCredentials(text string) string {
 
 // checkCredentialedDestination keeps the target's credential and the
 // certificate's private key off plain http and away from hosts the target does
-// not name (C0445). A request that carries either must use https, and when the
-// target's configuration names an endpoint the request must go to it; a module's
-// grant alone can name many authorities, and nothing else ties a request to the
-// deploy's own target.
+// not name (C0445). A request that carries either must use https and must go to
+// the endpoint the target's configuration names; without one it is refused. A
+// module's grant alone can name many authorities, and nothing else ties a
+// request to the deploy's own target.
 func checkCredentialedDestination(u *url.URL, req pluginhost.HTTPRequest, intent DeployIntent) error {
 	if req.Auth == "" && req.BodyInput != "private_key_pem" && !bytes.Contains(req.JSON, []byte(`"private_key_pem"`)) {
 		return nil
@@ -218,7 +218,7 @@ func checkCredentialedDestination(u *url.URL, req pluginhost.HTTPRequest, intent
 	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		return nil
+		return errors.New("relay: a plugin request that carries the target's credential or the private key needs the target's endpoint in its configuration")
 	}
 	if !strings.Contains(endpoint, "://") {
 		endpoint = "https://" + endpoint
