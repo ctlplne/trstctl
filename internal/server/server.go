@@ -1132,6 +1132,8 @@ type Server struct {
 	// outboxDeadLetterSeen tracks label tuples previously reported non-zero so a
 	// drained bucket is zeroed on the next sample instead of going stale.
 	outboxDeadLetterSeen map[string][2]string
+	// outboxDeadLetterMu serializes samples: readiness reads run concurrently.
+	outboxDeadLetterMu sync.Mutex
 	// Event-log durability gauges (RESIL-004): desired vs observed JetStream
 	// replicas for the source-of-truth stream, so an under-replicated external log is
 	// visible in /readyz and /metrics.
@@ -4305,6 +4307,8 @@ func (s *Server) sampleOutboxDeadLetterDepth(ctx context.Context) error {
 	for _, d := range depths {
 		byDestination[outboxMetricDestination(d.Destination)] += float64(d.Depth)
 	}
+	s.outboxDeadLetterMu.Lock()
+	defer s.outboxDeadLetterMu.Unlock()
 	current := map[string][2]string{}
 	for destination, depth := range byDestination {
 		current[destination] = [2]string{"", destination}
