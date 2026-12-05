@@ -122,6 +122,9 @@ func TestEventProtectionFullRestoreContinuesBeyondOriginalOffboardPosition(t *te
 			observed = err == nil && checkpointErr == nil && got.Email == "restored-tail@example.invalid" && checkpoint == late.Sequence && worker.Applied() >= late.Sequence
 		}
 	}
+	// The contention above is there for the tail. The readiness check below is
+	// a single bounded attempt, so let the bursts end before asking it.
+	<-contention
 	if err := runtime.reader.VerifyCurrentCustody(t.Context()); err != nil {
 		t.Fatalf("configured current-custody readiness became unhealthy: %v", err)
 	}

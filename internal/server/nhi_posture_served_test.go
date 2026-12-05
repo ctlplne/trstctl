@@ -421,7 +421,12 @@ func TestServedNHIStaleDormantCAPPOST02EndToEnd(t *testing.T) {
 // the public API detects long-lived and static NHI credentials across managed
 // identities and discovered findings while leaving freshly rotated credentials out.
 func TestServedNHIStaticCredentialCAPPOST03EndToEnd(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	// The summary counts every analyzable credential in the tenant, so the
+	// test owns a tenant of its own: in a shared test process another test's
+	// OIDC machine login in the fixed tenant made it count 5 instead of 4.
+	h := newServedHarness(t, config.Protocols{})
+	h.tenant = uuid.NewString()
+	registerServedTenant(t, h, "NHI static credential tenant")
 	tok := seedScopedToken(t, h.store, h.tenant, "nhi:read")
 	ctx := context.Background()
 	now := time.Now().UTC()
