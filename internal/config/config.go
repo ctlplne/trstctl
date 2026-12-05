@@ -1506,6 +1506,17 @@ func validateSPIFFEEntries(p SPIFFEProtocol) []error {
 				errs = append(errs, fmt.Errorf("%s.selectors: %q must name a type and a value, such as unix:uid:1000", where, selector))
 			}
 		}
+		// The executable path is read at attestation time, and every process of
+		// one user can reach the socket and run that executable, so a path with
+		// no user selector names no single workload (C0275).
+		var hasPath, hasUID bool
+		for _, selector := range e.Selectors {
+			hasPath = hasPath || strings.HasPrefix(selector, "unix:path:")
+			hasUID = hasUID || strings.HasPrefix(selector, "unix:uid:")
+		}
+		if hasPath && !hasUID {
+			errs = append(errs, fmt.Errorf("%s.selectors: unix:path must be paired with unix:uid; a path alone does not separate the processes of one user", where))
+		}
 		if !spiffeEntryAgentName.MatchString(e.Agent) {
 			errs = append(errs, fmt.Errorf("%s.agent %q must be the name a host agent enrolled with", where, e.Agent))
 		}

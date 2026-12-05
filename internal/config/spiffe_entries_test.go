@@ -31,6 +31,7 @@ func TestSPIFFEEntriesAreValidatedB8D1(t *testing.T) {
 		{"no selectors", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Agent: "host-a"}), "at least one selector"},
 		{"a bare unix selector", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Selectors: []string{"unix"}, Agent: "host-a"}), "must name a type and a value"},
 		{"a selector with a space", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Selectors: []string{"unix:uid: 1000"}, Agent: "host-a"}), "must name a type and a value"},
+		{"a path with no user (C0275)", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Selectors: []string{"unix:path:/usr/bin/payments", "unix:gid:1000"}, Agent: "host-a"}), "unix:path must be paired with unix:uid"},
 		{"no agent", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Selectors: good.Selectors}), "must be the name a host agent enrolled with"},
 		{"an agent name with a slash", base(SPIFFEEntry{SPIFFEID: good.SPIFFEID, Selectors: good.Selectors, Agent: "host/a"}), "must be the name a host agent enrolled with"},
 		{"a repeated entry", base(good, good), "repeats spiffe_id"},
