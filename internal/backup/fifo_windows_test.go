@@ -6,4 +6,6 @@ package backup
 
 import "errors"
 
-func makeTestFIFO(string) error { return errors.New("named pipes in a directory tree are not available on Windows") }
+func makeTestFIFO(string) error {
+	return errors.New("named pipes in a directory tree are not available on Windows")
+}
