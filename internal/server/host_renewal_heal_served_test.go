@@ -197,15 +197,38 @@ func TestServedHostRenewalHealsAfterAnOutageA36(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	hostJobs := func() int {
+		t.Helper()
+		var n int
+		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = 'endpoint.renew'`, h.tenant).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	startRenewal := func(label string) {
 		t.Helper()
+		before := hostJobs()
 		code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions", token,
 			"a36-heal-"+label, map[string]any{"to": "renewing", "reason": label})
 		if code != http.StatusOK {
 			t.Fatalf("%s: renew = %d %s", label, code, body)
 		}
-		if _, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler, orchestrator.DestinationScope{IncludePrefixes: []string{"ca.renew"}}); err != nil {
-			t.Fatalf("%s: dispatch the renewal: %v", label, err)
+		// The background dispatcher may claim the renewal first; either way the
+		// agent pass that follows needs the host job to exist.
+		deadline := time.Now().Add(60 * time.Second)
+		for {
+			if _, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler, orchestrator.DestinationScope{IncludePrefixes: []string{"ca.renew"}}); err != nil {
+				t.Fatalf("%s: dispatch the renewal: %v", label, err)
+			}
+			if hostJobs() > before {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the renewal offered the host no job", label)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 	pendingSlots := func() int {
