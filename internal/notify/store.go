@@ -86,6 +86,7 @@ type StoreChannelResolver struct {
 	client                 HTTPDoer
 	skipEndpointValidation bool
 	credentials            CredentialResolver
+	endpoints              EndpointOpener
 	factory                ChannelFactory
 }
 
@@ -112,6 +113,14 @@ type ChannelFactory func(row store.NotificationChannel, credential *secret.Buffe
 func (r *StoreChannelResolver) SetCredentialResolver(c CredentialResolver) {
 	if r != nil {
 		r.credentials = c
+	}
+}
+
+// SetEndpointOpener wires the tenant seal that opens a channel's sealed
+// endpoint URL (C0294).
+func (r *StoreChannelResolver) SetEndpointOpener(o EndpointOpener) {
+	if r != nil {
+		r.endpoints = o
 	}
 }
 
@@ -183,6 +192,20 @@ func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, 
 		}
 		if len(wanted) > 0 && !wanted[id] {
 			continue
+		}
+		if len(ch.EndpointURLSealed) > 0 {
+			// C0294: the row holds only the redacted endpoint; the full URL
+			// is opened for this delivery and never stored back.
+			if r.endpoints == nil {
+				out = append(out, failingChannel{id: id, reason: "the channel endpoint is sealed but no tenant seal is configured"})
+				continue
+			}
+			full, err := r.endpoints.OpenNotificationEndpoint(ctx, tenantID, ch.ID, ch.EndpointURLSealed)
+			if err != nil || strings.TrimSpace(full) == "" {
+				out = append(out, failingChannel{id: id, reason: "the channel endpoint could not be opened from the tenant seal"})
+				continue
+			}
+			ch.EndpointURL = full
 		}
 		if r.factory != nil {
 			out = append(out, r.build(ctx, tenantID, id, ch))

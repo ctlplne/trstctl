@@ -883,7 +883,8 @@ func changeSetSchemas() map[string]*Schema {
 	// A248-L3 kinds.
 	policyModule := object(map[string]*Schema{"module": str(), "description": str()}, "module")
 	channel := object(map[string]*Schema{"channel_type": str(), "label": str(), "endpoint_url": str(),
-		"credential_ref": {Type: "string", Description: "a stored secret's reference, never a value"}, "enabled": boolean()}, "channel_type")
+		"credential_ref": {Type: "string", Description: "a stored secret's reference, never a value"}, "enabled": boolean(),
+		"endpoint_url_sealed": {Type: "string", Format: "byte", Description: "a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form"}}, "channel_type")
 	ticket := object(map[string]*Schema{"provider": str(), "instance_url": str(), "table": str(),
 		"token_ref": {Type: "string", Description: "a stored secret's reference, never a value"}}, "provider", "instance_url", "table", "token_ref")
 	schedule := object(map[string]*Schema{"key": str(), "name": str(), "framework": str(), "report_type": str(), "interval_seconds": integer(),

@@ -3778,12 +3778,16 @@ const NotificationDeliveryRoutingSchemaVersion = 2
 // It stores delivery metadata plus a credential reference, never credential
 // values.
 type NotificationChannelUpserted struct {
-	ID            string `json:"id"`
-	ChannelType   string `json:"channel_type"`
-	Label         string `json:"label"`
-	EndpointURL   string `json:"endpoint_url,omitempty"`
-	CredentialRef string `json:"credential_ref,omitempty"`
-	Enabled       bool   `json:"enabled"`
+	ID          string `json:"id"`
+	ChannelType string `json:"channel_type"`
+	Label       string `json:"label"`
+	// EndpointURL is the redacted endpoint (scheme and host) once
+	// EndpointURLSealed carries the full URL sealed under the tenant key (C0294).
+	// An event appended before that holds the clear URL here and no sealed value.
+	EndpointURL       string `json:"endpoint_url,omitempty"`
+	EndpointURLSealed []byte `json:"endpoint_url_sealed,omitempty"`
+	CredentialRef     string `json:"credential_ref,omitempty"`
+	Enabled           bool   `json:"enabled"`
 }
 
 // NotificationChannelDeleted is the payload of notification.channel.deleted.
@@ -9208,17 +9212,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			configuredByRef = privacyref.SubjectRef(e.TenantID, configuredBy)
 		}
 		return p.store.ApplyNotificationChannelUpsertedTx(ctx, tx, store.NotificationChannel{
-			TenantID:        e.TenantID,
-			ID:              pl.ID,
-			ChannelType:     pl.ChannelType,
-			Label:           pl.Label,
-			EndpointURL:     pl.EndpointURL,
-			CredentialRef:   pl.CredentialRef,
-			ConfiguredBy:    configuredBy,
-			ConfiguredByRef: configuredByRef,
-			Enabled:         pl.Enabled,
-			CreatedAt:       e.Time,
-			UpdatedAt:       e.Time,
+			TenantID:          e.TenantID,
+			ID:                pl.ID,
+			ChannelType:       pl.ChannelType,
+			Label:             pl.Label,
+			EndpointURL:       pl.EndpointURL,
+			EndpointURLSealed: pl.EndpointURLSealed,
+			CredentialRef:     pl.CredentialRef,
+			ConfiguredBy:      configuredBy,
+			ConfiguredByRef:   configuredByRef,
+			Enabled:           pl.Enabled,
+			CreatedAt:         e.Time,
+			UpdatedAt:         e.Time,
 		})
 	case EventNotificationChannelDeleted:
 		var pl NotificationChannelDeleted

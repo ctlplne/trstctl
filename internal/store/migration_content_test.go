@@ -1163,6 +1163,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	559: true, // TestMigrationDataContentBackfills/0559_provider_breakglass_approver_email_starts_empty
 	560: true, // TestMigrationDataContentBackfills/0560_browser_session_saml_session_index_starts_empty
 	561: true, // TestMigrationDataContentBackfills/0561_workload_attester_max_age_starts_unlimited
+	565: true, // TestMigrationDataContentBackfills/0565_notification_channel_endpoint_starts_clear
 	563: true, // TestMigrationDataContentBackfills/0563_attester_trust_commands_start_without_tombstone
 	562: true, // TestMigrationDataContentBackfills/0562_provider_breakglass_grants_start_without_recorded_policy
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
@@ -2611,6 +2612,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0559_provider_breakglass_approver_email_starts_empty", testMigration0559ProviderBreakglassApproverEmailStartsEmpty)
 	t.Run("0560_browser_session_saml_session_index_starts_empty", testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty)
 	t.Run("0561_workload_attester_max_age_starts_unlimited", testMigration0561WorkloadAttesterMaxAgeStartsUnlimited)
+	t.Run("0565_notification_channel_endpoint_starts_clear", testMigration0565NotificationChannelEndpointStartsClear)
 	t.Run("0563_attester_trust_commands_start_without_tombstone", testMigration0563AttesterTrustCommandsStartWithoutTombstone)
 	t.Run("0562_provider_breakglass_grants_start_without_recorded_policy", testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
@@ -7100,6 +7102,39 @@ func testMigration0563AttesterTrustCommandsStartWithoutTombstone(t *testing.T) {
 			}
 			if rows != want || atZero != want {
 				t.Fatalf("0563 rows=%d at zero=%d, want %d of each", rows, atZero, want)
+			}
+		})
+}
+
+// 0565 (C0294): channels projected before the sealed column keep their clear
+// endpoint and start with no sealed value, so delivery behaves as before.
+func testMigration0565NotificationChannelEndpointStartsClear(t *testing.T) {
+	const stable = `SELECT tenant_id::text, id, channel_type, label, endpoint_url, credential_ref
+		FROM notification_channels ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 565, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO notification_channels
+					(tenant_id, id, channel_type, label, endpoint_url, credential_ref,
+					 enabled, created_at, updated_at)
+					VALUES ($1,'slack','slack',$2,$3,'',true,
+					 '2026-10-01T00:00:00Z'::timestamptz,
+					 '2026-10-01T00:00:00Z'::timestamptz)`,
+					tenantID, fmt.Sprintf("legacy slack %d", i),
+					fmt.Sprintf("https://hooks.example.test/services/legacy%d", i)); err != nil {
+					t.Fatalf("seed pre-0565 channel for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var clear bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(octet_length(endpoint_url_sealed) = 0 AND endpoint_url LIKE 'https://hooks.example.test/services/%')
+				FROM notification_channels WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &clear); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !clear {
+				t.Fatalf("0565 sealed or rewrote a historical endpoint: rows=%d want=%d clear=%t", rows, want, clear)
 			}
 		})
 }

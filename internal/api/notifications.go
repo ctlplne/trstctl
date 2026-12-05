@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantseal"
 )
 
 type notificationResponse struct {
@@ -271,12 +272,23 @@ func (a *API) updateNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		if a.store == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "notification channel store is not configured")
 		}
-		if _, err := a.store.GetNotificationChannel(ctx, tenantID, pathID); err != nil {
+		existing, err := a.store.GetNotificationChannel(ctx, tenantID, pathID)
+		if err != nil {
 			return 0, nil, err
 		}
 		channel, err := a.decodeNotificationChannelRequest(r, tenantID, pathID)
 		if err != nil {
 			return 0, nil, err
+		}
+		// C0294: a client that reads a channel and writes it back sends the
+		// redacted endpoint it was shown. That keeps the sealed endpoint
+		// rather than replacing the webhook URL with its redacted form.
+		if len(existing.EndpointURLSealed) > 0 && channel.EndpointURL == existing.EndpointURL {
+			full, err := a.notificationChannelEndpoint(ctx, tenantID, existing)
+			if err != nil {
+				return 0, nil, err
+			}
+			channel.EndpointURL = full
 		}
 		updated, err := a.appendNotificationChannelUpsert(ctx, tenantID, channel)
 		if err != nil {
@@ -419,13 +431,20 @@ func (a *API) appendNotificationChannelUpsert(ctx context.Context, tenantID stri
 	if err := a.requireSecretReferencesRead(ctx, tenantID, "credential_ref", channel.CredentialRef); err != nil {
 		return store.NotificationChannel{}, err
 	}
+	// C0294: the event and the read model carry the endpoint redacted; the
+	// full URL travels sealed under the tenant key.
+	redacted, sealedEndpoint, err := a.sealNotificationEndpoint(ctx, tenantID, channel)
+	if err != nil {
+		return store.NotificationChannel{}, err
+	}
 	payload, err := json.Marshal(projections.NotificationChannelUpserted{
-		ID:            channel.ID,
-		ChannelType:   channel.ChannelType,
-		Label:         channel.Label,
-		EndpointURL:   channel.EndpointURL,
-		CredentialRef: channel.CredentialRef,
-		Enabled:       channel.Enabled,
+		ID:                channel.ID,
+		ChannelType:       channel.ChannelType,
+		Label:             channel.Label,
+		EndpointURL:       redacted,
+		EndpointURLSealed: sealedEndpoint,
+		CredentialRef:     channel.CredentialRef,
+		Enabled:           channel.Enabled,
 	})
 	if err != nil {
 		return store.NotificationChannel{}, err
@@ -442,6 +461,66 @@ func (a *API) appendNotificationChannelUpsert(ctx context.Context, tenantID stri
 		return store.NotificationChannel{}, err
 	}
 	return a.store.GetNotificationChannel(ctx, tenantID, channel.ID)
+}
+
+// sealNotificationEndpoint seals a channel's endpoint URL under the tenant key
+// and returns its redacted form (scheme and host) for the event. With no tenant
+// seal configured a Slack or Teams channel is refused, since its webhook URL is
+// the credential; other families keep the clear endpoint, which names no secret.
+func (a *API) sealNotificationEndpoint(ctx context.Context, tenantID string, channel store.NotificationChannel) (string, []byte, error) {
+	endpoint := strings.TrimSpace(channel.EndpointURL)
+	if endpoint == "" {
+		return "", nil, nil
+	}
+	aad := notify.EndpointSealAAD(tenantID, channel.ID)
+	var sealed []byte
+	var err error
+	switch {
+	case a.secrets != nil:
+		sealed, err = a.secrets.seal(ctx, tenantID, []byte(endpoint), aad)
+	case a.tenantCrypto != nil:
+		err = a.tenantCrypto.WithTenant(ctx, tenantID, func(cipher tenantseal.Cipher) (err error) {
+			sealed, err = cipher.Seal([]byte(endpoint), aad)
+			return err
+		})
+	default:
+		if notify.EndpointCarriesSecret(channel.ChannelType) {
+			return "", nil, errStatus(http.StatusServiceUnavailable, "this server has no tenant seal configured, so a Slack or Teams webhook URL (a credential) cannot be stored; configure the secrets backend first")
+		}
+		return endpoint, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return notify.RedactEndpoint(endpoint), sealed, nil
+}
+
+// notificationChannelEndpoint returns a stored channel's full endpoint URL,
+// opening the sealed value when the row holds one. A row from before C0294
+// holds the clear URL.
+func (a *API) notificationChannelEndpoint(ctx context.Context, tenantID string, ch store.NotificationChannel) (string, error) {
+	if len(ch.EndpointURLSealed) == 0 {
+		return ch.EndpointURL, nil
+	}
+	aad := notify.EndpointSealAAD(tenantID, ch.ID)
+	var plain []byte
+	var err error
+	switch {
+	case a.secrets != nil:
+		plain, err = a.secrets.open(ctx, tenantID, ch.EndpointURLSealed, aad)
+	case a.tenantCrypto != nil:
+		err = a.tenantCrypto.WithTenant(ctx, tenantID, func(cipher tenantseal.Cipher) (err error) {
+			plain, err = cipher.Open(ch.EndpointURLSealed, aad)
+			return err
+		})
+	default:
+		return "", errors.New("api: tenant cryptographic access is not configured")
+	}
+	if err != nil {
+		return "", err
+	}
+	defer secret.Wipe(plain)
+	return string(plain), nil
 }
 
 func (a *API) listNotificationRoutingPolicies(w http.ResponseWriter, r *http.Request) {

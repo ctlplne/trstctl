@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -257,7 +258,7 @@ func (a *API) changeChannelStep(tenantID string, x BaselineNotificationChannel) 
 			item.Effects = []string{projections.EventNotificationChannelUpserted}
 			destination := want.ChannelType + " channel " + want.Label
 			if want.EndpointURL != "" {
-				destination += " to " + want.EndpointURL
+				destination += " to " + notify.RedactEndpoint(want.EndpointURL)
 			}
 			if !want.Enabled {
 				destination += " (disabled)"
@@ -274,10 +275,16 @@ func (a *API) changeChannelStep(tenantID string, x BaselineNotificationChannel) 
 				return "created by this apply; a change set does not remove objects: DELETE /api/v1/notification-channels/" + want.ID + " removes it"
 			}
 			enabled := got.Enabled
+			// A sealed endpoint (C0294) stays sealed in the rollback: the
+			// entry carries the tenant-key seal and the redacted URL, and the
+			// rollback's apply opens it for this same channel only.
 			prior := BaselineNotificationChannel{ChannelType: got.ChannelType, Label: got.Label, EndpointURL: got.EndpointURL,
 				CredentialRef: got.CredentialRef, Enabled: &enabled}
 			if entryHoldsSecret(prior) {
 				return notRestoredSecret
+			}
+			if len(got.EndpointURLSealed) > 0 {
+				prior.EndpointURLSealed = append([]byte(nil), got.EndpointURLSealed...)
 			}
 			rb.NotificationChannels = append(rb.NotificationChannels, prior)
 			return ""

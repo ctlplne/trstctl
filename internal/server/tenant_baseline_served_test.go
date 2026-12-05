@@ -97,7 +97,9 @@ func TestServedTenantBaselineAppliesAndReportsDrift(t *testing.T) {
 	if m, err := h.store.GetTenantMember(t.Context(), h.tenant, "customer-admin@customer.example"); err != nil || len(m.Roles) != 1 || m.Roles[0] != "operator" {
 		t.Fatalf("member = %+v %v", m, err)
 	}
-	if c, err := h.store.GetNotificationChannel(t.Context(), h.tenant, "webhook"); err != nil || c.EndpointURL != "https://hooks.example.com/trstctl" {
+	// C0294: the row holds the redacted endpoint and its seal; the drift read
+	// below opens the seal and must find the baseline's full URL.
+	if c, err := h.store.GetNotificationChannel(t.Context(), h.tenant, "webhook"); err != nil || c.EndpointURL != "https://hooks.example.com/…" || len(c.EndpointURLSealed) == 0 {
 		t.Fatalf("channel = %+v %v", c, err)
 	}
 	drift, err := h.srv.api.TenantBaselineDrift(ctx, h.tenant, scope, baseline)

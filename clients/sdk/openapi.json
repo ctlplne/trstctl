@@ -15845,6 +15845,11 @@
                     "endpoint_url": {
                       "type": "string"
                     },
+                    "endpoint_url_sealed": {
+                      "description": "a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form",
+                      "format": "byte",
+                      "type": "string"
+                    },
                     "label": {
                       "type": "string"
                     }
@@ -16219,6 +16224,11 @@
                     "endpoint_url": {
                       "type": "string"
                     },
+                    "endpoint_url_sealed": {
+                      "description": "a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form",
+                      "format": "byte",
+                      "type": "string"
+                    },
                     "label": {
                       "type": "string"
                     }
@@ -16591,6 +16601,11 @@
                       "type": "boolean"
                     },
                     "endpoint_url": {
+                      "type": "string"
+                    },
+                    "endpoint_url_sealed": {
+                      "description": "a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form",
+                      "format": "byte",
                       "type": "string"
                     },
                     "label": {
@@ -17271,6 +17286,11 @@
                   "type": "boolean"
                 },
                 "endpoint_url": {
+                  "type": "string"
+                },
+                "endpoint_url_sealed": {
+                  "description": "a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form",
+                  "format": "byte",
                   "type": "string"
                 },
                 "label": {

@@ -16759,6 +16759,11 @@ export interface components {
                     credential_ref?: string;
                     enabled?: boolean;
                     endpoint_url?: string;
+                    /**
+                     * Format: byte
+                     * @description a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form
+                     */
+                    endpoint_url_sealed?: string;
                     label?: string;
                 }[];
                 owners?: {
@@ -16851,6 +16856,11 @@ export interface components {
                     credential_ref?: string;
                     enabled?: boolean;
                     endpoint_url?: string;
+                    /**
+                     * Format: byte
+                     * @description a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form
+                     */
+                    endpoint_url_sealed?: string;
                     label?: string;
                 }[];
                 owners?: {
@@ -16944,6 +16954,11 @@ export interface components {
                     credential_ref?: string;
                     enabled?: boolean;
                     endpoint_url?: string;
+                    /**
+                     * Format: byte
+                     * @description a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form
+                     */
+                    endpoint_url_sealed?: string;
                     label?: string;
                 }[];
                 owners?: {
@@ -17105,6 +17120,11 @@ export interface components {
                 credential_ref?: string;
                 enabled?: boolean;
                 endpoint_url?: string;
+                /**
+                 * Format: byte
+                 * @description a rollback's earlier endpoint, sealed under the tenant key for this channel; endpoint_url then holds its redacted form
+                 */
+                endpoint_url_sealed?: string;
                 label?: string;
             }[];
             owners?: {

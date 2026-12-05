@@ -76,3 +76,43 @@ func TestActorlessConfigurationReplayKeepsUnknownConfigurer(t *testing.T) {
 		})
 	}
 }
+
+// C0294: an event appended before the endpoint was sealed holds the clear URL
+// and no sealed value; it projects exactly as before. A sealed event projects
+// its redacted endpoint and the sealed bytes.
+func TestNotificationChannelEndpointHistoricalClearAndSealedProjectC0294(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "C0294"}); err != nil {
+		t.Fatal(err)
+	}
+	p := projections.New(s)
+	apply := func(id string, pl projections.NotificationChannelUpserted) {
+		t.Helper()
+		data, err := json.Marshal(pl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Apply(ctx, events.Event{ID: "c0294-" + id, Type: projections.EventNotificationChannelUpserted,
+			TenantID: tenantA, Time: time.Now().UTC(), SchemaVersion: 1, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("slack", projections.NotificationChannelUpserted{ID: "slack", ChannelType: "slack", Label: "old",
+		EndpointURL: "https://hooks.example.test/services/clear", Enabled: true})
+	got, err := s.GetNotificationChannel(ctx, tenantA, "slack")
+	if err != nil || got.EndpointURL != "https://hooks.example.test/services/clear" || len(got.EndpointURLSealed) != 0 {
+		t.Fatalf("historical clear event = %+v err=%v", got, err)
+	}
+	apply("slack2", projections.NotificationChannelUpserted{ID: "slack", ChannelType: "slack", Label: "new",
+		EndpointURL: "https://hooks.example.test/…", EndpointURLSealed: []byte("sealed-bytes"), Enabled: true})
+	got, err = s.GetNotificationChannel(ctx, tenantA, "slack")
+	if err != nil || got.EndpointURL != "https://hooks.example.test/…" || string(got.EndpointURLSealed) != "sealed-bytes" {
+		t.Fatalf("sealed event = %+v err=%v", got, err)
+	}
+	apply("slack3", projections.NotificationChannelUpserted{ID: "slack", ChannelType: "slack", Label: "disabled", Enabled: false})
+	got, err = s.GetNotificationChannel(ctx, tenantA, "slack")
+	if err != nil || got.EndpointURL != "" || len(got.EndpointURLSealed) != 0 {
+		t.Fatalf("an upsert with no endpoint must clear the sealed value: %+v err=%v", got, err)
+	}
+}

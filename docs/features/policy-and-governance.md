@@ -650,7 +650,7 @@ value, which a change set never carries.
 - `notification_channels` are the tenant's channels by `channel_type`, with `endpoint_url`,
   `label`, `enabled` and a `credential_ref` that names a stored secret (`secret://…`) the author
   may read; the endpoint follows the tenant's own rules (public HTTPS, or a private range the
-  operator granted). Before each delivery, trstctl checks that the channel's last configurer
+  operator granted); the stored and audited form of the endpoint is the redacted scheme and host, the full URL stays sealed under the tenant key. Before each delivery, trstctl checks that the channel's last configurer
   still holds `secrets:read` and, for a restricted environment, membership with read access.
   If either grant ends, delivery fails with a reauthorization reason. An authorized member
   can restore it by saving the channel again. Channels saved before configurer tracking was

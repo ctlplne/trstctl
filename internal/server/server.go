@@ -2599,7 +2599,9 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
 			tenantChannels := notify.NewStoreChannelResolver(d.Store)
-			tenantChannels.SetCredentialResolver(integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto})
+			tenantChannelSeal := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
+			tenantChannels.SetCredentialResolver(tenantChannelSeal)
+			tenantChannels.SetEndpointOpener(tenantChannelSeal)
 			tenantChannels.SetChannelFactory(s.tenantNotificationEgress.factory(d.EgressGuard))
 			s.notificationTenantChannels = tenantChannels
 			s.notifications.SetChannelResolver(tenantChannels)

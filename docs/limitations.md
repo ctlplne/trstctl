@@ -10779,4 +10779,8 @@ What comes next:
 
 ## Notification webhook URLs in audit
 
-For Slack and Teams channels the incoming-webhook URL is the only credential, and it is recorded in the `notification.channel.upserted` event, so a principal with `audit:read` can read it in audit search and export even though the channel read API hides it. Treat `audit:read` as able to post to those channels until the URL is held as a tenant secret reference.
+For Slack and Teams channels the incoming-webhook URL is the only credential. trstctl seals the full `endpoint_url` under the tenant key before the `notification.channel.upserted` event is appended, so audit search and export, change-plan text and the channel's read-model column carry only the scheme and host (for example `https://hooks.slack.com/…`). The other families (webhook, PagerDuty, OpsGenie, SIEM) are sealed the same way so their paths and query strings stay out of audit. The notifier opens the sealed URL for each delivery.
+
+- A server with no tenant seal configured refuses a Slack or Teams channel with `503` rather than store the URL in clear; the other families keep their endpoint in clear there.
+- A channel saved before this change keeps its clear URL in its old event until it is saved again; saving it seals the URL. A change set's rollback carries the earlier endpoint sealed (`endpoint_url_sealed`), which opens only for the same tenant and channel.
+- If the tenant key is destroyed, the sealed URL can no longer be opened and the channel fails its own delivery until it is saved again.

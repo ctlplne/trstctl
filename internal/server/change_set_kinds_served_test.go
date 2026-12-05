@@ -92,6 +92,22 @@ func TestServedChangeSetKindsPlanApplyAndRollBackA248L3(t *testing.T) {
 		return out
 	}
 	enabled := true
+	// C0294: the stored channel holds the redacted endpoint and its sealed
+	// URL; a plan naming the full URL reads in sync only when the seal opens
+	// to exactly that URL.
+	channelAt := func(endpoint string) bool {
+		t.Helper()
+		c, err := h.store.GetNotificationChannel(ctx, tenant, "webhook")
+		if err != nil || c.EndpointURL != "https://hooks.example.com/…" || len(c.EndpointURLSealed) == 0 || c.CredentialRef != "secret://notifications/a248l3" {
+			t.Fatalf("stored channel = %+v %v; want the redacted endpoint and its seal", c, err)
+		}
+		code, p, body := plan(api.ChangeSet{Name: "channel probe", NotificationChannels: []api.BaselineNotificationChannel{
+			{ChannelType: "webhook", EndpointURL: endpoint, CredentialRef: "secret://notifications/a248l3", Enabled: &enabled}}})
+		if code != http.StatusOK {
+			t.Fatalf("probe the channel's endpoint = %d %s", code, body)
+		}
+		return p.Changes == 0
+	}
 	module := policy.BaseModule + `
 certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason": "A248-L3"} if {
 	input.action == "certificate_posture"
@@ -129,7 +145,9 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		t.Fatalf("policy item = %+v", p)
 	}
 	if c := got[api.BaselineKindNotificationChannel]; c.Action != api.ChangeCreate || len(c.Destinations) != 1 ||
-		!strings.Contains(c.Destinations[0], "https://hooks.example.com/a248l3") || len(c.Credentials) != 1 ||
+		// C0294: plan text names the endpoint's scheme and host, never its path.
+		!strings.Contains(c.Destinations[0], "https://hooks.example.com/…") || strings.Contains(c.Destinations[0], "a248l3") ||
+		len(c.Credentials) != 1 ||
 		!strings.Contains(c.Credentials[0], "secret://notifications/a248l3") {
 		t.Fatalf("channel item = %+v", c)
 	}
@@ -161,8 +179,8 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		!strings.Contains(created[api.BaselineKindReportSchedule], "/pause") || !strings.Contains(created[api.ChangeKindSecretProject], "created by this apply") {
 		t.Fatalf("not restored = %+v", applied.NotRestored)
 	}
-	if c, err := h.store.GetNotificationChannel(ctx, tenant, "webhook"); err != nil || c.EndpointURL != "https://hooks.example.com/a248l3" || c.CredentialRef != "secret://notifications/a248l3" {
-		t.Fatalf("channel read back = %+v %v", c, err)
+	if !channelAt("https://hooks.example.com/a248l3") {
+		t.Fatal("the channel does not read back at its applied endpoint")
 	}
 	if grant, found, err := h.store.AgentRoleGrant(ctx, tenant, agentID); err != nil || !found || !slices.Equal(grant.Roles, []string{"host", "network"}) {
 		t.Fatalf("agent role grant = %+v %v %v", grant, found, err)
@@ -195,7 +213,8 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 	}
 	changed := apply("a248l3-apply-2", second, planned.PlanDigest)
 	rb := changed.Rollback
-	if rb == nil || len(rb.NotificationChannels) != 1 || rb.NotificationChannels[0].EndpointURL != "https://hooks.example.com/a248l3" ||
+	if rb == nil || len(rb.NotificationChannels) != 1 || rb.NotificationChannels[0].EndpointURL != "https://hooks.example.com/…" ||
+		len(rb.NotificationChannels[0].EndpointURLSealed) == 0 ||
 		len(rb.ReportSchedules) != 1 || rb.ReportSchedules[0].IntervalSeconds != 7*24*3600 || len(rb.AgentRoles) != 1 ||
 		!slices.Equal(rb.AgentRoles[0].Roles, []string{"host", "network"}) || len(rb.SecretProjects) != 1 || rb.Policy != nil {
 		t.Fatalf("second rollback = %+v", rb)
@@ -205,11 +224,11 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		!strings.Contains(changed.NotRestored[0].Reason, "the name given to environment dev stays") {
 		t.Fatalf("second not restored = %+v", changed.NotRestored)
 	}
-	if strings.Contains(mustJSON(t, changed), "a248l3-webhook-key-value") {
-		t.Fatal("the apply's response carries the credential's value")
+	if strings.Contains(mustJSON(t, changed), "a248l3-webhook-key-value") || strings.Contains(mustJSON(t, changed), "hooks.example.com/a248l3") {
+		t.Fatal("the apply's response carries the credential's value or the earlier webhook URL in clear")
 	}
-	if c, _ := h.store.GetNotificationChannel(ctx, tenant, "webhook"); c.EndpointURL != "https://hooks.example.com/a248l3-v2" {
-		t.Fatalf("the channel was not updated: %+v", c)
+	if !channelAt("https://hooks.example.com/a248l3-v2") {
+		t.Fatal("the channel was not updated")
 	}
 
 	// The rollback plans and applies like any other change set.
@@ -218,8 +237,15 @@ certificate_posture contains {"rule": "a248l3-rule", "severity": "low", "reason"
 		t.Fatalf("plan the rollback = %d %s", code, body)
 	}
 	apply("a248l3-rollback-2", *rb, planned.PlanDigest)
-	if c, _ := h.store.GetNotificationChannel(ctx, tenant, "webhook"); c.EndpointURL != "https://hooks.example.com/a248l3" {
-		t.Fatalf("the rollback left the channel at %+v", c)
+	if !channelAt("https://hooks.example.com/a248l3") {
+		t.Fatal("the rollback did not put the channel's sealed endpoint back")
+	}
+	// The rollback's seal opens only for this tenant's same channel.
+	forged := *rb
+	forged.NotificationChannels = []api.BaselineNotificationChannel{rb.NotificationChannels[0]}
+	forged.NotificationChannels[0].ChannelType = "slack"
+	if code, _, body := plan(api.ChangeSet{Name: "forged seal", NotificationChannels: forged.NotificationChannels}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("a seal moved to another channel = %d %s, want 422", code, body)
 	}
 	if s, err := h.store.GetComplianceReportSchedule(ctx, tenant, scheduleID); err != nil || s.IntervalSeconds != 7*24*3600 {
 		t.Fatalf("the rollback left the schedule at %+v %v", s, err)

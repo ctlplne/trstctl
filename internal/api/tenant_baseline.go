@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	guuid "github.com/google/uuid"
 
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/profile"
@@ -88,6 +90,12 @@ type BaselineNotificationChannel struct {
 	EndpointURL   string `json:"endpoint_url,omitempty"`
 	CredentialRef string `json:"credential_ref,omitempty"`
 	Enabled       *bool  `json:"enabled,omitempty"`
+	// EndpointURLSealed is the channel's earlier endpoint sealed under the
+	// tenant key, as a change set's rollback carries it (C0294): the URL can
+	// be a credential, so the rollback never holds it in clear. It opens only
+	// for the same tenant and channel, and endpoint_url then holds the
+	// redacted form of the URL it seals.
+	EndpointURLSealed []byte `json:"endpoint_url_sealed,omitempty"`
 }
 
 // BaselineMember grants built-in roles to one member subject.
@@ -344,6 +352,26 @@ func baselineTargetRequest(x BaselineDeploymentTarget) (deploymentTargetRequest,
 // consulted (A223-L1): the endpoint must be public HTTPS or HTTPS to an address
 // an operator could grant a tenant (grantableNotificationEndpoint). Whether
 // the tenant it is applied to holds that grant is the apply step's check.
+// baselineChannelWant is the channel a baseline entry names. An entry that
+// carries a sealed endpoint (a change set's rollback) names the URL that seal
+// opens to for this tenant and channel; its endpoint_url must be that URL's
+// redacted form.
+func (a *API) baselineChannelWant(ctx context.Context, tenantID string, x BaselineNotificationChannel) (store.NotificationChannel, error) {
+	if len(x.EndpointURLSealed) == 0 {
+		return baselineChannel(tenantID, x)
+	}
+	id := canonicalNotificationChannelID(x.ChannelType)
+	full, err := a.notificationChannelEndpoint(ctx, tenantID, store.NotificationChannel{ID: id, EndpointURLSealed: x.EndpointURLSealed})
+	if err != nil || strings.TrimSpace(full) == "" {
+		return store.NotificationChannel{}, errors.New("endpoint_url_sealed does not open for this tenant's channel")
+	}
+	if redacted := strings.TrimSpace(x.EndpointURL); redacted != "" && redacted != notify.RedactEndpoint(full) {
+		return store.NotificationChannel{}, errors.New("endpoint_url does not match the sealed endpoint")
+	}
+	x.EndpointURL, x.EndpointURLSealed = full, nil
+	return baselineChannel(tenantID, x)
+}
+
 func baselineChannel(tenantID string, x BaselineNotificationChannel) (store.NotificationChannel, error) {
 	return notificationChannelFromRequest(tenantID, x.ChannelType, notificationChannelRequest{
 		ChannelType: x.ChannelType, Label: x.Label, EndpointURL: x.EndpointURL, CredentialRef: x.CredentialRef, Enabled: x.Enabled,
@@ -727,20 +755,33 @@ func (a *API) baselineTargetStep(tenantID, scope string, x BaselineDeploymentTar
 	}
 }
 
-func channelDigest(c store.NotificationChannel) string {
+// channelDigest digests a channel by its full endpoint (C0294: a stored row
+// holds the redacted form, so the caller passes the endpoint it opened).
+func channelDigest(c store.NotificationChannel, endpoint string) string {
 	return baselineDigest(struct {
 		Label         string `json:"label"`
 		EndpointURL   string `json:"endpoint_url"`
 		CredentialRef string `json:"credential_ref"`
 		Enabled       bool   `json:"enabled"`
-	}{c.Label, c.EndpointURL, c.CredentialRef, c.Enabled})
+	}{c.Label, endpoint, c.CredentialRef, c.Enabled})
 }
 
 func (a *API) baselineChannelStep(tenantID string, x BaselineNotificationChannel) baselineStep {
-	want, wantErr := baselineChannel(tenantID, x)
-	expected := channelDigest(want)
+	var (
+		resolveOnce sync.Once
+		want        store.NotificationChannel
+		wantErr     error
+		expected    string
+	)
+	resolve := func(ctx context.Context) {
+		resolveOnce.Do(func() {
+			want, wantErr = a.baselineChannelWant(ctx, tenantID, x)
+			expected = channelDigest(want, want.EndpointURL)
+		})
+	}
 	return baselineStep{
 		read: func(ctx context.Context) (BaselineObjectState, any, error) {
+			resolve(ctx)
 			if wantErr != nil {
 				return BaselineObjectState{}, nil, errStatusFrom(http.StatusUnprocessableEntity, wantErr)
 			}
@@ -752,9 +793,18 @@ func (a *API) baselineChannelStep(tenantID string, x BaselineNotificationChannel
 			if missing {
 				return stateOf(BaselineKindNotificationChannel, want.ID, want.ID, expected, "", true), nil, nil
 			}
-			return stateOf(BaselineKindNotificationChannel, want.ID, want.ID, expected, channelDigest(got), false), &got, nil
+			gotEndpoint, err := a.notificationChannelEndpoint(ctx, tenantID, got)
+			if err != nil {
+				// A seal this server cannot open reads as drift, never as a match.
+				gotEndpoint = got.EndpointURL
+			}
+			return stateOf(BaselineKindNotificationChannel, want.ID, want.ID, expected, channelDigest(got, gotEndpoint), false), &got, nil
 		},
 		apply: func(ctx context.Context, current any) (string, string, error) {
+			resolve(ctx)
+			if wantErr != nil {
+				return "", "", errStatusFrom(http.StatusUnprocessableEntity, wantErr)
+			}
 			// A223-L1: the endpoint the baseline names must be one this
 			// tenant's own request could name: a private address needs the
 			// operator's grant for this tenant.

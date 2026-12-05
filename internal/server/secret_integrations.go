@@ -36,6 +36,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostedkey"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretsync"
@@ -152,6 +153,21 @@ func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenan
 // credential reference for one delivery (A98, notify.CredentialResolver).
 func (r integrationCredentialResolver) ResolveNotificationCredential(ctx context.Context, tenantID, ref, configuredBy string) (*secret.Buffer, error) {
 	return r.ResolveConfiguredTenantCredential(ctx, tenantID, ref, configuredBy)
+}
+
+// OpenNotificationEndpoint opens a tenant channel's sealed endpoint URL for one
+// delivery (C0294, notify.EndpointOpener).
+func (r integrationCredentialResolver) OpenNotificationEndpoint(ctx context.Context, tenantID, channelID string, sealed []byte) (string, error) {
+	var plain []byte
+	err := withTenantCipher(ctx, r.crypto, r.kek, tenantID, func(_ context.Context, cipher tenantseal.Cipher) (err error) {
+		plain, err = cipher.Open(sealed, notify.EndpointSealAAD(tenantID, channelID))
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("open tenant channel endpoint: %w", err)
+	}
+	defer secret.Wipe(plain)
+	return string(plain), nil
 }
 
 // ResolveConfiguredTenantCredential rechecks the event-derived configurer's

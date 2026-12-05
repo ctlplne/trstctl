@@ -624,8 +624,14 @@ func TestNotificationChannelTestDurablyRejectsCallerDriftAndCannotReuseAnotherOu
 
 func TestServedTenantNotificationChannelLifecycleTRACE007(t *testing.T) {
 	httpSink := newMultiChannelHTTPSink(t)
-	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {})
+	var seal integrationCredentialResolver
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		seal = integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
+	})
 	resolver := notify.NewStoreChannelResolver(h.store)
+	// The served resolver opens each channel's sealed endpoint with the tenant
+	// seal (C0294); this injected resolver needs the same opener.
+	resolver.SetEndpointOpener(seal)
 	// The public URI is the product-facing contract. Only this injected test
 	// client maps it to the owned local sink; no external DNS or network call occurs.
 	resolver.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
