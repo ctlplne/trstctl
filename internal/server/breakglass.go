@@ -119,6 +119,11 @@ func (r breakglassReconciler) ReconcileBreakglass(ctx context.Context, tenantID 
 				return 0, fmt.Errorf("%w: no pinned offline kit for tenant", api.ErrBreakglassInvalidBundle)
 			}
 			err = breakglass.VerifyDisconnected(bundle, r.offlineKit.Policy, r.offlineKit.CACertDER, r.offlineKit.PublicKeyDER)
+		} else if r.tenantID == "" {
+			// A version 0/1 bundle names no tenant in its signed manifest. Only
+			// a deployment that pins breakglass.tenant_id can say whose it is
+			// (C0399).
+			return 0, fmt.Errorf("%w: a legacy bundle names no tenant; set breakglass.tenant_id to reconcile it", api.ErrBreakglassInvalidBundle)
 		} else {
 			err = breakglass.Verify(bundle, r.caCertDER, r.publicDER)
 		}

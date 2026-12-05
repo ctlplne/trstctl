@@ -2836,7 +2836,7 @@ is missing or unreadable. `breakglass.online_enabled` additionally requires one
 tenant, an already-persisted dual-control signer handle whose public key matches both
 files, a distinct operator roster, and a threshold of at least two. Reconciliation-
 only deployments do not need the online fields.
-Set `breakglass.tenant_id` in every multi-tenant deployment: reconciliation then refuses bundles submitted by any other tenant (C0399). Version 0/1 bundles carry no tenant of their own, so leaving it unset keeps the deployment-wide reconciliation behavior.
+Set `breakglass.tenant_id` in every multi-tenant deployment: reconciliation then refuses bundles submitted by any other tenant (C0399). Version 0/1 bundles carry no tenant of their own, so a deployment that leaves it unset reconciles only version 2 bundles, which the pinned offline kit binds to a tenant; a legacy bundle is refused until `breakglass.tenant_id` is set.
 
 Startup also checks the keys themselves. The configured public key and the offline
 kit's public key must pass the structural weak-key checks (small factors, close

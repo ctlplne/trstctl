@@ -150,6 +150,7 @@ func TestServedBreakglassReconcileRecordsAuditChain(t *testing.T) {
 		d.AuditSigningKey = auditKey
 		d.BreakglassCACertDER = caDER
 		d.BreakglassPublicKeyDER = pubDER
+		d.BreakglassTenantID = servedTestTenant
 	})
 	registerServedTenant(t, h, "Break-glass reconciliation privacy fixture")
 	token := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "incident-commander", []string{
@@ -228,6 +229,7 @@ func TestServedBreakglassReconcileRejectsConflictingSignedRequestID(t *testing.T
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.BreakglassCACertDER = caDER
 		d.BreakglassPublicKeyDER = pubDER
+		d.BreakglassTenantID = servedTestTenant
 	})
 	token := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "incident-commander", []string{
 		string(authz.CertsIssue), string(authz.AuditRead),
@@ -279,8 +281,8 @@ func TestBreakglassReconcileSerializesConcurrentStoreClients(t *testing.T) {
 	}
 	t.Cleanup(secondStore.Close)
 	reconcilers := []breakglassReconciler{
-		{caCertDER: caDER, publicDER: pubDER, store: h.store, log: h.log},
-		{caCertDER: caDER, publicDER: pubDER, store: secondStore, log: h.log},
+		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: h.store, log: h.log},
+		{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: secondStore, log: h.log},
 	}
 	before, err := h.log.LastSequence(t.Context())
 	if err != nil {
@@ -340,7 +342,7 @@ func TestBreakglassReconcileColdEventLogReplaySkipsSignedBundle(t *testing.T) {
 		return log
 	}
 	log := openLog()
-	reconciler := breakglassReconciler{caCertDER: caDER, publicDER: pubDER, store: st, log: log}
+	reconciler := breakglassReconciler{tenantID: servedTestTenant, caCertDER: caDER, publicDER: pubDER, store: st, log: log}
 	count, err := reconciler.ReconcileBreakglass(t.Context(), servedTestTenant, []breakglass.Bundle{bundle})
 	if err != nil || count != 1 {
 		t.Fatalf("first import: count=%d err=%v", count, err)

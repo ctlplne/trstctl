@@ -4,6 +4,7 @@ package server
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/api"
@@ -24,5 +25,19 @@ func TestC0399BreakglassReconcilerRefusesUnpinnedTenant(t *testing.T) {
 	_, err = r.ReconcileBreakglass(t.Context(), pinned, []breakglass.Bundle{{Version: 1}})
 	if err == nil || err.Error() == "" {
 		t.Fatal("pinned tenant must reach bundle verification")
+	}
+}
+
+// A deployment that pins no tenant cannot say whose a legacy bundle is, so it
+// reconciles none: only a version 2 bundle, bound to its tenant by the pinned
+// offline kit, is accepted without breakglass.tenant_id.
+func TestC0399UnpinnedReconcilerRefusesLegacyBundles(t *testing.T) {
+	const tenant = "10000000-0000-4000-8000-000000000001"
+	r := breakglassReconciler{}
+	for _, version := range []int{0, 1} {
+		count, err := r.ReconcileBreakglass(t.Context(), tenant, []breakglass.Bundle{{Version: version}})
+		if count != 0 || !errors.Is(err, api.ErrBreakglassInvalidBundle) || !strings.Contains(err.Error(), "breakglass.tenant_id") {
+			t.Fatalf("version %d without a pinned tenant: count=%d err=%v", version, count, err)
+		}
 	}
 }
