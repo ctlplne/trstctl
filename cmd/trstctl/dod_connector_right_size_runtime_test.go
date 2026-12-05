@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/tools/dodcensus/proof"
 )
@@ -204,7 +205,7 @@ func dodRightSizeLicense(t *testing.T, root string) (string, []byte) {
 		t.Fatal(err)
 	}
 	raw, err := license.Sign(license.Claims{
-		V: 1, ID: "dod-right-size-license", Customer: "DoD runtime", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "dod-right-size-license", Customer: "DoD runtime", Tier: license.TierEnterprise,
 		IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
 	}, privateKey)
 	if err != nil {

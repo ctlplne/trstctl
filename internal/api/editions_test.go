@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/compliance"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 type editionsTestResponse struct {
@@ -192,7 +193,7 @@ func TestEditionsEndpointReturnsLoadedLicense(t *testing.T) {
 }
 
 func TestAUD56EditionsEndpointServesEffectiveNonProductionEntitlementAndPriceBands(t *testing.T) {
-	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, "acme-stage")
+	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, licensetest.StageInstallID)
 	var got editionsTestResponse
 	getCanonicalEditions(t, api.New(nil, nil, nil, api.WithLicense(mgr), api.WithPrincipalResolver(editionsTestPrincipal)), &got)
 
@@ -200,7 +201,7 @@ func TestAUD56EditionsEndpointServesEffectiveNonProductionEntitlementAndPriceBan
 	if posture == nil {
 		t.Fatal("deployment_entitlement is absent")
 	}
-	if posture.Environment != license.EnvironmentNonProduction || posture.DeploymentID != "acme-stage" {
+	if posture.Environment != license.EnvironmentNonProduction || posture.DeploymentID != licensetest.StageInstallID {
 		t.Fatalf("effective deployment identity = %+v", posture)
 	}
 	if posture.ProductionUnitsConsumed != 0 || posture.BundledNonProductionDeployments != 3 || posture.NonProductionSlotsRemaining != 2 {
@@ -230,7 +231,7 @@ func getEditionsWithSession(t *testing.T, h http.Handler, out *editionsTestRespo
 // TestC0299EditionsHidesLicenseeFromUnauthenticatedCallers proves the public
 // posture omits the customer, license id, dates, bands and deployment binding.
 func TestC0299EditionsHidesLicenseeFromUnauthenticatedCallers(t *testing.T) {
-	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, "acme-stage")
+	mgr := testBoundLicenseManager(t, license.EnvironmentNonProduction, licensetest.StageInstallID)
 	h := api.New(nil, nil, nil, api.WithLicense(mgr))
 	for _, path := range []string{"/v1/editions", "/api/v1/editions"} {
 		rec := httptest.NewRecorder()
@@ -239,7 +240,7 @@ func TestC0299EditionsHidesLicenseeFromUnauthenticatedCallers(t *testing.T) {
 			t.Fatalf("GET %s = %d", path, rec.Code)
 		}
 		body := rec.Body.String()
-		for _, leak := range []string{"Acme Robotics", "acme-stage", "license_id", "expires_at", "deployment_entitlement"} {
+		for _, leak := range []string{"Acme Robotics", licensetest.StageInstallID, "license_id", "expires_at", "deployment_entitlement"} {
 			if strings.Contains(body, leak) {
 				t.Fatalf("GET %s leaks %q: %s", path, leak, body)
 			}
@@ -313,7 +314,7 @@ func testLicenseManager(t *testing.T, tier license.Tier) *license.Manager {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V:         1,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(),
 		ID:        "lic_test_editions",
 		Customer:  "Acme Robotics",
 		Tier:      tier,
@@ -342,13 +343,9 @@ func testBoundLicenseManager(t *testing.T, environment license.Environment, depl
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: 2, ID: "lic_aud56", Customer: "Acme Robotics", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, ID: "lic_aud56", Customer: "Acme Robotics", Tier: license.TierEnterprise,
 		IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
-		DeploymentEntitlement: &license.DeploymentEntitlement{
-			ProductionDeploymentID:     "acme-prod",
-			NonProductionDeploymentIDs: []string{"acme-stage"},
-			NonProductionAllowance:     license.BundledNonProductionDeployments,
-		},
+		DeploymentEntitlement: licensetest.Entitlement(),
 	}, priv)
 	if err != nil {
 		t.Fatal(err)

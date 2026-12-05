@@ -97,13 +97,6 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// one-time tables now, off the request path, so the first issuance after a
 	// start is not seconds slower than the rest.
 	go crypto.WarmWeakKeyChecks()
-	lic, err := loadConfiguredLicense(cfg, license.TrustedKeys())
-	if err != nil {
-		return fmt.Errorf("license: %w", err)
-	}
-	logger.Info("editions initialized",
-		slog.String("tier", string(lic.Tier())),
-		slog.String("state", string(lic.State())))
 	egressGuard, err := egressGuardFromConfig(cfg.AirGap)
 	if err != nil {
 		return err
@@ -131,6 +124,18 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			_ = stopPG()
 		}
 	}()
+	// The license is bound to this installation's ID, which lives in the
+	// database, so it loads only now (C0432).
+	lic, stopLicenseClock, err := loadInstallationLicense(ctx, cfg, st, license.TrustedKeys(), logger)
+	if err != nil {
+		st.Close()
+		return fmt.Errorf("license: %w", err)
+	}
+	defer stopLicenseClock()
+	logger.Info("editions initialized",
+		slog.String("tier", string(lic.Tier())),
+		slog.String("state", string(lic.State())),
+		slog.String("install_id", cfg.License.InstallID))
 	// The lifetime restore admission holds a connection from this store until
 	// WithRestoreActivityAfterDrain returns. Closing the pool inside its callback
 	// would wait for that connection while preventing the callback from returning.
@@ -224,11 +229,99 @@ func openArchiveObjectStore(cfg *config.Config) (*objectstore.S3, error) {
 	return store, nil
 }
 
+// licenseClockInterval is how often the installation records the time it has
+// seen, the floor the license clock never reads below.
+const licenseClockInterval = 10 * time.Minute
+
+// loadInstallationLicense resolves this installation's ID (minting it at the
+// first start), loads the configured license against it and keeps the recorded
+// clock floor moving. The returned stop ends the one background ticker.
+func loadInstallationLicense(ctx context.Context, cfg *config.Config, st *store.Store, trustedPubPEMs [][]byte, logger *slog.Logger) (*license.Manager, func(), error) {
+	candidate := license.BuiltinInstallID()
+	if candidate == "" {
+		minted, err := license.NewInstallID()
+		if err != nil {
+			return nil, nil, err
+		}
+		candidate = minted
+	}
+	identity, err := st.EnsureInstallationIdentity(ctx, candidate, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	floor, err := st.AdvanceInstallationClockFloor(ctx, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg.License.InstallID, cfg.License.ClockFloor = identity.InstallID, floor
+	lic, err := loadConfiguredLicense(cfg, trustedPubPEMs)
+	if err != nil {
+		return nil, nil, err
+	}
+	lic.SetClockFloor(floor)
+	tickCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(licenseClockInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-tickCtx.Done():
+				return
+			case now := <-ticker.C:
+				next, err := st.AdvanceInstallationClockFloor(tickCtx, now)
+				if err != nil {
+					if tickCtx.Err() == nil {
+						logger.Warn("license clock floor not recorded", slog.Any("error", err))
+					}
+					continue
+				}
+				lic.SetClockFloor(next)
+			}
+		}
+	}()
+	return lic, func() { cancel(); <-done }, nil
+}
+
+// loadConfiguredLicense loads the configured license for the installation ID
+// startup resolved into cfg.License.InstallID.
 func loadConfiguredLicense(cfg *config.Config, trustedPubPEMs [][]byte) (*license.Manager, error) {
-	return license.LoadForDeployment(cfg.License.File, trustedPubPEMs, license.DeploymentIdentity{
-		ID:          cfg.License.DeploymentID,
+	lic, err := license.LoadForDeployment(cfg.License.File, trustedPubPEMs, license.DeploymentIdentity{
+		ID:          cfg.License.InstallID,
 		Environment: license.Environment(cfg.License.Environment),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return lic.WithInstallID(cfg.License.InstallID), nil
+}
+
+// RunLicenseInstallID prints nothing itself: it returns this installation's
+// ID, minting it when the database has none, for `trstctl license install-id`.
+func RunLicenseInstallID(ctx context.Context, cfg *config.Config) (string, error) {
+	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
+	st, stopPG, err := openMigratedStore(ctx, cfg, logger, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		st.Close()
+		if stopPG != nil {
+			_ = stopPG()
+		}
+	}()
+	candidate := license.BuiltinInstallID()
+	if candidate == "" {
+		if candidate, err = license.NewInstallID(); err != nil {
+			return "", err
+		}
+	}
+	identity, err := st.EnsureInstallationIdentity(ctx, candidate, time.Now())
+	if err != nil {
+		return "", err
+	}
+	return identity.InstallID, nil
 }
 
 func applyEditionAttachers(ctx context.Context, cfg *config.Config, logger *slog.Logger, lic *license.Manager, deps *Deps, attachers ...EditionAttach) (err error) {
@@ -552,11 +645,14 @@ func appendSignerLicenseArgs(args []string, lic config.License) []string {
 		return args
 	}
 	args = append(args, "--license", lic.File)
-	if lic.DeploymentID != "" {
-		args = append(args, "--license-deployment-id", lic.DeploymentID)
+	if lic.InstallID != "" {
+		args = append(args, "--license-install-id", lic.InstallID)
 	}
 	if lic.Environment != "" {
 		args = append(args, "--license-environment", lic.Environment)
+	}
+	if !lic.ClockFloor.IsZero() {
+		args = append(args, "--license-clock-floor", lic.ClockFloor.UTC().Format(time.RFC3339))
 	}
 	return args
 }
@@ -658,7 +754,8 @@ func runBreakglassConfig(
 		}
 		if cfg.Breakglass.DeploymentID == "" || kit.Policy.DeploymentID != cfg.Breakglass.DeploymentID ||
 			cfg.Breakglass.TenantID == "" || kit.Policy.TenantID != cfg.Breakglass.TenantID ||
-			(cfg.License.DeploymentID != "" && cfg.License.DeploymentID != kit.Policy.DeploymentID) {
+			// A kit that names an installation ID belongs to that installation alone.
+			(license.ValidInstallID(kit.Policy.DeploymentID) && kit.Policy.DeploymentID != cfg.License.InstallID) {
 			return nil, nil, nil, nil, errors.New("break-glass offline kit tenant or deployment differs from this control plane")
 		}
 		offlineKit = &kit

@@ -202,7 +202,6 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
         bundled_non_production_deployments: 3,
         registered_non_production_deployments: 1,
         non_production_slots_remaining: 2,
-        legacy_unbound: false,
       },
       fips: { module_active: false, required: false, self_test_passed: true },
     });

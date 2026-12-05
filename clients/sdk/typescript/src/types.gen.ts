@@ -18451,10 +18451,13 @@ export interface components {
         };
         DeploymentEntitlementInfo: {
             bundled_non_production_deployments: number;
+            /** @description This installation's ID, the value the license names for this slot. */
             deployment_id?: string;
-            /** @enum {string} */
+            /**
+             * @description Decided by the license slot the installation's ID matches.
+             * @enum {string}
+             */
             environment: "production" | "non_production";
-            legacy_unbound: boolean;
             non_production_slots_remaining: number;
             production_units_consumed: number;
             registered_non_production_deployments: number;
@@ -19356,8 +19359,17 @@ export interface components {
             expires_at?: string;
             features: components["schemas"]["EditionFeature"][];
             fips: components["schemas"]["FIPSStatus"];
+            /** @description This installation's ID, minted at its first start. A license must name it. Shown to authenticated callers on every tier, so an operator can ask for a license. */
+            install_id?: string;
             license_id?: string;
             managed_customer_band?: number;
+            /**
+             * Format: date-time
+             * @description The license's issue time; before it (less one day of clock allowance) commercial features are read-only.
+             */
+            not_before?: string;
+            /** @description True while the license clock is still ahead of not_before. */
+            not_yet_valid?: boolean;
             packaging: components["schemas"]["EditionPackaging"];
             /** Format: date-time */
             read_only_at?: string;

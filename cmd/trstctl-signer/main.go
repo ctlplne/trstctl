@@ -104,8 +104,9 @@ func main() {
 	// The tagged Enterprise seam uses the license for managed-key providers.
 	// Core family mechanisms, including PCAS succession, attach independently.
 	licenseFile := flag.String("license", "", "path to the signed license file for Enterprise managed-key providers (BYOK); PCAS succession is included in core")
-	licenseDeploymentID := flag.String("license-deployment-id", "", "stable deployment ID bound by a version 2 license")
-	licenseEnvironment := flag.String("license-environment", "", "licensed deployment environment: production or non_production")
+	licenseInstallID := flag.String("license-install-id", "", "this installation's ID, as `trstctl license install-id` prints it; a control plane that starts the signer passes it; an evaluation image has one built in")
+	licenseEnvironment := flag.String("license-environment", "", "optional: the environment the operator expects (production or non_production); the license slot decides")
+	licenseClockFloor := flag.String("license-clock-floor", "", "RFC 3339 time the installation has already recorded seeing; the license clock never reads earlier")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-signer: unexpected command or argument; use --help for usage")
@@ -247,10 +248,22 @@ func main() {
 	// An absent license leaves those providers unavailable; core families still attach.
 	var lic *license.Manager
 	if *licenseFile != "" {
+		installID := *licenseInstallID
+		if installID == "" {
+			installID = license.BuiltinInstallID()
+		}
 		m, err := loadSignerLicense(*licenseFile, license.DeploymentIdentity{
-			ID:          *licenseDeploymentID,
+			ID:          installID,
 			Environment: license.Environment(*licenseEnvironment),
 		}, license.TrustedKeys())
+		if err == nil && *licenseClockFloor != "" {
+			floor, parseErr := time.Parse(time.RFC3339, *licenseClockFloor)
+			if parseErr != nil {
+				err = fmt.Errorf("--license-clock-floor: %w", parseErr)
+			} else {
+				m.SetClockFloor(floor)
+			}
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "trstctl-signer: load license: %v\n", err)
 			os.Exit(1)

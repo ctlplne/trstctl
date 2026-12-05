@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 func TestAUD56ExpiredLicenseKeepsLicensedReadsAndRefusesLicensedMutations(t *testing.T) {
@@ -70,7 +71,7 @@ func expiredLicenseManager(t *testing.T) *license.Manager {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: 1, ID: "lic_aud56_expired", Customer: "Acme Robotics", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_aud56_expired", Customer: "Acme Robotics", Tier: license.TierEnterprise,
 		IssuedAt: now.Add(-90 * 24 * time.Hour), ExpiresAt: now.Add(-60 * 24 * time.Hour),
 	}, privateKey)
 	if err != nil {

@@ -111,7 +111,6 @@ describe("WIRE-12 Platform served admin surface", () => {
         bundled_non_production_deployments: 3,
         registered_non_production_deployments: 1,
         non_production_slots_remaining: 2,
-        legacy_unbound: false,
       },
       rights: ["self_host"],
       features: [{ name: "fips", tier: "enterprise", licensed: true, mode: "enabled" }],

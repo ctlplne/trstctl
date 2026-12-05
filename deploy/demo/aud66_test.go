@@ -58,15 +58,15 @@ func TestAUD66SeedIsVersionedStateAwareAndResumeSafe(t *testing.T) {
 	}
 	controlDockerfile := read(t, "..", "docker", "Dockerfile")
 	for _, want := range []string{
-		"--production-deployment-id trstctl-local-provider-demo-production",
-		"--non-production-deployment-ids trstctl-local-demo",
+		`--production-install-id "${demo_production_install_id}"`,
+		`--non-production-install-ids "${demo_install_id}"`,
+		"internal/license.builtinInstallID=${demo_install_id}",
 	} {
 		if !strings.Contains(controlDockerfile, want) {
 			t.Fatalf("AUD-66 literal demo image cannot mint its bound license: missing %q", want)
 		}
 	}
 	for _, want := range []string{
-		"--license-deployment-id=trstctl-local-demo",
 		"--license-environment=non_production",
 	} {
 		if !contains(seedStringSlice(cf.Services["signer"].Command), want) {
@@ -74,8 +74,8 @@ func TestAUD66SeedIsVersionedStateAwareAndResumeSafe(t *testing.T) {
 		}
 	}
 	control := cf.Services["trstctl"]
-	if got := stringValue(control.Environment["TRSTCTL_LICENSE_DEPLOYMENT_ID"]); got != "trstctl-local-demo" {
-		t.Fatalf("AUD-66 control license deployment id = %q", got)
+	if _, retired := control.Environment["TRSTCTL_LICENSE_DEPLOYMENT_ID"]; retired {
+		t.Fatal("AUD-66 control plane sets the retired TRSTCTL_LICENSE_DEPLOYMENT_ID; startup refuses it")
 	}
 	if got := stringValue(control.Environment["TRSTCTL_LICENSE_ENVIRONMENT"]); got != "non_production" {
 		t.Fatalf("AUD-66 control license environment = %q", got)

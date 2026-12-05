@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/internal/license/licensetest"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -72,7 +73,7 @@ func dodStartRestartableShippedSignerProcess(t *testing.T, dir, label, authFile,
 			t.Fatal("shipped signer proof license fixture is incomplete")
 		}
 		trustedKey := base64.StdEncoding.EncodeToString(licenses[0].trustedPublicKey)
-		buildArgs = append(buildArgs, "-ldflags", "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64="+trustedKey)
+		buildArgs = append(buildArgs, "-ldflags", "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64="+trustedKey+" "+licensetest.LDFlag())
 	}
 	buildArgs = append(buildArgs, "-o", binary, "./cmd/trstctl-signer")
 	build := exec.Command("go", buildArgs...)

@@ -1122,7 +1122,7 @@ export function AdminEditions() {
                 />
                 <LicenseFact
                   label={t("platform.editions.deploymentId")}
-                  value={editions.deployment_entitlement?.deployment_id || t("protocols.ari.notApplicable")}
+                  value={editions.install_id || editions.deployment_entitlement?.deployment_id || t("protocols.ari.notApplicable")}
                   mono
                 />
                 <LicenseFact label={t("platform.editions.useRights")} value={(editions.rights ?? ["self_host"]).map(humanizeToken).join(", ")} />

@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/server"
 )
 
@@ -218,7 +219,7 @@ func commercialLicense(t *testing.T, tier license.Tier) *license.Manager {
 	}
 	now := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
 	raw, err := license.Sign(license.Claims{
-		V: 1, ID: "lic_test_" + string(tier), Customer: "Acme Robotics", Tier: tier,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_test_" + string(tier), Customer: "Acme Robotics", Tier: tier,
 		IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
 	}, priv)
 	if err != nil {
@@ -393,7 +394,7 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := license.Sign(license.Claims{V: 1, ID: "lic_c0431", Customer: "Acme", Tier: license.TierEnterprise,
+	raw, err := license.Sign(license.Claims{V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_c0431", Customer: "Acme", Tier: license.TierEnterprise,
 		IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour)}, priv)
 	if err != nil {
 		t.Fatal(err)

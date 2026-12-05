@@ -9501,17 +9501,18 @@ you can rely on at runtime.
 
 ## Non-production entitlement boundary
 
-The signed non-production entitlement is an offline deployment binding, not a
-traffic classifier. Version 2 licenses enumerate one production ID and at most
-three non-production IDs; the binary refuses an operator-declared runtime ID or
-environment that does not match. It cannot independently prove that a host
-called `non_production` carries no real-user traffic, because doing so would
-require surveillance or phone-home state that the product explicitly avoids.
+The signed non-production entitlement is an offline installation binding, not
+a traffic classifier. A license names one production installation ID and at
+most three non-production IDs, and the slot an installation's ID matches
+decides its environment. The binary cannot independently prove that an
+installation in a non-production slot carries no real-user traffic, because
+doing so would require surveillance or phone-home state that the product
+explicitly avoids.
 
-Version 1 license files predate environment binding. They remain loadable for
-upgrade continuity but are production-only and cannot claim the bundled
-non-production entitlement. Issue a v2 file before moving a legacy deployment
-into a staging or test slot.
+The binding stops a copied license file, not a copied database: a clone of an
+installation's database carries its ID. The recorded clock floor likewise
+lives in that database, so it does not survive a restore from an older backup.
+Both are limits of a check that never contacts the vendor.
 
 ## Early AWS STS session revocation (N3) — served
 

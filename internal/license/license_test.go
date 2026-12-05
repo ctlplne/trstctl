@@ -22,10 +22,29 @@ func testKeypair(t *testing.T) (priv, pub []byte) {
 	return priv, pub
 }
 
+// Installation IDs for these tests: prod and three non-production slots, and
+// one no license names.
+const (
+	testProdID   = "tci-000000000000000000000000000000a0"
+	testStageID  = "tci-000000000000000000000000000000a1"
+	testDevID    = "tci-000000000000000000000000000000a2"
+	testTestID   = "tci-000000000000000000000000000000a3"
+	testShadowID = "tci-000000000000000000000000000000af"
+)
+
+func testEntitlement() *DeploymentEntitlement {
+	return &DeploymentEntitlement{
+		ProductionDeploymentID:     testProdID,
+		NonProductionDeploymentIDs: []string{testStageID, testDevID, testTestID},
+		NonProductionAllowance:     BundledNonProductionDeployments,
+	}
+}
+
 func testClaims(tier Tier, expires time.Time) Claims {
 	return Claims{
-		V: 1, ID: "lic_test_001", Customer: "Acme Robotics", Tier: tier,
+		V: LicenseVersion, ID: "lic_test_001", Customer: "Acme Robotics", Tier: tier,
 		IssuedAt: expires.Add(-365 * 24 * time.Hour), ExpiresAt: expires,
+		DeploymentEntitlement: testEntitlement(),
 	}
 }
 
@@ -76,10 +95,12 @@ func TestVerifyTable(t *testing.T) {
 	}
 
 	for name, c := range map[string]Claims{
-		"wrong version":             {V: 2, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(time.Hour)},
-		"unknown tier":              {V: 1, Tier: "platinum", IssuedAt: now, ExpiresAt: now.Add(time.Hour)},
-		"community is not issuable": {V: 1, Tier: TierCommunity, IssuedAt: now, ExpiresAt: now.Add(time.Hour)},
-		"inverted window":           {V: 1, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(-time.Hour)},
+		"version 1 is retired":      {V: 1, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(time.Hour)},
+		"version 2 is retired":      {V: 2, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(time.Hour), DeploymentEntitlement: testEntitlement()},
+		"unknown version":           {V: 4, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(time.Hour), DeploymentEntitlement: testEntitlement()},
+		"unknown tier":              {V: LicenseVersion, Tier: "platinum", IssuedAt: now, ExpiresAt: now.Add(time.Hour), DeploymentEntitlement: testEntitlement()},
+		"community is not issuable": {V: LicenseVersion, Tier: TierCommunity, IssuedAt: now, ExpiresAt: now.Add(time.Hour), DeploymentEntitlement: testEntitlement()},
+		"inverted window":           {V: LicenseVersion, Tier: TierEnterprise, IssuedAt: now, ExpiresAt: now.Add(-time.Hour), DeploymentEntitlement: testEntitlement()},
 	} {
 		raw, err := Sign(c, priv)
 		if err != nil {
@@ -316,8 +337,8 @@ func TestManagedCustomerBandValidation(t *testing.T) {
 
 	for name, claims := range map[string]Claims{
 		"negative band": {
-			V: 1, Tier: TierProvider, TenantBand: -1,
-			IssuedAt: now, ExpiresAt: now.Add(time.Hour),
+			V: LicenseVersion, Tier: TierProvider, TenantBand: -1,
+			IssuedAt: now, ExpiresAt: now.Add(time.Hour), DeploymentEntitlement: testEntitlement(),
 		},
 	} {
 		raw, err := Sign(claims, priv)

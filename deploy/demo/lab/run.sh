@@ -77,11 +77,14 @@ if [ -n "${TRSTCTL_LAB_LICENSE_FILE:-}" ]; then
     printf '%s\n' "TRSTCTL_LAB_LICENSE_KEYS_B64 (the vendor license signing public key, base64 PEM) is required with TRSTCTL_LAB_LICENSE_FILE." >&2
     exit 2
   fi
-  TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID="${TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID:-partner-lab}"
+  if [ -z "${TRSTCTL_LAB_LICENSE_INSTALL_ID:-}" ]; then
+    printf '%s\n' "TRSTCTL_LAB_LICENSE_INSTALL_ID is required with TRSTCTL_LAB_LICENSE_FILE: a license names this lab's installation ID. Start the lab once without a license, run 'trstctl license install-id' in the control-plane container, and have the license signed for that ID." >&2
+    exit 2
+  fi
   TRSTCTL_LAB_LICENSE_ENVIRONMENT="${TRSTCTL_LAB_LICENSE_ENVIRONMENT:-non_production}"
-  export TRSTCTL_LAB_LICENSE_FILE TRSTCTL_LAB_LICENSE_KEYS_B64 TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID TRSTCTL_LAB_LICENSE_ENVIRONMENT
+  export TRSTCTL_LAB_LICENSE_FILE TRSTCTL_LAB_LICENSE_KEYS_B64 TRSTCTL_LAB_LICENSE_INSTALL_ID TRSTCTL_LAB_LICENSE_ENVIRONMENT
   compose="$compose -f $lab_dir/docker-compose.licensed.yml"
-  printf '%s\n' "Licensed partner lab: release image with the vendor public key baked in; license bound to $TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID ($TRSTCTL_LAB_LICENSE_ENVIRONMENT)."
+  printf '%s\n' "Licensed partner lab: release image with the vendor public key baked in; license bound to installation $TRSTCTL_LAB_LICENSE_INSTALL_ID ($TRSTCTL_LAB_LICENSE_ENVIRONMENT)."
 fi
 
 live_status=0

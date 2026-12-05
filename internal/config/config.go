@@ -171,9 +171,18 @@ type CBOM struct {
 
 // License configures the offline license file. Empty means Community.
 type License struct {
-	File         string `json:"file,omitempty"`
+	File string `json:"file,omitempty"`
+	// DeploymentID is retired (C0432): the installation's ID is minted at the
+	// first start and kept in the database, so an operator cannot choose it.
+	// A configured value is refused with a pointer to the replacement.
 	DeploymentID string `json:"deployment_id,omitempty"`
-	Environment  string `json:"environment,omitempty"`
+	// Environment is optional. The license slot the installation's ID matches
+	// decides the environment; a value here must agree with it.
+	Environment string `json:"environment,omitempty"`
+	// InstallID and ClockFloor are not configuration. Startup fills them from
+	// the database for the child signer's arguments.
+	InstallID  string    `json:"-"`
+	ClockFloor time.Time `json:"-"`
 }
 
 // HA configures the multi-replica high-availability behavior of the control plane
@@ -5331,12 +5340,11 @@ func validateCBOMConfig(c *Config) []error {
 
 func validateLicenseConfig(c *Config) []error {
 	var errs []error
-	identityConfigured := c.License.DeploymentID != "" || c.License.Environment != ""
-	if identityConfigured && c.License.File == "" {
-		errs = append(errs, errors.New("license.file is required when a license deployment identity is configured"))
+	if c.License.DeploymentID != "" {
+		errs = append(errs, errors.New("license.deployment_id is retired: the installation's ID is minted at the first start and a license names that ID; remove the setting and run `trstctl license install-id` to read the ID"))
 	}
-	if (c.License.DeploymentID == "") != (c.License.Environment == "") {
-		errs = append(errs, errors.New("license.deployment_id and license.environment must be configured together"))
+	if c.License.Environment != "" && c.License.File == "" {
+		errs = append(errs, errors.New("license.file is required when license.environment is configured"))
 	}
 	if c.License.Environment != "" && c.License.Environment != "production" && c.License.Environment != "non_production" {
 		errs = append(errs, errors.New("license.environment must be production or non_production"))

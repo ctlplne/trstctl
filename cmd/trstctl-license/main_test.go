@@ -40,7 +40,7 @@ func TestLicenseHelperSignsVerifiesAndInspectsOfflineLicense(t *testing.T) {
 		"--id", "lic-report-004",
 		"--customer", "Example Corp",
 		"--tier", string(license.TierProvider),
-		"--production-deployment-id", "example-prod",
+		"--production-install-id", "tci-000000000000000000000000000000b0",
 		"--features", string(license.FeatureGovernance) + ", " + string(license.FeatureProviderPlane),
 		"--managed-customer-band", "25",
 		"--issued-at", "2026-07-01T00:00:00Z",
@@ -88,7 +88,7 @@ func TestLicenseHelperBandFlagsAndTierValidation(t *testing.T) {
 	}
 	base := []string{
 		"sign", "--private-key", privPath, "--id", "lic-band", "--customer", "MSP",
-		"--production-deployment-id", "msp-prod",
+		"--production-install-id", "tci-000000000000000000000000000000c0",
 		"--issued-at", "2026-07-01T00:00:00Z", "--expires-at", "2027-07-01T00:00:00Z",
 	}
 	for name, extra := range map[string][]string{
@@ -148,7 +148,7 @@ func TestSignedLicenseOutputHasInstallerPermissions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			args := []string{"sign", "--private-key", key, "--out", out, "--id", "mode-fixture", "--customer", "QA", "--tier", "provider", "--production-deployment-id", "qa-mode", "--issued-at", "2026-07-01T00:00:00Z", "--expires-at", "2027-07-01T00:00:00Z"}
+			args := []string{"sign", "--private-key", key, "--out", out, "--id", "mode-fixture", "--customer", "QA", "--tier", "provider", "--production-install-id", "tci-000000000000000000000000000000d0", "--issued-at", "2026-07-01T00:00:00Z", "--expires-at", "2027-07-01T00:00:00Z"}
 			if err := run(args, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}

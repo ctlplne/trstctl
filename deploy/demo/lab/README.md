@@ -154,12 +154,15 @@ the current CA through the product before calling the retained journey verified.
 The lab can run as a licensed customer deployment. Sign a license with the
 vendor helper (`trstctl-license sign --tier provider ...`, see
 `docs/editions.md`), keep it as a `0600` file, and start the lab with the
-vendor's public key:
+vendor's public key. A license names the lab's installation ID, so start the
+lab once without a license, print the ID with `trstctl license install-id` in
+the control-plane container, and sign the license for it (keep the lab's
+database volume: a new database mints a new ID):
 
 ```bash
 TRSTCTL_LAB_LICENSE_FILE=/secure/partner-lab-license.json \
 TRSTCTL_LAB_LICENSE_KEYS_B64="$(base64 -w0 vendor-ed25519.pub)" \
-TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID=partner-lab \
+TRSTCTL_LAB_LICENSE_INSTALL_ID=tci-<the 32 hex digits the lab printed> \
 TRSTCTL_LAB_RUN_JOURNEYS=0 deploy/demo/lab/run.sh
 ```
 

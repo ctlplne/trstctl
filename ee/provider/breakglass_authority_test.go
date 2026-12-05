@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 // An authenticated name is not permission to approve or veto another
@@ -71,7 +72,7 @@ func readOnlyConsentLicense(t *testing.T) *license.Manager {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	raw, err := license.Sign(license.Claims{V: 1, ID: "consent-read-only", Customer: "QA", Tier: license.TierProvider,
+	raw, err := license.Sign(license.Claims{V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "consent-read-only", Customer: "QA", Tier: license.TierProvider,
 		IssuedAt: now.Add(-90 * 24 * time.Hour), ExpiresAt: now.Add(-license.GracePeriod - time.Hour)}, private)
 	if err != nil {
 		t.Fatal(err)

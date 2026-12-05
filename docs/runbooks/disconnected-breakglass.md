@@ -29,8 +29,9 @@ private key with the workload.
    config, set `breakglass.offline_kit_file` to that read-only copy and
    `breakglass.offline_kit_sha256` to the independently recorded printed digest.
    The kit's tenant must equal `breakglass.tenant_id`, and its deployment must
-   equal `breakglass.deployment_id`. A licensed deployment must also match
-   `license.deployment_id`. Startup refuses a kit bound to another tenant or
+   equal `breakglass.deployment_id`. Use the installation's ID
+   (`trstctl license install-id`) as the deployment and startup also refuses
+   the kit on any other installation. Startup refuses a kit bound to another tenant or
    deployment; the free core can set `breakglass.deployment_id` without a license.
    Keep the existing `breakglass.ca_cert_file` and `public_key_file` trust anchor
    for online ceremonies. Start the control plane and check the recovery route.

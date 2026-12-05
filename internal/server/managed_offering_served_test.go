@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -247,7 +248,7 @@ func testManagedOfferingLicenseManager(t *testing.T) *license.Manager {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V:          1,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(),
 		ID:         "lic_test_managed_offering",
 		Customer:   "Managed Provider",
 		Tier:       license.TierProvider,

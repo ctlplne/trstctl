@@ -32,6 +32,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/internal/license/licensetest"
 
 	"golang.org/x/sys/unix"
 
@@ -268,7 +269,7 @@ func buildShippedProcess(expected expectation, publicKey []byte) (shippedBuild, 
 	if err != nil {
 		return shippedBuild{}, err
 	}
-	ldflags := "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + base64.StdEncoding.EncodeToString(publicKey)
+	ldflags := "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + base64.StdEncoding.EncodeToString(publicKey) + " " + licensetest.LDFlag()
 	packages := append([]string{expected.LaunchedBinaryPackage}, expected.LaunchedCompanions...)
 	seen := map[string]bool{}
 	stagedIdentities := make(map[string]executableIdentity, len(packages))

@@ -30,7 +30,7 @@ func postgresRowOwnership(table string, raw json.RawMessage) (string, string, js
 	if json.Unmarshal(raw, &row) != nil || row == nil {
 		return "", "", nil, nil, errors.New("backup: postgres row is not an object")
 	}
-	if table == "federation_peer_checkpoints" || table == "deployment_kek_domain" {
+	if table == "federation_peer_checkpoints" || table == "deployment_kek_domain" || table == "installation_identity" {
 		if _, exists := row["tenant_id"]; exists {
 			return "", "", nil, nil, errors.New("backup: deployment authority gained an unclassified tenant owner")
 		}

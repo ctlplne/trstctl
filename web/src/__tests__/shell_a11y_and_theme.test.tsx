@@ -868,7 +868,6 @@ describe("app shell accessibility and theme", () => {
       deployment_entitlement: {
         deployment_id: "trstctl-local-demo",
         environment: "non_production",
-        legacy_unbound: false,
         non_production_slots_remaining: 2,
         production_units_consumed: 1,
         registered_non_production_deployments: 1,

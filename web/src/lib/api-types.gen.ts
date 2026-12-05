@@ -4323,7 +4323,6 @@ export interface DeploymentEntitlementInfo {
   bundled_non_production_deployments: number;
   deployment_id?: string;
   environment: "production" | "non_production";
-  legacy_unbound: boolean;
   non_production_slots_remaining: number;
   production_units_consumed: number;
   registered_non_production_deployments: number;
@@ -5057,8 +5056,11 @@ export interface EditionsInfo {
   expires_at?: string;
   features: EditionFeature[];
   fips: FIPSStatus;
+  install_id?: string;
   license_id?: string;
   managed_customer_band?: number;
+  not_before?: string;
+  not_yet_valid?: boolean;
   packaging: EditionPackaging;
   read_only_at?: string;
   rights?: ("self_host" | "managed_service" | "resale")[];

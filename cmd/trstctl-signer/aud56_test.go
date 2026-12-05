@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 func TestAUD56SignerLicenseLoaderCannotBypassDeploymentBinding(t *testing.T) {
@@ -20,13 +21,9 @@ func TestAUD56SignerLicenseLoaderCannotBypassDeploymentBinding(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: 2, ID: "lic-aud56-signer", Customer: "Acme", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, ID: "lic-aud56-signer", Customer: "Acme", Tier: license.TierEnterprise,
 		IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
-		DeploymentEntitlement: &license.DeploymentEntitlement{
-			ProductionDeploymentID:     "acme-prod",
-			NonProductionDeploymentIDs: []string{"acme-stage"},
-			NonProductionAllowance:     license.BundledNonProductionDeployments,
-		},
+		DeploymentEntitlement: licensetest.Entitlement(),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -36,14 +33,14 @@ func TestAUD56SignerLicenseLoaderCannotBypassDeploymentBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manager, err := loadSignerLicense(path, license.DeploymentIdentity{ID: "acme-stage", Environment: license.EnvironmentNonProduction}, [][]byte{publicKey})
+	manager, err := loadSignerLicense(path, license.DeploymentIdentity{ID: licensetest.StageInstallID, Environment: license.EnvironmentNonProduction}, [][]byte{publicKey})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := manager.Info().DeploymentEntitlement; got == nil || got.ProductionUnitsConsumed != 0 {
 		t.Fatalf("signer effective entitlement = %+v, want bound non-production with zero units", got)
 	}
-	if _, err := loadSignerLicense(path, license.DeploymentIdentity{ID: "copied-stage", Environment: license.EnvironmentNonProduction}, [][]byte{publicKey}); err == nil || !strings.Contains(err.Error(), "not licensed as non-production") {
+	if _, err := loadSignerLicense(path, license.DeploymentIdentity{ID: licensetest.OtherInstallID}, [][]byte{publicKey}); err == nil || !strings.Contains(err.Error(), "is not named in the license") {
 		t.Fatalf("copied signer deployment error = %v", err)
 	}
 }

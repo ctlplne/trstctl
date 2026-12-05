@@ -98,6 +98,9 @@ func (a *API) getEditions(w http.ResponseWriter, r *http.Request) {
 func publicEditionInfo(info license.Info) license.Info {
 	info.Customer = ""
 	info.LicenseID = ""
+	info.InstallID = ""
+	info.NotBefore = nil
+	info.NotYetValid = false
 	info.ExpiresAt = nil
 	info.ReadOnlyAt = nil
 	info.TenantBand = 0

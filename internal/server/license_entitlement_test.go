@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.T) {
@@ -26,13 +27,9 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: 2, ID: "lic-server-aud56", Customer: "Acme", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, ID: "lic-server-aud56", Customer: "Acme", Tier: license.TierEnterprise,
 		IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
-		DeploymentEntitlement: &license.DeploymentEntitlement{
-			ProductionDeploymentID:     "acme-prod",
-			NonProductionDeploymentIDs: []string{"acme-stage"},
-			NonProductionAllowance:     license.BundledNonProductionDeployments,
-		},
+		DeploymentEntitlement: licensetest.Entitlement(),
 	}, priv)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +39,7 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.License = config.License{File: path, DeploymentID: "acme-stage", Environment: "non_production"}
+	cfg.License = config.License{File: path, InstallID: licensetest.StageInstallID}
 
 	manager, err := loadConfiguredLicense(cfg, [][]byte{pub})
 	if err != nil {
@@ -101,12 +98,13 @@ func TestAUD56ProductionCompositionBindsConfiguredLicenseEnvironment(t *testing.
 		t.Fatalf("unauthenticated editions disclosed the deployment binding: %+v", anon)
 	}
 	token := seedScopedToken(t, st, servedTestTenant, "issuers:read")
-	if got := editions(token); got == nil || got.DeploymentID != "acme-stage" || got.ProductionUnitsConsumed != 0 {
+	if got := editions(token); got == nil || got.DeploymentID != licensetest.StageInstallID || got.ProductionUnitsConsumed != 0 {
 		t.Fatalf("assembled editions posture = %+v", got)
 	}
 
-	cfg.License.DeploymentID = "unlisted-copy"
-	if _, err := loadConfiguredLicense(cfg, [][]byte{pub}); err == nil || !strings.Contains(err.Error(), "not licensed as non-production") {
+	// The same license file on an installation it does not name.
+	cfg.License.InstallID = licensetest.OtherInstallID
+	if _, err := loadConfiguredLicense(cfg, [][]byte{pub}); err == nil || !strings.Contains(err.Error(), "is not named in the license") {
 		t.Fatalf("production composition copied-license error = %v", err)
 	}
 }

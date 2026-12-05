@@ -104,7 +104,7 @@ never an image layer. The partner lab ships this path as an opt-in profile:
 ```bash
 TRSTCTL_LAB_LICENSE_FILE=/secure/acme-license.json \
 TRSTCTL_LAB_LICENSE_KEYS_B64="$(base64 -w0 vendor-ed25519.pub)" \
-TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID=acme-lab \
+TRSTCTL_LAB_LICENSE_INSTALL_ID=tci-<the 32 hex digits the lab printed> \
 TRSTCTL_LAB_LICENSE_ENVIRONMENT=non_production \
 deploy/demo/lab/run.sh
 ```
@@ -155,51 +155,67 @@ and the license verifier remain in core.
 
 ## Signed deployment environment entitlement
 
-New licenses use claim version 2. Their signed `environment_entitlement` object
-contains `production_deployment_id`, up to three
-`non_production_deployment_ids`, and `non_production_allowance: 3`. The vendor
-helper refuses duplicate IDs, a production ID repeated as non-production, an
-unsafe ID, or more registered non-production IDs than the allowance.
+A license names installations, not names an operator picks. Every control
+plane mints a random installation ID (`tci-` plus 32 hex digits) in its
+database at its first start and keeps it for life. Print it on the host:
 
-The offline vendor helper creates that bundle explicitly:
+```bash
+trstctl license install-id
+```
+
+Send that ID to the vendor. Licenses use claim version 3. Their signed
+`environment_entitlement` object holds `production_deployment_id` (the
+production installation's ID), up to three `non_production_deployment_ids`,
+and `non_production_allowance: 3`. The vendor helper refuses a value that is
+not an installation ID, duplicate IDs, a production ID repeated as
+non-production, or more non-production IDs than the allowance:
 
 ```bash
 trstctl-license sign \
   --private-key vendor-ed25519.key \
   --out acme-license.json \
   --id lic-acme-2027 --customer "Acme Corp" --tier enterprise \
-  --production-deployment-id acme-prod \
-  --non-production-deployment-ids acme-stage,acme-dev,acme-test \
+  --production-install-id tci-<production ID> \
+  --non-production-install-ids tci-<stage ID>,tci-<dev ID> \
   --expires-at 2027-08-13T00:00:00Z
 ```
 
-The running binary binds those claims to operator-owned configuration:
+The running binary needs only the file:
 
 ```bash
-TRSTCTL_LICENSE_FILE=/etc/trstctl/license.json \
-TRSTCTL_LICENSE_DEPLOYMENT_ID=acme-stage \
-TRSTCTL_LICENSE_ENVIRONMENT=non_production \
-trstctl
+TRSTCTL_LICENSE_FILE=/etc/trstctl/license.json trstctl
 ```
 
-Both runtime values are required together for v2. `production` must match the
-one signed production ID; `non_production` must match one signed non-production
-ID. A copied file with a changed or misclassified ID fails startup. The Editions
-API exposes `deployment_entitlement.environment`, `deployment_id`,
-`production_units_consumed`, registered and remaining non-production slots, and
-the legacy marker. A non-production deployment therefore provides a
-machine-readable zero production-unit result rather than relying on sales prose.
+The slot the installation's ID matches decides the environment. An ID the
+license does not name fails startup, so a copied license file works on no
+other installation. `TRSTCTL_LICENSE_ENVIRONMENT` is optional: when set, it
+must agree with the slot, which catches a production host started with a
+stage license. `TRSTCTL_LICENSE_DEPLOYMENT_ID` is retired and startup refuses
+it with a pointer to this page. The Editions API exposes `install_id`,
+`deployment_entitlement.environment`, `production_units_consumed`, and the
+registered and remaining non-production slots.
 
-Version 1 files remain readable for upgrade continuity, but they are explicitly
-production-only and `legacy_unbound: true`; a v1 file cannot activate the
-bundled non-production right. This compatibility rule avoids inventing an
-entitlement that was never signed.
+Three more rules, all checked offline:
 
-The supervised signer child receives the same deployment ID and environment as
-the control plane and independently applies the same bound loader. An operator
-starting `trstctl-signer` as a separate process must pass
-`--license-deployment-id` and `--license-environment` beside `--license`; a v2
-file without that pair fails closed before the signing service listens.
+- **Older versions are refused.** Version 1 and version 2 files do not load.
+  Ask for a version 3 file bound to the installation's ID.
+- **Not before.** A license is not valid before its issue time, less a
+  24-hour allowance for clock skew. Until then licensed features stay off and
+  the Editions API reports `not_yet_valid: true` with `not_before`.
+- **Clock floor.** The installation records the latest time it has seen,
+  every ten minutes, in its database. The license clock never reads earlier
+  than that record, so setting the host clock back does not revive an expired
+  license.
+
+Nothing here contacts the vendor. Moving to a new database (a fresh install,
+not a restore) mints a new ID and needs a reissued license; a backup restore
+keeps the ID.
+
+The supervised signer child is given the installation ID, environment and
+clock floor by the control plane and applies the same loader. An operator
+starting `trstctl-signer` as a separate process passes `--license-install-id`
+beside `--license`; a license that does not name that ID fails closed before
+the signing service listens.
 
 ## Core Protocols
 

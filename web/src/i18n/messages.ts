@@ -24220,7 +24220,7 @@ export const messages = {
     description: "Label for the effective signed production or non-production environment.",
   },
   "platform.editions.deploymentId": {
-    defaultMessage: "Deployment ID",
+    defaultMessage: "Installation ID",
     description: "Label for the runtime deployment identity bound by the signed license.",
   },
   "platform.editions.production": {

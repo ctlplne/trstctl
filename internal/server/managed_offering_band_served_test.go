@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 // A92: the licensed tenant band gates the managed-offering create path. It
@@ -30,7 +31,7 @@ func testManagedOfferingLicenseWithBand(t *testing.T, band int) *license.Manager
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: 1, ID: "lic_test_managed_band", Customer: "Managed Provider", Tier: license.TierProvider,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_test_managed_band", Customer: "Managed Provider", Tier: license.TierProvider,
 		TenantBand: band, IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
 	}, priv)
 	if err != nil {

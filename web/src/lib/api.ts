@@ -2156,6 +2156,9 @@ export interface EditionsInfo {
   state: EditionState;
   customer?: string;
   license_id?: string;
+  install_id?: string;
+  not_before?: string;
+  not_yet_valid?: boolean;
   expires_at?: string;
   read_only_at?: string;
   deployment_entitlement?: {
@@ -2165,7 +2168,6 @@ export interface EditionsInfo {
     bundled_non_production_deployments: number;
     registered_non_production_deployments: number;
     non_production_slots_remaining: number;
-    legacy_unbound: boolean;
   };
   tenant_band?: number;
   managed_customer_band?: number;

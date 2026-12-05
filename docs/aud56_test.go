@@ -36,6 +36,8 @@ func TestAUD56PublishesEnvironmentEntitlementWithoutPrices(t *testing.T) {
 		"environment_entitlement", "production_deployment_id",
 		"non_production_deployment_ids", "TRSTCTL_LICENSE_DEPLOYMENT_ID",
 		"TRSTCTL_LICENSE_ENVIRONMENT", "production_units_consumed",
+		"trstctl license install-id", "--production-install-id", "not_yet_valid",
+		"Version 1 and version 2 files do not load",
 	} {
 		if !strings.Contains(editions, want) {
 			t.Errorf("editions.md does not document %q", want)
@@ -50,7 +52,7 @@ func TestAUD56PublishesEnvironmentEntitlementWithoutPrices(t *testing.T) {
 	}
 
 	limitations := readAUD56Doc(t, "limitations.md")
-	for _, want := range []string{"non-production entitlement", "operator-declared", "version 1", "production-only"} {
+	for _, want := range []string{"non-production entitlement", "installation ID", "copied database", "never contacts the vendor"} {
 		if !strings.Contains(strings.ToLower(limitations), strings.ToLower(want)) {
 			t.Errorf("limitations.md does not state %q", want)
 		}

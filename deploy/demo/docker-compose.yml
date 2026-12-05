@@ -139,7 +139,6 @@ services:
       - "--kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
       - "--license=/etc/trstctl/demo-provider-license.json"
-      - "--license-deployment-id=trstctl-local-demo"
       - "--license-environment=non_production"
       - "--managed-keys-config=/demo-managed-keys/provider.json"
     volumes:
@@ -277,10 +276,9 @@ services:
       TRSTCTL_SECRETS_AUTH_TOKEN_TENANT_ID: "11111111-1111-4111-8111-111111111111"
       TRSTCTL_SECRETS_AUTH_TOKEN_SCOPES: "secrets:read"
       TRSTCTL_LICENSE_FILE: /etc/trstctl/demo-provider-license.json
-      # The demo is explicitly one licensed non-production deployment. Binding
-      # the runtime identity to the baked v2 entitlement prevents copying the
-      # click-through license to an unrelated control plane.
-      TRSTCTL_LICENSE_DEPLOYMENT_ID: trstctl-local-demo
+      # The demo is one licensed non-production installation. Its image bakes
+      # a random installation ID and a license that names it, so the
+      # click-through license works on no other control plane.
       TRSTCTL_LICENSE_ENVIRONMENT: non_production
       # The shortest seeded profile lives for one hour. A 5-minute renewal
       # window keeps that exact issued/deployed demo lifecycle stable while the

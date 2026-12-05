@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 func TestServedEnterpriseSupportCAPMODEL04EndToEnd(t *testing.T) {
@@ -182,7 +183,7 @@ func testEnterpriseSupportLicenseManager(t *testing.T) *license.Manager {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V:         1,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(),
 		ID:        "lic_test_enterprise_support",
 		Customer:  "Enterprise Support Customer",
 		Tier:      license.TierEnterprise,

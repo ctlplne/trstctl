@@ -218,6 +218,11 @@ var RecoveredFromPostgresBackup = []string{
 	// undecryptable. The operator tenant's deployment.kek.* history carries
 	// the same snapshots, and replaying it re-applies them in sequence order.
 	"deployment_kek_domain",
+	// C0432: the installation's ID and license clock floor. Minted once and
+	// never event-sourced, so a replay cannot rebuild it; a restore that lost
+	// it would mint a new ID and the installation's license would stop
+	// matching.
+	"installation_identity",
 	// L2: provider-plane billing meters. RecoveredFromPostgresBackup, NOT a log
 	// projection — usage is counted from live activity, never replayed from the
 	// event log, so a rebuild cannot reconstruct it. Losing these to a

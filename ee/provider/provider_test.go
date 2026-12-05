@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 )
 
 func TestTenantBandExhaustionIsProvisionOnly(t *testing.T) {
@@ -233,7 +234,7 @@ func providerLicense(t *testing.T, tenantBand int) *license.Manager {
 	}
 	now := time.Now().UTC()
 	raw, err := license.Sign(license.Claims{
-		V:          1,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(),
 		ID:         "provider-test",
 		Customer:   "Provider Test",
 		Tier:       license.TierProvider,

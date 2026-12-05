@@ -79,11 +79,6 @@ func TestOfflineBreakglassKitRequiresIndependentStartupPin(t *testing.T) {
 		t.Fatal("accepted offline kit for another deployment")
 	}
 	cfg.Breakglass.DeploymentID = "lab-a"
-	cfg.License.DeploymentID = "other-deployment"
-	if _, _, _, _, err := runBreakglassConfig(context.Background(), cfg, nil, nil, runSigner{}); err == nil {
-		t.Fatal("accepted offline kit against a conflicting licensed deployment")
-	}
-	cfg.License.DeploymentID = ""
 	cfg.Breakglass.TenantID = "other-tenant"
 	if _, _, _, _, err := runBreakglassConfig(context.Background(), cfg, nil, nil, runSigner{}); err == nil {
 		t.Fatal("accepted offline kit for another tenant")
@@ -187,5 +182,57 @@ func TestBreakglassVerifierMaterialRequiresCertificatePublicKeyMatch(t *testing.
 		Enabled: true, CACertFile: caPath, PublicKeyFile: publicPath,
 	}); err != nil {
 		t.Fatalf("matching reconciliation verifier material: %v", err)
+	}
+}
+
+// C0432: a kit provisioned for an installation ID is refused on any other
+// installation, whatever its configuration says.
+func TestOfflineBreakglassKitNamedForAnInstallationStaysThere(t *testing.T) {
+	pubA, _, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB, _, err := crypto.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x34}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrapper.Destroy()
+	dir := t.TempDir()
+	vault, err := signing.NewOfflineBreakglassVault(filepath.Join(dir, "vault"), wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const here, elsewhere = "tci-0123456789abcdef0123456789abcdef", "tci-fedcba9876543210fedcba9876543210"
+	kit, err := vault.Provision(breakglass.OfflinePolicy{TenantID: "tenant-a", DeploymentID: here, Epoch: 1,
+		Threshold: 2, MaxTTLSeconds: 900, PermittedDNSSuffixes: []string{"example.test"},
+		Custodians: []breakglass.OfflineCustodian{{ID: "a", PublicKeyDER: pubA}, {ID: "b", PublicKeyDER: pubB}}}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPath, pubPath := filepath.Join(dir, "ca.der"), filepath.Join(dir, "public.der")
+	if err := os.WriteFile(caPath, kit.CACertDER, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pubPath, kit.PublicKeyDER, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kitPath := filepath.Join(dir, "vault", "offline-kit.json")
+	kitBytes, err := os.ReadFile(kitPath) // #nosec G304 -- test-owned public kit under t.TempDir (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Breakglass: config.Breakglass{Enabled: true, TenantID: "tenant-a", DeploymentID: here, CACertFile: caPath,
+		PublicKeyFile: pubPath, OfflineKitFile: kitPath, OfflineKitSHA256: crypto.SHA256Hex(kitBytes)}}
+	cfg.License.InstallID = elsewhere
+	if _, _, _, _, err := runBreakglassConfig(context.Background(), cfg, nil, nil, runSigner{}); err == nil {
+		t.Fatal("accepted a kit named for another installation")
+	}
+	cfg.License.InstallID = here
+	if _, _, loaded, _, err := runBreakglassConfig(context.Background(), cfg, nil, nil, runSigner{}); err != nil || loaded == nil {
+		t.Fatalf("kit named for this installation: kit=%v err=%v", loaded != nil, err)
 	}
 }

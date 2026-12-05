@@ -11,10 +11,12 @@ package license
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -153,27 +155,64 @@ const (
 // to this one constant so the product cannot sell three while enforcing two.
 const BundledNonProductionDeployments = 3
 
-// DeploymentEntitlement is signed into a version 2 license. Explicit IDs make
-// the offline allowance auditable without a phone-home counter. The bound is
-// contractual and audit-visible, not tamper-proof: the running deployment ID is
-// operator-configured, so a copied license file can be reused under the same ID.
+// DeploymentEntitlement is signed into a license. Each ID is an installation
+// ID: a random value the control plane mints at its first start and keeps in
+// its own database (C0432). An operator cannot choose it, so a license file
+// copied to another installation matches no slot there. Copying the whole
+// database copies the ID with it; that is a backup restore, and running both
+// copies at once is a contract matter this offline check cannot see.
 type DeploymentEntitlement struct {
 	ProductionDeploymentID     string   `json:"production_deployment_id"`
 	NonProductionDeploymentIDs []string `json:"non_production_deployment_ids,omitempty"`
 	NonProductionAllowance     int      `json:"non_production_allowance"`
 }
 
-// DeploymentIdentity is operator-owned runtime posture. A version 2 license is
-// usable only when both fields match one signed slot.
+// InstallIDPrefix starts every installation ID.
+const InstallIDPrefix = "tci-"
+
+// LicenseVersion is the only license version this build accepts. Versions 1
+// and 2 bound nothing or an operator-chosen name and are refused (C0432).
+const LicenseVersion = 3
+
+// ClockSkewAllowance is how far before its issue time a license is still
+// honored, to tolerate a clock that runs a little behind.
+const ClockSkewAllowance = 24 * time.Hour
+
+// NewInstallID mints an installation ID: the prefix and 128 random bits.
+func NewInstallID() (string, error) {
+	raw, err := crypto.RandomBytes(16)
+	if err != nil {
+		return "", fmt.Errorf("license: mint installation id: %w", err)
+	}
+	return InstallIDPrefix + hex.EncodeToString(raw), nil
+}
+
+// ValidInstallID reports whether id has the minted form.
+func ValidInstallID(id string) bool {
+	rest, ok := strings.CutPrefix(id, InstallIDPrefix)
+	if !ok || len(rest) != 32 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// DeploymentIdentity is what the running installation is: its minted ID and,
+// optionally, the environment its operator expects. The environment is
+// decided by the signed slot the ID matches; a stated one must agree.
 type DeploymentIdentity struct {
 	ID          string      `json:"deployment_id"`
 	Environment Environment `json:"environment"`
 }
 
-// Claims is the signed license payload. Version 1 licenses predate deployment
-// binding and remain loadable as production-only compatibility licenses.
-// Version 2 signs one production control plane and the explicitly named
-// non-production control planes that share its commercial entitlement.
+// Claims is the signed license payload. It signs one production installation
+// and the named non-production installations that share its commercial
+// entitlement. IssuedAt is also the license's not-before time.
 type Claims struct {
 	V                     int                    `json:"v"`
 	ID                    string                 `json:"id"`
@@ -219,10 +258,58 @@ const (
 // Manager answers edition questions for one loaded license. It is immutable
 // after construction; tests replace clock to prove the grace ladder.
 type Manager struct {
-	claims        *Claims
-	clock         func() time.Time
-	deployment    *DeploymentIdentity
-	legacyUnbound bool
+	claims     *Claims
+	clock      func() time.Time
+	deployment *DeploymentIdentity
+	// floorUnixNano is the latest time this installation has recorded seeing.
+	// The license clock never reads earlier, so setting the system clock back
+	// does not revive an expired license (C0432).
+	floorUnixNano atomic.Int64
+	// installID is this installation's ID, shown to the operator so they can
+	// ask for a license that names it. Set for Community too.
+	installID string
+}
+
+// WithInstallID records the installation's ID for the Editions view. It is
+// called once, at startup, before the manager is shared.
+func (m *Manager) WithInstallID(id string) *Manager {
+	if m != nil {
+		m.installID = id
+	}
+	return m
+}
+
+// SetClockFloor raises the earliest time the license clock can read. A value
+// below the current floor is ignored.
+func (m *Manager) SetClockFloor(floor time.Time) {
+	if m == nil || floor.IsZero() {
+		return
+	}
+	next := floor.UnixNano()
+	for {
+		current := m.floorUnixNano.Load()
+		if next <= current || m.floorUnixNano.CompareAndSwap(current, next) {
+			return
+		}
+	}
+}
+
+// now is the license clock: the system clock, never earlier than the floor.
+func (m *Manager) now() time.Time {
+	now := m.clock()
+	if floor := m.floorUnixNano.Load(); floor > now.UnixNano() {
+		return time.Unix(0, floor).UTC()
+	}
+	return now
+}
+
+// NotYetValid reports a license whose issue time is still ahead of the
+// license clock by more than the skew allowance.
+func (m *Manager) NotYetValid() bool {
+	if m == nil || m.claims == nil {
+		return false
+	}
+	return m.now().Before(m.claims.IssuedAt.Add(-ClockSkewAllowance))
 }
 
 // Community returns the keyless/default-open manager.
@@ -273,7 +360,10 @@ func Verify(raw []byte, trustedPubPEMs [][]byte) (*Claims, error) {
 }
 
 func validateClaims(claims Claims) error {
-	if claims.V != 1 && claims.V != 2 {
+	if claims.V == 1 || claims.V == 2 {
+		return fmt.Errorf("license: version %d licenses are no longer accepted; ask for a version %d license bound to this installation's ID (trstctl license install-id prints it)", claims.V, LicenseVersion)
+	}
+	if claims.V != LicenseVersion {
 		return fmt.Errorf("license: unsupported license version %d", claims.V)
 	}
 	if claims.Tier != TierEnterprise && claims.Tier != TierProvider {
@@ -284,12 +374,6 @@ func validateClaims(claims Claims) error {
 	}
 	if claims.TenantBand < 0 {
 		return fmt.Errorf("license: managed customer band cannot be negative")
-	}
-	if claims.V == 1 {
-		if claims.DeploymentEntitlement != nil {
-			return fmt.Errorf("license: version 1 cannot carry a deployment entitlement")
-		}
-		return nil
 	}
 	if err := validateDeploymentEntitlement(claims.DeploymentEntitlement); err != nil {
 		return err
@@ -306,7 +390,7 @@ func ValidateClaims(claims Claims) error {
 
 func validateDeploymentEntitlement(entitlement *DeploymentEntitlement) error {
 	if entitlement == nil {
-		return fmt.Errorf("license: version 2 requires an environment entitlement")
+		return fmt.Errorf("license: an environment entitlement is required")
 	}
 	if err := validateDeploymentID(entitlement.ProductionDeploymentID); err != nil {
 		return fmt.Errorf("license: production deployment id: %w", err)
@@ -332,16 +416,10 @@ func validateDeploymentEntitlement(entitlement *DeploymentEntitlement) error {
 
 func validateDeploymentID(id string) error {
 	if id == "" {
-		return fmt.Errorf("deployment id is required")
+		return fmt.Errorf("installation id is required")
 	}
-	if len(id) > 128 || id != strings.TrimSpace(id) {
-		return fmt.Errorf("must be 1-128 trimmed ASCII letters, digits, dot, underscore, colon, or hyphen")
-	}
-	for _, r := range id {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == ':' || r == '-' {
-			continue
-		}
-		return fmt.Errorf("must be 1-128 trimmed ASCII letters, digits, dot, underscore, colon, or hyphen")
+	if !ValidInstallID(id) {
+		return fmt.Errorf("must be an installation ID as trstctl license install-id prints it (%s and 32 hex digits)", InstallIDPrefix)
 	}
 	return nil
 }
@@ -362,10 +440,9 @@ func Load(path string, trustedPubPEMs [][]byte) (*Manager, error) {
 	return &Manager{claims: claims, clock: time.Now}, nil
 }
 
-// LoadForDeployment verifies a license and binds it to the operator-declared
-// runtime identity. Version 2 fails closed unless the ID and environment match a
-// signed slot. Version 1 remains production-only so an upgrade does not brick an
-// existing paid deployment while also never inventing a non-production right.
+// LoadForDeployment verifies a license and binds it to this installation. It
+// fails closed unless the installation ID matches one signed slot; the slot
+// decides the environment, and an environment the operator stated must agree.
 func LoadForDeployment(path string, trustedPubPEMs [][]byte, identity DeploymentIdentity) (*Manager, error) {
 	manager, err := Load(path, trustedPubPEMs)
 	if err != nil {
@@ -374,47 +451,31 @@ func LoadForDeployment(path string, trustedPubPEMs [][]byte, identity Deployment
 	if manager.claims == nil {
 		return manager, nil
 	}
-	if manager.claims.V == 1 {
-		if identity.Environment == "" {
-			identity.Environment = EnvironmentProduction
-		}
-		if identity.Environment != EnvironmentProduction {
-			return nil, fmt.Errorf("license: version 1 licenses are production-only; issue a bound version 2 license for non-production")
-		}
-		if identity.ID != "" {
-			if err := validateDeploymentID(identity.ID); err != nil {
-				return nil, fmt.Errorf("license: deployment id: %w", err)
-			}
-		}
-		manager.deployment = &identity
-		manager.legacyUnbound = true
-		return manager, nil
-	}
 	if err := validateDeploymentID(identity.ID); err != nil {
-		return nil, fmt.Errorf("license: deployment id: %w", err)
+		return nil, fmt.Errorf("license: installation id: %w", err)
 	}
-	if identity.Environment != EnvironmentProduction && identity.Environment != EnvironmentNonProduction {
+	if identity.Environment != "" && identity.Environment != EnvironmentProduction && identity.Environment != EnvironmentNonProduction {
 		return nil, fmt.Errorf("license: environment must be production or non_production")
 	}
 	entitlement := manager.claims.DeploymentEntitlement
-	switch identity.Environment {
-	case EnvironmentProduction:
-		if identity.ID != entitlement.ProductionDeploymentID {
-			return nil, fmt.Errorf("license: deployment id %q does not match licensed production deployment", identity.ID)
-		}
-	case EnvironmentNonProduction:
-		matched := false
-		for _, id := range entitlement.NonProductionDeploymentIDs {
-			if identity.ID == id {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return nil, fmt.Errorf("license: deployment id %q is not licensed as non-production", identity.ID)
+	slot := Environment("")
+	if identity.ID == entitlement.ProductionDeploymentID {
+		slot = EnvironmentProduction
+	}
+	for _, id := range entitlement.NonProductionDeploymentIDs {
+		if identity.ID == id {
+			slot = EnvironmentNonProduction
 		}
 	}
+	if slot == "" {
+		return nil, fmt.Errorf("license: this installation (%s) is not named in the license; send that ID to have a license issued for it", identity.ID)
+	}
+	if identity.Environment != "" && identity.Environment != slot {
+		return nil, fmt.Errorf("license: installation %s is licensed as %s, not %s", identity.ID, slot, identity.Environment)
+	}
+	identity.Environment = slot
 	manager.deployment = &identity
+	manager.installID = identity.ID
 	return manager, nil
 }
 
@@ -441,7 +502,11 @@ func (m *Manager) State() State {
 	if m == nil || m.claims == nil {
 		return StateCommunity
 	}
-	now := m.clock()
+	now := m.now()
+	if m.NotYetValid() {
+		// Not refused: a wrong clock should not keep the control plane down.
+		return StateReadOnly
+	}
 	if now.Before(m.claims.ExpiresAt) {
 		return StateActive
 	}
@@ -532,6 +597,9 @@ type Info struct {
 	State                 State                      `json:"state"`
 	Customer              string                     `json:"customer,omitempty"`
 	LicenseID             string                     `json:"license_id,omitempty"`
+	InstallID             string                     `json:"install_id,omitempty"`
+	NotBefore             *time.Time                 `json:"not_before,omitempty"`
+	NotYetValid           bool                       `json:"not_yet_valid,omitempty"`
 	ExpiresAt             *time.Time                 `json:"expires_at,omitempty"`
 	ReadOnlyAt            *time.Time                 `json:"read_only_at,omitempty"`
 	TenantBand            int                        `json:"tenant_band,omitempty"`
@@ -550,26 +618,30 @@ type DeploymentEntitlementInfo struct {
 	BundledNonProductionDeployments    int         `json:"bundled_non_production_deployments"`
 	RegisteredNonProductionDeployments int         `json:"registered_non_production_deployments"`
 	NonProductionSlotsRemaining        int         `json:"non_production_slots_remaining"`
-	LegacyUnbound                      bool        `json:"legacy_unbound"`
 }
 
 // Info renders the current license truth.
 func (m *Manager) Info() Info {
 	info := Info{Tier: m.Tier(), State: m.State(), Rights: m.Rights(), Features: []FeatureInfo{}}
+	if m != nil {
+		info.InstallID = m.installID
+	}
 	if m != nil && m.claims != nil {
 		info.Customer = m.claims.Customer
 		info.LicenseID = m.claims.ID
 		exp := m.claims.ExpiresAt
 		ro := exp.Add(GracePeriod)
+		notBefore := m.claims.IssuedAt
+		info.NotBefore = &notBefore
+		info.NotYetValid = m.NotYetValid()
 		info.ExpiresAt = &exp
 		info.ReadOnlyAt = &ro
 		info.TenantBand = m.claims.TenantBand
 		info.ManagedCustomerBand = m.ManagedCustomerBand()
 		if m.deployment != nil {
 			posture := &DeploymentEntitlementInfo{
-				DeploymentID:  m.deployment.ID,
-				Environment:   m.deployment.Environment,
-				LegacyUnbound: m.legacyUnbound,
+				DeploymentID: m.deployment.ID,
+				Environment:  m.deployment.Environment,
 			}
 			if m.deployment.Environment == EnvironmentProduction {
 				posture.ProductionUnitsConsumed = 1

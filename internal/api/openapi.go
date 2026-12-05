@@ -1540,14 +1540,13 @@ func componentSchemas() map[string]*Schema {
 		"included":         {Type: "array", Items: str()},
 	}, "id", "name", "column", "buyer_fit", "license_boundary", "billing", "included")
 	deploymentEntitlementInfo := object(map[string]*Schema{
-		"deployment_id":                         str(),
-		"environment":                           {Type: "string", Enum: []string{"production", "non_production"}},
+		"deployment_id":                         {Type: "string", Description: "This installation's ID, the value the license names for this slot."},
+		"environment":                           {Type: "string", Enum: []string{"production", "non_production"}, Description: "Decided by the license slot the installation's ID matches."},
 		"production_units_consumed":             {Type: "integer"},
 		"bundled_non_production_deployments":    {Type: "integer"},
 		"registered_non_production_deployments": {Type: "integer"},
 		"non_production_slots_remaining":        {Type: "integer"},
-		"legacy_unbound":                        {Type: "boolean"},
-	}, "environment", "production_units_consumed", "bundled_non_production_deployments", "registered_non_production_deployments", "non_production_slots_remaining", "legacy_unbound")
+	}, "environment", "production_units_consumed", "bundled_non_production_deployments", "registered_non_production_deployments", "non_production_slots_remaining")
 	usageMeterDefinition := object(map[string]*Schema{
 		"name":             str(),
 		"classification":   str(),
@@ -1575,6 +1574,9 @@ func componentSchemas() map[string]*Schema {
 		"state":                  {Type: "string", Enum: editionStates},
 		"customer":               str(),
 		"license_id":             str(),
+		"install_id":             {Type: "string", Description: "This installation's ID, minted at its first start. A license must name it. Shown to authenticated callers on every tier, so an operator can ask for a license."},
+		"not_before":             {Type: "string", Format: "date-time", Description: "The license's issue time; before it (less one day of clock allowance) commercial features are read-only."},
+		"not_yet_valid":          {Type: "boolean", Description: "True while the license clock is still ahead of not_before."},
 		"expires_at":             timestamp(),
 		"read_only_at":           timestamp(),
 		"deployment_entitlement": ref("DeploymentEntitlementInfo"),

@@ -78,6 +78,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "token" {
 		return runToken(ctx, args[1:], getenv, stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "license" {
+		return runLicense(ctx, args[1:], getenv, stdout)
+	}
 	if len(args) > 0 && args[0] == "journal-key" {
 		return runJournalKey(args[1:], getenv, stderr)
 	}
@@ -126,6 +129,28 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return err
 	}
 	return serveControlPlane(ctx, cfg, getenv, flags, stderr)
+}
+
+// runLicense serves `trstctl license install-id`: it prints this
+// installation's ID, the value a license must name (C0432). The ID is minted
+// at the first start, or by this command when the database has none yet, and
+// never changes afterwards. With the bundled database, run it while the
+// control plane is stopped; a running control plane shows the same ID in its
+// startup log and on the Editions page.
+func runLicense(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+	if len(args) != 1 || args[0] != "install-id" {
+		return errors.New("usage: trstctl license install-id")
+	}
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	id, err := server.RunLicenseInstallID(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, id)
+	return err
 }
 
 // runJournalKey is the explicit local setup step for the target's versioned
@@ -613,7 +638,6 @@ func configSummary(cfg *config.Config) string {
 	fmt.Fprintf(&b, "log.format: %s\n", cfg.Log.Format)
 	fmt.Fprintf(&b, "migrate.auto: %t\n", cfg.Migrate.Auto)
 	fmt.Fprintf(&b, "license.file: %s\n", cfg.License.File)
-	fmt.Fprintf(&b, "license.deployment_id: %s\n", cfg.License.DeploymentID)
 	fmt.Fprintf(&b, "license.environment: %s\n", cfg.License.Environment)
 	for _, limit := range cfg.Bulkheads.Configs() {
 		fmt.Fprintf(&b, "bulkheads.%s.workers: %d\n", limit.Name, limit.Workers)

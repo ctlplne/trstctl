@@ -84,15 +84,15 @@ func runSign(args []string, stdout, stderr io.Writer) error {
 	features := fs.String("features", "", "comma-separated explicit feature extras")
 	managedCustomerBand := fs.Int("managed-customer-band", 0, "Provider/MSP contracted managed-customer band; zero means negotiated or unlimited")
 	tenantBand := fs.Int("tenant-band", 0, "deprecated alias for --managed-customer-band")
-	productionDeploymentID := fs.String("production-deployment-id", "", "stable ID of the one licensed production control plane")
-	nonProductionDeploymentIDs := fs.String("non-production-deployment-ids", "", "comma-separated stable IDs for up to three bundled non-production control planes")
+	productionDeploymentID := fs.String("production-install-id", "", "installation ID of the one licensed production control plane, as `trstctl license install-id` prints it there")
+	nonProductionDeploymentIDs := fs.String("non-production-install-ids", "", "comma-separated installation IDs for up to three bundled non-production control planes")
 	issuedAt := fs.String("issued-at", time.Now().UTC().Format(time.RFC3339), "RFC3339 issue time")
 	expiresAt := fs.String("expires-at", "", "RFC3339 expiry time")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *privPath == "" || *id == "" || *customer == "" || *tier == "" || *expiresAt == "" || *productionDeploymentID == "" {
-		return errors.New("sign requires --private-key, --id, --customer, --tier, --production-deployment-id, and --expires-at")
+		return errors.New("sign requires --private-key, --id, --customer, --tier, --production-install-id, and --expires-at")
 	}
 	provided := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
@@ -126,7 +126,7 @@ func runSign(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("read private key: %w", err)
 	}
 	claims := license.Claims{
-		V: 2, ID: *id, Customer: *customer, Tier: licenseTier,
+		V: license.LicenseVersion, ID: *id, Customer: *customer, Tier: licenseTier,
 		Features: parseFeatures(*features), TenantBand: band,
 		DeploymentEntitlement: &license.DeploymentEntitlement{
 			ProductionDeploymentID:     *productionDeploymentID,
@@ -190,13 +190,9 @@ func runVerify(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	productionID := "legacy-unbound"
-	nonProductionCount := 0
-	if claims.DeploymentEntitlement != nil {
-		productionID = claims.DeploymentEntitlement.ProductionDeploymentID
-		nonProductionCount = len(claims.DeploymentEntitlement.NonProductionDeploymentIDs)
-	}
-	_, _ = fmt.Fprintf(stdout, "ok: %s %s %s v%d expires %s managed_customer_band=%d production_deployment_id=%s non_production_deployments=%d/%d rights=%s\n", claims.ID, claims.Customer, claims.Tier, claims.V, claims.ExpiresAt.Format(time.RFC3339), claims.TenantBand, productionID, nonProductionCount, license.BundledNonProductionDeployments, joinRights(license.TierRights(claims.Tier)))
+	productionID := claims.DeploymentEntitlement.ProductionDeploymentID
+	nonProductionCount := len(claims.DeploymentEntitlement.NonProductionDeploymentIDs)
+	_, _ = fmt.Fprintf(stdout, "ok: %s %s %s v%d expires %s managed_customer_band=%d production_install_id=%s non_production_installations=%d/%d rights=%s\n", claims.ID, claims.Customer, claims.Tier, claims.V, claims.ExpiresAt.Format(time.RFC3339), claims.TenantBand, productionID, nonProductionCount, license.BundledNonProductionDeployments, joinRights(license.TierRights(claims.Tier)))
 	return nil
 }
 

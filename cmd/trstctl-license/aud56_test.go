@@ -24,8 +24,8 @@ func TestAUD56LicenseHelperIssuesBoundEnvironmentBundle(t *testing.T) {
 	args := []string{
 		"sign", "--private-key", privPath, "--out", licensePath,
 		"--id", "lic-aud56", "--customer", "Acme", "--tier", "enterprise",
-		"--production-deployment-id", "acme-prod",
-		"--non-production-deployment-ids", "acme-stage,acme-dev",
+		"--production-install-id", "tci-000000000000000000000000000000a0",
+		"--non-production-install-ids", "tci-000000000000000000000000000000a1,tci-000000000000000000000000000000a2",
 		"--issued-at", "2026-08-13T00:00:00Z", "--expires-at", "2027-08-13T00:00:00Z",
 	}
 	if err := run(args, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
@@ -40,10 +40,10 @@ func TestAUD56LicenseHelperIssuesBoundEnvironmentBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.V != 2 || claims.DeploymentEntitlement == nil {
-		t.Fatalf("signed claims are not a v2 deployment entitlement: %+v", claims)
+	if claims.V != license.LicenseVersion || claims.DeploymentEntitlement == nil {
+		t.Fatalf("signed claims are not a bound entitlement: %+v", claims)
 	}
-	if claims.DeploymentEntitlement.ProductionDeploymentID != "acme-prod" ||
+	if claims.DeploymentEntitlement.ProductionDeploymentID != "tci-000000000000000000000000000000a0" ||
 		len(claims.DeploymentEntitlement.NonProductionDeploymentIDs) != 2 ||
 		claims.DeploymentEntitlement.NonProductionAllowance != license.BundledNonProductionDeployments {
 		t.Fatalf("signed deployment entitlement = %+v", claims.DeploymentEntitlement)
@@ -57,7 +57,7 @@ func TestAUD56LicenseHelperIssuesBoundEnvironmentBundle(t *testing.T) {
 	if err := json.Unmarshal(inspectOut.Bytes(), &inspected); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"environment_entitlement", "acme-prod", "acme-stage", "non_production_allowance"} {
+	for _, want := range []string{"environment_entitlement", "tci-000000000000000000000000000000a0", "tci-000000000000000000000000000000a1", "non_production_allowance"} {
 		if !strings.Contains(inspectOut.String(), want) {
 			t.Fatalf("inspect output missing %q: %s", want, inspectOut.String())
 		}
@@ -78,18 +78,21 @@ func TestAUD56LicenseHelperRefusesUnboundAndOverAllocatedV2(t *testing.T) {
 	for name, extra := range map[string][]string{
 		"missing production deployment": nil,
 		"over allocated": {
-			"--production-deployment-id", "prod",
-			"--non-production-deployment-ids", "dev-1,dev-2,dev-3,dev-4",
+			"--production-install-id", "tci-000000000000000000000000000000a0",
+			"--non-production-install-ids", "tci-000000000000000000000000000000a1,tci-000000000000000000000000000000a2,tci-000000000000000000000000000000a3,tci-000000000000000000000000000000a4",
 		},
 		"duplicate deployment": {
-			"--production-deployment-id", "prod",
-			"--non-production-deployment-ids", "dev,dev",
+			"--production-install-id", "tci-000000000000000000000000000000a0",
+			"--non-production-install-ids", "tci-000000000000000000000000000000a1,tci-000000000000000000000000000000a1",
+		},
+		"an operator-chosen name": {
+			"--production-install-id", "acme-prod",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			args := append(append([]string(nil), base...), extra...)
 			if err := run(args, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
-				t.Fatal("sign accepted an unbound or over-allocated v2 license")
+				t.Fatal("sign accepted an unbound or over-allocated license")
 			}
 		})
 	}

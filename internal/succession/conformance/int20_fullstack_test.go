@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	coreorch "trstctl.com/trstctl/internal/orchestrator"
 	eepqc "trstctl.com/trstctl/internal/pqc"
 	"trstctl.com/trstctl/internal/rpverify"
@@ -1422,7 +1423,7 @@ func startLicensedSignerSubprocess(t *testing.T) (*signing.Client, func(), strin
 	}
 	now := time.Now().UTC()
 	rawLic, err := license.Sign(license.Claims{
-		V: 1, ID: "pcas-int20", Customer: "PCAS INT20", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "pcas-int20", Customer: "PCAS INT20", Tier: license.TierEnterprise,
 		IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour),
 	}, priv)
 	if err != nil {
@@ -1437,7 +1438,7 @@ func startLicensedSignerSubprocess(t *testing.T) (*signing.Client, func(), strin
 		t.Fatalf("write license: %v", err)
 	}
 	bin := filepath.Join(dir, "trstctl-signer")
-	ldflags := "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + base64.StdEncoding.EncodeToString(pub)
+	ldflags := "-X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + base64.StdEncoding.EncodeToString(pub) + " " + licensetest.LDFlag()
 	cmd := exec.Command("go", "build", "-ldflags", ldflags, "-o", bin, "./cmd/trstctl-signer") // #nosec G204 -- executable/argv are fixed and ldflags contain only this test's base64 public key (CWE-78).
 	cmd.Dir = repoRoot(t)
 	if out, err := cmd.CombinedOutput(); err != nil {

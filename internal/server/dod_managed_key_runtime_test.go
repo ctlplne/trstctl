@@ -35,6 +35,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/tools/dodcensus/proof"
 )
@@ -296,7 +297,7 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 		t.Fatal(err)
 	}
 	claims := license.Claims{
-		V: 1, ID: "dod-managed-key-license", Customer: "DoD runtime", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "dod-managed-key-license", Customer: "DoD runtime", Tier: license.TierEnterprise,
 		IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
 	}
 	rawLicense, err := license.Sign(claims, privateKey)
@@ -308,7 +309,7 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 		t.Fatal(err)
 	}
 	trustedKey := base64.StdEncoding.EncodeToString(publicKey)
-	signerLDFlags := "-s -w -buildid= -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + trustedKey
+	signerLDFlags := "-s -w -buildid= -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + trustedKey + " " + licensetest.LDFlag()
 	goVersion := dodManagedKeyToolchainVersion(t, repo)
 	buildBase := dodPinnedBaseImage(t, "golang:"+goVersion+"-bookworm", "golang", platform, "GOLANG_"+strings.ReplaceAll(goVersion, ".", "_")+"_BOOKWORM")
 	runtimeBase := dodPinnedBaseImage(t, "debian:bookworm-slim", "debian", platform, "DEBIAN_BOOKWORM_SLIM")

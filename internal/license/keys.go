@@ -33,3 +33,18 @@ func TrustedKeys() [][]byte {
 	}
 	return out
 }
+
+// builtinInstallID is an installation ID baked into an evaluation image with
+// -ldflags -X, next to the throwaway key that signed that image's own license
+// (deploy/docker/Dockerfile, demo target). A control plane built with one
+// adopts it at first start instead of minting a random ID, so the image's
+// pre-signed license matches. Release builds bake none.
+var builtinInstallID string
+
+// BuiltinInstallID returns the baked evaluation installation ID, or "".
+func BuiltinInstallID() string {
+	if ValidInstallID(builtinInstallID) {
+		return builtinInstallID
+	}
+	return ""
+}

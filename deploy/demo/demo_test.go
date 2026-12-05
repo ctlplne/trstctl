@@ -1547,7 +1547,6 @@ func validateDemoSeedCustody(cf composeFile) error {
 		"--kek=/data/secrets/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
 		"--license=/etc/trstctl/demo-provider-license.json",
-		"--license-deployment-id=trstctl-local-demo",
 		"--license-environment=non_production",
 		"--managed-keys-config=/demo-managed-keys/provider.json",
 	}
@@ -1739,7 +1738,7 @@ func TestDemoLocalStackBacksTheSeededCloudDiscoverySources(t *testing.T) {
 
 // The licensed partner-lab profile is the customer path for a license: the clean
 // release image with the vendor's public key baked in, an operator-controlled file
-// copied once for the service user, the same bound deployment ID and environment
+// copied once for the service user, the lab's installation ID and environment
 // for the control plane and the isolated signer, and a provider-operator IdP pinned
 // offline. It must never fall back to the demo target's self-minted license.
 func TestPartnerLabLicensedProfileDeliversAnOperatorLicenseTheCustomerWay(t *testing.T) {
@@ -1765,13 +1764,14 @@ func TestPartnerLabLicensedProfileDeliversAnOperatorLicenseTheCustomerWay(t *tes
 	if _, viaURL := cp.Environment["TRSTCTL_PROVIDER_OIDC_JWKS_URL"]; viaURL {
 		t.Fatal("provider IdP keys must be pinned offline (file), never fetched from a URL")
 	}
-	for _, key := range []string{"TRSTCTL_LICENSE_DEPLOYMENT_ID", "TRSTCTL_LICENSE_ENVIRONMENT"} {
-		if got := fmt.Sprint(cp.Environment[key]); !strings.Contains(got, "TRSTCTL_LAB_LICENSE_") {
-			t.Fatalf("licensed control plane %s = %q, want the operator-bound value", key, got)
-		}
+	if got := fmt.Sprint(cp.Environment["TRSTCTL_LICENSE_ENVIRONMENT"]); !strings.Contains(got, "TRSTCTL_LAB_LICENSE_") {
+		t.Fatalf("licensed control plane TRSTCTL_LICENSE_ENVIRONMENT = %q, want the operator-bound value", got)
+	}
+	if _, retired := cp.Environment["TRSTCTL_LICENSE_DEPLOYMENT_ID"]; retired {
+		t.Fatal("licensed control plane sets the retired TRSTCTL_LICENSE_DEPLOYMENT_ID; startup refuses it")
 	}
 	signer := cf.Services["signer"]
-	for _, want := range []string{"--license=/lab-runtime/license.json", "--license-deployment-id=${TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID:-partner-lab}", "--license-environment=${TRSTCTL_LAB_LICENSE_ENVIRONMENT:-non_production}", "--managed-keys-config=/demo-managed-keys/provider.json"} {
+	for _, want := range []string{"--license=/lab-runtime/license.json", "--license-install-id=${TRSTCTL_LAB_LICENSE_INSTALL_ID:?set TRSTCTL_LAB_LICENSE_INSTALL_ID to the ID `trstctl license install-id` printed}", "--license-environment=${TRSTCTL_LAB_LICENSE_ENVIRONMENT:-non_production}", "--managed-keys-config=/demo-managed-keys/provider.json"} {
 		if !contains(signer.Command, want) {
 			t.Fatalf("licensed signer command %v lacks %q", signer.Command, want)
 		}

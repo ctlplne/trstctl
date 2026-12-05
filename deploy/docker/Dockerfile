@@ -135,13 +135,19 @@ RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 # The local click-through demo exercises the real offline-license seam. Its
 # image-only target creates a throw-away signing key, bakes only that key's
 # public half into the demo control/signer binaries, signs one Provider license,
-# and deletes the signing material before the layer is committed. The ordinary
-# runtime/release target below never inherits this stage, key, or license.
+# and deletes the signing material before the layer is committed. A license
+# names installation IDs, so the stage also mints one random ID per image
+# build, bakes it into the demo binaries and signs it as a non-production
+# slot. The ordinary runtime/release target below never inherits this stage,
+# key, license, or baked ID: a release installation mints its own ID in its
+# database at the first start.
 FROM build AS demo-build
 ARG DEMO_LICENSE_EXPIRES_AT=2036-01-01T00:00:00Z
 RUN set -eu; \
     GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -trimpath -buildvcs=false -o /tmp/trstctl-license ./cmd/trstctl-license; \
     /tmp/trstctl-license gen-key --private-key /tmp/demo-license-private.pem --public-key /tmp/demo-license-public.pem; \
+    demo_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
+    demo_production_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
     /tmp/trstctl-license sign \
       --private-key /tmp/demo-license-private.pem \
       --out /out/demo-provider-license.json \
@@ -149,12 +155,12 @@ RUN set -eu; \
       --customer "Local Provider demo" \
       --tier provider \
       --managed-customer-band 25 \
-      --production-deployment-id trstctl-local-provider-demo-production \
-      --non-production-deployment-ids trstctl-local-demo \
+      --production-install-id "${demo_production_install_id}" \
+      --non-production-install-ids "${demo_install_id}" \
       --issued-at 2026-01-01T00:00:00Z \
       --expires-at "${DEMO_LICENSE_EXPIRES_AT}"; \
     license_keys_b64="$(base64 -w 0 /tmp/demo-license-public.pem)"; \
-    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64}"; \
+    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64} -X trstctl.com/trstctl/internal/license.builtinInstallID=${demo_install_id}"; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl ./cmd/trstctl; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl-signer ./cmd/trstctl-signer; \
     rm -f /tmp/trstctl-license /tmp/demo-license-private.pem /tmp/demo-license-public.pem

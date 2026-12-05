@@ -21939,17 +21939,16 @@
             "type": "integer"
           },
           "deployment_id": {
+            "description": "This installation's ID, the value the license names for this slot.",
             "type": "string"
           },
           "environment": {
+            "description": "Decided by the license slot the installation's ID matches.",
             "enum": [
               "production",
               "non_production"
             ],
             "type": "string"
-          },
-          "legacy_unbound": {
-            "type": "boolean"
           },
           "non_production_slots_remaining": {
             "type": "integer"
@@ -21966,8 +21965,7 @@
           "production_units_consumed",
           "bundled_non_production_deployments",
           "registered_non_production_deployments",
-          "non_production_slots_remaining",
-          "legacy_unbound"
+          "non_production_slots_remaining"
         ],
         "type": "object"
       },
@@ -25300,11 +25298,24 @@
           "fips": {
             "$ref": "#/components/schemas/FIPSStatus"
           },
+          "install_id": {
+            "description": "This installation's ID, minted at its first start. A license must name it. Shown to authenticated callers on every tier, so an operator can ask for a license.",
+            "type": "string"
+          },
           "license_id": {
             "type": "string"
           },
           "managed_customer_band": {
             "type": "integer"
+          },
+          "not_before": {
+            "description": "The license's issue time; before it (less one day of clock allowance) commercial features are read-only.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "not_yet_valid": {
+            "description": "True while the license clock is still ahead of not_before.",
+            "type": "boolean"
           },
           "packaging": {
             "$ref": "#/components/schemas/EditionPackaging"

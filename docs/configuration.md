@@ -2858,7 +2858,7 @@ dual-control authorizer like any other signature. A failure stops startup with
 | `TRSTCTL_BREAKGLASS_OFFLINE_KIT_FILE` | unset | Read-only, public v2 offline kit copied from the isolated recovery signer before an outage. |
 | `TRSTCTL_BREAKGLASS_OFFLINE_KIT_SHA256` | unset | Independent 64-character SHA-256 pin of the exact offline kit file; required when the kit file is configured. |
 | `TRSTCTL_BREAKGLASS_TENANT_ID` | unset | The only tenant allowed to use the online break-glass signer. |
-| `TRSTCTL_BREAKGLASS_DEPLOYMENT_ID` | unset | Required with an offline kit. The kit must name this exact deployment; a licensed deployment must also match its license identity. |
+| `TRSTCTL_BREAKGLASS_DEPLOYMENT_ID` | unset | Required with an offline kit. The kit must name this exact deployment. A kit that names an installation ID (`trstctl license install-id`) is also refused on any other installation. |
 | `TRSTCTL_BREAKGLASS_SIGNER_HANDLE` | unset | Existing purpose-constrained, dual-control signer handle whose public key must match the configured CA and public-key file. |
 | `TRSTCTL_BREAKGLASS_OPERATORS` | unset | Comma-separated authenticated operator subjects allowed to count toward quorum. |
 | `TRSTCTL_BREAKGLASS_THRESHOLD` | `0` | Required m-of-n threshold; online mode requires at least `2` and no more than the number of distinct configured operators. |
@@ -4742,12 +4742,14 @@ stay observable.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_LICENSE_FILE` | unset (Free edition) | Path to the signed license file (Ed25519-verified offline, the AN-9 attach seam). |
-| `TRSTCTL_LICENSE_DEPLOYMENT_ID` | unset | Stable runtime deployment ID. Required with `TRSTCTL_LICENSE_ENVIRONMENT` for a version 2 license; it must match the signed production ID or one of at most three signed non-production IDs. |
-| `TRSTCTL_LICENSE_ENVIRONMENT` | unset | `production` or `non_production`. Required with `TRSTCTL_LICENSE_DEPLOYMENT_ID` for a version 2 license. A v1 compatibility license may omit both but remains production-only. |
+| `TRSTCTL_LICENSE_ENVIRONMENT` | unset | Optional: `production` or `non_production`, the environment the operator expects. The license slot that names this installation decides; a stated value that disagrees fails startup. Requires `TRSTCTL_LICENSE_FILE`. |
+| `TRSTCTL_LICENSE_DEPLOYMENT_ID` | retired | Startup refuses it. A license names the installation ID the control plane minted at its first start; `trstctl license install-id` prints it. |
 
-The ID is not a secret and does not phone home. It is a local name bound by the
-vendor's Ed25519 signature. Copying a non-production license to another control
-plane without giving that deployment its own signed ID fails startup. See
+The installation ID is not a secret and does not phone home. It is a random
+value kept in the database and bound by the vendor's Ed25519 signature, so a
+copied license file fails startup on any other installation. The license
+clock never reads earlier than the latest time the installation recorded
+seeing. See
 [Editions](editions.md#signed-deployment-environment-entitlement) for the claim
 shape and [Editions](editions.md#commercial-posture) for what is
 included.

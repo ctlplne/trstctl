@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
@@ -601,7 +602,7 @@ func dodStartExternalCASigner(t *testing.T, dir, azureEndpoint string) runSigner
 	}
 	defer secret.Wipe(privateLicenseKey)
 	rawLicense, err := license.Sign(license.Claims{
-		V: 1, ID: "dod-external-ca-license", Customer: "DoD external CA runtime", Tier: license.TierEnterprise,
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "dod-external-ca-license", Customer: "DoD external CA runtime", Tier: license.TierEnterprise,
 		IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
 	}, privateLicenseKey)
 	if err != nil {
