@@ -57,6 +57,18 @@ workflow_resolves_digest() {
 		grep -qE 'BASE_IMAGE=' "$wf"
 }
 
+# unpinned_syntax_frontends <root>
+# Print every Dockerfile `# syntax=` directive under root that names its BuildKit
+# frontend by tag instead of by @sha256 digest (C0021): the frontend parses and
+# executes the Dockerfile, so a repointed tag changes what every image contains.
+unpinned_syntax_frontends() {
+	local root="$1" df
+	while IFS= read -r -d '' df; do
+		grep -HniE '^[[:space:]]*#[[:space:]]*syntax[[:space:]]*=' "$df" |
+			grep -vE '@sha256:[0-9a-f]{64}[[:space:]]*$' || true
+	done < <(find "$root" -type f -name 'Dockerfile*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0)
+}
+
 main() {
 	local root="${1:-.}"
 	local df="${root}/deploy/docker/Dockerfile"
@@ -80,6 +92,16 @@ main() {
 		echo "ok:   Dockerfile runtime stage builds FROM \${BASE_IMAGE} (injectable)"
 	else
 		echo "FAIL: Dockerfile runtime FROM is a hardcoded base — must use \${BASE_IMAGE} so the release pipeline can pin a digest ($df)"
+		rc=1
+	fi
+
+	local floating
+	floating="$(unpinned_syntax_frontends "$root")"
+	if [[ -z "$floating" ]]; then
+		echo "ok:   every Dockerfile syntax frontend is pinned by @sha256 digest"
+	else
+		echo "FAIL: Dockerfile syntax frontend pinned by tag, not digest — pin it as docker/dockerfile:<version>@sha256:<digest>:"
+		printf '      %s\n' "$floating"
 		rc=1
 	fi
 

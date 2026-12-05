@@ -113,6 +113,18 @@ EOF
 cp "$tmp/good/.github/workflows/release.yml" "$tmp/cmt/.github/workflows/release.yml"
 
 set +e
+# C0021: a tag-pinned syntax frontend anywhere in the tree fails; a digest-pinned one passes.
+mkdir -p "$tmp/syntaxok/deploy/docker" "$tmp/syntaxok/.github/workflows" "$tmp/syntaxok/tools/x"
+{ echo '# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e'; cat "$tmp/good/deploy/docker/Dockerfile"; } >"$tmp/syntaxok/deploy/docker/Dockerfile"
+cp "$tmp/good/.github/workflows/release.yml" "$tmp/syntaxok/.github/workflows/release.yml"
+printf '# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e\nFROM scratch\n' >"$tmp/syntaxok/tools/x/Dockerfile.runner"
+mkdir -p "$tmp/syntaxbad/deploy/docker" "$tmp/syntaxbad/.github/workflows" "$tmp/syntaxbad/tools/x"
+cp "$tmp/syntaxok/deploy/docker/Dockerfile" "$tmp/syntaxbad/deploy/docker/Dockerfile"
+cp "$tmp/good/.github/workflows/release.yml" "$tmp/syntaxbad/.github/workflows/release.yml"
+printf '# syntax=docker/dockerfile:1.7\nFROM scratch\n' >"$tmp/syntaxbad/tools/x/Dockerfile.runner"
+main "$tmp/syntaxok" >/dev/null; check "accepts digest-pinned syntax frontends in every Dockerfile" 0 $?
+main "$tmp/syntaxbad" >/dev/null; check "rejects a tag-pinned syntax frontend in any Dockerfile" 1 $?
+
 main "$tmp/good" >/dev/null; check "accepts digest-pinned build/runtime bases + digest-resolving release" 0 $?
 main "$tmp/bad1" >/dev/null; check "rejects floating-tag runtime FROM" 1 $?
 main "$tmp/bad2" >/dev/null; check "rejects floating-tag build FROM" 1 $?
