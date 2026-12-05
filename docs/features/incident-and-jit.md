@@ -797,7 +797,10 @@ name — only the category's name leaves the gateway:
 They read through `sudo`-style wrappers (and their option values, as in `sudo -u root cat
 /etc/shadow`), clean path spellings such as `/etc//shadow` and read a `DELETE` whose
 `WHERE` is constant true as a bulk delete, but not through stored programs, dynamic SQL
-or nested interpreters; like the operation rules, they are guardrails (N0095). SSH
+or nested interpreters; like the operation rules, they are guardrails (N0095). Where an
+SSH command's operands cannot be seen, the credential-read category counts it: a stored
+credential handed to any program other than a metadata-only one (`ls`, `stat`, `chmod`),
+a reader run by `xargs`, and a relative path after a `cd` to a computed directory. SSH
 operation rules also see the program a wrapper (`nice`, `nohup`, `time`, `timeout`,
 `xargs`, `doas`, `stdbuf`, `ionice`, `sudo`) runs, and a glob in command position is
 uninspectable (M0020). The wrapper list is not exhaustive: renamed binaries and programs

@@ -603,8 +603,17 @@ func sshNextDir(cmd sshCommand, cwd string) string {
 		return cwd
 	}
 	ops := sshOperands(cmd.argv[1:])
-	if len(ops) != 1 || strings.ContainsAny(ops[0], "$`~") {
+	if len(ops) == 1 && strings.ContainsAny(ops[0], "$`") {
+		// The target is computed on the host: the directory is somewhere the
+		// classifier cannot read, so a relative operand after it is tried
+		// against every directory that holds a stored credential or record.
+		return sshUnknownDir
+	}
+	if len(ops) != 1 || strings.ContainsAny(ops[0], "~") {
 		return ""
+	}
+	if cwd == sshUnknownDir && !path.IsAbs(ops[0]) {
+		return sshUnknownDir
 	}
 	switch {
 	case path.IsAbs(ops[0]):
@@ -615,11 +624,40 @@ func sshNextDir(cmd sshCommand, cwd string) string {
 	return ""
 }
 
+// sshUnknownDir marks a working directory set by a `cd` whose target the host
+// computes (a variable or a command substitution).
+const sshUnknownDir = "\x00unknown"
+
+// sshProbeDirs are the directories of the well-known stored credentials and
+// records, tried for a relative operand when the working directory is unknown.
+var sshProbeDirs = func() []string {
+	var out []string
+	for _, known := range sshGlobProbePaths {
+		if dir := path.Dir(known); !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}()
+
+// sshMetadataOnly are programs that take a path without reading its content.
+var sshMetadataOnly = map[string]bool{"ls": true, "stat": true, "test": true, "[": true, "chmod": true, "chown": true,
+	"chgrp": true, "touch": true, "file": true, "cd": true, "mkdir": true, "rmdir": true}
+
 func classifySSHRisk(cmd sshCommand, found map[string]bool, cwd string) {
 	// A relative operand also counts as the path under the tracked directory.
 	inDir := func(match func(string) bool) func(string) bool {
 		return func(a string) bool {
-			return match(a) || cwd != "" && a != "" && !path.IsAbs(a) && !strings.HasPrefix(a, "-") && match(path.Join(cwd, a))
+			if match(a) {
+				return true
+			}
+			if cwd == "" || a == "" || path.IsAbs(a) || strings.HasPrefix(a, "-") {
+				return false
+			}
+			if cwd != sshUnknownDir {
+				return match(path.Join(cwd, a))
+			}
+			return slices.ContainsFunc(sshProbeDirs, func(dir string) bool { return match(path.Join(dir, a)) })
 		}
 	}
 	credPath, auditPath := inDir(sshCredentialPath), inDir(sshAuditPath)
@@ -639,9 +677,11 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool, cwd string) {
 		}
 	}
 	argv := cmd.argv
+	stdinOperands := false
 	// Skip wrappers and their options to the program they run.
 	for len(argv) > 0 && sshWrappers[path.Base(argv[0])] {
 		wrap := path.Base(argv[0])
+		stdinOperands = stdinOperands || wrap == "xargs"
 		argv = argv[1:]
 		for len(argv) > 0 {
 			switch {
@@ -673,7 +713,12 @@ func classifySSHRisk(cmd sshCommand, found map[string]bool, cwd string) {
 		})
 	}
 
-	if sshFileReaders[program] && hasArg(credPath) || program == "getent" && hasArg(func(a string) bool { return a == "shadow" || a == "gshadow" }) || program == "unshadow" {
+	// N0095: a stored credential handed to any program that can read it counts,
+	// not only to the readers known by name (a copied or renamed `cat` reads the
+	// same file); and a reader run by xargs takes operands the classifier
+	// cannot see, so it counts too.
+	if !sshMetadataOnly[program] && hasArg(credPath) || stdinOperands && sshFileReaders[program] ||
+		program == "getent" && hasArg(func(a string) bool { return a == "shadow" || a == "gshadow" }) || program == "unshadow" {
 		found[SSHRiskCredentialRead] = true
 	}
 	switch program {
