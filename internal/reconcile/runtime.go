@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/idem"
@@ -75,6 +76,9 @@ type RuntimeConfig struct {
 	// AWS accounts as cloud-kms reducers under their authority ids.
 	GCPKMSSources     []GCPKMSSourceConfig
 	AzureKVKeySources []AzureKVKeySourceConfig
+	// QuarantineOverrideKeys are the operator keys, by key id, whose signed
+	// override may release a quarantine (N0054). Empty means none is accepted.
+	QuarantineOverrideKeys map[string]crypto.PublicKey
 }
 
 // Runtime is the XREC object graph mounted by cmd/trstctl/ee_attach.go. The
@@ -89,6 +93,12 @@ type Runtime struct {
 	RemediationOperationGate remediation.OperationGrant
 	QuarantineState          quarantine.AdmissionState
 	QuarantineProjection     *quarantine.StateProjection
+	// QuarantineManager lists open quarantines and applies a signed operator
+	// override to the served quarantine surface (N0054).
+	QuarantineManager *quarantine.Manager
+	// QuarantineOverrideConfigured says whether any operator override key is
+	// configured, so the surface can say an override cannot be accepted.
+	QuarantineOverrideConfigured bool
 	// DriftProjection is the agreement state the round scheduler accumulates:
 	// witness counts per authority and class, how long resolved witnesses took,
 	// and how many are still open (epic C4).
@@ -290,10 +300,11 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	// so the core projector resets it and replays the log from sequence 0 on boot.
 	quarantineProjection := quarantine.NewStateProjection(quarantineState)
 	quarantineManager := quarantine.NewManager(quarantine.Options{
-		Log:         quarantineLog,
-		Idempotency: cfg.Idempotency,
-		State:       quarantineState,
-		Policy:      quarantine.ReferencePolicy(),
+		Log:          quarantineLog,
+		Idempotency:  cfg.Idempotency,
+		State:        quarantineState,
+		Policy:       quarantine.ReferencePolicy(),
+		OverrideKeys: cfg.QuarantineOverrideKeys,
 	})
 	driftProjection := rounds.NewDriftProjection(time.Hour)
 	// AUD-1: schedules now come from operator config. Before this the variable
@@ -319,18 +330,20 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 
 	witnessRecorder := witness.NewRecorder(witnessLog, cfg.Idempotency)
 	return &Runtime{
-		Reducers:                 reducerRegistry,
-		ObservationSandbox:       reducers.NewObservationSandbox(reducers.ReadOnlyObservationGrant("xrec"), nil),
-		WitnessRecorder:          witnessRecorder,
-		RemediationManager:       remediationManager,
-		RemediationOperationGate: remediation.NewOperationGrant("rotate-key", "disable-key", "delete-secret"),
-		QuarantineState:          quarantineState,
-		QuarantineProjection:     quarantineProjection,
-		DriftProjection:          driftProjection,
-		RoundsScheduled:          len(roundSchedules),
-		RoundsScheduledByTenant:  schedulesByTenant,
-		IssuanceAdmission:        quarantineManager,
-		ProjectionOptions:        []projections.Option{projections.WithEventProjection(quarantineProjection), rounds.WithDriftProjection(driftProjection)},
+		Reducers:                     reducerRegistry,
+		ObservationSandbox:           reducers.NewObservationSandbox(reducers.ReadOnlyObservationGrant("xrec"), nil),
+		WitnessRecorder:              witnessRecorder,
+		RemediationManager:           remediationManager,
+		RemediationOperationGate:     remediation.NewOperationGrant("rotate-key", "disable-key", "delete-secret"),
+		QuarantineState:              quarantineState,
+		QuarantineProjection:         quarantineProjection,
+		QuarantineManager:            quarantineManager,
+		QuarantineOverrideConfigured: len(cfg.QuarantineOverrideKeys) > 0,
+		DriftProjection:              driftProjection,
+		RoundsScheduled:              len(roundSchedules),
+		RoundsScheduledByTenant:      schedulesByTenant,
+		IssuanceAdmission:            quarantineManager,
+		ProjectionOptions:            []projections.Option{projections.WithEventProjection(quarantineProjection), rounds.WithDriftProjection(driftProjection)},
 		BackgroundWorkers: rounds.NewWorkers(rounds.WorkerOptions{
 			Log:       roundsLog,
 			Source:    &runtimeDigestSource{reducers: reducerRegistry, signer: cfg.Signer},

@@ -786,6 +786,42 @@ compares the version's creation time and its scheduled destruction (Cloud KMS
 `createTime`/`destroyTime`) or purge (Key Vault `created`/`scheduledPurgeDate`) the
 same way.
 
+### Quarantine release
+
+When a round finds two authorities disagreeing, the authority the policy names is
+quarantined and the tenant's orchestrated issuance is refused until the quarantine
+is released. A quarantine is released on its own when a later round, run after it
+was entered, finds every authority its witness compared in agreement; the release
+event carries reason `converged` and that round's id. `GET
+/api/v1/reconcile/quarantines` (`certs:read`) lists the tenant's open quarantines,
+the authorities each witness compared, and whether an operator override can be
+accepted.
+
+When the cause is understood but the authorities will not converge, an operator
+releases the quarantine with an override signed by a configured key. List each key
+by the `key_id` an override presents and its PEM public key file:
+
+```json
+{
+  "reconcile": {
+    "quarantine_override_keys": [
+      {"key_id": "ops-2026", "public_key_file": "/etc/trstctl/quarantine-override.pub.pem"}
+    ]
+  }
+}
+```
+
+`POST /api/v1/reconcile/quarantines/release` (`policy:write`, with an
+`Idempotency-Key`) takes the override: `tenant_id`, `authority_id`, `witness_id`
+(from the list), `justification_ref`, `operator_id`, `key_id`, `signed_at` (Unix
+seconds), `release_reason_text`, the signer's `algorithm` and `public_key_der`
+(base64), and `signature` (base64): the key's SHA-256 signature over the compact
+JSON object of the eight named fields in that order, with surrounding whitespace
+trimmed. The route refuses an override for another tenant, one whose key or
+signature does not match a configured key, and one that does not name an open
+quarantine's current witness. With no key configured it accepts no override. A key
+file that cannot be read or parsed stops the control plane at startup.
+
 ## Workload-held PCAS co-signers
 
 An identity whose predecessor key lives in a workload agent (not in the isolated

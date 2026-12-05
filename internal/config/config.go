@@ -2339,6 +2339,18 @@ type Reconcile struct {
 	// compares anything, which the served report already states as
 	// collecting=false rather than letting zero witnesses read as agreement.
 	Schedules []ReconcileSchedule `json:"schedules,omitempty"`
+	// QuarantineOverrideKeys are the operator keys whose signed override may
+	// release a reconciliation quarantine through the served route (N0054).
+	// Empty means no override is accepted and a quarantine is released only
+	// when a later round finds its authorities in agreement.
+	QuarantineOverrideKeys []ReconcileOverrideKey `json:"quarantine_override_keys,omitempty"`
+}
+
+// ReconcileOverrideKey names one operator key, by the key id an override
+// presents, and the PEM public key file it must verify under.
+type ReconcileOverrideKey struct {
+	KeyID         string `json:"key_id"`
+	PublicKeyFile string `json:"public_key_file"`
 }
 
 // ReconcileSchedule is one tenant's reconciliation round.
@@ -5557,6 +5569,21 @@ func validateOptionalServices(c *Config) []error {
 				errs = append(errs, fmt.Errorf("%s differs from an earlier source for authority %q", label, id))
 			}
 			reconcileSources[id] = string(fingerprint)
+		}
+	}
+	overrideKeyIDs := map[string]bool{}
+	for i, k := range c.Reconcile.QuarantineOverrideKeys {
+		label := fmt.Sprintf("reconcile.quarantine_override_keys[%d]", i)
+		id := strings.TrimSpace(k.KeyID)
+		switch {
+		case id == "":
+			errs = append(errs, fmt.Errorf("%s.key_id is required", label))
+		case overrideKeyIDs[id]:
+			errs = append(errs, fmt.Errorf("%s.key_id %q is listed twice", label, id))
+		}
+		overrideKeyIDs[id] = true
+		if strings.TrimSpace(k.PublicKeyFile) == "" {
+			errs = append(errs, fmt.Errorf("%s.public_key_file is required", label))
 		}
 	}
 	for _, f := range []struct {

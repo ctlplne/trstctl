@@ -24,7 +24,7 @@ func TestAgreementRouteDoesNotExposeAnotherTenantsAuthority(t *testing.T) {
 	// Use the real shared projection so the test checks both its tenant read
 	// boundary and the handler's choice of authenticated tenant.
 	projection := namedTenantAgreementProjection(t)
-	opts, err := reconcileapi.NewAPIOptionsFactory(projection, map[string]int{"tenant-a": 1})(editionseam.LicensedAPIOptionsDeps{})
+	opts, err := reconcileapi.NewAPIOptionsFactory(projection, map[string]int{"tenant-a": 1}, nil)(editionseam.LicensedAPIOptionsDeps{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -128,3 +128,13 @@ func (o OperatorOverride) SignatureHash() (string, error) {
 	}
 	return hex.EncodeToString(crypto.SHA256Sum(payload)), nil
 }
+
+// OpenQuarantines lists the tenant's open quarantines, sorted by authority.
+func (m *Manager) OpenQuarantines(tenantID string) []Record {
+	return m.State().OpenForTenant(tenantID)
+}
+
+// OverrideConfigured reports whether any operator override key is configured.
+func (m *Manager) OverrideConfigured() bool {
+	return m != nil && len(m.overrideKeys) > 0
+}

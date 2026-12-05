@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -197,6 +199,10 @@ func agentRootRecoveryProjectionOptions(st *corestore.Store) []projections.Optio
 func attachReconcile(cfg *config.Config, log *slog.Logger, deps *server.Deps) error {
 	// The XREC stage of the core attach seam; later XREC cards extend it here
 	// rather than scattering wiring.
+	overrideKeys, err := reconcileOverrideKeysFromConfig(reconcileConfigOf(cfg))
+	if err != nil {
+		return err
+	}
 	runtime, err := reconcile.NewRuntime(reconcile.RuntimeConfig{
 		Store: deps.Store,
 		Log:   deps.Log,
@@ -230,6 +236,9 @@ func attachReconcile(cfg *config.Config, log *slog.Logger, deps *server.Deps) er
 		// A168-L1: Cloud KMS key rings and Key Vault vaults.
 		GCPKMSSources:     reconcileGCPKMSSourcesFromConfig(reconcileConfigOf(cfg)),
 		AzureKVKeySources: reconcileAzureKVKeySourcesFromConfig(reconcileConfigOf(cfg)),
+		// N0054: the operator keys whose signed override may release a
+		// quarantine. None configured means no override is accepted.
+		QuarantineOverrideKeys: overrideKeys,
 	})
 	if err != nil {
 		return err
@@ -244,7 +253,7 @@ func attachReconcile(cfg *config.Config, log *slog.Logger, deps *server.Deps) er
 	// it, so XREC could detect that two authorities disagreed and had no way to
 	// tell anybody.
 	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
-		reconcileapi.NewAPIOptionsFactory(runtime.DriftProjection, runtime.RoundsScheduledByTenant))
+		reconcileapi.NewAPIOptionsFactory(runtime.DriftProjection, runtime.RoundsScheduledByTenant, runtime.QuarantineManager))
 	if log != nil {
 		log.Info("XREC reconciliation attached")
 	}
@@ -253,6 +262,29 @@ func attachReconcile(cfg *config.Config, log *slog.Logger, deps *server.Deps) er
 
 // reconcileConfigOf tolerates a nil config so a caller that never loaded one
 // schedules nothing rather than panicking — fail closed, not fail loud.
+// reconcileOverrideKeysFromConfig reads each configured quarantine override
+// key's PEM public key file (N0054). A key that cannot be read or parsed stops
+// startup rather than leaving an override path the operator believes exists.
+func reconcileOverrideKeysFromConfig(c config.Reconcile) (map[string]crypto.PublicKey, error) {
+	if len(c.QuarantineOverrideKeys) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]crypto.PublicKey, len(c.QuarantineOverrideKeys))
+	for _, k := range c.QuarantineOverrideKeys {
+		id := strings.TrimSpace(k.KeyID)
+		pemBytes, err := os.ReadFile(strings.TrimSpace(k.PublicKeyFile))
+		if err != nil {
+			return nil, fmt.Errorf("reconcile.quarantine_override_keys %q: %w", id, err)
+		}
+		pub, err := crypto.ParsePublicKeyPEM(pemBytes)
+		if err != nil {
+			return nil, fmt.Errorf("reconcile.quarantine_override_keys %q: %w", id, err)
+		}
+		out[id] = pub
+	}
+	return out, nil
+}
+
 func reconcileConfigOf(cfg *config.Config) config.Reconcile {
 	if cfg == nil {
 		return config.Reconcile{}

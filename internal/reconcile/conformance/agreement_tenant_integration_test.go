@@ -22,7 +22,7 @@ import (
 // fixture principals; it does not qualify a production identity provider.
 func assertStoreBackedAgreementTenantBoundary(t *testing.T, h *e2eHarness, rt *reconcile.Runtime) {
 	t.Helper()
-	opts, err := reconcileapi.NewAPIOptionsFactory(rt.DriftProjection, rt.RoundsScheduledByTenant)(editionseam.LicensedAPIOptionsDeps{})
+	opts, err := reconcileapi.NewAPIOptionsFactory(rt.DriftProjection, rt.RoundsScheduledByTenant, rt.QuarantineManager)(editionseam.LicensedAPIOptionsDeps{})
 	if err != nil {
 		t.Fatal(err)
 	}

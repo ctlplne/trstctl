@@ -73,7 +73,7 @@ func TestAgreementProjectionKeepsEveryMetricWithinRequestTenant(t *testing.T) {
 	record("tenant-b", "open-b-1")
 	record("tenant-b", "open-b-2")
 
-	opts, err := reconcileapi.NewAPIOptionsFactory(runtime.DriftProjection, runtime.RoundsScheduledByTenant)(editionseam.LicensedAPIOptionsDeps{})
+	opts, err := reconcileapi.NewAPIOptionsFactory(runtime.DriftProjection, runtime.RoundsScheduledByTenant, runtime.QuarantineManager)(editionseam.LicensedAPIOptionsDeps{})
 	if err != nil {
 		t.Fatal(err)
 	}

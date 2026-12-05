@@ -255,7 +255,9 @@ func (s *Service) handleAgreement(a *api.API) http.HandlerFunc {
 // Read-only. Remediation is deliberately NOT exposed here: a corrective
 // operation runs only through a signed plan verified inside the signer, and a
 // REST route that could trigger one would be a way around that verification
-// wearing the same URL prefix as a status page.
+// wearing the same URL prefix as a status page. Releasing a quarantine is not
+// remediation: it changes no authority, and QuarantineRoutes accepts it only
+// under a configured operator key's signature.
 func Routes(svc *Service) []api.LicensedRoute {
 	return []api.LicensedRoute{
 		{
@@ -271,12 +273,15 @@ func Routes(svc *Service) []api.LicensedRoute {
 	}
 }
 
-// NewAPIOptionsFactory mounts the tenant-scoped agreement surface.
-func NewAPIOptionsFactory(drift DriftReader, roundsScheduled map[string]int) editionseam.LicensedAPIOptionsFactory {
+// NewAPIOptionsFactory mounts the tenant-scoped agreement surface and the
+// quarantine surface (N0054). A nil quarantines lists nothing and accepts no
+// override.
+func NewAPIOptionsFactory(drift DriftReader, roundsScheduled map[string]int, quarantines Quarantines) editionseam.LicensedAPIOptionsFactory {
 	return func(editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
 		svc := NewService(drift, roundsScheduled)
 		return []api.Option{
 			api.WithLicensedRoutes(Routes(svc)...),
+			api.WithLicensedRoutes(QuarantineRoutes(quarantines)...),
 			api.WithLicensedSchemas(schemas()),
 		}, nil
 	}
