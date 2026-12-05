@@ -579,6 +579,10 @@ var systemTables = []string{
 	// (A198): one deployment-wide row that every tenant's key-domain fence
 	// reads, so it is system state, not tenant data.
 	"deployment_kek_domain",
+	// installation_identity is the installation's one ID and clock-floor row
+	// for offline licensing (C0432). It names the deployment, not a tenant,
+	// and holds no tenant data.
+	"installation_identity",
 }
 
 // referencesSystemTable reports whether a query targets a known system table.
