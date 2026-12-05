@@ -21,19 +21,27 @@ import (
 type GateConfig struct {
 	TrustedPlanKeys    map[string]crypto.PublicKey
 	TrustedWitnessKeys map[string]crypto.PublicKey
-	ArtifactSigner     signing.ArtifactSigner
-	SignerID           string
-	Policy             OperationPolicy
-	Clock              func() time.Time
+	// WitnessAuthorityKeys maps each authority to its witness key IDs; a
+	// countersignature counts only under it (N0055).
+	WitnessAuthorityKeys map[string][]string
+	// RequireCountersignFrom is the signer-side countersignature requirement.
+	// A request envelope can add a requirement but cannot remove this one.
+	RequireCountersignFrom string
+	ArtifactSigner         signing.ArtifactSigner
+	SignerID               string
+	Policy                 OperationPolicy
+	Clock                  func() time.Time
 }
 
 type OperationGate struct {
-	planKeys    map[string]crypto.PublicKey
-	witnessKeys map[string]crypto.PublicKey
-	artifacts   signing.ArtifactSigner
-	signerID    string
-	policy      OperationPolicy
-	clock       func() time.Time
+	planKeys      map[string]crypto.PublicKey
+	witnessKeys   map[string]crypto.PublicKey
+	authorityKeys map[string][]string
+	countersign   string
+	artifacts     signing.ArtifactSigner
+	signerID      string
+	policy        OperationPolicy
+	clock         func() time.Time
 }
 
 type VerificationEnvelope struct {
@@ -70,12 +78,14 @@ func NewOperationGate(cfg GateConfig) (*OperationGate, error) {
 		clock = func() time.Time { return time.Now().UTC() }
 	}
 	return &OperationGate{
-		planKeys:    copyTrust(cfg.TrustedPlanKeys),
-		witnessKeys: copyTrust(cfg.TrustedWitnessKeys),
-		artifacts:   cfg.ArtifactSigner,
-		signerID:    signerID,
-		policy:      policy,
-		clock:       clock,
+		planKeys:      copyTrust(cfg.TrustedPlanKeys),
+		witnessKeys:   copyTrust(cfg.TrustedWitnessKeys),
+		authorityKeys: copyAuthorityKeys(cfg.WitnessAuthorityKeys),
+		countersign:   strings.TrimSpace(cfg.RequireCountersignFrom),
+		artifacts:     cfg.ArtifactSigner,
+		signerID:      signerID,
+		policy:        policy,
+		clock:         clock,
 	}, nil
 }
 
@@ -104,8 +114,10 @@ func (g *OperationGate) VerifyOperation(ctx context.Context, req signing.Operati
 	if env.Closed {
 		return g.refuse(ctx, req, signedPlan, CheckWitnessClosed, "recorded witness is already closed")
 	}
-	if env.RequiredCountersignFrom != "" && !hasCountersignFrom(evidence, env.RequiredCountersignFrom) {
-		return g.refuse(ctx, req, signedPlan, CheckCountersign, "required witness countersignature is absent")
+	for _, required := range []string{g.countersign, strings.TrimSpace(env.RequiredCountersignFrom)} {
+		if required != "" && !witness.CountersignedBy(evidence, required, g.authorityKeys) {
+			return g.refuse(ctx, req, signedPlan, CheckCountersign, "required witness countersignature is absent")
+		}
 	}
 	if err := g.verifyActionScope(signedPlan, evidence, req); err != nil {
 		return g.refuse(ctx, req, signedPlan, CheckActionScope, err.Error())
@@ -256,13 +268,12 @@ func recordKeyEqual(a, b canon.RecordKey) bool {
 	return a.TenantID == b.TenantID && a.RecordType == b.RecordType && a.StableID == b.StableID
 }
 
-func hasCountersignFrom(evidence witness.Evidence, authorityID string) bool {
-	for _, sig := range evidence.CounterSignatures {
-		if sig.AuthorityID == authorityID {
-			return true
-		}
+func copyAuthorityKeys(in map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(in))
+	for authority, keys := range in {
+		out[authority] = append([]string(nil), keys...)
 	}
-	return false
+	return out
 }
 
 func copyTrust(in map[string]crypto.PublicKey) map[string]crypto.PublicKey {

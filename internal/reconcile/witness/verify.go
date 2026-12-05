@@ -5,6 +5,7 @@ package witness
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -18,6 +19,10 @@ type OfflineVerifyRequest struct {
 	TrustedWitnessKeys     map[string]crypto.PublicKey
 	VerifierAuthority      string
 	RequireCountersignFrom string
+	// WitnessAuthorityKeys maps an authority to the witness key IDs the
+	// verifier's own trust policy assigns it. A required countersignature
+	// counts only under this mapping (CountersignedBy).
+	WitnessAuthorityKeys map[string][]string
 }
 
 func VerifyOffline(req OfflineVerifyRequest) error {
@@ -43,7 +48,7 @@ func VerifyOffline(req OfflineVerifyRequest) error {
 	if err := verifyWitnessSignatures(bodyPayload, req.Evidence.CounterSignatures, req.TrustedWitnessKeys); err != nil {
 		return err
 	}
-	if req.RequireCountersignFrom != "" && !hasSignatureFrom(req.Evidence.CounterSignatures, req.RequireCountersignFrom) {
+	if req.RequireCountersignFrom != "" && !CountersignedBy(req.Evidence, req.RequireCountersignFrom, req.WitnessAuthorityKeys) {
 		return fmt.Errorf("%w: missing required countersignature", ErrInvalidWitness)
 	}
 	for _, dispute := range req.Evidence.Disputes {
@@ -95,9 +100,23 @@ func verifyWitnessSignatures(payload []byte, sigs []WitnessSignature, trusted ma
 	return nil
 }
 
-func hasSignatureFrom(sigs []WitnessSignature, authorityID string) bool {
-	for _, sig := range sigs {
-		if sig.AuthorityID == authorityID {
+// CountersignedBy reports whether evidence carries a countersignature that
+// counts for authorityID. The authority label on a signature is not covered by
+// the signature (N0055), so the label alone proves nothing: a countersignature
+// counts only when its key is one authorityKeys assigns to authorityID and no
+// primary signature was made with that key. With no key assigned to the
+// authority nothing counts. Callers verify the signatures themselves first.
+func CountersignedBy(evidence Evidence, authorityID string, authorityKeys map[string][]string) bool {
+	allowed := authorityKeys[authorityID]
+	if authorityID == "" || len(allowed) == 0 {
+		return false
+	}
+	primary := make(map[string]bool, len(evidence.Signatures))
+	for _, sig := range evidence.Signatures {
+		primary[sig.KeyID] = true
+	}
+	for _, sig := range evidence.CounterSignatures {
+		if sig.AuthorityID == authorityID && !primary[sig.KeyID] && slices.Contains(allowed, sig.KeyID) {
 			return true
 		}
 	}

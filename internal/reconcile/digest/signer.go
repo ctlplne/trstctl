@@ -27,9 +27,13 @@ var ErrArtifactRefused = errors.New("digest: artifact signing refused")
 
 // ArtifactSignerConfig configures the signer-side digest artifact signer.
 type ArtifactSignerConfig struct {
-	SignerID  string
-	KeyID     string
-	Algorithm crypto.Algorithm
+	SignerID string
+	KeyID    string
+	// WitnessKeyID names this signer's witness key. Each authority that
+	// countersigns needs its own key ID, so a verifier's trust policy can tell
+	// the authorities' witness keys apart (N0055).
+	WitnessKeyID string
+	Algorithm    crypto.Algorithm
 }
 
 // ArtifactSigner is linked into cmd/trstctl-signer through signing.WithArtifactSigner.
@@ -70,10 +74,14 @@ func NewArtifactSigner(cfg ArtifactSignerConfig) (*ArtifactSigner, error) {
 	if keyID == "" {
 		keyID = defaultArtifactKeyID
 	}
+	witnessKeyID := strings.TrimSpace(cfg.WitnessKeyID)
+	if witnessKeyID == "" {
+		witnessKeyID = defaultWitnessArtifactKeyID
+	}
 	return &ArtifactSigner{
 		keyID:        keyID,
 		key:          key,
-		witnessKeyID: defaultWitnessArtifactKeyID,
+		witnessKeyID: witnessKeyID,
 		witnessKey:   witnessKey,
 		refusalKeyID: defaultPlanRefusalArtifactKeyID,
 		refusalKey:   refusalKey,

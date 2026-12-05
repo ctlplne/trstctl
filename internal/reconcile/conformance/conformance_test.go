@@ -65,6 +65,7 @@ func TestDifferential_GeneratorVerifierAgree(t *testing.T) {
 				Digests:                fx.Digests,
 				TrustedDigestKeys:      fx.DigestTrust,
 				TrustedWitnessKeys:     fx.WitnessTrust,
+				WitnessAuthorityKeys:   fx.AuthorityKeys,
 				VerifierAuthority:      vector.Policy.VerifierAuthority,
 				RequireCountersignFrom: vector.Policy.RequireCountersignFrom,
 			}); err != nil {
@@ -252,14 +253,18 @@ type conformanceFixture struct {
 	Digests      []digest.SignedDigest
 	DigestTrust  map[string]crypto.PublicKey
 	WitnessTrust map[string]crypto.PublicKey
+	// AuthorityKeys binds each witness authority to the trusted keys it may
+	// countersign with, as a verifier's trust policy does.
+	AuthorityKeys map[string][]string
 }
 
 func (f conformanceFixture) request(vector publishedVector) xrecverify.Request {
 	return xrecverify.Request{
-		Evidence:           f.Evidence,
-		Digests:            f.Digests,
-		TrustedDigestKeys:  f.DigestTrust,
-		TrustedWitnessKeys: f.WitnessTrust,
+		Evidence:             f.Evidence,
+		Digests:              f.Digests,
+		TrustedDigestKeys:    f.DigestTrust,
+		TrustedWitnessKeys:   f.WitnessTrust,
+		WitnessAuthorityKeys: f.AuthorityKeys,
 		Policy: xrecverify.Policy{
 			VerifierAuthority:      vector.Policy.VerifierAuthority,
 			RequireCountersignFrom: vector.Policy.RequireCountersignFrom,
@@ -416,10 +421,12 @@ func decodeVector(vector publishedVector) (conformanceFixture, error) {
 	digests := make([]digest.SignedDigest, 0, len(planes))
 	digestTrust := map[string]crypto.PublicKey{}
 	witnessTrust := map[string]crypto.PublicKey{}
+	authorityKeys := map[string][]string{}
 	for _, plane := range planes {
 		digests = append(digests, plane.Signed)
 		digestTrust[plane.Signed.KeyID] = crypto.PublicKey{Algorithm: plane.Signed.Algorithm, DER: append([]byte(nil), plane.Signed.PublicKeyDER...)}
 		witnessTrust[plane.AuthorityID+"-witness-key"] = plane.WitnessKey.Public()
+		authorityKeys[plane.AuthorityID] = append(authorityKeys[plane.AuthorityID], plane.AuthorityID+"-witness-key")
 	}
 	return conformanceFixture{
 		Evidence: witness.Evidence{
@@ -427,9 +434,10 @@ func decodeVector(vector publishedVector) (conformanceFixture, error) {
 			Signatures:        []witness.WitnessSignature{primary},
 			CounterSignatures: []witness.WitnessSignature{counter},
 		},
-		Digests:      digests,
-		DigestTrust:  digestTrust,
-		WitnessTrust: witnessTrust,
+		Digests:       digests,
+		DigestTrust:   digestTrust,
+		WitnessTrust:  witnessTrust,
+		AuthorityKeys: authorityKeys,
 	}, nil
 }
 

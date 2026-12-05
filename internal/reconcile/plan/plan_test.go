@@ -263,3 +263,72 @@ func (f planFixture) AssertRefusal(t *testing.T, decision signing.OperationDecis
 func fixedClock() time.Time {
 	return time.Unix(1800000200, 0).UTC()
 }
+
+// A countersignature counts only when it is made with a witness key the gate
+// binds to that authority: the primary authority's key relabelled as "kms"
+// does not satisfy a kms requirement, and a gate-level requirement holds even
+// when the request envelope names none (N0055).
+func TestOperationGate_CountersignBoundToAuthorityKey(t *testing.T) {
+	fixture := mustPlanFixture(t)
+	kmsSigner, err := digest.NewArtifactSigner(digest.ArtifactSignerConfig{SignerID: "xrec-test-kms", WitnessKeyID: "kms-witness"})
+	if err != nil {
+		t.Fatalf("NewArtifactSigner kms: %v", err)
+	}
+	t.Cleanup(kmsSigner.Destroy)
+	gate, err := plan.NewOperationGate(plan.GateConfig{
+		TrustedPlanKeys: map[string]crypto.PublicKey{fixture.SignedPlan.KeyID: fixture.PlanKey.Public()},
+		TrustedWitnessKeys: map[string]crypto.PublicKey{
+			fixture.ArtifactSigner.WitnessKeyID(): fixture.ArtifactSigner.WitnessPublic(),
+			"kms-witness":                         kmsSigner.WitnessPublic(),
+		},
+		WitnessAuthorityKeys:   map[string][]string{"kms": {"kms-witness"}},
+		RequireCountersignFrom: "kms",
+		ArtifactSigner:         fixture.ArtifactSigner,
+		SignerID:               "trstctl-signer",
+		Clock:                  fixedClock,
+	})
+	if err != nil {
+		t.Fatalf("NewOperationGate: %v", err)
+	}
+	withCounter := func(client witness.ArtifactSigningClient, keyID string) plan.VerificationEnvelope {
+		t.Helper()
+		body := fixture.Envelope.Recorded.Evidence.Body
+		signed, err := witness.SignForAuthority(context.Background(), client, body, "kms", keyID)
+		if err != nil {
+			t.Fatalf("SignForAuthority kms: %v", err)
+		}
+		counter, err := witness.EvidenceFromSignedWitness(signed)
+		if err != nil {
+			t.Fatalf("EvidenceFromSignedWitness: %v", err)
+		}
+		env := fixture.Envelope
+		env.Recorded.Evidence.CounterSignatures = append([]witness.WitnessSignature(nil), counter.Signatures...)
+		return env
+	}
+
+	// No envelope requirement, no countersignature: the gate's own policy refuses.
+	decision, err := gate.VerifyOperation(context.Background(), fixture.Request(t, fixture.SignedPlan, fixture.Envelope))
+	if err != nil {
+		t.Fatalf("VerifyOperation without countersign: %v", err)
+	}
+	fixture.AssertRefusal(t, decision, plan.CheckCountersign)
+
+	// The primary authority's key, labelled "kms".
+	forged := withCounter(fixture.ArtifactSigner, fixture.ArtifactSigner.WitnessKeyID())
+	decision, err = gate.VerifyOperation(context.Background(), fixture.Request(t, fixture.SignedPlan, forged))
+	if err != nil {
+		t.Fatalf("VerifyOperation relabelled countersign: %v", err)
+	}
+	fixture.AssertRefusal(t, decision, plan.CheckCountersign)
+
+	// kms's own bound key.
+	genuine := withCounter(kmsSigner, "kms-witness")
+	decision, err = gate.VerifyOperation(context.Background(), fixture.Request(t, fixture.SignedPlan, genuine))
+	if err != nil {
+		t.Fatalf("VerifyOperation genuine countersign: %v", err)
+	}
+	if !decision.Approved {
+		refusal, _ := plan.DecodeRefusalRecord(decision.RefusalRecord)
+		t.Fatalf("genuine countersign refused: %+v", refusal.Body)
+	}
+}

@@ -147,6 +147,58 @@ func TestVerify_CountersignRequiredElseUnverified(t *testing.T) {
 	}
 }
 
+// A primary witness signature relabelled as the required authority's
+// countersignature is not that authority's approval (N0055).
+func TestVerify_RelabelledPrimarySignatureIsNotACountersign(t *testing.T) {
+	fx := newOfflineFixture(t)
+	relabelled := fx
+	relabelled.Evidence = cloneEvidence(fx.Evidence)
+	forged := relabelled.Evidence.Signatures[0]
+	forged.AuthorityID = "kms"
+	relabelled.Evidence.CounterSignatures = []witness.WitnessSignature{forged}
+	req := relabelled.Request()
+	req.Policy.RequireCountersignFrom = "kms"
+	if _, err := xrecverify.Verify(context.Background(), req); !errors.Is(err, xrecverify.ErrUnverified) {
+		t.Fatalf("relabelled primary signature err = %v, want ErrUnverified", err)
+	}
+
+	// The primary authority's own key signs a countersignature labelled as
+	// the required authority: validly signed, but not by that authority.
+	selfSigned, err := witness.CounterSign(context.Background(), fx.primary, witness.CounterSignRequest{
+		Evidence:           fx.Evidence,
+		Digests:            fx.Digests,
+		AuthorityID:        "kms",
+		KeyID:              fx.primary.WitnessKeyID(),
+		TrustedDigestKeys:  fx.DigestTrust,
+		TrustedWitnessKeys: fx.WitnessTrust,
+	})
+	if err != nil {
+		t.Fatalf("CounterSign with the primary key: %v", err)
+	}
+	forgedByPrimary := fx
+	forgedByPrimary.Evidence = cloneEvidence(fx.Evidence)
+	forgedByPrimary.Evidence.CounterSignatures = []witness.WitnessSignature{selfSigned}
+	req = forgedByPrimary.Request()
+	req.Policy.RequireCountersignFrom = "kms"
+	if _, err := xrecverify.Verify(context.Background(), req); !errors.Is(err, xrecverify.ErrUnverified) {
+		t.Fatalf("countersign by the primary key err = %v, want ErrUnverified", err)
+	}
+
+	unbound := fx.Request()
+	unbound.WitnessAuthorityKeys = nil
+	unbound.Policy.RequireCountersignFrom = "kms"
+	if _, err := xrecverify.Verify(context.Background(), unbound); !errors.Is(err, xrecverify.ErrUnverified) {
+		t.Fatalf("countersign without an authority key binding err = %v, want ErrUnverified", err)
+	}
+
+	wrongKey := fx.Request()
+	wrongKey.WitnessAuthorityKeys = map[string][]string{"kms": {"some-other-key"}}
+	wrongKey.Policy.RequireCountersignFrom = "kms"
+	if _, err := xrecverify.Verify(context.Background(), wrongKey); !errors.Is(err, xrecverify.ErrUnverified) {
+		t.Fatalf("countersign by a key not bound to the authority err = %v, want ErrUnverified", err)
+	}
+}
+
 // The freshness bound is enforced (XREC-claim-22).
 func TestVerify_FreshnessBoundEnforced(t *testing.T) {
 	fx := newOfflineFixture(t)
@@ -182,15 +234,21 @@ type offlineFixture struct {
 	Digests      []digest.SignedDigest
 	DigestTrust  map[string]crypto.PublicKey
 	WitnessTrust map[string]crypto.PublicKey
-	Now          time.Time
+	// AuthorityKeys binds each countersigning authority to its own witness
+	// keys, as the verifier's trust policy does.
+	AuthorityKeys map[string][]string
+	Now           time.Time
+	// primary is the first authority's signer, kept so tests can forge with it.
+	primary *digest.ArtifactSigner
 }
 
 func (f offlineFixture) Request() xrecverify.Request {
 	return xrecverify.Request{
-		Evidence:           f.Evidence,
-		Digests:            f.Digests,
-		TrustedDigestKeys:  f.DigestTrust,
-		TrustedWitnessKeys: f.WitnessTrust,
+		Evidence:             f.Evidence,
+		Digests:              f.Digests,
+		TrustedDigestKeys:    f.DigestTrust,
+		TrustedWitnessKeys:   f.WitnessTrust,
+		WitnessAuthorityKeys: f.AuthorityKeys,
 		Policy: xrecverify.Policy{
 			Now:            f.Now,
 			FreshnessBound: time.Hour,
@@ -291,26 +349,20 @@ func offlineFixtureFromVector(t *testing.T, vector verifyVector) offlineFixture 
 	}
 	digestTrust := map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}
 	witnessTrust := map[string]crypto.PublicKey{signer.WitnessKeyID(): signer.WitnessPublic()}
+	authorityKeys := map[string][]string{}
 	if vector.Policy.RequireCountersignFrom != "" {
-		counter, err := witness.CounterSign(context.Background(), signer, witness.CounterSignRequest{
-			Evidence:           evidence,
-			Digests:            []digest.SignedDigest{left.State.Digest, right.State.Digest},
-			AuthorityID:        vector.Policy.RequireCountersignFrom,
-			KeyID:              signer.WitnessKeyID(),
-			TrustedDigestKeys:  digestTrust,
-			TrustedWitnessKeys: witnessTrust,
-		})
-		if err != nil {
-			t.Fatalf("CounterSign vector: %v", err)
-		}
-		evidence.CounterSignatures = []witness.WitnessSignature{counter}
+		evidence.CounterSignatures = []witness.WitnessSignature{countersignAs(t, evidence,
+			[]digest.SignedDigest{left.State.Digest, right.State.Digest},
+			vector.Policy.RequireCountersignFrom, digestTrust, witnessTrust, authorityKeys)}
 	}
 	return offlineFixture{
-		Evidence:     evidence,
-		Digests:      []digest.SignedDigest{left.State.Digest, right.State.Digest},
-		DigestTrust:  digestTrust,
-		WitnessTrust: witnessTrust,
-		Now:          time.Unix(vector.Policy.Now, 0).UTC(),
+		Evidence:      evidence,
+		Digests:       []digest.SignedDigest{left.State.Digest, right.State.Digest},
+		DigestTrust:   digestTrust,
+		WitnessTrust:  witnessTrust,
+		AuthorityKeys: authorityKeys,
+		Now:           time.Unix(vector.Policy.Now, 0).UTC(),
+		primary:       signer,
 	}
 }
 
@@ -363,25 +415,46 @@ func newOfflineFixture(t *testing.T) offlineFixture {
 	}
 	digestTrust := map[string]crypto.PublicKey{signer.KeyID(): signer.Public()}
 	witnessTrust := map[string]crypto.PublicKey{signer.WitnessKeyID(): signer.WitnessPublic()}
-	counter, err := witness.CounterSign(context.Background(), signer, witness.CounterSignRequest{
+	authorityKeys := map[string][]string{}
+	evidence.CounterSignatures = []witness.WitnessSignature{countersignAs(t, evidence,
+		[]digest.SignedDigest{left.State.Digest, right.State.Digest},
+		"kms", digestTrust, witnessTrust, authorityKeys)}
+	return offlineFixture{
+		Evidence:      evidence,
+		Digests:       []digest.SignedDigest{left.State.Digest, right.State.Digest},
+		DigestTrust:   digestTrust,
+		WitnessTrust:  witnessTrust,
+		AuthorityKeys: authorityKeys,
+		Now:           time.Unix(1800000200, 0).UTC(),
+		primary:       signer,
+	}
+}
+
+// countersignAs countersigns evidence with a witness key of the authority's
+// own, registers that key in the trust map and binds it to the authority.
+func countersignAs(t *testing.T, evidence witness.Evidence, digests []digest.SignedDigest, authorityID string,
+	digestTrust, witnessTrust map[string]crypto.PublicKey, authorityKeys map[string][]string) witness.WitnessSignature {
+	t.Helper()
+	keyID := authorityID + "-witness"
+	counterSigner, err := digest.NewArtifactSigner(digest.ArtifactSignerConfig{SignerID: authorityID + "-countersigner", WitnessKeyID: keyID})
+	if err != nil {
+		t.Fatalf("NewArtifactSigner countersigner: %v", err)
+	}
+	t.Cleanup(counterSigner.Destroy)
+	witnessTrust[keyID] = counterSigner.WitnessPublic()
+	authorityKeys[authorityID] = append(authorityKeys[authorityID], keyID)
+	counter, err := witness.CounterSign(context.Background(), counterSigner, witness.CounterSignRequest{
 		Evidence:           evidence,
-		Digests:            []digest.SignedDigest{left.State.Digest, right.State.Digest},
-		AuthorityID:        "kms",
-		KeyID:              signer.WitnessKeyID(),
+		Digests:            digests,
+		AuthorityID:        authorityID,
+		KeyID:              keyID,
 		TrustedDigestKeys:  digestTrust,
 		TrustedWitnessKeys: witnessTrust,
 	})
 	if err != nil {
-		t.Fatalf("CounterSign: %v", err)
+		t.Fatalf("CounterSign as %s: %v", authorityID, err)
 	}
-	evidence.CounterSignatures = []witness.WitnessSignature{counter}
-	return offlineFixture{
-		Evidence:     evidence,
-		Digests:      []digest.SignedDigest{left.State.Digest, right.State.Digest},
-		DigestTrust:  digestTrust,
-		WitnessTrust: witnessTrust,
-		Now:          time.Unix(1800000200, 0).UTC(),
-	}
+	return counter
 }
 
 type observedKey struct {

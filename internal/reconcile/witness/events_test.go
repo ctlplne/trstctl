@@ -25,10 +25,20 @@ func TestWitness_MutualCountersign(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvidenceFromSignedWitness: %v", err)
 	}
-	counter, err := witness.CounterSign(context.Background(), fixture.Client, witness.CounterSignRequest{
+	// The countersigning authority signs with a witness key of its own; the
+	// verifier binds that key to the authority (N0055).
+	kmsSigner, err := digest.NewArtifactSigner(digest.ArtifactSignerConfig{SignerID: "xrec-test-kms", WitnessKeyID: "kms-witness"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kmsClient := serveSigner(t, signing.NewServer(signing.WithArtifactSigner(kmsSigner)))
+	fixture.WitnessTrust["kms-witness"] = kmsSigner.WitnessPublic()
+	authorityKeys := map[string][]string{"kms": {"kms-witness"}}
+	counter, err := witness.CounterSign(context.Background(), kmsClient, witness.CounterSignRequest{
 		Evidence:           evidence,
 		Digests:            fixture.Digests(),
 		AuthorityID:        "kms",
+		KeyID:              "kms-witness",
 		TrustedDigestKeys:  fixture.DigestTrust,
 		TrustedWitnessKeys: fixture.WitnessTrust,
 	})
@@ -47,9 +57,35 @@ func TestWitness_MutualCountersign(t *testing.T) {
 		Digests:                fixture.Digests(),
 		TrustedDigestKeys:      fixture.DigestTrust,
 		TrustedWitnessKeys:     fixture.WitnessTrust,
+		WitnessAuthorityKeys:   authorityKeys,
 		RequireCountersignFrom: "kms",
 	}); err != nil {
 		t.Fatalf("VerifyOffline after countersign: %v", err)
+	}
+
+	// The primary authority's key countersigning under the "kms" label is a
+	// valid signature but not kms's approval.
+	selfCounter, err := witness.CounterSign(context.Background(), fixture.Client, witness.CounterSignRequest{
+		Evidence:           evidence,
+		Digests:            fixture.Digests(),
+		AuthorityID:        "kms",
+		TrustedDigestKeys:  fixture.DigestTrust,
+		TrustedWitnessKeys: fixture.WitnessTrust,
+	})
+	if err != nil {
+		t.Fatalf("CounterSign with the primary key: %v", err)
+	}
+	forged := evidence
+	forged.CounterSignatures = []witness.WitnessSignature{selfCounter}
+	if err := witness.VerifyOffline(witness.OfflineVerifyRequest{
+		Evidence:               forged,
+		Digests:                fixture.Digests(),
+		TrustedDigestKeys:      fixture.DigestTrust,
+		TrustedWitnessKeys:     fixture.WitnessTrust,
+		WitnessAuthorityKeys:   authorityKeys,
+		RequireCountersignFrom: "kms",
+	}); err == nil {
+		t.Fatal("VerifyOffline accepted a countersignature made with the primary authority's key")
 	}
 
 	log := &witnessMemoryLog{}

@@ -26,7 +26,10 @@ type Request struct {
 	Digests            []digest.SignedDigest
 	TrustedDigestKeys  map[string]crypto.PublicKey
 	TrustedWitnessKeys map[string]crypto.PublicKey
-	Policy             Policy
+	// WitnessAuthorityKeys maps each authority to its witness key IDs; a
+	// required countersignature counts only under it (N0055).
+	WitnessAuthorityKeys map[string][]string
+	Policy               Policy
 }
 
 type Policy struct {
@@ -80,7 +83,7 @@ func Verify(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	policy := normalizePolicy(req.Policy)
-	if policy.RequireCountersignFrom != "" && !hasCountersignFrom(req.Evidence, policy.RequireCountersignFrom) {
+	if policy.RequireCountersignFrom != "" && !witness.CountersignedBy(req.Evidence, policy.RequireCountersignFrom, req.WitnessAuthorityKeys) {
 		return Result{}, fmt.Errorf("%w: missing countersignature from %s", ErrUnverified, policy.RequireCountersignFrom)
 	}
 	if err := witness.VerifyOffline(witness.OfflineVerifyRequest{
@@ -90,6 +93,7 @@ func Verify(ctx context.Context, req Request) (Result, error) {
 		TrustedWitnessKeys:     req.TrustedWitnessKeys,
 		VerifierAuthority:      policy.VerifierAuthority,
 		RequireCountersignFrom: policy.RequireCountersignFrom,
+		WitnessAuthorityKeys:   req.WitnessAuthorityKeys,
 	}); err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrUnverified, err)
 	}
@@ -114,15 +118,6 @@ func normalizePolicy(policy Policy) Policy {
 		policy.Now = policy.Now.UTC()
 	}
 	return policy
-}
-
-func hasCountersignFrom(evidence witness.Evidence, authorityID string) bool {
-	for _, sig := range evidence.CounterSignatures {
-		if sig.AuthorityID == authorityID {
-			return true
-		}
-	}
-	return false
 }
 
 func buildResult(evidence witness.Evidence, signed []digest.SignedDigest) Result {
