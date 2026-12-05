@@ -161,8 +161,16 @@ func TestCR188PairedKEMTypedCeremonySurvivesRestart(t *testing.T) {
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("paired successor generic Sign available after restart: %v", err)
 	}
-	prepared, err := restarted.PrepareRecoverySuccessor(context.Background(), signing.RecoveryPrepareRequest{
+	// The floor stands at epoch 2 after the second paired mint; a recovery
+	// preparation there would make a second key for a settled epoch (C0514).
+	if _, err := restarted.PrepareRecoverySuccessor(context.Background(), signing.RecoveryPrepareRequest{
 		TenantID: tenant, IdentityID: identity, Epoch: 2, Algorithm: crypto.ECDSAP256,
+		DeploymentScope: "spiffe://example.test", RequestID: uuid.NewString(),
+	}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("recovery preparation at a settled epoch = %v, want a refusal", err)
+	}
+	prepared, err := restarted.PrepareRecoverySuccessor(context.Background(), signing.RecoveryPrepareRequest{
+		TenantID: tenant, IdentityID: identity, Epoch: 3, Algorithm: crypto.ECDSAP256,
 		DeploymentScope: "spiffe://example.test", RequestID: uuid.NewString(),
 	})
 	if err != nil {

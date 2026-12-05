@@ -702,6 +702,13 @@ func (m *Minter) GuardPairedSuccession(req signing.MintRequest, mint func() ([]b
 	return encoded, nil
 }
 
+// EpochFloor returns the signer's sealed epoch floor for one tenant identity.
+func (m *Minter) EpochFloor(tenantID, identityID string) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.floor[succession.TenantIdentityKey(tenantID, identityID)]
+}
+
 // GuardRecoverySuccession runs mint, which forms a recovery record at
 // highWaterEpoch+1 under its own trust-root authorization, under the same lock
 // as an ordinary succession and keeps the sealed epoch floor in step (N0275).

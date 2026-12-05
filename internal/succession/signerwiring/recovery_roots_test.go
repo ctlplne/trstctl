@@ -124,3 +124,30 @@ func TestC0514LoadRecoveryRootsFormats(t *testing.T) {
 		}
 	}
 }
+
+// TestC0514RecoveryPreparationStaysAboveTheSignerFloor: the control-plane peer
+// cannot have the signer create a second key for an epoch it already settled.
+func TestC0514RecoveryPreparationStaysAboveTheSignerFloor(t *testing.T) {
+	const tenant, identity = "11111111-1111-4111-8111-111111111111", "spiffe://c0514.example/web"
+	m, err := NewProductionMinter(Config{SignerID: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.custody = stubCustody{}
+	// A recovery at epoch 3 settles the floor there.
+	if _, err := m.GuardRecoverySuccession(tenant, identity, 2, func() ([]byte, error) { return []byte("record"), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.EpochFloor(tenant, identity); got != 3 {
+		t.Fatalf("floor = %d, want 3", got)
+	}
+	for _, epoch := range []uint64{1, 3} {
+		_, err := m.PrepareRecoverySuccessor(context.Background(), signing.RecoveryPrepareRequest{
+			TenantID: tenant, IdentityID: identity, Epoch: epoch, DeploymentScope: "spiffe://c0514.example",
+			RequestID: "req-1", Algorithm: "ECDSA-P256",
+		})
+		if err == nil || err.Error() != "recovery preparation epoch is not above the signer's epoch floor" {
+			t.Fatalf("preparation at settled epoch %d = %v, want the floor refusal", epoch, err)
+		}
+	}
+}

@@ -40,6 +40,12 @@ func (p *ProductionMinter) PrepareRecoverySuccessor(_ context.Context, req signi
 	// ordinary or workload-held succession of the epoch generates. MintRecovery
 	// binds it to the epoch handle once the recovery quorum approved (N0273).
 	handle := succession.TenantRecoveryKeyHandle(req.TenantID, req.IdentityID, req.Epoch)
+	// An epoch at or below the signer's own floor already has its key. A new
+	// preparation there could only produce a second key for a settled epoch
+	// (C0514); reading back what an earlier signer prepared stays allowed.
+	if !req.EpochHandle && p.EpochFloor(req.TenantID, req.IdentityID) >= req.Epoch {
+		return nil, errors.New("recovery preparation epoch is not above the signer's epoch floor")
+	}
 	if req.EpochHandle {
 		// Read back a successor an earlier signer prepared under the epoch
 		// handle; never generate there.
