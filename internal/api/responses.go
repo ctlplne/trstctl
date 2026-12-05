@@ -65,6 +65,14 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"credential key rewrap is in progress; retry the same request after it completes").
 			WithExtension("code", "rewrap_in_progress"))
+	case errors.Is(err, events.ErrTenantIndexBehind):
+		// The tenant event index catches up a bounded slice per request, so
+		// after a burst of appends a history read can find them behind. Each
+		// retry advances them; this is retryable, not a server fault (C0312).
+		w.Header().Set("Retry-After", "1")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the event history index is catching up; retry the request (a change with the same Idempotency-Key)").
+			WithExtension("code", "history_index_catching_up"))
 	case errors.As(err, &ae):
 		p := problem.New(ae.status, ae.detail)
 		if secs, ok := ae.ext["retry_after_seconds"].(int); ok && secs > 0 {

@@ -376,7 +376,10 @@ Audit search/export, on-demand evidence reports, and MDM device traces run on
 the bounded query pool. Each replica admits at most two of these in-flight reads
 per authenticated tenant and gives each read 90 seconds. A tenant over that
 in-flight budget receives `429` with `Retry-After: 1`; a full query pool returns
-`503` with `Retry-After`. Retry with backoff and narrow the requested time window
+`503` with `Retry-After`. Right after a burst of new events, a history read
+can also return `503` with `Retry-After: 1` and code `history_index_catching_up`:
+each request advances the tenant event index by a bounded slice, so retrying
+completes it. Retry with backoff and narrow the requested time window
 where the endpoint supports one. The in-flight budget is local to each replica;
 the PostgreSQL rate bucket above remains the deployment-wide request budget.
 
