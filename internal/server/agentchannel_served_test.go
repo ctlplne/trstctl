@@ -939,6 +939,12 @@ func TestAUD64ServedAgentDependencyFeedsCryptoReadiness(t *testing.T) {
 		ID: assetID, Kind: "public-key", Location: "lb-edge", Algorithm: "RSA", KeyBits: 1024,
 		Strength: "weak", QuantumVulnerable: true, OutOfPolicy: true,
 	})
+	// N0156: the agent's report counts as observed because the checkout
+	// workload's owner has a credential deployed on the reporting host.
+	apply(6, projections.EventIdentityCreated, projections.IdentityCreated{
+		ID: "66400000-0000-4000-8000-000000000006", Kind: "x509_certificate", Name: "checkout-tls", OwnerID: checkoutOwner,
+		Attributes: json.RawMessage(`{"deployment_target":"aud64-relay"}`),
+	})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
