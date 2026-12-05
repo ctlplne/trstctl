@@ -122,7 +122,7 @@ func TestServedMemberRecordIsBoundToItsLoginSourceC0065(t *testing.T) {
 		}
 		jar, _ := cookiejar.New(nil)
 		u, _ := url.Parse(baseURL)
-		jar.SetCookies(u, []*http.Cookie{{Name: "trstctl_session", Value: token, Path: "/"}})
+		jar.SetCookies(u, []*http.Cookie{{Name: "trstctl_session", Value: token, Path: "/"}}) // #nosec G124 -- test client cookie for the test's own plain-HTTP loopback server (CWE-614)
 		return jar
 	}
 	// Control: such a session is valid and keeps its own roles where no

@@ -31,7 +31,7 @@ func LoadMinClassPolicy(floorDir string) (MinClassPolicy, error) {
 	if floorDir == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(floorDir, MinClassPolicyFile))
+	raw, err := os.ReadFile(filepath.Join(floorDir, MinClassPolicyFile)) // #nosec G304 -- fixed file name under the operator-configured signer floor directory (CWE-22)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
