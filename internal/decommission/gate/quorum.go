@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	bgquorum "trstctl.com/trstctl/internal/breakglass/quorum"
 	"trstctl.com/trstctl/internal/crypto"
@@ -18,6 +19,9 @@ import (
 const (
 	quorumEvidenceDomain = "trstctl/vdec/gated-destruction/quorum-evidence/v1"
 	quorumPolicyFile     = "vdec-gated-destruction-quorum.json"
+	// ApprovalStatementDomain names the statement each operator signs to
+	// approve one gated destruction (N0029).
+	ApprovalStatementDomain = "trstctl/vdec/gated-destruction/approval/v1"
 )
 
 var ErrQuorumNotMet = errors.New("vdec gate: quorum not met")
@@ -31,6 +35,50 @@ type QuorumApprovalsV1 struct {
 	Version   int      `json:"version"`
 	KeyClass  string   `json:"key_class"`
 	Approvals []string `json:"approvals"`
+	// Signatures are the operators' signatures over their approval
+	// statements. Under a policy with operator keys only these count; the
+	// names in Approvals are not evidence (N0029).
+	Signatures []QuorumApprovalSignatureV1 `json:"signatures,omitempty"`
+}
+
+// QuorumApprovalSignatureV1 is one operator's signature over
+// ApprovalStatement for the destruction it approves, valid until NotAfter
+// (Unix seconds).
+type QuorumApprovalSignatureV1 struct {
+	Operator  string `json:"operator"`
+	NotAfter  int64  `json:"not_after"`
+	Signature []byte `json:"signature"`
+}
+
+// ApprovalSubject is the destruction an approval names: one tenant's key at
+// one final epoch.
+type ApprovalSubject struct {
+	TenantID    string
+	StableKeyID string
+	FinalEpoch  uint64
+}
+
+// ApprovalStatement is the exact bytes an operator signs to approve the
+// destruction of subject's key of keyClass. It names the tenant, the key, the
+// final epoch, the key class, the operator and the approval's expiry, so a
+// signature approves that destruction only.
+func ApprovalStatement(subject ApprovalSubject, keyClass, operator string, notAfter int64) ([]byte, error) {
+	subject.TenantID = strings.TrimSpace(subject.TenantID)
+	subject.StableKeyID = strings.TrimSpace(subject.StableKeyID)
+	keyClass = strings.TrimSpace(keyClass)
+	operator = strings.TrimSpace(operator)
+	if subject.TenantID == "" || subject.StableKeyID == "" || subject.FinalEpoch == 0 || keyClass == "" || operator == "" || notAfter <= 0 {
+		return nil, fmt.Errorf("%w: approval statement needs tenant, key, final epoch, key class, operator and expiry", ErrInvalidEvidence)
+	}
+	return json.Marshal(struct {
+		Domain      string `json:"domain"`
+		TenantID    string `json:"tenant_id"`
+		StableKeyID string `json:"stable_key_id"`
+		FinalEpoch  uint64 `json:"final_epoch"`
+		KeyClass    string `json:"key_class"`
+		Operator    string `json:"operator"`
+		NotAfter    int64  `json:"not_after"`
+	}{ApprovalStatementDomain, subject.TenantID, subject.StableKeyID, subject.FinalEpoch, keyClass, operator, notAfter})
 }
 
 // QuorumEvidence carries the VDEC-claim-11 quorum: approvals from a threshold of
@@ -46,9 +94,24 @@ type QuorumEvidence struct {
 	ApproversRedacted bool     `json:"approvers_redacted,omitempty"`
 	ApproverDigest    []byte   `json:"approver_digest"`
 	Satisfied         bool     `json:"satisfied"`
+	// ApprovalsUnsigned records that the policy accepted operator names
+	// without per-operator signatures, so the record does not overstate who
+	// proved approval (N0029).
+	ApprovalsUnsigned bool `json:"approvals_unsigned,omitempty"`
 }
 
-type QuorumPolicy map[string]bgquorum.Quorum
+// QuorumRequirement is one key class's m-of-n requirement. OperatorKeys holds
+// each operator's public key; an approval counts only as that operator's
+// signature over the destruction's approval statement. UnsignedApprovals is
+// the explicit opt-out that accepts names alone and is recorded in the
+// evidence.
+type QuorumRequirement struct {
+	bgquorum.Quorum
+	OperatorKeys      map[string]crypto.PublicKey
+	UnsignedApprovals bool
+}
+
+type QuorumPolicy map[string]QuorumRequirement
 
 type QuorumPolicyV1 struct {
 	Version      int                   `json:"version"`
@@ -59,6 +122,10 @@ type QuorumRequirementV1 struct {
 	KeyClass  string   `json:"key_class"`
 	Threshold int      `json:"threshold"`
 	Operators []string `json:"operators"`
+	// OperatorKeys maps each operator to a PEM public key. Required for every
+	// operator unless UnsignedApprovals is set.
+	OperatorKeys      map[string]string `json:"operator_keys,omitempty"`
+	UnsignedApprovals bool              `json:"unsigned_approvals,omitempty"`
 }
 
 func EncodeDestroyContext(keyClass string) ([]byte, error) {
@@ -86,11 +153,12 @@ func DecodeDestroyContext(raw []byte) (DestroyContextV1, error) {
 	return body, nil
 }
 
-func EncodeQuorumApprovals(keyClass string, approvals []string) ([]byte, error) {
+func EncodeQuorumApprovals(keyClass string, approvals []string, signatures ...QuorumApprovalSignatureV1) ([]byte, error) {
 	body := QuorumApprovalsV1{
-		Version:   SchemaV1,
-		KeyClass:  strings.TrimSpace(keyClass),
-		Approvals: cloneStrings(approvals),
+		Version:    SchemaV1,
+		KeyClass:   strings.TrimSpace(keyClass),
+		Approvals:  cloneStrings(approvals),
+		Signatures: cloneApprovalSignatures(signatures),
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -232,7 +300,13 @@ func DecodeQuorumPolicy(raw []byte) (QuorumPolicy, error) {
 		if err := quorum.Verify(quorum.Operators); err != nil {
 			return nil, fmt.Errorf("%w: quorum policy for %s: %v", ErrInvalidEvidence, keyClass, err)
 		}
-		policy[keyClass] = quorum
+		requirement := QuorumRequirement{Quorum: quorum, UnsignedApprovals: req.UnsignedApprovals}
+		keys, err := decodeOperatorKeys(keyClass, quorum.Operators, req.OperatorKeys, req.UnsignedApprovals)
+		if err != nil {
+			return nil, err
+		}
+		requirement.OperatorKeys = keys
+		policy[keyClass] = requirement
 	}
 	if len(policy) == 0 {
 		return nil, nil
@@ -240,15 +314,53 @@ func DecodeQuorumPolicy(raw []byte) (QuorumPolicy, error) {
 	return policy, nil
 }
 
-func (p QuorumPolicy) Requirement(keyClass string) (bgquorum.Quorum, bool) {
+// decodeOperatorKeys parses a requirement's operator keys: one per listed
+// operator and none for anyone else, unless the requirement opts out of
+// signatures, in which case it must list none.
+func decodeOperatorKeys(keyClass string, operators []string, raw map[string]string, unsigned bool) (map[string]crypto.PublicKey, error) {
+	if unsigned {
+		if len(raw) != 0 {
+			return nil, fmt.Errorf("%w: quorum policy for %s sets unsigned_approvals and lists operator keys", ErrInvalidEvidence, keyClass)
+		}
+		return nil, nil
+	}
+	listed := make(map[string]bool, len(operators))
+	for _, op := range operators {
+		listed[op] = true
+	}
+	keys := make(map[string]crypto.PublicKey, len(raw))
+	for op, pemText := range raw {
+		if !listed[op] {
+			return nil, fmt.Errorf("%w: quorum policy for %s has a key for %q, who is not a listed operator", ErrInvalidEvidence, keyClass, op)
+		}
+		pub, err := crypto.ParsePublicKeyPEM([]byte(pemText))
+		if err != nil {
+			return nil, fmt.Errorf("%w: quorum policy for %s: operator %q key: %v", ErrInvalidEvidence, keyClass, op, err)
+		}
+		keys[op] = pub
+	}
+	for _, op := range operators {
+		if _, ok := keys[op]; !ok {
+			return nil, fmt.Errorf("%w: quorum policy for %s lists no key for operator %q; add operator_keys, or set unsigned_approvals to accept names without signatures", ErrInvalidEvidence, keyClass, op)
+		}
+	}
+	return keys, nil
+}
+
+func (p QuorumPolicy) Requirement(keyClass string) (QuorumRequirement, bool) {
 	if p == nil {
-		return bgquorum.Quorum{}, false
+		return QuorumRequirement{}, false
 	}
 	q, ok := p[strings.TrimSpace(keyClass)]
 	return q, ok
 }
 
-func (p QuorumPolicy) VerifyApprovals(keyClass string, raw []byte) (QuorumEvidence, error) {
+// VerifyApprovals checks raw approvals for the destruction of subject's key of
+// keyClass at now. Under a requirement with operator keys, an approver counts
+// only through a signature by that operator's key over ApprovalStatement for
+// this exact subject that has not expired; names without a signature do not
+// count.
+func (p QuorumPolicy) VerifyApprovals(keyClass string, raw []byte, subject ApprovalSubject, now time.Time) (QuorumEvidence, error) {
 	keyClass = strings.TrimSpace(keyClass)
 	q, required := p.Requirement(keyClass)
 	if !required {
@@ -268,14 +380,23 @@ func (p QuorumPolicy) VerifyApprovals(keyClass string, raw []byte) (QuorumEviden
 	if approvals.KeyClass != keyClass {
 		return QuorumEvidence{}, fmt.Errorf("%w: approval key class %q does not match destroy key class %q", ErrInvalidEvidence, approvals.KeyClass, keyClass)
 	}
-	if err := q.Verify(approvals.Approvals); err != nil {
+	approvers := approvals.Approvals
+	if !q.UnsignedApprovals {
+		verified, err := verifyApprovalSignatures(q, keyClass, approvals.Signatures, subject, now)
+		if err != nil {
+			return QuorumEvidence{}, err
+		}
+		approvers = verified
+	}
+	if err := q.Verify(approvers); err != nil {
 		return QuorumEvidence{}, fmt.Errorf("%w: %v", ErrQuorumNotMet, err)
 	}
 	ev := NormalizeQuorumEvidence(QuorumEvidence{
-		KeyClass:        keyClass,
-		Threshold:       q.Threshold,
-		AuthorizedCount: len(q.Operators),
-		Approvers:       approvals.Approvals,
+		KeyClass:          keyClass,
+		Threshold:         q.Threshold,
+		AuthorizedCount:   len(q.Operators),
+		Approvers:         approvers,
+		ApprovalsUnsigned: q.UnsignedApprovals,
 	})
 	if err := ValidateQuorumEvidence(ev); err != nil {
 		return QuorumEvidence{}, err
@@ -296,6 +417,9 @@ func (p QuorumPolicy) VerifyEvidence(keyClass string, ev QuorumEvidence) error {
 	if ev.Threshold != q.Threshold || ev.AuthorizedCount != len(q.Operators) {
 		return fmt.Errorf("%w: quorum threshold or authorization set changed", ErrInvalidEvidence)
 	}
+	if ev.ApprovalsUnsigned != q.UnsignedApprovals {
+		return fmt.Errorf("%w: quorum evidence signature mode does not match the policy", ErrInvalidEvidence)
+	}
 	if err := q.Verify(ev.Approvers); err != nil {
 		return fmt.Errorf("%w: %v", ErrQuorumNotMet, err)
 	}
@@ -310,7 +434,9 @@ func (g *Gate) verifyQuorum(req signing.GatedDestroyRequest) ([]byte, error) {
 	if _, required := g.quorum.Requirement(ctx.KeyClass); !required {
 		return nil, nil
 	}
-	ev, err := g.quorum.VerifyApprovals(ctx.KeyClass, req.Approvals)
+	ev, err := g.quorum.VerifyApprovals(ctx.KeyClass, req.Approvals, ApprovalSubject{
+		TenantID: req.TenantID, StableKeyID: req.SubjectRef, FinalEpoch: req.AssertedFinalEpoch,
+	}, g.now())
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +454,52 @@ func cloneQuorumPolicy(in QuorumPolicy) QuorumPolicy {
 	out := make(QuorumPolicy, len(in))
 	for key, q := range in {
 		q.Operators = cloneStrings(q.Operators)
+		if q.OperatorKeys != nil {
+			keys := make(map[string]crypto.PublicKey, len(q.OperatorKeys))
+			for op, pub := range q.OperatorKeys {
+				pub.DER = append([]byte(nil), pub.DER...)
+				keys[op] = pub
+			}
+			q.OperatorKeys = keys
+		}
 		out[strings.TrimSpace(key)] = q
+	}
+	return out
+}
+
+// verifyApprovalSignatures returns the distinct operators whose signatures
+// verify under their policy keys over this subject's approval statement and
+// have not expired. Any signature that does not verify refuses the request.
+func verifyApprovalSignatures(q QuorumRequirement, keyClass string, signatures []QuorumApprovalSignatureV1, subject ApprovalSubject, now time.Time) ([]string, error) {
+	var out []string
+	for _, sig := range signatures {
+		operator := strings.TrimSpace(sig.Operator)
+		pub, ok := q.OperatorKeys[operator]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q is not an operator with a key in the quorum policy", ErrQuorumNotMet, operator)
+		}
+		if sig.NotAfter < now.Unix() {
+			return nil, fmt.Errorf("%w: approval by %q expired", ErrQuorumNotMet, operator)
+		}
+		statement, err := ApprovalStatement(subject, keyClass, operator, sig.NotAfter)
+		if err != nil {
+			return nil, err
+		}
+		if err := crypto.VerifyAlgorithmMessage(pub, statement, sig.Signature); err != nil {
+			return nil, fmt.Errorf("%w: approval signature by %q does not verify", ErrQuorumNotMet, operator)
+		}
+		out = append(out, operator)
+	}
+	return out, nil
+}
+
+func cloneApprovalSignatures(in []QuorumApprovalSignatureV1) []QuorumApprovalSignatureV1 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]QuorumApprovalSignatureV1, len(in))
+	for i, s := range in {
+		out[i] = QuorumApprovalSignatureV1{Operator: strings.TrimSpace(s.Operator), NotAfter: s.NotAfter, Signature: append([]byte(nil), s.Signature...)}
 	}
 	return out
 }

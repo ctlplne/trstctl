@@ -1243,6 +1243,22 @@ trstctl-cli ca keys dependent release <ca-authority-id> -f dependent-release.jso
 # and reuse the original Idempotency-Key. A client timeout is not a refusal.
 trstctl-cli ca keys retire <predecessor-ca-authority-id> --force -f ca-retire.json
 # {"final_epoch":1,"confirm_irreversible":true}
+# When the signer's floor directory holds vdec-gated-destruction-quorum.json, the
+# signer counts an operator only through that operator's signature. Each
+# operator asks for the exact statement (POST, effect-free, keys:read):
+#   POST /api/v1/ca/keys/<predecessor-ca-authority-id>/retirement/approval-statement
+#   {"final_epoch":1,"operator":"alice","not_after":<unix seconds>}
+# signs the returned statement bytes (base64) with their own key (SHA-256 for
+# RSA and ECDSA), and the request carries the signatures:
+# {"final_epoch":1,"confirm_irreversible":true,"approvals":[
+#   {"operator":"alice","not_after":<same>,"signature":"<base64>"}, ...]}
+# The policy lists each operator's PEM public key:
+# {"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":2,
+#   "operators":["alice","bob","carol"],
+#   "operator_keys":{"alice":"-----BEGIN PUBLIC KEY-----\n...","bob":"...","carol":"..."}}]}
+# A requirement without operator_keys stops the signer at startup unless it sets
+# "unsigned_approvals": true, which accepts names alone and is recorded in the
+# destruction record's quorum evidence as approvals_unsigned.
 
 # If the exact retirement outbox command has failed after its delivery budget,
 # read its command_event_id and delivery_attempts from the checklist. Review the

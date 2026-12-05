@@ -24,7 +24,9 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/decommission/depstate"
+	"trstctl.com/trstctl/internal/decommission/gate"
 	"trstctl.com/trstctl/internal/decommission/release"
 	"trstctl.com/trstctl/internal/decommission/reprotect"
 	"trstctl.com/trstctl/internal/decommission/retirement"
@@ -324,6 +326,69 @@ func reprotectHandler(a *api.API, enq *reprotect.Enqueuer) http.HandlerFunc {
 type RetirementRequest struct {
 	FinalEpoch          uint64 `json:"final_epoch"`
 	ConfirmIrreversible bool   `json:"confirm_irreversible"`
+	// Approvals are operators' signatures over their approval statements
+	// (see the approval-statement route). The signer's quorum policy counts
+	// an operator only through such a signature (N0029).
+	Approvals []RetirementApproval `json:"approvals,omitempty"`
+}
+
+// RetirementApproval is one operator's signed approval of a retirement.
+type RetirementApproval struct {
+	Operator  string `json:"operator"`
+	NotAfter  int64  `json:"not_after"`
+	Signature []byte `json:"signature"`
+}
+
+// ApprovalStatementRequest names the approval an operator is about to sign.
+type ApprovalStatementRequest struct {
+	FinalEpoch uint64 `json:"final_epoch"`
+	Operator   string `json:"operator"`
+	NotAfter   int64  `json:"not_after"`
+}
+
+// ApprovalStatement is the exact bytes an operator signs to approve one
+// retirement, and its SHA-256.
+type ApprovalStatement struct {
+	Statement       []byte `json:"statement"`
+	StatementSHA256 string `json:"statement_sha256"`
+	KeyClass        string `json:"key_class"`
+}
+
+func approvalStatementHandler(a *api.API) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tenantID, ok := a.Tenant(r)
+		if !ok {
+			a.WriteProblemUnauthorized(w)
+			return
+		}
+		var input ApprovalStatementRequest
+		if err := api.DecodeJSONStrict(r, &input); err != nil {
+			a.WriteError(w, api.ErrWithStatus(http.StatusBadRequest, err))
+			return
+		}
+		keyClass := retirement.KeyClass("")
+		statement, err := gate.ApprovalStatement(gate.ApprovalSubject{
+			TenantID: tenantID, StableKeyID: r.PathValue("id"), FinalEpoch: input.FinalEpoch,
+		}, keyClass, input.Operator, input.NotAfter)
+		if err != nil {
+			a.WriteError(w, api.ErrStatus(http.StatusBadRequest, "final_epoch, operator and not_after are required"))
+			return
+		}
+		a.WriteJSON(w, http.StatusOK, ApprovalStatement{
+			Statement: statement, StatementSHA256: crypto.SHA256Hex(statement), KeyClass: keyClass,
+		})
+	}
+}
+
+func retirementApprovalSignatures(in []RetirementApproval) []gate.QuorumApprovalSignatureV1 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]gate.QuorumApprovalSignatureV1, len(in))
+	for i, approval := range in {
+		out[i] = gate.QuorumApprovalSignatureV1{Operator: approval.Operator, NotAfter: approval.NotAfter, Signature: approval.Signature}
+	}
+	return out
 }
 
 type RetirementRetryRequest struct {
@@ -435,7 +500,8 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 			}
 			receipt, err := coordinator.Request(ctx, tenantID, keyID, retirement.Request{
 				FinalEpoch: input.FinalEpoch, ConfirmIrreversible: input.ConfirmIrreversible,
-				Approvals: []string{principal},
+				Approvals:          []string{principal},
+				ApprovalSignatures: retirementApprovalSignatures(input.Approvals),
 			})
 			if err != nil {
 				switch {
@@ -507,6 +573,14 @@ func Routes(enq *reprotect.Enqueuer, coordinator *retirement.Coordinator, releas
 			Mutation: true, Permission: authz.KeysWrite,
 		},
 		{
+			Method: "POST", Path: "/api/v1/ca/keys/{id}/retirement/approval-statement", OperationID: "getCAKeyRetirementApprovalStatement",
+			Summary:       "Return the exact statement an operator signs to approve retiring this CA key (effect-free)",
+			Handler:       func(a *api.API) http.HandlerFunc { return approvalStatementHandler(a) },
+			PathParams:    []api.RouteParam{api.PathStringParam("id", "stable CA authority identifier")},
+			RequestSchema: "VDECRetirementApprovalStatementRequest", ResponseSchema: "VDECRetirementApprovalStatement",
+			SuccessCode: "200", ReadOnly: true, Permission: authz.KeysRead,
+		},
+		{
 			Method: "POST", Path: "/api/v1/ca/keys/{id}/retirement/retry", OperationID: "retryCAKeyRetirement",
 			Summary:       "Grant one bounded retry to an exact failed CA-key destruction command",
 			Handler:       func(a *api.API) http.HandlerFunc { return retirementRetryHandler(a, coordinator) },
@@ -562,7 +636,25 @@ func schemas() map[string]*api.Schema {
 		"VDECRetirementRequest": api.ObjectSchema(map[string]*api.Schema{
 			"final_epoch":          api.IntegerSchema(),
 			"confirm_irreversible": api.BooleanSchema(),
+			"approvals":            api.ArraySchema(api.SchemaRef("VDECRetirementApproval")),
 		}, "final_epoch", "confirm_irreversible"),
+		// signature is base64: the operator key's signature over the statement
+		// bytes the approval-statement route returns (SHA-256 for RSA and ECDSA).
+		"VDECRetirementApproval": api.ObjectSchema(map[string]*api.Schema{
+			"operator":  api.StringSchema(),
+			"not_after": api.IntegerSchema(),
+			"signature": api.StringSchema(),
+		}, "operator", "not_after", "signature"),
+		"VDECRetirementApprovalStatementRequest": api.ObjectSchema(map[string]*api.Schema{
+			"final_epoch": api.IntegerSchema(),
+			"operator":    api.StringSchema(),
+			"not_after":   api.IntegerSchema(),
+		}, "final_epoch", "operator", "not_after"),
+		"VDECRetirementApprovalStatement": api.ObjectSchema(map[string]*api.Schema{
+			"statement":        api.StringSchema(),
+			"statement_sha256": api.StringSchema(),
+			"key_class":        api.StringSchema(),
+		}, "statement", "statement_sha256", "key_class"),
 		"VDECRetirementReceipt": api.ObjectSchema(map[string]*api.Schema{
 			"key_id":           api.StringSchema(),
 			"command_event_id": api.StringSchema(),

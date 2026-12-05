@@ -64,9 +64,11 @@ func TestCeremony_FailedBundleRejectedNotReplayed(t *testing.T) {
 
 func ceremonyPolicy() gate.QuorumPolicy {
 	return gate.QuorumPolicy{
-		"root-ca": breakglass.Quorum{
-			Threshold: 2,
-			Operators: []string{"alice", "bob", "carol"},
+		// The ceremony tests exercise bundle binding, not operator
+		// signatures: the policy opts out of them explicitly (N0029).
+		"root-ca": gate.QuorumRequirement{
+			Quorum:            breakglass.Quorum{Threshold: 2, Operators: []string{"alice", "bob", "carol"}},
+			UnsignedApprovals: true,
 		},
 	}
 }

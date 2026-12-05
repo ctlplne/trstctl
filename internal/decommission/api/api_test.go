@@ -12,6 +12,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,9 @@ import (
 	eedecommission "trstctl.com/trstctl/internal/decommission"
 	decapi "trstctl.com/trstctl/internal/decommission/api"
 	"trstctl.com/trstctl/internal/decommission/depstate"
+	"trstctl.com/trstctl/internal/decommission/gate"
 	"trstctl.com/trstctl/internal/decommission/reprotect"
+	"trstctl.com/trstctl/internal/decommission/retirement"
 	decstore "trstctl.com/trstctl/internal/decommission/store"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
@@ -402,5 +405,37 @@ func TestReprotection_CredentialStartRequiresCurrentReviewedPlanBeforeOutbox(t *
 	pending, err = outbox.Pending(context.Background(), tenantA)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("forged stale credential plan queued %+v: %v", pending, err)
+	}
+}
+
+// N0029: the approval-statement route returns the exact bytes the signer's
+// quorum policy verifies, bound to the caller's tenant, without recording
+// anything.
+func TestN0029ApprovalStatementIsTheSignerStatementForTheCallerTenant(t *testing.T) {
+	cs := openStoreOn(t, "vdec_api_approval_statement")
+	served := newServedAPI(t, cs, orchestrator.NewOutbox(cs))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/ca/keys/key-a/retirement/approval-statement",
+		strings.NewReader(`{"final_epoch":7,"operator":"alice","not_after":1900000000}`))
+	rr := httptest.NewRecorder()
+	served.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("approval statement = %d body=%s", rr.Code, rr.Body.String())
+	}
+	var got decapi.ApprovalStatement
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want, err := gate.ApprovalStatement(gate.ApprovalSubject{TenantID: tenantA, StableKeyID: "key-a", FinalEpoch: 7}, retirement.KeyClass(""), "alice", 1900000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Statement, want) || got.KeyClass != retirement.KeyClass("") {
+		t.Fatalf("statement = %s, want %s", got.Statement, want)
+	}
+	rr = httptest.NewRecorder()
+	served.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/ca/keys/key-a/retirement/approval-statement",
+		strings.NewReader(`{"final_epoch":7,"operator":"alice"}`)))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("statement without expiry = %d, want 400", rr.Code)
 	}
 }

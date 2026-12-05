@@ -84,7 +84,7 @@ func (h *Handler) DeliverLicensed(ctx context.Context, message orchestrator.Mess
 	if err != nil {
 		return true, err
 	}
-	approvals, err := EncodeApprovals(payload.Requested.KeyClass, payload.Requested.Approvals)
+	approvals, err := EncodeApprovals(payload.Requested.KeyClass, payload.Requested.Approvals, payload.Requested.ApprovalSignatures...)
 	if err != nil {
 		return true, err
 	}

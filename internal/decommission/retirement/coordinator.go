@@ -30,6 +30,9 @@ type Request struct {
 	ConfirmIrreversible bool
 	KeyClass            string
 	Approvals           []string
+	// ApprovalSignatures are operators' signatures over their approval
+	// statements (gate.ApprovalStatement), carried to the signer unchanged.
+	ApprovalSignatures []gate.QuorumApprovalSignatureV1
 }
 
 type Receipt struct {
@@ -114,7 +117,8 @@ func (c *Coordinator) Request(ctx context.Context, tenantID, keyID string, reque
 			frozen, decodeErr := DecodeRequested(frozenEvent)
 			if !found || decodeErr != nil || frozen.FinalEpoch != request.FinalEpoch ||
 				frozen.SignerHandle != authority.SignerHandle || frozen.KeyClass != KeyClass(request.KeyClass) ||
-				!slices.Equal(frozen.Approvals, normalizedApprovals(request.Approvals)) {
+				!slices.Equal(frozen.Approvals, normalizedApprovals(request.Approvals)) ||
+				!slices.EqualFunc(frozen.ApprovalSignatures, normalizedApprovalSignatures(request.ApprovalSignatures), sameApprovalSignature) {
 				return Receipt{}, fmt.Errorf("%w: a different retirement command is pending", ErrCommandConflict)
 			}
 			return Receipt{
@@ -145,6 +149,7 @@ func (c *Coordinator) Request(ctx context.Context, tenantID, keyID string, reque
 			depstate.TypeDependencyErasureDesignated, depstate.TypeRevocationCompleted),
 		RevocationCompletionDigest: CompletionDigest(tenantEvents, depstate.TypeRevocationCompleted),
 		KeyClass:                   KeyClass(request.KeyClass), Approvals: normalizedApprovals(request.Approvals),
+		ApprovalSignatures: normalizedApprovalSignatures(request.ApprovalSignatures),
 	}
 	wanted, err := EncodeRequested(requested)
 	if err != nil {
@@ -435,6 +440,37 @@ func (c *Coordinator) dependencyChangedBetween(ctx context.Context, tenantID, ke
 			return nil
 		})
 	return changed, err
+}
+
+// normalizedApprovalSignatures orders signatures by operator then expiry, so
+// the same approvals in any order are the same command.
+func normalizedApprovalSignatures(in []gate.QuorumApprovalSignatureV1) []gate.QuorumApprovalSignatureV1 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]gate.QuorumApprovalSignatureV1, 0, len(in))
+	for _, s := range in {
+		out = append(out, gate.QuorumApprovalSignatureV1{
+			Operator: strings.TrimSpace(s.Operator), NotAfter: s.NotAfter, Signature: append([]byte(nil), s.Signature...),
+		})
+	}
+	slices.SortFunc(out, func(a, b gate.QuorumApprovalSignatureV1) int {
+		if c := strings.Compare(a.Operator, b.Operator); c != 0 {
+			return c
+		}
+		if a.NotAfter != b.NotAfter {
+			if a.NotAfter < b.NotAfter {
+				return -1
+			}
+			return 1
+		}
+		return bytes.Compare(a.Signature, b.Signature)
+	})
+	return out
+}
+
+func sameApprovalSignature(a, b gate.QuorumApprovalSignatureV1) bool {
+	return a.Operator == b.Operator && a.NotAfter == b.NotAfter && bytes.Equal(a.Signature, b.Signature)
 }
 
 func normalizedApprovals(in []string) []string {

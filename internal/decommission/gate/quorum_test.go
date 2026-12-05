@@ -5,11 +5,12 @@ package gate_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
-	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/decommission/depstate"
 	"trstctl.com/trstctl/internal/decommission/gate"
@@ -28,12 +29,8 @@ const (
 // Guard for VDEC-claim-11.
 func TestQuorum_RequiredAndBound(t *testing.T) {
 	ctx := context.Background()
-	policy := gate.QuorumPolicy{
-		quorumKeyClass: breakglass.Quorum{
-			Threshold: 2,
-			Operators: []string{"alice", "bob", "carol"},
-		},
-	}
+	operators := quorumOperators(t, "alice", "bob", "carol")
+	policy := signedQuorumPolicy(operators, 2)
 	g, err := gate.New(gate.Config{
 		SignerID:     "test-signer",
 		Sink:         gate.NewMemorySink(),
@@ -51,12 +48,14 @@ func TestQuorum_RequiredAndBound(t *testing.T) {
 		mustQuorumDepEvent(t, 2, depstate.ReprotectionCompletedV1{TenantID: quorumTenant, KeyID: quorumKey, JobID: "job-root", Dependent: dep, SuccessorKeyID: "key://tenant-quorum/successor"}),
 	}
 
-	repeatedOperator := quorumDestroyRequest(t, events, []string{"alice", "alice"})
+	repeatedOperator := quorumDestroyRequest(t, events, nil,
+		operators.approve(t, "alice", quorumSubject()), operators.approve(t, "alice", quorumSubject()))
 	if decision, err := g.VerifyGatedDestroy(ctx, repeatedOperator); !errors.Is(err, gate.ErrQuorumNotMet) || decision.Approved {
 		t.Fatalf("repeated operator decision = %+v err = %v, want quorum refusal", decision, err)
 	}
 
-	authorizedQuorum := quorumDestroyRequest(t, events, []string{"bob", "alice"})
+	authorizedQuorum := quorumDestroyRequest(t, events, []string{"mallory"},
+		operators.approve(t, "bob", quorumSubject()), operators.approve(t, "alice", quorumSubject()))
 	decision, err := g.VerifyGatedDestroy(ctx, authorizedQuorum)
 	if err != nil {
 		t.Fatalf("VerifyGatedDestroy authorized quorum: %v", err)
@@ -159,7 +158,7 @@ func TestQuorum_PublicEvidenceCanOmitOperatorIdentities(t *testing.T) {
 	}
 }
 
-func quorumDestroyRequest(t *testing.T, events []eventspec.Event, approvals []string) signing.GatedDestroyRequest {
+func quorumDestroyRequest(t *testing.T, events []eventspec.Event, approvals []string, signatures ...gate.QuorumApprovalSignatureV1) signing.GatedDestroyRequest {
 	t.Helper()
 	bound := uint64(len(events))
 	bounded := gate.BoundEvents(events, bound)
@@ -187,7 +186,7 @@ func quorumDestroyRequest(t *testing.T, events []eventspec.Event, approvals []st
 	if err != nil {
 		t.Fatalf("EncodeDestroyContext: %v", err)
 	}
-	quorumApprovals, err := gate.EncodeQuorumApprovals(quorumKeyClass, approvals)
+	quorumApprovals, err := gate.EncodeQuorumApprovals(quorumKeyClass, approvals, signatures...)
 	if err != nil {
 		t.Fatalf("EncodeQuorumApprovals: %v", err)
 	}
@@ -215,4 +214,161 @@ func mustQuorumDepEvent(t *testing.T, seq uint64, payload depstate.Payload) even
 	ev.Sequence = seq
 	ev.SchemaVersion = depstate.SchemaV1
 	return ev
+}
+
+const quorumNow = 1800000500
+
+type quorumOperatorKeys map[string]crypto.Signer
+
+func quorumOperators(t *testing.T, names ...string) quorumOperatorKeys {
+	t.Helper()
+	out := quorumOperatorKeys{}
+	for _, name := range names {
+		signer, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = signer
+	}
+	return out
+}
+
+func signedQuorumPolicy(ops quorumOperatorKeys, threshold int) gate.QuorumPolicy {
+	req := gate.QuorumRequirement{OperatorKeys: map[string]crypto.PublicKey{}}
+	req.Threshold = threshold
+	for name, signer := range ops {
+		req.Operators = append(req.Operators, name)
+		req.OperatorKeys[name] = signer.Public()
+	}
+	return gate.QuorumPolicy{quorumKeyClass: req}
+}
+
+func quorumSubject() gate.ApprovalSubject {
+	return gate.ApprovalSubject{TenantID: quorumTenant, StableKeyID: quorumKey, FinalEpoch: quorumEpoch}
+}
+
+func (ops quorumOperatorKeys) approve(t *testing.T, operator string, subject gate.ApprovalSubject) gate.QuorumApprovalSignatureV1 {
+	t.Helper()
+	return ops.approveWith(t, ops[operator], operator, subject, quorumNow+3600)
+}
+
+func (ops quorumOperatorKeys) approveWith(t *testing.T, signer crypto.Signer, operator string, subject gate.ApprovalSubject, notAfter int64) gate.QuorumApprovalSignatureV1 {
+	t.Helper()
+	statement, err := gate.ApprovalStatement(subject, quorumKeyClass, operator, notAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := signer.Sign(statement, crypto.SignOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gate.QuorumApprovalSignatureV1{Operator: operator, NotAfter: notAfter, Signature: sig}
+}
+
+// N0029: the signer's quorum counts an operator only through that operator's
+// signature over this exact destruction. Names the control plane writes, a
+// signature by another key, an approval of another key or epoch, and an
+// expired approval do not count.
+func TestN0029QuorumCountsOnlyOperatorSignaturesOverThisDestruction(t *testing.T) {
+	ctx := context.Background()
+	ops := quorumOperators(t, "alice", "bob", "carol")
+	g, err := gate.New(gate.Config{
+		SignerID: "test-signer", Sink: gate.NewMemorySink(), QuorumPolicy: signedQuorumPolicy(ops, 2),
+		Now: func() time.Time { return time.Unix(quorumNow, 0) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Destroy)
+	dep := depstate.Dependent{Class: depstate.DependentCredential, ID: "credential:issuer-root"}
+	events := []eventspec.Event{
+		mustQuorumDepEvent(t, 1, depstate.DependencyRegisteredV1{TenantID: quorumTenant, KeyID: quorumKey, Dependent: dep}),
+		mustQuorumDepEvent(t, 2, depstate.ReprotectionCompletedV1{TenantID: quorumTenant, KeyID: quorumKey, JobID: "job-root", Dependent: dep, SuccessorKeyID: "key://tenant-quorum/successor"}),
+	}
+	alice := ops.approve(t, "alice", quorumSubject())
+	otherKey := quorumSubject()
+	otherKey.StableKeyID = "key://tenant-quorum/other-ca"
+	otherEpoch := quorumSubject()
+	otherEpoch.FinalEpoch = quorumEpoch + 1
+	otherTenant := quorumSubject()
+	otherTenant.TenantID = "tenant-other"
+	forger, err := crypto.NewSoftwareBackend().GenerateKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]signing.GatedDestroyRequest{
+		"names only":          quorumDestroyRequest(t, events, []string{"alice", "bob"}),
+		"one signature":       quorumDestroyRequest(t, events, []string{"alice", "bob"}, alice),
+		"forged bob":          quorumDestroyRequest(t, events, nil, alice, ops.approveWith(t, forger, "bob", quorumSubject(), quorumNow+60)),
+		"bob approved other":  quorumDestroyRequest(t, events, nil, alice, ops.approve(t, "bob", otherKey)),
+		"bob other epoch":     quorumDestroyRequest(t, events, nil, alice, ops.approve(t, "bob", otherEpoch)),
+		"bob other tenant":    quorumDestroyRequest(t, events, nil, alice, ops.approve(t, "bob", otherTenant)),
+		"bob expired":         quorumDestroyRequest(t, events, nil, alice, ops.approveWith(t, ops["bob"], "bob", quorumSubject(), quorumNow-1)),
+		"unlisted operator":   quorumDestroyRequest(t, events, nil, alice, ops.approveWith(t, forger, "mallory", quorumSubject(), quorumNow+60)),
+		"relabelled operator": quorumDestroyRequest(t, events, nil, alice, ops.approveWith(t, ops["alice"], "bob", quorumSubject(), quorumNow+60)),
+	} {
+		if decision, err := g.VerifyGatedDestroy(ctx, req); !errors.Is(err, gate.ErrQuorumNotMet) || decision.Approved {
+			t.Fatalf("%s: decision = %+v err = %v, want quorum refusal", name, decision, err)
+		}
+	}
+	decision, err := g.VerifyGatedDestroy(ctx, quorumDestroyRequest(t, events, nil, alice, ops.approve(t, "carol", quorumSubject())))
+	if err != nil || !decision.Approved {
+		t.Fatalf("two signed approvals: decision = %+v err = %v", decision, err)
+	}
+	evidence, err := gate.DecodeQuorumEvidence(decision.Authorization)
+	if err != nil || evidence.ApprovalsUnsigned || len(evidence.Approvers) != 2 || evidence.Approvers[0] != "alice" || evidence.Approvers[1] != "carol" {
+		t.Fatalf("evidence = %+v err = %v", evidence, err)
+	}
+}
+
+// N0029: a policy must give every operator a key or opt out of signatures
+// explicitly, and the opt-out is recorded in the quorum evidence.
+func TestN0029QuorumPolicyNeedsOperatorKeysOrARecordedOptOut(t *testing.T) {
+	ops := quorumOperators(t, "alice", "bob")
+	pemOf := func(name string) string { return string(crypto.MarshalPublicKeyPEM(ops[name].Public().DER)) }
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"no keys":            {`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":2,"operators":["alice","bob"]}]}`, "lists no key for operator"},
+		"missing one key":    {`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":2,"operators":["alice","bob"],"operator_keys":{"alice":` + jsonString(pemOf("alice")) + `}}]}`, "lists no key for operator \"bob\""},
+		"key for a stranger": {`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":1,"operators":["alice"],"operator_keys":{"alice":` + jsonString(pemOf("alice")) + `,"bob":` + jsonString(pemOf("bob")) + `}}]}`, "not a listed operator"},
+		"opt-out with keys":  {`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":1,"operators":["alice"],"unsigned_approvals":true,"operator_keys":{"alice":` + jsonString(pemOf("alice")) + `}}]}`, "sets unsigned_approvals and lists operator keys"},
+		"bad pem":            {`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":1,"operators":["alice"],"operator_keys":{"alice":"nope"}}]}`, "operator \"alice\" key"},
+	} {
+		if _, err := gate.DecodeQuorumPolicy([]byte(tc.body)); err == nil || !strings.Contains(err.Error(), strings.ReplaceAll(tc.want, `\"`, `"`)) {
+			t.Fatalf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	keyed, err := gate.DecodeQuorumPolicy([]byte(`{"version":1,"requirements":[{"key_class":"ca-signing-key","threshold":2,"operators":["alice","bob"],"operator_keys":{"alice":` + jsonString(pemOf("alice")) + `,"bob":` + jsonString(pemOf("bob")) + `}}]}`))
+	if err != nil {
+		t.Fatalf("keyed policy: %v", err)
+	}
+	if req, ok := keyed.Requirement("ca-signing-key"); !ok || req.UnsignedApprovals || len(req.OperatorKeys) != 2 {
+		t.Fatalf("keyed requirement = %+v", req)
+	}
+	unsigned, err := gate.DecodeQuorumPolicy([]byte(`{"version":1,"requirements":[{"key_class":"root-ca","threshold":2,"operators":["alice","bob"],"unsigned_approvals":true}]}`))
+	if err != nil {
+		t.Fatalf("opt-out policy: %v", err)
+	}
+	raw, err := gate.EncodeQuorumApprovals(quorumKeyClass, []string{"alice", "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := unsigned.VerifyApprovals(quorumKeyClass, raw, quorumSubject(), time.Unix(quorumNow, 0))
+	if err != nil || !ev.ApprovalsUnsigned {
+		t.Fatalf("opt-out evidence = %+v err = %v, want approvals_unsigned recorded", ev, err)
+	}
+	redacted, err := gate.RedactQuorumEvidence(ev)
+	if err != nil || !redacted.ApprovalsUnsigned {
+		t.Fatalf("public evidence dropped the opt-out: %+v err = %v", redacted, err)
+	}
+	if err := unsigned.VerifyEvidence(quorumKeyClass, gate.QuorumEvidence{KeyClass: quorumKeyClass, Threshold: 2, AuthorizedCount: 2, Approvers: []string{"alice", "bob"}}); err == nil {
+		t.Fatal("evidence claiming signed approvals verified under an unsigned policy")
+	}
+}
+
+func jsonString(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
 }

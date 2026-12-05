@@ -64,6 +64,10 @@ type RequestedV1 struct {
 	RevocationCompletionDigest []byte   `json:"revocation_completion_digest,omitempty"`
 	KeyClass                   string   `json:"key_class"`
 	Approvals                  []string `json:"approvals,omitempty"`
+	// ApprovalSignatures are the operators' signed approvals the signer's
+	// quorum policy verifies (N0029). Public material; empty on commands
+	// recorded by earlier releases.
+	ApprovalSignatures []gate.QuorumApprovalSignatureV1 `json:"approval_signatures,omitempty"`
 }
 
 // RetryRequestedV1 grants one extra receiver attempt to the original immutable
@@ -311,8 +315,8 @@ func TerminalEventID(commandEventID, terminal string) string {
 	return "vdec-retirement-" + crypto.SHA256Hex([]byte(commandEventID+"\x00"+terminal))
 }
 
-func EncodeApprovals(keyClass string, approvals []string) ([]byte, error) {
-	return gate.EncodeQuorumApprovals(KeyClass(keyClass), approvals)
+func EncodeApprovals(keyClass string, approvals []string, signatures ...gate.QuorumApprovalSignatureV1) ([]byte, error) {
+	return gate.EncodeQuorumApprovals(KeyClass(keyClass), approvals, signatures...)
 }
 
 func decodeExact(ev eventspec.Event, want string, dst any) error {

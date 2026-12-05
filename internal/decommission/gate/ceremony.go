@@ -142,7 +142,9 @@ func (s *CeremonySigner) Bundle(ctx context.Context, req CeremonyRequest) (Cerem
 	if _, required := s.quorum.Requirement(keyClass); !required {
 		return CeremonyBundle{}, fmt.Errorf("%w: no quorum policy for key class %s", ErrQuorumNotMet, keyClass)
 	}
-	quorumEvidence, err := s.quorum.VerifyApprovals(keyClass, req.QuorumApprovals)
+	quorumEvidence, err := s.quorum.VerifyApprovals(keyClass, req.QuorumApprovals, ApprovalSubject{
+		TenantID: req.TenantID, StableKeyID: req.StableKeyID, FinalEpoch: req.FinalEpoch,
+	}, s.now())
 	if err != nil {
 		return CeremonyBundle{}, err
 	}
