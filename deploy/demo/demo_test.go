@@ -1285,7 +1285,7 @@ func validateAUD68ProofSource(body string) error {
 		{label: "project-unique control image", needle: `export TRSTCTL_DEMO_CONTROL_IMAGE="${proof_control_image}"`},
 		{label: "project-unique seed image", needle: `export TRSTCTL_DEMO_SEED_IMAGE="${proof_seed_image}"`},
 		{label: "complete service-name collision census", needle: "readonly -a proof_services=(\n  postgres nats localstack oidc-keys managedkeys-config signer trstctl demo-oidc\n  oidc-loopback localstack-loopback localstack-signer-loopback demo-seed\n)"},
-		{label: "complete volume-name collision census", needle: "readonly -a proof_volumes=(\n  pgdata natsdata localstack signersock signerkeys seedstate secrets trstctldata publictrust demoidp demoidpusers demoidpcredentials managedkeys\n)"},
+		{label: "complete volume-name collision census", needle: "readonly -a proof_volumes=(\n  pgdata natsdata localstack signersock signerkeys signerkek seedstate secrets trstctldata publictrust demoidp demoidpusers demoidpcredentials managedkeys\n)"},
 		{label: "exact container collision", needle: `assert_named_object_absent container "${proof_project}-${service_name}-1"`},
 		{label: "exact volume collision", needle: `assert_named_object_absent volume "${proof_project}_${volume_name}"`},
 		{label: "exact network collision", needle: `assert_named_object_absent network "${proof_project}_default"`},
