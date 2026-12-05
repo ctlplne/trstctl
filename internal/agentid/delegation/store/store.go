@@ -893,7 +893,8 @@ func (r *Repo) IncompleteJobs(ctx context.Context, tenantID, directiveID string)
 	return out, nil
 }
 
-// RecordDigestUnderRevocationDirective detects a revoked party in an indexed hop.
+// RecordDigestUnderRevocationDirective detects a revoked party in an indexed hop,
+// or a directive that names the hop's own record digest in hex (C0054).
 // Terminal records remain effective: terminal only means the cascade has evidence.
 func (r *Repo) RecordDigestUnderRevocationDirective(ctx context.Context, tenantID string, recordDigest []byte) (bool, error) {
 	var active bool
@@ -906,7 +907,8 @@ func (r *Repo) RecordDigestUnderRevocationDirective(ctx context.Context, tenantI
 			             UNION
 			             SELECT tenant_id, subject_id FROM agent_revocation_pending) d
 			         ON d.tenant_id = r.tenant_id
-			        AND d.subject_id IN (r.delegator_id, r.delegate_id)
+			        AND (d.subject_id IN (r.delegator_id, r.delegate_id)
+			             OR lower(d.subject_id) = encode(r.record_digest, 'hex'))
 			      WHERE r.tenant_id = current_setting('trstctl.tenant_id')::uuid
 			        AND r.record_digest = $1
 			 )`, recordDigest).Scan(&active)
