@@ -1,8 +1,14 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
 import * as axeMatchers from "vitest-axe/matchers";
 import { expect } from "vitest";
 
 expect.extend(axeMatchers);
+
+// A page's first render can take over a second on a loaded CI runner with
+// coverage instrumentation. findBy and waitFor keep polling for up to five
+// seconds; what they assert is unchanged.
+configure({ asyncUtilTimeout: 5_000 });
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
