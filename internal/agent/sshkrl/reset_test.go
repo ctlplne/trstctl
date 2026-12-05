@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+//go:build !windows
+
+// These tests install lists through Apply, whose atomic update needs Unix
+// file locking; on Windows Apply refuses (see install_windows_test.go).
+
 package sshkrl
 
 import (
