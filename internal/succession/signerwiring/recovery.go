@@ -157,8 +157,13 @@ func (p *ProductionMinter) MintRecovery(_ context.Context, req signing.RecoveryM
 		return nil, errors.New("recovery commitment has invalid tenant, epoch, type or policy")
 	}
 	// Recovery policy's trust root is an operator-configured offline authority,
-	// distinct from the signer's PCAS genesis root. The control-plane policy
-	// check binds this key to the identity before invoking the signer.
+	// distinct from the signer's PCAS genesis root. The control plane's policy
+	// check binds it to the identity, but the control plane is the peer asking
+	// for the mint: the signer accepts the root only when its own operator
+	// pinned it in the custody directory (C0514).
+	if err := p.pinnedRecoveryRoot(req.TrustRootPublicDER); err != nil {
+		return nil, err
+	}
 	// A successor prepared by this signer waits under the recovery handle; one
 	// an earlier signer prepared sits at the epoch handle already.
 	epochHandle := succession.TenantKeyHandle(fields.TenantID, fields.IdentityID, fields.Epoch)

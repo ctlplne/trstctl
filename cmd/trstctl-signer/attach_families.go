@@ -187,6 +187,7 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 		SignerID: "trstctl-signer", FloorDir: floorDir, JournalWrapper: wrapper, Delegation: delegationConstraint,
 		BreakGlassAuthorityPubDER: breakGlassPub, DualControlAuthorityPubDER: dualControlPub,
 		OnRecoveryAttestationKey: printRecoveryAttestationKey,
+		RecoveryRoots:            func() ([][]byte, error) { return signerwiring.LoadRecoveryRoots(floorDir) },
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trstctl-signer: build PCAS minter: %v\n", err)

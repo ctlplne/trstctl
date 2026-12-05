@@ -399,6 +399,29 @@ from the original verified chain as a separate, independently pinned public
 entry; it may differ from the recovery root. Keep these roots distinct in the
 operator record.
 
+**Pin the recovery root on the signer host.** The isolated signer mints a
+recovery record only under a recovery root its own operator pinned. Copy the
+root's public `keygen` output into the signer's custody directory (the
+directory `--keystore` names) as `pcas-recovery-roots.json`:
+
+```sh
+install -m 0600 recovery-root.pub.json /data/signer/keys/pcas-recovery-roots.json
+# several roots: one keygen document after another
+cat tenant-a-root.pub.json tenant-b-root.pub.json > pcas-recovery-roots.json
+```
+
+The file holds one or more `{ "ID", "PubDER" }` documents, one after another or
+in a JSON array. The signer reads it at each recovery mint, so a new root takes
+effect without a restart. With no file, or for a root the file does not list,
+the signer refuses the mint with "the request's trust root is not pinned in the
+signer custody directory" and the recovery request fails; pin the root, then
+submit the request again. The tenant policy on the control plane names the same
+root, but the control plane is the party asking for the mint, so its copy alone
+is not enough: someone who took over the control plane could otherwise name a
+root of their own. After you replace a policy's root, add the new root to this
+file before the next recovery. A file that does not parse refuses every
+recovery mint until it is fixed.
+
 Every custodian also pins the **signer's recovery attestation key**. The
 isolated signer creates this key in its own custody and prints it each time it
 starts, on the signer host's own log:

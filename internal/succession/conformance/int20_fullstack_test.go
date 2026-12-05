@@ -992,6 +992,27 @@ func (st *int20Stack) recoveryMint(t *testing.T) {
 		t.Fatalf("unsupported isolated-signer Ed25519 preparation = %v, want admission refusal", err)
 	}
 	rawAuth := mustJSON(t, auth)
+	// C0514: the control plane holds the recovery policy and names its root in
+	// the mint request, but the isolated signer mints only under a root its own
+	// operator pinned in the custody directory. Asked directly, over the real
+	// signer boundary, it refuses the same authorization before the pin.
+	unpinnedFields := mustJSON(t, succession.CommitmentFields{
+		TenantID: st.tenantID, IdentityID: id, Epoch: 1, PredecessorEpoch: 0, DeploymentScope: "spiffe://int20.example",
+		CommitmentVersion: 2, RecordType: succession.RecordType("recovery"), PolicyRef: "pcas:recovery:c0514",
+		HashAlg: succession.HashAlgSHA256,
+	})
+	if _, err := st.signer.MintRecovery(st.ctx, signing.RecoveryMintRequest{
+		CommitmentFieldsJSON: unpinnedFields, AuthorizationJSON: rawAuth, TrustRootPublicDER: trustRoot.Public().DER,
+	}); err == nil || !strings.Contains(err.Error(), "not pinned in the signer custody directory") {
+		t.Fatalf("recovery mint under a root the signer did not pin = %v, want refusal", err)
+	}
+	pinned, err := json.Marshal(recovery.Approver{ID: "int20-recovery-root", PubDER: trustRoot.Public().DER})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(st.keyDir, signerwiring.RecoveryRootsFile), pinned, 0o600); err != nil {
+		t.Fatalf("pin recovery root in the signer custody dir: %v", err)
+	}
 	accepted, err := st.svc.RequestRecovery(st.ctx, st.tenantID, succapi.RecoveryRequest{
 		IdentityID: id, DeploymentScope: "spiffe://int20.example", TargetAlgorithm: string(successor.Algorithm()),
 		SuccessorHandle: successorHandle, PredecessorEpoch: 0, Epoch: 1,

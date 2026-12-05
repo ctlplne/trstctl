@@ -58,6 +58,11 @@ type Config struct {
 	// succession. Without this key it refuses all succession mints, including
 	// tokens a control-plane peer supplies, rather than trusting that peer.
 	DualControlAuthorityPubDER []byte
+	// RecoveryRoots returns the recovery trust roots the signer's operator
+	// pinned (LoadRecoveryRoots over the custody directory). The signer mints a
+	// recovery record only under one of them; the request's own copy of the
+	// root is compared, never trusted. Unset refuses every recovery mint.
+	RecoveryRoots func() ([][]byte, error)
 }
 
 type unavailableDualControl struct{}
@@ -142,7 +147,7 @@ func NewProductionMinter(cfg Config) (*ProductionMinter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ProductionMinter{Minter: m, onRecoveryAttestationKey: cfg.OnRecoveryAttestationKey}, nil
+	return &ProductionMinter{Minter: m, onRecoveryAttestationKey: cfg.OnRecoveryAttestationKey, recoveryRoots: cfg.RecoveryRoots}, nil
 }
 
 // ProductionMinter is a succession minter for attachment to the isolated signer. It
@@ -158,6 +163,7 @@ type ProductionMinter struct {
 	// signer's custody is bound.
 	onRecoveryAttestationKey func(crypto.PublicKey)
 	kem                      signing.KEMCustody
+	recoveryRoots            func() ([][]byte, error)
 }
 
 // UseSignerCustody binds the signer's key custody into this minter: predecessor
