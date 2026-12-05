@@ -84,6 +84,23 @@ func TestEventProtectionFullRestoreContinuesBeyondOriginalOffboardPosition(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Another session holds the neighbor's event-protection lock in short
+	// bursts while the tail starts and the late event is appended, as an append
+	// or a custody check does in a served process. The tail waits a busy lock
+	// out; it must not stop on one.
+	contention := make(chan struct{})
+	go func() {
+		defer close(contention)
+		for i := 0; i < 12 && tailCtx.Err() == nil; i++ {
+			_ = restored.WithTenantEventProtection(tailCtx, info.Neighbor, func(context.Context) error {
+				time.Sleep(150 * time.Millisecond)
+				return nil
+			})
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	defer func() { cancel(); <-contention }()
+	time.Sleep(30 * time.Millisecond)
 	late, err := log.Append(t.Context(), events.Event{Type: projections.EventOwnerCreated, TenantID: info.Neighbor, Data: wire})
 	if err != nil {
 		t.Fatal(err)

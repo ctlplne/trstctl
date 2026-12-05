@@ -4,8 +4,12 @@ package projections
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // WithEventProtectionErasurePlanner supplies current independently verified
@@ -34,9 +38,31 @@ func (p *Projector) withErasedHistory(ctx context.Context, log *events.Log, visi
 	if planner.Policy.Log != log {
 		return eventprivacy.ErrSource
 	}
-	return planner.WithPlan(ctx, func(read context.Context, plan *eventprivacy.ErasurePlan) error {
-		return visit(context.WithValue(read, projectionErasureKey{}, projectionErasureView{log: log, plan: plan}))
-	})
+	// Building the plan takes each tenant's event-protection lock for a moment.
+	// An append or a custody check holding one is waited out, as the tail waits
+	// out a busy store step; a busy store is not a reason to stop a tail, a
+	// catch-up or a rebuild before it has read anything. Once the visit has
+	// started, its error is returned as it is: the visit is not repeated.
+	wait := 20 * time.Millisecond
+	deadline := time.Now().Add(tailBusyBudget)
+	for {
+		entered := false
+		err := planner.WithPlan(ctx, func(read context.Context, plan *eventprivacy.ErasurePlan) error {
+			entered = true
+			return visit(context.WithValue(read, projectionErasureKey{}, projectionErasureView{log: log, plan: plan}))
+		})
+		if err == nil || entered || !errors.Is(err, store.ErrDatastoreBusy) || !time.Now().Before(deadline) {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+		wait = min(2*wait, 500*time.Millisecond)
+	}
 }
 
 func projectionHistoryHead(ctx context.Context, log *events.Log) (uint64, error) {
