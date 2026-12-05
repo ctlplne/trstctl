@@ -103,6 +103,13 @@ type FederationWorker interface {
 	Close() error
 }
 
+// FederationStallReporter is implemented by a federation worker that can say
+// how many peers cannot import past an event right now, and how many of those
+// have been stuck longer than the recovery point objective (C0428).
+type FederationStallReporter interface {
+	StallCounts() (stalled, rpoBreached int)
+}
+
 // FederationCheckpointStore is the core checkpoint seam federation consumes.
 // store.Store implements it, but the worker construction remains outside core.
 type FederationCheckpointStore interface {
@@ -4230,12 +4237,38 @@ func (s *Server) runProjectionTailOnce(ctx context.Context) error {
 	}
 }
 
+const federationStallSampleInterval = 15 * time.Second
+
+// sampleFederationStalls publishes the worker's stalled-peer counts so a peer
+// whose import has stopped is an alertable signal, not only a log line (C0428).
+func (s *Server) sampleFederationStalls(ctx context.Context, reporter FederationStallReporter, every time.Duration) {
+	stalled := s.registry.Gauge("trstctl_federation_peers_stalled",
+		"Federation peers whose import cannot move past a source event right now.")
+	breached := s.registry.Gauge("trstctl_federation_peers_rpo_breached",
+		"Stalled federation peers whose stall has outlasted the configured recovery point objective.")
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		n, late := reporter.StallCounts()
+		stalled.Set(float64(n))
+		breached.Set(float64(late))
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // RunFederation imports configured peer event logs into the local log and projects
 // them until ctx is canceled. It is a leader-only worker under Run, so one replica
 // owns peer imports while all replicas can serve the replicated read model.
 func (s *Server) RunFederation(ctx context.Context) {
 	if s.federation == nil {
 		return
+	}
+	if reporter, ok := s.federation.(FederationStallReporter); ok && s.registry != nil {
+		go s.sampleFederationStalls(ctx, reporter, federationStallSampleInterval)
 	}
 	for {
 		if ctx.Err() != nil {

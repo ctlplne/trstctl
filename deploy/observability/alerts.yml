@@ -680,6 +680,15 @@ groups:
           summary: "trstctl audit retention has not succeeded recently"
           description: "A deployment with active retention has not completed a successful retention sweep for more than 25 hours. See docs/observability.md."
 
+      - alert: TrstctlFederationPeerStalled
+        expr: trstctl_federation_peers_rpo_breached > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "trstctl federation peer import is stalled past the RPO"
+          description: "At least one federation peer cannot import past a source event and has been stuck longer than the configured recovery point objective, so this cluster is missing that peer's later events. The server log names the peer, the source sequence and the cause (sealed_event means the source stores the event under a tenant event-protection key this cluster cannot open). See docs/observability.md."
+
   - name: trstctl-fleet-health
     rules:
       - alert: TrstctlAgentEnrollmentFailures

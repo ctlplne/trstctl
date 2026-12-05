@@ -104,6 +104,19 @@ func (w *Worker) Stalls() []PeerStall {
 	return out
 }
 
+// StallCounts implements server.FederationStallReporter: the number of
+// stalled peers and how many of them have outlasted the recovery point
+// objective (C0428).
+func (w *Worker) StallCounts() (stalled, rpoBreached int) {
+	for _, stall := range w.Stalls() {
+		stalled++
+		if stall.RPOBreached {
+			rpoBreached++
+		}
+	}
+	return stalled, rpoBreached
+}
+
 // noteStall records a failed pass. It logs at error level when the stall is
 // new and when it first outlasts the recovery point objective, not on every
 // retry.

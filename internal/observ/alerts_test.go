@@ -82,6 +82,9 @@ func TestAlertRulesReferenceRealMetrics(t *testing.T) {
 		"Age of the oldest live credential redemption. Past the maximum claim lease this means an attempt is stuck holding material.").Set(1200)
 	reg.CounterVec("trstctl_agent_credential_redemptions_refused_total",
 		"Credential redemptions refused, by closed-set reason.", []string{"reason"}).WithLabelValues("redemption_replayed").Inc()
+	// The served sampler is covered by the server's C0428 test; model its series
+	// here beside the other alert inputs.
+	reg.Gauge("trstctl_federation_peers_rpo_breached", "Stalled federation peers whose stall has outlasted the configured recovery point objective.").Set(1)
 	reg.Gauge("trstctl_agents_total", "Total agents currently known to the control plane.").Set(10)
 	reg.Gauge("trstctl_agents_stale_total", "Agents whose last heartbeat is older than two heartbeat intervals.").Set(1)
 	reg.Gauge("trstctl_agents_clock_skewed_total", "Agents whose newest heartbeat carried a clock reading further from the control plane's than agent_channel.clock_skew_warning.").Set(1)
