@@ -690,6 +690,58 @@ func TestComposeSignerIsSeparateService(t *testing.T) {
 	}
 }
 
+// C0204: the signer never reads a key file from the control plane's data
+// volume. A pre-migration audit PEM is imported only through the explicit
+// one-time override, read-only, from a file the operator names.
+func TestComposeSignerNeverImportsFromTheControlPlaneDataVolume(t *testing.T) {
+	var cf composeFile
+	if err := yaml.Unmarshal([]byte(readArtifact(t, "docker-compose.yml")), &cf); err != nil {
+		t.Fatalf("docker-compose.yml is not valid YAML: %v", err)
+	}
+	signer := cf.Services["signer"]
+	for _, arg := range nodeToStrings(signer.Command) {
+		if strings.HasPrefix(arg, "--legacy-audit-key") {
+			t.Errorf("signer command imports a legacy audit key by default: %q", arg)
+		}
+	}
+	if hasComposeVolume(signer.Volumes, "trstctldata") {
+		t.Errorf("signer volumes %v mount the control plane's data volume", signer.Volumes)
+	}
+
+	var override struct {
+		Services map[string]struct {
+			Command yaml.Node `yaml:"command"`
+			Volumes []struct {
+				Type     string `yaml:"type"`
+				Source   string `yaml:"source"`
+				Target   string `yaml:"target"`
+				ReadOnly bool   `yaml:"read_only"`
+			} `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(readArtifact(t, "docker-compose.legacy-audit-key.yml")), &override); err != nil {
+		t.Fatalf("docker-compose.legacy-audit-key.yml is not valid YAML: %v", err)
+	}
+	if len(override.Services) != 1 {
+		t.Fatalf("legacy audit override touches services %v, want the signer only", override.Services)
+	}
+	ov := override.Services["signer"]
+	const target = "/run/trstctl-legacy-audit/signing-key.pem"
+	if !containsStr(nodeToStrings(ov.Command), "--legacy-audit-key="+target) {
+		t.Errorf("override command %v does not import from %s", nodeToStrings(ov.Command), target)
+	}
+	base := nodeToStrings(signer.Command)
+	for _, arg := range base {
+		if !containsStr(nodeToStrings(ov.Command), arg) {
+			t.Errorf("override command drops the base signer argument %q", arg)
+		}
+	}
+	if len(ov.Volumes) != 1 || ov.Volumes[0].Type != "bind" || ov.Volumes[0].Target != target || !ov.Volumes[0].ReadOnly ||
+		!strings.HasPrefix(ov.Volumes[0].Source, "${TRSTCTL_LEGACY_AUDIT_KEY_FILE:?") {
+		t.Errorf("override volumes %+v, want one read-only bind of $TRSTCTL_LEGACY_AUDIT_KEY_FILE at %s", ov.Volumes, target)
+	}
+}
+
 // nodeToStrings flattens a compose command/test field, which YAML may model as a
 // single string or a sequence of strings, into a string slice.
 func nodeToStrings(n yaml.Node) []string {

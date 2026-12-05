@@ -1,0 +1,33 @@
+# One-time import of a pre-migration audit signing PEM into the signer (C0204).
+#
+# Deployments created before the audit key moved into the signer kept a
+# plaintext PEM at data/audit/signing-key.pem on the control plane's volume. The
+# control plane refuses to start while that file is there. To import it:
+#
+#   1. Copy the PEM out of the control plane's volume to a host file the
+#      signer's user can read and no one else can write
+#      (chown 65532:65532 FILE && chmod 400 FILE), then delete the copy on the
+#      volume.
+#   2. Start once with this override:
+#        TRSTCTL_LEGACY_AUDIT_KEY_FILE=/path/to/signing-key.pem \
+#          docker compose -f docker-compose.yml -f docker-compose.legacy-audit-key.yml up -d
+#   3. After the signer logs the import, restart without this file and delete
+#      the host copy.
+#
+# The PEM is bind-mounted read-only into the signer only. The control plane's
+# data volume is never mounted into the signer, so nothing the control plane can
+# write becomes the signer's audit key. The signer refuses a group- or
+# other-writable or symlinked file.
+services:
+  signer:
+    command: !override
+      - "--socket=/run/trstctl/signer.sock"
+      - "--keystore=/data/signer/keys"
+      - "--kek=/data/secrets/kek.bin"
+      - "--auth-secret=/data/secrets/sign-auth.bin"
+      - "--legacy-audit-key=/run/trstctl-legacy-audit/signing-key.pem"
+    volumes:
+      - type: bind
+        source: ${TRSTCTL_LEGACY_AUDIT_KEY_FILE:?set TRSTCTL_LEGACY_AUDIT_KEY_FILE to the host path of the legacy audit PEM}
+        target: /run/trstctl-legacy-audit/signing-key.pem
+        read_only: true

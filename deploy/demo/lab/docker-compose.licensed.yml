@@ -42,7 +42,6 @@ services:
       - "--keystore=/data/signer/keys"
       - "--kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
-      - "--legacy-audit-key=/data/audit/signing-key.pem"
       - "--license=/lab-runtime/license.json"
       - "--license-deployment-id=${TRSTCTL_LAB_LICENSE_DEPLOYMENT_ID:-partner-lab}"
       - "--license-environment=${TRSTCTL_LAB_LICENSE_ENVIRONMENT:-non_production}"

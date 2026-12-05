@@ -138,7 +138,6 @@ services:
       - "--keystore=/data/signer/keys"
       - "--kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
-      - "--legacy-audit-key=/data/audit/signing-key.pem"
       - "--license=/etc/trstctl/demo-provider-license.json"
       - "--license-deployment-id=trstctl-local-demo"
       - "--license-environment=non_production"
@@ -148,7 +147,6 @@ services:
       - signerkeys:/data/signer
       - secrets:/data/secrets
       - managedkeys:/demo-managed-keys:ro
-      - trstctldata:/data
 
   trstctl:
     build:

@@ -700,7 +700,6 @@ func TestDemoSeedCustodyGuardMutatesEverySharedAuthorityAUD68(t *testing.T) {
 		"--socket=/run/trstctl/signer.sock",
 		"--kek=/data/secrets/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
-		"--legacy-audit-key=/data/audit/signing-key.pem",
 	} {
 		command := command
 		t.Run("signer-command/"+command, func(t *testing.T) {
@@ -742,7 +741,6 @@ func TestDemoSignerCustodyGuardRejectsDuplicateFlagsAndKeyMountDriftAUD68(t *tes
 		"--socket=/run/trstctl/signer.sock",
 		"--kek=/data/secrets/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
-		"--legacy-audit-key=/data/audit/signing-key.pem",
 	} {
 		command := command
 		t.Run("duplicate/"+command, func(t *testing.T) {
@@ -806,6 +804,26 @@ func TestDemoSignerCustodyGuardRejectsDuplicateFlagsAndKeyMountDriftAUD68(t *tes
 		err := validateDemoSeedCustody(cf)
 		if err == nil || !strings.Contains(err.Error(), "exact signer custody mount allowlist") {
 			t.Fatalf("custody guard error=%v, want wrong signerkeys target refusal", err)
+		}
+	})
+	t.Run("control data volume in the signer", func(t *testing.T) {
+		cf := parseCompose(t)
+		signer := cf.Services["signer"]
+		signer.Volumes = append(signer.Volumes, "trstctldata:/data")
+		cf.Services["signer"] = signer
+		err := validateDemoSeedCustody(cf)
+		if err == nil || !strings.Contains(err.Error(), "exact signer custody mount allowlist") {
+			t.Fatalf("custody guard error=%v, want the control-plane data volume refused in the signer", err)
+		}
+	})
+	t.Run("legacy audit import flag", func(t *testing.T) {
+		cf := parseCompose(t)
+		signer := cf.Services["signer"]
+		signer.Command = append(signer.Command, "--legacy-audit-key=/data/audit/signing-key.pem")
+		cf.Services["signer"] = signer
+		err := validateDemoSeedCustody(cf)
+		if err == nil || !strings.Contains(err.Error(), "exact signer command") {
+			t.Fatalf("custody guard error=%v, want the legacy audit import refused", err)
 		}
 	})
 	t.Run("control signerkeys", func(t *testing.T) {
@@ -1528,7 +1546,6 @@ func validateDemoSeedCustody(cf composeFile) error {
 		"--keystore=/data/signer/keys",
 		"--kek=/data/secrets/kek.bin",
 		"--auth-secret=/data/secrets/sign-auth.bin",
-		"--legacy-audit-key=/data/audit/signing-key.pem",
 		"--license=/etc/trstctl/demo-provider-license.json",
 		"--license-deployment-id=trstctl-local-demo",
 		"--license-environment=non_production",
@@ -1581,8 +1598,10 @@ func validateDemoSeedCustody(cf composeFile) error {
 		"signerkeys:/data/signer",
 		"secrets:/data/secrets",
 		"managedkeys:/demo-managed-keys:ro",
-		"trstctldata:/data",
 	}
+	// The control plane's data volume never reaches the signer: a PEM the
+	// control plane could plant there must not become the signer's audit key
+	// (C0204).
 	if !sameStringSet(signer.Volumes, wantSignerVolumes) {
 		return fmt.Errorf("demo custody: signer volumes=%v, want exact signer custody mount allowlist %v", signer.Volumes, wantSignerVolumes)
 	}

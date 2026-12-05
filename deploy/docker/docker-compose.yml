@@ -131,12 +131,13 @@ services:
       - "--keystore=/data/signer/keys"
       - "--kek=/data/secrets/kek.bin"
       - "--auth-secret=/data/secrets/sign-auth.bin"
-      - "--legacy-audit-key=/data/audit/signing-key.pem"
     volumes:
       - signersock:/run/trstctl   # UDS shared with the control plane
       - signerkeys:/data/signer   # sealed CA-key custody (survives restart)
       - secrets:/data/secrets     # the deployment KEK (shared with the control plane)
-      - trstctldata:/data         # one-time legacy audit PEM migration; signer deletes it after sealing
+      # The control plane's data volume is never mounted here: a PEM it could
+      # plant must not become the signer's audit key. A pre-migration audit PEM is
+      # imported once through docker-compose.legacy-audit-key.yml (C0204).
 
   trstctl:
     build:
