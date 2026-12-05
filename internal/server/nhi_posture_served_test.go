@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/config"
@@ -288,7 +289,12 @@ func TestServedNHIPolicyComplianceCAPGOV03EndToEnd(t *testing.T) {
 // the public API detects stale, unused, orphaned, and dormant NHIs from managed
 // and discovered inventory evidence without treating fresh active NHIs as gaps.
 func TestServedNHIStaleDormantCAPPOST02EndToEnd(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	// The summary counts every analyzable credential in the tenant, so the
+	// test owns a tenant of its own: in a shared test process another test's
+	// credential in the fixed tenant made it count 6 instead of 5.
+	h := newServedHarness(t, config.Protocols{})
+	h.tenant = uuid.NewString()
+	registerServedTenant(t, h, "NHI stale posture tenant")
 	tok := seedScopedToken(t, h.store, h.tenant, "nhi:read")
 	ctx := context.Background()
 	now := time.Now().UTC()

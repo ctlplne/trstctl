@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -120,6 +122,10 @@ func (b *v3SyncBuffer) String() string {
 func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing.T) {
 	ctx := context.Background()
 	const tenantB = "b3b3b3b3-0000-4000-8000-0000000000b3"
+	// Tenant A is the test's own: the migration rewraps every sealed row of the
+	// tenant, and in a shared test database the fixed tenant also holds other
+	// tests' rows sealed under their own keys ("seal: decrypt failed").
+	tenantA := uuid.NewString()
 
 	logs := &v3SyncBuffer{}
 	previous := slog.Default()
@@ -156,7 +162,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 	}
 	providers, err := dynamicSecretProvidersFromConfig(ctx,
 		[]config.DynamicSecretProviderConfig{
-			provider(servedTestTenant, "orders-api"), provider(servedTestTenant, "orders-api-rot"), provider(tenantB, "orders-api"),
+			provider(tenantA, "orders-api"), provider(tenantA, "orders-api-rot"), provider(tenantB, "orders-api"),
 		}, nil, serverTestPrincipalKEK(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +219,7 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 		d.TenantKeyDomainTenants = []string{"*"}
 		d.IdempotencyResultProtector = protector
 	})
+	h.tenant = tenantA
 	registerServedTenant(t, h, "V3 LI-4-L3 tenant A")
 	registerServedTenantID(t, h, tenantB, "V3 LI-4-L3 tenant B")
 	tokA := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write", "keys:read", "keys:write")
