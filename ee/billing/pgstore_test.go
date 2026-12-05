@@ -91,6 +91,10 @@ func newBillingStoreOn(t *testing.T, dbName string) (*billing.PGStore, *corestor
 		t.Fatalf("core store open: %v", err)
 	}
 	t.Cleanup(cs.Close)
+	// A test that installs metering leaves the process-wide recorder and quota
+	// checker pointing at this store. Certificate recording consults the quota
+	// checker (C0206), so a later test must not inherit one whose pool is closed.
+	t.Cleanup(func() { usage.SetRecorder(nil); usage.SetQuotaChecker(nil) })
 	if err := cs.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
