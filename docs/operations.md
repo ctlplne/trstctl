@@ -383,6 +383,12 @@ completes it. Retry with backoff and narrow the requested time window
 where the endpoint supports one. The in-flight budget is local to each replica;
 the PostgreSQL rate bucket above remains the deployment-wide request budget.
 
+A write whose event keeps losing the event log's ingress fence to concurrent
+writers is retried inside the control plane; only if every bounded attempt is
+lost does it return `503` with `Retry-After: 1` and code
+`event_log_contended`. Nothing was recorded, so retrying with the same
+`Idempotency-Key` is safe.
+
 ## Graceful drain on shutdown
 
 On `SIGTERM` the control plane drains **without losing in-flight work**: it stops

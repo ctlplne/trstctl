@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -711,42 +712,7 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 		return Event{}, err
 	}
 	if l.appendAdmission != nil {
-		producerDigest, err := appendProducerDigest(e, explicitTime)
-		if err != nil {
-			return Event{}, err
-		}
-		producerScope := &ingressProducerScope{digest: producerDigest, explicitTime: explicitTime, history: l}
-		producerScope.active = true
-		defer func() {
-			producerScope.mu.Lock()
-			producerScope.active = false
-			producerScope.mu.Unlock()
-			producerScope.historyCalls.Wait()
-			secret.Wipe(producerDigest)
-		}()
-		var callbackMu sync.Mutex
-		var callbackInFlight sync.WaitGroup
-		callbackActive, callbackUsed := true, false
-		defer func() {
-			callbackMu.Lock()
-			callbackActive = false
-			callbackMu.Unlock()
-			callbackInFlight.Wait()
-		}()
-		return l.appendAdmission(context.WithValue(ctx, ingressProducerContextKey{}, producerScope), e, func(admitted context.Context) (Event, error) {
-			callbackMu.Lock()
-			if !callbackActive || callbackUsed {
-				callbackMu.Unlock()
-				return Event{}, ErrAppendAdmissionUnavailable
-			}
-			callbackUsed = true
-			callbackInFlight.Add(1)
-			callbackMu.Unlock()
-			defer callbackInFlight.Done()
-			return l.withAppendGrant(admitted, e, explicitTime, func(granted context.Context) (Event, error) {
-				return l.appendWithEventProtection(granted, e, explicitTime)
-			})
-		})
+		return l.admitAppendRetryingIngressFence(ctx, e, explicitTime)
 	}
 	if l.requiredAppendAdmission || !l.fixtureAppendAdmission {
 		return Event{}, ErrAppendAdmissionUnavailable
@@ -756,6 +722,77 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 	}
 	return l.withAppendGrant(ctx, e, explicitTime, func(granted context.Context) (Event, error) {
 		return l.appendWithEventProtection(granted, e, explicitTime)
+	})
+}
+
+// ingressFenceAttempts bounds how often Append re-runs an admission that lost
+// its own stream-head fence. The production ingress stages an ordinary core
+// event against the observed stream head and publishes with an expected last
+// sequence, so any concurrent append elsewhere in the deployment refuses it
+// before the broker stores it and rolls the staged transaction back. Nothing
+// was published, so a fresh admission with the same event ID is safe.
+const ingressFenceAttempts = 16
+
+// admitAppendRetryingIngressFence retries only the ingress's own fence. A
+// caller that conditioned the append on a position it observed
+// (AppendAtSubjectPosition, AppendAtStreamPosition) still gets
+// ErrAppendPositionChanged at once: its observation is stale.
+func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime bool) (Event, error) {
+	_, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
+	_, streamFenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
+	for attempt := 1; ; attempt++ {
+		out, err := l.admitAppend(ctx, e, explicitTime)
+		if err == nil || subjectFenced || streamFenced || attempt >= ingressFenceAttempts ||
+			!errors.Is(err, ErrAppendPositionChanged) {
+			return out, err
+		}
+		wait := time.Duration(attempt)*2*time.Millisecond + rand.N(5*time.Millisecond) // #nosec G404 -- retry backoff jitter, not a security decision (CWE-338)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Event{}, err
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *Log) admitAppend(ctx context.Context, e Event, explicitTime bool) (Event, error) {
+	producerDigest, err := appendProducerDigest(e, explicitTime)
+	if err != nil {
+		return Event{}, err
+	}
+	producerScope := &ingressProducerScope{digest: producerDigest, explicitTime: explicitTime, history: l}
+	producerScope.active = true
+	defer func() {
+		producerScope.mu.Lock()
+		producerScope.active = false
+		producerScope.mu.Unlock()
+		producerScope.historyCalls.Wait()
+		secret.Wipe(producerDigest)
+	}()
+	var callbackMu sync.Mutex
+	var callbackInFlight sync.WaitGroup
+	callbackActive, callbackUsed := true, false
+	defer func() {
+		callbackMu.Lock()
+		callbackActive = false
+		callbackMu.Unlock()
+		callbackInFlight.Wait()
+	}()
+	return l.appendAdmission(context.WithValue(ctx, ingressProducerContextKey{}, producerScope), e, func(admitted context.Context) (Event, error) {
+		callbackMu.Lock()
+		if !callbackActive || callbackUsed {
+			callbackMu.Unlock()
+			return Event{}, ErrAppendAdmissionUnavailable
+		}
+		callbackUsed = true
+		callbackInFlight.Add(1)
+		callbackMu.Unlock()
+		defer callbackInFlight.Done()
+		return l.withAppendGrant(admitted, e, explicitTime, func(granted context.Context) (Event, error) {
+			return l.appendWithEventProtection(granted, e, explicitTime)
+		})
 	})
 }
 

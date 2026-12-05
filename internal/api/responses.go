@@ -105,6 +105,13 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrResourceAdmissionBusy):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "resource creation is in progress; retry the same request"))
+	case errors.Is(err, events.ErrAppendPositionChanged):
+		// The event log kept advancing past the change's fence through every
+		// bounded retry. Nothing was recorded; the caller retries.
+		w.Header().Set("Retry-After", "1")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the event log advanced while this change was being recorded; retry the request (a change with the same Idempotency-Key)").
+			WithExtension("code", "event_log_contended"))
 	case errors.As(err, &nameHeld), errors.As(err, &scopeHeld):
 		// LS-1: a name another of the tenant's objects holds, or a routing
 		// scope another of its policies routes, is refused before anything
