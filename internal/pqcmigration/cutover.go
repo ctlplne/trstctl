@@ -186,8 +186,11 @@ func (w *CutoverReleaseWorker) ReleaseOnce(ctx context.Context) (int, error) {
 func (w *CutoverReleaseWorker) release(ctx context.Context, cutover HeldCutover, acks []retirement.SignedAck) (bool, error) {
 	reissue := cutover.Reissue
 	policy, ok, err := w.acknowledgmentPolicy(ctx, cutover.TenantID, reissue.IdentityID)
-	if err != nil || !ok {
+	if err != nil {
 		return false, err
+	}
+	if !ok {
+		return false, w.recallUnreleased(ctx, cutover)
 	}
 	roster, err := retirement.DecodeRoster(policy.RosterJSON)
 	if err != nil {
@@ -201,7 +204,7 @@ func (w *CutoverReleaseWorker) release(ctx context.Context, cutover HeldCutover,
 		retirement.Target{TenantID: cutover.TenantID, IdentityID: reissue.IdentityID, Epoch: policy.PredecessorEpoch},
 		roster, retirement.QuorumPolicy{Threshold: policy.Threshold, ValidityWindow: window}, w.now())
 	if !quorum.Met {
-		return false, nil
+		return false, w.recallUnreleased(ctx, cutover)
 	}
 	parties := make([]string, 0, len(quorum.Satisfying))
 	for _, ack := range quorum.Satisfying {
@@ -222,12 +225,29 @@ func (w *CutoverReleaseWorker) release(ctx context.Context, cutover HeldCutover,
 	if err != nil {
 		return false, err
 	}
-	id := uuid.NewSHA1(cutoverReleaseNamespace, []byte(cutover.TenantID+"\x00"+reissue.RunID+"\x00"+reissue.AssetID)).String()
+	id := cutoverReleaseEventID(cutover)
 	ev, err := w.log.Append(ctx, events.Event{ID: id, Type: EventCertificateCutoverReleased, TenantID: cutover.TenantID, Data: data})
 	if err != nil {
 		return false, err
 	}
 	return true, w.progress.Apply(ctx, ev)
+}
+
+func cutoverReleaseEventID(cutover HeldCutover) string {
+	return uuid.NewSHA1(cutoverReleaseNamespace,
+		[]byte(cutover.TenantID+"\x00"+cutover.Reissue.RunID+"\x00"+cutover.Reissue.AssetID)).String()
+}
+
+// recallUnreleased withdraws a host job for a cutover that is still held. A
+// binary from before N0045 queued held cutovers from the migration start
+// event; this pass recalls such a job before a host runs it. A release this
+// replica has not projected yet is recognized by its event and left alone.
+func (w *CutoverReleaseWorker) recallUnreleased(ctx context.Context, cutover HeldCutover) error {
+	if _, released, err := w.log.TenantMetadataByID(ctx, cutover.TenantID, cutoverReleaseEventID(cutover)); err != nil || released {
+		return err
+	}
+	_, err := w.store.RecallHeldHostJob(ctx, cutover.TenantID, hostReissueIdempotencyKey(cutover.Reissue), w.now())
+	return err
 }
 
 // acknowledgmentPolicy is the identity's retirement policy with the highest

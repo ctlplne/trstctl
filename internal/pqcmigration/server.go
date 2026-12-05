@@ -565,11 +565,15 @@ func enqueueHostReissue(ctx context.Context, tx pgx.Tx, outbox *orchestrator.Out
 	}
 	_, err = outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 		TenantID: tenantID, Destination: relay.KindEndpointRenew,
-		IdempotencyKey: "licensed-crypto-migration:" + payload.RunID + ":" + payload.AssetID,
+		IdempotencyKey: hostReissueIdempotencyKey(payload),
 		Payload:        body, EffectLane: store.ConnectorTargetLanePrefix + payload.TargetID,
 		RequiredAgentRole: mtls.AgentRoleHost, RequiredAgentID: payload.RequiredAgentID,
 	})
 	return err
+}
+
+func hostReissueIdempotencyKey(payload pqcMigrationReissuePayload) string {
+	return "licensed-crypto-migration:" + payload.RunID + ":" + payload.AssetID
 }
 
 // Preview and start must agree on whether the exact selected targets can be

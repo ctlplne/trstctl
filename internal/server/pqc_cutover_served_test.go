@@ -169,7 +169,7 @@ func servedHybridToPureCutover(t *testing.T, retiredFirst bool) {
 		}
 		var out []orchestrator.Record
 		for _, row := range rows {
-			if row.Destination == agentrelay.KindEndpointRenew {
+			if row.Destination == agentrelay.KindEndpointRenew && row.Status != store.OutboxStatusCancelled {
 				out = append(out, row)
 			}
 		}
@@ -252,6 +252,32 @@ func servedHybridToPureCutover(t *testing.T, retiredFirst bool) {
 	release(0) // an acknowledgment for another epoch counts for nothing
 	if jobs := renewJobs(); len(jobs) != 0 || findingStatus() != pqcmigration.CertificateFindingAwaitingAcknowledgment {
 		t.Fatal("the cutover left its hold without the quorum")
+	}
+	// N0045: a binary from before the fix queued held cutovers from the start
+	// event. The release pass recalls such a job before a host can claim it,
+	// and the recorded release later queues the cutover under its own key.
+	heldKey := "licensed-crypto-migration:" + started.RunID + ":" + asset.ID
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		_, err := h.srv.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: h.tenant,
+			Destination: agentrelay.KindEndpointRenew, IdempotencyKey: heldKey, Payload: []byte(`{}`),
+			RequiredAgentRole: mtls.AgentRoleHost, RequiredAgentID: agentRowID(h.tenant, h.agent)})
+		return err
+	}); err != nil {
+		t.Fatalf("seed an older binary's held host job: %v", err)
+	}
+	if jobs := renewJobs(); len(jobs) != 1 {
+		t.Fatalf("seeded held host jobs = %d; want 1", len(jobs))
+	}
+	release(0)
+	if jobs := renewJobs(); len(jobs) != 0 {
+		t.Fatalf("the release pass left %d held host jobs queued", len(jobs))
+	}
+	var recalled int
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox
+		  WHERE tenant_id = $1 AND idempotency_key LIKE $2 || ':recalled:%'
+		    AND status = 'cancelled' AND agent_recalled_at IS NOT NULL AND last_error = $3`,
+		h.tenant, heldKey, store.OutboxLastErrorHeldForAcknowledgment).Scan(&recalled); err != nil || recalled != 1 {
+		t.Fatalf("recalled held host jobs = %d (%v); want 1", recalled, err)
 	}
 
 	acknowledge(1)

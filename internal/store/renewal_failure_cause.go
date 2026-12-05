@@ -40,7 +40,7 @@ func renewalCauseForCAClass(class string) string {
 		return RenewalCauseCAFinalize
 	case "external_ca_idempotency_failed":
 		return RenewalCauseCAUnconfirmed
-	case OutboxLastErrorSupersededByRetry, OutboxLastErrorOperatorCancelled:
+	case OutboxLastErrorSupersededByRetry, OutboxLastErrorOperatorCancelled, OutboxLastErrorHeldForAcknowledgment:
 		return RenewalCauseEnded
 	}
 	return RenewalCauseCADidNotIssue
