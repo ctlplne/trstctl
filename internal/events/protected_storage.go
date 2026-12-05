@@ -248,6 +248,10 @@ func sameProtectedActorEncoding(left, right *Actor) bool {
 	return leftErr == nil && rightErr == nil && bytes.Equal(leftWire, rightWire)
 }
 
+// openProtectedBusyBudget bounds how long opening a protected event waits for
+// a writer to release the tenant's protection fence.
+const openProtectedBusyBudget = 5 * time.Second
+
 func (l *Log) openProtectedEvent(ctx context.Context, e Event) (Event, error) {
 	if e.Protection == nil {
 		return e, nil
@@ -263,11 +267,36 @@ func (l *Log) openProtectedEvent(ctx context.Context, e Event) (Event, error) {
 		return Event{}, err
 	}
 	var opened eventprotect.Payload
-	err = l.eventProtection.Keys.WithKey(ctx, eventprotect.KeyRef{TenantID: e.TenantID, ID: e.Protection.KeyID}, func(key seal.KeyWrapper) error {
-		var err error
-		opened, err = eventprotect.Open(key, protectionContext(e), digest, *e.Protection)
-		return err
-	})
+	var deadline time.Time
+	for {
+		err = l.eventProtection.Keys.WithKey(ctx, eventprotect.KeyRef{TenantID: e.TenantID, ID: e.Protection.KeyID}, func(key seal.KeyWrapper) error {
+			var err error
+			opened, err = eventprotect.Open(key, protectionContext(e), digest, *e.Protection)
+			return err
+		})
+		if err == nil || !errors.Is(err, eventprotect.ErrTenantAdmissionInUse) {
+			break
+		}
+		// A writer holds this tenant's protection fence while it publishes,
+		// and a tail reads the event it just published. Opening is a read, so
+		// waiting out that hold is safe; a read must not stop the tail.
+		secret.Wipe(opened.Data)
+		opened = eventprotect.Payload{}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(openProtectedBusyBudget)
+		}
+		if !time.Now().Before(deadline) {
+			err = fmt.Errorf("events: tenant event protection stayed busy for %s: %w", openProtectedBusyBudget, err)
+			break
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Event{}, context.Cause(ctx)
+		case <-timer.C:
+		}
+	}
 	if err != nil {
 		secret.Wipe(opened.Data)
 	}
