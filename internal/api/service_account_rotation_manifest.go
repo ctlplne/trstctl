@@ -182,25 +182,47 @@ func (a *API) manifestHostSource(ctx context.Context, tenantID string, header se
 	if host.Validate(header) != nil {
 		return none, manifestConflict()
 	}
-	saved, err := a.store.GetServiceDependentScan(ctx, tenantID, host.InventoryRunID)
+	// One database digest of the whole scan row decides whether an earlier
+	// proof of this row against the event log still stands.
+	fingerprint, err := a.store.ServiceDependentScanFingerprint(ctx, tenantID, host.InventoryRunID)
 	if err != nil {
 		return none, err
 	}
-	if saved.Report == nil || saved.Status != "complete" || saved.Intent.Binding != host.Binding || saved.ReportDigest != host.InventoryDigest || !saved.Report.ObservedAt.Equal(host.ObservedAt) {
+	proven, ok := a.verifiedScans.get(tenantID, host.InventoryRunID, fingerprint, time.Now())
+	if !ok {
+		saved, err := a.store.GetServiceDependentScan(ctx, tenantID, host.InventoryRunID)
+		if err != nil {
+			return none, err
+		}
+		if saved.Report == nil || saved.Status != "complete" {
+			return none, manifestConflict()
+		}
+		if err := a.validateDependentScanSource(ctx, tenantID, saved); err != nil {
+			return none, err
+		}
+		queued, found, err := a.log.EventByID(ctx, saved.QueuedEventID)
+		if err != nil {
+			return none, err
+		}
+		var native projections.ServiceDependentScanQueued
+		if !found || queued.TenantID != tenantID || queued.Type != projections.EventServiceDependentScanQueued || json.Unmarshal(queued.Data, &native) != nil {
+			return none, manifestConflict()
+		}
+		proven = verifiedScanSource{fingerprint: fingerprint, scan: saved, queuedBinding: native.Intent.Binding, verifiedAt: time.Now()}
+		proven.input = servicedependents.RotationHostInput{Binding: saved.Intent.Binding, Inventory: *saved.Report, InventoryDigest: saved.ReportDigest}
+		if checked, err := proven.input.Prove(); err == nil {
+			proven.input = checked
+		}
+		// Keep the proof only if the row did not change while it was made.
+		if again, err := a.store.ServiceDependentScanFingerprint(ctx, tenantID, host.InventoryRunID); err == nil && again == fingerprint {
+			a.verifiedScans.put(tenantID, proven)
+		}
+	}
+	saved := proven.scan
+	if saved.Report == nil || saved.Status != "complete" || saved.ID != host.InventoryRunID || saved.Intent.Binding != host.Binding || saved.ReportDigest != host.InventoryDigest || !saved.Report.ObservedAt.Equal(host.ObservedAt) || proven.queuedBinding != host.Binding {
 		return none, manifestConflict()
 	}
-	if err := a.validateDependentScanSource(ctx, tenantID, saved); err != nil {
-		return none, err
-	}
-	queued, found, err := a.log.EventByID(ctx, saved.QueuedEventID)
-	if err != nil {
-		return none, err
-	}
-	var native projections.ServiceDependentScanQueued
-	if !found || queued.TenantID != tenantID || queued.Type != projections.EventServiceDependentScanQueued || json.Unmarshal(queued.Data, &native) != nil || native.Intent.Binding != host.Binding {
-		return none, manifestConflict()
-	}
-	return servicedependents.RotationHostInput{Binding: saved.Intent.Binding, Inventory: *saved.Report, InventoryDigest: saved.ReportDigest}, nil
+	return proven.input, nil
 }
 func (a *API) appendManifestSource(ctx context.Context, tenantID, id, kind string, at time.Time, value any) error {
 	raw, err := json.Marshal(value)

@@ -22,7 +22,44 @@ type RotationHostInput struct {
 	Binding         HostBinding
 	Inventory       InventoryReport
 	InventoryDigest string
+	// proven records that Prove checked this exact inventory. It is set only
+	// by Prove and names what was checked, so a step built from the input can
+	// skip repeating a check whose cost grows with the inventory.
+	proven *provenHostInput
 }
+
+type provenHostInput struct {
+	binding HostBinding
+	runID   string
+	digest  string
+}
+
+// Prove checks that the inventory is a complete, valid report of its own scan
+// whose canonical encoding has InventoryDigest, and returns the input marked
+// as proven. A holder must not change a proven input: RotationManifestResolver
+// .Step trusts the mark instead of validating and hashing the inventory again.
+func (in RotationHostInput) Prove() (RotationHostInput, error) {
+	scan, err := NewInventoryIntent(in.Inventory.RunID, in.Binding)
+	if err != nil {
+		return RotationHostInput{}, err
+	}
+	if err := in.Inventory.Validate(scan); err != nil {
+		return RotationHostInput{}, err
+	}
+	raw, err := json.Marshal(in.Inventory)
+	if err != nil || crypto.SHA256Hex(raw) != in.InventoryDigest || !in.Inventory.Complete() {
+		return RotationHostInput{}, errors.New("service dependents: incomplete or rewritten native inventory")
+	}
+	in.proven = &provenHostInput{binding: in.Binding, runID: in.Inventory.RunID, digest: in.InventoryDigest}
+	return in, nil
+}
+
+func (in RotationHostInput) provenFor(host RotationManifestHost) bool {
+	p := in.proven
+	return p != nil && p.binding == in.Binding && p.runID == in.Inventory.RunID && p.digest == in.InventoryDigest &&
+		p.binding == host.Binding && p.runID == host.InventoryRunID && p.digest == host.InventoryDigest
+}
+
 type DependentRef struct {
 	AgentID string `json:"agent_id"`
 	Family  string `json:"family"`

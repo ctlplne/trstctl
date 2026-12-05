@@ -2012,6 +2012,7 @@
 
 ### Fixed
 
+- **A large sealed service-account rotation no longer re-proves a host's inventory for every step (A267).** Each native step decoded the host's whole signed inventory and re-read its queued and observed events, in the API and again in the read model, so a rotation of many dependents on one host could outlast its own 15-minute review window. A step now reuses the inventory proven for an earlier step while a database digest of the whole scan row is unchanged (and, for the event-log proof, for at most one minute). Any change to the row is proven again in full. A 1,536-dependent rotation runs about 1.6 times faster.
 - **An event producer no longer stalls a history cutover (AUD116).** An append made inside a tenant transaction waited for the shared history barrier on a second database session while a cutover that held the barrier waited for that transaction, and both sat until a deadline. The producer now tries the barrier on its own transaction for up to 200 ms and otherwise answers that a history operation is active (retryable), so the cutover proceeds.
 - A rollback queued for an enrolled network relay on a cloud certificate store carries the
   reviewed target revision it was requested against. Since the relay credential check began

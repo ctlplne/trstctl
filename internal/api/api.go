@@ -50,6 +50,9 @@ const (
 // (AN-5), and the lifecycle orchestrator, resolves the tenant and principal per
 // request, and enforces RBAC (F8) on every guarded route.
 type API struct {
+	// verifiedScans keeps recent proofs of native scan rows against the event
+	// log for sealed rotations (see service_account_scan_source_cache.go).
+	verifiedScans verifiedScanSources
 	// kerberosHandler is the SPNEGO login handler, built once from the
 	// configured hook (A79).
 	kerberosOnce    sync.Once

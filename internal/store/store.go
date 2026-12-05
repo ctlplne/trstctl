@@ -50,6 +50,9 @@ const appRole = "trstctl_app"
 // under row-level security via WithTenant; system operations (migrations,
 // projections) use the pool directly.
 type Store struct {
+	// provenScans keeps decoded native inventories already proven for one
+	// exact scan row (see service_account_rotation_cursor.go).
+	provenScans        provenScanInputs
 	pool               *pgxpool.Pool
 	rewrapFleetCutover RewrapFleetCutover
 	// canonicalEventSource lets every production projector built from this

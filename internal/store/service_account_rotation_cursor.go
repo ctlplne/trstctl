@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
+	"sync"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/servicedependents"
 )
@@ -55,15 +56,91 @@ func (s *Store) validateServiceDependentManifestIntentTx(ctx context.Context, tx
 }
 func (s *Store) ServiceDependentManifestInputTx(ctx context.Context, tx pgx.Tx, tenantID string, host servicedependents.RotationManifestHost) (servicedependents.RotationHostInput, error) {
 	var none servicedependents.RotationHostInput
-	scan, err := scanServiceDependentScan(tx.QueryRow(ctx, "SELECT "+serviceDependentScanColumns+" FROM service_account_host_scans WHERE tenant_id=$1 AND id=$2", tenantID, host.InventoryRunID))
+	// A step of a sealed rotation reads its host's whole inventory. The row's
+	// digest, read in this transaction, says whether the inventory decoded and
+	// proven for an earlier step is still this row; a rotation of N dependents
+	// on one host otherwise decodes and hashes the inventory N times.
+	fingerprint, err := serviceDependentScanFingerprintTx(ctx, tx, tenantID, host.InventoryRunID)
 	if err != nil {
 		return none, err
 	}
-	if scan.Status != "complete" || scan.Report == nil || scan.Intent.Binding != host.Binding || scan.ReportDigest != host.InventoryDigest {
+	input, ok := s.provenScans.get(tenantID, host.InventoryRunID, fingerprint)
+	if !ok {
+		scan, err := scanServiceDependentScan(tx.QueryRow(ctx, "SELECT "+serviceDependentScanColumns+" FROM service_account_host_scans WHERE tenant_id=$1 AND id=$2", tenantID, host.InventoryRunID))
+		if err != nil {
+			return none, err
+		}
+		if scan.Status != "complete" || scan.Report == nil {
+			return none, ErrServiceDependentManifestEvidence
+		}
+		input = servicedependents.RotationHostInput{Binding: scan.Intent.Binding, Inventory: *scan.Report, InventoryDigest: scan.ReportDigest}
+		if proven, err := input.Prove(); err == nil {
+			// Keep it only if the row read is the row that was digested.
+			if again, err := serviceDependentScanFingerprintTx(ctx, tx, tenantID, host.InventoryRunID); err == nil && again == fingerprint {
+				input = proven
+				s.provenScans.put(tenantID, host.InventoryRunID, fingerprint, proven)
+			}
+		}
+	}
+	if input.Binding != host.Binding || input.InventoryDigest != host.InventoryDigest {
 		return none, ErrServiceDependentManifestEvidence
 	}
-	return servicedependents.RotationHostInput{Binding: scan.Intent.Binding, Inventory: *scan.Report, InventoryDigest: scan.ReportDigest}, nil
+	return input, nil
 }
+
+// provenScanInputs is a small cache of proven inventories keyed by tenant and
+// scan, each valid only for the row digest it was decoded from.
+type provenScanInputs struct {
+	mu      sync.Mutex
+	entries map[string]provenScanInput
+	clock   uint64
+}
+
+type provenScanInput struct {
+	fingerprint string
+	input       servicedependents.RotationHostInput
+	used        uint64
+}
+
+const provenScanInputsMax = 8
+
+func (c *provenScanInputs) get(tenantID, scanID, fingerprint string) (servicedependents.RotationHostInput, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := tenantID + "\x00" + scanID
+	entry, ok := c.entries[key]
+	if !ok || fingerprint == "" || entry.fingerprint != fingerprint {
+		return servicedependents.RotationHostInput{}, false
+	}
+	c.clock++
+	entry.used = c.clock
+	c.entries[key] = entry
+	return entry.input, true
+}
+
+func (c *provenScanInputs) put(tenantID, scanID, fingerprint string, input servicedependents.RotationHostInput) {
+	if fingerprint == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]provenScanInput{}
+	}
+	key := tenantID + "\x00" + scanID
+	if _, replacing := c.entries[key]; !replacing && len(c.entries) >= provenScanInputsMax {
+		oldest, used := "", uint64(0)
+		for k, v := range c.entries {
+			if oldest == "" || v.used < used {
+				oldest, used = k, v.used
+			}
+		}
+		delete(c.entries, oldest)
+	}
+	c.clock++
+	c.entries[key] = provenScanInput{fingerprint: fingerprint, input: input, used: c.clock}
+}
+
 func (s *Store) nextServiceDependentManifestStepTx(ctx context.Context, tx pgx.Tx, parent ServiceDependentRotation, preflight bool) (*servicedependents.RotationStep, error) {
 	if parent.ManifestCursor == nil {
 		return nil, ErrServiceDependentManifestEvidence

@@ -422,3 +422,33 @@ func dependentSourceEventID(value string) bool {
 	}
 	return true
 }
+
+// serviceDependentScanFingerprintSQL digests every column a native scan row is
+// read through.
+const serviceDependentScanFingerprintSQL = `SELECT encode(sha256(convert_to(jsonb_build_array(` +
+	`id::text,intent,status,queued_by,queued_at,queued_event_id::text,outbox_id,report,report_digest,failure,` +
+	`service_count,task_count,pool_count,received_at,observed_at,receipt_job_id,job_attempt,receipt_statement,` +
+	`receipt_signature,signer_fingerprint,coalesce(observed_event_id::text,''))::text,'UTF8')),'hex') ` +
+	`FROM service_account_host_scans WHERE tenant_id=$1 AND id=$2`
+
+func serviceDependentScanFingerprintTx(ctx context.Context, tx pgx.Tx, tenantID, id string) (string, error) {
+	var fingerprint string
+	err := tx.QueryRow(ctx, serviceDependentScanFingerprintSQL, tenantID, id).Scan(&fingerprint)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrServiceDependentScanNotFound
+	}
+	return fingerprint, err
+}
+
+// ServiceDependentScanFingerprint is a digest of every column a native scan
+// row is read through. Two reads with one fingerprint saw the same row, so a
+// caller that verified the row once need not decode and verify it again.
+func (s *Store) ServiceDependentScanFingerprint(ctx context.Context, tenantID, id string) (string, error) {
+	var fingerprint string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		fingerprint, err = serviceDependentScanFingerprintTx(ctx, tx, tenantID, id)
+		return err
+	})
+	return fingerprint, err
+}

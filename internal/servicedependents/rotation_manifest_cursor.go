@@ -2,7 +2,6 @@
 package servicedependents
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"trstctl.com/trstctl/internal/crypto"
@@ -260,16 +259,10 @@ func (r RotationManifestResolver) Step(intent RotationIntent, c ManifestCursor, 
 	if input.Binding != host.Binding || input.InventoryDigest != host.InventoryDigest || input.Inventory.RunID != host.InventoryRunID || !input.Inventory.ObservedAt.Equal(host.ObservedAt) {
 		return RotationStep{}, false, errors.New("service dependents: native input differs from exact manifest scan")
 	}
-	scan, err := NewInventoryIntent(host.InventoryRunID, host.Binding)
-	if err != nil {
-		return RotationStep{}, false, err
-	}
-	if err := input.Inventory.Validate(scan); err != nil {
-		return RotationStep{}, false, err
-	}
-	raw, err := json.Marshal(input.Inventory)
-	if err != nil || crypto.SHA256Hex(raw) != host.InventoryDigest || !input.Inventory.Complete() {
-		return RotationStep{}, false, errors.New("service dependents: incomplete or rewritten native inventory")
+	if !input.provenFor(host) {
+		if _, err := input.Prove(); err != nil {
+			return RotationStep{}, false, err
+		}
 	}
 	position := c.Position
 	step := RotationStep{ManifestPosition: &position, RotationID: intent.Plan.ID, PlanDigest: digest, Direction: c.Direction, Action: position.Stage, Ref: entry.Ref, AccountSID: intent.Plan.Account.SID, ProbeID: entry.ProbeID}
