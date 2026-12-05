@@ -82,6 +82,24 @@ func (s *Service) SetTenantBrand(ctx context.Context, actor Operator, customerID
 	if s.reservedHosts[brand.CustomDomain] {
 		return ErrBrandDomainReserved
 	}
+	// Binding a host name is a claim about who owns it, and nothing here proves
+	// ownership. So a new or changed custom domain takes Provider-admin
+	// authority; an operator with only brand:write on a delegated customer
+	// keeps the bound domain as it is (C0221).
+	if brand.CustomDomain != "" {
+		current, err := s.brands.TenantBrand(ctx, customerID)
+		if err != nil {
+			return err
+		}
+		if current == nil || !strings.EqualFold(strings.TrimSpace(current.CustomDomain), brand.CustomDomain) {
+			if err := s.requirePermission(ctx, actor, PermOperatorsAdmin); err != nil {
+				if errors.Is(err, ErrForbidden) {
+					return ErrBrandDomainAdminOnly
+				}
+				return err
+			}
+		}
+	}
 	now := s.clock()
 	if s.mutations != nil {
 		if _, err := s.emit(ctx, EventTenantBrandSet, customerID, AuthorityEvent{Brand: &brand, BrandTokenOverrides: brand.TokenOverrides, BrandExpectedRevision: &expectedRevision,
@@ -147,6 +165,11 @@ func (s *Service) GetTenantBrand(ctx context.Context, actor Operator, customerID
 // ErrBrandDomainInvalid refuses a custom domain that is not a bindable public DNS host
 // name (C0221).
 var ErrBrandDomainInvalid = errors.New("provider: custom_domain must be a fully qualified DNS host name")
+
+// ErrBrandDomainAdminOnly refuses a new or changed custom domain from an
+// operator without Provider-admin authority (C0221).
+var ErrBrandDomainAdminOnly = fmt.Errorf("%w: binding or changing custom_domain requires the %s permission; "+
+	"send the brand with its current custom_domain to change the other fields", ErrForbidden, PermOperatorsAdmin)
 
 // ErrBrandDomainReserved refuses a custom domain equal to one of the deployment's own
 // console or sign-in host names: a per-customer brand must not take over the host every

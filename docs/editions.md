@@ -408,6 +408,10 @@ grant/use state share one tenant-scoped immutable authority history. The
 projection; their PostgreSQL stores expose no direct mutators. An upgraded
 installation captures each uncovered pre-event row once before its first
 rebuild, including brand token overrides and both break-glass consents.
+Binding or changing a customer's custom domain takes the `operators:admin`
+permission as well as `brand:write`, because trstctl does not prove who owns the
+host name; an operator with only `brand:write` gets `403` for a new domain and
+can still save the other brand fields beside the domain already bound.
 Custom domains are unique across customers. A new claim for an already owned
 domain returns `409 brand_domain_conflict` before an authority event is
 appended, and the existing owner's public brand remains served. If an older
