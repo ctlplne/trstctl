@@ -67,15 +67,18 @@ type CompletedRecordEvidence struct {
 }
 
 type Released struct {
-	ReleaseID         string `json:"release_id"`
-	TenantID          string `json:"tenant_id"`
-	AuthorityID       string `json:"authority_id"`
-	WitnessID         string `json:"witness_id"`
-	FromState         State  `json:"from_state"`
-	ToState           State  `json:"to_state"`
-	Reason            string `json:"reason"`
-	CompletionID      string `json:"completion_id,omitempty"`
-	OverrideID        string `json:"override_id,omitempty"`
+	ReleaseID    string `json:"release_id"`
+	TenantID     string `json:"tenant_id"`
+	AuthorityID  string `json:"authority_id"`
+	WitnessID    string `json:"witness_id"`
+	FromState    State  `json:"from_state"`
+	ToState      State  `json:"to_state"`
+	Reason       string `json:"reason"`
+	CompletionID string `json:"completion_id,omitempty"`
+	OverrideID   string `json:"override_id,omitempty"`
+	// AgreementRoundID names the later round whose agreement released a
+	// converged quarantine (N0054).
+	AgreementRoundID  string `json:"agreement_round_id,omitempty"`
 	JustificationRef  string `json:"justification_ref,omitempty"`
 	ReleaseReasonText string `json:"release_reason_text,omitempty"`
 	ReleasedAt        int64  `json:"released_at"`

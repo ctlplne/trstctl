@@ -83,6 +83,23 @@ type DisagreementSink interface {
 	RecordDisagreement(context.Context, Disagreement) error
 }
 
+// AgreementSink is the optional half of a DisagreementSink that hears about a
+// round in which every compared authority agreed, after its agreement event is
+// recorded. The production sink releases the quarantines that agreement
+// resolves (N0054).
+type AgreementSink interface {
+	RecordAgreement(context.Context, Agreement) error
+}
+
+// Agreement is one round in which every compared authority committed to the
+// same state as of its watermark.
+type Agreement struct {
+	RoundID     string
+	TenantID    string
+	Authorities []string
+	AgreedAt    time.Time
+}
+
 type Config struct {
 	TenantID string
 	Cadence  time.Duration

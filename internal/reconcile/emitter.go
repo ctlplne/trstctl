@@ -33,6 +33,21 @@ type witnessEmitter struct {
 	operations unfinishedOperations
 }
 
+// RecordAgreement releases the quarantines a round in which every compared
+// authority agreed has resolved (N0054). The round's agreement event is already
+// recorded, so each release is explicable by it.
+func (e *witnessEmitter) RecordAgreement(ctx context.Context, a rounds.Agreement) error {
+	if e == nil || e.quarantine == nil {
+		return nil
+	}
+	if _, err := e.quarantine.ReleaseConverged(ctx, quarantine.Convergence{
+		TenantID: a.TenantID, RoundID: a.RoundID, Authorities: a.Authorities, AgreedAt: a.AgreedAt.Unix(),
+	}); err != nil {
+		return fmt.Errorf("xrec runtime: release converged quarantine: %w", err)
+	}
+	return nil
+}
+
 func (e *witnessEmitter) RecordDisagreement(ctx context.Context, d rounds.Disagreement) error {
 	if e == nil || e.recorder == nil {
 		return fmt.Errorf("xrec runtime: witness recorder is not configured")

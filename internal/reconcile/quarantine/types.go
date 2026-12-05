@@ -5,6 +5,7 @@ package quarantine
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,10 @@ type Record struct {
 	State       State  `json:"state"`
 	Open        bool   `json:"open"`
 	EnteredAt   int64  `json:"entered_at"`
+	// WitnessAuthorities are the authorities whose digests the cause witness
+	// compared. A later round in which all of them agree releases the record
+	// (N0054). Empty for a record entered by an earlier release.
+	WitnessAuthorities []string `json:"witness_authorities,omitempty"`
 }
 
 type Decision struct {
@@ -97,6 +102,9 @@ type Entered struct {
 	ThroughState State  `json:"through_state"`
 	ToState      State  `json:"to_state"`
 	EnteredAt    int64  `json:"entered_at"`
+	// WitnessAuthorities are the authorities the cause witness compared
+	// (N0054). Older events omit it.
+	WitnessAuthorities []string `json:"witness_authorities,omitempty"`
 }
 
 type Refused struct {
@@ -224,7 +232,7 @@ func (s *MemoryState) reset() {
 	s.records = map[string]Record{}
 }
 
-func (s *MemoryState) enter(tenantID, authorityID, witnessID, reason string, at int64) (Record, State, bool) {
+func (s *MemoryState) enter(tenantID, authorityID, witnessID, reason string, at int64, witnessAuthorities []string) (Record, State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := stateKey(tenantID, authorityID)
@@ -237,13 +245,14 @@ func (s *MemoryState) enter(tenantID, authorityID, witnessID, reason string, at 
 		return prev, from, false
 	}
 	rec := Record{
-		TenantID:    tenantID,
-		AuthorityID: authorityID,
-		WitnessID:   witnessID,
-		Reason:      reason,
-		State:       StateQuarantined,
-		Open:        true,
-		EnteredAt:   at,
+		TenantID:           tenantID,
+		AuthorityID:        authorityID,
+		WitnessID:          witnessID,
+		Reason:             reason,
+		State:              StateQuarantined,
+		Open:               true,
+		EnteredAt:          at,
+		WitnessAuthorities: append([]string(nil), witnessAuthorities...),
 	}
 	s.records[key] = rec
 	return rec, from, true
@@ -282,6 +291,29 @@ func (s *MemoryState) release(tenantID, authorityID, witnessID string) (Record, 
 	s.records[key] = rec
 	return rec, true
 }
+
+// openForTenant returns the tenant's open quarantine records.
+func (s *MemoryState) openForTenant(tenantID string) []Record {
+	if s == nil {
+		return nil
+	}
+	tenantID = strings.TrimSpace(tenantID)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []Record{}
+	for _, rec := range s.records {
+		if rec.TenantID == tenantID && rec.Open && rec.State == StateQuarantined {
+			rec.WitnessAuthorities = append([]string(nil), rec.WitnessAuthorities...)
+			out = append(out, rec)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AuthorityID < out[j].AuthorityID })
+	return out
+}
+
+// OpenForTenant lists the tenant's open quarantine records, ordered by
+// authority, for the operator surface.
+func (s *MemoryState) OpenForTenant(tenantID string) []Record { return s.openForTenant(tenantID) }
 
 func stateKey(tenantID, authorityID string) string {
 	return strings.TrimSpace(tenantID) + "\x00" + strings.TrimSpace(authorityID)

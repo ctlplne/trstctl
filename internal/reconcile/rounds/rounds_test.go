@@ -519,3 +519,51 @@ func TestRounds_WorkerSurvivesRoundErrors(t *testing.T) {
 	t.Fatalf("no agreement event after the transient failure cleared (worker exit: %v); "+
 		"the worker died on the first error instead of logging and continuing", err)
 }
+
+// A sink that also hears agreements.
+type agreementCaptureSink struct {
+	captureSink
+	agreed []rounds.Agreement
+}
+
+func (c *agreementCaptureSink) RecordAgreement(_ context.Context, a rounds.Agreement) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.agreed = append(c.agreed, a)
+	return nil
+}
+
+// A round in which every authority agrees reaches a sink that listens for
+// agreements, naming every compared authority, so the quarantines that
+// agreement resolves can be released (N0054). A disagreeing round does not.
+func TestRounds_AgreementReachesAgreementSink(t *testing.T) {
+	root := bytes.Repeat([]byte{0x33}, 32)
+	src := digestSource{
+		"vault": signedDigest(t, "tenant-a", "vault", "1", root),
+		"kms":   signedDigest(t, "tenant-a", "kms", "1", root),
+	}
+	sink := &agreementCaptureSink{}
+	result, _, err := disagreementScheduler(t, src, sink, &memoryLog{}, "vault", "kms").RunDue(context.Background())
+	if err != nil {
+		t.Fatalf("RunDue: %v", err)
+	}
+	if !result.Agreed {
+		t.Fatalf("round result = %+v, want an agreeing round", result)
+	}
+	if len(sink.agreed) != 1 || sink.agreed[0].TenantID != "tenant-a" || sink.agreed[0].RoundID != "round-sink" ||
+		!equalStrings(sink.agreed[0].Authorities, []string{"vault", "kms"}) {
+		t.Fatalf("agreements = %+v, want one naming vault and kms", sink.agreed)
+	}
+
+	disagreeing := digestSource{
+		"vault": signedDigest(t, "tenant-a", "vault", "1", root),
+		"kms":   signedDigest(t, "tenant-a", "kms", "1", bytes.Repeat([]byte{0x44}, 32)),
+	}
+	other := &agreementCaptureSink{}
+	if _, _, err := disagreementScheduler(t, disagreeing, other, &memoryLog{}, "vault", "kms").RunDue(context.Background()); err != nil {
+		t.Fatalf("RunDue: %v", err)
+	}
+	if len(other.agreed) != 0 {
+		t.Fatalf("a disagreeing round reported agreement: %+v", other.agreed)
+	}
+}

@@ -42,20 +42,21 @@ func (m *Manager) ObserveWitness(ctx context.Context, idempotencyKey string, evi
 	}
 	now := m.now().Unix()
 	payload := Entered{
-		TenantID:     tenantID,
-		AuthorityID:  authorityID,
-		WitnessID:    evidence.Body.WitnessID,
-		Reason:       pol.reason,
-		FromState:    from,
-		ThroughState: StateDiverged,
-		ToState:      StateQuarantined,
-		EnteredAt:    now,
+		TenantID:           tenantID,
+		AuthorityID:        authorityID,
+		WitnessID:          evidence.Body.WitnessID,
+		Reason:             pol.reason,
+		FromState:          from,
+		ThroughState:       StateDiverged,
+		ToState:            StateQuarantined,
+		EnteredAt:          now,
+		WitnessAuthorities: witnessAuthorities(evidence.Body),
 	}
 	ev, err := m.append(ctx, idempotencyKey, EventTypeEntered, tenantID, payload)
 	if err != nil {
 		return Decision{}, err
 	}
-	rec, _, _ := m.state.enter(tenantID, authorityID, evidence.Body.WitnessID, pol.reason, now)
+	rec, _, _ := m.state.enter(tenantID, authorityID, evidence.Body.WitnessID, pol.reason, now, payload.WitnessAuthorities)
 	return Decision{
 		Entered:     true,
 		TenantID:    tenantID,

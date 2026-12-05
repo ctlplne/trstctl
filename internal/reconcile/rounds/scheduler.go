@@ -210,6 +210,17 @@ func (s *Scheduler) runRound(ctx context.Context, roundID string, now time.Time)
 		}); err != nil {
 			return result, err
 		}
+		if agreements, ok := s.sink.(AgreementSink); ok {
+			authorities := make([]string, 0, len(result.Digests))
+			for _, ref := range result.Digests {
+				authorities = append(authorities, ref.AuthorityID)
+			}
+			if err := agreements.RecordAgreement(ctx, Agreement{
+				RoundID: roundID, TenantID: s.cfg.TenantID, Authorities: authorities, AgreedAt: now,
+			}); err != nil && retErr == nil {
+				retErr = err
+			}
+		}
 	}
 	// Every pair whose digests committed to different state goes to the sink,
 	// which builds and records the signed witness naming the differing subset.

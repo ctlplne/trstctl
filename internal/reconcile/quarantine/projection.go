@@ -110,7 +110,7 @@ func (p *StateProjection) Apply(_ context.Context, ev eventspec.Event) error {
 	switch change.action {
 	case EventTypeEntered:
 		if change.tenantID != "" && change.authorityID != "" && change.witnessID != "" {
-			p.state.enter(change.tenantID, change.authorityID, change.witnessID, change.reason, change.at)
+			p.state.enter(change.tenantID, change.authorityID, change.witnessID, change.reason, change.at, change.witnessAuthorities)
 		}
 	case EventTypeReleased:
 		if change.tenantID != "" && change.authorityID != "" && change.witnessID != "" {
@@ -138,6 +138,7 @@ func (p *StateProjection) Validate(_ context.Context, ev eventspec.Event) error 
 type stateChange struct {
 	action, tenantID, authorityID, witnessID, reason string
 	at                                               int64
+	witnessAuthorities                               []string
 }
 
 func decodeStateChange(ev eventspec.Event) (stateChange, error) {
@@ -154,6 +155,7 @@ func decodeStateChange(ev eventspec.Event) (stateChange, error) {
 		}
 		change.tenantID, change.authorityID, change.witnessID = tenantID, strings.TrimSpace(payload.AuthorityID), strings.TrimSpace(payload.WitnessID)
 		change.reason, change.at = payload.Reason, payload.EnteredAt
+		change.witnessAuthorities = payload.WitnessAuthorities
 	case EventTypeReleased:
 		var payload Released
 		if err := json.Unmarshal(ev.Data, &payload); err != nil {
