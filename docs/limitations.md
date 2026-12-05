@@ -4493,7 +4493,11 @@ than sending an operator looking for a credential that was never there.
   CA the predecessor named and moves its version past the predecessor's, and a served test proves a
   host refuses the replacement list before adoption and takes it after,
   with stock `ssh-keygen` reading the result. One adoption reads at most
-  4 MiB and 100,000 entries. Per-host receipts exist for a watcher run beside
+  4 MiB and 100,000 entries. An adopted list leaves the served KRL only under
+  a reset signed offline by a key the hosts pin (`--ssh-krl-reset-keys`);
+  a reset lapses after at most 90 days (a new one for the same list extends
+  it), and a host that pins no key keeps its list until its `RevokedKeys`
+  file is replaced by hand. Per-host receipts exist for a watcher run beside
   an enrolled host-role agent: each heartbeat carries a receipt, signed with
   the agent's certificate key, of the digest and version read back from its
   `RevokedKeys` file and how its latest attempt ended, and
@@ -7682,7 +7686,13 @@ EKS, ECS and EC2 themselves is a Track B proof. A key store the local KEK alread
 sealed moves onto the adapter with `trstctl-signer --rewrap-keystore` (A200-L2):
 staged, verified, then swapped, with the original kept as the rollback copy;
 proven with the real signer binary and a stand-in wrap command, while a run
-against a cloud KMS or HSM is a Track B proof.
+against a cloud KMS or HSM is a Track B proof. Without external custody the
+signer seals under its own KEK file, which the control plane does not mount
+(C0032): required by the chart in production, generated in evaluation, a
+signer-only volume in Compose. An older store moves once with
+`--kek-migrate-from` or `--rewrap-keystore --rewrap-to-kek`. The
+single-binary child signer still shares the deployment KEK and is for
+evaluation only. The signer's KEK is not in the full backup.
 The chart runs the HSM signer image for a PKCS#11 HSM behind the adapter with
 `signer.hsm.enabled` (A200-L3: the image by digest, its `trstctl-signer-hsm`, the
 vendor module from operator-supplied volumes; proven by `helm template` in both

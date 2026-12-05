@@ -3771,6 +3771,34 @@
 
 ### Security
 
+- **PCAS recovery needs a root pinned on the signer host (C0514).** The isolated signer used to check a recovery authorization against the trust root named in the request, so whoever could talk to the signer as the control plane could name a root of their own. The signer now mints a recovery record only under a root listed in `pcas-recovery-roots.json` in its custody directory, a file the signer's operator writes and the control plane cannot. **Upgrade step:** copy each recovery root's public `keygen` document into that file before the next recovery (`docs/runbooks/pcas-operations.md`). Without it, recovery requests fail with "not pinned in the signer custody directory".
+- **The signer seals CA keys under its own key-encryption key, which the
+  control plane cannot read (C0032).** Before, the chart and the Compose
+  stacks sealed the signer key store under the deployment KEK the control
+  plane also mounts, so a control-plane compromise plus a copy of the key
+  store unsealed CA keys offline. Now the chart requires
+  `signer.kek.existingSecret` in production (or external KMS custody) and
+  generates a signer-only Secret in evaluation; Compose keeps the signer's
+  KEK in a `signerkek` volume no other service mounts. **Upgrade:** an
+  existing key store moves once, with the original kept as a rollback copy:
+  automatically with `--kek-migrate-from` (Compose always; Helm with
+  `signer.kek.migrateFromDeploymentKek=true` for one rollout), or by hand
+  with `trstctl-signer --rewrap-keystore --kek <old> --rewrap-to-kek <new>`.
+  A production `helm upgrade` that sets none of these stops at render time.
+  Back up the signer's KEK separately; it is not in the full backup. See
+  [the signer's own KEK](docs/configuration.md#the-signers-own-kek).
+- **An adopted SSH KRL can be taken out again, but only under a reset signed
+  offline by a key the hosts pin (C0463).** Hosts never drop a revocation on
+  the control plane's word. A reset names the tenant and the SHA-256 of one
+  adoption's release list, and lapses after at most 90 days.
+  `trstctl-agent --ssh-krl-reset-keygen` and `--ssh-krl-reset-sign` make the
+  key and the reset; watchers pin the public key with `--ssh-krl-reset-keys`
+  and the control plane with `protocols.ssh_krl_reset_keys_file`. New routes:
+  `GET /api/v1/ssh/krl/adoptions`, `GET /api/v1/ssh/krl/adoptions/{id}`,
+  `POST /api/v1/ssh/krl/adoptions/{id}/reset` (permission `ssh:krl.reset`,
+  admin only) and the public `GET /ssh/krl/resets`; CLI
+  `trstctl ssh krl adoptions|adoption|reset`. See
+  [SSH](docs/features/ssh.md).
 - **Adopting an SSH KRL needs a second admin, or a typed confirmation where there is none (C0463).** One holder of `ssh:krl.adopt` could make a predecessor's revocations permanent in a single request. In a tenant with two or more admins the first call now opens an approval request and records nothing; after another holder of `ssh:krl.adopt` approves it, the requester sends the list again with `approval_request_id`. The approval covers that exact list, is used once and lapses after 24 hours. A tenant with one admin adopts alone by repeating the list's SHA-256 as `confirm_sha256`, and the adoption is marked `sole_operator`. Each adoption records an `ssh.krl.adoption.authorized` event. **Breaking:** `POST /api/v1/ssh/krl/adoptions` without `approval_request_id` or `confirm_sha256` no longer adopts.
 - **An adopted SSH revocation stays under the CA it named (C0463).** Adopting a predecessor's KRL used to widen every revocation the predecessor had scoped to one CA into a revocation for any CA, so a serial revoked under the old CA also revoked the same serial under the new one. Scoped entries are now recorded and served in that CA's own section of the KRL. **Breaking:** the adoption response reports `scoped_to_ca` in place of `broadened_to_any_ca`.
 - **Licenses are bound to a minted installation ID, and older license versions are refused (C0432).** A license used to name deployment IDs the operator typed into configuration, so a copied license file worked on any control plane given the same name, and a version 1 file carried no binding at all. Every installation now mints a random ID (`tci-` plus 32 hex digits) in its database at the first start; `trstctl license install-id` prints it and a version 3 license names it. Version 1 and version 2 files no longer load. A license is not valid before its issue time (24 hours of skew allowed), and the installation records the latest time it has seen so a host clock set back does not revive an expired license. Nothing contacts the vendor. **Breaking:** `license.deployment_id` / `TRSTCTL_LICENSE_DEPLOYMENT_ID` is retired and refused at startup, `trstctl-license sign` takes `--production-install-id` and `--non-production-install-ids`, a separately started signer takes `--license-install-id`, the Editions API drops `legacy_unbound` and adds `install_id`, `not_before` and `not_yet_valid`, and an offline break-glass kit is matched to `breakglass.deployment_id`; a kit that names an installation ID is refused on any other installation.
