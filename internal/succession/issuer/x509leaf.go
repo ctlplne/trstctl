@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enterpriseoid"
 )
 
 // x509leaf.go issues REAL end-entity certificates that carry the issuer-level
@@ -21,9 +22,9 @@ import (
 // certificate parsing) routes through the internal/crypto AN-3 boundary.
 
 // AuthorityEpochExtensionOID is the trstctl PCAS succession-authority-epoch extension
-// (private enterprise arc 1.3.6.1.4.1.59551). It carries the (authority id, issuer
+// (under the enterprise arc in internal/enterpriseoid). It carries the (authority id, issuer
 // epoch, rotation version) tuple on an end-entity leaf.
-const AuthorityEpochExtensionOID = "1.3.6.1.4.1.59551.2.27"
+const AuthorityEpochExtensionOID = enterpriseoid.AuthorityEpochExtension
 
 // ErrNoAuthorityEpoch is returned when a certificate carries no succession-authority
 // epoch extension.

@@ -36,6 +36,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/trust"
 	"trstctl.com/trstctl/internal/crypto/weakkey"
+	"trstctl.com/trstctl/internal/enterpriseoid"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/safefile"
@@ -4119,7 +4120,7 @@ func Default() *Config {
 		// CP/CPS policy OID.
 		CA: CA{
 			CertFile:              "data/ca/issuing-ca.crt",
-			CertificatePolicyOIDs: []string{"1.3.6.1.4.1.59551.1.1"},
+			CertificatePolicyOIDs: []string{enterpriseoid.DefaultCertificatePolicy},
 		},
 		PCAS: PCAS{
 			Recovery:    PCASRecovery{Enabled: false, OutboxTopic: "pcas.recovery-request"},

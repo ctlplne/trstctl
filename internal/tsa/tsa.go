@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/enterpriseoid"
 )
 
 // ContentTypeQuery is the HTTP content type of an RFC 3161 TimeStampReq body.
@@ -90,7 +91,7 @@ func New(cfg Config) (*Authority, error) {
 		// A valid numeric TSA policy OID (RFC 3161 requires policy be an OID, and
 		// EncodeTSTInfo encodes it as one): trstctl PEN placeholder arc under
 		// iso.org.dod.internet.private.enterprise. Operators override with their own.
-		cfg.Policy = "1.3.6.1.4.1.59551.2.1"
+		cfg.Policy = enterpriseoid.TSAPolicy
 	}
 	if cfg.Audit == nil {
 		cfg.Audit = auditsink.Nop{}

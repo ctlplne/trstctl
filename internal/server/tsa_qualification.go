@@ -9,6 +9,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/enterpriseoid"
 )
 
 // tsaQualificationSource exposes only secret-free facts from the exact served
@@ -40,7 +41,7 @@ func (source tsaQualificationSource) read(_ context.Context, tenantID string) ap
 		Configured:  source.configured,
 		Endpoint:    "/tsa",
 		TenantBound: source.configured && source.configuredFor != "" && source.configuredFor == tenantID,
-		PolicyOID:   "1.3.6.1.4.1.59551.2.1",
+		PolicyOID:   enterpriseoid.TSAPolicy,
 	}
 	if source.server == nil {
 		return posture

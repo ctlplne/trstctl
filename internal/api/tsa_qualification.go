@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/enterpriseoid"
 )
 
-const defaultTSAPolicyOID = "1.3.6.1.4.1.59551.2.1"
+const defaultTSAPolicyOID = enterpriseoid.TSAPolicy
 
 // TSARuntimePosture is the secret-free state the composition root can prove
 // about the RFC 3161 responder for one authenticated tenant. It deliberately

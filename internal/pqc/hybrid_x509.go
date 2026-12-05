@@ -13,11 +13,12 @@ import (
 	"time"
 
 	boundarycrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enterpriseoid"
 )
 
 const (
 	// HybridLeafExtensionOID identifies the trstctl hybrid transition extension.
-	HybridLeafExtensionOID = "1.3.6.1.4.1.59551.2.2"
+	HybridLeafExtensionOID = enterpriseoid.HybridLeafExtension
 
 	// CompositeMLDSA44ECDSAP256SHA256OID is the composite ML-DSA-44 + ECDSA
 	// P-256 algorithm identifier from draft-ietf-lamps-pq-composite-sigs-19.
@@ -29,7 +30,7 @@ const (
 
 var (
 	oidCompositeMLDSA44ECDSAP256SHA256 = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 6, 40}
-	oidTrstctlHybridLeaf               = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 59551, 2, 2}
+	oidTrstctlHybridLeaf               = asn1.ObjectIdentifier(enterpriseoid.Ints(enterpriseoid.HybridLeafExtension))
 )
 
 type hybridLeafExtension struct {
