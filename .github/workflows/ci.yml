@@ -189,7 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slice: [0, 1, 2, 3, 4, 5]
+        slice: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -256,7 +256,7 @@ jobs:
           # 41485378892), so a hung test ends in Go's timeout panic with every
           # goroutine's stack in the part log, not in a cancelled job that keeps
           # nothing (slice 3 of run 41485378892).
-          make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=6 SERVER_TEST_BINARY="${GITHUB_WORKSPACE}/server.test" SERVER_COMPLEMENTARY_TIMEOUT=22m
+          make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=8 SERVER_TEST_BINARY="${GITHUB_WORKSPACE}/server.test" SERVER_COMPLEMENTARY_TIMEOUT=22m
 
       # Uploaded whether the slice passed or not: a failed slice's part logs are
       # the only record of which test failed or hung and why.
@@ -1313,7 +1313,7 @@ jobs:
       - name: Test (self-tests, merged coverage floors, live SLO report)
         run: |
           make test-selftests TEST_SHARDS=10
-          make coverage-gate TEST_SHARDS=10 SERVER_SLICES=6
+          make coverage-gate TEST_SHARDS=10 SERVER_SLICES=8
           make test-live-slo
 
   # The Definition-of-Done census runs as parallel shards (owner decision
