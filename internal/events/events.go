@@ -835,6 +835,11 @@ func (l *Log) publishPreparedEvent(ctx context.Context, e Event) (Event, error) 
 		if canonical.ID != e.ID {
 			return Event{}, fmt.Errorf("events: duplicate id %q resolved to canonical id %q", e.ID, canonical.ID)
 		}
+		// The log deduplicates on the ID alone. A retained event of another
+		// tenant is never this caller's event, whatever its type (C0063).
+		if canonical.TenantID != e.TenantID {
+			return Event{}, ErrConflictingEventIdentity
+		}
 		sealedBearing := sealedBearingEventType(e.Type) || sealedBearingEventType(canonical.Type) ||
 			hasSealedBearingField(e.Data) || hasSealedBearingField(canonical.Data)
 		if (canonical.Protection != nil || sealedBearing) &&
