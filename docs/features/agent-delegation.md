@@ -108,6 +108,7 @@ own attestor under the same key ID decides for that tenant:
 <signer key store dir>/agid-tenant-attestors/<tenant_id>/<key_id>.method  # the attestation method it vouches for
 <signer key store dir>/agid-attestors/<key_id>.der                        # deployment-wide attestor, operator-provisioned
 <signer key store dir>/agid-attestor-spent/<evidence_digest>.spent
+<signer key store dir>/agid-min-attestation-class.json                    # optional, operator-written policy
 <control-plane key store dir>/agid-control-plane/reachability-verdict-v1.sealed  # KEK-sealed private key
 <control-plane key store dir>/agid-control-plane/reachability-verdict-v1.pub     # public key for operator review
 ```
@@ -118,6 +119,14 @@ signature against its first-writer public key before issuing. Spent-evidence
 markers are written before an attested key
 operation completes, so replayed attestation evidence stays refused across a
 signer restart.
+
+`agid-min-attestation-class.json` is the signer's own minimum-attestation-class
+policy, a JSON object from a designated authority class to `none`, `software`,
+`virtual-tpm`, `hardware-tpm` or `hsm`, for example
+`{"prod-deploy": "hardware-tpm"}`. A class it names is issued only with
+attestation of at least that class. A request with attestation and no signed
+chain may name only a class the file lists. The signer reads the file at start
+and refuses to start if it is malformed; the control plane cannot change it.
 
 Root and attestor registration requires `agents:trust.manage`, which the
 operator role holds and the routine `agents:write` fleet and built-in `cli`

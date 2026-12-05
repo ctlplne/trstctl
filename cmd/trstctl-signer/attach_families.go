@@ -65,8 +65,16 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 	// operator-provisioned in the signer-local floor; the control plane can only
 	// confirm their exact readback over this transport. Until a root is present a delegated
 	// chain fails closed at the root-anchor check rather than being approved unverified.
+	// The minimum-attestation-class policy is the signer's own file, so a
+	// compromised control plane cannot lower it (C0055).
+	minClass, err := agiddelegation.LoadMinClassPolicy(floorDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "trstctl-signer: load AGID minimum attestation class policy: %v\n", err)
+		os.Exit(1)
+	}
 	gate, _, err := agiddelegation.NewSignerGate(agiddelegation.SignerConfig{
 		SignerID:             "trstctl-signer",
+		MinClass:             minClass,
 		AnchorSource:         anchorSource,
 		Attestor:             attestor,
 		ReachabilityTrust:    reachabilityTrust,
