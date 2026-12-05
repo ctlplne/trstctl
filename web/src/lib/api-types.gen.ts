@@ -11747,6 +11747,22 @@ export interface SSHKRLAdoption {
   status: "adopted" | "pending_approval";
 }
 
+export interface SSHKRLAdoptionList {
+  items: SSHKRLAdoptionRecord[];
+  reset_keys_configured: boolean;
+}
+
+export interface SSHKRLAdoptionRecord {
+  entries: number;
+  id: string;
+  predecessor_version: number;
+  release?: string;
+  release_sha256: string;
+  reset_by?: string;
+  reset_not_after?: string;
+  status: "adopted" | "reset";
+}
+
 export type SSHKRLBinary = string;
 
 export interface SSHKRLFleet {
@@ -11772,6 +11788,18 @@ export interface SSHKRLHost {
   reported_at: string;
   signer_fingerprint: string;
   state: "current" | "behind" | "refusing" | "failing" | "stale";
+}
+
+export interface SSHKRLReset {
+  adoption_id: string;
+  krl: SSHStatus;
+  release_sha256: string;
+  reset_by: string;
+  reset_not_after: string;
+}
+
+export interface SSHKRLResetRequest {
+  reset: string;
 }
 
 export interface SSHRevokeCertificateRequest {

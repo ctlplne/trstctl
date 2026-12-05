@@ -1209,6 +1209,11 @@ type Protocols struct {
 	// this CA may certify. Empty disables host certificates. Pattern syntax is
 	// refused even if the operator accidentally lists it.
 	SSHHostPrincipals []string `json:"ssh_host_principals,omitempty"`
+	// SSHKRLResetKeysFile names a PEM file of ECDSA public keys. A signed
+	// reset that takes an adopted SSH KRL out of the served list is accepted
+	// only under one of them (C0463). Hosts pin the same keys with
+	// --ssh-krl-reset-keys. Empty accepts no reset.
+	SSHKRLResetKeysFile string `json:"ssh_krl_reset_keys_file,omitempty"`
 	// SSHAttestedPrincipalClaims names the proof claim keys an operator allows
 	// to become SSH user principals, as method:key entries (for example
 	// k8s_sat:sa). A claim value must also appear in SSHUserPrincipals.
@@ -4829,6 +4834,7 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_TENANT_ID", &p.SSH.TenantID)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS", &p.SSHUserPrincipals)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS", &p.SSHHostPrincipals)
+	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE", &p.SSHKRLResetKeysFile)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_ATTESTED_PRINCIPAL_CLAIMS", &p.SSHAttestedPrincipalClaims)
 }
 

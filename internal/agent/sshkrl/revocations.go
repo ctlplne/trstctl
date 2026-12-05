@@ -389,6 +389,37 @@ func mergeSerialRanges(ranges []serialRange) []serialRange {
 	return out
 }
 
+func emptyRevocations() Revocations {
+	return Revocations{certs: map[string]*certRevocations{}, keys: map[string]struct{}{},
+		sha1: map[string]struct{}{}, sha256: map[string]struct{}{}}
+}
+
+// union returns everything r or other revokes, each certificate revocation
+// under the CA scope it was written with. The version is r's.
+func (r Revocations) union(other Revocations) Revocations {
+	out := emptyRevocations()
+	out.Version = r.Version
+	for _, from := range []Revocations{r, other} {
+		for ca, scope := range from.certs {
+			into := out.certs[ca]
+			if into == nil {
+				into = &certRevocations{keyIDs: map[string]struct{}{}}
+				out.certs[ca] = into
+			}
+			into.serials = mergeSerialRanges(append(into.serials, scope.serials...))
+			for id := range scope.keyIDs {
+				into.keyIDs[id] = struct{}{}
+			}
+		}
+		for _, pair := range []struct{ from, to map[string]struct{} }{{from.keys, out.keys}, {from.sha1, out.sha1}, {from.sha256, out.sha256}} {
+			for blob := range pair.from {
+				pair.to[blob] = struct{}{}
+			}
+		}
+	}
+	return out
+}
+
 // Dropped reports what installed revokes that r does not. A certificate
 // revocation under a specific CA is kept by the same revocation under that CA
 // or under any CA; the other kinds must be present as they are.

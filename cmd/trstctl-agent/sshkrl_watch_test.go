@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -251,3 +253,94 @@ func TestKRLWatchReceiptsReadBackWhatTheHostEnforces(t *testing.T) {
 type recordingSigner struct{}
 
 func (recordingSigner) SignStatement(statement []byte) ([]byte, error) { return statement, nil }
+
+// C0463: the watcher takes a list that stops revoking something only after
+// it fetched a reset, signed by a key this host pins, from beside the KRL.
+// The offline keygen and sign commands produce that key and reset.
+func TestC0463KRLWatchFollowsAPinnedResetAndNothingElse(t *testing.T) {
+	const tenant = "11111111-1111-4111-8111-111111111111"
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "reset.key")
+	var public bytes.Buffer
+	if err := runSSHKRLResetKeygen(keyPath, &public); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSSHKRLResetKeygen(keyPath, io.Discard); err == nil {
+		t.Fatal("keygen overwrote an existing reset key")
+	}
+
+	adopted := sshprotocol.NewKRL()
+	adopted.RevokeSerial(900)
+	release := adopted.DistributeKRL(0)
+	var signed bytes.Buffer
+	if err := runSSHKRLResetSign(keyPath, tenant, crypto.SHA256Hex(release), time.Hour, &signed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := runSSHKRLResetSign(keyPath, tenant, crypto.SHA256Hex(release), 91*24*time.Hour, io.Discard, time.Now()); err == nil {
+		t.Fatal("a reset was signed for longer than 90 days")
+	}
+
+	installedList := sshprotocol.NewKRL()
+	installedList.RevokeSerial(101)
+	installedList.RevokeSerial(900)
+	installed := installedList.DistributeKRL(5)
+	narrower := sshprotocol.NewKRL()
+	narrower.RevokeSerial(101)
+	next := narrower.DistributeKRL(6)
+
+	resetFetches := 0
+	client := &http.Client{Transport: watchRoundTrip(func(req *http.Request) (*http.Response, error) {
+		header := http.Header{"X-Trstctl-Tenant-Id": []string{tenant}}
+		switch req.URL.String() {
+		case "https://control.example/ssh/krl":
+			header.Set("Content-Type", "application/octet-stream")
+			return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(bytes.NewReader(next))}, nil
+		case "https://control.example/ssh/krl/resets":
+			resetFetches++
+			header.Set("Content-Type", "application/json")
+			body := `{"resets":[{"adoption_id":"x","reset":"` + strings.TrimSpace(signed.String()) + `","release":"` + base64.StdEncoding.EncodeToString(release) + `"}]}`
+			return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+		t.Errorf("unexpected request: %s", req.URL)
+		return nil, io.EOF
+	})}
+	host := func(name string, pinned []byte) (sshKRLWatchOptions, *watchChecks) {
+		target := filepath.Join(dir, name)
+		if err := os.WriteFile(target, installed, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return sshKRLWatchOptions{URL: "https://control.example/ssh/krl", TenantID: tenant, TargetPath: target,
+			SSHDConfigPath: filepath.Join(dir, "sshd_config"), RollbackDir: filepath.Join(dir, name+"-rollback"),
+			ResetKeysPEM: pinned}, &watchChecks{target: target}
+	}
+
+	plain, plainChecks := host("plain", nil)
+	if _, err := syncSSHKRLOnce(context.Background(), client, plain, plainChecks); !errors.Is(err, sshkrl.ErrDropsRevocations) {
+		t.Fatalf("a host with no pinned reset key dropped a revocation: %v", err)
+	}
+	if resetFetches != 0 {
+		t.Fatal("a host with no pinned key fetched resets")
+	}
+	var otherPublic bytes.Buffer
+	if err := runSSHKRLResetKeygen(filepath.Join(dir, "other.key"), &otherPublic); err != nil {
+		t.Fatal(err)
+	}
+	stranger, strangerChecks := host("stranger", otherPublic.Bytes())
+	if _, err := syncSSHKRLOnce(context.Background(), client, stranger, strangerChecks); !errors.Is(err, sshkrl.ErrDropsRevocations) {
+		t.Fatalf("a host followed a reset signed by a key it does not pin: %v", err)
+	}
+	for _, name := range []string{"plain", "stranger"} {
+		if kept, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(kept, installed) { // #nosec G304 -- test-only path under t.TempDir
+			t.Fatalf("%s host's installed list changed: %v", name, err)
+		}
+	}
+
+	pinned, pinnedChecks := host("pinned", public.Bytes())
+	result, err := syncSSHKRLOnce(context.Background(), client, pinned, pinnedChecks)
+	if err != nil || !result.Changed || !result.ReleasedByReset || result.Version != 6 {
+		t.Fatalf("the pinned host refused a valid reset: %v %+v", err, result)
+	}
+	if now, err := os.ReadFile(pinned.TargetPath); err != nil || !bytes.Equal(now, next) { // #nosec G304 -- test-only path under t.TempDir
+		t.Fatalf("the pinned host did not install the narrower list: %v", err)
+	}
+}

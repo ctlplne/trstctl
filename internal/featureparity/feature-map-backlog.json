@@ -10661,6 +10661,9 @@
                 "getSSHStatus",
                 "revokeSSHCertificate",
                 "adoptSSHKRL",
+                "listSSHKRLAdoptions",
+                "getSSHKRLAdoption",
+                "resetSSHKRLAdoption",
                 "getSSHKRLFleet",
                 "getProtocolProfile",
                 "activateProtocolProfile"
@@ -10672,6 +10675,9 @@
                 "ssh status",
                 "ssh revoke",
                 "ssh krl adopt",
+                "ssh krl adoptions",
+                "ssh krl adoption",
+                "ssh krl reset",
                 "ssh krl receipts",
                 "setup protocols status",
                 "setup protocols activate"

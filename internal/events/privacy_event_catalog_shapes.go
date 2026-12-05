@@ -556,6 +556,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		// (A110); each list is present only when that part carries entries.
 		return shape(`{"adoption_id":"","predecessor_version":1,"part":1,"parts":1,"serial_ranges":[{"lo":1,"hi":1}],"key_ids":[""],"keys":[""],"key_sha1":[""],"key_sha256":[""],"scopes":[{"ca_key":"","serial_ranges":[{"lo":1,"hi":1}],"key_ids":[""]}]}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/serial_ranges", "/key_ids", "/keys", "/key_sha1", "/key_sha256", "/scopes", "/scopes/*/serial_ranges", "/scopes/*/key_ids"}}), true
+	case "ssh.krl.adoption.reset":
+		// A signed reset that took one adopted list out of the served KRL (C0463).
+		return shape(`{"adoption_id":"","release_sha256":"","reset":"","not_after":"","reset_by":""}`), true
 	case "ssh.trust_rollout.recorded":
 		return shape(`{"id":"","tenant_id":"","source_id":"","target_hosts":[""],"candidate_ca_fingerprint":"","reload_command":"","health_command":"","rollback_plan":"","status":"","confirmed":true,"recorded_at":""}`), true
 	case "ssh.trust.added", "ssh.trust.removed", "ssh.trust.rollback_failed", "ssh.trust.rolled_back":

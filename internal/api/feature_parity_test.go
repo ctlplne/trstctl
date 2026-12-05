@@ -418,8 +418,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// C0471 adds listSlackLinks and removeSlackLink (844).
 	// C0104 adds trimTransitKey and deleteTransitKey (846).
 	// M0084 adds getACMECAAPolicy and putACMECAAPolicy (848).
-	if len(out) != 848 {
-		t.Fatalf("OpenAPI operationIds = %d, want 848", len(out))
+	// C0463 adds listSSHKRLAdoptions, getSSHKRLAdoption and resetSSHKRLAdoption (851).
+	if len(out) != 851 {
+		t.Fatalf("OpenAPI operationIds = %d, want 851", len(out))
 	}
 	return out
 }

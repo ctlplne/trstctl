@@ -334,6 +334,12 @@ mutation stays in the operator-confirmed agent path.
    list already carried at a newer version records nothing. Hosts that
    reported `refusing` take the adopted list on their next poll.
 
+   An adoption made by mistake is taken out with a signed reset, not by the
+   control plane alone: see "Taking an adopted list back out" in
+   [SSH](../features/ssh.md). It needs a reset key your hosts pinned
+   beforehand (`--ssh-krl-reset-keys`), so set that up when you start the
+   watchers.
+
    Install the current list on SSH clients (`RevokedHostKeys`) separately. Before
    expiry, verify the original public
    certificate with `ssh-keygen -Q -f trstctl.krl original-cert.pub`: it must

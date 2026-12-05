@@ -335,6 +335,33 @@ func (k *KRL) Clone() *KRL {
 	return out
 }
 
+// Merge adds everything other revokes to this list, each certificate
+// revocation under the CA it was written for.
+func (k *KRL) Merge(other *KRL) {
+	from := other.Clone()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for serial := range from.serials {
+		k.serials[serial] = true
+	}
+	for id := range from.keyIDs {
+		k.keyIDs[id] = true
+	}
+	k.ranges = mergeSerialRanges(append(k.ranges, from.ranges...))
+	for _, pair := range []struct{ from, to map[string]bool }{{from.keys, k.keys}, {from.sha1, k.sha1}, {from.sha256, k.sha256}} {
+		for blob := range pair.from {
+			pair.to[blob] = true
+		}
+	}
+	for ca, scope := range from.scoped {
+		into := k.scope([]byte(ca))
+		into.ranges = mergeSerialRanges(append(into.ranges, scope.ranges...))
+		for id := range scope.keyIDs {
+			into.keyIDs[id] = true
+		}
+	}
+}
+
 // ContainsAll reports whether this list still denies every entry in older.
 // A history rewrite may replace the event stream, but it must never make a
 // certificate that an already distributed KRL denied usable again.

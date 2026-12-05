@@ -457,8 +457,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// C0471 adds `integrations slack links` and `unlink` (914).
 	// C0104 adds `transit keys trim` and `transit keys delete` (916).
 	// M0084 adds `acme caa-policy show` and `set` (918).
-	if len(out) != 918 {
-		t.Fatalf("CLI commands = %d, want 918", len(out))
+	// C0463 adds `ssh krl adoptions`, `adoption` and `reset` (921).
+	if len(out) != 921 {
+		t.Fatalf("CLI commands = %d, want 921", len(out))
 	}
 	return out
 }

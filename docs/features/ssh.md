@@ -502,6 +502,41 @@ Use a separate approval workflow if your policy requires two people.
   by repeating the list's SHA-256: `confirm_sha256=<sha256 of old.krl>`. The
   response and the `ssh.krl.adoption.authorized` event mark it
   `sole_operator: true`.
+- **Taking an adopted list back out (signed reset).** A host never drops a
+  revocation because its control plane says so, so a wrongly adopted list
+  cannot be undone by the control plane alone. The way out is a reset: a
+  signature made offline with a key whose public half each host's operator
+  pinned. It is built for the case where the control plane, or whoever runs
+  it, is not trusted to un-revoke.
+  1. Once, offline: `trstctl-agent --ssh-krl-reset-keygen --ssh-krl-reset-key reset.key`
+     writes the private key (mode 0600, never overwritten) and prints the
+     public key. Give that public key to every host's watcher
+     (`--ssh-krl-reset-keys reset-keys.pem`) and to the control plane
+     (`protocols.ssh_krl_reset_keys_file`,
+     `TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE`). The file holds one or more
+     ECDSA P-256 or P-384 `PUBLIC KEY` blocks. A host with no pinned key
+     accepts no reset, ever; a control plane with none records none.
+  2. `trstctl ssh krl adoptions` lists what was adopted;
+     `trstctl ssh krl adoption <id>` (the id is the adopted file's SHA-256)
+     returns its release list, an OpenSSH KRL holding exactly what that
+     adoption added, and its `release_sha256`. Read it with
+     `ssh-keygen -Q -l -f` before signing.
+  3. Offline: `trstctl-agent --ssh-krl-reset-sign <release_sha256> --ssh-krl-reset-key reset.key --ssh-krl-tenant <tenant id>`
+     prints the reset. It names the tenant and that one release list and
+     lapses after `--ssh-krl-reset-lifetime` (default 30 days, at most 90).
+  4. `trstctl ssh krl reset <id> -f reset.json` (body `{"reset": "<base64>"}`;
+     `POST /api/v1/ssh/krl/adoptions/{id}/reset`) needs `ssh:krl.reset`, which
+     only `admin` holds and no custom role can grant. The control plane checks
+     the signature against its pinned keys, records `ssh.krl.adoption.reset`,
+     removes that adoption's entries from the served list (entries this
+     control plane or another adoption also revoked stay), and serves the
+     reset with its release list at `GET /ssh/krl/resets`.
+  5. Each watcher that meets a list dropping revocations fetches the resets
+     and takes the list only if every dropped entry is in a release list
+     signed by a key it pins, for its tenant, and not lapsed.
+  A host that was offline until the reset lapsed keeps refusing: sign a new
+  reset for the same `release_sha256` and send it the same way, which extends
+  how long hosts may follow. A reset list is not adopted again.
 
 ## Reference
 
@@ -513,8 +548,10 @@ Use a separate approval workflow if your policy requires two people.
   `POST /api/v1/ssh/attested-user-certs/preview`,
   `POST /api/v1/ssh/attested-user-certs`,
   `POST /api/v1/ssh/certificates/revoke`, `POST /api/v1/ssh/krl/adoptions`,
+  `GET /api/v1/ssh/krl/adoptions`, `GET /api/v1/ssh/krl/adoptions/{id}`,
+  `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl/resets` (public),
   `GET /api/v1/ssh/krl/receipts`, `POST /api/v1/ssh/hosts/retire`;
-  `trstctl ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl receipts|retire-host`.
+  `trstctl ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
 - **Agent config:** `SSHDConfigPath`, `TrustedUserCAKeysPath`,
   `AllowUnconfirmedRemoval` (default false).
 - **Attested issuance:** `AttestedUserCertIssuer.Issue` (method+payload → cert).

@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/protocols/ssh"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -145,6 +146,9 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 	served, err := sshkrl.ParseRevocations(sp.KRLBytes())
 	if err != nil {
 		return api.SSHKRLAdoption{}, sshWorkflowUnavailable("read the served KRL", err)
+	}
+	if _, ok := sp.release(out.PredecessorSHA256); ok && !sp.adopted(out.PredecessorSHA256) {
+		return api.SSHKRLAdoption{}, fmt.Errorf("%w: this list was adopted and then reset; a reset list is not adopted again. Revoke what should stay revoked, or adopt a list with different content", api.ErrSSHWorkflowRejected)
 	}
 	if drop := served.Dropped(predecessor); drop.Empty() && served.Version > predecessor.Version {
 		out.AlreadyCarried = true
@@ -452,27 +456,36 @@ func (p *sshProtocol) applySSHKRLAdoption(event events.Event) error {
 		}
 		scopes = append(scopes, entry)
 	}
-	for _, scope := range scopes {
-		p.krl.RevokeSerialRangesForCA(scope.caKey, scope.ranges)
-		for _, id := range scope.keyIDs {
-			p.krl.RevokeKeyIDForCA(scope.caKey, id)
-		}
-	}
-	p.krl.RevokeSerialRanges(ranges)
-	for _, id := range part.KeyIDs {
-		p.krl.RevokeKeyID(id)
-	}
-	for _, blob := range keys {
-		p.krl.RevokeKey(blob)
-	}
-	for _, hash := range sha1s {
-		p.krl.RevokeKeySHA1(hash)
-	}
-	for _, hash := range sha256s {
-		p.krl.RevokeKeySHA256(hash)
-	}
 	if part.PredecessorVersion >= maxSSHKRLAdoptedVersion {
 		return fmt.Errorf("decode %s event %d: predecessor version out of range", eventSSHKRLAdopted, event.Sequence)
+	}
+	if _, reset := p.layers.released[part.AdoptionID]; reset {
+		return nil // a list that was reset does not come back
+	}
+	if p.layers.versions == nil {
+		p.layers.versions = map[string]uint64{}
+	}
+	p.layers.versions[part.AdoptionID] = part.PredecessorVersion
+	for _, list := range []*ssh.KRL{p.krl, p.layers.adoptedList(part.AdoptionID)} {
+		for _, scope := range scopes {
+			list.RevokeSerialRangesForCA(scope.caKey, scope.ranges)
+			for _, id := range scope.keyIDs {
+				list.RevokeKeyIDForCA(scope.caKey, id)
+			}
+		}
+		list.RevokeSerialRanges(ranges)
+		for _, id := range part.KeyIDs {
+			list.RevokeKeyID(id)
+		}
+		for _, blob := range keys {
+			list.RevokeKey(blob)
+		}
+		for _, hash := range sha1s {
+			list.RevokeKeySHA1(hash)
+		}
+		for _, hash := range sha256s {
+			list.RevokeKeySHA256(hash)
+		}
 	}
 	if part.PredecessorVersion > p.krlVersion.Load() {
 		p.krlVersion.Store(part.PredecessorVersion)

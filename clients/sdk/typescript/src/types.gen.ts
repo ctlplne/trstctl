@@ -11770,10 +11770,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the predecessor KRLs this tenant adopted and whether each was reset */
+        get: operations["listSSHKRLAdoptions"];
         put?: never;
         /** Carry a predecessor control plane's binary KRL into this one so hosts can move to its list */
         post: operations["adoptSSHKRL"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ssh/krl/adoptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one adopted KRL with its release list, the exact revocations a signed reset would let hosts drop */
+        get: operations["getSSHKRLAdoption"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ssh/krl/adoptions/{id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take one adopted KRL out of the served list under a reset signed offline by a key hosts pin */
+        post: operations["resetSSHKRLAdoption"];
         delete?: never;
         options?: never;
         head?: never;
@@ -27713,6 +27748,36 @@ export interface components {
              */
             status: "adopted" | "pending_approval";
         };
+        SSHKRLAdoptionList: {
+            items: components["schemas"]["SSHKRLAdoptionRecord"][];
+            /** @description false: this control plane pins no reset key and accepts no reset */
+            reset_keys_configured: boolean;
+        };
+        SSHKRLAdoptionRecord: {
+            /** @description revocation entries the adoption added */
+            entries: number;
+            /** @description SHA-256 of the adopted list */
+            id: string;
+            predecessor_version: number;
+            /**
+             * Format: byte
+             * @description the release list, an OpenSSH binary KRL holding exactly what the adoption added; only a single-record read carries it
+             */
+            release?: string;
+            /** @description SHA-256 of the release list; a reset signs it */
+            release_sha256: string;
+            reset_by?: string;
+            /**
+             * Format: date-time
+             * @description hosts accept the reset until this time
+             */
+            reset_not_after?: string;
+            /**
+             * @description reset: a signed reset took this list out of the served KRL
+             * @enum {string}
+             */
+            status: "adopted" | "reset";
+        };
         /**
          * Format: binary
          * @description a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB
@@ -27766,6 +27831,21 @@ export interface components {
             signer_fingerprint: string;
             /** @enum {string} */
             state: "current" | "behind" | "refusing" | "failing" | "stale";
+        };
+        SSHKRLReset: {
+            adoption_id: string;
+            krl: components["schemas"]["SSHStatus"];
+            release_sha256: string;
+            reset_by: string;
+            /** Format: date-time */
+            reset_not_after: string;
+        };
+        SSHKRLResetRequest: {
+            /**
+             * Format: byte
+             * @description the signed reset `trstctl-agent --ssh-krl-reset-sign` wrote
+             */
+            reset: string;
         };
         SSHRevokeCertificateRequest: {
             key_id?: string;
@@ -64999,6 +65079,44 @@ export interface operations {
             };
         };
     };
+    listSSHKRLAdoptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHKRLAdoptionList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     adoptSSHKRL: {
         parameters: {
             query?: {
@@ -65027,6 +65145,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SSHKRLAdoption"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSSHKRLAdoption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the adopted list's SHA-256, 64 lower-case hex digits */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHKRLAdoptionRecord"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resetSSHKRLAdoption: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description the adopted list's SHA-256, 64 lower-case hex digits */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SSHKRLResetRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHKRLReset"];
                 };
             };
             /** @description client error */

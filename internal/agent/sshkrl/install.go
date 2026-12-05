@@ -44,7 +44,31 @@ type Config struct {
 	// effective path, existing KRL, sshd config, and known-good login, but do
 	// not restart sshd every time the upstream KRL has the same bytes.
 	SkipReloadOnUnchanged bool
+
+	// ResetKeysPEM, TenantID and Resets let the host take a list that stops
+	// revoking something, and only then (C0463). ResetKeysPEM holds the reset
+	// public keys this host's operator pinned; with none, no reset is ever
+	// accepted. Each reset must be signed by one of them for TenantID and
+	// names a release list; the candidate may drop what those lists hold and
+	// nothing else.
+	ResetKeysPEM []byte
+	TenantID     string
+	Resets       []Reset
+	// Now is the clock a reset's lifetime is checked against; nil means time.Now.
+	Now func() time.Time
 }
+
+// Reset is one signed SSH KRL reset as a control plane serves it.
+type Reset struct {
+	// Signature is the reset itself (crypto.SignSSHKRLReset).
+	Signature []byte
+	// Release is the release list the reset covers: an OpenSSH binary KRL
+	// holding exactly the revocations a host may stop enforcing.
+	Release []byte
+}
+
+// maxResets bounds how many resets one install reads.
+const maxResets = 64
 
 type Result struct {
 	Changed         bool
@@ -52,6 +76,9 @@ type Result struct {
 	Version         uint64
 	SHA256          string
 	RollbackPath    string
+	// ReleasedByReset is true when the installed list stopped revoking
+	// something and a signed reset this host accepts allowed it.
+	ReleasedByReset bool
 }
 
 // Version reads the bounded OpenSSH KRL header. Full syntax is checked by
@@ -123,12 +150,15 @@ func Apply(ctx context.Context, cfg Config, next []byte, expectedSHA256 string) 
 	if nextVersion < previousVersion || (nextVersion == previousVersion && !bytes.Equal(previous, next) && !revokesNothing(previous)) {
 		return Result{}, fmt.Errorf("%w: refusing KRL version %d over installed version %d", ErrNotNewer, nextVersion, previousVersion)
 	}
+	resetUsed := false
 	if !bytes.Equal(previous, next) {
-		if err := retainsRevocations(previous, next); err != nil {
+		released, err := retainsRevocations(previous, next, cfg)
+		if err != nil {
 			return Result{}, err
 		}
+		resetUsed = released
 	}
-	result := Result{PreviousVersion: previousVersion, Version: nextVersion, SHA256: crypto.SHA256Hex(next)}
+	result := Result{PreviousVersion: previousVersion, Version: nextVersion, SHA256: crypto.SHA256Hex(next), ReleasedByReset: resetUsed}
 	if bytes.Equal(previous, next) {
 		if err := verifyUnchangedRuntime(ctx, cfg); err != nil {
 			return Result{}, fmt.Errorf("sshkrl: unchanged KRL failed runtime verification; files unchanged: %w", err)
@@ -181,20 +211,67 @@ func revokesNothing(installed []byte) bool {
 }
 
 // retainsRevocations refuses a candidate that stops revoking anything the
-// installed list revokes, whatever the two versions say (A110).
-func retainsRevocations(installed, candidate []byte) error {
+// installed list revokes, whatever the two versions say (A110), unless every
+// dropped revocation is in a release list a pinned key signed for this
+// tenant (C0463). released reports that a reset was needed and held.
+func retainsRevocations(installed, candidate []byte, cfg Config) (released bool, err error) {
 	have, err := ParseRevocations(installed)
 	if err != nil {
-		return fmt.Errorf("sshkrl: the installed KRL cannot be compared, so it stays; replace it deliberately: %w", err)
+		return false, fmt.Errorf("sshkrl: the installed KRL cannot be compared, so it stays; replace it deliberately: %w", err)
 	}
 	next, err := ParseRevocations(candidate)
 	if err != nil {
-		return fmt.Errorf("sshkrl: candidate KRL: %w", err)
+		return false, fmt.Errorf("sshkrl: candidate KRL: %w", err)
 	}
-	if drop := next.Dropped(have); !drop.Empty() {
-		return &drop
+	drop := next.Dropped(have)
+	if drop.Empty() {
+		return false, nil
 	}
-	return nil
+	if len(cfg.ResetKeysPEM) == 0 || len(cfg.Resets) == 0 {
+		return false, &drop
+	}
+	allowed, err := releasedByResets(cfg)
+	if err != nil {
+		return false, err
+	}
+	if rest := next.union(allowed).Dropped(have); !rest.Empty() {
+		return false, &rest
+	}
+	return true, nil
+}
+
+// releasedByResets returns what the valid resets in cfg release. A reset that
+// is not signed by a pinned key for this tenant, has lapsed, or does not match
+// its release list contributes nothing.
+func releasedByResets(cfg Config) (Revocations, error) {
+	keys, err := crypto.ParseSSHKRLResetKeys(cfg.ResetKeysPEM)
+	if err != nil {
+		return Revocations{}, fmt.Errorf("sshkrl: the pinned SSH KRL reset keys do not parse, so no reset is accepted: %w", err)
+	}
+	if len(cfg.Resets) > maxResets {
+		return Revocations{}, fmt.Errorf("sshkrl: %d resets offered; at most %d are read", len(cfg.Resets), maxResets)
+	}
+	now := time.Now()
+	if cfg.Now != nil {
+		now = cfg.Now()
+	}
+	out := emptyRevocations()
+	for _, reset := range cfg.Resets {
+		want, _, err := crypto.VerifySSHKRLReset(keys, cfg.TenantID, reset.Signature, now)
+		if err != nil {
+			continue
+		}
+		sum, err := hex.DecodeString(crypto.SHA256Hex(reset.Release))
+		if err != nil || !bytes.Equal(sum, want) {
+			continue
+		}
+		release, err := ParseRevocations(reset.Release)
+		if err != nil {
+			continue
+		}
+		out = out.union(release)
+	}
+	return out, nil
 }
 
 func verifyUnchangedRuntime(ctx context.Context, cfg Config) error {

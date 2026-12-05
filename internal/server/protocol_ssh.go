@@ -36,7 +36,13 @@ type sshProtocol struct {
 	ca       *ssh.CA
 	krl      *ssh.KRL
 	tenantID string
-	mux      *http.ServeMux
+	// resetKeysFile is protocols.ssh_krl_reset_keys_file: the reset public
+	// keys this control plane checks a reset against. Empty accepts none.
+	resetKeysFile string
+	// layers holds what krl is the union of, so one adopted list can be taken
+	// out again under a signed reset (C0463).
+	layers sshKRLLayers
+	mux    *http.ServeMux
 
 	// guard serves the three MUTATING routes. Issuance and revocation are not
 	// public: an SSH user certificate names its own principals, so an anonymous
@@ -146,6 +152,7 @@ func newSSHProtocol(ca *ssh.CA, tenantID string, guard sshMutationGuard, workflo
 	// Public trust material — a host must read these before it can trust anything.
 	mux.HandleFunc("GET /ssh/ca", p.authorityKey)
 	mux.HandleFunc("GET /ssh/krl", p.serveKRL)
+	mux.HandleFunc("GET /ssh/krl/resets", p.serveKRLResets)
 	// Mutating routes: issuance needs certs:issue; revocation needs certs:write,
 	// the authority the product revoke route requires.
 	mux.HandleFunc("POST /ssh/issue/user", guard(authz.CertsIssue, p.issue("user")))
@@ -261,11 +268,13 @@ func (p *sshProtocol) revoke(ctx context.Context, tenantID string, r *http.Reque
 }
 
 func (p *sshProtocol) Revoke(serial uint64, keyID string) {
-	if serial != 0 {
-		p.krl.RevokeSerial(serial)
-	}
-	if keyID != "" {
-		p.krl.RevokeKeyID(keyID)
+	for _, list := range []*ssh.KRL{p.krl, p.layers.ownList()} {
+		if serial != 0 {
+			list.RevokeSerial(serial)
+		}
+		if keyID != "" {
+			list.RevokeKeyID(keyID)
+		}
 	}
 	p.krlVersion.Add(1)
 }
@@ -345,12 +354,12 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 				candidate: &sshProtocol{krl: ssh.NewKRL(), tenantID: p.tenantID, listedIn: map[string]uint64{}}}
 		}
 		previous := p.rebuild.candidate
-		candidate = &sshProtocol{krl: previous.krl.Clone(), tenantID: p.tenantID,
+		candidate = &sshProtocol{krl: previous.krl.Clone(), layers: previous.layers.clone(), tenantID: p.tenantID,
 			applied: previous.applied, listedIn: maps.Clone(previous.listedIn)}
 		candidate.krlVersion.Store(previous.krlVersion.Load())
 	} else {
 		p.rebuild = nil
-		candidate = &sshProtocol{krl: p.krl.Clone(), tenantID: p.tenantID,
+		candidate = &sshProtocol{krl: p.krl.Clone(), layers: p.layers.clone(), tenantID: p.tenantID,
 			applied: p.applied, listedIn: map[string]uint64{}}
 		candidate.krlVersion.Store(p.krlVersion.Load())
 	}
@@ -366,7 +375,7 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 	// use to change the KRL. Omitting a type makes a durable PAM revocation
 	// invisible even though the decoder below knows how to apply it.
 	if err := p.log.ReplayTenantTypesThrough(ctx, p.tenantID, candidate.applied+1, through,
-		[]string{eventSSHCertRevoked, eventSSHKRLAdopted, projections.EventPAMSessionRevocationRequested, projections.EventPAMSSHSigningRecoveryRequested}, candidate.applyRevocationEvent); err != nil {
+		[]string{eventSSHCertRevoked, eventSSHKRLAdopted, eventSSHKRLAdoptionReset, projections.EventPAMSessionRevocationRequested, projections.EventPAMSSHSigningRecoveryRequested}, candidate.applyRevocationEvent); err != nil {
 		return fmt.Errorf("server: replay SSH revocations: %w", err)
 	}
 	after, err := p.log.Snapshot(ctx)
@@ -388,11 +397,14 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 			p.syncedFrom = time.Time{}
 			return fmt.Errorf("%w: rebuilt %d of %d replacement positions", errSSHKRLBehind, through, before.LastSequence)
 		}
-		if !candidate.krl.ContainsAll(p.krl) || candidate.krlVersion.Load() < p.krlVersion.Load() {
+		// A replacement history may narrow the list only by a reset this
+		// process already applied or the replacement itself records.
+		if !candidate.krl.ContainsAll(p.krl) && !candidate.layers.withReleased(candidate.krl).ContainsAll(p.krl) || candidate.krlVersion.Load() < p.krlVersion.Load() {
 			return errors.New("server: replacement SSH revocation generation omits an already served denial")
 		}
 	}
 	p.krl = candidate.krl
+	p.layers = candidate.layers
 	p.krlVersion.Store(candidate.krlVersion.Load())
 	p.applied = candidate.applied
 	if generationChanged {
@@ -438,6 +450,11 @@ func (p *sshProtocol) applyRevocationEvent(event events.Event) error {
 	}
 	if event.Type == eventSSHKRLAdopted && event.TenantID == p.tenantID {
 		if err := p.applySSHKRLAdoption(event); err != nil {
+			return err
+		}
+	}
+	if event.Type == eventSSHKRLAdoptionReset && event.TenantID == p.tenantID {
+		if err := p.applySSHKRLAdoptionReset(event); err != nil {
 			return err
 		}
 	}

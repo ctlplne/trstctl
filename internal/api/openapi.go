@@ -5912,6 +5912,16 @@ func componentSchemas() map[string]*Schema {
 		}, "serial_ranges", "key_ids", "keys", "key_hashes", "scoped_to_ca"),
 		"krl": ref("SSHStatus"),
 	}, "status", "predecessor_sha256", "predecessor_version", "parts", "already_carried", "carried", "sole_operator", "krl")
+	sshKRLAdoptionRecord := object(map[string]*Schema{
+		"id":                  {Type: "string", Description: "SHA-256 of the adopted list"},
+		"status":              {Type: "string", Enum: []string{"adopted", "reset"}, Description: "reset: a signed reset took this list out of the served KRL"},
+		"predecessor_version": {Type: "integer"},
+		"entries":             {Type: "integer", Description: "revocation entries the adoption added"},
+		"release_sha256":      {Type: "string", Description: "SHA-256 of the release list; a reset signs it"},
+		"release":             {Type: "string", Format: "byte", Description: "the release list, an OpenSSH binary KRL holding exactly what the adoption added; only a single-record read carries it"},
+		"reset_by":            str(),
+		"reset_not_after":     {Type: "string", Format: "date-time", Description: "hosts accept the reset until this time"},
+	}, "id", "status", "predecessor_version", "entries", "release_sha256")
 	sshKRLHost := object(map[string]*Schema{
 		"agent_id": str(),
 		"agent":    str(),
@@ -9318,8 +9328,23 @@ func componentSchemas() map[string]*Schema {
 			"evidence":          {Type: "string", Enum: []string{"retained_v2_leaf", "operator_public_leaf"}},
 			"already_recovered": {Type: "boolean"},
 		}, "certificate_id", "serial", "fingerprint", "original_event_id", "evidence", "already_recovered"),
-		"SSHKRLBinary":                   {Type: "string", Format: "binary", Description: "a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB"},
-		"SSHKRLAdoption":                 sshKRLAdoption,
+		"SSHKRLBinary":         {Type: "string", Format: "binary", Description: "a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB"},
+		"SSHKRLAdoption":       sshKRLAdoption,
+		"SSHKRLAdoptionRecord": sshKRLAdoptionRecord,
+		"SSHKRLAdoptionList": object(map[string]*Schema{
+			"items":                 {Type: "array", Items: ref("SSHKRLAdoptionRecord")},
+			"reset_keys_configured": {Type: "boolean", Description: "false: this control plane pins no reset key and accepts no reset"},
+		}, "items", "reset_keys_configured"),
+		"SSHKRLResetRequest": object(map[string]*Schema{
+			"reset": {Type: "string", Format: "byte", Description: "the signed reset `trstctl-agent --ssh-krl-reset-sign` wrote"},
+		}, "reset"),
+		"SSHKRLReset": object(map[string]*Schema{
+			"adoption_id":     str(),
+			"release_sha256":  str(),
+			"reset_by":        str(),
+			"reset_not_after": {Type: "string", Format: "date-time"},
+			"krl":             ref("SSHStatus"),
+		}, "adoption_id", "release_sha256", "reset_by", "reset_not_after", "krl"),
 		"SSHKRLFleet":                    sshKRLFleet,
 		"SSHKRLHost":                     sshKRLHost,
 		"SSHHostRetireRequest":           sshHostRetireReq,

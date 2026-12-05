@@ -55798,6 +55798,73 @@
         ],
         "type": "object"
       },
+      "SSHKRLAdoptionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SSHKRLAdoptionRecord"
+            },
+            "type": "array"
+          },
+          "reset_keys_configured": {
+            "description": "false: this control plane pins no reset key and accepts no reset",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "reset_keys_configured"
+        ],
+        "type": "object"
+      },
+      "SSHKRLAdoptionRecord": {
+        "properties": {
+          "entries": {
+            "description": "revocation entries the adoption added",
+            "type": "integer"
+          },
+          "id": {
+            "description": "SHA-256 of the adopted list",
+            "type": "string"
+          },
+          "predecessor_version": {
+            "type": "integer"
+          },
+          "release": {
+            "description": "the release list, an OpenSSH binary KRL holding exactly what the adoption added; only a single-record read carries it",
+            "format": "byte",
+            "type": "string"
+          },
+          "release_sha256": {
+            "description": "SHA-256 of the release list; a reset signs it",
+            "type": "string"
+          },
+          "reset_by": {
+            "type": "string"
+          },
+          "reset_not_after": {
+            "description": "hosts accept the reset until this time",
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "description": "reset: a signed reset took this list out of the served KRL",
+            "enum": [
+              "adopted",
+              "reset"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "predecessor_version",
+          "entries",
+          "release_sha256"
+        ],
+        "type": "object"
+      },
       "SSHKRLBinary": {
         "description": "a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB",
         "format": "binary",
@@ -55974,6 +56041,47 @@
           "poll_every_seconds",
           "reported_at",
           "signer_fingerprint"
+        ],
+        "type": "object"
+      },
+      "SSHKRLReset": {
+        "properties": {
+          "adoption_id": {
+            "type": "string"
+          },
+          "krl": {
+            "$ref": "#/components/schemas/SSHStatus"
+          },
+          "release_sha256": {
+            "type": "string"
+          },
+          "reset_by": {
+            "type": "string"
+          },
+          "reset_not_after": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "adoption_id",
+          "release_sha256",
+          "reset_by",
+          "reset_not_after",
+          "krl"
+        ],
+        "type": "object"
+      },
+      "SSHKRLResetRequest": {
+        "properties": {
+          "reset": {
+            "description": "the signed reset `trstctl-agent --ssh-krl-reset-sign` wrote",
+            "format": "byte",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reset"
         ],
         "type": "object"
       },
@@ -117038,6 +117146,51 @@
       }
     },
     "/api/v1/ssh/krl/adoptions": {
+      "get": {
+        "operationId": "listSSHKRLAdoptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSHKRLAdoptionList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the predecessor KRLs this tenant adopted and whether each was reset",
+        "x-trstctl-permission": "ssh:krl.adopt"
+      },
       "post": {
         "operationId": "adoptSSHKRL",
         "parameters": [
@@ -117120,6 +117273,141 @@
         ],
         "summary": "Carry a predecessor control plane's binary KRL into this one so hosts can move to its list",
         "x-trstctl-permission": "ssh:krl.adopt"
+      }
+    },
+    "/api/v1/ssh/krl/adoptions/{id}": {
+      "get": {
+        "operationId": "getSSHKRLAdoption",
+        "parameters": [
+          {
+            "description": "the adopted list's SHA-256, 64 lower-case hex digits",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSHKRLAdoptionRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read one adopted KRL with its release list, the exact revocations a signed reset would let hosts drop",
+        "x-trstctl-permission": "ssh:krl.adopt"
+      }
+    },
+    "/api/v1/ssh/krl/adoptions/{id}/reset": {
+      "post": {
+        "operationId": "resetSSHKRLAdoption",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the adopted list's SHA-256, 64 lower-case hex digits",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SSHKRLResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SSHKRLReset"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Take one adopted KRL out of the served list under a reset signed offline by a key hosts pin",
+        "x-trstctl-permission": "ssh:krl.reset"
       }
     },
     "/api/v1/ssh/krl/receipts": {

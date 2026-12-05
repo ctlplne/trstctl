@@ -189,6 +189,11 @@ func main() {
 	sshKRLTenant := flag.String("ssh-krl-tenant", "", "tenant expected in the served KRL response; refuses cross-tenant artifacts")
 	sshKRLServerName := flag.String("ssh-krl-server-name", "", "optional TLS server identity when --ssh-krl-url uses a private address or alias")
 	sshKRLWatchEvery := flag.Duration("ssh-krl-watch-every", 30*time.Second, "poll interval for unattended SSH KRL updates; minimum 5s")
+	sshKRLResetKeys := flag.String("ssh-krl-reset-keys", "", "PEM file of SSH KRL reset public keys this host pins; --ssh-krl-watch then takes a list that stops revoking something only under a reset one of them signed for --ssh-krl-tenant. Without it the host never does")
+	sshKRLResetKeygen := flag.Bool("ssh-krl-reset-keygen", false, "one-shot, offline: create an SSH KRL reset key at --ssh-krl-reset-key (never overwritten) and print the public key that hosts and the control plane pin")
+	sshKRLResetKey := flag.String("ssh-krl-reset-key", "", "0600 PKCS#8 PEM file holding an SSH KRL reset private key (ECDSA); keep it offline")
+	sshKRLResetSign := flag.String("ssh-krl-reset-sign", "", "one-shot, offline: sign a reset for the release list with this SHA-256 (64 hex digits, from `trstctl ssh krl adoption`) using --ssh-krl-reset-key for --ssh-krl-tenant, and print it as base64")
+	sshKRLResetLifetime := flag.Duration("ssh-krl-reset-lifetime", 30*24*time.Hour, "how long hosts accept a reset signed with --ssh-krl-reset-sign; at most 2160h (90 days)")
 	sshKRLAllowPrivateCIDRs := flag.String("ssh-krl-allow-private-cidrs", "", "comma-separated exact private CIDRs allowed for the KRL HTTPS endpoint; metadata, link-local, and loopback stay blocked")
 	// Workload-held predecessor co-sign (PCAS claim 19, INT-16) — DEFAULT OFF. When
 	// --workload-cosign-listen is set, the agent holds the workload's predecessor key
@@ -268,6 +273,20 @@ func main() {
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: unexpected command or argument; use --help for usage")
 		os.Exit(2)
+	}
+	if *sshKRLResetKeygen {
+		if err := runSSHKRLResetKeygen(*sshKRLResetKey, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *sshKRLResetSign != "" {
+		if err := runSSHKRLResetSign(*sshKRLResetKey, *sshKRLTenant, *sshKRLResetSign, *sshKRLResetLifetime, os.Stdout, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if *signApproverKeygen {
 		if err := runSignApproverKeygen(*signApproverKey, os.Stdout); err != nil {
@@ -421,9 +440,14 @@ func main() {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
 			os.Exit(2)
 		}
+		resetKeys, err := readSSHKRLResetKeys(*sshKRLResetKeys)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			os.Exit(2)
+		}
 		watch := sshKRLWatchOptions{
 			Enabled: true, Confirm: *sshKRLConfirm, URL: *sshKRLURL, CAFile: *caBundle,
-			ServerName: *sshKRLServerName, TenantID: *sshKRLTenant,
+			ServerName: *sshKRLServerName, TenantID: *sshKRLTenant, ResetKeysPEM: resetKeys,
 			AllowPrivateCIDRs: privateCIDRs, PollEvery: *sshKRLWatchEvery,
 			TargetPath: *sshKRLTarget, SSHDConfigPath: *sshKRLConfig,
 			RollbackDir: *sshKRLRollbackDir, ReloadCmd: *sshKRLReloadCmd, HealthCmd: *sshKRLHealthCmd,

@@ -20,6 +20,7 @@ var (
 	ErrSSHWorkflowUnavailable = errors.New("api: ssh workflow is not enabled")
 	ErrSSHWorkflowInvalid     = errors.New("api: invalid ssh workflow request")
 	ErrSSHWorkflowRejected    = errors.New("api: ssh workflow rejected")
+	ErrSSHWorkflowNotFound    = errors.New("api: ssh workflow record not found")
 )
 
 // SSHWorkflowService is the tenant-scoped product surface that stitches the SSH
@@ -37,6 +38,11 @@ type SSHWorkflowService interface {
 	RetireSSHHost(ctx context.Context, tenantID, idempotencyKey string, req SSHHostRetireRequest) (SSHHostRetirement, error)
 	AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey string, input SSHKRLAdoptionInput) (SSHKRLAdoption, error)
 	SSHKRLFleet(ctx context.Context, tenantID string) (SSHKRLFleet, error)
+	// SSHKRLAdoptions, SSHKRLAdoptionRecord and ResetSSHKRLAdoption back the
+	// signed reset of one adopted list (C0463).
+	SSHKRLAdoptions(ctx context.Context, tenantID string) (SSHKRLAdoptionList, error)
+	SSHKRLAdoptionRecord(ctx context.Context, tenantID, adoptionID string) (SSHKRLAdoptionRecord, error)
+	ResetSSHKRLAdoption(ctx context.Context, tenantID, idempotencyKey string, input SSHKRLResetInput) (SSHKRLReset, error)
 	// SSHRevocationAdoption backs the operations ledger's SSH revocations
 	// (A245-L1).
 	SSHRevocationAdoption(ctx context.Context, tenantID string, eventIDs []string) (SSHRevocationAdoption, error)
@@ -271,7 +277,59 @@ type SSHKRLAdoption struct {
 const (
 	SSHKRLAdoptionAdopted         = "adopted"
 	SSHKRLAdoptionPendingApproval = "pending_approval"
+	// SSHKRLAdoptionReset marks an adopted list a signed reset took out again.
+	SSHKRLAdoptionReset = "reset"
 )
+
+// SSHKRLAdoptionRecord is one predecessor list this tenant adopted. Its
+// release list is an OpenSSH binary KRL holding exactly what the adoption
+// added; a reset signs that list's SHA-256.
+type SSHKRLAdoptionRecord struct {
+	ID                 string `json:"id"` // SHA-256 of the adopted list
+	Status             string `json:"status"`
+	PredecessorVersion uint64 `json:"predecessor_version"`
+	Entries            int    `json:"entries"`
+	ReleaseSHA256      string `json:"release_sha256"`
+	// Release is the release list, base64. Only a single-record read carries it.
+	Release       string     `json:"release,omitempty"`
+	ResetBy       string     `json:"reset_by,omitempty"`
+	ResetNotAfter *time.Time `json:"reset_not_after,omitempty"`
+}
+
+// SSHKRLAdoptionList lists a tenant's adoptions.
+type SSHKRLAdoptionList struct {
+	Items []SSHKRLAdoptionRecord `json:"items"`
+	// ResetKeysConfigured reports whether this control plane pins any reset
+	// key. Without one it accepts no reset.
+	ResetKeysConfigured bool `json:"reset_keys_configured"`
+}
+
+// SSHKRLResetRequest carries a signed reset.
+type SSHKRLResetRequest struct {
+	// Reset is the base64 signature `trstctl-agent --ssh-krl-reset-sign` wrote.
+	Reset string `json:"reset"`
+}
+
+// MaxSSHKRLResetBytes bounds a decoded reset.
+const MaxSSHKRLResetBytes = 512
+
+// SSHKRLResetInput is one reset call.
+type SSHKRLResetInput struct {
+	AdoptionID string
+	Reset      []byte
+	Requester  string
+}
+
+// SSHKRLReset reports an accepted reset: the adopted list is out of the
+// served KRL, and hosts that pin the signing key take the narrower list until
+// ResetNotAfter.
+type SSHKRLReset struct {
+	AdoptionID    string    `json:"adoption_id"`
+	ReleaseSHA256 string    `json:"release_sha256"`
+	ResetBy       string    `json:"reset_by"`
+	ResetNotAfter time.Time `json:"reset_not_after"`
+	KRL           SSHStatus `json:"krl"`
+}
 
 // SSHKRLAdoptionInput is one adoption call: the predecessor's binary KRL, who
 // sent it, and either the approved request (a tenant with two or more admins)
@@ -600,6 +658,70 @@ func (a *API) adoptSSHKRL(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// listSSHKRLAdoptions lists the predecessor lists this tenant adopted.
+func (a *API) listSSHKRLAdoptions(w http.ResponseWriter, r *http.Request) {
+	a.readSSHKRLAdoption(w, r, func(tenantID string) (any, error) {
+		return a.sshWorkflow.SSHKRLAdoptions(r.Context(), tenantID)
+	})
+}
+
+// getSSHKRLAdoption reads one adoption with its release list.
+func (a *API) getSSHKRLAdoption(w http.ResponseWriter, r *http.Request) {
+	a.readSSHKRLAdoption(w, r, func(tenantID string) (any, error) {
+		return a.sshWorkflow.SSHKRLAdoptionRecord(r.Context(), tenantID, r.PathValue("id"))
+	})
+}
+
+func (a *API) readSSHKRLAdoption(w http.ResponseWriter, r *http.Request, read func(tenantID string) (any, error)) {
+	if a.sshWorkflow == nil {
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "ssh workflow is not enabled"))
+		return
+	}
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, "missing or invalid tenant"))
+		return
+	}
+	out, err := read(tenantID)
+	if err != nil {
+		if a.writeSSHWorkflowError(w, err) {
+			return
+		}
+		a.writeProblem(w, problem.New(http.StatusInternalServerError, "cannot read SSH KRL adoptions"))
+		return
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// resetSSHKRLAdoption takes one adopted list out of the served KRL under a
+// reset signed offline by a pinned key.
+//
+//trstctl:mutation
+func (a *API) resetSSHKRLAdoption(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		if a.sshWorkflow == nil {
+			return 0, nil, ErrSSHWorkflowUnavailable
+		}
+		var req SSHKRLResetRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		reset, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.Reset))
+		if err != nil || len(reset) == 0 || len(reset) > MaxSSHKRLResetBytes {
+			return 0, nil, errStatus(http.StatusBadRequest, "reset must be the base64 signed reset, at most 512 bytes decoded")
+		}
+		requester, err := requestPrincipalSubject(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		out, err := a.sshWorkflow.ResetSSHKRLAdoption(ctx, tenantID, idempotencyKey, SSHKRLResetInput{
+			AdoptionID: r.PathValue("id"), Reset: reset, Requester: requester,
+		})
+		return http.StatusOK, out, err
+	})
+}
+
 //trstctl:mutation
 func (a *API) retireSSHHost(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -626,6 +748,8 @@ func (a *API) writeSSHWorkflowError(w http.ResponseWriter, err error) bool {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, detail))
 	case errors.Is(err, ErrSSHWorkflowInvalid):
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrSSHWorkflowInvalid.Error()+": ")))
+	case errors.Is(err, ErrSSHWorkflowNotFound):
+		a.writeProblem(w, problem.New(http.StatusNotFound, strings.TrimPrefix(err.Error(), ErrSSHWorkflowNotFound.Error()+": ")))
 	case errors.Is(err, ErrSSHWorkflowRejected):
 		a.writeProblem(w, problem.New(http.StatusForbidden, strings.TrimPrefix(err.Error(), ErrSSHWorkflowRejected.Error()+": ")))
 	default:

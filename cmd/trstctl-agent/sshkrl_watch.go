@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,6 +43,10 @@ type sshKRLWatchOptions struct {
 	RollbackDir       string
 	ReloadCmd         string
 	HealthCmd         string
+	// ResetKeysPEM holds the SSH KRL reset public keys this host's operator
+	// pinned (--ssh-krl-reset-keys). With none, the host never takes a list
+	// that stops revoking something (C0463).
+	ResetKeysPEM []byte
 	// Receipts, when set, holds each attempt's receipt for an enrolled host
 	// agent to sign onto its heartbeat (A109).
 	Receipts *sshKRLReceipts
@@ -80,6 +85,11 @@ func prepareSSHKRLWatch(o sshKRLWatchOptions) (*http.Client, error) {
 	}
 	if _, err := parseCommandLine(o.HealthCmd); err != nil {
 		return nil, fmt.Errorf("invalid --ssh-krl-health-cmd: %w", err)
+	}
+	if len(o.ResetKeysPEM) != 0 {
+		if _, err := crypto.ParseSSHKRLResetKeys(o.ResetKeysPEM); err != nil {
+			return nil, fmt.Errorf("--ssh-krl-reset-keys: %w", err)
+		}
 	}
 	if o.PollEvery < 5*time.Second {
 		return nil, errors.New("--ssh-krl-watch-every must be at least 5s")
@@ -177,7 +187,7 @@ func attemptSSHKRL(ctx context.Context, client *http.Client, o sshKRLWatchOption
 	var result sshkrl.Result
 	err := fetchErr
 	if fetchErr == nil {
-		result, err = applySSHKRL(ctx, o, checks, fetched)
+		result, err = applySSHKRLWithResets(ctx, client, o, checks, fetched)
 	}
 	return result, sshKRLReceiptFor(o, fetched, fetchErr, result, err, now()), err
 }
@@ -264,7 +274,65 @@ func syncSSHKRLOnce(ctx context.Context, client *http.Client, o sshKRLWatchOptio
 	if err != nil {
 		return sshkrl.Result{}, err
 	}
-	return applySSHKRL(ctx, o, checks, data)
+	return applySSHKRLWithResets(ctx, client, o, checks, data)
+}
+
+// applySSHKRLWithResets applies the fetched list. When it would stop revoking
+// something and this host pins reset keys, it fetches the signed resets the
+// control plane serves beside the list and tries once more: the list is then
+// taken only if every dropped revocation is in a release list a pinned key
+// signed for this tenant.
+func applySSHKRLWithResets(ctx context.Context, client *http.Client, o sshKRLWatchOptions, checks sshkrl.Checks, data []byte) (sshkrl.Result, error) {
+	result, err := applySSHKRL(ctx, o, checks, data, nil)
+	if err == nil || !errors.Is(err, sshkrl.ErrDropsRevocations) || len(o.ResetKeysPEM) == 0 {
+		return result, err
+	}
+	resets, fetchErr := fetchSSHKRLResets(ctx, client, o)
+	if fetchErr != nil {
+		return result, fmt.Errorf("%w (the signed resets could not be fetched: %v)", err, fetchErr)
+	}
+	if len(resets) == 0 {
+		return result, err
+	}
+	return applySSHKRL(ctx, o, checks, data, resets)
+}
+
+// fetchSSHKRLResets reads the signed resets served beside the KRL.
+func fetchSSHKRLResets(ctx context.Context, client *http.Client, o sshKRLWatchOptions) ([]sshkrl.Reset, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.URL+"/resets", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if resp.Header.Get("X-Trstctl-Tenant-ID") != o.TenantID || o.TenantID == "" {
+		return nil, errors.New("the response tenant does not match the configured tenant")
+	}
+	const maxBytes = 64 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil || len(raw) > maxBytes {
+		return nil, errors.New("the response is unreadable or exceeds the bounded size")
+	}
+	var body struct {
+		Resets []struct {
+			Reset   []byte `json:"reset"`
+			Release []byte `json:"release"`
+		} `json:"resets"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	out := make([]sshkrl.Reset, 0, len(body.Resets))
+	for _, reset := range body.Resets {
+		out = append(out, sshkrl.Reset{Signature: reset.Reset, Release: reset.Release})
+	}
+	return out, nil
 }
 
 // fetchSSHKRL downloads the served list over the pinned client and checks
@@ -304,7 +372,7 @@ func fetchSSHKRL(ctx context.Context, client *http.Client, o sshKRLWatchOptions)
 	return data, nil
 }
 
-func applySSHKRL(ctx context.Context, o sshKRLWatchOptions, checks sshkrl.Checks, data []byte) (sshkrl.Result, error) {
+func applySSHKRL(ctx context.Context, o sshKRLWatchOptions, checks sshkrl.Checks, data []byte, resets []sshkrl.Reset) (sshkrl.Result, error) {
 	release, lockErr := acquireSSHHostMutation(ctx)
 	if lockErr != nil {
 		return sshkrl.Result{}, lockErr
@@ -317,6 +385,7 @@ func applySSHKRL(ctx context.Context, o sshKRLWatchOptions, checks sshkrl.Checks
 	return sshkrl.Apply(ctx, sshkrl.Config{
 		TargetPath: o.TargetPath, SSHDConfigPath: o.SSHDConfigPath,
 		RollbackDir: o.RollbackDir, Checks: checks, SkipReloadOnUnchanged: true,
+		ResetKeysPEM: o.ResetKeysPEM, TenantID: o.TenantID, Resets: resets,
 	}, data, crypto.SHA256Hex(data))
 }
 

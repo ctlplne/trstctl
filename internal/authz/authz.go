@@ -39,7 +39,11 @@ const (
 	// SSHKRLAdopt carries a predecessor's SSH KRL into this tenant (C0463).
 	// Adopted revocations are permanent, so it is separate from certs:write:
 	// of the built-in roles only admin holds it; a custom role can grant it.
-	SSHKRLAdopt  Permission = "ssh:krl.adopt"
+	SSHKRLAdopt Permission = "ssh:krl.adopt"
+	// SSHKRLReset records a signed reset that takes one adopted list out of the
+	// served KRL (C0463). Only admin holds it and no custom role can grant it:
+	// the reset's signature, which hosts check, is the real authority.
+	SSHKRLReset  Permission = "ssh:krl.reset"
 	PrivacyRead  Permission = "privacy:read"
 	PrivacyWrite Permission = "privacy:write"
 	GraphRead    Permission = "graph:read"

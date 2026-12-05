@@ -16317,6 +16317,30 @@ SSHKRLAdoption = TypedDict(
     total=False,
 )
 
+SSHKRLAdoptionList = TypedDict(
+    'SSHKRLAdoptionList',
+    {
+        'items': list[dict[str, Any]],
+        'reset_keys_configured': bool,
+    },
+    total=False,
+)
+
+SSHKRLAdoptionRecord = TypedDict(
+    'SSHKRLAdoptionRecord',
+    {
+        'entries': int,
+        'id': str,
+        'predecessor_version': int,
+        'release': str,
+        'release_sha256': str,
+        'reset_by': str,
+        'reset_not_after': str,
+        'status': str,
+    },
+    total=False,
+)
+
 SSHKRLBinary = str
 
 SSHKRLFleet = TypedDict(
@@ -16348,6 +16372,26 @@ SSHKRLHost = TypedDict(
         'reported_at': str,
         'signer_fingerprint': str,
         'state': str,
+    },
+    total=False,
+)
+
+SSHKRLReset = TypedDict(
+    'SSHKRLReset',
+    {
+        'adoption_id': str,
+        'krl': dict[str, Any],
+        'release_sha256': str,
+        'reset_by': str,
+        'reset_not_after': str,
+    },
+    total=False,
+)
+
+SSHKRLResetRequest = TypedDict(
+    'SSHKRLResetRequest',
+    {
+        'reset': str,
     },
     total=False,
 )
