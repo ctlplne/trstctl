@@ -55,7 +55,7 @@ func TestServiceNowRelayBindingKeepsControlPlaneEgressClosed(t *testing.T) {
 func TestC0091ServiceNowBindingRequiresATenant(t *testing.T) {
 	binding := func(tenant string) *Config {
 		c := &Config{}
-		c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: tenant,
+		c.ITSM.ServiceNow.Bindings = []ServiceNowBinding{{TenantID: tenant, // #nosec G101 -- a reference to an environment variable name, not a credential value (CWE-798)
 			InstanceURL: "https://example.service-now.com", TokenRef: "env:TRSTCTL_SERVICENOW_TOKEN"}}
 		return c
 	}
