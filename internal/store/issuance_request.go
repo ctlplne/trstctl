@@ -108,7 +108,10 @@ func (s *Store) TenantsWithExpirableIssuanceRequests(ctx context.Context, now ti
 	rows, err := s.pool.Query(ctx,
 		//trstctl:system-query — cross-tenant by design: enumerates which tenants hold an overdue issuance request so the leader-only expiry sweep can visit each tenant under its own RLS context (AN-1 exemption).
 		`SELECT DISTINCT tenant_id::text FROM issuance_requests
-		  WHERE (status = 'requested' OR (status = 'approved' AND identity_id IS NULL)) AND expires_at <= $1 ORDER BY tenant_id`, now)
+		  WHERE (status = 'requested' OR (status = 'approved' AND (identity_id IS NULL OR EXISTS (
+		             SELECT 1 FROM identities i WHERE i.tenant_id = issuance_requests.tenant_id
+		                AND i.id = issuance_requests.identity_id AND i.status = 'requested'))))
+		    AND expires_at <= $1 ORDER BY tenant_id`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +127,10 @@ func (s *Store) TenantsWithExpirableIssuanceRequests(ctx context.Context, now ti
 	return out, rows.Err()
 }
 
-// DueIssuanceRequests returns the tenant's requests that have run out of time.
+// DueIssuanceRequests returns the tenant's requests that have run out of time:
+// undecided ones, approved ones nobody prepared, and prepared ones whose mint
+// never began (the linked identity is still requested). A mint in flight is
+// left alone (C0437).
 func (s *Store) DueIssuanceRequests(ctx context.Context, tenantID string, now time.Time, limit int) ([]IssuanceRequest, error) {
 	if limit <= 0 {
 		limit = 100
@@ -133,7 +139,10 @@ func (s *Store) DueIssuanceRequests(ctx context.Context, tenantID string, now ti
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT `+issuanceRequestCols+` FROM issuance_requests
-			  WHERE tenant_id = $1 AND (status = 'requested' OR (status = 'approved' AND identity_id IS NULL)) AND expires_at <= $2
+			  WHERE tenant_id = $1 AND (status = 'requested' OR (status = 'approved' AND (identity_id IS NULL OR EXISTS (
+			             SELECT 1 FROM identities i WHERE i.tenant_id = issuance_requests.tenant_id
+			                AND i.id = issuance_requests.identity_id AND i.status = 'requested'))))
+			    AND expires_at <= $2
 			  ORDER BY expires_at LIMIT $3`, tenantID, now, limit)
 		if err != nil {
 			return err

@@ -48,8 +48,12 @@ func (s *Server) RunIssuanceRequestExpiryOnce(ctx context.Context) (int, error) 
 			continue
 		}
 		for _, req := range due {
+			reason := "No decision was made before the request expired."
+			if req.Status == issuancerequest.StateApproved {
+				reason = "The approval was not used before the request expired."
+			}
 			if _, err := s.orch.DecideIssuanceRequest(ctx, tenantID, req.ID,
-				issuancerequest.StateExpired, "", "No decision was made before the request expired.", ""); err != nil {
+				issuancerequest.StateExpired, "", reason, ""); err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}

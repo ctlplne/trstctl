@@ -93,6 +93,11 @@ func (o *Orchestrator) validateIssuanceRequestTransition(ctx context.Context, te
 		strings.TrimSpace(request.CSRPEM) != csrPEM {
 		return fmt.Errorf("%w: issuance command does not match the approved request and CSR", ErrIssuanceRequestNotReady)
 	}
+	// C0437: preparing does not extend the approval. The mint starts before the
+	// request's deadline or not at all; one already started is past this check.
+	if !request.ExpiresAt.IsZero() && !time.Now().Before(request.ExpiresAt) {
+		return fmt.Errorf("%w: request %s passed its expires_at before its mint began; open a new request", ErrIssuanceRequestNotReady, request.ID)
+	}
 	return nil
 }
 
