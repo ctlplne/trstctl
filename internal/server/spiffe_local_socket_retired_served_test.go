@@ -39,6 +39,11 @@ func servedSPIFFEWorkloadClient(t *testing.T, serveLocal bool) (*servedHarness, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	// The socket directory check refuses a symlinked ancestor; macOS reaches
+	// its temporary directory through the /var symlink.
+	if socketDir, err = filepath.EvalSymlinks(socketDir); err != nil {
+		t.Fatal(err)
+	}
 	socket := filepath.Join(socketDir, "s.sock")
 	h := newOperatingServedHarness(t, config.Protocols{SPIFFE: config.SPIFFEProtocol{
 		Enabled: true, TenantID: servedTestTenant, TrustDomain: "served.test", SocketPath: socket, ServeLocalWorkloads: serveLocal,
