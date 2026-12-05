@@ -54,7 +54,10 @@ func (a *API) getGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID, _ := a.tenant(r)
-	a.writeJSON(w, http.StatusOK, graphResponse{Nodes: g.Nodes(), Edges: g.Edges(), AccessOmitted: graphOmitsAccess(r, tenantID)})
+	// Agent-asserted relationships are listed with their label so a reader sees
+	// the claim; no reachability or impact answer is computed from them (N0156).
+	edges := append(g.Edges(), g.AssertedEdges()...)
+	a.writeJSON(w, http.StatusOK, graphResponse{Nodes: g.Nodes(), Edges: edges, AccessOmitted: graphOmitsAccess(r, tenantID)})
 }
 
 // graphReachable answers a reachability query: every node reachable from the

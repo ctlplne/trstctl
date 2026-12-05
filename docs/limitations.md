@@ -547,7 +547,9 @@ never live in the API process. What you can do end to end against the running bi
   Credential owner attribution separately follows the INCOMING production `OWNS` edge
   (workload -> credential), so tests no longer reverse that relationship. Scope: this
   sequences only dependencies an agent actually reports. It does not infer network traffic,
-  and its ordering is only as complete as the reporters feeding it.
+  and its ordering is only as complete as the reporters feeding it. A report for a
+  workload whose owner has no credential deployed on the reporting host is listed as
+  `agent-asserted` and takes no part in the ordering (N0156).
   AUD-65 makes this one exportable workflow instead of a Risk-only readout.
   `GET /api/v1/graph/crypto-readiness` is the canonical tenant dataset consumed by
   Risk and CBOM/Posture; it includes a digest and event-projected owner actions.

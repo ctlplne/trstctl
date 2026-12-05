@@ -64,6 +64,15 @@ stays visible as a discovery row with a diagnostic, but creates no dependency
 edge. The rest of the tenant graph remains available. This is observed dependency
 truth, not passive traffic inference: unreported connections remain unknown.
 
+An agent's report proves which agent sent it, not that the agent runs the workload
+it names. The edge counts as `observed` only when the workload's owner has a
+credential deployed on the reporting agent's host (a deployment location that is the
+host, or the host followed by a port or a path). Otherwise the edge is recorded with
+confidence `agent-asserted`: `GET /api/v1/graph` lists it with that label, and
+reachability, blast radius, crypto readiness and every ordering built on them leave
+it out. A later report from a host that does carry the owner's credential replaces
+the claim with an observed edge.
+
 ### Who can reach what: the access graph (step 1)
 
 The same graph answers "who can reach this database?" from trstctl's own records. It

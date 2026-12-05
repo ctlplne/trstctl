@@ -426,14 +426,45 @@ func addServiceDependencyFinding(g *Graph, finding store.DiscoveryFinding, owner
 		return true, fmt.Errorf("workload %q has an ambiguous tenant owner mapping", metadata.Workload)
 	}
 	ensureResource(g, metadata.Target)
+	// The report proves which agent sent it, not that the agent runs the
+	// workload it names. The claim counts as observed only when the workload's
+	// owner has a credential deployed on the reporting host; otherwise it is
+	// kept as the agent's assertion and no traversal follows it (N0156).
+	confidence, source := "observed", discoverySourceLabel(finding)
+	if !ownerDeployedOnHost(g, ownerID, metadata.Host) {
+		confidence = ConfidenceAgentAsserted
+		source += "; the workload's owner has no credential deployed on the reporting host"
+	}
 	g.AddEdge(Edge{
 		From:       workloadID(ownerID),
 		To:         resourceID(metadata.Target),
 		Type:       EdgeConnectsTo,
-		Source:     discoverySourceLabel(finding),
-		Confidence: "observed",
+		Source:     source,
+		Confidence: confidence,
 	})
 	return true, nil
+}
+
+// ownerDeployedOnHost reports whether the graph already places a credential
+// the owner owns on host: a deployment location that is the host itself, or
+// the host followed by a port or a path.
+func ownerDeployedOnHost(g *Graph, ownerID, host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	for _, credential := range g.Neighbors(workloadID(ownerID), EdgeOwns) {
+		for _, resource := range g.Neighbors(credential.ID, EdgeDeployedTo) {
+			location := strings.ToLower(strings.TrimPrefix(resource.ID, "res:"))
+			if location == host {
+				return true
+			}
+			if rest, ok := strings.CutPrefix(location, host); ok && (rest[0] == ':' || rest[0] == '/') {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func discoverySourceLabel(finding store.DiscoveryFinding) string {

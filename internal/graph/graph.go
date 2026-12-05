@@ -144,8 +144,12 @@ type Graph struct {
 	nodes map[string]Node
 	out   map[string][]Edge // adjacency by source node ID
 	in    map[string][]Edge // reverse adjacency by destination node ID
-	edges []Edge            // insertion-deduplicated edge list
-	seen  map[string]int    // dedup key "From|Type|To" → index in edges
+	// asserted holds relationships one party claimed without the record that
+	// would bind the claim to it (ConfidenceAgentAsserted). They are kept for
+	// display and never enter the adjacency a traversal walks.
+	asserted map[string]Edge
+	edges    []Edge         // insertion-deduplicated edge list
+	seen     map[string]int // dedup key "From|Type|To" → index in edges
 }
 
 // New returns an empty graph.
@@ -161,6 +165,34 @@ func New() *Graph {
 // AddNode inserts or replaces a node keyed by ID. It is idempotent.
 func (g *Graph) AddNode(n Node) { g.nodes[n.ID] = n }
 
+// ConfidenceAgentAsserted labels a relationship an agent reported about a
+// workload nothing ties to that agent's host (N0156). A compromised agent can
+// name any workload of its tenant, so such an edge is shown but takes no part
+// in reachability, blast radius, crypto readiness or any ordering built on
+// them: Edges, Neighbors and every traversal leave it out; AssertedEdges
+// returns it.
+const ConfidenceAgentAsserted = "agent-asserted"
+
+// AssertedEdges returns the agent-asserted relationships, ordered by source,
+// type and destination. They are evidence labels for a reader, never an input
+// to a traversal.
+func (g *Graph) AssertedEdges() []Edge {
+	out := make([]Edge, 0, len(g.asserted))
+	for _, e := range g.asserted {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].From != out[j].From {
+			return out[i].From < out[j].From
+		}
+		if out[i].Type != out[j].Type {
+			return out[i].Type < out[j].Type
+		}
+		return out[i].To < out[j].To
+	})
+	return out
+}
+
 // AddEdge inserts a directed edge. Duplicate (From,Type,To) edges are ignored,
 // so building from an inventory that mentions a relationship twice is safe.
 // A duplicate's actions join the edge's (Q4-L3): two scopes on one tool grant
@@ -168,6 +200,19 @@ func (g *Graph) AddNode(n Node) { g.nodes[n.ID] = n }
 func (g *Graph) AddEdge(e Edge) {
 	key := e.From + "|" + string(e.Type) + "|" + e.To
 	e.Actions = joinActions(nil, e.Actions)
+	if e.Confidence == ConfidenceAgentAsserted {
+		if _, established := g.seen[key]; !established {
+			if g.asserted == nil {
+				g.asserted = map[string]Edge{}
+			}
+			if _, dup := g.asserted[key]; !dup {
+				g.asserted[key] = e
+			}
+		}
+		return
+	}
+	// An established record of the same relationship replaces the claim.
+	delete(g.asserted, key)
 	if at, ok := g.seen[key]; ok {
 		existing := g.edges[at].Actions
 		if len(existing) == 0 {
