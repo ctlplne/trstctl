@@ -46,6 +46,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"trstctl.com/trstctl/internal/agentid/reach"
 
 	agidapi "trstctl.com/trstctl/internal/agentid/api"
 	"trstctl.com/trstctl/internal/agentid/delegation"
@@ -89,7 +90,7 @@ const (
 // message is driven through the cascade; the cascade's own jobs execute through the
 // executor and converge to the terminal transition. It mirrors PCAS
 // orchestrator.NewLicensedOutboxFactory exactly.
-func NewLicensedOutboxFactory() editionseam.LicensedOutboxFactory {
+func NewLicensedOutboxFactory(options ...Option) editionseam.LicensedOutboxFactory {
 	return func(d editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) {
 		if d.Store == nil {
 			return nil, errors.New("agentid outbox: nil store")
@@ -104,7 +105,23 @@ func NewLicensedOutboxFactory() editionseam.LicensedOutboxFactory {
 		if err != nil {
 			return nil, err
 		}
+		for _, option := range options {
+			option(h)
+		}
 		return h, nil
+	}
+}
+
+// Option adjusts the composed handler at attach time.
+type Option func(*handler)
+
+// WithReachCeilingPolicy replaces the default tenant-only reachability bound
+// with the operator's per-class ceilings (C0053). A nil policy keeps the default.
+func WithReachCeilingPolicy(policy *reach.CeilingPolicy) Option {
+	return func(h *handler) {
+		if policy != nil && h != nil && h.issue != nil {
+			h.issue.policy = policy
+		}
 	}
 }
 

@@ -48,6 +48,39 @@ the signed certificate's actual expiry before releasing it. An agent-stack
 representation without a chain needs verified attestation; a representation
 alone cannot authorize issuance.
 
+### Reachability ceilings
+
+The worker walks the tenant's credential graph from the resource selectors of
+the signed chain head and compares the reachable set with the ceiling for the
+request's designated class. The signer confirms that class is one the chain
+head grants. With no ceilings configured, every class is bounded only to its
+own tenant. Set per-class bounds in the configuration file:
+
+```json
+{
+  "agent_delegation": {
+    "reach_ceilings": {
+      "default": {"max_cardinality": 10, "max_sensitivity": "internal"},
+      "classes": {
+        "reader": {"max_cardinality": 50, "max_sensitivity": "confidential",
+                   "prohibited_labels": ["env=prod"]}
+      }
+    }
+  }
+}
+```
+
+`max_cardinality` is the largest number of reachable assets, `max_sensitivity`
+the most sensitive asset class (`public`, `internal`, `confidential`,
+`restricted`), and `prohibited_labels` the `key=value` asset labels the
+authority must not reach. An omitted field does not bound that dimension; the
+one-tenant bound always applies. Once any ceiling is configured, a class with
+no entry uses `default`, and with no `default` it is refused. Class names are
+case-insensitive. A set that exceeds a ceiling produces a signed "exceeded"
+verdict naming the ceiling, and the signer refuses before key generation.
+Startup refuses a malformed ceiling. Ceilings apply to requests processed
+after a restart with the new configuration.
+
 The signer’s public-trust floors live under the **signer process's** key store
 (`TRSTCTL_SIGNER_KEY_STORE_DIR`, default `data/signer/keys`). An RPC peer can
 only confirm an exact binding already installed there; it cannot add one. An

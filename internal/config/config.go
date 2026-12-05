@@ -127,6 +127,7 @@ type Config struct {
 	Provider                  Provider          `json:"provider"`
 	Reconcile                 Reconcile         `json:"reconcile"`
 	AgentBroker               AgentBroker       `json:"agent_broker"`
+	AgentDelegation           AgentDelegation   `json:"agent_delegation"`
 	PAM                       PAM               `json:"pam"`
 	Backup                    Backup            `json:"backup"`
 	ObjectStore               ObjectStore       `json:"object_store"`
@@ -2192,6 +2193,70 @@ type AgentBroker struct {
 	MaxTTL      string `json:"max_ttl,omitempty"`
 	// PolicyModule is an optional policy gate over brokered identities.
 	PolicyModule string `json:"policy_module,omitempty"`
+}
+
+// AgentDelegation configures chain-bound agent credential issuance.
+type AgentDelegation struct {
+	// ReachCeilings bound what a chain-bound credential's authority may reach
+	// in the tenant's credential graph, per designated authority class (C0053).
+	ReachCeilings AgentReachCeilings `json:"reach_ceilings"`
+}
+
+// AgentReachCeilings is the per-class reachability policy. With neither field
+// set, every class is bounded only to its own tenant. Once either is set, a
+// class with no entry uses Default, and with no Default it is refused.
+type AgentReachCeilings struct {
+	Default *AgentReachCeiling           `json:"default,omitempty"`
+	Classes map[string]AgentReachCeiling `json:"classes,omitempty"`
+}
+
+// AgentReachCeiling is one class's bound. A zero field bounds nothing in that
+// dimension; the tenant bound always applies.
+type AgentReachCeiling struct {
+	// MaxCardinality is the largest number of reachable assets allowed.
+	MaxCardinality int `json:"max_cardinality,omitempty"`
+	// MaxSensitivity is the most sensitive asset class allowed: "public",
+	// "internal", "confidential" or "restricted".
+	MaxSensitivity string `json:"max_sensitivity,omitempty"`
+	// ProhibitedLabels are "key=value" asset labels the authority must not reach.
+	ProhibitedLabels []string `json:"prohibited_labels,omitempty"`
+}
+
+// Validate reports every malformed ceiling.
+func (r AgentReachCeilings) Validate() []error {
+	var errs []error
+	check := func(label string, c AgentReachCeiling) {
+		if c.MaxCardinality < 0 {
+			errs = append(errs, fmt.Errorf("%s.max_cardinality must not be negative", label))
+		}
+		switch c.MaxSensitivity {
+		case "", "public", "internal", "confidential", "restricted":
+		default:
+			errs = append(errs, fmt.Errorf("%s.max_sensitivity must be public, internal, confidential or restricted", label))
+		}
+		for i, l := range c.ProhibitedLabels {
+			key, value, ok := strings.Cut(strings.TrimSpace(l), "=")
+			if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+				errs = append(errs, fmt.Errorf("%s.prohibited_labels[%d] must be key=value", label, i))
+			}
+		}
+	}
+	if r.Default != nil {
+		check("agent_delegation.reach_ceilings.default", *r.Default)
+	}
+	seen := map[string]bool{}
+	for class, c := range r.Classes {
+		name := strings.ToLower(strings.TrimSpace(class))
+		label := fmt.Sprintf("agent_delegation.reach_ceilings.classes[%q]", class)
+		if name == "" {
+			errs = append(errs, fmt.Errorf("%s: class name is required", label))
+		} else if seen[name] {
+			errs = append(errs, fmt.Errorf("%s: class is listed twice (names are case-insensitive)", label))
+		}
+		seen[name] = true
+		check(label, c)
+	}
+	return errs
 }
 
 // PAM turns on just-in-time privileged access sessions (AUD-13).
@@ -5571,6 +5636,7 @@ func validateOptionalServices(c *Config) []error {
 			reconcileSources[id] = string(fingerprint)
 		}
 	}
+	errs = append(errs, c.AgentDelegation.ReachCeilings.Validate()...)
 	overrideKeyIDs := map[string]bool{}
 	for i, k := range c.Reconcile.QuarantineOverrideKeys {
 		label := fmt.Sprintf("reconcile.quarantine_override_keys[%d]", i)

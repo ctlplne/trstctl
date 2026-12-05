@@ -17,6 +17,7 @@ import (
 	agentbrokerstore "trstctl.com/trstctl/internal/agentid/delegation/brokerstore"
 	agentstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
+	agentreach "trstctl.com/trstctl/internal/agentid/reach"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/config"
@@ -170,7 +171,15 @@ func attachAgentDelegation(cfg *config.Config, log *slog.Logger, deps *server.De
 		// mechanism now exists. The single-hop broker.Issue path is untouched and ungated
 		// (INV-A10 zero removal); this only adds seams, removes nothing.
 		deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory, agentapi.NewAPIOptionsFactory())
-		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, agentorch.NewLicensedOutboxFactory())
+		// C0053: the operator's per-class reachability ceilings. Config
+		// validation has already refused a malformed ceiling, so an error here
+		// keeps the tenant-only default rather than widening anything.
+		ceilings, ceilingErr := agentReachCeilingPolicy(cfg)
+		if ceilingErr != nil && log != nil {
+			log.Warn("agent delegation reach ceilings not applied", "error", ceilingErr)
+		}
+		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+			agentorch.NewLicensedOutboxFactory(agentorch.WithReachCeilingPolicy(ceilings)))
 		// C0284: the periodic follow-on sweep re-chases every recent revocation
 		// directive, including zero-job and terminal ones.
 		if sweeper, err := agentorch.NewFollowOnSweeper(deps.Store, deps.Log, 0, log); err == nil {
@@ -182,6 +191,49 @@ func attachAgentDelegation(cfg *config.Config, log *slog.Logger, deps *server.De
 			log.Info("agent delegation attached")
 		}
 	}
+}
+
+// agentReachCeilingPolicy builds the chain-bound issuance reachability policy
+// from agent_delegation.reach_ceilings. Nil means "not configured": the worker
+// keeps its tenant-only bound. Once any ceiling is configured, a class with no
+// entry uses the default, and with no default it has no ceiling and is refused.
+// Every configured ceiling also keeps the one-tenant bound.
+func agentReachCeilingPolicy(cfg *config.Config) (*agentreach.CeilingPolicy, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	c := cfg.AgentDelegation.ReachCeilings
+	if c.Default == nil && len(c.Classes) == 0 {
+		return nil, nil
+	}
+	build := func(in config.AgentReachCeiling) (agentreach.Ceiling, error) {
+		sensitivity, err := agentreach.ParseSensitivity(in.MaxSensitivity)
+		if err != nil {
+			return agentreach.Ceiling{}, err
+		}
+		if in.MaxCardinality < 0 {
+			return agentreach.Ceiling{}, fmt.Errorf("max_cardinality must not be negative")
+		}
+		return agentreach.Ceiling{MaxCardinality: in.MaxCardinality, MaxSensitivity: sensitivity,
+			MaxTenantSpan: 1, ProhibitedLabels: append([]string(nil), in.ProhibitedLabels...)}, nil
+	}
+	byClass := make(map[string]agentreach.Ceiling, len(c.Classes))
+	for class, in := range c.Classes {
+		ceiling, err := build(in)
+		if err != nil {
+			return nil, fmt.Errorf("agent_delegation.reach_ceilings.classes[%q]: %w", class, err)
+		}
+		byClass[class] = ceiling
+	}
+	policy := agentreach.NewCeilingPolicy(byClass)
+	if c.Default != nil {
+		ceiling, err := build(*c.Default)
+		if err != nil {
+			return nil, fmt.Errorf("agent_delegation.reach_ceilings.default: %w", err)
+		}
+		policy = policy.WithFallbackCeiling(ceiling)
+	}
+	return policy, nil
 }
 
 // The one-shot rebuild/restore entry points do not call attachFamilies, so the

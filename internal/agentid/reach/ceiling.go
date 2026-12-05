@@ -115,6 +115,24 @@ func (p *CeilingPolicy) Ceiling(class string) (Ceiling, bool) {
 	return Ceiling{}, false
 }
 
+// ParseSensitivity maps an operator-facing sensitivity name to its class. The
+// empty name is SensitivityUnknown, which as a ceiling means "no bound".
+func ParseSensitivity(name string) (Sensitivity, error) {
+	switch normLabel(name) {
+	case "":
+		return SensitivityUnknown, nil
+	case "public":
+		return SensitivityPublic, nil
+	case "internal":
+		return SensitivityInternal, nil
+	case "confidential":
+		return SensitivityConfidential, nil
+	case "restricted":
+		return SensitivityRestricted, nil
+	}
+	return SensitivityUnknown, fmt.Errorf("reach: unknown sensitivity %q", name)
+}
+
 // normalizeCeiling canonicalizes a ceiling's prohibited labels (normalized + sorted +
 // de-duplicated) so evaluation and the bound-into-verdict form are stable.
 func normalizeCeiling(c Ceiling) Ceiling {

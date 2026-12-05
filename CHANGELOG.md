@@ -3770,6 +3770,7 @@
 
 ### Security
 
+- **Agent delegation reachability ceilings are configurable per class (C0053).** `agent_delegation.reach_ceilings` sets a maximum reachable-asset count, a maximum sensitivity and prohibited labels for each designated class, with an optional default. Once any ceiling is configured, a class with no entry and no default is refused instead of passing a tenant-only bound. See `docs/features/agent-delegation.md`.
 - **Deployment-wide figures without a designated operator (C0289).** A deployment that names no KEK operator or Provider tenant now shows job-ledger counts, event and projection sequences and KEK rotation progress only while it hosts one tenant. With a second tenant they are withheld from every tenant until an operator tenant is named.
 - **Gateway pool changes need the relay grant (C0504).** Saving or deleting a gateway pool now needs `agents:relay.grant` as well as `access:targets.write`: a pool decides which gateways receive session credentials. The built-in admin and operator roles hold both; a custom role that edits pools needs the grant added.
 - **Issuance request deadline at mint (C0437).** A prepared, approved issuance request can start its mint only before its `expires_at`. The expiry sweep now also closes a prepared request whose mint never began; a mint already in flight is left alone.
