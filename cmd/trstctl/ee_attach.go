@@ -103,6 +103,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	if lic != nil && lic.Has(license.FeatureAuditCompliance) {
 		deps.AuditComplianceFactory = eeauditcompliance.Build
 		deps.GovernanceFactory = eegovernance.NewFactory()
+		deps.CommercialWriteGates = append(deps.CommercialWriteGates, auditComplianceWriteGates(lic)...)
 	}
 	if lic != nil && lic.Has(license.FeatureEnterpriseSSO) {
 		deps.TenantAuthFactory = eeenterpriseauth.Build
@@ -772,6 +773,27 @@ func byokWriteGates(lic *license.Manager) []server.CommercialWriteGate {
 			Prefixes:     []string{"/api/v1/kmip"},
 			AllowMethods: []string{http.MethodDelete},
 			Writable:     featureWritable(lic, license.FeatureBYOK),
+		},
+	}
+}
+
+// auditComplianceWriteGates stop new scheduled reporting once the license is
+// read-only: creating or resuming a schedule and requeueing a run are refused.
+// Pausing a schedule, previewing one and placing or releasing a legal hold stay
+// open, and schedules already running, anchoring and retention continue, so an
+// expired license never drops evidence a customer already relies on.
+func auditComplianceWriteGates(lic *license.Manager) []server.CommercialWriteGate {
+	return []server.CommercialWriteGate{
+		{
+			Prefixes:      []string{"/api/v1/compliance/report-schedules"},
+			Allow:         []string{"/api/v1/compliance/report-schedules/preview"},
+			AllowSuffixes: []string{"/pause"},
+			Writable:      featureWritable(lic, license.FeatureAuditCompliance),
+		},
+		{
+			Prefixes:      []string{"/api/v1/compliance/report-runs"},
+			AllowSuffixes: []string{"/legal-hold"},
+			Writable:      featureWritable(lic, license.FeatureAuditCompliance),
 		},
 	}
 }

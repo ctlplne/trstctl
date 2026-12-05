@@ -24,6 +24,9 @@ type CommercialWriteGate struct {
 	// AllowMethods lists methods that stay open under the prefixes, such as
 	// DELETE for removing a credential holder after the license lapses.
 	AllowMethods []string
+	// AllowSuffixes lists final path segments ("/pause") that stay open under
+	// the prefixes, for per-resource actions that only stop or preserve work.
+	AllowSuffixes []string
 	// Writable reports whether the feature's license is fully enabled now.
 	Writable func() bool
 }
@@ -69,6 +72,11 @@ func (g CommercialWriteGate) matches(method, p string) bool {
 	}
 	for _, a := range g.Allow {
 		if p == a {
+			return false
+		}
+	}
+	for _, suffix := range g.AllowSuffixes {
+		if strings.HasSuffix(p, suffix) {
 			return false
 		}
 	}

@@ -346,6 +346,9 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		if lic.Has(license.FeatureEnterpriseSSO) {
 			deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
 		}
+		if lic.Has(license.FeatureAuditCompliance) {
+			deps.CommercialWriteGates = append(deps.CommercialWriteGates, auditComplianceWriteGates(lic)...)
+		}
 		return deps
 	}
 	expired := attachGates(commercialLicense(t, license.TierEnterprise)) // fixture expired 2026-06
@@ -359,6 +362,9 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		{http.MethodPost, "/scim/v2/Users"},
 		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "//api/v1/managed-keys/../managed-keys"},
+		{http.MethodPost, "/api/v1/compliance/report-schedules"},
+		{http.MethodPost, "/api/v1/compliance/report-schedules/sch-1/resume"},
+		{http.MethodPost, "/api/v1/compliance/report-runs/run-1/requeue"},
 	} {
 		if !refuses(expired, c[0], c[1]) {
 			t.Errorf("expired license must refuse %s %s", c[0], c[1])
@@ -367,6 +373,11 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	for _, c := range [][2]string{
 		{http.MethodGet, "/api/v1/managed-keys"},
 		{http.MethodPost, "/api/v1/managed-keys/revoke"},
+		{http.MethodPost, "/api/v1/compliance/report-schedules/preview"},
+		{http.MethodPost, "/api/v1/compliance/report-schedules/sch-1/pause"},
+		{http.MethodPost, "/api/v1/compliance/report-runs/run-1/legal-hold"},
+		{http.MethodDelete, "/api/v1/compliance/report-runs/run-1/legal-hold"},
+		{http.MethodPost, "/api/v1/archives/legal-holds"},
 		{http.MethodPost, "/api/v1/managed-keys/zeroize"},
 		{http.MethodPost, "/api/v1/managed-keys/verify-custody"},
 		{http.MethodDelete, "/api/v1/kmip/clients/x"},

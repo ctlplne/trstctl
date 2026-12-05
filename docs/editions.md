@@ -46,6 +46,9 @@ audit/export, tenancy, and license-verification capabilities stay in the Free
 edition. The core keeps running: a lapsed commercial order never bricks a
 customer's PKI. Commercial mutation surfaces honor the served `read_only` mode,
 and the editions page makes that state visible before an operator acts.
+In `read_only` mode scheduled compliance reporting accepts no new or resumed
+schedule and no requeued run; existing schedules, anchoring, retention, pausing
+a schedule and legal holds keep working, and HA federation keeps replicating.
 `GET /api/v1/editions` and Platform → Editions expose the effective tier, the
 expiry/read-only horizon, the signed deployment environment, production-unit
 consumption, remaining non-production slots, and packaging rules;
