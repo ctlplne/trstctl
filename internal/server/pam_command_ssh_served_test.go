@@ -251,6 +251,15 @@ func TestServedBrowserSSHExecAndHeldRequestCancelA262(t *testing.T) {
 	t.Cleanup(func() {
 		for _, id := range []string{session.ID, observer.ID} {
 			status, body := secretsReqKey(t, f.h.servedHarness, http.MethodPost, "/api/v1/access/sessions/"+id+"/revoke", f.requester, "a262-browser-ssh-revoke-"+id, map[string]any{"reason": "A262 fixture complete"})
+			if status == http.StatusConflict {
+				// On a slow runner the 120-second grant can end by itself before
+				// this cleanup; an ended session needs no revocation.
+				row, err := f.h.store.GetPAMSession(f.ctx, f.h.tenant, id)
+				if err != nil || row.Status == "active" || row.Status == "pending" {
+					t.Errorf("revoke browser SSH session = %d %s (status %q, %v)", status, body, row.Status, err)
+				}
+				continue
+			}
 			if status != http.StatusOK && status != http.StatusAccepted {
 				t.Errorf("revoke browser SSH session = %d %s", status, body)
 				continue
