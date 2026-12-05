@@ -212,6 +212,40 @@ func verifyFullBackupManifest(ctx context.Context, dir string, m FullManifest, p
 	return report, nil
 }
 
+// VerifyStagedArtifact re-hashes one captured artifact of a backup set just
+// before a restore reads it (C0119). The path must be local, canonical and
+// free of symlinks inside dir; a file artifact must be a regular file and a
+// tree artifact must hold only directories and regular files; every read is
+// bounded by the size the manifest recorded. The error is fixed text, so a
+// restore never reports host paths or read errors from outside the set.
+func VerifyStagedArtifact(ctx context.Context, dir string, artifact Artifact) error {
+	if artifact.SHA256 == "" {
+		return errors.New("backup: the manifest records no checksum for this artifact")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return errors.New("backup: the backup directory is unavailable")
+	}
+	defer func() { _ = root.Close() }()
+	rel := filepath.FromSlash(artifact.Path)
+	if err := validateProtectedArtifactPath(root, rel); err != nil {
+		return errors.New("backup: artifact path is not a regular entry inside the backup directory")
+	}
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return errors.New("backup: artifact path is not a regular entry inside the backup directory")
+	}
+	artifact.Path = rel
+	sum, n, err := hashProtectedArtifact(ctx, root, artifact, info)
+	if err != nil {
+		return errors.New("backup: artifact could not be verified within the backup directory")
+	}
+	if sum != artifact.SHA256 || n != artifact.Bytes {
+		return errors.New("backup: artifact hash/size mismatch")
+	}
+	return nil
+}
+
 func validateProtectedArtifactPath(root *os.Root, rel string) error {
 	if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
 		return errors.New("backup artifact path is outside the backup directory")

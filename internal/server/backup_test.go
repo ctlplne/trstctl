@@ -595,8 +595,8 @@ func TestFullBackupDirectoryArtifactsRestoreAndVerify(t *testing.T) {
 	if !artifact.Captured || artifact.Path != "event-log" || artifact.SHA256 == "" || artifact.Bytes == 0 {
 		t.Fatalf("captured directory artifact incomplete: %+v", artifact)
 	}
-	if err := verifyStoredDirArtifact(artifact, "event-log", filepath.Join(backupDir, filepath.FromSlash(artifact.Path))); err != nil {
-		t.Fatalf("verifyStoredDirArtifact: %v", err)
+	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, artifact); err != nil {
+		t.Fatalf("VerifyStagedArtifact: %v", err)
 	}
 	restored := filepath.Join(dir, "restore", "event-log")
 	if err := restoreDirArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "event-log", backupDir, restored, nil); err != nil {
@@ -611,8 +611,8 @@ func TestFullBackupDirectoryArtifactsRestoreAndVerify(t *testing.T) {
 	}
 	bad := artifact
 	bad.SHA256 = "sha256:not-the-tree"
-	if err := verifyStoredDirArtifact(bad, "event-log", filepath.Join(backupDir, filepath.FromSlash(artifact.Path))); err == nil {
-		t.Fatal("verifyStoredDirArtifact accepted a mismatched digest")
+	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, bad); err == nil {
+		t.Fatal("VerifyStagedArtifact accepted a mismatched digest")
 	}
 	if _, ok := manifestArtifact(backup.NewFullManifest([]backup.Artifact{artifact}), "event-log"); !ok {
 		t.Fatal("manifestArtifact did not find captured event-log")

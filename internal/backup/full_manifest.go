@@ -311,6 +311,33 @@ func CopyFile(src, dst string, mode fs.FileMode) error {
 	return os.Rename(tmp, dst)
 }
 
+// CopyRegularTree copies a staged backup tree for a restore (C0119). Unlike
+// CopyTree it refuses any entry that is not a directory or a regular file, so
+// a symlink, device or FIFO placed in the set is never followed or opened.
+func CopyRegularTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return errors.New("backup: restore tree holds an entry that is not a regular file")
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		return CopyFile(path, target, info.Mode().Perm())
+	})
+}
+
 func CopyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

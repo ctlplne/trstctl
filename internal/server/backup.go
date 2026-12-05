@@ -1692,8 +1692,8 @@ func restoreFileArtifact(m backup.FullManifest, name, backupDir, dst string, enc
 	if err != nil {
 		return err
 	}
-	if err := verifyStoredFileArtifact(a, name, src); err != nil {
-		return err
+	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, a); err != nil {
+		return fmt.Errorf("restore: artifact %s: %w", name, err)
 	}
 	if a.Encryption != nil {
 		if len(encryptionKey) == 0 {
@@ -1726,8 +1726,8 @@ func restoreDirArtifact(m backup.FullManifest, name, backupDir, dst string, encr
 	if err != nil {
 		return err
 	}
-	if err := verifyStoredDirArtifact(a, name, src); err != nil {
-		return err
+	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, a); err != nil {
+		return fmt.Errorf("restore: artifact %s: %w", name, err)
 	}
 	if a.Encryption != nil {
 		if len(encryptionKey) == 0 {
@@ -1745,30 +1745,8 @@ func restoreDirArtifact(m backup.FullManifest, name, backupDir, dst string, encr
 		}
 		return nil
 	}
-	if err := backup.CopyTree(src, dst); err != nil {
+	if err := backup.CopyRegularTree(src, dst); err != nil {
 		return err
-	}
-	return nil
-}
-
-func verifyStoredFileArtifact(a backup.Artifact, name, path string) error {
-	sum, n, err := backup.HashFile(path)
-	if err != nil {
-		return fmt.Errorf("restore: hash artifact %s: %w", name, err)
-	}
-	if sum != a.SHA256 || n != a.Bytes {
-		return fmt.Errorf("restore: artifact %s hash/size mismatch", name)
-	}
-	return nil
-}
-
-func verifyStoredDirArtifact(a backup.Artifact, name, path string) error {
-	sum, n, err := backup.HashTree(path)
-	if err != nil {
-		return fmt.Errorf("restore: hash artifact %s: %w", name, err)
-	}
-	if sum != a.SHA256 || n != a.Bytes {
-		return fmt.Errorf("restore: artifact %s hash/size mismatch", name)
 	}
 	return nil
 }

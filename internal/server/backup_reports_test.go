@@ -117,7 +117,7 @@ func TestFullBackupCarriesAndRestoresComplianceReports(t *testing.T) {
 			t.Fatalf("the backup holds report plaintext: %v %v", leaked, err)
 		}
 	}
-	if err := verifyStoredDirArtifact(artifact, reportArchiveArtifactName, filepath.Join(backupDir, filepath.FromSlash(artifact.Path))); err != nil {
+	if err := backup.VerifyStagedArtifact(context.Background(), backupDir, artifact); err != nil {
 		t.Fatalf("verify the stored artifact: %v", err)
 	}
 	manifest := backup.NewFullManifest([]backup.Artifact{artifact})

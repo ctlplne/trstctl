@@ -4,6 +4,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -142,6 +143,9 @@ func RestoreEncryptedTree(src, dst string, key []byte, aadBase string) (plainSHA
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return errors.New("backup: restore tree holds an entry that is not a regular file")
 		}
 		target := filepath.Join(dst, rel)
 		info, err := d.Info()
