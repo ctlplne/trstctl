@@ -43,6 +43,9 @@ type SLHDSASigner struct {
 
 // GenerateSLHDSAKey generates an SLH-DSA key for the given parameter set.
 func GenerateSLHDSAKey(a Algorithm) (*SLHDSASigner, error) {
+	if err := refuseInFIPS(a); err != nil {
+		return nil, err
+	}
 	id, err := slhdsaID(a)
 	if err != nil {
 		return nil, err
@@ -75,6 +78,9 @@ func GenerateSLHDSAKey(a Algorithm) (*SLHDSASigner, error) {
 // private-key bytes. The bytes are copied into locked memory; the caller keeps
 // ownership of der and should wipe it after sealing/loading.
 func NewSLHDSAKeyFromPrivateKey(a Algorithm, der []byte) (*SLHDSASigner, error) {
+	if err := refuseInFIPS(a); err != nil {
+		return nil, err
+	}
 	id, err := slhdsaID(a)
 	if err != nil {
 		return nil, err
@@ -131,6 +137,9 @@ func (s *SLHDSASigner) Destroy() { s.der.Destroy() }
 // region under it; a Destroy that lands first refuses the borrow and this returns the
 // destroyed-key error instead of signing with dead material.
 func (s *SLHDSASigner) Sign(message []byte, _ SignOptions) ([]byte, error) {
+	if err := refuseInFIPS(s.algorithm); err != nil {
+		return nil, err
+	}
 	var sig []byte
 	if err := s.der.Use(func(der []byte) error {
 		// Test-only seam (nil in production): parks a signature INSIDE the borrow so a test
@@ -171,6 +180,9 @@ func (s *SLHDSASigner) SignDigest(digest []byte, opts SignOptions) ([]byte, erro
 
 // VerifySLHDSA verifies an SLH-DSA signature over message against pub.
 func VerifySLHDSA(pub PublicKey, message, signature []byte) error {
+	if err := refuseInFIPS(pub.Algorithm); err != nil {
+		return err
+	}
 	id, err := slhdsaID(pub.Algorithm)
 	if err != nil {
 		return err

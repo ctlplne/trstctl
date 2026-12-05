@@ -37,6 +37,9 @@ func VerifyAlgorithmMessage(pub PublicKey, message, signature []byte) error {
 		}
 		return VerifyMessage(pub.DER, message, signature)
 	case Algorithm("ML-DSA-44"), Algorithm("ML-DSA-65"), Algorithm("ML-DSA-87"), Algorithm("Hybrid-Ed25519-Dilithium3"):
+		if err := RefuseUnvalidatedPQC(pub.Algorithm); err != nil {
+			return err
+		}
 		var scheme sign.Scheme
 		switch pub.Algorithm {
 		case Algorithm("ML-DSA-44"):
@@ -58,6 +61,9 @@ func VerifyAlgorithmMessage(pub PublicKey, message, signature []byte) error {
 		}
 		return nil
 	case Algorithm("SLH-DSA-SHA2-128s"), Algorithm("SLH-DSA-SHA2-128f"), Algorithm("SLH-DSA-SHA2-192s"), Algorithm("SLH-DSA-SHA2-256s"):
+		if err := RefuseUnvalidatedPQC(pub.Algorithm); err != nil {
+			return err
+		}
 		id, err := slhdsa.IDByName(string(pub.Algorithm))
 		if err != nil {
 			return fmt.Errorf("crypto: unknown SLH-DSA parameter set: %w", err)

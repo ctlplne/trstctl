@@ -42,6 +42,9 @@ type KEMPrivateKey struct {
 
 // GenerateKEMKey creates a fresh ML-KEM-512/768/1024 key pair.
 func GenerateKEMKey(algorithm crypto.Algorithm) (*KEMPrivateKey, error) {
+	if err := refuseInFIPS(algorithm); err != nil {
+		return nil, err
+	}
 	scheme, ok := kemSchemeFor(algorithm)
 	if !ok {
 		return nil, fmt.Errorf("pqc: unsupported ML-KEM algorithm %q", algorithm)
@@ -58,6 +61,9 @@ func GenerateKEMKey(algorithm crypto.Algorithm) (*KEMPrivateKey, error) {
 // callers should normally use GenerateKEMKey; this exists for deterministic KATs
 // and controlled fixtures.
 func DeriveKEMKey(algorithm crypto.Algorithm, seed []byte) (*KEMPrivateKey, error) {
+	if err := refuseInFIPS(algorithm); err != nil {
+		return nil, err
+	}
 	scheme, ok := kemSchemeFor(algorithm)
 	if !ok {
 		return nil, fmt.Errorf("pqc: unsupported ML-KEM algorithm %q", algorithm)
@@ -74,6 +80,9 @@ func DeriveKEMKey(algorithm crypto.Algorithm, seed []byte) (*KEMPrivateKey, erro
 // private bytes. The bytes are copied into locked memory; the caller keeps
 // ownership of privateKey and should wipe it after loading.
 func NewKEMPrivateKey(algorithm crypto.Algorithm, privateKey []byte) (*KEMPrivateKey, error) {
+	if err := refuseInFIPS(algorithm); err != nil {
+		return nil, err
+	}
 	scheme, ok := kemSchemeFor(algorithm)
 	if !ok {
 		return nil, fmt.Errorf("pqc: unsupported ML-KEM algorithm %q", algorithm)
@@ -155,6 +164,9 @@ func (k *KEMPrivateKey) PrivateKeyBytes() ([]byte, error) {
 // region under it; a Destroy that lands first refuses the borrow and this returns the
 // destroyed-key error instead of decapsulating with dead material.
 func (k *KEMPrivateKey) Decapsulate(ciphertext []byte) ([]byte, error) {
+	if err := refuseInFIPS(k.algorithm); err != nil {
+		return nil, err
+	}
 	var ss []byte
 	if err := k.priv.Use(func(sk []byte) error {
 		// Test-only seam (nil in production): parks the operation INSIDE the borrow so a test
@@ -220,6 +232,9 @@ func EncapsulateDeterministically(pub crypto.PublicKey, seed []byte) (ciphertext
 }
 
 func unmarshalKEMPublicKey(pub crypto.PublicKey) (kem.Scheme, kem.PublicKey, error) {
+	if err := refuseInFIPS(pub.Algorithm); err != nil {
+		return nil, nil, err
+	}
 	scheme, ok := kemSchemeFor(pub.Algorithm)
 	if !ok {
 		return nil, nil, fmt.Errorf("pqc: unsupported ML-KEM algorithm %q", pub.Algorithm)

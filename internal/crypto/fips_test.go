@@ -105,3 +105,21 @@ func TestSelfTestKAT_Standalone(t *testing.T) {
 		t.Fatalf("known-answer self-test failed: %v", err)
 	}
 }
+
+// While the FIPS module is active the boundary's own post-quantum verifiers
+// refuse, before any key is parsed.
+func TestPostQuantumVerificationIsRefusedWhileTheFIPSModuleIsActive(t *testing.T) {
+	pqcFIPSProbe = func() bool { return true }
+	t.Cleanup(func() { pqcFIPSProbe = FIPSEnabled })
+	for _, algorithm := range []Algorithm{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "Hybrid-Ed25519-Dilithium3", "SLH-DSA-SHA2-128s"} {
+		if err := VerifyAlgorithmMessage(PublicKey{Algorithm: algorithm}, []byte("m"), []byte("s")); !errors.Is(err, ErrPQCNotFIPSValidated) {
+			t.Errorf("VerifyAlgorithmMessage(%s) = %v, want the FIPS refusal", algorithm, err)
+		}
+	}
+	if err := VerifyPureSignature(PublicKey{Algorithm: "ML-DSA-65"}, []byte("m"), []byte("s")); !errors.Is(err, ErrPQCNotFIPSValidated) {
+		t.Errorf("VerifyPureSignature = %v, want the FIPS refusal", err)
+	}
+	if err := VerifyAlgorithmMessage(PublicKey{Algorithm: Ed25519}, []byte("m"), []byte("s")); errors.Is(err, ErrPQCNotFIPSValidated) {
+		t.Error("a classical algorithm was refused as post-quantum")
+	}
+}

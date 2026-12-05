@@ -50,6 +50,26 @@ var ErrSelfTestFailed = errors.New("crypto: cryptographic self-test failed")
 // is the single read of crypto/fips140.Enabled() in the tree (AN-3).
 func FIPSEnabled() bool { return fips140.Enabled() }
 
+// ErrPQCNotFIPSValidated is returned for every post-quantum operation while the
+// FIPS module is active. The post-quantum implementations this build links are
+// outside the validated module, so a FIPS deployment reaches none of them:
+// generating, loading, signing, verifying, encapsulating and decapsulating are
+// all refused. An algorithm leaves this rule when its implementation moves
+// inside the validated module.
+var ErrPQCNotFIPSValidated = errors.New("crypto: post-quantum algorithms are outside the FIPS 140-3 validated module and are refused while it is active")
+
+// pqcFIPSProbe is FIPSEnabled, replaceable in this package's tests.
+var pqcFIPSProbe = FIPSEnabled
+
+// RefuseUnvalidatedPQC returns ErrPQCNotFIPSValidated, naming the algorithm,
+// while the FIPS module is active.
+func RefuseUnvalidatedPQC(algorithm Algorithm) error {
+	if pqcFIPSProbe() {
+		return fmt.Errorf("%w (%s)", ErrPQCNotFIPSValidated, algorithm)
+	}
+	return nil
+}
+
 // FIPSStatus is a boundary-agnostic snapshot of the process's FIPS posture, for
 // --check-config / startup diagnostics. It exposes no crypto/* types so callers
 // outside the boundary can print it without importing crypto/fips140 (AN-3).

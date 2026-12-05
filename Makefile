@@ -215,6 +215,8 @@ fips-build: ## Build all binaries with the Go FIPS 140-3 Cryptographic Module en
 	@$(BIN_DIR)/trstctl-fips --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
 		|| { echo "FAIL: fips-build produced a binary whose FIPS module is NOT active" >&2; exit 1; }
 	@echo ">> FIPS build verified: crypto.fips.module_active: true"
+	@echo ">> verify post-quantum operations are refused while the FIPS module is active"
+	@GODEBUG=fips140=on $(GO) test ./internal/pqc -run 'TestRefusalFollowsTheRealFIPSModuleState' -count=1
 
 # CI runs the test lanes as parallel jobs (owner decision 2026-11-02: split the Go
 # test jobs): TEST_SHARDS package shards balanced by measured weights, SERVER_SLICES

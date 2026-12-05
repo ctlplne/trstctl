@@ -274,6 +274,15 @@ through `cmd/trstctl/attach_families.go`. They plug into the crypto and signer
 interfaces behind the AN-3 boundary. The core campaign tracker described next records
 work and evidence; the fleet executor (`internal/pqcmigration`) attaches beside it.
 
+**In a FIPS build, post-quantum operations are refused.** A FIPS 140-3 claim covers
+only the math that runs inside the validated module. The post-quantum
+implementations this build links sit outside it, so while the FIPS module is active
+(`make fips-build`, or `GODEBUG=fips140=on`) every post-quantum operation returns an
+error that says so: generating or loading a key, signing, verifying, encapsulating
+and decapsulating. Classical issuance is unaffected. What comes next: each algorithm
+leaves this rule as its implementation moves inside the validated module, ML-KEM and
+ML-DSA first.
+
 ### Core migration campaigns
 
 CBOM sees the problem, so campaign ownership lives beside CBOM in core. A Free-edition

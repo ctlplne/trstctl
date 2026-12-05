@@ -55,6 +55,9 @@ type Signer struct {
 // GenerateKey creates a new PQC or hybrid signing key. ML-KEM algorithms are
 // rejected: they are key-encapsulation mechanisms, not signature schemes.
 func GenerateKey(algorithm crypto.Algorithm) (*Signer, error) {
+	if err := refuseInFIPS(algorithm); err != nil {
+		return nil, err
+	}
 	scheme, ok := schemeFor(algorithm)
 	if !ok {
 		if isKEM(algorithm) {
@@ -96,6 +99,9 @@ func GenerateKey(algorithm crypto.Algorithm) (*Signer, error) {
 // private-key bytes. The bytes are copied into locked memory; the caller keeps
 // ownership of privateKey and should wipe it after sealing/loading.
 func NewSignerFromPrivateKey(algorithm crypto.Algorithm, privateKey []byte) (*Signer, error) {
+	if err := refuseInFIPS(algorithm); err != nil {
+		return nil, err
+	}
 	scheme, ok := schemeFor(algorithm)
 	if !ok {
 		if isKEM(algorithm) {
@@ -186,6 +192,9 @@ func (s *Signer) PrivateKeyBytes() ([]byte, error) {
 // FIRST is still honored: Use refuses the borrow and this returns the clean destroyed-key
 // error rather than signing with dead material.
 func (s *Signer) Sign(message []byte, _ crypto.SignOptions) ([]byte, error) {
+	if err := refuseInFIPS(s.algorithm); err != nil {
+		return nil, err
+	}
 	var sig []byte
 	if err := s.priv.Use(func(sk []byte) error {
 		// Test-only seam (nil in production): parks a signature INSIDE the borrow so a test
@@ -228,6 +237,9 @@ var (
 
 // Verify checks a PQC or hybrid signature over message using pub.
 func Verify(pub crypto.PublicKey, message, signature []byte) error {
+	if err := refuseInFIPS(pub.Algorithm); err != nil {
+		return err
+	}
 	scheme, ok := schemeFor(pub.Algorithm)
 	if !ok {
 		return fmt.Errorf("pqc: unsupported algorithm %q", pub.Algorithm)

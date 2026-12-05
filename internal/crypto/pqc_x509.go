@@ -100,6 +100,9 @@ func pureSubjectKeyID(pub PublicKey) []byte {
 // VerifyPureSignature verifies a pure ML-DSA signature over the whole message
 // (empty context), the form RFC 9881 certificates, CRLs and OCSP responses use.
 func VerifyPureSignature(pub PublicKey, message, signature []byte) error {
+	if err := RefuseUnvalidatedPQC(pub.Algorithm); err != nil {
+		return err
+	}
 	scheme, ok := mldsaScheme(pub.Algorithm)
 	if !ok {
 		return fmt.Errorf("crypto: %s is not an X.509 pure signature algorithm", pub.Algorithm)
