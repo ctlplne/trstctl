@@ -109,10 +109,16 @@ func aud64AuthorityEvents(t *testing.T, tenantID string, foreign bool) []events.
 		aud64Event(t, tenantID, projections.EventDiscoveryFindingRecorded, 10, projections.DiscoveryFindingRecorded{
 			ID: findingID, RunID: runID, SourceID: sourceID, Kind: "service_dependency", Ref: "lb-edge",
 			Provenance: "agent:" + agentName + ":lb-edge",
-			Metadata:   json.RawMessage(fmt.Sprintf(`{"workload":%q,"target":"lb-edge","protocol":"https","agent_id":%q}`, checkoutName, agentID)),
+			Metadata:   json.RawMessage(fmt.Sprintf(`{"workload":%q,"target":"lb-edge","protocol":"https","agent_id":%q,"host":"app-1.example.test"}`, checkoutName, agentID)),
 		}),
 		aud64Event(t, tenantID, projections.EventDiscoveryRunCompleted, 11, projections.DiscoveryRunCompleted{
 			ID: runID, Status: "succeeded", Targets: 1, Discovered: 1, ExecutedByAgentID: agentID,
+		}),
+		// N0156: the report counts as observed because the workload's owner
+		// has a credential deployed on the reporting host.
+		aud64Event(t, tenantID, projections.EventIdentityCreated, 12, projections.IdentityCreated{
+			ID: identityID[:len(identityID)-1] + "a", Kind: "x509_certificate", Name: prefix + "checkout-tls", OwnerID: checkoutOwnerID,
+			Attributes: json.RawMessage(`{"deployment_target":"app-1.example.test"}`),
 		}),
 	}
 }
@@ -253,7 +259,8 @@ func TestAUD64ProductionGraphBuildsOwnersAndDiscoveredRelyingParties(t *testing.
 	// another workload. Removing the immutable observation removes only the
 	// checkout relying party; Build must not infer that edge from the target.
 	authorityWithoutCheckoutOwner := append([]events.Event{}, authorityA[:1]...)
-	authorityWithoutCheckoutOwner = append(authorityWithoutCheckoutOwner, authorityA[2:]...)
+	// The owner's own credential (the last event) goes with it.
+	authorityWithoutCheckoutOwner = append(authorityWithoutCheckoutOwner, authorityA[2:len(authorityA)-1]...)
 	missingOwner := newStore(t)
 	aud64Project(t, missingOwner, tenantA, "Acme", authorityWithoutCheckoutOwner)
 	withoutOwner, err := graph.Build(ctx, missingOwner, tenantA)
