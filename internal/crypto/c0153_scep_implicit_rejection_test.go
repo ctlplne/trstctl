@@ -73,11 +73,11 @@ func TestSCEPKeyTransportUsesImplicitRejectionC0153(t *testing.T) {
 	if _, err := rand.Read(block[1:]); err != nil {
 		t.Fatal(err)
 	}
-	key, err := scepImplicitRejectionKey{key: raKey, sessionKeyLen: 32}.Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{})
+	key, err := scepImplicitRejectionKey{key: raKey, sessionKeyLen: 32}.Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{}) //nolint:staticcheck // RFC 8894 key transport under test.
 	if err != nil || len(key) != 32 {
 		t.Fatalf("implicit rejection = (%d bytes, %v), want a 32-byte key", len(key), err)
 	}
-	if _, err := (scepImplicitRejectionKey{key: raKey}).Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{}); err == nil {
+	if _, err := (scepImplicitRejectionKey{key: raKey}).Decrypt(rand.Reader, block, &rsa.PKCS1v15DecryptOptions{}); err == nil { //nolint:staticcheck // RFC 8894 key transport under test.
 		t.Fatal("with no known key length the padding error must still surface")
 	}
 }

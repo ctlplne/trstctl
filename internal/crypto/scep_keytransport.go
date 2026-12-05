@@ -25,8 +25,10 @@ type scepImplicitRejectionKey struct {
 func (k scepImplicitRejectionKey) Public() stdcrypto.PublicKey { return k.key.Public() }
 
 func (k scepImplicitRejectionKey) Decrypt(rand io.Reader, ciphertext []byte, opts stdcrypto.DecrypterOpts) ([]byte, error) {
-	if o, ok := opts.(*rsa.PKCS1v15DecryptOptions); ok && o.SessionKeyLen == 0 && k.sessionKeyLen > 0 {
-		opts = &rsa.PKCS1v15DecryptOptions{SessionKeyLen: k.sessionKeyLen}
+	// SCEP (RFC 8894) clients encrypt the content key with RSA PKCS #1 v1.5;
+	// the protocol offers no other key transport for RSA recipients.
+	if o, ok := opts.(*rsa.PKCS1v15DecryptOptions); ok && o.SessionKeyLen == 0 && k.sessionKeyLen > 0 { //nolint:staticcheck // RFC 8894 key transport; implicit rejection (SessionKeyLen) is the mitigation.
+		opts = &rsa.PKCS1v15DecryptOptions{SessionKeyLen: k.sessionKeyLen} //nolint:staticcheck // RFC 8894 key transport; implicit rejection (SessionKeyLen) is the mitigation.
 	}
 	return k.key.Decrypt(rand, ciphertext, opts)
 }
