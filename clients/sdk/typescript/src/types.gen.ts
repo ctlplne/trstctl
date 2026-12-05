@@ -27686,6 +27686,10 @@ export interface components {
         };
         SSHKRLAdoption: {
             already_carried: boolean;
+            approval_count?: number;
+            approval_intent_digest?: string;
+            /** Format: uuid */
+            approval_request_id?: string;
             carried: {
                 key_hashes: number;
                 key_ids: number;
@@ -27700,6 +27704,14 @@ export interface components {
             predecessor_sha256: string;
             /** @description the adopted list's KRL version; this control plane's list now has a newer one */
             predecessor_version: number;
+            required_approvals?: number;
+            /** @description adopted by one operator alone, on a typed confirmation, in a tenant with no second admin */
+            sole_operator: boolean;
+            /**
+             * @description pending_approval: a second admin must approve approval_request_id, then the same list is sent again naming it; nothing is recorded yet
+             * @enum {string}
+             */
+            status: "adopted" | "pending_approval";
         };
         /**
          * Format: binary
@@ -64989,7 +65001,12 @@ export interface operations {
     };
     adoptSSHKRL: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description the approval request a second admin approved for this exact list; omit on the first call, which opens the request */
+                approval_request_id?: string;
+                /** @description in a tenant with one admin, the predecessor KRL's SHA-256 repeated to confirm adopting alone */
+                confirm_sha256?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;

@@ -16302,11 +16302,17 @@ SSHKRLAdoption = TypedDict(
     'SSHKRLAdoption',
     {
         'already_carried': bool,
+        'approval_count': int,
+        'approval_intent_digest': str,
+        'approval_request_id': str,
         'carried': dict[str, Any],
         'krl': dict[str, Any],
         'parts': int,
         'predecessor_sha256': str,
         'predecessor_version': int,
+        'required_approvals': int,
+        'sole_operator': bool,
+        'status': str,
     },
     total=False,
 )

@@ -35,7 +35,7 @@ type SSHWorkflowService interface {
 	IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempotencyKey string, req SSHAttestedUserCertRequest) (SSHAttestedUserCert, error)
 	RevokeSSHCertificate(ctx context.Context, tenantID, idempotencyKey string, req SSHRevokeCertificateRequest) (SSHStatus, error)
 	RetireSSHHost(ctx context.Context, tenantID, idempotencyKey string, req SSHHostRetireRequest) (SSHHostRetirement, error)
-	AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey string, krl []byte) (SSHKRLAdoption, error)
+	AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey string, input SSHKRLAdoptionInput) (SSHKRLAdoption, error)
 	SSHKRLFleet(ctx context.Context, tenantID string) (SSHKRLFleet, error)
 	// SSHRevocationAdoption backs the operations ledger's SSH revocations
 	// (A245-L1).
@@ -248,12 +248,39 @@ const MaxSSHKRLAdoptionBytes = 4 << 20
 // one (A110): what it revoked, now revoked here under the same CA scope, and
 // this list's version, which has moved past the predecessor's.
 type SSHKRLAdoption struct {
+	// Status is "adopted", or "pending_approval" when a second admin must
+	// approve first: nothing is recorded and ApprovalRequestID names the
+	// request to approve and then send back (C0463).
+	Status             string                `json:"status"`
 	PredecessorSHA256  string                `json:"predecessor_sha256"`
 	PredecessorVersion uint64                `json:"predecessor_version"`
 	Parts              int                   `json:"parts"`
 	AlreadyCarried     bool                  `json:"already_carried"`
 	Carried            SSHKRLAdoptionCarried `json:"carried"`
-	KRL                SSHStatus             `json:"krl"`
+	// SoleOperator marks an adoption one operator made alone, on a typed
+	// confirmation, in a tenant with no second admin.
+	SoleOperator         bool      `json:"sole_operator"`
+	ApprovalRequestID    string    `json:"approval_request_id,omitempty"`
+	ApprovalIntentDigest string    `json:"approval_intent_digest,omitempty"`
+	RequiredApprovals    int       `json:"required_approvals,omitempty"`
+	ApprovalCount        int       `json:"approval_count,omitempty"`
+	KRL                  SSHStatus `json:"krl"`
+}
+
+// SSH KRL adoption states.
+const (
+	SSHKRLAdoptionAdopted         = "adopted"
+	SSHKRLAdoptionPendingApproval = "pending_approval"
+)
+
+// SSHKRLAdoptionInput is one adoption call: the predecessor's binary KRL, who
+// sent it, and either the approved request (a tenant with two or more admins)
+// or the list's SHA-256 repeated as a confirmation (a tenant with one).
+type SSHKRLAdoptionInput struct {
+	KRL               []byte
+	Requester         string
+	ApprovalRequestID string
+	ConfirmSHA256     string
 }
 
 // SSHKRLAdoptionCarried counts what an adopted list revokes.
@@ -560,7 +587,15 @@ func (a *API) adoptSSHKRL(w http.ResponseWriter, r *http.Request) {
 		if len(krl) > MaxSSHKRLAdoptionBytes {
 			return 0, nil, errStatus(http.StatusRequestEntityTooLarge, "the predecessor KRL is larger than 4 MiB")
 		}
-		out, err := a.sshWorkflow.AdoptSSHKRL(ctx, tenantID, idempotencyKey, krl)
+		requester, err := requestPrincipalSubject(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		out, err := a.sshWorkflow.AdoptSSHKRL(ctx, tenantID, idempotencyKey, SSHKRLAdoptionInput{
+			KRL: krl, Requester: requester,
+			ApprovalRequestID: r.URL.Query().Get("approval_request_id"),
+			ConfirmSHA256:     r.URL.Query().Get("confirm_sha256"),
+		})
 		return http.StatusOK, out, err
 	})
 }

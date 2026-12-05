@@ -11734,11 +11734,17 @@ export interface SSHHostTrustView {
 
 export interface SSHKRLAdoption {
   already_carried: boolean;
+  approval_count?: number;
+  approval_intent_digest?: string;
+  approval_request_id?: string;
   carried: { key_hashes: number; key_ids: number; keys: number; scoped_to_ca: number; serial_ranges: number };
   krl: SSHStatus;
   parts: number;
   predecessor_sha256: string;
   predecessor_version: number;
+  required_approvals?: number;
+  sole_operator: boolean;
+  status: "adopted" | "pending_approval";
 }
 
 export type SSHKRLBinary = string;

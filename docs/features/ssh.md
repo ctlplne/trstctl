@@ -489,6 +489,19 @@ Use a separate approval workflow if your policy requires two people.
   at most 4 MiB and 100,000 entries, and refuses a list with signatures, a
   revoked entry that is not an SSH key, or a key ID OpenSSH and JSON cannot
   both carry exactly.
+- **Who may adopt.** One person does not make revocations permanent alone
+  while a second admin exists. In a tenant with two or more admin members the
+  first call records nothing: it answers `status: pending_approval` with an
+  `approval_request_id`. Another holder of `ssh:krl.adopt` approves that
+  request (`POST /api/v1/approval-requests/{id}/approvals`, or the Approvals
+  page; the requester cannot approve their own), and the requester sends the
+  same list again with `approval_request_id=<id>`
+  (`trstctl ssh krl adopt -f old.krl --approval-request-id <id>`). The
+  approval covers that exact list, is used once, and lapses after 24 hours.
+  A tenant with one admin has no second person, so that operator adopts alone
+  by repeating the list's SHA-256: `confirm_sha256=<sha256 of old.krl>`. The
+  response and the `ssh.krl.adoption.authorized` event mark it
+  `sole_operator: true`.
 
 ## Reference
 

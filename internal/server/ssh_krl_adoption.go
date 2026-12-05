@@ -7,7 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -17,6 +20,9 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/sshkeys"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // KRL adoption (A110). A host keeps its installed KRL until a replacement
@@ -97,10 +103,19 @@ func (e *sshKRLAdoptedEvent) scope(caKey string) *sshKRLAdoptedScope {
 // AdoptSSHKRL carries a predecessor's binary KRL into this control plane's
 // list. Adopting a list this one already carries, at a newer version, records
 // nothing.
-func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey string, krl []byte) (api.SSHKRLAdoption, error) {
+//
+// An adopted revocation is permanent, so one person does not adopt alone while
+// a second admin exists (C0463): the first call opens an approval request and
+// records nothing, and the call that names the approved request adopts. A
+// tenant with one admin adopts on that operator's typed confirmation.
+func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey string, input api.SSHKRLAdoptionInput) (api.SSHKRLAdoption, error) {
+	krl := input.KRL
 	sp, err := s.sshWorkflowProtocol(tenantID)
 	if err != nil {
 		return api.SSHKRLAdoption{}, err
+	}
+	if input.Requester == "" {
+		return api.SSHKRLAdoption{}, fmt.Errorf("%w: an authenticated requester is required", api.ErrSSHWorkflowRejected)
 	}
 	if idempotencyKey == "" {
 		return api.SSHKRLAdoption{}, fmt.Errorf("%w: idempotency key is required", api.ErrSSHWorkflowInvalid)
@@ -133,7 +148,24 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 	}
 	if drop := served.Dropped(predecessor); drop.Empty() && served.Version > predecessor.Version {
 		out.AlreadyCarried = true
+		out.Status = api.SSHKRLAdoptionAdopted
 	} else {
+		authorized, pending, err := s.authorizeSSHKRLAdoption(ctx, tenantID, input, &out)
+		if err != nil {
+			return api.SSHKRLAdoption{}, err
+		}
+		if pending {
+			status, err := s.SSHStatus(ctx, tenantID)
+			if err != nil {
+				return api.SSHKRLAdoption{}, err
+			}
+			out.KRL = status
+			return out, nil
+		}
+		if err := s.orch.AuthorizeSSHKRLAdoption(ctx, tenantID, authorized); err != nil {
+			return api.SSHKRLAdoption{}, err
+		}
+		out.Status = api.SSHKRLAdoptionAdopted
 		for _, part := range parts {
 			data, err := json.Marshal(part)
 			if err != nil {
@@ -155,6 +187,90 @@ func (s *Server) AdoptSSHKRL(ctx context.Context, tenantID, idempotencyKey strin
 	}
 	out.KRL = status
 	return out, nil
+}
+
+// sshKRLAdoptionApprovalTTL is how long a second admin has to review one list.
+const sshKRLAdoptionApprovalTTL = 24 * time.Hour
+
+// authorizeSSHKRLAdoption decides who must allow this adoption. pending is
+// true when a second admin's approval is still needed: out then names the
+// request and nothing is recorded.
+func (s *Server) authorizeSSHKRLAdoption(ctx context.Context, tenantID string, input api.SSHKRLAdoptionInput, out *api.SSHKRLAdoption) (projections.SSHKRLAdoptionAuthorized, bool, error) {
+	var none projections.SSHKRLAdoptionAuthorized
+	if s.orch == nil || s.store == nil {
+		return none, false, sshWorkflowUnavailable("KRL adoption needs the approval store", errors.New("not configured"))
+	}
+	adoptionID := out.PredecessorSHA256
+	admins, err := s.store.ListTenantMembersByRole(ctx, tenantID, "admin")
+	if err != nil {
+		return none, false, sshWorkflowUnavailable("the tenant's admins cannot be read", err)
+	}
+	authorized := projections.SSHKRLAdoptionAuthorized{
+		ID:         orchestrator.SSHKRLAdoptionAuthorizationID(tenantID, adoptionID, input.Requester),
+		AdoptionID: adoptionID, PredecessorVersion: out.PredecessorVersion,
+		RequestedBy: input.Requester, Admins: len(admins),
+	}
+	if len(admins) < 2 {
+		// No second admin exists to approve. The operator repeats the list's
+		// SHA-256 so a permanent change is never one stray request.
+		if input.ApprovalRequestID != "" {
+			return none, false, fmt.Errorf("%w: this tenant has one admin, so there is no approval to name; adopt alone by repeating the list's SHA-256 as confirm_sha256", api.ErrSSHWorkflowInvalid)
+		}
+		if !strings.EqualFold(strings.TrimSpace(input.ConfirmSHA256), adoptionID) {
+			return none, false, fmt.Errorf("%w: adopted revocations are permanent and this tenant has no second admin to approve them; to adopt alone, repeat this list's SHA-256 as confirm_sha256=%s", api.ErrSSHWorkflowInvalid, adoptionID)
+		}
+		authorized.SoleOperator = true
+		out.SoleOperator = true
+		return authorized, false, nil
+	}
+	if input.ConfirmSHA256 != "" {
+		return none, false, fmt.Errorf("%w: this tenant has %d admins, so a second admin approves the adoption; confirm_sha256 is for a tenant with one", api.ErrSSHWorkflowInvalid, len(admins))
+	}
+	intent := orchestrator.OperationApprovalIntent{
+		ResourceKind: projections.SSHKRLAdoptionApprovalKind, ResourceID: projections.SSHKRLAdoptionResourceID(adoptionID),
+		ResourceName: fmt.Sprintf("SSH KRL version %d", out.PredecessorVersion), Action: projections.SSHKRLAdoptionApprovalAction,
+		Requester: input.Requester, FromState: "proposed", ToState: "adopted", TargetVersion: 1,
+		Reason: fmt.Sprintf("Adopt a predecessor SSH KRL for good: %d serial ranges, %d key IDs, %d keys, %d key hashes, %d entries under a named CA.",
+			out.Carried.SerialRanges, out.Carried.KeyIDs, out.Carried.Keys, out.Carried.KeyHashes, out.Carried.ScopedToCA),
+		EvidenceRefs: []string{adoptionID}, RequiredApprovals: 1, TTL: sshKRLAdoptionApprovalTTL,
+	}
+	var request store.OperationApprovalRequest
+	if input.ApprovalRequestID == "" {
+		request, err = s.orch.EnsureOperationApprovalRequest(ctx, tenantID, intent)
+		if err != nil {
+			return none, false, err
+		}
+	} else {
+		id, parseErr := uuid.Parse(input.ApprovalRequestID)
+		if parseErr != nil || id == uuid.Nil {
+			return none, false, store.ErrApprovalRequestNotFound
+		}
+		request, err = s.store.GetOperationApproval(ctx, tenantID, id.String())
+		if err != nil {
+			return none, false, err
+		}
+		if request.Requester != input.Requester || request.ResourceKind != intent.ResourceKind ||
+			request.ResourceID != intent.ResourceID || request.Action != intent.Action {
+			return none, false, store.ErrApprovalDigestMismatch
+		}
+	}
+	out.ApprovalRequestID, out.ApprovalIntentDigest = request.ID, request.IntentDigest
+	out.RequiredApprovals, out.ApprovalCount = request.RequiredApprovals, request.ApprovalCount
+	approved := request.ApprovalCount >= request.RequiredApprovals &&
+		(request.Status == store.ApprovalStatusApproved || request.Status == store.ApprovalStatusConsumed)
+	if input.ApprovalRequestID == "" || !approved {
+		if input.ApprovalRequestID != "" && request.Status != store.ApprovalStatusPending {
+			return none, false, fmt.Errorf("%w: approval request %s is %s; send the list again without approval_request_id to open a new one", api.ErrSSHWorkflowRejected, request.ID, request.Status)
+		}
+		out.Status = api.SSHKRLAdoptionPendingApproval
+		return none, true, nil
+	}
+	use, err := store.OperationApprovalUseFromRequest(request)
+	if err != nil {
+		return none, false, err
+	}
+	authorized.Approval = &use
+	return authorized, false, nil
 }
 
 func (s *Server) appendSSHKRLAdoptionPart(ctx context.Context, tenantID, id string, data []byte) (events.Event, error) {

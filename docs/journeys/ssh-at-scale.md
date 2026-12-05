@@ -318,12 +318,18 @@ mutation stays in the operator-confirmed agent path.
    ```sh
    scp edge-1.internal:/etc/ssh/revoked_keys predecessor.krl
    ssh-keygen -Q -l -f predecessor.krl
-   trstctl ssh krl adopt -f predecessor.krl
+   trstctl ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
    trstctl ssh status
    ```
 
-   The response counts what was carried (and which revocations the predecessor
-   scoped to one CA are now revoked for any CA) and shows the new KRL version,
+   Adopted revocations are permanent, so the confirmation above works only in
+   a tenant with one admin. With two or more, run `adopt` without it: the
+   response is `pending_approval` with an `approval_request_id`. Have another
+   admin approve that request, then run
+   `trstctl ssh krl adopt -f predecessor.krl --approval-request-id <id>`.
+
+   The response counts what was carried (`scoped_to_ca` counts the revocations
+   the predecessor made under one named CA, which stay under that CA) and shows the new KRL version,
    which is past the predecessor's. Adopt the newest list any host holds; a
    list already carried at a newer version records nothing. Hosts that
    reported `refusing` take the adopted list on their next poll.

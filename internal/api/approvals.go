@@ -469,6 +469,10 @@ func approvalRecordPermission(resourceKind, action string) (authz.Permission, bo
 		return authz.CertsIssue, action == "sign"
 	case "ssh_trust_rollout":
 		return authz.CertsIssue, action == "apply"
+	case "ssh_krl_adoption":
+		// C0463: adopted revocations are permanent; only those who may adopt
+		// may approve another's adoption.
+		return authz.SSHKRLAdopt, action == "adopt"
 	case "adcs_request":
 		// N1: a decision on a pending AD CS request is reviewed by those who may issue.
 		return authz.CertsIssue, action == "approve" || action == "deny"

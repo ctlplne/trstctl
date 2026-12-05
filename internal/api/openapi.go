@@ -5893,19 +5893,25 @@ func componentSchemas() map[string]*Schema {
 		"reason": str(),
 	})
 	sshKRLAdoption := object(map[string]*Schema{
-		"predecessor_sha256":  str(),
-		"predecessor_version": {Type: "integer", Description: "the adopted list's KRL version; this control plane's list now has a newer one"},
-		"parts":               {Type: "integer", Description: "events recorded; 0 when this list already carried the predecessor at a newer version"},
-		"already_carried":     {Type: "boolean"},
+		"status":                 {Type: "string", Enum: []string{"adopted", "pending_approval"}, Description: "pending_approval: a second admin must approve approval_request_id, then the same list is sent again naming it; nothing is recorded yet"},
+		"sole_operator":          {Type: "boolean", Description: "adopted by one operator alone, on a typed confirmation, in a tenant with no second admin"},
+		"approval_request_id":    {Type: "string", Format: "uuid"},
+		"approval_intent_digest": str(),
+		"required_approvals":     {Type: "integer"},
+		"approval_count":         {Type: "integer"},
+		"predecessor_sha256":     str(),
+		"predecessor_version":    {Type: "integer", Description: "the adopted list's KRL version; this control plane's list now has a newer one"},
+		"parts":                  {Type: "integer", Description: "events recorded; 0 when this list already carried the predecessor at a newer version"},
+		"already_carried":        {Type: "boolean"},
 		"carried": object(map[string]*Schema{
-			"serial_ranges":       {Type: "integer"},
-			"key_ids":             {Type: "integer"},
-			"keys":                {Type: "integer"},
-			"key_hashes":          {Type: "integer"},
-			"scoped_to_ca": {Type: "integer", Description: "serial ranges and key IDs the predecessor revoked under one named CA; they stay under that CA"},
+			"serial_ranges": {Type: "integer"},
+			"key_ids":       {Type: "integer"},
+			"keys":          {Type: "integer"},
+			"key_hashes":    {Type: "integer"},
+			"scoped_to_ca":  {Type: "integer", Description: "serial ranges and key IDs the predecessor revoked under one named CA; they stay under that CA"},
 		}, "serial_ranges", "key_ids", "keys", "key_hashes", "scoped_to_ca"),
 		"krl": ref("SSHStatus"),
-	}, "predecessor_sha256", "predecessor_version", "parts", "already_carried", "carried", "krl")
+	}, "status", "predecessor_sha256", "predecessor_version", "parts", "already_carried", "carried", "sole_operator", "krl")
 	sshKRLHost := object(map[string]*Schema{
 		"agent_id": str(),
 		"agent":    str(),

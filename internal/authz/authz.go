@@ -433,7 +433,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 		return false
 	}
 	if perm == ApprovalsReview {
-		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target)
+		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target) || p.Can(SSHKRLAdopt, target)
 	}
 	if perm == SecretsMembersManage {
 		return p.Can(AccessWrite, target) || p.Can(SecretsWrite, target)

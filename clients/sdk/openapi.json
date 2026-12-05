@@ -55718,6 +55718,16 @@
           "already_carried": {
             "type": "boolean"
           },
+          "approval_count": {
+            "type": "integer"
+          },
+          "approval_intent_digest": {
+            "type": "string"
+          },
+          "approval_request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
           "carried": {
             "properties": {
               "key_hashes": {
@@ -55759,14 +55769,31 @@
           "predecessor_version": {
             "description": "the adopted list's KRL version; this control plane's list now has a newer one",
             "type": "integer"
+          },
+          "required_approvals": {
+            "type": "integer"
+          },
+          "sole_operator": {
+            "description": "adopted by one operator alone, on a typed confirmation, in a tenant with no second admin",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "pending_approval: a second admin must approve approval_request_id, then the same list is sent again naming it; nothing is recorded yet",
+            "enum": [
+              "adopted",
+              "pending_approval"
+            ],
+            "type": "string"
           }
         },
         "required": [
+          "status",
           "predecessor_sha256",
           "predecessor_version",
           "parts",
           "already_carried",
           "carried",
+          "sole_operator",
           "krl"
         ],
         "type": "object"
@@ -117019,6 +117046,23 @@
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the approval request a second admin approved for this exact list; omit on the first call, which opens the request",
+            "in": "query",
+            "name": "approval_request_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "in a tenant with one admin, the predecessor KRL's SHA-256 repeated to confirm adopting alone",
+            "in": "query",
+            "name": "confirm_sha256",
             "schema": {
               "type": "string"
             }
