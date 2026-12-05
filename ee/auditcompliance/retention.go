@@ -92,6 +92,12 @@ type RetentionWorker struct {
 // long-running deployment catches up on years of retained audit history.
 const maxArchiveSigningPayloadBytes = 512 << 10
 
+// maxSingleRecordArchivePayloadBytes bounds a segment that holds one record
+// too large for an ordinary segment. It equals the signer's streamed artifact
+// limit (signing.ArtifactStreamMaxBytes), and is above any record the event
+// log's 1 MiB event limit allows.
+const maxSingleRecordArchivePayloadBytes = 2 << 20
+
 // NewRetentionWorker constructs the worker. svc must be the audit service wired
 // with the same checkpoint source as sink, so a run's freshly sealed boundary is
 // the anchor the next query and the next run see.
@@ -252,7 +258,18 @@ func (w *RetentionWorker) archiveTenantUnderOperation(
 			}
 		}
 		if fit == 0 {
-			return fmt.Errorf("audit record %d exceeds the %d-byte archive signing limit", recs[0].Sequence, maxArchiveSigningPayloadBytes)
+			// One record larger than a whole segment may be (an event can be
+			// up to 1 MiB). It is archived as a segment of its own, so it
+			// never stops the records behind it (C0305). The signer takes a
+			// body of this size in frames.
+			payload, err := w.marshalSegment(tenantID, prevSeed, recs[0].Hash, recs[:1])
+			if err != nil {
+				return err
+			}
+			if len(payload) > maxSingleRecordArchivePayloadBytes {
+				return fmt.Errorf("audit record %d exceeds the %d-byte limit for a record archived alone", recs[0].Sequence, maxSingleRecordArchivePayloadBytes)
+			}
+			fit = 1
 		}
 		segment = recs[:fit]
 		boundary = segment[len(segment)-1]

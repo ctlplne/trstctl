@@ -970,3 +970,49 @@ func TestC0305RetentionContinuesPastAFailingTenant(t *testing.T) {
 		t.Fatalf("summary = %+v, want the other tenant processed", summary)
 	}
 }
+
+// TestC0305OversizedRecordIsArchivedAlone proves one audit record larger than
+// an ordinary segment is archived as its own verified segment, and the records
+// behind it are archived after it.
+func TestC0305OversizedRecordIsArchivedAlone(t *testing.T) {
+	ctx := context.Background()
+	log := openTestLog(t)
+	key, err := jose.GenerateRSASigningKey("audit-export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "11111111-0305-4000-8000-000000000003"
+	old := time.Now().Add(-48 * time.Hour)
+	big, err := json.Marshal(map[string]string{"name": strings.Repeat("a", 700<<10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []events.Event{
+		{ID: "c0305-big", Type: "owner.created", TenantID: tenant, Time: old, Data: big},
+		{ID: "c0305-after", Type: "owner.created", TenantID: tenant, Time: old.Add(time.Minute)},
+	} {
+		if _, err := log.Append(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkpoints := &memCheckpoints{}
+	svc := audit.NewService(log, key, audit.WithCheckpoints(checkpoints))
+	worker := auditcompliance.NewRetentionWorker(svc, log, auditcompliance.DirArchiver{Dir: t.TempDir()}, checkpoints, time.Hour, key)
+	summary, err := worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The large record is one segment; the record behind it is the next.
+	if summary.SegmentsArchived != 2 || summary.RecordsArchived != 2 {
+		t.Fatalf("summary = %+v, want two segments holding one record each", summary)
+	}
+	remaining, err := svc.Search(ctx, audit.Query{TenantID: tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range remaining {
+		if record.Type == "owner.created" {
+			t.Fatalf("record %d was left in the served view", record.Sequence)
+		}
+	}
+}

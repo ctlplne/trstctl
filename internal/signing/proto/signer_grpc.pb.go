@@ -34,6 +34,7 @@ const (
 	SignerService_GetPublicKey_FullMethodName                  = "/trstctl.signing.v1.SignerService/GetPublicKey"
 	SignerService_Sign_FullMethodName                          = "/trstctl.signing.v1.SignerService/Sign"
 	SignerService_SignArtifact_FullMethodName                  = "/trstctl.signing.v1.SignerService/SignArtifact"
+	SignerService_SignArtifactStream_FullMethodName            = "/trstctl.signing.v1.SignerService/SignArtifactStream"
 	SignerService_VerifyOperation_FullMethodName               = "/trstctl.signing.v1.SignerService/VerifyOperation"
 	SignerService_GatedDestroy_FullMethodName                  = "/trstctl.signing.v1.SignerService/GatedDestroy"
 	SignerService_GatedDestroyStream_FullMethodName            = "/trstctl.signing.v1.SignerService/GatedDestroyStream"
@@ -96,6 +97,12 @@ type SignerServiceClient interface {
 	// artifact body as opaque bytes and names only generic routing metadata; the
 	// concrete artifact semantics live in the attached edition implementation.
 	SignArtifact(ctx context.Context, in *SignArtifactRequest, opts ...grpc.CallOption) (*SignArtifactResponse, error)
+	// SignArtifactStream signs one artifact body too large for a single message.
+	// The first frame carries the request with an empty payload; later frames
+	// carry the body in order. The signer admits the kind exactly as SignArtifact
+	// does and answers with the signature in detached form (the body left out),
+	// so the answer stays small.
+	SignArtifactStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SignArtifactStreamRequest, SignArtifactStreamResponse], error)
 	// VerifyOperation asks an attached edition-neutral operation gate to verify an
 	// opaque public operation request inside the signer. Core names only generic
 	// routing metadata and opaque evidence/precondition bytes; the attached
@@ -308,6 +315,19 @@ func (c *signerServiceClient) SignArtifact(ctx context.Context, in *SignArtifact
 	return out, nil
 }
 
+func (c *signerServiceClient) SignArtifactStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SignArtifactStreamRequest, SignArtifactStreamResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SignerService_ServiceDesc.Streams[0], SignerService_SignArtifactStream_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SignArtifactStreamRequest, SignArtifactStreamResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SignerService_SignArtifactStreamClient = grpc.ClientStreamingClient[SignArtifactStreamRequest, SignArtifactStreamResponse]
+
 func (c *signerServiceClient) VerifyOperation(ctx context.Context, in *OperationRequest, opts ...grpc.CallOption) (*OperationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OperationResponse)
@@ -330,7 +350,7 @@ func (c *signerServiceClient) GatedDestroy(ctx context.Context, in *GatedDestroy
 
 func (c *signerServiceClient) GatedDestroyStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[GatedDestroyStreamRequest, GatedDestroyStreamResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SignerService_ServiceDesc.Streams[0], SignerService_GatedDestroyStream_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SignerService_ServiceDesc.Streams[1], SignerService_GatedDestroyStream_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -704,6 +724,12 @@ type SignerServiceServer interface {
 	// artifact body as opaque bytes and names only generic routing metadata; the
 	// concrete artifact semantics live in the attached edition implementation.
 	SignArtifact(context.Context, *SignArtifactRequest) (*SignArtifactResponse, error)
+	// SignArtifactStream signs one artifact body too large for a single message.
+	// The first frame carries the request with an empty payload; later frames
+	// carry the body in order. The signer admits the kind exactly as SignArtifact
+	// does and answers with the signature in detached form (the body left out),
+	// so the answer stays small.
+	SignArtifactStream(grpc.ClientStreamingServer[SignArtifactStreamRequest, SignArtifactStreamResponse]) error
 	// VerifyOperation asks an attached edition-neutral operation gate to verify an
 	// opaque public operation request inside the signer. Core names only generic
 	// routing metadata and opaque evidence/precondition bytes; the attached
@@ -887,6 +913,9 @@ func (UnimplementedSignerServiceServer) Sign(context.Context, *SignRequest) (*Si
 }
 func (UnimplementedSignerServiceServer) SignArtifact(context.Context, *SignArtifactRequest) (*SignArtifactResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignArtifact not implemented")
+}
+func (UnimplementedSignerServiceServer) SignArtifactStream(grpc.ClientStreamingServer[SignArtifactStreamRequest, SignArtifactStreamResponse]) error {
+	return status.Error(codes.Unimplemented, "method SignArtifactStream not implemented")
 }
 func (UnimplementedSignerServiceServer) VerifyOperation(context.Context, *OperationRequest) (*OperationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyOperation not implemented")
@@ -1091,6 +1120,13 @@ func _SignerService_SignArtifact_Handler(srv interface{}, ctx context.Context, d
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _SignerService_SignArtifactStream_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(SignerServiceServer).SignArtifactStream(&grpc.GenericServerStream[SignArtifactStreamRequest, SignArtifactStreamResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SignerService_SignArtifactStreamServer = grpc.ClientStreamingServer[SignArtifactStreamRequest, SignArtifactStreamResponse]
 
 func _SignerService_VerifyOperation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(OperationRequest)
@@ -1916,6 +1952,11 @@ var SignerService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "SignArtifactStream",
+			Handler:       _SignerService_SignArtifactStream_Handler,
+			ClientStreams: true,
+		},
 		{
 			StreamName:    "GatedDestroyStream",
 			Handler:       _SignerService_GatedDestroyStream_Handler,

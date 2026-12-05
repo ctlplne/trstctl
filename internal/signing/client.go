@@ -327,6 +327,11 @@ func (c *Client) GatedIssue(ctx context.Context, req IssuancePreconditions, alg 
 // attached artifact signer. The request carries no private key material; the
 // response carries only the public key, algorithm, and signature.
 func (c *Client) SignArtifact(ctx context.Context, req ArtifactSignRequest) (ArtifactSignature, error) {
+	// A compact signature repeats its body, so a body over half the message
+	// limit would not fit in the answer. Send it in frames instead.
+	if len(req.Payload) > maxMessageBytes/2 {
+		return c.signArtifactStream(ctx, req)
+	}
 	resp, err := c.svc.SignArtifact(ctx, artifactSignRequestToProto(req))
 	if err != nil {
 		return ArtifactSignature{}, err

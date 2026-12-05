@@ -37,6 +37,13 @@ service SignerService {
   // concrete artifact semantics live in the attached edition implementation.
   rpc SignArtifact(SignArtifactRequest) returns (SignArtifactResponse);
 
+  // SignArtifactStream signs one artifact body too large for a single message.
+  // The first frame carries the request with an empty payload; later frames
+  // carry the body in order. The signer admits the kind exactly as SignArtifact
+  // does and answers with the signature in detached form (the body left out),
+  // so the answer stays small.
+  rpc SignArtifactStream(stream SignArtifactStreamRequest) returns (SignArtifactStreamResponse);
+
   // VerifyOperation asks an attached edition-neutral operation gate to verify an
   // opaque public operation request inside the signer. Core names only generic
   // routing metadata and opaque evidence/precondition bytes; the attached
@@ -381,6 +388,17 @@ message SignArtifactResponse {
   Algorithm algorithm = 2;
   bytes public_key = 3;
   bytes signature = 4;
+}
+
+message SignArtifactStreamRequest {
+  SignArtifactRequest request = 1;
+  bytes payload_chunk = 2;
+}
+
+message SignArtifactStreamResponse {
+  // result.signature is the compact signature with its middle (body) segment
+  // empty: "<header>..<signature>".
+  SignArtifactResponse result = 1;
 }
 
 message OperationRequest {

@@ -115,6 +115,9 @@ type Server struct {
 	gatedDestroyMu      sync.Mutex
 	gatedDestroyOps     map[string]gatedDestroyJournalRecord
 	gatedDestroyStreams *limiter
+	// The streamed artifact bulkhead, made on first use.
+	artifactStreamOnce  sync.Once
+	artifactStreamSlots *limiter
 	// Test seams for the evidence stream's idle and overall bounds; zero uses
 	// the package defaults (C0561).
 	gatedDestroyIdle time.Duration

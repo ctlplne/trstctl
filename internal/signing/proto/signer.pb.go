@@ -407,7 +407,7 @@ func (x HealthResponse_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HealthResponse_Status.Descriptor instead.
 func (HealthResponse_Status) EnumDescriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{22, 0}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{24, 0}
 }
 
 // KeyHandle is an opaque, unguessable reference to a private key held by the
@@ -1021,6 +1021,104 @@ func (x *SignArtifactResponse) GetSignature() []byte {
 	return nil
 }
 
+type SignArtifactStreamRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Request       *SignArtifactRequest   `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	PayloadChunk  []byte                 `protobuf:"bytes,2,opt,name=payload_chunk,json=payloadChunk,proto3" json:"payload_chunk,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignArtifactStreamRequest) Reset() {
+	*x = SignArtifactStreamRequest{}
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignArtifactStreamRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignArtifactStreamRequest) ProtoMessage() {}
+
+func (x *SignArtifactStreamRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignArtifactStreamRequest.ProtoReflect.Descriptor instead.
+func (*SignArtifactStreamRequest) Descriptor() ([]byte, []int) {
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SignArtifactStreamRequest) GetRequest() *SignArtifactRequest {
+	if x != nil {
+		return x.Request
+	}
+	return nil
+}
+
+func (x *SignArtifactStreamRequest) GetPayloadChunk() []byte {
+	if x != nil {
+		return x.PayloadChunk
+	}
+	return nil
+}
+
+type SignArtifactStreamResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// result.signature is the compact signature with its middle (body) segment
+	// empty: "<header>..<signature>".
+	Result        *SignArtifactResponse `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignArtifactStreamResponse) Reset() {
+	*x = SignArtifactStreamResponse{}
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignArtifactStreamResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignArtifactStreamResponse) ProtoMessage() {}
+
+func (x *SignArtifactStreamResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignArtifactStreamResponse.ProtoReflect.Descriptor instead.
+func (*SignArtifactStreamResponse) Descriptor() ([]byte, []int) {
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SignArtifactStreamResponse) GetResult() *SignArtifactResponse {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
 type OperationRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	TenantId       string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1036,7 +1134,7 @@ type OperationRequest struct {
 
 func (x *OperationRequest) Reset() {
 	*x = OperationRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[9]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1048,7 +1146,7 @@ func (x *OperationRequest) String() string {
 func (*OperationRequest) ProtoMessage() {}
 
 func (x *OperationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[9]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1061,7 +1159,7 @@ func (x *OperationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OperationRequest.ProtoReflect.Descriptor instead.
 func (*OperationRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{9}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *OperationRequest) GetTenantId() string {
@@ -1125,7 +1223,7 @@ type OperationResponse struct {
 
 func (x *OperationResponse) Reset() {
 	*x = OperationResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[10]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1137,7 +1235,7 @@ func (x *OperationResponse) String() string {
 func (*OperationResponse) ProtoMessage() {}
 
 func (x *OperationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[10]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1150,7 +1248,7 @@ func (x *OperationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OperationResponse.ProtoReflect.Descriptor instead.
 func (*OperationResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{10}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *OperationResponse) GetApproved() bool {
@@ -1206,7 +1304,7 @@ type GatedDestroyRequest struct {
 
 func (x *GatedDestroyRequest) Reset() {
 	*x = GatedDestroyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[11]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1218,7 +1316,7 @@ func (x *GatedDestroyRequest) String() string {
 func (*GatedDestroyRequest) ProtoMessage() {}
 
 func (x *GatedDestroyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[11]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1231,7 +1329,7 @@ func (x *GatedDestroyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedDestroyRequest.ProtoReflect.Descriptor instead.
 func (*GatedDestroyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{11}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GatedDestroyRequest) GetTenantId() string {
@@ -1337,7 +1435,7 @@ type GatedDestroyResponse struct {
 
 func (x *GatedDestroyResponse) Reset() {
 	*x = GatedDestroyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[12]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1349,7 +1447,7 @@ func (x *GatedDestroyResponse) String() string {
 func (*GatedDestroyResponse) ProtoMessage() {}
 
 func (x *GatedDestroyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[12]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1362,7 +1460,7 @@ func (x *GatedDestroyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedDestroyResponse.ProtoReflect.Descriptor instead.
 func (*GatedDestroyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{12}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GatedDestroyResponse) GetApproved() bool {
@@ -1403,7 +1501,7 @@ type GatedDestroyStreamRequest struct {
 
 func (x *GatedDestroyStreamRequest) Reset() {
 	*x = GatedDestroyStreamRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[13]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1415,7 +1513,7 @@ func (x *GatedDestroyStreamRequest) String() string {
 func (*GatedDestroyStreamRequest) ProtoMessage() {}
 
 func (x *GatedDestroyStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[13]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1428,7 +1526,7 @@ func (x *GatedDestroyStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedDestroyStreamRequest.ProtoReflect.Descriptor instead.
 func (*GatedDestroyStreamRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{13}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GatedDestroyStreamRequest) GetRequest() *GatedDestroyRequest {
@@ -1454,7 +1552,7 @@ type GatedDestroyStreamResponse struct {
 
 func (x *GatedDestroyStreamResponse) Reset() {
 	*x = GatedDestroyStreamResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[14]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1466,7 +1564,7 @@ func (x *GatedDestroyStreamResponse) String() string {
 func (*GatedDestroyStreamResponse) ProtoMessage() {}
 
 func (x *GatedDestroyStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[14]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1479,7 +1577,7 @@ func (x *GatedDestroyStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedDestroyStreamResponse.ProtoReflect.Descriptor instead.
 func (*GatedDestroyStreamResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{14}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GatedDestroyStreamResponse) GetDecision() *GatedDestroyResponse {
@@ -1498,7 +1596,7 @@ type DestroyKeyRequest struct {
 
 func (x *DestroyKeyRequest) Reset() {
 	*x = DestroyKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[15]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1510,7 +1608,7 @@ func (x *DestroyKeyRequest) String() string {
 func (*DestroyKeyRequest) ProtoMessage() {}
 
 func (x *DestroyKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[15]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1523,7 +1621,7 @@ func (x *DestroyKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyKeyRequest.ProtoReflect.Descriptor instead.
 func (*DestroyKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{15}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DestroyKeyRequest) GetHandle() *KeyHandle {
@@ -1541,7 +1639,7 @@ type DestroyKeyResponse struct {
 
 func (x *DestroyKeyResponse) Reset() {
 	*x = DestroyKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[16]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1553,7 +1651,7 @@ func (x *DestroyKeyResponse) String() string {
 func (*DestroyKeyResponse) ProtoMessage() {}
 
 func (x *DestroyKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[16]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1566,7 +1664,7 @@ func (x *DestroyKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DestroyKeyResponse.ProtoReflect.Descriptor instead.
 func (*DestroyKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{16}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{18}
 }
 
 type ManageKeyRequest struct {
@@ -1589,7 +1687,7 @@ type ManageKeyRequest struct {
 
 func (x *ManageKeyRequest) Reset() {
 	*x = ManageKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[17]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1601,7 +1699,7 @@ func (x *ManageKeyRequest) String() string {
 func (*ManageKeyRequest) ProtoMessage() {}
 
 func (x *ManageKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[17]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1614,7 +1712,7 @@ func (x *ManageKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManageKeyRequest.ProtoReflect.Descriptor instead.
 func (*ManageKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{17}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ManageKeyRequest) GetTenantId() string {
@@ -1682,7 +1780,7 @@ type ManageKeyResponse struct {
 
 func (x *ManageKeyResponse) Reset() {
 	*x = ManageKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[18]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1694,7 +1792,7 @@ func (x *ManageKeyResponse) String() string {
 func (*ManageKeyResponse) ProtoMessage() {}
 
 func (x *ManageKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[18]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1707,7 +1805,7 @@ func (x *ManageKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManageKeyResponse.ProtoReflect.Descriptor instead.
 func (*ManageKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{18}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ManageKeyResponse) GetProvider() string {
@@ -1794,7 +1892,7 @@ type SignManagedKeyRequest struct {
 
 func (x *SignManagedKeyRequest) Reset() {
 	*x = SignManagedKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[19]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1806,7 +1904,7 @@ func (x *SignManagedKeyRequest) String() string {
 func (*SignManagedKeyRequest) ProtoMessage() {}
 
 func (x *SignManagedKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[19]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1819,7 +1917,7 @@ func (x *SignManagedKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignManagedKeyRequest.ProtoReflect.Descriptor instead.
 func (*SignManagedKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{19}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SignManagedKeyRequest) GetTenantId() string {
@@ -1916,7 +2014,7 @@ type SignManagedKeyResponse struct {
 
 func (x *SignManagedKeyResponse) Reset() {
 	*x = SignManagedKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[20]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1928,7 +2026,7 @@ func (x *SignManagedKeyResponse) String() string {
 func (*SignManagedKeyResponse) ProtoMessage() {}
 
 func (x *SignManagedKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[20]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1941,7 +2039,7 @@ func (x *SignManagedKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignManagedKeyResponse.ProtoReflect.Descriptor instead.
 func (*SignManagedKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{20}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SignManagedKeyResponse) GetSignature() []byte {
@@ -1966,7 +2064,7 @@ type HealthRequest struct {
 
 func (x *HealthRequest) Reset() {
 	*x = HealthRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[21]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1978,7 +2076,7 @@ func (x *HealthRequest) String() string {
 func (*HealthRequest) ProtoMessage() {}
 
 func (x *HealthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[21]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1991,7 +2089,7 @@ func (x *HealthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
 func (*HealthRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{21}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{23}
 }
 
 type HealthResponse struct {
@@ -2007,7 +2105,7 @@ type HealthResponse struct {
 
 func (x *HealthResponse) Reset() {
 	*x = HealthResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[22]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2019,7 +2117,7 @@ func (x *HealthResponse) String() string {
 func (*HealthResponse) ProtoMessage() {}
 
 func (x *HealthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[22]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2032,7 +2130,7 @@ func (x *HealthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
 func (*HealthResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{22}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *HealthResponse) GetStatus() HealthResponse_Status {
@@ -2066,7 +2164,7 @@ type ManagedKeyProviderReadiness struct {
 
 func (x *ManagedKeyProviderReadiness) Reset() {
 	*x = ManagedKeyProviderReadiness{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[23]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2078,7 +2176,7 @@ func (x *ManagedKeyProviderReadiness) String() string {
 func (*ManagedKeyProviderReadiness) ProtoMessage() {}
 
 func (x *ManagedKeyProviderReadiness) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[23]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2091,7 +2189,7 @@ func (x *ManagedKeyProviderReadiness) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManagedKeyProviderReadiness.ProtoReflect.Descriptor instead.
 func (*ManagedKeyProviderReadiness) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{23}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ManagedKeyProviderReadiness) GetProvider() string {
@@ -2150,7 +2248,7 @@ type MintSuccessorRequest struct {
 
 func (x *MintSuccessorRequest) Reset() {
 	*x = MintSuccessorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[24]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2162,7 +2260,7 @@ func (x *MintSuccessorRequest) String() string {
 func (*MintSuccessorRequest) ProtoMessage() {}
 
 func (x *MintSuccessorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[24]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2175,7 +2273,7 @@ func (x *MintSuccessorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintSuccessorRequest.ProtoReflect.Descriptor instead.
 func (*MintSuccessorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{24}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *MintSuccessorRequest) GetIdentityId() string {
@@ -2291,7 +2389,7 @@ type MintSuccessorResponse struct {
 
 func (x *MintSuccessorResponse) Reset() {
 	*x = MintSuccessorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[25]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2303,7 +2401,7 @@ func (x *MintSuccessorResponse) String() string {
 func (*MintSuccessorResponse) ProtoMessage() {}
 
 func (x *MintSuccessorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[25]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2316,7 +2414,7 @@ func (x *MintSuccessorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintSuccessorResponse.ProtoReflect.Descriptor instead.
 func (*MintSuccessorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{25}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *MintSuccessorResponse) GetEpoch() uint64 {
@@ -2364,7 +2462,7 @@ type MintPairedKEMRequest struct {
 
 func (x *MintPairedKEMRequest) Reset() {
 	*x = MintPairedKEMRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[26]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2376,7 +2474,7 @@ func (x *MintPairedKEMRequest) String() string {
 func (*MintPairedKEMRequest) ProtoMessage() {}
 
 func (x *MintPairedKEMRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[26]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2389,7 +2487,7 @@ func (x *MintPairedKEMRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintPairedKEMRequest.ProtoReflect.Descriptor instead.
 func (*MintPairedKEMRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{26}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *MintPairedKEMRequest) GetTenantId() string {
@@ -2451,7 +2549,7 @@ type MintPairedKEMResponse struct {
 
 func (x *MintPairedKEMResponse) Reset() {
 	*x = MintPairedKEMResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[27]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2463,7 +2561,7 @@ func (x *MintPairedKEMResponse) String() string {
 func (*MintPairedKEMResponse) ProtoMessage() {}
 
 func (x *MintPairedKEMResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[27]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2476,7 +2574,7 @@ func (x *MintPairedKEMResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintPairedKEMResponse.ProtoReflect.Descriptor instead.
 func (*MintPairedKEMResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{27}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *MintPairedKEMResponse) GetEncodedRecord() []byte {
@@ -2505,7 +2603,7 @@ type PrepareRecoverySuccessorRequest struct {
 
 func (x *PrepareRecoverySuccessorRequest) Reset() {
 	*x = PrepareRecoverySuccessorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[28]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2517,7 +2615,7 @@ func (x *PrepareRecoverySuccessorRequest) String() string {
 func (*PrepareRecoverySuccessorRequest) ProtoMessage() {}
 
 func (x *PrepareRecoverySuccessorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[28]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2530,7 +2628,7 @@ func (x *PrepareRecoverySuccessorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareRecoverySuccessorRequest.ProtoReflect.Descriptor instead.
 func (*PrepareRecoverySuccessorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{28}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PrepareRecoverySuccessorRequest) GetTenantId() string {
@@ -2591,7 +2689,7 @@ type PrepareRecoverySuccessorResponse struct {
 
 func (x *PrepareRecoverySuccessorResponse) Reset() {
 	*x = PrepareRecoverySuccessorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[29]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2603,7 +2701,7 @@ func (x *PrepareRecoverySuccessorResponse) String() string {
 func (*PrepareRecoverySuccessorResponse) ProtoMessage() {}
 
 func (x *PrepareRecoverySuccessorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[29]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2616,7 +2714,7 @@ func (x *PrepareRecoverySuccessorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareRecoverySuccessorResponse.ProtoReflect.Descriptor instead.
 func (*PrepareRecoverySuccessorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{29}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PrepareRecoverySuccessorResponse) GetEncodedReceipt() []byte {
@@ -2640,7 +2738,7 @@ type MintRecoveryRequest struct {
 
 func (x *MintRecoveryRequest) Reset() {
 	*x = MintRecoveryRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[30]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2652,7 +2750,7 @@ func (x *MintRecoveryRequest) String() string {
 func (*MintRecoveryRequest) ProtoMessage() {}
 
 func (x *MintRecoveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[30]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2665,7 +2763,7 @@ func (x *MintRecoveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintRecoveryRequest.ProtoReflect.Descriptor instead.
 func (*MintRecoveryRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{30}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *MintRecoveryRequest) GetCommitmentFieldsJson() []byte {
@@ -2705,7 +2803,7 @@ type MintRecoveryResponse struct {
 
 func (x *MintRecoveryResponse) Reset() {
 	*x = MintRecoveryResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[31]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2717,7 +2815,7 @@ func (x *MintRecoveryResponse) String() string {
 func (*MintRecoveryResponse) ProtoMessage() {}
 
 func (x *MintRecoveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[31]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2730,7 +2828,7 @@ func (x *MintRecoveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MintRecoveryResponse.ProtoReflect.Descriptor instead.
 func (*MintRecoveryResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{31}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *MintRecoveryResponse) GetEncodedRecord() []byte {
@@ -2754,7 +2852,7 @@ type ApplyDelegationRequest struct {
 
 func (x *ApplyDelegationRequest) Reset() {
 	*x = ApplyDelegationRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[32]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2766,7 +2864,7 @@ func (x *ApplyDelegationRequest) String() string {
 func (*ApplyDelegationRequest) ProtoMessage() {}
 
 func (x *ApplyDelegationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[32]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2779,7 +2877,7 @@ func (x *ApplyDelegationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyDelegationRequest.ProtoReflect.Descriptor instead.
 func (*ApplyDelegationRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{32}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ApplyDelegationRequest) GetTenantId() string {
@@ -2833,7 +2931,7 @@ type ApplyDelegationResponse struct {
 
 func (x *ApplyDelegationResponse) Reset() {
 	*x = ApplyDelegationResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[33]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2845,7 +2943,7 @@ func (x *ApplyDelegationResponse) String() string {
 func (*ApplyDelegationResponse) ProtoMessage() {}
 
 func (x *ApplyDelegationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[33]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2858,7 +2956,7 @@ func (x *ApplyDelegationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyDelegationResponse.ProtoReflect.Descriptor instead.
 func (*ApplyDelegationResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{33}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ApplyDelegationResponse) GetSignedReceiptJson() []byte {
@@ -2878,7 +2976,7 @@ type GenerateSuccessorKEMRequest struct {
 
 func (x *GenerateSuccessorKEMRequest) Reset() {
 	*x = GenerateSuccessorKEMRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[34]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2890,7 +2988,7 @@ func (x *GenerateSuccessorKEMRequest) String() string {
 func (*GenerateSuccessorKEMRequest) ProtoMessage() {}
 
 func (x *GenerateSuccessorKEMRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[34]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2903,7 +3001,7 @@ func (x *GenerateSuccessorKEMRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateSuccessorKEMRequest.ProtoReflect.Descriptor instead.
 func (*GenerateSuccessorKEMRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{34}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GenerateSuccessorKEMRequest) GetHandle() string {
@@ -2931,7 +3029,7 @@ type GenerateSuccessorKEMResponse struct {
 
 func (x *GenerateSuccessorKEMResponse) Reset() {
 	*x = GenerateSuccessorKEMResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[35]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2943,7 +3041,7 @@ func (x *GenerateSuccessorKEMResponse) String() string {
 func (*GenerateSuccessorKEMResponse) ProtoMessage() {}
 
 func (x *GenerateSuccessorKEMResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[35]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2956,7 +3054,7 @@ func (x *GenerateSuccessorKEMResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateSuccessorKEMResponse.ProtoReflect.Descriptor instead.
 func (*GenerateSuccessorKEMResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{35}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GenerateSuccessorKEMResponse) GetHandle() string {
@@ -2990,7 +3088,7 @@ type DecapsulateRequest struct {
 
 func (x *DecapsulateRequest) Reset() {
 	*x = DecapsulateRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[36]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3002,7 +3100,7 @@ func (x *DecapsulateRequest) String() string {
 func (*DecapsulateRequest) ProtoMessage() {}
 
 func (x *DecapsulateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[36]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3015,7 +3113,7 @@ func (x *DecapsulateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecapsulateRequest.ProtoReflect.Descriptor instead.
 func (*DecapsulateRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{36}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DecapsulateRequest) GetHandle() string {
@@ -3042,7 +3140,7 @@ type DecapsulateResponse struct {
 
 func (x *DecapsulateResponse) Reset() {
 	*x = DecapsulateResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[37]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3054,7 +3152,7 @@ func (x *DecapsulateResponse) String() string {
 func (*DecapsulateResponse) ProtoMessage() {}
 
 func (x *DecapsulateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[37]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3067,7 +3165,7 @@ func (x *DecapsulateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecapsulateResponse.ProtoReflect.Descriptor instead.
 func (*DecapsulateResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{37}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DecapsulateResponse) GetSharedSecret() []byte {
@@ -3091,7 +3189,7 @@ type RewrapKEMDataKeyRequest struct {
 
 func (x *RewrapKEMDataKeyRequest) Reset() {
 	*x = RewrapKEMDataKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[38]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3103,7 +3201,7 @@ func (x *RewrapKEMDataKeyRequest) String() string {
 func (*RewrapKEMDataKeyRequest) ProtoMessage() {}
 
 func (x *RewrapKEMDataKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[38]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3116,7 +3214,7 @@ func (x *RewrapKEMDataKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RewrapKEMDataKeyRequest.ProtoReflect.Descriptor instead.
 func (*RewrapKEMDataKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{38}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RewrapKEMDataKeyRequest) GetPredecessorHandle() string {
@@ -3172,7 +3270,7 @@ type RewrapKEMDataKeyResponse struct {
 
 func (x *RewrapKEMDataKeyResponse) Reset() {
 	*x = RewrapKEMDataKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[39]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3184,7 +3282,7 @@ func (x *RewrapKEMDataKeyResponse) String() string {
 func (*RewrapKEMDataKeyResponse) ProtoMessage() {}
 
 func (x *RewrapKEMDataKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[39]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3197,7 +3295,7 @@ func (x *RewrapKEMDataKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RewrapKEMDataKeyResponse.ProtoReflect.Descriptor instead.
 func (*RewrapKEMDataKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{39}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RewrapKEMDataKeyResponse) GetSuccessorKemCiphertext() []byte {
@@ -3233,7 +3331,7 @@ type VerifyKEMDataKeyRequest struct {
 
 func (x *VerifyKEMDataKeyRequest) Reset() {
 	*x = VerifyKEMDataKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[40]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3245,7 +3343,7 @@ func (x *VerifyKEMDataKeyRequest) String() string {
 func (*VerifyKEMDataKeyRequest) ProtoMessage() {}
 
 func (x *VerifyKEMDataKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[40]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3258,7 +3356,7 @@ func (x *VerifyKEMDataKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyKEMDataKeyRequest.ProtoReflect.Descriptor instead.
 func (*VerifyKEMDataKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{40}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *VerifyKEMDataKeyRequest) GetHandle() string {
@@ -3298,7 +3396,7 @@ type VerifyKEMDataKeyResponse struct {
 
 func (x *VerifyKEMDataKeyResponse) Reset() {
 	*x = VerifyKEMDataKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[41]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3310,7 +3408,7 @@ func (x *VerifyKEMDataKeyResponse) String() string {
 func (*VerifyKEMDataKeyResponse) ProtoMessage() {}
 
 func (x *VerifyKEMDataKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[41]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3323,7 +3421,7 @@ func (x *VerifyKEMDataKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyKEMDataKeyResponse.ProtoReflect.Descriptor instead.
 func (*VerifyKEMDataKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{41}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *VerifyKEMDataKeyResponse) GetDekSha256() []byte {
@@ -3342,7 +3440,7 @@ type ZeroizeKeyRequest struct {
 
 func (x *ZeroizeKeyRequest) Reset() {
 	*x = ZeroizeKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[42]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3354,7 +3452,7 @@ func (x *ZeroizeKeyRequest) String() string {
 func (*ZeroizeKeyRequest) ProtoMessage() {}
 
 func (x *ZeroizeKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[42]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3367,7 +3465,7 @@ func (x *ZeroizeKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ZeroizeKeyRequest.ProtoReflect.Descriptor instead.
 func (*ZeroizeKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{42}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ZeroizeKeyRequest) GetHandle() string {
@@ -3385,7 +3483,7 @@ type ZeroizeKeyResponse struct {
 
 func (x *ZeroizeKeyResponse) Reset() {
 	*x = ZeroizeKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[43]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3397,7 +3495,7 @@ func (x *ZeroizeKeyResponse) String() string {
 func (*ZeroizeKeyResponse) ProtoMessage() {}
 
 func (x *ZeroizeKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[43]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3410,7 +3508,7 @@ func (x *ZeroizeKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ZeroizeKeyResponse.ProtoReflect.Descriptor instead.
 func (*ZeroizeKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{43}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{45}
 }
 
 // GatedIssueRequest mirrors internal/signing.IssuancePreconditions (AGID-04a seam). It
@@ -3450,7 +3548,7 @@ type GatedIssueRequest struct {
 
 func (x *GatedIssueRequest) Reset() {
 	*x = GatedIssueRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[44]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3462,7 +3560,7 @@ func (x *GatedIssueRequest) String() string {
 func (*GatedIssueRequest) ProtoMessage() {}
 
 func (x *GatedIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[44]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3475,7 +3573,7 @@ func (x *GatedIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedIssueRequest.ProtoReflect.Descriptor instead.
 func (*GatedIssueRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{44}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GatedIssueRequest) GetTenantId() string {
@@ -3568,7 +3666,7 @@ type GatedIssueResponse struct {
 
 func (x *GatedIssueResponse) Reset() {
 	*x = GatedIssueResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[45]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3580,7 +3678,7 @@ func (x *GatedIssueResponse) String() string {
 func (*GatedIssueResponse) ProtoMessage() {}
 
 func (x *GatedIssueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[45]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3593,7 +3691,7 @@ func (x *GatedIssueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatedIssueResponse.ProtoReflect.Descriptor instead.
 func (*GatedIssueResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{45}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *GatedIssueResponse) GetApproved() bool {
@@ -3643,7 +3741,7 @@ type ProvisionAgentRootAnchorRequest struct {
 
 func (x *ProvisionAgentRootAnchorRequest) Reset() {
 	*x = ProvisionAgentRootAnchorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[46]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3655,7 +3753,7 @@ func (x *ProvisionAgentRootAnchorRequest) String() string {
 func (*ProvisionAgentRootAnchorRequest) ProtoMessage() {}
 
 func (x *ProvisionAgentRootAnchorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[46]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3668,7 +3766,7 @@ func (x *ProvisionAgentRootAnchorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvisionAgentRootAnchorRequest.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentRootAnchorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{46}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ProvisionAgentRootAnchorRequest) GetTenantId() string {
@@ -3709,7 +3807,7 @@ type ProvisionAgentRootAnchorResponse struct {
 
 func (x *ProvisionAgentRootAnchorResponse) Reset() {
 	*x = ProvisionAgentRootAnchorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[47]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3721,7 +3819,7 @@ func (x *ProvisionAgentRootAnchorResponse) String() string {
 func (*ProvisionAgentRootAnchorResponse) ProtoMessage() {}
 
 func (x *ProvisionAgentRootAnchorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[47]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3734,7 +3832,7 @@ func (x *ProvisionAgentRootAnchorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvisionAgentRootAnchorResponse.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentRootAnchorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{47}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ProvisionAgentRootAnchorResponse) GetPublicDer() []byte {
@@ -3761,7 +3859,7 @@ type GetAgentRootAnchorRequest struct {
 
 func (x *GetAgentRootAnchorRequest) Reset() {
 	*x = GetAgentRootAnchorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[48]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3773,7 +3871,7 @@ func (x *GetAgentRootAnchorRequest) String() string {
 func (*GetAgentRootAnchorRequest) ProtoMessage() {}
 
 func (x *GetAgentRootAnchorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[48]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3786,7 +3884,7 @@ func (x *GetAgentRootAnchorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentRootAnchorRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentRootAnchorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{48}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetAgentRootAnchorRequest) GetTenantId() string {
@@ -3813,7 +3911,7 @@ type GetAgentRootAnchorResponse struct {
 
 func (x *GetAgentRootAnchorResponse) Reset() {
 	*x = GetAgentRootAnchorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[49]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3825,7 +3923,7 @@ func (x *GetAgentRootAnchorResponse) String() string {
 func (*GetAgentRootAnchorResponse) ProtoMessage() {}
 
 func (x *GetAgentRootAnchorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[49]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3838,7 +3936,7 @@ func (x *GetAgentRootAnchorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentRootAnchorResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentRootAnchorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{49}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GetAgentRootAnchorResponse) GetPublicDer() []byte {
@@ -3865,7 +3963,7 @@ type ProvisionAgentReachabilityKeyRequest struct {
 
 func (x *ProvisionAgentReachabilityKeyRequest) Reset() {
 	*x = ProvisionAgentReachabilityKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[50]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3877,7 +3975,7 @@ func (x *ProvisionAgentReachabilityKeyRequest) String() string {
 func (*ProvisionAgentReachabilityKeyRequest) ProtoMessage() {}
 
 func (x *ProvisionAgentReachabilityKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[50]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3890,7 +3988,7 @@ func (x *ProvisionAgentReachabilityKeyRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ProvisionAgentReachabilityKeyRequest.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentReachabilityKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{50}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ProvisionAgentReachabilityKeyRequest) GetKeyId() string {
@@ -3916,7 +4014,7 @@ type ProvisionAgentReachabilityKeyResponse struct {
 
 func (x *ProvisionAgentReachabilityKeyResponse) Reset() {
 	*x = ProvisionAgentReachabilityKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[51]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +4026,7 @@ func (x *ProvisionAgentReachabilityKeyResponse) String() string {
 func (*ProvisionAgentReachabilityKeyResponse) ProtoMessage() {}
 
 func (x *ProvisionAgentReachabilityKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[51]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3941,7 +4039,7 @@ func (x *ProvisionAgentReachabilityKeyResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ProvisionAgentReachabilityKeyResponse.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentReachabilityKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{51}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ProvisionAgentReachabilityKeyResponse) GetPublicDer() []byte {
@@ -3960,7 +4058,7 @@ type GetAgentReachabilityKeyRequest struct {
 
 func (x *GetAgentReachabilityKeyRequest) Reset() {
 	*x = GetAgentReachabilityKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[52]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3972,7 +4070,7 @@ func (x *GetAgentReachabilityKeyRequest) String() string {
 func (*GetAgentReachabilityKeyRequest) ProtoMessage() {}
 
 func (x *GetAgentReachabilityKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[52]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3985,7 +4083,7 @@ func (x *GetAgentReachabilityKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentReachabilityKeyRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentReachabilityKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{52}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetAgentReachabilityKeyRequest) GetKeyId() string {
@@ -4004,7 +4102,7 @@ type GetAgentReachabilityKeyResponse struct {
 
 func (x *GetAgentReachabilityKeyResponse) Reset() {
 	*x = GetAgentReachabilityKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[53]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4016,7 +4114,7 @@ func (x *GetAgentReachabilityKeyResponse) String() string {
 func (*GetAgentReachabilityKeyResponse) ProtoMessage() {}
 
 func (x *GetAgentReachabilityKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[53]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4029,7 +4127,7 @@ func (x *GetAgentReachabilityKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentReachabilityKeyResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentReachabilityKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{53}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetAgentReachabilityKeyResponse) GetPublicDer() []byte {
@@ -4051,7 +4149,7 @@ type ProvisionAgentAttestorRequest struct {
 
 func (x *ProvisionAgentAttestorRequest) Reset() {
 	*x = ProvisionAgentAttestorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[54]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4063,7 +4161,7 @@ func (x *ProvisionAgentAttestorRequest) String() string {
 func (*ProvisionAgentAttestorRequest) ProtoMessage() {}
 
 func (x *ProvisionAgentAttestorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[54]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4076,7 +4174,7 @@ func (x *ProvisionAgentAttestorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvisionAgentAttestorRequest.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentAttestorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{54}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ProvisionAgentAttestorRequest) GetTenantId() string {
@@ -4117,7 +4215,7 @@ type ProvisionAgentAttestorResponse struct {
 
 func (x *ProvisionAgentAttestorResponse) Reset() {
 	*x = ProvisionAgentAttestorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[55]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4129,7 +4227,7 @@ func (x *ProvisionAgentAttestorResponse) String() string {
 func (*ProvisionAgentAttestorResponse) ProtoMessage() {}
 
 func (x *ProvisionAgentAttestorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[55]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4142,7 +4240,7 @@ func (x *ProvisionAgentAttestorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvisionAgentAttestorResponse.ProtoReflect.Descriptor instead.
 func (*ProvisionAgentAttestorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{55}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ProvisionAgentAttestorResponse) GetPublicDer() []byte {
@@ -4169,7 +4267,7 @@ type GetAgentAttestorRequest struct {
 
 func (x *GetAgentAttestorRequest) Reset() {
 	*x = GetAgentAttestorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[56]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4181,7 +4279,7 @@ func (x *GetAgentAttestorRequest) String() string {
 func (*GetAgentAttestorRequest) ProtoMessage() {}
 
 func (x *GetAgentAttestorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[56]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4194,7 +4292,7 @@ func (x *GetAgentAttestorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentAttestorRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentAttestorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{56}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *GetAgentAttestorRequest) GetTenantId() string {
@@ -4221,7 +4319,7 @@ type GetAgentAttestorResponse struct {
 
 func (x *GetAgentAttestorResponse) Reset() {
 	*x = GetAgentAttestorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[57]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4233,7 +4331,7 @@ func (x *GetAgentAttestorResponse) String() string {
 func (*GetAgentAttestorResponse) ProtoMessage() {}
 
 func (x *GetAgentAttestorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[57]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4246,7 +4344,7 @@ func (x *GetAgentAttestorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentAttestorResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentAttestorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{57}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *GetAgentAttestorResponse) GetPublicDer() []byte {
@@ -4272,7 +4370,7 @@ type GetAgentIssuingCARequest struct {
 
 func (x *GetAgentIssuingCARequest) Reset() {
 	*x = GetAgentIssuingCARequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[58]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4284,7 +4382,7 @@ func (x *GetAgentIssuingCARequest) String() string {
 func (*GetAgentIssuingCARequest) ProtoMessage() {}
 
 func (x *GetAgentIssuingCARequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[58]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4297,7 +4395,7 @@ func (x *GetAgentIssuingCARequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentIssuingCARequest.ProtoReflect.Descriptor instead.
 func (*GetAgentIssuingCARequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{58}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *GetAgentIssuingCARequest) GetTenantId() string {
@@ -4316,7 +4414,7 @@ type GetAgentIssuingCAResponse struct {
 
 func (x *GetAgentIssuingCAResponse) Reset() {
 	*x = GetAgentIssuingCAResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[59]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4328,7 +4426,7 @@ func (x *GetAgentIssuingCAResponse) String() string {
 func (*GetAgentIssuingCAResponse) ProtoMessage() {}
 
 func (x *GetAgentIssuingCAResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[59]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4341,7 +4439,7 @@ func (x *GetAgentIssuingCAResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentIssuingCAResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentIssuingCAResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{59}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetAgentIssuingCAResponse) GetCertificateDer() []byte {
@@ -4361,7 +4459,7 @@ type CreateTenantDomainKEKRequest struct {
 
 func (x *CreateTenantDomainKEKRequest) Reset() {
 	*x = CreateTenantDomainKEKRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[60]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4373,7 +4471,7 @@ func (x *CreateTenantDomainKEKRequest) String() string {
 func (*CreateTenantDomainKEKRequest) ProtoMessage() {}
 
 func (x *CreateTenantDomainKEKRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[60]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4386,7 +4484,7 @@ func (x *CreateTenantDomainKEKRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantDomainKEKRequest.ProtoReflect.Descriptor instead.
 func (*CreateTenantDomainKEKRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{60}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *CreateTenantDomainKEKRequest) GetWrapperId() string {
@@ -4412,7 +4510,7 @@ type CreateTenantDomainKEKResponse struct {
 
 func (x *CreateTenantDomainKEKResponse) Reset() {
 	*x = CreateTenantDomainKEKResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[61]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4424,7 +4522,7 @@ func (x *CreateTenantDomainKEKResponse) String() string {
 func (*CreateTenantDomainKEKResponse) ProtoMessage() {}
 
 func (x *CreateTenantDomainKEKResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[61]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4437,7 +4535,7 @@ func (x *CreateTenantDomainKEKResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantDomainKEKResponse.ProtoReflect.Descriptor instead.
 func (*CreateTenantDomainKEKResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{61}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *CreateTenantDomainKEKResponse) GetWrappedDomainKek() []byte {
@@ -4458,7 +4556,7 @@ type OpenTenantDomainKEKRequest struct {
 
 func (x *OpenTenantDomainKEKRequest) Reset() {
 	*x = OpenTenantDomainKEKRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[62]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4470,7 +4568,7 @@ func (x *OpenTenantDomainKEKRequest) String() string {
 func (*OpenTenantDomainKEKRequest) ProtoMessage() {}
 
 func (x *OpenTenantDomainKEKRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[62]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4483,7 +4581,7 @@ func (x *OpenTenantDomainKEKRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTenantDomainKEKRequest.ProtoReflect.Descriptor instead.
 func (*OpenTenantDomainKEKRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{62}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *OpenTenantDomainKEKRequest) GetWrapperId() string {
@@ -4515,7 +4613,7 @@ type OpenTenantDomainKEKResponse struct {
 
 func (x *OpenTenantDomainKEKResponse) Reset() {
 	*x = OpenTenantDomainKEKResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[63]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4527,7 +4625,7 @@ func (x *OpenTenantDomainKEKResponse) String() string {
 func (*OpenTenantDomainKEKResponse) ProtoMessage() {}
 
 func (x *OpenTenantDomainKEKResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[63]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4540,7 +4638,7 @@ func (x *OpenTenantDomainKEKResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTenantDomainKEKResponse.ProtoReflect.Descriptor instead.
 func (*OpenTenantDomainKEKResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{63}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{65}
 }
 
 type WrapTenantDataKeyRequest struct {
@@ -4555,7 +4653,7 @@ type WrapTenantDataKeyRequest struct {
 
 func (x *WrapTenantDataKeyRequest) Reset() {
 	*x = WrapTenantDataKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[64]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4567,7 +4665,7 @@ func (x *WrapTenantDataKeyRequest) String() string {
 func (*WrapTenantDataKeyRequest) ProtoMessage() {}
 
 func (x *WrapTenantDataKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[64]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4580,7 +4678,7 @@ func (x *WrapTenantDataKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrapTenantDataKeyRequest.ProtoReflect.Descriptor instead.
 func (*WrapTenantDataKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{64}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *WrapTenantDataKeyRequest) GetWrapperId() string {
@@ -4620,7 +4718,7 @@ type WrapTenantDataKeyResponse struct {
 
 func (x *WrapTenantDataKeyResponse) Reset() {
 	*x = WrapTenantDataKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[65]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4632,7 +4730,7 @@ func (x *WrapTenantDataKeyResponse) String() string {
 func (*WrapTenantDataKeyResponse) ProtoMessage() {}
 
 func (x *WrapTenantDataKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[65]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4645,7 +4743,7 @@ func (x *WrapTenantDataKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrapTenantDataKeyResponse.ProtoReflect.Descriptor instead.
 func (*WrapTenantDataKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{65}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *WrapTenantDataKeyResponse) GetWrappedDataKey() []byte {
@@ -4667,7 +4765,7 @@ type UnwrapTenantDataKeyRequest struct {
 
 func (x *UnwrapTenantDataKeyRequest) Reset() {
 	*x = UnwrapTenantDataKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[66]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4679,7 +4777,7 @@ func (x *UnwrapTenantDataKeyRequest) String() string {
 func (*UnwrapTenantDataKeyRequest) ProtoMessage() {}
 
 func (x *UnwrapTenantDataKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[66]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4692,7 +4790,7 @@ func (x *UnwrapTenantDataKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnwrapTenantDataKeyRequest.ProtoReflect.Descriptor instead.
 func (*UnwrapTenantDataKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{66}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *UnwrapTenantDataKeyRequest) GetWrapperId() string {
@@ -4732,7 +4830,7 @@ type UnwrapTenantDataKeyResponse struct {
 
 func (x *UnwrapTenantDataKeyResponse) Reset() {
 	*x = UnwrapTenantDataKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[67]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4744,7 +4842,7 @@ func (x *UnwrapTenantDataKeyResponse) String() string {
 func (*UnwrapTenantDataKeyResponse) ProtoMessage() {}
 
 func (x *UnwrapTenantDataKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[67]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4757,7 +4855,7 @@ func (x *UnwrapTenantDataKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnwrapTenantDataKeyResponse.ProtoReflect.Descriptor instead.
 func (*UnwrapTenantDataKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{67}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *UnwrapTenantDataKeyResponse) GetDataKey() []byte {
@@ -4781,7 +4879,7 @@ type RevokeKeyRequest struct {
 
 func (x *RevokeKeyRequest) Reset() {
 	*x = RevokeKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[68]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4793,7 +4891,7 @@ func (x *RevokeKeyRequest) String() string {
 func (*RevokeKeyRequest) ProtoMessage() {}
 
 func (x *RevokeKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[68]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4806,7 +4904,7 @@ func (x *RevokeKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeKeyRequest.ProtoReflect.Descriptor instead.
 func (*RevokeKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{68}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *RevokeKeyRequest) GetHandle() *KeyHandle {
@@ -4844,7 +4942,7 @@ type RevokeKeyResponse struct {
 
 func (x *RevokeKeyResponse) Reset() {
 	*x = RevokeKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[69]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4856,7 +4954,7 @@ func (x *RevokeKeyResponse) String() string {
 func (*RevokeKeyResponse) ProtoMessage() {}
 
 func (x *RevokeKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[69]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4869,7 +4967,7 @@ func (x *RevokeKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeKeyResponse.ProtoReflect.Descriptor instead.
 func (*RevokeKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{69}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *RevokeKeyResponse) GetPublicKey() []byte {
@@ -4910,7 +5008,7 @@ type PrepareKeyImportRequest struct {
 
 func (x *PrepareKeyImportRequest) Reset() {
 	*x = PrepareKeyImportRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[70]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4922,7 +5020,7 @@ func (x *PrepareKeyImportRequest) String() string {
 func (*PrepareKeyImportRequest) ProtoMessage() {}
 
 func (x *PrepareKeyImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[70]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4935,7 +5033,7 @@ func (x *PrepareKeyImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareKeyImportRequest.ProtoReflect.Descriptor instead.
 func (*PrepareKeyImportRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{70}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *PrepareKeyImportRequest) GetOperationId() string {
@@ -4958,7 +5056,7 @@ type PrepareKeyImportResponse struct {
 
 func (x *PrepareKeyImportResponse) Reset() {
 	*x = PrepareKeyImportResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[71]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4970,7 +5068,7 @@ func (x *PrepareKeyImportResponse) String() string {
 func (*PrepareKeyImportResponse) ProtoMessage() {}
 
 func (x *PrepareKeyImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[71]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4983,7 +5081,7 @@ func (x *PrepareKeyImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareKeyImportResponse.ProtoReflect.Descriptor instead.
 func (*PrepareKeyImportResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{71}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *PrepareKeyImportResponse) GetSuite() string {
@@ -5021,7 +5119,7 @@ type ImportWrappedKeyRequest struct {
 
 func (x *ImportWrappedKeyRequest) Reset() {
 	*x = ImportWrappedKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[72]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5033,7 +5131,7 @@ func (x *ImportWrappedKeyRequest) String() string {
 func (*ImportWrappedKeyRequest) ProtoMessage() {}
 
 func (x *ImportWrappedKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[72]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5046,7 +5144,7 @@ func (x *ImportWrappedKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWrappedKeyRequest.ProtoReflect.Descriptor instead.
 func (*ImportWrappedKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{72}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ImportWrappedKeyRequest) GetOperationId() string {
@@ -5116,7 +5214,7 @@ type ImportWrappedKeyResponse struct {
 
 func (x *ImportWrappedKeyResponse) Reset() {
 	*x = ImportWrappedKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[73]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5128,7 +5226,7 @@ func (x *ImportWrappedKeyResponse) String() string {
 func (*ImportWrappedKeyResponse) ProtoMessage() {}
 
 func (x *ImportWrappedKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[73]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5141,7 +5239,7 @@ func (x *ImportWrappedKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWrappedKeyResponse.ProtoReflect.Descriptor instead.
 func (*ImportWrappedKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{73}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ImportWrappedKeyResponse) GetHandle() *KeyHandle {
@@ -5180,7 +5278,7 @@ type KeyImportPolicyV2 struct {
 
 func (x *KeyImportPolicyV2) Reset() {
 	*x = KeyImportPolicyV2{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[74]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5192,7 +5290,7 @@ func (x *KeyImportPolicyV2) String() string {
 func (*KeyImportPolicyV2) ProtoMessage() {}
 
 func (x *KeyImportPolicyV2) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[74]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5205,7 +5303,7 @@ func (x *KeyImportPolicyV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyImportPolicyV2.ProtoReflect.Descriptor instead.
 func (*KeyImportPolicyV2) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{74}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *KeyImportPolicyV2) GetTenantId() string {
@@ -5267,7 +5365,7 @@ type PrepareKeyImportV2Request struct {
 
 func (x *PrepareKeyImportV2Request) Reset() {
 	*x = PrepareKeyImportV2Request{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[75]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5279,7 +5377,7 @@ func (x *PrepareKeyImportV2Request) String() string {
 func (*PrepareKeyImportV2Request) ProtoMessage() {}
 
 func (x *PrepareKeyImportV2Request) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[75]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5292,7 +5390,7 @@ func (x *PrepareKeyImportV2Request) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareKeyImportV2Request.ProtoReflect.Descriptor instead.
 func (*PrepareKeyImportV2Request) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{75}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *PrepareKeyImportV2Request) GetVersion() uint32 {
@@ -5325,7 +5423,7 @@ type PrepareKeyImportV2Response struct {
 
 func (x *PrepareKeyImportV2Response) Reset() {
 	*x = PrepareKeyImportV2Response{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[76]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5337,7 +5435,7 @@ func (x *PrepareKeyImportV2Response) String() string {
 func (*PrepareKeyImportV2Response) ProtoMessage() {}
 
 func (x *PrepareKeyImportV2Response) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[76]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5350,7 +5448,7 @@ func (x *PrepareKeyImportV2Response) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareKeyImportV2Response.ProtoReflect.Descriptor instead.
 func (*PrepareKeyImportV2Response) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{76}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *PrepareKeyImportV2Response) GetVersion() uint32 {
@@ -5420,7 +5518,7 @@ type ImportWrappedKeyV2Request struct {
 
 func (x *ImportWrappedKeyV2Request) Reset() {
 	*x = ImportWrappedKeyV2Request{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[77]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5432,7 +5530,7 @@ func (x *ImportWrappedKeyV2Request) String() string {
 func (*ImportWrappedKeyV2Request) ProtoMessage() {}
 
 func (x *ImportWrappedKeyV2Request) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[77]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5445,7 +5543,7 @@ func (x *ImportWrappedKeyV2Request) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWrappedKeyV2Request.ProtoReflect.Descriptor instead.
 func (*ImportWrappedKeyV2Request) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{77}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ImportWrappedKeyV2Request) GetVersion() uint32 {
@@ -5480,7 +5578,7 @@ type ImportWrappedKeyV2Response struct {
 
 func (x *ImportWrappedKeyV2Response) Reset() {
 	*x = ImportWrappedKeyV2Response{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[78]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5492,7 +5590,7 @@ func (x *ImportWrappedKeyV2Response) String() string {
 func (*ImportWrappedKeyV2Response) ProtoMessage() {}
 
 func (x *ImportWrappedKeyV2Response) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[78]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5505,7 +5603,7 @@ func (x *ImportWrappedKeyV2Response) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWrappedKeyV2Response.ProtoReflect.Descriptor instead.
 func (*ImportWrappedKeyV2Response) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{78}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ImportWrappedKeyV2Response) GetHandle() *KeyHandle {
@@ -5545,7 +5643,7 @@ type AttestPCASSuccessorKeyRequest struct {
 
 func (x *AttestPCASSuccessorKeyRequest) Reset() {
 	*x = AttestPCASSuccessorKeyRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[79]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5557,7 +5655,7 @@ func (x *AttestPCASSuccessorKeyRequest) String() string {
 func (*AttestPCASSuccessorKeyRequest) ProtoMessage() {}
 
 func (x *AttestPCASSuccessorKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[79]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5570,7 +5668,7 @@ func (x *AttestPCASSuccessorKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttestPCASSuccessorKeyRequest.ProtoReflect.Descriptor instead.
 func (*AttestPCASSuccessorKeyRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{79}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *AttestPCASSuccessorKeyRequest) GetTenantId() string {
@@ -5612,7 +5710,7 @@ type AttestPCASSuccessorKeyResponse struct {
 
 func (x *AttestPCASSuccessorKeyResponse) Reset() {
 	*x = AttestPCASSuccessorKeyResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[80]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5624,7 +5722,7 @@ func (x *AttestPCASSuccessorKeyResponse) String() string {
 func (*AttestPCASSuccessorKeyResponse) ProtoMessage() {}
 
 func (x *AttestPCASSuccessorKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[80]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5637,7 +5735,7 @@ func (x *AttestPCASSuccessorKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttestPCASSuccessorKeyResponse.ProtoReflect.Descriptor instead.
 func (*AttestPCASSuccessorKeyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{80}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *AttestPCASSuccessorKeyResponse) GetAlgorithm() Algorithm {
@@ -5687,7 +5785,7 @@ type PCASWorkloadHeldFields struct {
 
 func (x *PCASWorkloadHeldFields) Reset() {
 	*x = PCASWorkloadHeldFields{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[81]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5699,7 +5797,7 @@ func (x *PCASWorkloadHeldFields) String() string {
 func (*PCASWorkloadHeldFields) ProtoMessage() {}
 
 func (x *PCASWorkloadHeldFields) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[81]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5712,7 +5810,7 @@ func (x *PCASWorkloadHeldFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCASWorkloadHeldFields.ProtoReflect.Descriptor instead.
 func (*PCASWorkloadHeldFields) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{81}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *PCASWorkloadHeldFields) GetDeploymentScope() string {
@@ -5825,7 +5923,7 @@ type SignPCASWorkloadHeldSuccessorRequest struct {
 
 func (x *SignPCASWorkloadHeldSuccessorRequest) Reset() {
 	*x = SignPCASWorkloadHeldSuccessorRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[82]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5837,7 +5935,7 @@ func (x *SignPCASWorkloadHeldSuccessorRequest) String() string {
 func (*SignPCASWorkloadHeldSuccessorRequest) ProtoMessage() {}
 
 func (x *SignPCASWorkloadHeldSuccessorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[82]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5850,7 +5948,7 @@ func (x *SignPCASWorkloadHeldSuccessorRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use SignPCASWorkloadHeldSuccessorRequest.ProtoReflect.Descriptor instead.
 func (*SignPCASWorkloadHeldSuccessorRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{82}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SignPCASWorkloadHeldSuccessorRequest) GetFields() *PCASWorkloadHeldFields {
@@ -5876,7 +5974,7 @@ type SignPCASWorkloadHeldSuccessorResponse struct {
 
 func (x *SignPCASWorkloadHeldSuccessorResponse) Reset() {
 	*x = SignPCASWorkloadHeldSuccessorResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[83]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5888,7 +5986,7 @@ func (x *SignPCASWorkloadHeldSuccessorResponse) String() string {
 func (*SignPCASWorkloadHeldSuccessorResponse) ProtoMessage() {}
 
 func (x *SignPCASWorkloadHeldSuccessorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[83]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5901,7 +5999,7 @@ func (x *SignPCASWorkloadHeldSuccessorResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use SignPCASWorkloadHeldSuccessorResponse.ProtoReflect.Descriptor instead.
 func (*SignPCASWorkloadHeldSuccessorResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{83}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SignPCASWorkloadHeldSuccessorResponse) GetSignature() []byte {
@@ -5922,7 +6020,7 @@ type GetTenantSignReceiptRequest struct {
 
 func (x *GetTenantSignReceiptRequest) Reset() {
 	*x = GetTenantSignReceiptRequest{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5934,7 +6032,7 @@ func (x *GetTenantSignReceiptRequest) String() string {
 func (*GetTenantSignReceiptRequest) ProtoMessage() {}
 
 func (x *GetTenantSignReceiptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[84]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5947,7 +6045,7 @@ func (x *GetTenantSignReceiptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTenantSignReceiptRequest.ProtoReflect.Descriptor instead.
 func (*GetTenantSignReceiptRequest) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{84}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *GetTenantSignReceiptRequest) GetTenantId() string {
@@ -5974,7 +6072,7 @@ type GetTenantSignReceiptResponse struct {
 
 func (x *GetTenantSignReceiptResponse) Reset() {
 	*x = GetTenantSignReceiptResponse{}
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5986,7 +6084,7 @@ func (x *GetTenantSignReceiptResponse) String() string {
 func (*GetTenantSignReceiptResponse) ProtoMessage() {}
 
 func (x *GetTenantSignReceiptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_signing_proto_signer_proto_msgTypes[85]
+	mi := &file_internal_signing_proto_signer_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5999,7 +6097,7 @@ func (x *GetTenantSignReceiptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTenantSignReceiptResponse.ProtoReflect.Descriptor instead.
 func (*GetTenantSignReceiptResponse) Descriptor() ([]byte, []int) {
-	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{85}
+	return file_internal_signing_proto_signer_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *GetTenantSignReceiptResponse) GetReceipt() []byte {
@@ -6057,7 +6155,12 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\talgorithm\x18\x02 \x01(\x0e2\x1d.trstctl.signing.v1.AlgorithmR\talgorithm\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x03 \x01(\fR\tpublicKey\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\fR\tsignature\"\xf3\x01\n" +
+	"\tsignature\x18\x04 \x01(\fR\tsignature\"\x83\x01\n" +
+	"\x19SignArtifactStreamRequest\x12A\n" +
+	"\arequest\x18\x01 \x01(\v2'.trstctl.signing.v1.SignArtifactRequestR\arequest\x12#\n" +
+	"\rpayload_chunk\x18\x02 \x01(\fR\fpayloadChunk\"^\n" +
+	"\x1aSignArtifactStreamResponse\x12@\n" +
+	"\x06result\x18\x01 \x01(\v2(.trstctl.signing.v1.SignArtifactResponseR\x06result\"\xf3\x01\n" +
 	"\x10OperationRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1c\n" +
 	"\toperation\x18\x02 \x01(\tR\toperation\x12\x1f\n" +
@@ -6495,12 +6598,13 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\x19MANAGED_KEY_ACTION_ROTATE\x10\x02\x12\x1d\n" +
 	"\x19MANAGED_KEY_ACTION_REVOKE\x10\x03\x12\x1e\n" +
 	"\x1aMANAGED_KEY_ACTION_ZEROIZE\x10\x04\x12%\n" +
-	"!MANAGED_KEY_ACTION_VERIFY_CUSTODY\x10\x052\xd1#\n" +
+	"!MANAGED_KEY_ACTION_VERIFY_CUSTODY\x10\x052\xc8$\n" +
 	"\rSignerService\x12^\n" +
 	"\vGenerateKey\x12&.trstctl.signing.v1.GenerateKeyRequest\x1a'.trstctl.signing.v1.GenerateKeyResponse\x12a\n" +
 	"\fGetPublicKey\x12'.trstctl.signing.v1.GetPublicKeyRequest\x1a(.trstctl.signing.v1.GetPublicKeyResponse\x12I\n" +
 	"\x04Sign\x12\x1f.trstctl.signing.v1.SignRequest\x1a .trstctl.signing.v1.SignResponse\x12a\n" +
-	"\fSignArtifact\x12'.trstctl.signing.v1.SignArtifactRequest\x1a(.trstctl.signing.v1.SignArtifactResponse\x12^\n" +
+	"\fSignArtifact\x12'.trstctl.signing.v1.SignArtifactRequest\x1a(.trstctl.signing.v1.SignArtifactResponse\x12u\n" +
+	"\x12SignArtifactStream\x12-.trstctl.signing.v1.SignArtifactStreamRequest\x1a..trstctl.signing.v1.SignArtifactStreamResponse(\x01\x12^\n" +
 	"\x0fVerifyOperation\x12$.trstctl.signing.v1.OperationRequest\x1a%.trstctl.signing.v1.OperationResponse\x12a\n" +
 	"\fGatedDestroy\x12'.trstctl.signing.v1.GatedDestroyRequest\x1a(.trstctl.signing.v1.GatedDestroyResponse\x12u\n" +
 	"\x12GatedDestroyStream\x12-.trstctl.signing.v1.GatedDestroyStreamRequest\x1a..trstctl.signing.v1.GatedDestroyStreamResponse(\x01\x12[\n" +
@@ -6555,7 +6659,7 @@ func file_internal_signing_proto_signer_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_signing_proto_signer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_internal_signing_proto_signer_proto_msgTypes = make([]protoimpl.MessageInfo, 86)
+var file_internal_signing_proto_signer_proto_msgTypes = make([]protoimpl.MessageInfo, 88)
 var file_internal_signing_proto_signer_proto_goTypes = []any{
 	(Algorithm)(0),                                // 0: trstctl.signing.v1.Algorithm
 	(Hash)(0),                                     // 1: trstctl.signing.v1.Hash
@@ -6572,83 +6676,85 @@ var file_internal_signing_proto_signer_proto_goTypes = []any{
 	(*SignResponse)(nil),                          // 12: trstctl.signing.v1.SignResponse
 	(*SignArtifactRequest)(nil),                   // 13: trstctl.signing.v1.SignArtifactRequest
 	(*SignArtifactResponse)(nil),                  // 14: trstctl.signing.v1.SignArtifactResponse
-	(*OperationRequest)(nil),                      // 15: trstctl.signing.v1.OperationRequest
-	(*OperationResponse)(nil),                     // 16: trstctl.signing.v1.OperationResponse
-	(*GatedDestroyRequest)(nil),                   // 17: trstctl.signing.v1.GatedDestroyRequest
-	(*GatedDestroyResponse)(nil),                  // 18: trstctl.signing.v1.GatedDestroyResponse
-	(*GatedDestroyStreamRequest)(nil),             // 19: trstctl.signing.v1.GatedDestroyStreamRequest
-	(*GatedDestroyStreamResponse)(nil),            // 20: trstctl.signing.v1.GatedDestroyStreamResponse
-	(*DestroyKeyRequest)(nil),                     // 21: trstctl.signing.v1.DestroyKeyRequest
-	(*DestroyKeyResponse)(nil),                    // 22: trstctl.signing.v1.DestroyKeyResponse
-	(*ManageKeyRequest)(nil),                      // 23: trstctl.signing.v1.ManageKeyRequest
-	(*ManageKeyResponse)(nil),                     // 24: trstctl.signing.v1.ManageKeyResponse
-	(*SignManagedKeyRequest)(nil),                 // 25: trstctl.signing.v1.SignManagedKeyRequest
-	(*SignManagedKeyResponse)(nil),                // 26: trstctl.signing.v1.SignManagedKeyResponse
-	(*HealthRequest)(nil),                         // 27: trstctl.signing.v1.HealthRequest
-	(*HealthResponse)(nil),                        // 28: trstctl.signing.v1.HealthResponse
-	(*ManagedKeyProviderReadiness)(nil),           // 29: trstctl.signing.v1.ManagedKeyProviderReadiness
-	(*MintSuccessorRequest)(nil),                  // 30: trstctl.signing.v1.MintSuccessorRequest
-	(*MintSuccessorResponse)(nil),                 // 31: trstctl.signing.v1.MintSuccessorResponse
-	(*MintPairedKEMRequest)(nil),                  // 32: trstctl.signing.v1.MintPairedKEMRequest
-	(*MintPairedKEMResponse)(nil),                 // 33: trstctl.signing.v1.MintPairedKEMResponse
-	(*PrepareRecoverySuccessorRequest)(nil),       // 34: trstctl.signing.v1.PrepareRecoverySuccessorRequest
-	(*PrepareRecoverySuccessorResponse)(nil),      // 35: trstctl.signing.v1.PrepareRecoverySuccessorResponse
-	(*MintRecoveryRequest)(nil),                   // 36: trstctl.signing.v1.MintRecoveryRequest
-	(*MintRecoveryResponse)(nil),                  // 37: trstctl.signing.v1.MintRecoveryResponse
-	(*ApplyDelegationRequest)(nil),                // 38: trstctl.signing.v1.ApplyDelegationRequest
-	(*ApplyDelegationResponse)(nil),               // 39: trstctl.signing.v1.ApplyDelegationResponse
-	(*GenerateSuccessorKEMRequest)(nil),           // 40: trstctl.signing.v1.GenerateSuccessorKEMRequest
-	(*GenerateSuccessorKEMResponse)(nil),          // 41: trstctl.signing.v1.GenerateSuccessorKEMResponse
-	(*DecapsulateRequest)(nil),                    // 42: trstctl.signing.v1.DecapsulateRequest
-	(*DecapsulateResponse)(nil),                   // 43: trstctl.signing.v1.DecapsulateResponse
-	(*RewrapKEMDataKeyRequest)(nil),               // 44: trstctl.signing.v1.RewrapKEMDataKeyRequest
-	(*RewrapKEMDataKeyResponse)(nil),              // 45: trstctl.signing.v1.RewrapKEMDataKeyResponse
-	(*VerifyKEMDataKeyRequest)(nil),               // 46: trstctl.signing.v1.VerifyKEMDataKeyRequest
-	(*VerifyKEMDataKeyResponse)(nil),              // 47: trstctl.signing.v1.VerifyKEMDataKeyResponse
-	(*ZeroizeKeyRequest)(nil),                     // 48: trstctl.signing.v1.ZeroizeKeyRequest
-	(*ZeroizeKeyResponse)(nil),                    // 49: trstctl.signing.v1.ZeroizeKeyResponse
-	(*GatedIssueRequest)(nil),                     // 50: trstctl.signing.v1.GatedIssueRequest
-	(*GatedIssueResponse)(nil),                    // 51: trstctl.signing.v1.GatedIssueResponse
-	(*ProvisionAgentRootAnchorRequest)(nil),       // 52: trstctl.signing.v1.ProvisionAgentRootAnchorRequest
-	(*ProvisionAgentRootAnchorResponse)(nil),      // 53: trstctl.signing.v1.ProvisionAgentRootAnchorResponse
-	(*GetAgentRootAnchorRequest)(nil),             // 54: trstctl.signing.v1.GetAgentRootAnchorRequest
-	(*GetAgentRootAnchorResponse)(nil),            // 55: trstctl.signing.v1.GetAgentRootAnchorResponse
-	(*ProvisionAgentReachabilityKeyRequest)(nil),  // 56: trstctl.signing.v1.ProvisionAgentReachabilityKeyRequest
-	(*ProvisionAgentReachabilityKeyResponse)(nil), // 57: trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
-	(*GetAgentReachabilityKeyRequest)(nil),        // 58: trstctl.signing.v1.GetAgentReachabilityKeyRequest
-	(*GetAgentReachabilityKeyResponse)(nil),       // 59: trstctl.signing.v1.GetAgentReachabilityKeyResponse
-	(*ProvisionAgentAttestorRequest)(nil),         // 60: trstctl.signing.v1.ProvisionAgentAttestorRequest
-	(*ProvisionAgentAttestorResponse)(nil),        // 61: trstctl.signing.v1.ProvisionAgentAttestorResponse
-	(*GetAgentAttestorRequest)(nil),               // 62: trstctl.signing.v1.GetAgentAttestorRequest
-	(*GetAgentAttestorResponse)(nil),              // 63: trstctl.signing.v1.GetAgentAttestorResponse
-	(*GetAgentIssuingCARequest)(nil),              // 64: trstctl.signing.v1.GetAgentIssuingCARequest
-	(*GetAgentIssuingCAResponse)(nil),             // 65: trstctl.signing.v1.GetAgentIssuingCAResponse
-	(*CreateTenantDomainKEKRequest)(nil),          // 66: trstctl.signing.v1.CreateTenantDomainKEKRequest
-	(*CreateTenantDomainKEKResponse)(nil),         // 67: trstctl.signing.v1.CreateTenantDomainKEKResponse
-	(*OpenTenantDomainKEKRequest)(nil),            // 68: trstctl.signing.v1.OpenTenantDomainKEKRequest
-	(*OpenTenantDomainKEKResponse)(nil),           // 69: trstctl.signing.v1.OpenTenantDomainKEKResponse
-	(*WrapTenantDataKeyRequest)(nil),              // 70: trstctl.signing.v1.WrapTenantDataKeyRequest
-	(*WrapTenantDataKeyResponse)(nil),             // 71: trstctl.signing.v1.WrapTenantDataKeyResponse
-	(*UnwrapTenantDataKeyRequest)(nil),            // 72: trstctl.signing.v1.UnwrapTenantDataKeyRequest
-	(*UnwrapTenantDataKeyResponse)(nil),           // 73: trstctl.signing.v1.UnwrapTenantDataKeyResponse
-	(*RevokeKeyRequest)(nil),                      // 74: trstctl.signing.v1.RevokeKeyRequest
-	(*RevokeKeyResponse)(nil),                     // 75: trstctl.signing.v1.RevokeKeyResponse
-	(*PrepareKeyImportRequest)(nil),               // 76: trstctl.signing.v1.PrepareKeyImportRequest
-	(*PrepareKeyImportResponse)(nil),              // 77: trstctl.signing.v1.PrepareKeyImportResponse
-	(*ImportWrappedKeyRequest)(nil),               // 78: trstctl.signing.v1.ImportWrappedKeyRequest
-	(*ImportWrappedKeyResponse)(nil),              // 79: trstctl.signing.v1.ImportWrappedKeyResponse
-	(*KeyImportPolicyV2)(nil),                     // 80: trstctl.signing.v1.KeyImportPolicyV2
-	(*PrepareKeyImportV2Request)(nil),             // 81: trstctl.signing.v1.PrepareKeyImportV2Request
-	(*PrepareKeyImportV2Response)(nil),            // 82: trstctl.signing.v1.PrepareKeyImportV2Response
-	(*ImportWrappedKeyV2Request)(nil),             // 83: trstctl.signing.v1.ImportWrappedKeyV2Request
-	(*ImportWrappedKeyV2Response)(nil),            // 84: trstctl.signing.v1.ImportWrappedKeyV2Response
-	(*AttestPCASSuccessorKeyRequest)(nil),         // 85: trstctl.signing.v1.AttestPCASSuccessorKeyRequest
-	(*AttestPCASSuccessorKeyResponse)(nil),        // 86: trstctl.signing.v1.AttestPCASSuccessorKeyResponse
-	(*PCASWorkloadHeldFields)(nil),                // 87: trstctl.signing.v1.PCASWorkloadHeldFields
-	(*SignPCASWorkloadHeldSuccessorRequest)(nil),  // 88: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
-	(*SignPCASWorkloadHeldSuccessorResponse)(nil), // 89: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
-	(*GetTenantSignReceiptRequest)(nil),           // 90: trstctl.signing.v1.GetTenantSignReceiptRequest
-	(*GetTenantSignReceiptResponse)(nil),          // 91: trstctl.signing.v1.GetTenantSignReceiptResponse
+	(*SignArtifactStreamRequest)(nil),             // 15: trstctl.signing.v1.SignArtifactStreamRequest
+	(*SignArtifactStreamResponse)(nil),            // 16: trstctl.signing.v1.SignArtifactStreamResponse
+	(*OperationRequest)(nil),                      // 17: trstctl.signing.v1.OperationRequest
+	(*OperationResponse)(nil),                     // 18: trstctl.signing.v1.OperationResponse
+	(*GatedDestroyRequest)(nil),                   // 19: trstctl.signing.v1.GatedDestroyRequest
+	(*GatedDestroyResponse)(nil),                  // 20: trstctl.signing.v1.GatedDestroyResponse
+	(*GatedDestroyStreamRequest)(nil),             // 21: trstctl.signing.v1.GatedDestroyStreamRequest
+	(*GatedDestroyStreamResponse)(nil),            // 22: trstctl.signing.v1.GatedDestroyStreamResponse
+	(*DestroyKeyRequest)(nil),                     // 23: trstctl.signing.v1.DestroyKeyRequest
+	(*DestroyKeyResponse)(nil),                    // 24: trstctl.signing.v1.DestroyKeyResponse
+	(*ManageKeyRequest)(nil),                      // 25: trstctl.signing.v1.ManageKeyRequest
+	(*ManageKeyResponse)(nil),                     // 26: trstctl.signing.v1.ManageKeyResponse
+	(*SignManagedKeyRequest)(nil),                 // 27: trstctl.signing.v1.SignManagedKeyRequest
+	(*SignManagedKeyResponse)(nil),                // 28: trstctl.signing.v1.SignManagedKeyResponse
+	(*HealthRequest)(nil),                         // 29: trstctl.signing.v1.HealthRequest
+	(*HealthResponse)(nil),                        // 30: trstctl.signing.v1.HealthResponse
+	(*ManagedKeyProviderReadiness)(nil),           // 31: trstctl.signing.v1.ManagedKeyProviderReadiness
+	(*MintSuccessorRequest)(nil),                  // 32: trstctl.signing.v1.MintSuccessorRequest
+	(*MintSuccessorResponse)(nil),                 // 33: trstctl.signing.v1.MintSuccessorResponse
+	(*MintPairedKEMRequest)(nil),                  // 34: trstctl.signing.v1.MintPairedKEMRequest
+	(*MintPairedKEMResponse)(nil),                 // 35: trstctl.signing.v1.MintPairedKEMResponse
+	(*PrepareRecoverySuccessorRequest)(nil),       // 36: trstctl.signing.v1.PrepareRecoverySuccessorRequest
+	(*PrepareRecoverySuccessorResponse)(nil),      // 37: trstctl.signing.v1.PrepareRecoverySuccessorResponse
+	(*MintRecoveryRequest)(nil),                   // 38: trstctl.signing.v1.MintRecoveryRequest
+	(*MintRecoveryResponse)(nil),                  // 39: trstctl.signing.v1.MintRecoveryResponse
+	(*ApplyDelegationRequest)(nil),                // 40: trstctl.signing.v1.ApplyDelegationRequest
+	(*ApplyDelegationResponse)(nil),               // 41: trstctl.signing.v1.ApplyDelegationResponse
+	(*GenerateSuccessorKEMRequest)(nil),           // 42: trstctl.signing.v1.GenerateSuccessorKEMRequest
+	(*GenerateSuccessorKEMResponse)(nil),          // 43: trstctl.signing.v1.GenerateSuccessorKEMResponse
+	(*DecapsulateRequest)(nil),                    // 44: trstctl.signing.v1.DecapsulateRequest
+	(*DecapsulateResponse)(nil),                   // 45: trstctl.signing.v1.DecapsulateResponse
+	(*RewrapKEMDataKeyRequest)(nil),               // 46: trstctl.signing.v1.RewrapKEMDataKeyRequest
+	(*RewrapKEMDataKeyResponse)(nil),              // 47: trstctl.signing.v1.RewrapKEMDataKeyResponse
+	(*VerifyKEMDataKeyRequest)(nil),               // 48: trstctl.signing.v1.VerifyKEMDataKeyRequest
+	(*VerifyKEMDataKeyResponse)(nil),              // 49: trstctl.signing.v1.VerifyKEMDataKeyResponse
+	(*ZeroizeKeyRequest)(nil),                     // 50: trstctl.signing.v1.ZeroizeKeyRequest
+	(*ZeroizeKeyResponse)(nil),                    // 51: trstctl.signing.v1.ZeroizeKeyResponse
+	(*GatedIssueRequest)(nil),                     // 52: trstctl.signing.v1.GatedIssueRequest
+	(*GatedIssueResponse)(nil),                    // 53: trstctl.signing.v1.GatedIssueResponse
+	(*ProvisionAgentRootAnchorRequest)(nil),       // 54: trstctl.signing.v1.ProvisionAgentRootAnchorRequest
+	(*ProvisionAgentRootAnchorResponse)(nil),      // 55: trstctl.signing.v1.ProvisionAgentRootAnchorResponse
+	(*GetAgentRootAnchorRequest)(nil),             // 56: trstctl.signing.v1.GetAgentRootAnchorRequest
+	(*GetAgentRootAnchorResponse)(nil),            // 57: trstctl.signing.v1.GetAgentRootAnchorResponse
+	(*ProvisionAgentReachabilityKeyRequest)(nil),  // 58: trstctl.signing.v1.ProvisionAgentReachabilityKeyRequest
+	(*ProvisionAgentReachabilityKeyResponse)(nil), // 59: trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
+	(*GetAgentReachabilityKeyRequest)(nil),        // 60: trstctl.signing.v1.GetAgentReachabilityKeyRequest
+	(*GetAgentReachabilityKeyResponse)(nil),       // 61: trstctl.signing.v1.GetAgentReachabilityKeyResponse
+	(*ProvisionAgentAttestorRequest)(nil),         // 62: trstctl.signing.v1.ProvisionAgentAttestorRequest
+	(*ProvisionAgentAttestorResponse)(nil),        // 63: trstctl.signing.v1.ProvisionAgentAttestorResponse
+	(*GetAgentAttestorRequest)(nil),               // 64: trstctl.signing.v1.GetAgentAttestorRequest
+	(*GetAgentAttestorResponse)(nil),              // 65: trstctl.signing.v1.GetAgentAttestorResponse
+	(*GetAgentIssuingCARequest)(nil),              // 66: trstctl.signing.v1.GetAgentIssuingCARequest
+	(*GetAgentIssuingCAResponse)(nil),             // 67: trstctl.signing.v1.GetAgentIssuingCAResponse
+	(*CreateTenantDomainKEKRequest)(nil),          // 68: trstctl.signing.v1.CreateTenantDomainKEKRequest
+	(*CreateTenantDomainKEKResponse)(nil),         // 69: trstctl.signing.v1.CreateTenantDomainKEKResponse
+	(*OpenTenantDomainKEKRequest)(nil),            // 70: trstctl.signing.v1.OpenTenantDomainKEKRequest
+	(*OpenTenantDomainKEKResponse)(nil),           // 71: trstctl.signing.v1.OpenTenantDomainKEKResponse
+	(*WrapTenantDataKeyRequest)(nil),              // 72: trstctl.signing.v1.WrapTenantDataKeyRequest
+	(*WrapTenantDataKeyResponse)(nil),             // 73: trstctl.signing.v1.WrapTenantDataKeyResponse
+	(*UnwrapTenantDataKeyRequest)(nil),            // 74: trstctl.signing.v1.UnwrapTenantDataKeyRequest
+	(*UnwrapTenantDataKeyResponse)(nil),           // 75: trstctl.signing.v1.UnwrapTenantDataKeyResponse
+	(*RevokeKeyRequest)(nil),                      // 76: trstctl.signing.v1.RevokeKeyRequest
+	(*RevokeKeyResponse)(nil),                     // 77: trstctl.signing.v1.RevokeKeyResponse
+	(*PrepareKeyImportRequest)(nil),               // 78: trstctl.signing.v1.PrepareKeyImportRequest
+	(*PrepareKeyImportResponse)(nil),              // 79: trstctl.signing.v1.PrepareKeyImportResponse
+	(*ImportWrappedKeyRequest)(nil),               // 80: trstctl.signing.v1.ImportWrappedKeyRequest
+	(*ImportWrappedKeyResponse)(nil),              // 81: trstctl.signing.v1.ImportWrappedKeyResponse
+	(*KeyImportPolicyV2)(nil),                     // 82: trstctl.signing.v1.KeyImportPolicyV2
+	(*PrepareKeyImportV2Request)(nil),             // 83: trstctl.signing.v1.PrepareKeyImportV2Request
+	(*PrepareKeyImportV2Response)(nil),            // 84: trstctl.signing.v1.PrepareKeyImportV2Response
+	(*ImportWrappedKeyV2Request)(nil),             // 85: trstctl.signing.v1.ImportWrappedKeyV2Request
+	(*ImportWrappedKeyV2Response)(nil),            // 86: trstctl.signing.v1.ImportWrappedKeyV2Response
+	(*AttestPCASSuccessorKeyRequest)(nil),         // 87: trstctl.signing.v1.AttestPCASSuccessorKeyRequest
+	(*AttestPCASSuccessorKeyResponse)(nil),        // 88: trstctl.signing.v1.AttestPCASSuccessorKeyResponse
+	(*PCASWorkloadHeldFields)(nil),                // 89: trstctl.signing.v1.PCASWorkloadHeldFields
+	(*SignPCASWorkloadHeldSuccessorRequest)(nil),  // 90: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
+	(*SignPCASWorkloadHeldSuccessorResponse)(nil), // 91: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
+	(*GetTenantSignReceiptRequest)(nil),           // 92: trstctl.signing.v1.GetTenantSignReceiptRequest
+	(*GetTenantSignReceiptResponse)(nil),          // 93: trstctl.signing.v1.GetTenantSignReceiptResponse
 }
 var file_internal_signing_proto_signer_proto_depIdxs = []int32{
 	0,  // 0: trstctl.signing.v1.GenerateKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
@@ -6663,129 +6769,133 @@ var file_internal_signing_proto_signer_proto_depIdxs = []int32{
 	2,  // 9: trstctl.signing.v1.SignRequest.rsa_padding:type_name -> trstctl.signing.v1.RSAPadding
 	3,  // 10: trstctl.signing.v1.SignRequest.purpose:type_name -> trstctl.signing.v1.KeyPurpose
 	0,  // 11: trstctl.signing.v1.SignArtifactResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	6,  // 12: trstctl.signing.v1.GatedDestroyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
-	17, // 13: trstctl.signing.v1.GatedDestroyStreamRequest.request:type_name -> trstctl.signing.v1.GatedDestroyRequest
-	18, // 14: trstctl.signing.v1.GatedDestroyStreamResponse.decision:type_name -> trstctl.signing.v1.GatedDestroyResponse
-	6,  // 15: trstctl.signing.v1.DestroyKeyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
-	4,  // 16: trstctl.signing.v1.ManageKeyRequest.action:type_name -> trstctl.signing.v1.ManagedKeyAction
-	0,  // 17: trstctl.signing.v1.ManageKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 18: trstctl.signing.v1.ManageKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 19: trstctl.signing.v1.SignManagedKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	1,  // 20: trstctl.signing.v1.SignManagedKeyRequest.hash:type_name -> trstctl.signing.v1.Hash
-	2,  // 21: trstctl.signing.v1.SignManagedKeyRequest.rsa_padding:type_name -> trstctl.signing.v1.RSAPadding
-	3,  // 22: trstctl.signing.v1.SignManagedKeyRequest.purpose:type_name -> trstctl.signing.v1.KeyPurpose
-	5,  // 23: trstctl.signing.v1.HealthResponse.status:type_name -> trstctl.signing.v1.HealthResponse.Status
-	29, // 24: trstctl.signing.v1.HealthResponse.managed_key_providers:type_name -> trstctl.signing.v1.ManagedKeyProviderReadiness
-	0,  // 25: trstctl.signing.v1.MintSuccessorRequest.target_algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 26: trstctl.signing.v1.MintSuccessorResponse.successor_algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 27: trstctl.signing.v1.MintPairedKEMRequest.signing_algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 28: trstctl.signing.v1.MintPairedKEMRequest.kem_algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 29: trstctl.signing.v1.PrepareRecoverySuccessorRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 30: trstctl.signing.v1.GenerateSuccessorKEMRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 31: trstctl.signing.v1.GenerateSuccessorKEMResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 32: trstctl.signing.v1.GatedIssueRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	6,  // 33: trstctl.signing.v1.RevokeKeyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
-	3,  // 34: trstctl.signing.v1.ImportWrappedKeyRequest.allowed_purposes:type_name -> trstctl.signing.v1.KeyPurpose
-	1,  // 35: trstctl.signing.v1.ImportWrappedKeyRequest.allowed_hashes:type_name -> trstctl.signing.v1.Hash
-	6,  // 36: trstctl.signing.v1.ImportWrappedKeyResponse.handle:type_name -> trstctl.signing.v1.KeyHandle
-	0,  // 37: trstctl.signing.v1.ImportWrappedKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	3,  // 38: trstctl.signing.v1.KeyImportPolicyV2.allowed_purposes:type_name -> trstctl.signing.v1.KeyPurpose
-	1,  // 39: trstctl.signing.v1.KeyImportPolicyV2.allowed_hashes:type_name -> trstctl.signing.v1.Hash
-	80, // 40: trstctl.signing.v1.PrepareKeyImportV2Request.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
-	80, // 41: trstctl.signing.v1.PrepareKeyImportV2Response.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
-	80, // 42: trstctl.signing.v1.ImportWrappedKeyV2Request.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
-	6,  // 43: trstctl.signing.v1.ImportWrappedKeyV2Response.handle:type_name -> trstctl.signing.v1.KeyHandle
-	0,  // 44: trstctl.signing.v1.ImportWrappedKeyV2Response.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 45: trstctl.signing.v1.AttestPCASSuccessorKeyRequest.successor_algorithm:type_name -> trstctl.signing.v1.Algorithm
-	0,  // 46: trstctl.signing.v1.AttestPCASSuccessorKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
-	87, // 47: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest.fields:type_name -> trstctl.signing.v1.PCASWorkloadHeldFields
-	7,  // 48: trstctl.signing.v1.SignerService.GenerateKey:input_type -> trstctl.signing.v1.GenerateKeyRequest
-	9,  // 49: trstctl.signing.v1.SignerService.GetPublicKey:input_type -> trstctl.signing.v1.GetPublicKeyRequest
-	11, // 50: trstctl.signing.v1.SignerService.Sign:input_type -> trstctl.signing.v1.SignRequest
-	13, // 51: trstctl.signing.v1.SignerService.SignArtifact:input_type -> trstctl.signing.v1.SignArtifactRequest
-	15, // 52: trstctl.signing.v1.SignerService.VerifyOperation:input_type -> trstctl.signing.v1.OperationRequest
-	17, // 53: trstctl.signing.v1.SignerService.GatedDestroy:input_type -> trstctl.signing.v1.GatedDestroyRequest
-	19, // 54: trstctl.signing.v1.SignerService.GatedDestroyStream:input_type -> trstctl.signing.v1.GatedDestroyStreamRequest
-	21, // 55: trstctl.signing.v1.SignerService.DestroyKey:input_type -> trstctl.signing.v1.DestroyKeyRequest
-	23, // 56: trstctl.signing.v1.SignerService.ManageKey:input_type -> trstctl.signing.v1.ManageKeyRequest
-	25, // 57: trstctl.signing.v1.SignerService.SignManagedKey:input_type -> trstctl.signing.v1.SignManagedKeyRequest
-	27, // 58: trstctl.signing.v1.SignerService.Health:input_type -> trstctl.signing.v1.HealthRequest
-	30, // 59: trstctl.signing.v1.SignerService.MintSuccessor:input_type -> trstctl.signing.v1.MintSuccessorRequest
-	32, // 60: trstctl.signing.v1.SignerService.MintPairedKEM:input_type -> trstctl.signing.v1.MintPairedKEMRequest
-	34, // 61: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:input_type -> trstctl.signing.v1.PrepareRecoverySuccessorRequest
-	36, // 62: trstctl.signing.v1.SignerService.MintRecovery:input_type -> trstctl.signing.v1.MintRecoveryRequest
-	38, // 63: trstctl.signing.v1.SignerService.ApplyDelegation:input_type -> trstctl.signing.v1.ApplyDelegationRequest
-	40, // 64: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:input_type -> trstctl.signing.v1.GenerateSuccessorKEMRequest
-	42, // 65: trstctl.signing.v1.SignerService.Decapsulate:input_type -> trstctl.signing.v1.DecapsulateRequest
-	44, // 66: trstctl.signing.v1.SignerService.RewrapKEMDataKey:input_type -> trstctl.signing.v1.RewrapKEMDataKeyRequest
-	46, // 67: trstctl.signing.v1.SignerService.VerifyKEMDataKey:input_type -> trstctl.signing.v1.VerifyKEMDataKeyRequest
-	48, // 68: trstctl.signing.v1.SignerService.ZeroizeKey:input_type -> trstctl.signing.v1.ZeroizeKeyRequest
-	50, // 69: trstctl.signing.v1.SignerService.GatedIssue:input_type -> trstctl.signing.v1.GatedIssueRequest
-	52, // 70: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:input_type -> trstctl.signing.v1.ProvisionAgentRootAnchorRequest
-	54, // 71: trstctl.signing.v1.SignerService.GetAgentRootAnchor:input_type -> trstctl.signing.v1.GetAgentRootAnchorRequest
-	56, // 72: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:input_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyRequest
-	58, // 73: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:input_type -> trstctl.signing.v1.GetAgentReachabilityKeyRequest
-	60, // 74: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:input_type -> trstctl.signing.v1.ProvisionAgentAttestorRequest
-	62, // 75: trstctl.signing.v1.SignerService.GetAgentAttestor:input_type -> trstctl.signing.v1.GetAgentAttestorRequest
-	64, // 76: trstctl.signing.v1.SignerService.GetAgentIssuingCA:input_type -> trstctl.signing.v1.GetAgentIssuingCARequest
-	66, // 77: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:input_type -> trstctl.signing.v1.CreateTenantDomainKEKRequest
-	68, // 78: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:input_type -> trstctl.signing.v1.OpenTenantDomainKEKRequest
-	70, // 79: trstctl.signing.v1.SignerService.WrapTenantDataKey:input_type -> trstctl.signing.v1.WrapTenantDataKeyRequest
-	72, // 80: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:input_type -> trstctl.signing.v1.UnwrapTenantDataKeyRequest
-	74, // 81: trstctl.signing.v1.SignerService.RevokeKey:input_type -> trstctl.signing.v1.RevokeKeyRequest
-	76, // 82: trstctl.signing.v1.SignerService.PrepareKeyImport:input_type -> trstctl.signing.v1.PrepareKeyImportRequest
-	78, // 83: trstctl.signing.v1.SignerService.ImportWrappedKey:input_type -> trstctl.signing.v1.ImportWrappedKeyRequest
-	81, // 84: trstctl.signing.v1.SignerService.PrepareKeyImportV2:input_type -> trstctl.signing.v1.PrepareKeyImportV2Request
-	83, // 85: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:input_type -> trstctl.signing.v1.ImportWrappedKeyV2Request
-	85, // 86: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:input_type -> trstctl.signing.v1.AttestPCASSuccessorKeyRequest
-	88, // 87: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:input_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
-	90, // 88: trstctl.signing.v1.SignerService.GetTenantSignReceipt:input_type -> trstctl.signing.v1.GetTenantSignReceiptRequest
-	8,  // 89: trstctl.signing.v1.SignerService.GenerateKey:output_type -> trstctl.signing.v1.GenerateKeyResponse
-	10, // 90: trstctl.signing.v1.SignerService.GetPublicKey:output_type -> trstctl.signing.v1.GetPublicKeyResponse
-	12, // 91: trstctl.signing.v1.SignerService.Sign:output_type -> trstctl.signing.v1.SignResponse
-	14, // 92: trstctl.signing.v1.SignerService.SignArtifact:output_type -> trstctl.signing.v1.SignArtifactResponse
-	16, // 93: trstctl.signing.v1.SignerService.VerifyOperation:output_type -> trstctl.signing.v1.OperationResponse
-	18, // 94: trstctl.signing.v1.SignerService.GatedDestroy:output_type -> trstctl.signing.v1.GatedDestroyResponse
-	20, // 95: trstctl.signing.v1.SignerService.GatedDestroyStream:output_type -> trstctl.signing.v1.GatedDestroyStreamResponse
-	22, // 96: trstctl.signing.v1.SignerService.DestroyKey:output_type -> trstctl.signing.v1.DestroyKeyResponse
-	24, // 97: trstctl.signing.v1.SignerService.ManageKey:output_type -> trstctl.signing.v1.ManageKeyResponse
-	26, // 98: trstctl.signing.v1.SignerService.SignManagedKey:output_type -> trstctl.signing.v1.SignManagedKeyResponse
-	28, // 99: trstctl.signing.v1.SignerService.Health:output_type -> trstctl.signing.v1.HealthResponse
-	31, // 100: trstctl.signing.v1.SignerService.MintSuccessor:output_type -> trstctl.signing.v1.MintSuccessorResponse
-	33, // 101: trstctl.signing.v1.SignerService.MintPairedKEM:output_type -> trstctl.signing.v1.MintPairedKEMResponse
-	35, // 102: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:output_type -> trstctl.signing.v1.PrepareRecoverySuccessorResponse
-	37, // 103: trstctl.signing.v1.SignerService.MintRecovery:output_type -> trstctl.signing.v1.MintRecoveryResponse
-	39, // 104: trstctl.signing.v1.SignerService.ApplyDelegation:output_type -> trstctl.signing.v1.ApplyDelegationResponse
-	41, // 105: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:output_type -> trstctl.signing.v1.GenerateSuccessorKEMResponse
-	43, // 106: trstctl.signing.v1.SignerService.Decapsulate:output_type -> trstctl.signing.v1.DecapsulateResponse
-	45, // 107: trstctl.signing.v1.SignerService.RewrapKEMDataKey:output_type -> trstctl.signing.v1.RewrapKEMDataKeyResponse
-	47, // 108: trstctl.signing.v1.SignerService.VerifyKEMDataKey:output_type -> trstctl.signing.v1.VerifyKEMDataKeyResponse
-	49, // 109: trstctl.signing.v1.SignerService.ZeroizeKey:output_type -> trstctl.signing.v1.ZeroizeKeyResponse
-	51, // 110: trstctl.signing.v1.SignerService.GatedIssue:output_type -> trstctl.signing.v1.GatedIssueResponse
-	53, // 111: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:output_type -> trstctl.signing.v1.ProvisionAgentRootAnchorResponse
-	55, // 112: trstctl.signing.v1.SignerService.GetAgentRootAnchor:output_type -> trstctl.signing.v1.GetAgentRootAnchorResponse
-	57, // 113: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:output_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
-	59, // 114: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:output_type -> trstctl.signing.v1.GetAgentReachabilityKeyResponse
-	61, // 115: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:output_type -> trstctl.signing.v1.ProvisionAgentAttestorResponse
-	63, // 116: trstctl.signing.v1.SignerService.GetAgentAttestor:output_type -> trstctl.signing.v1.GetAgentAttestorResponse
-	65, // 117: trstctl.signing.v1.SignerService.GetAgentIssuingCA:output_type -> trstctl.signing.v1.GetAgentIssuingCAResponse
-	67, // 118: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:output_type -> trstctl.signing.v1.CreateTenantDomainKEKResponse
-	69, // 119: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:output_type -> trstctl.signing.v1.OpenTenantDomainKEKResponse
-	71, // 120: trstctl.signing.v1.SignerService.WrapTenantDataKey:output_type -> trstctl.signing.v1.WrapTenantDataKeyResponse
-	73, // 121: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:output_type -> trstctl.signing.v1.UnwrapTenantDataKeyResponse
-	75, // 122: trstctl.signing.v1.SignerService.RevokeKey:output_type -> trstctl.signing.v1.RevokeKeyResponse
-	77, // 123: trstctl.signing.v1.SignerService.PrepareKeyImport:output_type -> trstctl.signing.v1.PrepareKeyImportResponse
-	79, // 124: trstctl.signing.v1.SignerService.ImportWrappedKey:output_type -> trstctl.signing.v1.ImportWrappedKeyResponse
-	82, // 125: trstctl.signing.v1.SignerService.PrepareKeyImportV2:output_type -> trstctl.signing.v1.PrepareKeyImportV2Response
-	84, // 126: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:output_type -> trstctl.signing.v1.ImportWrappedKeyV2Response
-	86, // 127: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:output_type -> trstctl.signing.v1.AttestPCASSuccessorKeyResponse
-	89, // 128: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:output_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
-	91, // 129: trstctl.signing.v1.SignerService.GetTenantSignReceipt:output_type -> trstctl.signing.v1.GetTenantSignReceiptResponse
-	89, // [89:130] is the sub-list for method output_type
-	48, // [48:89] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	13, // 12: trstctl.signing.v1.SignArtifactStreamRequest.request:type_name -> trstctl.signing.v1.SignArtifactRequest
+	14, // 13: trstctl.signing.v1.SignArtifactStreamResponse.result:type_name -> trstctl.signing.v1.SignArtifactResponse
+	6,  // 14: trstctl.signing.v1.GatedDestroyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
+	19, // 15: trstctl.signing.v1.GatedDestroyStreamRequest.request:type_name -> trstctl.signing.v1.GatedDestroyRequest
+	20, // 16: trstctl.signing.v1.GatedDestroyStreamResponse.decision:type_name -> trstctl.signing.v1.GatedDestroyResponse
+	6,  // 17: trstctl.signing.v1.DestroyKeyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
+	4,  // 18: trstctl.signing.v1.ManageKeyRequest.action:type_name -> trstctl.signing.v1.ManagedKeyAction
+	0,  // 19: trstctl.signing.v1.ManageKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 20: trstctl.signing.v1.ManageKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 21: trstctl.signing.v1.SignManagedKeyRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	1,  // 22: trstctl.signing.v1.SignManagedKeyRequest.hash:type_name -> trstctl.signing.v1.Hash
+	2,  // 23: trstctl.signing.v1.SignManagedKeyRequest.rsa_padding:type_name -> trstctl.signing.v1.RSAPadding
+	3,  // 24: trstctl.signing.v1.SignManagedKeyRequest.purpose:type_name -> trstctl.signing.v1.KeyPurpose
+	5,  // 25: trstctl.signing.v1.HealthResponse.status:type_name -> trstctl.signing.v1.HealthResponse.Status
+	31, // 26: trstctl.signing.v1.HealthResponse.managed_key_providers:type_name -> trstctl.signing.v1.ManagedKeyProviderReadiness
+	0,  // 27: trstctl.signing.v1.MintSuccessorRequest.target_algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 28: trstctl.signing.v1.MintSuccessorResponse.successor_algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 29: trstctl.signing.v1.MintPairedKEMRequest.signing_algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 30: trstctl.signing.v1.MintPairedKEMRequest.kem_algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 31: trstctl.signing.v1.PrepareRecoverySuccessorRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 32: trstctl.signing.v1.GenerateSuccessorKEMRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 33: trstctl.signing.v1.GenerateSuccessorKEMResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 34: trstctl.signing.v1.GatedIssueRequest.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	6,  // 35: trstctl.signing.v1.RevokeKeyRequest.handle:type_name -> trstctl.signing.v1.KeyHandle
+	3,  // 36: trstctl.signing.v1.ImportWrappedKeyRequest.allowed_purposes:type_name -> trstctl.signing.v1.KeyPurpose
+	1,  // 37: trstctl.signing.v1.ImportWrappedKeyRequest.allowed_hashes:type_name -> trstctl.signing.v1.Hash
+	6,  // 38: trstctl.signing.v1.ImportWrappedKeyResponse.handle:type_name -> trstctl.signing.v1.KeyHandle
+	0,  // 39: trstctl.signing.v1.ImportWrappedKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	3,  // 40: trstctl.signing.v1.KeyImportPolicyV2.allowed_purposes:type_name -> trstctl.signing.v1.KeyPurpose
+	1,  // 41: trstctl.signing.v1.KeyImportPolicyV2.allowed_hashes:type_name -> trstctl.signing.v1.Hash
+	82, // 42: trstctl.signing.v1.PrepareKeyImportV2Request.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
+	82, // 43: trstctl.signing.v1.PrepareKeyImportV2Response.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
+	82, // 44: trstctl.signing.v1.ImportWrappedKeyV2Request.policy:type_name -> trstctl.signing.v1.KeyImportPolicyV2
+	6,  // 45: trstctl.signing.v1.ImportWrappedKeyV2Response.handle:type_name -> trstctl.signing.v1.KeyHandle
+	0,  // 46: trstctl.signing.v1.ImportWrappedKeyV2Response.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 47: trstctl.signing.v1.AttestPCASSuccessorKeyRequest.successor_algorithm:type_name -> trstctl.signing.v1.Algorithm
+	0,  // 48: trstctl.signing.v1.AttestPCASSuccessorKeyResponse.algorithm:type_name -> trstctl.signing.v1.Algorithm
+	89, // 49: trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest.fields:type_name -> trstctl.signing.v1.PCASWorkloadHeldFields
+	7,  // 50: trstctl.signing.v1.SignerService.GenerateKey:input_type -> trstctl.signing.v1.GenerateKeyRequest
+	9,  // 51: trstctl.signing.v1.SignerService.GetPublicKey:input_type -> trstctl.signing.v1.GetPublicKeyRequest
+	11, // 52: trstctl.signing.v1.SignerService.Sign:input_type -> trstctl.signing.v1.SignRequest
+	13, // 53: trstctl.signing.v1.SignerService.SignArtifact:input_type -> trstctl.signing.v1.SignArtifactRequest
+	15, // 54: trstctl.signing.v1.SignerService.SignArtifactStream:input_type -> trstctl.signing.v1.SignArtifactStreamRequest
+	17, // 55: trstctl.signing.v1.SignerService.VerifyOperation:input_type -> trstctl.signing.v1.OperationRequest
+	19, // 56: trstctl.signing.v1.SignerService.GatedDestroy:input_type -> trstctl.signing.v1.GatedDestroyRequest
+	21, // 57: trstctl.signing.v1.SignerService.GatedDestroyStream:input_type -> trstctl.signing.v1.GatedDestroyStreamRequest
+	23, // 58: trstctl.signing.v1.SignerService.DestroyKey:input_type -> trstctl.signing.v1.DestroyKeyRequest
+	25, // 59: trstctl.signing.v1.SignerService.ManageKey:input_type -> trstctl.signing.v1.ManageKeyRequest
+	27, // 60: trstctl.signing.v1.SignerService.SignManagedKey:input_type -> trstctl.signing.v1.SignManagedKeyRequest
+	29, // 61: trstctl.signing.v1.SignerService.Health:input_type -> trstctl.signing.v1.HealthRequest
+	32, // 62: trstctl.signing.v1.SignerService.MintSuccessor:input_type -> trstctl.signing.v1.MintSuccessorRequest
+	34, // 63: trstctl.signing.v1.SignerService.MintPairedKEM:input_type -> trstctl.signing.v1.MintPairedKEMRequest
+	36, // 64: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:input_type -> trstctl.signing.v1.PrepareRecoverySuccessorRequest
+	38, // 65: trstctl.signing.v1.SignerService.MintRecovery:input_type -> trstctl.signing.v1.MintRecoveryRequest
+	40, // 66: trstctl.signing.v1.SignerService.ApplyDelegation:input_type -> trstctl.signing.v1.ApplyDelegationRequest
+	42, // 67: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:input_type -> trstctl.signing.v1.GenerateSuccessorKEMRequest
+	44, // 68: trstctl.signing.v1.SignerService.Decapsulate:input_type -> trstctl.signing.v1.DecapsulateRequest
+	46, // 69: trstctl.signing.v1.SignerService.RewrapKEMDataKey:input_type -> trstctl.signing.v1.RewrapKEMDataKeyRequest
+	48, // 70: trstctl.signing.v1.SignerService.VerifyKEMDataKey:input_type -> trstctl.signing.v1.VerifyKEMDataKeyRequest
+	50, // 71: trstctl.signing.v1.SignerService.ZeroizeKey:input_type -> trstctl.signing.v1.ZeroizeKeyRequest
+	52, // 72: trstctl.signing.v1.SignerService.GatedIssue:input_type -> trstctl.signing.v1.GatedIssueRequest
+	54, // 73: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:input_type -> trstctl.signing.v1.ProvisionAgentRootAnchorRequest
+	56, // 74: trstctl.signing.v1.SignerService.GetAgentRootAnchor:input_type -> trstctl.signing.v1.GetAgentRootAnchorRequest
+	58, // 75: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:input_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyRequest
+	60, // 76: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:input_type -> trstctl.signing.v1.GetAgentReachabilityKeyRequest
+	62, // 77: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:input_type -> trstctl.signing.v1.ProvisionAgentAttestorRequest
+	64, // 78: trstctl.signing.v1.SignerService.GetAgentAttestor:input_type -> trstctl.signing.v1.GetAgentAttestorRequest
+	66, // 79: trstctl.signing.v1.SignerService.GetAgentIssuingCA:input_type -> trstctl.signing.v1.GetAgentIssuingCARequest
+	68, // 80: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:input_type -> trstctl.signing.v1.CreateTenantDomainKEKRequest
+	70, // 81: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:input_type -> trstctl.signing.v1.OpenTenantDomainKEKRequest
+	72, // 82: trstctl.signing.v1.SignerService.WrapTenantDataKey:input_type -> trstctl.signing.v1.WrapTenantDataKeyRequest
+	74, // 83: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:input_type -> trstctl.signing.v1.UnwrapTenantDataKeyRequest
+	76, // 84: trstctl.signing.v1.SignerService.RevokeKey:input_type -> trstctl.signing.v1.RevokeKeyRequest
+	78, // 85: trstctl.signing.v1.SignerService.PrepareKeyImport:input_type -> trstctl.signing.v1.PrepareKeyImportRequest
+	80, // 86: trstctl.signing.v1.SignerService.ImportWrappedKey:input_type -> trstctl.signing.v1.ImportWrappedKeyRequest
+	83, // 87: trstctl.signing.v1.SignerService.PrepareKeyImportV2:input_type -> trstctl.signing.v1.PrepareKeyImportV2Request
+	85, // 88: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:input_type -> trstctl.signing.v1.ImportWrappedKeyV2Request
+	87, // 89: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:input_type -> trstctl.signing.v1.AttestPCASSuccessorKeyRequest
+	90, // 90: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:input_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorRequest
+	92, // 91: trstctl.signing.v1.SignerService.GetTenantSignReceipt:input_type -> trstctl.signing.v1.GetTenantSignReceiptRequest
+	8,  // 92: trstctl.signing.v1.SignerService.GenerateKey:output_type -> trstctl.signing.v1.GenerateKeyResponse
+	10, // 93: trstctl.signing.v1.SignerService.GetPublicKey:output_type -> trstctl.signing.v1.GetPublicKeyResponse
+	12, // 94: trstctl.signing.v1.SignerService.Sign:output_type -> trstctl.signing.v1.SignResponse
+	14, // 95: trstctl.signing.v1.SignerService.SignArtifact:output_type -> trstctl.signing.v1.SignArtifactResponse
+	16, // 96: trstctl.signing.v1.SignerService.SignArtifactStream:output_type -> trstctl.signing.v1.SignArtifactStreamResponse
+	18, // 97: trstctl.signing.v1.SignerService.VerifyOperation:output_type -> trstctl.signing.v1.OperationResponse
+	20, // 98: trstctl.signing.v1.SignerService.GatedDestroy:output_type -> trstctl.signing.v1.GatedDestroyResponse
+	22, // 99: trstctl.signing.v1.SignerService.GatedDestroyStream:output_type -> trstctl.signing.v1.GatedDestroyStreamResponse
+	24, // 100: trstctl.signing.v1.SignerService.DestroyKey:output_type -> trstctl.signing.v1.DestroyKeyResponse
+	26, // 101: trstctl.signing.v1.SignerService.ManageKey:output_type -> trstctl.signing.v1.ManageKeyResponse
+	28, // 102: trstctl.signing.v1.SignerService.SignManagedKey:output_type -> trstctl.signing.v1.SignManagedKeyResponse
+	30, // 103: trstctl.signing.v1.SignerService.Health:output_type -> trstctl.signing.v1.HealthResponse
+	33, // 104: trstctl.signing.v1.SignerService.MintSuccessor:output_type -> trstctl.signing.v1.MintSuccessorResponse
+	35, // 105: trstctl.signing.v1.SignerService.MintPairedKEM:output_type -> trstctl.signing.v1.MintPairedKEMResponse
+	37, // 106: trstctl.signing.v1.SignerService.PrepareRecoverySuccessor:output_type -> trstctl.signing.v1.PrepareRecoverySuccessorResponse
+	39, // 107: trstctl.signing.v1.SignerService.MintRecovery:output_type -> trstctl.signing.v1.MintRecoveryResponse
+	41, // 108: trstctl.signing.v1.SignerService.ApplyDelegation:output_type -> trstctl.signing.v1.ApplyDelegationResponse
+	43, // 109: trstctl.signing.v1.SignerService.GenerateSuccessorKEM:output_type -> trstctl.signing.v1.GenerateSuccessorKEMResponse
+	45, // 110: trstctl.signing.v1.SignerService.Decapsulate:output_type -> trstctl.signing.v1.DecapsulateResponse
+	47, // 111: trstctl.signing.v1.SignerService.RewrapKEMDataKey:output_type -> trstctl.signing.v1.RewrapKEMDataKeyResponse
+	49, // 112: trstctl.signing.v1.SignerService.VerifyKEMDataKey:output_type -> trstctl.signing.v1.VerifyKEMDataKeyResponse
+	51, // 113: trstctl.signing.v1.SignerService.ZeroizeKey:output_type -> trstctl.signing.v1.ZeroizeKeyResponse
+	53, // 114: trstctl.signing.v1.SignerService.GatedIssue:output_type -> trstctl.signing.v1.GatedIssueResponse
+	55, // 115: trstctl.signing.v1.SignerService.ProvisionAgentRootAnchor:output_type -> trstctl.signing.v1.ProvisionAgentRootAnchorResponse
+	57, // 116: trstctl.signing.v1.SignerService.GetAgentRootAnchor:output_type -> trstctl.signing.v1.GetAgentRootAnchorResponse
+	59, // 117: trstctl.signing.v1.SignerService.ProvisionAgentReachabilityKey:output_type -> trstctl.signing.v1.ProvisionAgentReachabilityKeyResponse
+	61, // 118: trstctl.signing.v1.SignerService.GetAgentReachabilityKey:output_type -> trstctl.signing.v1.GetAgentReachabilityKeyResponse
+	63, // 119: trstctl.signing.v1.SignerService.ProvisionAgentAttestor:output_type -> trstctl.signing.v1.ProvisionAgentAttestorResponse
+	65, // 120: trstctl.signing.v1.SignerService.GetAgentAttestor:output_type -> trstctl.signing.v1.GetAgentAttestorResponse
+	67, // 121: trstctl.signing.v1.SignerService.GetAgentIssuingCA:output_type -> trstctl.signing.v1.GetAgentIssuingCAResponse
+	69, // 122: trstctl.signing.v1.SignerService.CreateTenantDomainKEK:output_type -> trstctl.signing.v1.CreateTenantDomainKEKResponse
+	71, // 123: trstctl.signing.v1.SignerService.OpenTenantDomainKEK:output_type -> trstctl.signing.v1.OpenTenantDomainKEKResponse
+	73, // 124: trstctl.signing.v1.SignerService.WrapTenantDataKey:output_type -> trstctl.signing.v1.WrapTenantDataKeyResponse
+	75, // 125: trstctl.signing.v1.SignerService.UnwrapTenantDataKey:output_type -> trstctl.signing.v1.UnwrapTenantDataKeyResponse
+	77, // 126: trstctl.signing.v1.SignerService.RevokeKey:output_type -> trstctl.signing.v1.RevokeKeyResponse
+	79, // 127: trstctl.signing.v1.SignerService.PrepareKeyImport:output_type -> trstctl.signing.v1.PrepareKeyImportResponse
+	81, // 128: trstctl.signing.v1.SignerService.ImportWrappedKey:output_type -> trstctl.signing.v1.ImportWrappedKeyResponse
+	84, // 129: trstctl.signing.v1.SignerService.PrepareKeyImportV2:output_type -> trstctl.signing.v1.PrepareKeyImportV2Response
+	86, // 130: trstctl.signing.v1.SignerService.ImportWrappedKeyV2:output_type -> trstctl.signing.v1.ImportWrappedKeyV2Response
+	88, // 131: trstctl.signing.v1.SignerService.AttestPCASSuccessorKey:output_type -> trstctl.signing.v1.AttestPCASSuccessorKeyResponse
+	91, // 132: trstctl.signing.v1.SignerService.SignPCASWorkloadHeldSuccessor:output_type -> trstctl.signing.v1.SignPCASWorkloadHeldSuccessorResponse
+	93, // 133: trstctl.signing.v1.SignerService.GetTenantSignReceipt:output_type -> trstctl.signing.v1.GetTenantSignReceiptResponse
+	92, // [92:134] is the sub-list for method output_type
+	50, // [50:92] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_internal_signing_proto_signer_proto_init() }
@@ -6799,7 +6909,7 @@ func file_internal_signing_proto_signer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_signing_proto_signer_proto_rawDesc), len(file_internal_signing_proto_signer_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   86,
+			NumMessages:   88,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
