@@ -5,8 +5,10 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/usage"
 )
 
 // CertificateRecoveryEventsVisited is how many certificate-metadata events
@@ -79,6 +82,9 @@ func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events
 				return o.proj.ApplyTx(readCtx, tx, retained)
 			}
 			if err := o.guardCertificateRecordingAppendTx(readCtx, tx, next.TenantID, material); err != nil {
+				return err
+			}
+			if err := o.admitNewCertificateTx(readCtx, tx, next, material); err != nil {
 				return err
 			}
 			result, err = o.log.Append(readCtx, next)
@@ -392,4 +398,53 @@ func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx
 	// still goes through the metadata fence: unknown writes and SQL state
 	// ahead of the retained source are rejected before any append.
 	return o.store.GuardCertificateRecordingMetadataTx(ctx, tx, tenantID, material.Fingerprint, material.ReplacesID, through)
+}
+
+// admitNewCertificateTx applies the tenant's cap on current certificates
+// (C0206) at the one place every certificate is recorded, whichever door it
+// came through: the API, ACME, EST, SCEP, CMP, an agent, an import or a
+// discovery. The caller holds the tenant's certificate metadata lock, which
+// serializes recordings in the tenant, so the count read here cannot be
+// overtaken by another recording before this one commits.
+//
+// Only a certificate that adds to the current stock is checked. A certificate
+// already in the inventory, an expired one and a rotation successor add
+// nothing. A renewal always passes (owner decision 2026-12-05): a certificate
+// for an identity the tenant already holds a current certificate for is
+// admitted even at the cap, because refusing it would turn a storage limit
+// into an outage.
+func (o *Orchestrator) admitNewCertificateTx(ctx context.Context, tx pgx.Tx, next events.Event, material store.Certificate) error {
+	if next.Type != projections.EventCertificateRecorded || material.ReplacesID != nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	if material.NotAfter != nil && !material.NotAfter.After(now) {
+		return nil
+	}
+	head, err := o.store.CertificateRecordingHeadTx(ctx, tx, next.TenantID, material.Fingerprint)
+	if err != nil {
+		return err
+	}
+	if head.Exists {
+		return nil
+	}
+	quotaErr := usage.AllowCreate(ctx, next.TenantID, usage.MeterCertificatesCurrent)
+	if quotaErr == nil || !errors.Is(quotaErr, usage.ErrQuotaExhausted) {
+		return quotaErr
+	}
+	var identity struct {
+		Subject string   `json:"subject"`
+		SANs    []string `json:"sans"`
+	}
+	if err := json.Unmarshal(next.Data, &identity); err != nil {
+		return quotaErr
+	}
+	renewal, err := o.store.CurrentCertificateForIdentityExistsTx(ctx, tx, next.TenantID, identity.Subject, identity.SANs, now)
+	if err != nil {
+		return err
+	}
+	if renewal {
+		return nil
+	}
+	return quotaErr
 }

@@ -710,6 +710,25 @@ func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID st
 	return out, err
 }
 
+// CurrentCertificateForIdentityExistsTx reports whether the tenant already
+// holds a current certificate (active and unexpired) with exactly this subject
+// and this set of subject alternative names. A new certificate for such an
+// identity is a renewal of it, not an addition to what the tenant holds.
+func (s *Store) CurrentCertificateForIdentityExistsTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, sans []string, at time.Time) (bool, error) {
+	if subject == "" && len(sans) == 0 {
+		return false, nil
+	}
+	if sans == nil {
+		sans = []string{}
+	}
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM certificates
+		  WHERE tenant_id = $1 AND status = 'active' AND (not_after IS NULL OR not_after > $2)
+		    AND subject = $3 AND sans @> $4::text[] AND sans <@ $4::text[])`,
+		tenantID, at, subject, sans).Scan(&exists)
+	return exists, err
+}
+
 // CountCurrentCertificatesTx counts a tenant's current certificates at at
 // (MTR-D1): active ones that have not expired. A renewal leaves its
 // predecessor superseded and a revocation leaves it revoked, so neither
