@@ -29,7 +29,10 @@ type DiscoveryFindingProviderAction struct {
 	At          time.Time
 }
 
-// ApplyDiscoveryFindingProviderActionTx projects one provider action step.
+// ApplyDiscoveryFindingProviderActionTx projects one provider action step. A
+// step older than the one the finding already shows is left out: a redelivered
+// row re-applies its request's recorded result, and that must not replace the
+// state of a newer request for the same action.
 func (s *Store) ApplyDiscoveryFindingProviderActionTx(ctx context.Context, tx pgx.Tx, a DiscoveryFindingProviderAction) error {
 	fields := map[string]any{
 		"status": a.Status, "provider": a.Provider, "detail": a.Detail,
@@ -44,12 +47,16 @@ func (s *Store) ApplyDiscoveryFindingProviderActionTx(ctx context.Context, tx pg
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE discovery_findings
-		    SET metadata = jsonb_set(
-		            CASE WHEN jsonb_typeof(metadata->'provider_actions') = 'object' THEN metadata
-		                 ELSE metadata || '{"provider_actions":{}}'::jsonb END,
-		            ARRAY['provider_actions', $3::text], $4::jsonb, true)
+		    SET metadata = CASE
+		            WHEN (metadata #>> ARRAY['provider_actions', $3::text, 'updated_at'])::timestamptz > $5::timestamptz
+		            THEN metadata
+		            ELSE jsonb_set(
+		                CASE WHEN jsonb_typeof(metadata->'provider_actions') = 'object' THEN metadata
+		                     ELSE metadata || '{"provider_actions":{}}'::jsonb END,
+		                ARRAY['provider_actions', $3::text], $4::jsonb, true)
+		        END
 		  WHERE tenant_id = $1 AND id = $2`,
-		a.TenantID, a.FindingID, a.Action, state)
+		a.TenantID, a.FindingID, a.Action, state, a.At.UTC())
 	if err != nil {
 		return err
 	}
