@@ -599,7 +599,7 @@ glossary: [idempotency](../glossary.md), [mTLS](../glossary.md),
 
 The identity application view returns its owner, profile, destination, approval, renewal and alert sections only to callers who hold each section's own permission, `GET /api/v1/operations/bulkheads` returns exact worker-pool counters only to a principal holding `operations:platform.read` (the admin and operator roles; other callers see a saturation band), a tenant may enable at most 100 report schedules (10 of them `audit_summary`), an ownership CSV import is limited to 5,000 rows, and the break-glass execution routes answer a fixed message for known ceremony failures and a generic 500 for everything else.
 
-On a deployment with a designated KEK operator or Provider tenant, deployment-wide figures (job-ledger counts, event and projection sequences, KEK rotation progress) are shown only to that tenant; a signed SAML response signs one session in per process, and a client-supplied access-change request ID that already exists is refused with 409.
+On a deployment with a designated KEK operator or Provider tenant, deployment-wide figures (job-ledger counts, event and projection sequences, KEK rotation progress) are shown only to that tenant. With neither designated they are shown only while the deployment hosts one tenant, so name an operator tenant before adding a second; a signed SAML response signs one session in per process, and a client-supplied access-change request ID that already exists is refused with 409.
 
 Subject erasure also needs access:write, because it offboards the subject and revokes their sessions and tokens.
 

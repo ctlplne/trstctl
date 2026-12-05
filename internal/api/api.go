@@ -117,6 +117,8 @@ type API struct {
 	providerPlaneAvailable bool
 
 	managedOfferingProviderTenantID string
+	// deploymentTenantCount overrides the store's bounded tenant count in tests.
+	deploymentTenantCount func(context.Context) (int, error)
 
 	oidcPreLogin *oidcPreLoginStore
 	samlReplay   *samlReplayCache

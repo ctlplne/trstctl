@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -78,11 +79,31 @@ func TestC0289DeploymentAggregatesAreOperatorTenantOnly(t *testing.T) {
 	if len(jobs.Queues) != 1 || jobs.Redemptions.Live != 4 {
 		t.Fatalf("the operator tenant lost its job ledger: %+v", jobs)
 	}
-	// With no designated operator the figures remain visible.
-	jobs = api.AgentJobPosture{}
-	_ = json.Unmarshal(get(build(""), connectorTenantA, "/api/v1/operations/jobs").Body.Bytes(), &jobs)
-	if len(jobs.Queues) != 1 {
-		t.Fatalf("an undesignated deployment hid its ledger: %+v", jobs)
+	// With no designated operator the figures stay visible only while the
+	// deployment hosts one tenant. A second tenant, or a tenant count that
+	// cannot be read, withholds them.
+	undesignated := func(count int, countErr error) api.AgentJobPosture {
+		t.Helper()
+		a := api.New(nil, orchestrator.NewMemoryIdempotency(), nil,
+			api.WithInsecureHeaderResolver(),
+			api.WithAgentJobPosture(posture),
+			api.WithDeploymentKEK(api.DeploymentKEKService{Lifecycle: lifecycle, Wake: func() {}}))
+		api.SetDeploymentTenantCountForTest(a, func(context.Context) (int, error) { return count, countErr })
+		var out api.AgentJobPosture
+		rec := get(a, connectorTenantA, "/api/v1/operations/jobs")
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("jobs = %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	if jobs := undesignated(1, nil); len(jobs.Queues) != 1 || jobs.Redemptions.Live != 4 {
+		t.Fatalf("a single-tenant undesignated deployment hid its ledger: %+v", jobs)
+	}
+	if jobs := undesignated(2, nil); len(jobs.Queues) != 0 || jobs.Redemptions.Live != 0 || len(jobs.ClaimableKinds) != 1 {
+		t.Fatalf("an undesignated deployment with two tenants showed the global ledger: %+v", jobs)
+	}
+	if jobs := undesignated(0, errors.New("registry unavailable")); len(jobs.Queues) != 0 || jobs.Redemptions.Live != 0 {
+		t.Fatalf("an unreadable tenant count showed the global ledger: %+v", jobs)
 	}
 }
 

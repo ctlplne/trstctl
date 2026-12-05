@@ -104,7 +104,7 @@ func (a *API) getDeploymentKEK(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the deployment KEK status could not be read"))
 		return
 	}
-	a.writeJSON(w, http.StatusOK, a.deploymentKEKStatus(domain, found, tenantID))
+	a.writeJSON(w, http.StatusOK, a.deploymentKEKStatus(r.Context(), domain, found, tenantID))
 }
 
 //trstctl:mutation
@@ -134,7 +134,7 @@ func (a *API) rotateDeploymentKEK(w http.ResponseWriter, r *http.Request) {
 		if a.deploymentKEK.Wake != nil {
 			a.deploymentKEK.Wake()
 		}
-		return http.StatusAccepted, a.deploymentKEKStatus(domain, true, tenantID), nil
+		return http.StatusAccepted, a.deploymentKEKStatus(ctx, domain, true, tenantID), nil
 	})
 }
 
@@ -153,19 +153,30 @@ func (a *API) deploymentKEKAuthority(tenantID string) string {
 // aggregates (event sequences, job-ledger counts, KEK rotation progress). When
 // the operator named a deployment KEK operator tenant or a Provider tenant, only
 // those tenants see them; every other tenant gets coarse state without
-// cross-tenant figures. With neither configured the deployment has no
-// designated operator and the figures stay visible (C0289).
-func (a *API) deploymentPostureVisible(tenantID string) bool {
+// cross-tenant figures. With neither configured, the figures are visible only
+// while the deployment hosts one tenant: with a second tenant they would
+// describe someone else's activity, and nobody was designated to read them. A
+// tenant-count read error withholds them (C0289).
+func (a *API) deploymentPostureVisible(ctx context.Context, tenantID string) bool {
 	operator, provider := a.deploymentKEK.OperatorTenantID, a.managedOfferingProviderTenantID
-	if operator == "" && provider == "" {
+	if operator != "" || provider != "" {
+		return tenantID != "" && (tenantID == operator || tenantID == provider)
+	}
+	count := a.deploymentTenantCount
+	if count == nil && a.store != nil {
+		count = a.store.TenantCountUpToTwo
+	}
+	if count == nil {
+		// No tenant registry is attached (an isolated handler): nothing to cross.
 		return true
 	}
-	return tenantID != "" && (tenantID == operator || tenantID == provider)
+	n, err := count(ctx)
+	return err == nil && n <= 1
 }
 
-func (a *API) deploymentKEKStatus(d store.DeploymentKEKDomain, found bool, tenantID string) DeploymentKEKStatus {
+func (a *API) deploymentKEKStatus(ctx context.Context, d store.DeploymentKEKDomain, found bool, tenantID string) DeploymentKEKStatus {
 	out := a.deploymentKEKStatusFull(d, found, tenantID)
-	if !a.deploymentPostureVisible(tenantID) {
+	if !a.deploymentPostureVisible(ctx, tenantID) {
 		out.WrapperID = ""
 		if out.Rotation != nil {
 			out.Rotation.NextWrapperID = ""
