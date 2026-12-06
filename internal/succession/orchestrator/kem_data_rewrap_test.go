@@ -153,6 +153,9 @@ func TestKEMRewrapMovesRegisteredDataKeysWithReceipts(t *testing.T) {
 		t.Fatalf("key_ready alone must not read as complete: complete=%v err=%v", complete, err)
 	}
 
+	// N0277: one envelope per page, so the stage crosses page boundaries and
+	// still moves every envelope and counts them all in its receipt.
+	t.Cleanup(orchestrator.SetKEMRewrapPageSizeForTest(1))
 	worker := orchestrator.NewBreadthWorker(cs, custodyDouble{store: custody}, log)
 	if err := worker.RewrapDataKeysForTest(ctx, tenantA, identity, 1, stages, requestID, requestDigest, inventory, false); err != nil {
 		t.Fatalf("rewrap data keys: %v", err)

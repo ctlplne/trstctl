@@ -18,3 +18,11 @@ func (w *BreadthWorker) RewrapDataKeysForTest(ctx context.Context, tenantID, ide
 		InventorySequence: inventorySequence, EmptyInventoryAttested: emptyAttested,
 	}, requestID, requestDigest)
 }
+
+// SetKEMRewrapPageSizeForTest shrinks the re-wrap page so a small inventory
+// crosses page boundaries; it returns a func that restores the old size.
+func SetKEMRewrapPageSizeForTest(n int) func() {
+	old := kemRewrapPageSize
+	kemRewrapPageSize = n
+	return func() { kemRewrapPageSize = old }
+}

@@ -322,6 +322,10 @@ func (w *BreadthWorker) handleKEMRewrap(ctx context.Context, tenantID string, pa
 	return w.rewrapDataKeys(ctx, tenantID, p, env.RequestID, requestDigest)
 }
 
+// kemRewrapPageSize is how many envelopes a re-wrap stage loads at once. A
+// variable so a test can shrink it to cross page boundaries.
+var kemRewrapPageSize = 256
+
 // rewrapDataKeys is the data half of a KEM re-wrap (A16). For every stage the
 // request named, each envelope registered at the predecessor epoch is moved to
 // the successor epoch inside the signer (the data key never leaves custody),
@@ -339,38 +343,47 @@ func (w *BreadthWorker) rewrapDataKeys(ctx context.Context, tenantID string, p k
 		} else if found {
 			continue
 		}
-		targets, err := w.repo.ListKEMDataKeysUpTo(ctx, tenantID, p.IdentityID, p.PredecessorEpoch, stage, p.InventorySequence)
-		if err != nil {
-			return err
+		// One bounded page of envelopes at a time: the stage never holds the
+		// whole inventory's ciphertexts in memory (N0277). Only the receipt
+		// IDs, a fixed few bytes per envelope, span the stage.
+		var receipts []byte
+		targetCount, after := 0, ""
+		for {
+			targets, err := w.repo.ListKEMDataKeysUpToPage(ctx, tenantID, p.IdentityID, p.PredecessorEpoch, stage, p.InventorySequence, after, kemRewrapPageSize)
+			if err != nil {
+				return err
+			}
+			if len(targets) == 0 {
+				break
+			}
+			through := targets[len(targets)-1].TargetRef
+			rewrapped, err := w.repo.RewrappedKEMTargetRefs(ctx, tenantID, p.IdentityID, successorEpoch, stage, requestID, after, through)
+			if err != nil {
+				return err
+			}
+			for _, target := range targets {
+				receiptID := succession.KEMDataKeyEventID(tenantID, p.IdentityID, successorEpoch, target.TargetRef, true)
+				if !rewrapped[target.TargetRef] {
+					if err := w.rewrapOneDataKey(ctx, tenantID, p, requestID, requestDigest, stage, predecessorKEM, target, receiptID); err != nil {
+						return err
+					}
+				}
+				receipts = append(receipts, []byte(receiptID)...)
+			}
+			targetCount += len(targets)
+			after = through
+			if len(targets) < kemRewrapPageSize {
+				break
+			}
 		}
-		if len(targets) == 0 && !p.EmptyInventoryAttested {
+		if targetCount == 0 && !p.EmptyInventoryAttested {
 			// Nothing registered and no attestation that nothing exists: the
 			// stage stays key_ready rather than reading as migrated data.
 			continue
 		}
-		done, err := w.repo.ListKEMDataKeys(ctx, tenantID, p.IdentityID, successorEpoch, stage)
-		if err != nil {
-			return err
-		}
-		rewrapped := make(map[string]bool, len(done))
-		for _, k := range done {
-			if k.RewrapRequestID == requestID && k.ReadbackVerified {
-				rewrapped[k.TargetRef] = true
-			}
-		}
-		receipts := make([]byte, 0, 64*len(targets))
-		for _, target := range targets {
-			receiptID := succession.KEMDataKeyEventID(tenantID, p.IdentityID, successorEpoch, target.TargetRef, true)
-			if !rewrapped[target.TargetRef] {
-				if err := w.rewrapOneDataKey(ctx, tenantID, p, requestID, requestDigest, stage, predecessorKEM, target, receiptID); err != nil {
-					return err
-				}
-			}
-			receipts = append(receipts, []byte(receiptID)...)
-		}
 		completion, err := succession.Encode(succession.KEMRewrapStageCompletedV1{
 			TenantID: tenantID, IdentityID: p.IdentityID, PredecessorEpoch: p.PredecessorEpoch, Epoch: successorEpoch,
-			RequestID: requestID, RequestDigest: requestDigest, Stage: stage, TargetCount: len(targets),
+			RequestID: requestID, RequestDigest: requestDigest, Stage: stage, TargetCount: targetCount,
 			ReceiptsSHA256: crypto.SHA256Sum(receipts),
 		})
 		if err != nil {

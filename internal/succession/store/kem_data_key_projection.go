@@ -289,15 +289,17 @@ func (r *Repo) KEMDataKeyInventorySequence(ctx context.Context, tenantID, identi
 	return pgUint64(seq), nil
 }
 
-// ListKEMDataKeysUpTo lists the envelopes a request's inventory snapshot covers.
-// The snapshot bound is applied in SQL so the full inventory is never loaded.
-func (r *Repo) ListKEMDataKeysUpTo(ctx context.Context, tenantID, identityID string, epoch uint64, stage string, inventorySequence uint64) ([]KEMDataKey, error) {
+// ListKEMDataKeysUpToPage lists one page of the envelopes a request's inventory
+// snapshot covers: up to limit envelopes whose target reference sorts after the
+// given one. The snapshot bound and the page are applied in SQL, so a re-wrap
+// holds one page of ciphertexts at a time, never the whole inventory (N0277).
+func (r *Repo) ListKEMDataKeysUpToPage(ctx context.Context, tenantID, identityID string, epoch uint64, stage string, inventorySequence uint64, after string, limit int) ([]KEMDataKey, error) {
 	var out []KEMDataKey
 	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+kemDataKeyColumns+` FROM pcas_kem_data_key
 			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2
-			  AND ($3 = '' OR stage = $3) AND source_sequence <= $4
-			ORDER BY target_ref`, identityID, pgInt64(epoch), stage, pgInt64(inventorySequence))
+			  AND ($3 = '' OR stage = $3) AND source_sequence <= $4 AND target_ref > $5
+			ORDER BY target_ref LIMIT $6`, identityID, pgInt64(epoch), stage, pgInt64(inventorySequence), after, limit)
 		if err != nil {
 			return fmt.Errorf("succession store: list KEM data keys up to: %w", err)
 		}
@@ -308,6 +310,32 @@ func (r *Repo) ListKEMDataKeysUpTo(ctx context.Context, tenantID, identityID str
 				return fmt.Errorf("succession store: scan KEM data key: %w", err)
 			}
 			out = append(out, k)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// RewrappedKEMTargetRefs names the envelopes of an epoch that one re-wrap
+// request already moved and read back, among target references after `after`
+// and up to and including `through`. It reads no ciphertext.
+func (r *Repo) RewrappedKEMTargetRefs(ctx context.Context, tenantID, identityID string, epoch uint64, stage, requestID, after, through string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := r.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT target_ref FROM pcas_kem_data_key
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2
+			  AND ($3 = '' OR stage = $3) AND rewrap_request_id = $4 AND readback_verified
+			  AND target_ref > $5 AND target_ref <= $6`, identityID, pgInt64(epoch), stage, requestID, after, through)
+		if err != nil {
+			return fmt.Errorf("succession store: list re-wrapped KEM data keys: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ref string
+			if err := rows.Scan(&ref); err != nil {
+				return fmt.Errorf("succession store: scan re-wrapped KEM data key: %w", err)
+			}
+			out[ref] = true
 		}
 		return rows.Err()
 	})
