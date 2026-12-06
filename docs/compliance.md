@@ -99,7 +99,8 @@ export taken with `anchor_log_from=<its tree_size>` and verified with
 `--previous-anchor-log` proves the log only grew in between, so anchors you
 already saw cannot have been rewritten. The head is the deployment's own
 statement; comparing heads across time (or across auditors) is what detects a
-split view. Hardware-notary checkpoints remain a separate roadmap control.
+split view. Hardware-notary checkpoints remain a separate roadmap control. The signed head names the last record of the export it was made
+for, so a head copied from another export is refused.
 
 The shipped workflow is `trstctl-cli audit verification-keys` while connected,
 followed by `trstctl-cli audit verify --artifact <saved-file> --audit-jwks

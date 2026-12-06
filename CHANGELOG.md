@@ -3796,6 +3796,7 @@
 
 ### Security
 
+- **The audit anchor-log head is tied to its export (N0113).** The signed head an export carries now names that export's last record. `audit verify` refuses a genuine head taken from another export of the same tenant. Exports made before this change carry a head without the tie and fail the anchor-log check; export again.
 - **A ServiceNow approval needs a named, independent approver (C0480).** A change, requested item or request approved in ServiceNow used to approve the trstctl request under the ticket's own name, so the requester-is-not-approver rule could never refuse. The relay now also reads who approved the ticket (`sysapproval_approver`) and who opened and asked for it. An approver who is the ticket's opener or requester, or the trstctl request's requester, is not counted; with none left the request stays waiting. The decision records the approvers counted. The schedule's token needs read access to `sysapproval_approver`, and relays must be upgraded with the control plane: an older relay reports no approver, so its approvals wait.
 - A PCAS KEM re-wrap now moves an epoch's data-key envelopes one bounded page at a
   time (256), reading no ciphertext to find the ones an earlier attempt already moved,

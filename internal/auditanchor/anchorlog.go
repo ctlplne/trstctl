@@ -53,6 +53,22 @@ type AnchorLogHead struct {
 	TreeSize int       `json:"tree_size"`
 	RootHash string    `json:"root_hash"`
 	IssuedAt time.Time `json:"issued_at"`
+	// ExportThroughSequence and ExportLastHash name the last record of the
+	// export the head was signed for (N0113). The head travels beside the
+	// export, outside its signature; this ties the two together, so a head
+	// taken from another export is refused. Both are zero for an export with
+	// no records.
+	ExportThroughSequence uint64 `json:"export_through_sequence,omitempty"`
+	ExportLastHash        string `json:"export_last_hash,omitempty"`
+}
+
+// exportBinding is what a head signed for records carries about them.
+func exportBinding(records []auditchain.Record) (uint64, string) {
+	if len(records) == 0 {
+		return 0, ""
+	}
+	last := records[len(records)-1]
+	return last.Sequence, last.Hash
 }
 
 // AnchorLogProof is what an export carries about the anchor log.
@@ -108,7 +124,9 @@ func BuildAnchorLogProof(tenantID string, entries []AnchorLogEntry, records []au
 		index[entry.EventID] = i
 	}
 	tree := translog.NewTree(leaves)
-	payload, err := json.Marshal(AnchorLogHead{TenantID: tenantID, TreeSize: tree.Size(), RootHash: hex.EncodeToString(tree.Root()), IssuedAt: issuedAt.UTC()})
+	through, lastHash := exportBinding(records)
+	payload, err := json.Marshal(AnchorLogHead{TenantID: tenantID, TreeSize: tree.Size(), RootHash: hex.EncodeToString(tree.Root()), IssuedAt: issuedAt.UTC(),
+		ExportThroughSequence: through, ExportLastHash: lastHash})
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +213,12 @@ func VerifyAnchorLog(records []auditchain.Record, proof *AnchorLogProof, keys *j
 	}
 	if tenantID != "" && head.TenantID != tenantID {
 		return result, errors.New("auditanchor: the anchor log head names a different tenant than the export")
+	}
+	// N0113: the head must be the one signed for these records. An earlier
+	// genuine head for the same tenant, swapped into the file, names another
+	// export's last record.
+	if through, lastHash := exportBinding(records); head.ExportThroughSequence != through || head.ExportLastHash != lastHash {
+		return result, errors.New("auditanchor: the anchor log head was signed for a different export than this one")
 	}
 	result.Checked, result.TreeSize, result.RootHash, result.SignedHead = true, head.TreeSize, head.RootHash, proof.SignedHead
 

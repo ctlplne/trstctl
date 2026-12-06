@@ -307,3 +307,36 @@ func TestN0113AnchorOlderThanTheSignedHeadMustBeInTheLog(t *testing.T) {
 		t.Fatalf("a head with no inclusions for older anchors = %v", err)
 	}
 }
+
+// TestN0113HeadFromAnotherExportIsRefused pins that the signed head is tied to
+// the export it was made for: a genuine head from an earlier, shorter export
+// of the same tenant cannot stand in for this export's own.
+func TestN0113HeadFromAnotherExportIsRefused(t *testing.T) {
+	t.Parallel()
+	c := hourly(t)
+	recs := c.records()
+	key := anchorLogKey(t)
+	entries := anchorLogEntries(t, recs)
+	issued := seriesStart.Add(24 * time.Hour)
+	own, err := auditanchor.BuildAnchorLogProof("t1", entries, recs, 0, issued, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auditanchor.VerifyAnchorLog(recs, own, key.JWKS(), ""); err != nil {
+		t.Fatalf("the export's own head: %v", err)
+	}
+	earlier, err := auditanchor.BuildAnchorLogProof("t1", entries, recs[:len(recs)-1], 0, issued, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped := *own
+	swapped.SignedHead = earlier.SignedHead
+	if _, err := auditanchor.VerifyAnchorLog(recs, &swapped, key.JWKS(), ""); err == nil ||
+		!strings.Contains(err.Error(), "signed for a different export") {
+		t.Fatalf("a head taken from another export = %v", err)
+	}
+	// The earlier export's head is still a valid head to compare against.
+	if result, err := auditanchor.VerifyAnchorLog(recs, own, key.JWKS(), earlier.SignedHead); err != nil || !result.ConsistentWithPrevious {
+		t.Fatalf("an earlier export's head as the previous head: %+v %v", result, err)
+	}
+}
