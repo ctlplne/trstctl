@@ -210,11 +210,11 @@ func pqcFIPSFence() compliance.FIPSNonFIPSFence {
 		Surface: "internal/pqc",
 		Algorithms: []string{
 			string(eepqc.MLDSA44), string(eepqc.MLDSA65), string(eepqc.MLDSA87),
-			string(eepqc.MLKEM512), string(eepqc.MLKEM768), string(eepqc.MLKEM1024),
+			string(eepqc.MLKEM512),
 			string(eepqc.SLHDSA128s), string(eepqc.SLHDSA128f), string(eepqc.SLHDSA192s), string(eepqc.SLHDSA256s),
 		},
 		StatusUnderFIPS: "fenced: not eligible for approved-mode issuance unless the operation is supplied by a validated module boundary",
-		Reason:          "The licensed PQC implementations are outside the Go FIPS 140-3 module boundary even though the algorithms map to FIPS 203/204/205 migration posture.",
+		Reason:          "These PQC implementations are outside the Go FIPS 140-3 module boundary even though the algorithms map to FIPS 203/204/205 migration posture. ML-KEM-768 and ML-KEM-1024 run inside the module and are not fenced.",
 		Action:          "Treat as non-FIPS migration evidence in --fips deployments, or route the operation to a validated PQC module/HSM before claiming approved mode.",
 		EvidenceRef:     "internal/pqc/doc.go",
 	}

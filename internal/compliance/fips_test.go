@@ -89,3 +89,18 @@ func profileCertificateForProvider(profile FIPSRegulatedDeploymentProfile, provi
 	}
 	return FIPSCustodyValidationCertificate{}, false
 }
+
+// ML-KEM-768 and ML-KEM-1024 run inside the Go Cryptographic Module, so the
+// regulated profile lists them as module algorithms.
+func TestRegulatedFIPSProfileListsModuleMLKEM(t *testing.T) {
+	for _, mode := range FIPSApprovedAlgorithmModes() {
+		if mode.Algorithm == "ML-KEM" {
+			if !mode.Approved || mode.ModuleBoundary != "Go Cryptographic Module" ||
+				!strings.Contains(mode.Mode, "ML-KEM-768") || !strings.Contains(mode.Mode, "ML-KEM-1024") || strings.Contains(mode.Mode, "ML-KEM-512") {
+				t.Fatalf("ML-KEM entry = %+v", mode)
+			}
+			return
+		}
+	}
+	t.Fatal("the regulated profile does not list ML-KEM")
+}

@@ -231,6 +231,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCertificateVerifyAssuranceRecord(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"certificates", "new-request"}) {
+		if commandHelpRequested(rest[2:]) {
+			certificateNewRequestUsage(stdout)
+			return 0
+		}
+		return runCertificateNewRequest(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"certificates", "verify-key-attestation"}) {
 		if commandHelpRequested(rest[2:]) {
 			certificateVerifyKeyAttestationUsage(stdout)

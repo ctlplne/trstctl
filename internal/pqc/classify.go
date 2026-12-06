@@ -29,6 +29,11 @@ func ClassifyAlgorithm(a crypto.Algorithm) (crypto.Classification, bool) {
 		return crypto.Classification{Algorithm: a, Family: "SLH-DSA", Kind: "signature", PostQuantum: true}, true
 	case HybridEd25519Dilithium3, crypto.Algorithm(HybridMLDSA44ECDSAP256Algorithm):
 		return crypto.Classification{Algorithm: a, Family: "Hybrid", Kind: "signature", PostQuantum: true}, true
+	case CompositeMLDSA44ECDSAP256, CompositeMLDSA44Ed25519, CompositeMLDSA65ECDSAP256,
+		CompositeMLDSA65ECDSAP384, CompositeMLDSA65Ed25519, CompositeMLDSA87ECDSAP384:
+		// An RFC 10073 composite key is its own subject key type: a profile
+		// that lists the label admits composite requests under exactly it.
+		return crypto.Classification{Algorithm: a, Family: "Composite ML-DSA", Kind: "signature", PostQuantum: true}, true
 	default:
 		return crypto.Classification{}, false
 	}

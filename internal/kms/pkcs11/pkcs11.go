@@ -117,6 +117,18 @@ func (s *signer) Algorithm() crypto.Algorithm { return s.alg }
 // Sign hashes message on the host (the HSM signs a pre-computed digest) and delegates
 // the signature to the token session.
 func (s *signer) Sign(message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if _, ok := crypto.MLDSAParameterSet(s.alg); ok {
+		// ML-DSA signs the whole message on the token; there is no pre-hash.
+		if opts.Hash != "" && opts.Hash != crypto.HashNone {
+			return nil, fmt.Errorf("pkcs11: %s signs the whole message; hash %q is refused", s.alg, opts.Hash)
+		}
+		opts.Hash = crypto.HashNone
+		sig, err := s.session.SignDigest(s.handle, message, opts)
+		if err != nil {
+			return nil, fmt.Errorf("pkcs11: sign: %w", err)
+		}
+		return sig, nil
+	}
 	if opts.Hash == "" {
 		opts.Hash = crypto.SHA256
 	}

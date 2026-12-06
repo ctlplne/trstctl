@@ -371,6 +371,15 @@ func (b *Backend) SignManagedDigest(ctx context.Context, ref crypto.KeyRef, dige
 	if ref.ID == "" {
 		return nil, fmt.Errorf("gcp-kms: sign requires a key ref")
 	}
+	if _, ok := crypto.MLDSAParameterSet(ref.Algorithm); ok {
+		// For an ML-DSA key the bytes are the whole message (crypto.HashNone).
+		if opts.Hash != crypto.HashNone {
+			return nil, fmt.Errorf("gcp-kms: %s signs the whole message; hash %q is refused", ref.Algorithm, opts.Hash)
+		}
+		ctx, cancel := b.opContext(ctx)
+		defer cancel()
+		return b.signMLDSA(ctx, ref.ID, ref.Algorithm, nil, digest, opts)
+	}
 	field, err := digestField(hashOf(opts))
 	if err != nil {
 		return nil, err

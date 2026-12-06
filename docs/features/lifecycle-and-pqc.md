@@ -274,14 +274,89 @@ through `cmd/trstctl/attach_families.go`. They plug into the crypto and signer
 interfaces behind the AN-3 boundary. The core campaign tracker described next records
 work and evidence; the fleet executor (`internal/pqcmigration`) attaches beside it.
 
-**In a FIPS build, post-quantum operations are refused.** A FIPS 140-3 claim covers
-only the math that runs inside the validated module. The post-quantum
-implementations this build links sit outside it, so while the FIPS module is active
-(`make fips-build`, or `GODEBUG=fips140=on`) every post-quantum operation returns an
-error that says so: generating or loading a key, signing, verifying, encapsulating
-and decapsulating. Classical issuance is unaffected. What comes next: each algorithm
-leaves this rule as its implementation moves inside the validated module, ML-KEM and
-ML-DSA first.
+**In a FIPS build, only post-quantum math inside the module runs.** A FIPS 140-3
+claim covers only the math that runs inside the validated module. ML-KEM-768 and
+ML-KEM-1024 run on the Go standard library, which is part of the Go Cryptographic
+Module the FIPS build pins (`GOFIPS140=v1.0.0`), so they stay available: key
+generation, encapsulation and decapsulation. Their private keys are held as the
+64-byte FIPS 203 seed, the only form the module loads. Every other post-quantum
+operation sits outside the module, so while it is active (`make fips-build`, or
+`GODEBUG=fips140=on`) it returns an error that says so: ML-DSA, SLH-DSA and the
+hybrid signature types (generate, load, sign, verify), ML-KEM-512, and an ML-KEM
+key that an earlier build sealed in expanded form. Rotate such a key to bring it
+into the module. Classical issuance is unaffected. What comes next: ML-DSA moves
+inside when the Go standard library exposes its module implementation; today it
+does not.
+
+### Composite ML-DSA: the default hybrid
+
+A hybrid certificate carries a post-quantum key and a classical key so it stays
+safe if either one is broken. The default hybrid form is composite ML-DSA
+(RFC 10073): the two keys are joined into one public key and the two signatures
+into one signature, and a signature is valid only if both halves verify. A
+verifier cannot skip the post-quantum half, which is the weakness of a hybrid
+that hides the second key in an extension.
+
+Six combinations are built in, named as the RFC names them:
+`MLDSA44-Ed25519-SHA512`, `MLDSA44-ECDSA-P256-SHA256`,
+`MLDSA65-ECDSA-P256-SHA512` (what `hybrid` means), `MLDSA65-ECDSA-P384-SHA512`,
+`MLDSA65-Ed25519-SHA512` and `MLDSA87-ECDSA-P384-SHA512`. The implementation is
+checked against the RFC's published test vectors.
+
+What is served today:
+
+- **Request on your own machine.** `trstctl-cli certificates new-request
+  --dns signer.example.com --key-out key.pem --csr-out request.pem` creates the
+  key and a PKCS#10 request locally. The private key is written with mode 0600
+  and is never sent; only the request goes to the control plane.
+- **Issuance.** The pure ML-DSA leaf signers accept a composite request, check
+  its proof of possession (both halves), and issue the leaf under the CA's
+  ML-DSA key.
+- **Host key generation.** An agent asked for a composite subject key generates
+  it on the host and returns only the request.
+- **Inventory and posture.** Certificates with a composite key are parsed,
+  labeled with the RFC name, classified as hybrid in the CBOM and crypto
+  posture, and treated as hybrid by migration plans.
+
+Limits: TLS servers and browsers do not understand composite keys yet, so TLS
+endpoint bindings, the ACME hybrid leaf and SPIFFE hybrid SVIDs keep the earlier
+hybrid form (a classical leaf with the ML-DSA key in a private extension), which
+stays available until 1.0. Composite fits signing, code signing and
+software-verified workloads today. Composite keys are refused in a FIPS build,
+like every post-quantum signature outside the validated module.
+
+### ML-DSA keys in an HSM or cloud KMS
+
+An Enterprise managed key can be an ML-DSA key (`ML-DSA-44`, `ML-DSA-65` or
+`ML-DSA-87`) that is generated and used inside the provider and never leaves
+it. `trstctl-cli managed-keys preview` and `generate` take the algorithm like
+any other; rotate, custody verification and revoke work the same way.
+
+| Provider | ML-DSA keys | How a message is signed |
+| --- | --- | --- |
+| AWS KMS (`aws`) | yes | as the message up to 4096 bytes; larger as the 64-byte message representative |
+| Google Cloud KMS (`gcp-kms`) | yes | always as the 64-byte message representative |
+| PKCS #11 token (`pkcs11`) | yes, on a PKCS #11 3.2 token | the whole message with `CKM_ML_DSA` |
+| Azure Key Vault, TPM 2.0, YubiHSM 2 | no key type today | refused with the reason, before any call |
+
+ML-DSA signs the message itself, not a hash of it. Some services cap the
+request size, so for a large message (a certificate revocation list can be)
+trstctl computes the message representative that FIPS 204 defines from the
+key's public half and has the provider sign that. The result is the same
+ordinary ML-DSA signature, and the private key never leaves the provider. The
+isolated signer checks every new key before it is used: the provider signs a
+fresh challenge and the signature must verify under the public key it handed
+back.
+
+Proof today: the PKCS #11 path runs against a real PKCS #11 3.2 software token
+(Kryoptic) in the test suite, and the message representative is checked against
+an independent implementation. The AWS and Google paths are tested against
+in-process doubles that enforce each service's documented request rules; no
+local emulator offers ML-DSA, so a run against the live services comes with the
+live-integration track. What comes next: ML-KEM keys held inside a provider
+(today a PCAS KEM key is sealed under a wrapping key that can itself live in an
+HSM or KMS), and ML-DSA managed keys in a FIPS build once ML-DSA verification
+runs inside the validated module.
 
 ### Core migration campaigns
 

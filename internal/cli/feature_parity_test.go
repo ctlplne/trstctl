@@ -458,8 +458,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// C0104 adds `transit keys trim` and `transit keys delete` (916).
 	// M0084 adds `acme caa-policy show` and `set` (918).
 	// C0463 adds `ssh krl adoptions`, `adoption` and `reset` (921).
-	if len(out) != 921 {
-		t.Fatalf("CLI commands = %d, want 921", len(out))
+	// `certificates new-request` creates a composite ML-DSA key and request locally (922).
+	if len(out) != 922 {
+		t.Fatalf("CLI commands = %d, want 922", len(out))
 	}
 	return out
 }

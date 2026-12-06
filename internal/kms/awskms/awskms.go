@@ -252,7 +252,60 @@ func (b *Backend) publicKey(ctx context.Context, keyID string, alg crypto.Algori
 	if len(out.PublicKey) == 0 {
 		return crypto.PublicKey{}, fmt.Errorf("aws-kms: get public key returned no material")
 	}
+	if _, ok := crypto.MLDSAParameterSet(alg); ok {
+		// KMS returns the RFC 9881 SubjectPublicKeyInfo; trstctl holds an
+		// ML-DSA key as its FIPS 204 bytes. A key of another type is refused.
+		pub, err := crypto.MLDSAPublicKeyFromSPKI(out.PublicKey, alg)
+		if err != nil {
+			return crypto.PublicKey{}, fmt.Errorf("aws-kms: get public key: %w", err)
+		}
+		return pub, nil
+	}
 	return crypto.PublicKey{Algorithm: alg, DER: append([]byte(nil), out.PublicKey...)}, nil
+}
+
+// awsRawMessageLimit is the largest message KMS signs as RAW.
+const awsRawMessageLimit = 4096
+
+// signMLDSA signs a whole message with an ML-DSA key held in KMS. ML-DSA signs
+// the message itself, not a digest of it. A message within the service's RAW
+// limit is sent as it is. A larger one (a certificate or a CRL can be) is sent
+// as the 64-byte FIPS 204 message representative mu, computed here from the
+// key's public half; KMS returns the same signature either way. pub may be nil,
+// in which case it is read from KMS when mu is needed.
+func (b *Backend) signMLDSA(ctx context.Context, keyID string, alg crypto.Algorithm, pub *crypto.PublicKey, message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if opts.Hash != "" && opts.Hash != crypto.HashNone {
+		return nil, fmt.Errorf("aws-kms: %s signs the whole message; hash %q is refused", alg, opts.Hash)
+	}
+	if opts.RSAPadding != "" && opts.RSAPadding != crypto.RSAPKCS1v15 {
+		return nil, fmt.Errorf("aws-kms: %s takes no RSA padding (%q)", alg, opts.RSAPadding)
+	}
+	input := &awskmssdk.SignInput{
+		KeyId: awssdk.String(keyID), Message: append([]byte(nil), message...),
+		MessageType: types.MessageTypeRaw, SigningAlgorithm: types.SigningAlgorithmSpecMlDsaShake256,
+	}
+	if len(message) > awsRawMessageLimit {
+		if pub == nil {
+			fetched, err := b.publicKey(ctx, keyID, alg)
+			if err != nil {
+				return nil, err
+			}
+			pub = &fetched
+		}
+		mu, err := crypto.MLDSAExternalMu(*pub, message)
+		if err != nil {
+			return nil, fmt.Errorf("aws-kms: %w", err)
+		}
+		input.Message, input.MessageType = mu, types.MessageTypeExternalMu
+	}
+	out, err := b.client.Sign(ctx, input)
+	if err != nil {
+		return nil, fmt.Errorf("aws-kms: sign: %w", err)
+	}
+	if len(out.Signature) == 0 {
+		return nil, fmt.Errorf("aws-kms: sign returned no signature")
+	}
+	return append([]byte(nil), out.Signature...), nil
 }
 
 // kmsSigner signs a digest via the KMS Sign API; the private key never leaves KMS.
@@ -276,6 +329,11 @@ func (s *kmsSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error
 // SignContext is the context-bearing signing operation (crypto.ContextSigner): the
 // caller's context bounds and can cancel the remote KMS Sign call.
 func (s *kmsSigner) SignContext(ctx context.Context, message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if _, ok := crypto.MLDSAParameterSet(s.alg); ok {
+		ctx, cancel := s.b.opContext(ctx)
+		defer cancel()
+		return s.b.signMLDSA(ctx, s.keyID, s.alg, &s.pub, message, opts)
+	}
 	digest, err := crypto.Digest(hashOf(opts), message)
 	if err != nil {
 		return nil, err
@@ -322,6 +380,12 @@ func keySpec(alg crypto.Algorithm) (types.KeySpec, error) {
 		return types.KeySpecEccNistP384, nil
 	case crypto.ECDSAP521:
 		return types.KeySpecEccNistP521, nil
+	case crypto.Algorithm("ML-DSA-44"):
+		return types.KeySpecMlDsa44, nil
+	case crypto.Algorithm("ML-DSA-65"):
+		return types.KeySpecMlDsa65, nil
+	case crypto.Algorithm("ML-DSA-87"):
+		return types.KeySpecMlDsa87, nil
 	default:
 		return "", fmt.Errorf("aws-kms: unsupported algorithm %q", alg)
 	}

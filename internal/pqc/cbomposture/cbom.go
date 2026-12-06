@@ -35,6 +35,10 @@ func cbomPQCFamily(algorithm string) (family, standard string, ok bool) {
 		return "", "", false
 	case strings.HasPrefix(u, "HYBRID"):
 		return "Hybrid", standardFIPS204, true
+	case strings.HasPrefix(u, "MLDSA"):
+		// RFC 10073 composite ML-DSA labels (MLDSA65-ECDSA-P256-SHA512 and
+		// its kin): one key with an ML-DSA part and a classical part.
+		return "Hybrid", standardFIPS204, true
 	case strings.HasPrefix(u, "ML-DSA") || strings.Contains(u, "DILITHIUM"):
 		return "ML-DSA", standardFIPS204, true
 	case strings.HasPrefix(u, "ML-KEM") || strings.Contains(u, "KYBER"):

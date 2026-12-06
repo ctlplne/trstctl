@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/kms/gcpkms"
+	"trstctl.com/trstctl/internal/pqc"
 )
 
 const (
@@ -32,6 +33,12 @@ type fakeKMS struct {
 	mu    sync.Mutex
 	keys  map[string]*crypto.LockedSigner // versionName -> signer
 	algs  map[string]crypto.Algorithm     // versionName -> algorithm
+	// ML-DSA external-mu key versions. The double is handed a 64-byte mu it
+	// cannot invert, so a test registers the message it is about to sign in
+	// pending; the double signs it only if the mu it received is that
+	// message's mu under this key.
+	pq      map[string]*pqc.Signer
+	pending [][]byte
 }
 
 func newFakeKMS(t *testing.T) *fakeKMS {
@@ -40,11 +47,15 @@ func newFakeKMS(t *testing.T) *fakeKMS {
 		token: testToken,
 		keys:  map[string]*crypto.LockedSigner{},
 		algs:  map[string]crypto.Algorithm{},
+		pq:    map[string]*pqc.Signer{},
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(func() {
 		f.srv.Close()
 		for _, k := range f.keys {
+			k.Destroy()
+		}
+		for _, k := range f.pq {
 			k.Destroy()
 		}
 	})
@@ -77,6 +88,20 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 			} `json:"versionTemplate"`
 		}
 		_ = json.Unmarshal(body, &in)
+		if set, ok := strings.CutPrefix(in.VersionTemplate.Algorithm, "PQ_SIGN_ML_DSA_"); ok {
+			set, externalMu := strings.CutSuffix(set, "_EXTERNAL_MU")
+			key, err := pqc.GenerateKey(crypto.Algorithm("ML-DSA-" + set))
+			if err != nil || !externalMu || in.Purpose != "ASYMMETRIC_SIGN" {
+				http.Error(w, `{"error":{"code":400,"status":"INVALID_ARGUMENT"}}`, http.StatusBadRequest)
+				return
+			}
+			cryptoKey := path + "/" + keyID
+			f.mu.Lock()
+			f.pq[cryptoKey+"/cryptoKeyVersions/1"] = key
+			f.mu.Unlock()
+			writeJSON(w, map[string]string{"name": cryptoKey})
+			return
+		}
 		alg := algFor(in.VersionTemplate.Algorithm)
 		if in.Purpose != "ASYMMETRIC_SIGN" || alg == "" {
 			http.Error(w, `{"error":{"code":400,"status":"INVALID_ARGUMENT"}}`, http.StatusBadRequest)
@@ -98,6 +123,19 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 	// Get public key: GET .../cryptoKeyVersions/N/publicKey
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/publicKey"):
 		versionName := strings.TrimSuffix(path, "/publicKey")
+		if key := f.pqKey(versionName); key != nil {
+			// A post-quantum key is served only in the NIST_PQC format.
+			if r.URL.Query().Get("publicKeyFormat") != "NIST_PQC" {
+				http.Error(w, `{"error":{"code":400,"status":"INVALID_ARGUMENT"}}`, http.StatusBadRequest)
+				return
+			}
+			set := strings.TrimPrefix(string(key.Algorithm()), "ML-DSA-")
+			writeJSON(w, map[string]any{
+				"algorithm": "PQ_SIGN_ML_DSA_" + set + "_EXTERNAL_MU", "publicKeyFormat": "NIST_PQC",
+				"publicKey": map[string]string{"data": base64.StdEncoding.EncodeToString(key.Public().DER)},
+			})
+			return
+		}
 		ls := f.key(versionName)
 		if ls == nil {
 			http.Error(w, `{"error":{"code":404,"status":"NOT_FOUND"}}`, http.StatusNotFound)
@@ -109,6 +147,32 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 	// Asymmetric sign: POST .../cryptoKeyVersions/N:asymmetricSign
 	case r.Method == http.MethodPost && strings.HasSuffix(path, ":asymmetricSign"):
 		versionName := strings.TrimSuffix(path, ":asymmetricSign")
+		if key := f.pqKey(versionName); key != nil {
+			var in struct {
+				Digest map[string]string `json:"digest"`
+			}
+			_ = json.Unmarshal(body, &in)
+			mu, err := base64.StdEncoding.DecodeString(in.Digest["externalMu"])
+			var message []byte
+			f.mu.Lock()
+			for _, candidate := range f.pending {
+				if want, werr := crypto.MLDSAExternalMu(key.Public(), candidate); werr == nil && string(want) == string(mu) {
+					message = candidate
+				}
+			}
+			f.mu.Unlock()
+			if err != nil || len(in.Digest) != 1 || len(mu) != 64 || message == nil {
+				http.Error(w, `{"error":{"code":400,"status":"INVALID_ARGUMENT"}}`, http.StatusBadRequest)
+				return
+			}
+			sig, err := key.Sign(message, crypto.SignOptions{})
+			if err != nil {
+				http.Error(w, `{"error":{"code":500,"status":"INTERNAL"}}`, http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]string{"signature": base64.StdEncoding.EncodeToString(sig)})
+			return
+		}
 		ls := f.key(versionName)
 		if ls == nil {
 			http.Error(w, `{"error":{"code":404,"status":"NOT_FOUND"}}`, http.StatusNotFound)
@@ -142,6 +206,12 @@ func (f *fakeKMS) key(versionName string) *crypto.LockedSigner {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.keys[versionName]
+}
+
+func (f *fakeKMS) pqKey(versionName string) *pqc.Signer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pq[versionName]
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

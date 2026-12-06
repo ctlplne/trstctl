@@ -120,9 +120,11 @@ func IsMLDSATarget(algorithm string) bool {
 }
 
 // IsHybridAlgorithm reports whether an observed key label names a hybrid
-// classical + ML-DSA composite (Hybrid-ML-DSA-44-ECDSA-P256 and its kin).
+// classical + ML-DSA key: an RFC 10073 composite (MLDSA65-ECDSA-P256-SHA512
+// and its kin) or the earlier extension form (Hybrid-ML-DSA-44-ECDSA-P256).
 func IsHybridAlgorithm(algorithm string) bool {
-	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(algorithm)), "HYBRID")
+	label := strings.ToUpper(strings.TrimSpace(algorithm))
+	return strings.HasPrefix(label, "HYBRID") || strings.HasPrefix(label, "MLDSA")
 }
 
 // MLDSATargets lists the accepted certificate-key targets for messages and schemas.

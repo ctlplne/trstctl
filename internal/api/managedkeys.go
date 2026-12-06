@@ -404,8 +404,11 @@ func (a *API) previewManagedKeyGeneration(w http.ResponseWriter, r *http.Request
 		a.writeError(w, err)
 		return
 	}
-	blockers := make([]string, 0, 2)
+	blockers := make([]string, 0, 3)
 	tenantID, _ := a.tenant(r)
+	if reason := managedKeyAlgorithmBlocker(provider.ID, alg); reason != "" {
+		blockers = append(blockers, reason)
+	}
 	if !a.managedKeyCustody.Enabled {
 		blockers = append(blockers, "Managed-key custody is disabled. Apply the selected provider's startup configuration and restart the control plane and isolated signer.")
 	} else if blocker := a.managedKeyProviderBlocker(tenantID, provider.ID); blocker != "" {
@@ -744,6 +747,10 @@ func (a *API) generateManagedKey(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if reason := managedKeyAlgorithmBlocker(provider.ID, alg); reason != "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, reason))
+		return
+	}
 	requester, err := requesterFor(r.Context())
 	if err != nil {
 		a.writeError(w, err)
@@ -959,10 +966,32 @@ func parseManagedKeyAlgorithm(raw string) (crypto.Algorithm, error) {
 	alg := crypto.Algorithm(raw)
 	switch alg {
 	case crypto.RSA2048, crypto.RSA3072, crypto.RSA4096,
-		crypto.ECDSAP256, crypto.ECDSAP384, crypto.ECDSAP521:
+		crypto.ECDSAP256, crypto.ECDSAP384, crypto.ECDSAP521,
+		crypto.Algorithm("ML-DSA-44"), crypto.Algorithm("ML-DSA-65"), crypto.Algorithm("ML-DSA-87"):
 		return alg, nil
 	default:
 		return "", errStatus(http.StatusBadRequest, "unsupported managed-key algorithm")
+	}
+}
+
+// managedKeyAlgorithmBlocker says why a provider cannot hold a key of alg, or
+// "" when it can. A post-quantum (ML-DSA) key needs a provider that generates
+// and signs with one inside itself: AWS KMS, Google Cloud KMS, or a PKCS #11
+// 3.2 token. The others have no ML-DSA key type today. In a FIPS build ML-DSA
+// is refused: this process verifies every custody proof, and its ML-DSA
+// verification is not inside the validated module.
+func managedKeyAlgorithmBlocker(providerID string, alg crypto.Algorithm) string {
+	if _, ok := crypto.MLDSAParameterSet(alg); !ok {
+		return ""
+	}
+	if err := crypto.RefuseUnvalidatedPQC(alg); err != nil {
+		return "This is a FIPS build, and ML-DSA runs outside its validated module. Choose an RSA or ECDSA key."
+	}
+	switch providerID {
+	case "aws", "gcp-kms", "pkcs11":
+		return ""
+	default:
+		return "The selected provider has no ML-DSA key type. ML-DSA keys are held by AWS KMS, Google Cloud KMS, or a PKCS #11 3.2 token; choose one of those or an RSA or ECDSA key."
 	}
 }
 

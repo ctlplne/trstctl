@@ -56,11 +56,12 @@ func ParsePureMLDSACSR(csrDER []byte) (info boundarycrypto.CSRInfo, recognized b
 }
 
 // SignLicensedLeafFromCSRWithProfile dispatches the single PQC attach seam to
-// either an RFC 9881 pure ML-DSA subject leaf or the deployable hybrid
-// transition leaf. The issuing CA operation remains inside internal/crypto and
+// an RFC 10073 composite subject leaf, an RFC 9881 pure ML-DSA subject leaf, or
+// the earlier hybrid transition leaf (a classical key with a private
+// extension). The issuing CA operation remains inside internal/crypto and
 // its out-of-process DigestSigner.
 func SignLicensedLeafFromCSRWithProfile(caCertDER []byte, caSigner boundarycrypto.DigestSigner, csrDER []byte, ttl time.Duration, prof boundarycrypto.LeafProfile) ([]byte, error) {
-	info, pure, err := ParsePureMLDSACSR(csrDER)
+	info, pure, err := ParseOpaqueSubjectCSR(csrDER)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func SignLicensedLeafFromCSRWithProfile(caCertDER []byte, caSigner boundarycrypt
 // ML-DSA subject or an explicitly requested hybrid transition extension. It
 // never substitutes a classical-only leaf after a PQC proof fails.
 func SignPQCLeafFromCSRWithPreparation(caCertDER []byte, caSigner boundarycrypto.DigestSigner, csrDER []byte, ttl time.Duration, prof boundarycrypto.LeafProfile, prepared boundarycrypto.LeafPreparation) (boundarycrypto.IssuedLeaf, error) {
-	info, pure, err := ParsePureMLDSACSR(csrDER)
+	info, pure, err := ParseOpaqueSubjectCSR(csrDER)
 	if err != nil {
 		return boundarycrypto.IssuedLeaf{}, err
 	}
@@ -99,6 +100,16 @@ func SignPQCLeafFromCSRWithPreparation(caCertDER []byte, caSigner boundarycrypto
 		SubjectPublicKeyInfoDER: opaque.RawSubjectPublicKeyInfo,
 		SignatureOnly:           true,
 	}, ttl, prof, prepared)
+}
+
+// ParseOpaqueSubjectCSR is the CSR parser seam. It recognizes the two subject key types crypto/x509 does
+// not model: a composite ML-DSA key (RFC 10073) and a pure ML-DSA key (RFC
+// 9881). Each proves possession with its own signature over the request.
+func ParseOpaqueSubjectCSR(csrDER []byte) (boundarycrypto.CSRInfo, bool, error) {
+	if info, composite, err := ParseCompositeCSR(csrDER); err != nil || composite {
+		return info, composite, err
+	}
+	return ParsePureMLDSACSR(csrDER)
 }
 
 // GenerateInteroperableMLDSAKey derives an ML-DSA key from a fresh 32-byte

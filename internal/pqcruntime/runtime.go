@@ -10,7 +10,7 @@ import (
 // Runtime is the complete PQC issuance object graph attached by the one AN-9
 // seam. Keeping the construction in one called function gives production and
 // the wiring census the same closed inventory: licensed X.509 signing, hybrid
-// CSR inspection, pure RFC 9881 parsing, and multi-key SPIFFE issuance.
+// CSR inspection, RFC 10073 composite and RFC 9881 pure ML-DSA parsing, and multi-key SPIFFE issuance.
 type Runtime struct {
 	LeafSigner         editionseam.LicensedLeafSigner
 	PreparedLeafSigner editionseam.PreparedSubjectLeafSigner
@@ -24,7 +24,7 @@ func NewRuntime() Runtime {
 		LeafSigner:         pqc.SignLicensedLeafFromCSRWithProfile,
 		PreparedLeafSigner: pqc.SignPQCLeafFromCSRWithPreparation,
 		CSRInspector:       pqc.InspectHybridCSR,
-		CSRParser:          pqc.ParsePureMLDSACSR,
+		CSRParser:          pqc.ParseOpaqueSubjectCSR,
 		SPIFFESVIDFactory:  NewSPIFFEHybridSVIDIssuer,
 	}
 }

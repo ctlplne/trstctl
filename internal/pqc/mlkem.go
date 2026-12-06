@@ -28,9 +28,28 @@ func kemSchemeFor(a crypto.Algorithm) (kem.Scheme, bool) {
 	}
 }
 
+// kemInModule reports whether this key or operation runs on the Go standard
+// library's ML-KEM, which is inside the Go Cryptographic Module: ML-KEM-768 and
+// ML-KEM-1024. ML-KEM-512 is not in the module and stays on CIRCL.
+func kemInModule(a crypto.Algorithm) bool { return crypto.MLKEMInModule(a) }
+
+// refuseKEMInFIPS applies the FIPS rule to ML-KEM. An operation that runs in
+// the module is allowed while the module is active; everything else (ML-KEM-512
+// and a private key held in the earlier expanded form, which only CIRCL can
+// load) is refused.
+func refuseKEMInFIPS(a crypto.Algorithm, inModule bool) error {
+	if inModule {
+		return nil
+	}
+	return refuseInFIPS(a)
+}
+
 // KEMPrivateKey is an ML-KEM private key handle. The durable private bytes live
-// in locked memory; parsed CIRCL keys exist only during construction or
-// decapsulation and are wiped on return. This follows the same prior-art
+// in locked memory. For ML-KEM-768 and ML-KEM-1024 they are the 64-byte FIPS
+// 203 seed and every operation runs in the Go Cryptographic Module. A key that
+// an earlier build sealed in CIRCL's expanded form still loads and decapsulates
+// through CIRCL (not under FIPS) until it is rotated; parsed CIRCL keys exist
+// only during construction or decapsulation and are wiped on return. This follows the same prior-art
 // compile-time interface pattern as crypto.Signer/JCA/PKCS#11 handles: callers
 // pass an algorithm and a key handle, not a runtime-loaded crypto engine.
 type KEMPrivateKey struct {
@@ -38,10 +57,25 @@ type KEMPrivateKey struct {
 	scheme    kem.Scheme
 	public    crypto.PublicKey
 	priv      *secret.Buffer
+	// seed is true when priv holds the FIPS 203 seed and the key runs in the
+	// Go Cryptographic Module.
+	seed bool
 }
+
+// InModule reports whether the key's operations run inside the Go
+// Cryptographic Module.
+func (k *KEMPrivateKey) InModule() bool { return k != nil && k.seed }
 
 // GenerateKEMKey creates a fresh ML-KEM-512/768/1024 key pair.
 func GenerateKEMKey(algorithm crypto.Algorithm) (*KEMPrivateKey, error) {
+	if kemInModule(algorithm) {
+		seed, public, err := crypto.MLKEMGenerateSeed(algorithm)
+		if err != nil {
+			return nil, err
+		}
+		defer secret.Wipe(seed)
+		return newKEMSeedKey(algorithm, seed, public)
+	}
 	if err := refuseInFIPS(algorithm); err != nil {
 		return nil, err
 	}
@@ -61,6 +95,16 @@ func GenerateKEMKey(algorithm crypto.Algorithm) (*KEMPrivateKey, error) {
 // callers should normally use GenerateKEMKey; this exists for deterministic KATs
 // and controlled fixtures.
 func DeriveKEMKey(algorithm crypto.Algorithm, seed []byte) (*KEMPrivateKey, error) {
+	if kemInModule(algorithm) {
+		if len(seed) != crypto.MLKEMSeedSize {
+			return nil, fmt.Errorf("pqc: %s key seed has length %d, want %d", algorithm, len(seed), crypto.MLKEMSeedSize)
+		}
+		public, err := crypto.MLKEMPublicFromSeed(algorithm, seed)
+		if err != nil {
+			return nil, fmt.Errorf("pqc: derive ML-KEM key: %w", err)
+		}
+		return newKEMSeedKey(algorithm, seed, public)
+	}
 	if err := refuseInFIPS(algorithm); err != nil {
 		return nil, err
 	}
@@ -76,10 +120,19 @@ func DeriveKEMKey(algorithm crypto.Algorithm, seed []byte) (*KEMPrivateKey, erro
 	return newKEMPrivateKeyFromCIRCL(algorithm, scheme, pub, priv)
 }
 
-// NewKEMPrivateKey reconstructs an ML-KEM private-key handle from CIRCL-marshaled
-// private bytes. The bytes are copied into locked memory; the caller keeps
-// ownership of privateKey and should wipe it after loading.
+// NewKEMPrivateKey reconstructs an ML-KEM private-key handle from the bytes
+// PrivateKeyBytes returned: the 64-byte seed of an ML-KEM-768 or ML-KEM-1024
+// key, or CIRCL's expanded form (ML-KEM-512, and keys an earlier build
+// sealed). The bytes are copied into locked memory; the caller keeps ownership
+// of privateKey and should wipe it after loading.
 func NewKEMPrivateKey(algorithm crypto.Algorithm, privateKey []byte) (*KEMPrivateKey, error) {
+	if kemInModule(algorithm) && len(privateKey) == crypto.MLKEMSeedSize {
+		public, err := crypto.MLKEMPublicFromSeed(algorithm, privateKey)
+		if err != nil {
+			return nil, fmt.Errorf("pqc: parse ML-KEM private key: %w", err)
+		}
+		return newKEMSeedKey(algorithm, privateKey, public)
+	}
 	if err := refuseInFIPS(algorithm); err != nil {
 		return nil, err
 	}
@@ -106,6 +159,20 @@ func NewKEMPrivateKey(algorithm crypto.Algorithm, privateKey []byte) (*KEMPrivat
 		scheme:    scheme,
 		public:    crypto.PublicKey{Algorithm: algorithm, DER: pubBytes},
 		priv:      buf,
+	}, nil
+}
+
+// newKEMSeedKey holds a seed-form key. It copies seed into locked memory.
+func newKEMSeedKey(algorithm crypto.Algorithm, seed, public []byte) (*KEMPrivateKey, error) {
+	buf, err := secret.NewFrom(seed)
+	if err != nil {
+		return nil, err
+	}
+	return &KEMPrivateKey{
+		algorithm: algorithm,
+		public:    crypto.PublicKey{Algorithm: algorithm, DER: public},
+		priv:      buf,
+		seed:      true,
 	}, nil
 }
 
@@ -138,8 +205,9 @@ func (k *KEMPrivateKey) Algorithm() crypto.Algorithm { return k.algorithm }
 // Public returns the encapsulation public key.
 func (k *KEMPrivateKey) Public() crypto.PublicKey { return k.public }
 
-// PrivateKeyBytes returns a copy of the CIRCL-marshaled private key for sealed
-// persistence and deterministic tests. The returned bytes are unprotected
+// PrivateKeyBytes returns a copy of the private key for sealed persistence and
+// deterministic tests: the seed of a key that runs in the module, CIRCL's
+// expanded form otherwise. NewKEMPrivateKey loads either. The returned bytes are unprotected
 // memory; callers must wipe them promptly after use. The copy is taken inside the locked
 // buffer's borrow, so a concurrent Destroy cannot wipe or unmap the region mid-copy
 // (AN-8 lifetime).
@@ -164,7 +232,7 @@ func (k *KEMPrivateKey) PrivateKeyBytes() ([]byte, error) {
 // region under it; a Destroy that lands first refuses the borrow and this returns the
 // destroyed-key error instead of decapsulating with dead material.
 func (k *KEMPrivateKey) Decapsulate(ciphertext []byte) ([]byte, error) {
-	if err := refuseInFIPS(k.algorithm); err != nil {
+	if err := refuseKEMInFIPS(k.algorithm, k.seed); err != nil {
 		return nil, err
 	}
 	var ss []byte
@@ -173,6 +241,14 @@ func (k *KEMPrivateKey) Decapsulate(ciphertext []byte) ([]byte, error) {
 		// can prove a concurrent Destroy waits instead of freeing the region here.
 		if borrowObserver != nil {
 			borrowObserver()
+		}
+		if k.seed {
+			out, err := crypto.MLKEMDecapsulate(k.algorithm, sk, ciphertext)
+			if err != nil {
+				return fmt.Errorf("pqc: decapsulate ML-KEM ciphertext: %w", err)
+			}
+			ss = out
+			return nil
 		}
 		priv, err := k.scheme.UnmarshalBinaryPrivateKey(sk)
 		if err != nil {
@@ -203,6 +279,13 @@ func (k *KEMPrivateKey) Destroy() {
 // It accepts only trstctl's crypto.PublicKey boundary type, so no CIRCL or
 // standard-library crypto type leaks to callers.
 func Encapsulate(pub crypto.PublicKey) (ciphertext, sharedSecret []byte, err error) {
+	if kemInModule(pub.Algorithm) {
+		ct, ss, err := crypto.MLKEMEncapsulate(pub.Algorithm, pub.DER)
+		if err != nil {
+			return nil, nil, fmt.Errorf("pqc: encapsulate ML-KEM public key: %w", err)
+		}
+		return ct, ss, nil
+	}
 	scheme, pk, err := unmarshalKEMPublicKey(pub)
 	if err != nil {
 		return nil, nil, err
@@ -214,8 +297,10 @@ func Encapsulate(pub crypto.PublicKey) (ciphertext, sharedSecret []byte, err err
 	return ct, ss, nil
 }
 
-// EncapsulateDeterministically is the FIPS 203 KAT path. Production protocol
-// code should use Encapsulate so the encapsulation seed comes from CSPRNG.
+// EncapsulateDeterministically is the FIPS 203 KAT path, and it runs on CIRCL
+// for every parameter set: the module offers no encapsulation with a chosen
+// seed outside its own tests. It is refused under FIPS. Production protocol
+// code uses Encapsulate, whose randomness comes from the module.
 func EncapsulateDeterministically(pub crypto.PublicKey, seed []byte) (ciphertext, sharedSecret []byte, err error) {
 	scheme, pk, err := unmarshalKEMPublicKey(pub)
 	if err != nil {

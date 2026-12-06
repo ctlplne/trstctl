@@ -111,6 +111,7 @@ func FIPSApprovedAlgorithmModes() []FIPSAlgorithmMode {
 		{Algorithm: "RSA", Mode: "2048/3072/4096-bit with RSASSA-PSS or RSASSA-PKCS1-v1_5 and SHA-256/384/512", Use: "legacy protocol and JOSE/CMS signatures", ModuleBoundary: "Go Cryptographic Module", Approved: true},
 		{Algorithm: "AES", Mode: "AES-256-GCM", Use: "envelope encryption, local seal, and authenticated data protection", ModuleBoundary: "Go Cryptographic Module", Approved: true},
 		{Algorithm: "SHA-2", Mode: "SHA-256, SHA-384, SHA-512", Use: "digests, signatures, audit hashes, and evidence pack integrity", ModuleBoundary: "Go Cryptographic Module", Approved: true},
+		{Algorithm: "ML-KEM", Mode: "ML-KEM-768, ML-KEM-1024 (FIPS 203), private keys held as seeds", Use: "PCAS key-encapsulation custody and data-key wrapping", ModuleBoundary: "Go Cryptographic Module", Approved: true},
 	}
 }
 

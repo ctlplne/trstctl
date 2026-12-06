@@ -187,7 +187,8 @@ func (s *moduleSession) GenerateKeyForOperation(operationID string, alg crypto.A
 }
 
 func (s *moduleSession) generateKeyWithID(alg crypto.Algorithm, keyID []byte) (string, []byte, error) {
-	if alg != crypto.RSA2048 && !crypto.IsPKCS11ECAlgorithm(alg) {
+	_, mldsa := mldsaParameterSet(alg)
+	if alg != crypto.RSA2048 && !crypto.IsPKCS11ECAlgorithm(alg) && !mldsa {
 		return "", nil, fmt.Errorf("pkcs11: unsupported algorithm %q", alg)
 	}
 	if len(keyID) != 16 {
@@ -247,7 +248,30 @@ func (s *moduleSession) generateKeyWithID(alg crypto.Algorithm, keyID []byte) (s
 		p11.NewAttribute(p11.CKA_LABEL, label),
 		p11.NewAttribute(p11.CKA_ID, keyID),
 	}
-	if crypto.IsPKCS11ECAlgorithm(alg) {
+	if set, ok := mldsaParameterSet(alg); ok {
+		// An ML-DSA key (PKCS #11 3.2). It can only sign and verify, so the
+		// template carries no encrypt, decrypt, wrap or unwrap attribute: a
+		// token may refuse an attribute the key type has no meaning for.
+		keyType, mechanism = ckkMLDSA, ckmMLDSAKeyPairGen
+		publicAttrs = []*p11.Attribute{
+			p11.NewAttribute(p11.CKA_CLASS, p11.CKO_PUBLIC_KEY),
+			p11.NewAttribute(p11.CKA_TOKEN, true),
+			p11.NewAttribute(p11.CKA_VERIFY, true),
+			p11.NewAttribute(p11.CKA_LABEL, label),
+			p11.NewAttribute(p11.CKA_ID, keyID),
+			p11.NewAttribute(ckaParameterSet, set),
+		}
+		privateAttrs = []*p11.Attribute{
+			p11.NewAttribute(p11.CKA_CLASS, p11.CKO_PRIVATE_KEY),
+			p11.NewAttribute(p11.CKA_TOKEN, true),
+			p11.NewAttribute(p11.CKA_PRIVATE, true),
+			p11.NewAttribute(p11.CKA_SIGN, true),
+			p11.NewAttribute(p11.CKA_SENSITIVE, true),
+			p11.NewAttribute(p11.CKA_EXTRACTABLE, false),
+			p11.NewAttribute(p11.CKA_LABEL, label),
+			p11.NewAttribute(p11.CKA_ID, keyID),
+		}
+	} else if crypto.IsPKCS11ECAlgorithm(alg) {
 		// P9-L3: an EC key on the curve alg names.
 		params, err := crypto.PKCS11ECParams(alg)
 		if err != nil {
@@ -353,8 +377,71 @@ func (s *moduleSession) publicKeyLocked(pub p11.ObjectHandle) ([]byte, crypto.Al
 			}
 		}
 		return crypto.ECDSAPublicKeyDERFromPKCS11(params, point)
+	case ckkMLDSA:
+		attrs, err := s.ctx.GetAttributeValue(s.session, pub, []*p11.Attribute{
+			p11.NewAttribute(ckaParameterSet, nil),
+			p11.NewAttribute(p11.CKA_VALUE, nil),
+		})
+		if err != nil || len(attrs) != 2 {
+			return nil, "", fmt.Errorf("pkcs11: read ML-DSA public key attributes: %w", err)
+		}
+		var alg crypto.Algorithm
+		var value []byte
+		for _, attr := range attrs {
+			switch attr.Type {
+			case ckaParameterSet:
+				alg = mldsaAlgorithm(keyTypeOf(attr.Value))
+			case p11.CKA_VALUE:
+				value = bytes.Clone(attr.Value)
+			}
+		}
+		if alg == "" {
+			return nil, "", errors.New("pkcs11: the token's ML-DSA key names no known parameter set")
+		}
+		// trstctl holds an ML-DSA public key as its FIPS 204 bytes.
+		if err := crypto.CheckMLDSAPublicKey(crypto.PublicKey{Algorithm: alg, DER: value}); err != nil {
+			return nil, "", fmt.Errorf("pkcs11: %w", err)
+		}
+		return value, alg, nil
 	default:
-		return nil, "", errors.New("pkcs11: the token key is neither RSA nor EC")
+		return nil, "", errors.New("pkcs11: the token key is neither RSA, EC nor ML-DSA")
+	}
+}
+
+// PKCS #11 3.2 numbers for ML-DSA. The Go binding this build links predates
+// 3.2 and names none of them; the binding passes any mechanism or attribute
+// number through to the token unchanged.
+const (
+	ckkMLDSA           = 0x0000004a
+	ckmMLDSAKeyPairGen = 0x0000001c
+	ckmMLDSA           = 0x0000001d
+	ckaParameterSet    = 0x0000061d
+)
+
+// mldsaParameterSet is the CKP_ML_DSA_* value of an ML-DSA algorithm.
+func mldsaParameterSet(alg crypto.Algorithm) (uint, bool) {
+	switch set, _ := crypto.MLDSAParameterSet(alg); set {
+	case 44:
+		return 1, true
+	case 65:
+		return 2, true
+	case 87:
+		return 3, true
+	default:
+		return 0, false
+	}
+}
+
+func mldsaAlgorithm(parameterSet uint) crypto.Algorithm {
+	switch parameterSet {
+	case 1:
+		return crypto.Algorithm("ML-DSA-44")
+	case 2:
+		return crypto.Algorithm("ML-DSA-65")
+	case 3:
+		return crypto.Algorithm("ML-DSA-87")
+	default:
+		return ""
 	}
 }
 
@@ -408,6 +495,7 @@ func rsaPublicComponents(attrs []*p11.Attribute) ([]byte, []byte, error) {
 }
 
 func (s *moduleSession) SignDigest(handle string, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	requested := opts.Hash
 	if opts.Hash == "" {
 		opts.Hash = crypto.SHA256
 	}
@@ -425,6 +513,28 @@ func (s *moduleSession) SignDigest(handle string, digest []byte, opts crypto.Sig
 	}
 	if pair.zeroized {
 		return nil, fmt.Errorf("pkcs11: object handle %q is zeroized", handle)
+	}
+	if _, ok := mldsaParameterSet(pair.alg); ok {
+		// ML-DSA signs the whole message, not a digest of it: the caller says
+		// so with crypto.HashNone. CKM_ML_DSA with no parameter is the pure
+		// form with an empty context, hedged if the token prefers it.
+		if requested != crypto.HashNone {
+			return nil, fmt.Errorf("pkcs11: %s signs the whole message; hash %q is refused", pair.alg, requested)
+		}
+		if opts.RSAPadding != "" && opts.RSAPadding != crypto.RSAPKCS1v15 {
+			return nil, fmt.Errorf("pkcs11: %s takes no RSA padding (%q)", pair.alg, opts.RSAPadding)
+		}
+		if err := s.ctx.SignInit(s.session, []*p11.Mechanism{p11.NewMechanism(ckmMLDSA, nil)}, pair.private); err != nil {
+			return nil, fmt.Errorf("pkcs11: sign init: %w", err)
+		}
+		sig, err := s.ctx.Sign(s.session, digest)
+		if err != nil {
+			return nil, fmt.Errorf("pkcs11: sign message: %w", err)
+		}
+		return sig, nil
+	}
+	if requested == crypto.HashNone {
+		return nil, fmt.Errorf("pkcs11: a %s key signs a digest, not a whole message", pair.alg)
 	}
 	if crypto.IsPKCS11ECAlgorithm(pair.alg) {
 		// P9-L3: CKM_ECDSA signs the host-computed digest as it is and

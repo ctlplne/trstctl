@@ -319,6 +319,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"certificates", "key-vault-disable"}, Method: "POST", Path: "/api/v1/certificates/{id}/key-vault-disable", Body: bodyFile, Summary: "Disable the Key Vault certificate version this row was found as (not a revocation)"},
 	{Name: []string{"certificates", "key-vault-disables"}, Method: "GET", Path: "/api/v1/certificates/{id}/key-vault-disables", Summary: "List a certificate's Key Vault disables; none is a revocation"},
 	{Name: []string{"certificates", "key-attestation"}, Method: "GET", Path: "/api/v1/certificates/{id}/key-attestation", Summary: "Print a certificate's device-bound custody evidence for offline re-verification"},
+	{Name: []string{"certificates", "new-request"}, Summary: "Create a post-quantum key (composite ML-DSA by default) and its certificate request on this machine; the key never leaves it"},
 	{Name: []string{"certificates", "verify-key-attestation"}, Summary: "Re-check a certificate's device-bound custody claim on this machine against TPM roots you choose"},
 	{Name: []string{"certificates", "assurance-record"}, Method: "GET", Path: "/api/v1/certificates/{id}/assurance-record", Summary: "Get a certificate's signed lifecycle assurance record: every stage with its evidence, and which stages were independently observed"},
 	{Name: []string{"certificates", "verify-assurance-record"}, Summary: "Verify a saved assurance record offline against an audit JWK set you pinned"},

@@ -728,10 +728,13 @@ The same response includes a `regulated_deployment_profile`:
 
 - `go_fips_module_selector: v1.0.0` pins the regulated build selector.
 - `approved_algorithms` lists the approved-mode set: ECDSA with SHA-2, RSA
-  with PSS/PKCS#1 v1.5 and SHA-2, AES-256-GCM, and SHA-2 digests.
-- `non_fips_fences` keeps CIRCL PQC paths (ML-DSA, ML-KEM, SLH-DSA),
+  with PSS/PKCS#1 v1.5 and SHA-2, AES-256-GCM, SHA-2 digests, and ML-KEM-768
+  and ML-KEM-1024.
+- `non_fips_fences` keeps CIRCL PQC paths (ML-DSA, ML-KEM-512, SLH-DSA),
   Ed25519, and hybrid TLS/key profiles out of approved-mode FIPS claims
-  unless routed through a separately validated module.
+  unless routed through a separately validated module. ML-KEM-768 and
+  ML-KEM-1024 run inside the Go module and are listed under
+  `approved_algorithms`.
 - `hsm_kms_validation_certificates` records the certificate references an
   auditor needs per external key-custody boundary: the Go module, AWS
   KMS/CloudHSM, Azure Managed HSM, Google Cloud KMS/Cloud HSM, and PKCS#11

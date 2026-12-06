@@ -3,9 +3,11 @@
 package cbomposture
 
 import (
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/cbom"
+	boundarycrypto "trstctl.com/trstctl/internal/crypto"
 	pqc "trstctl.com/trstctl/internal/pqc"
 )
 
@@ -68,6 +70,13 @@ func TestCBOMClassifyKeyRecognizesPostQuantumFamilies(t *testing.T) {
 		}
 		if c.OutOfPolicy {
 			t.Fatalf("CBOMClassifyKey(%q) marked out of policy", alg)
+		}
+	}
+
+	for _, alg := range boundarycrypto.CompositeAlgorithms() {
+		composite, ok := CBOMClassifyKey(string(alg), 0)
+		if !ok || composite.QuantumVulnerable || composite.Strength != cbom.StrengthStrong || len(composite.Reasons) == 0 || !strings.Contains(composite.Reasons[0], "hybrid") {
+			t.Fatalf("CBOMClassifyKey(%q) = %+v ok=%v, want a quantum-safe hybrid", alg, composite, ok)
 		}
 	}
 

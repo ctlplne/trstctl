@@ -21,11 +21,15 @@ type HostMLDSASubjectKey struct {
 }
 
 func GenerateHostMLDSASubjectKey(tmpl boundarycrypto.CertificateRequestTemplate, algorithm boundarycrypto.Algorithm) (*HostMLDSASubjectKey, error) {
-	if algorithm != MLDSA44 && algorithm != MLDSA65 && algorithm != MLDSA87 {
-		return nil, errors.New("pqc: host subject requires an explicit ML-DSA algorithm")
+	composite := boundarycrypto.IsComposite(algorithm)
+	if !composite && algorithm != MLDSA44 && algorithm != MLDSA65 && algorithm != MLDSA87 {
+		return nil, errors.New("pqc: host subject requires an explicit ML-DSA or composite ML-DSA algorithm")
 	}
 	if strings.TrimSpace(tmpl.CommonName) == "" && len(tmpl.DNSNames) == 0 && len(tmpl.IPAddresses) == 0 && len(tmpl.EmailAddresses) == 0 && len(tmpl.URIs) == 0 {
 		return nil, boundarycrypto.ErrNoSubjectNames
+	}
+	if composite {
+		return generateHostCompositeSubjectKey(tmpl, algorithm)
 	}
 	signer, pkcs8, err := GenerateInteroperableMLDSAKey(algorithm)
 	if err != nil {
@@ -55,6 +59,48 @@ func GenerateHostMLDSASubjectKey(tmpl boundarycrypto.CertificateRequestTemplate,
 		return nil, errors.New("pqc: generated host request does not match selected algorithm")
 	}
 	spki, err := boundarycrypto.MarshalOpaqueSubjectPublicKeyInfo(mldsaOID(algorithm), signer.Public().DER)
+	if err != nil {
+		return nil, err
+	}
+	success = true
+	return &HostMLDSASubjectKey{CSRDER: csr, PublicKeyDER: spki, private: private}, nil
+}
+
+// generateHostCompositeSubjectKey is GenerateHostMLDSASubjectKey for an RFC
+// 10073 composite key: both parts are generated here, on the host.
+func generateHostCompositeSubjectKey(tmpl boundarycrypto.CertificateRequestTemplate, algorithm boundarycrypto.Algorithm) (*HostMLDSASubjectKey, error) {
+	signer, err := GenerateCompositeKey(algorithm)
+	if err != nil {
+		return nil, err
+	}
+	defer signer.Destroy()
+	pkcs8, err := signer.PKCS8()
+	if err != nil {
+		return nil, err
+	}
+	private, err := secret.NewFrom(pkcs8)
+	secret.Wipe(pkcs8)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			private.Destroy()
+		}
+	}()
+	csr, err := CreateCompositeCSR(tmpl, signer)
+	if err != nil {
+		return nil, err
+	}
+	info, recognized, err := ParseCompositeCSR(csr)
+	if err != nil {
+		return nil, err
+	}
+	if !recognized || info.KeyAlgorithm != string(algorithm) {
+		return nil, errors.New("pqc: generated host request does not match selected algorithm")
+	}
+	spki, err := boundarycrypto.CompositeSubjectPublicKeyInfo(signer.Public())
 	if err != nil {
 		return nil, err
 	}

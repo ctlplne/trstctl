@@ -11957,7 +11957,8 @@
                 "pcas rewrap status",
                 "pcas issuers register",
                 "pcas issuers leaf issue",
-                "pcas staple leaf issue"
+                "pcas staple leaf issue",
+                "certificates new-request"
             ],
             "facet_evidence": {
                 "served": {

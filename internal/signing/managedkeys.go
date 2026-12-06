@@ -246,7 +246,19 @@ func (r *managedKeyRuntime) signDigest(ctx context.Context, req *signerpb.SignMa
 		return nil, false, status.Error(codes.InvalidArgument, err.Error())
 	}
 	hash, digestLength, err := hashFromProto(req.GetHash())
-	if err != nil || len(req.GetDigest()) != digestLength {
+	switch pure := crypto.PureMessageSignatureAlgorithm(alg); {
+	case err != nil:
+		return nil, false, status.Errorf(codes.InvalidArgument, "managed-key digest length %d does not match the declared hash", len(req.GetDigest()))
+	case pure != (hash == crypto.HashNone):
+		// A post-quantum key signs the whole message (HASH_NONE); a classical
+		// key signs a digest. Neither takes the other's input: a classical key
+		// would sign arbitrary bytes as if they were a digest.
+		return nil, false, status.Errorf(codes.InvalidArgument, "managed-key hash %v does not fit a %s key", req.GetHash(), alg)
+	case pure:
+		if len(req.GetDigest()) == 0 || len(req.GetDigest()) > maxPureMessageLen {
+			return nil, false, status.Errorf(codes.InvalidArgument, "managed-key message is %d bytes; a whole-message signature takes 1 to %d", len(req.GetDigest()), maxPureMessageLen)
+		}
+	case len(req.GetDigest()) != digestLength:
 		return nil, false, status.Errorf(codes.InvalidArgument, "managed-key digest length %d does not match the declared hash", len(req.GetDigest()))
 	}
 	if !validManagedKeySignPurpose(req.GetPurpose()) {
@@ -641,6 +653,17 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 		case crypto.ECDSAP521:
 			hash = crypto.SHA512
 		}
+		if crypto.PureMessageSignatureAlgorithm(owner.Algorithm) {
+			// A post-quantum key signs the probe itself, not a digest of it.
+			signature, err := signer.SignManagedDigest(ctx, ref, probe, crypto.SignOptions{Hash: crypto.HashNone})
+			if err != nil {
+				return managedKeyJournalResult{}, err
+			}
+			if err := crypto.VerifyPureSignature(crypto.PublicKey{Algorithm: owner.Algorithm, DER: owner.PublicDER}, probe, signature); err != nil {
+				return managedKeyJournalResult{}, fmt.Errorf("provider signature does not match the owned public key: %w", err)
+			}
+			return managedKeyJournalResult{Provider: req.Provider, KeyID: req.KeyID, Algorithm: req.Algorithm, PublicDER: bytes.Clone(owner.PublicDER), State: "verified"}, nil
+		}
 		digest, err := crypto.Digest(hash, probe)
 		if err != nil {
 			return managedKeyJournalResult{}, err
@@ -741,6 +764,18 @@ func proveManagedKeyCustody(signer crypto.Signer) error {
 		return fmt.Errorf("managed-key custody challenge: %w", err)
 	}
 	probe := append(append([]byte(nil), managedKeyCustodyProbe...), nonce...)
+	if crypto.PureMessageSignatureAlgorithm(signer.Algorithm()) {
+		// A post-quantum key signs the probe itself. Its public key must be a
+		// well-formed key of the algorithm that was asked for.
+		signature, err := signer.Sign(probe, crypto.SignOptions{Hash: crypto.HashNone})
+		if err != nil {
+			return fmt.Errorf("managed-key custody self-test sign: %w", err)
+		}
+		if err := crypto.VerifyPureSignature(signer.Public(), probe, signature); err != nil {
+			return fmt.Errorf("managed-key custody self-test verify: %w", err)
+		}
+		return nil
+	}
 	opts := crypto.SignOptions{Hash: crypto.SHA256}
 	signature, err := signer.Sign(probe, opts)
 	if err != nil {

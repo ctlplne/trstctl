@@ -38,6 +38,14 @@ var classByAlg = map[crypto.Algorithm]StrengthClass{
 
 	crypto.Algorithm("Hybrid-Ed25519-Dilithium3"):   StrengthHybrid,
 	crypto.Algorithm("Hybrid-ML-DSA-44-ECDSA-P256"): StrengthHybrid,
+
+	// RFC 10073 composite ML-DSA: sound while either part is.
+	crypto.CompositeMLDSA44ECDSAP256: StrengthHybrid,
+	crypto.CompositeMLDSA44Ed25519:   StrengthHybrid,
+	crypto.CompositeMLDSA65ECDSAP256: StrengthHybrid,
+	crypto.CompositeMLDSA65ECDSAP384: StrengthHybrid,
+	crypto.CompositeMLDSA65Ed25519:   StrengthHybrid,
+	crypto.CompositeMLDSA87ECDSAP384: StrengthHybrid,
 }
 
 // ClassOf returns the strength class of alg (ClassUnknownStrength if unregistered).

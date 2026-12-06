@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/kms/awskms"
+	"trstctl.com/trstctl/internal/pqc"
 )
 
 const (
@@ -34,15 +35,26 @@ type fakeKMS struct {
 	disabled map[string]bool // KMS DisableKey: a disabled key refuses to sign
 	deleted  map[string]bool // KMS ScheduleKeyDeletion: PendingDeletion, refuses to sign
 	n        int
+	// ML-DSA keys. Like the real service, the double signs a RAW message of at
+	// most 4096 bytes itself. For EXTERNAL_MU it is handed 64 bytes it cannot
+	// invert, so a test registers the message it is about to sign in pending;
+	// the double signs it only if the mu it received is that message's mu
+	// under this key. signs records the MessageType of each ML-DSA Sign call.
+	pq      map[string]*pqc.Signer
+	pending [][]byte
+	signs   []string
 }
 
 func newFakeKMS(t *testing.T) *fakeKMS {
 	t.Helper()
-	f := &fakeKMS{ak: testAK, sk: testSK, keys: map[string]*crypto.LockedSigner{}, disabled: map[string]bool{}, deleted: map[string]bool{}}
+	f := &fakeKMS{ak: testAK, sk: testSK, keys: map[string]*crypto.LockedSigner{}, pq: map[string]*pqc.Signer{}, disabled: map[string]bool{}, deleted: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(func() {
 		f.srv.Close()
 		for _, k := range f.keys {
+			k.Destroy()
+		}
+		for _, k := range f.pq {
 			k.Destroy()
 		}
 	})
@@ -69,6 +81,20 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Header.Get("X-Amz-Target") {
 	case "TrentService.CreateKey":
+		if set, ok := strings.CutPrefix(in["KeySpec"], "ML_DSA_"); ok {
+			key, err := pqc.GenerateKey(crypto.Algorithm("ML-DSA-" + set))
+			if err != nil || in["KeyUsage"] != "SIGN_VERIFY" {
+				http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
+				return
+			}
+			f.mu.Lock()
+			f.n++
+			id := "pq-key-" + hex.EncodeToString([]byte{byte(f.n)}) // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
+			f.pq[id] = key
+			f.mu.Unlock()
+			writeJSON(w, map[string]any{"KeyMetadata": map[string]string{"KeyId": id}})
+			return
+		}
 		alg := algFor(in["KeySpec"])
 		if alg == "" {
 			http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
@@ -86,6 +112,15 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		writeJSON(w, map[string]any{"KeyMetadata": map[string]string{"KeyId": id}})
 	case "TrentService.GetPublicKey":
+		if key := f.pqKey(in["KeyId"]); key != nil {
+			spki, err := crypto.PureSubjectPublicKeyInfo(key.Public())
+			if err != nil {
+				http.Error(w, `{"__type":"KMSInternalException"}`, http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]string{"PublicKey": base64.StdEncoding.EncodeToString(spki)})
+			return
+		}
 		ls := f.key(in["KeyId"])
 		if ls == nil {
 			http.Error(w, `{"__type":"NotFoundException"}`, http.StatusBadRequest)
@@ -93,6 +128,10 @@ func (f *fakeKMS) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]string{"PublicKey": base64.StdEncoding.EncodeToString(ls.Public().DER)})
 	case "TrentService.Sign":
+		if key := f.pqKey(in["KeyId"]); key != nil {
+			f.signMLDSA(w, key, in)
+			return
+		}
 		ls := f.key(in["KeyId"])
 		if ls == nil {
 			http.Error(w, `{"__type":"NotFoundException"}`, http.StatusBadRequest)
@@ -145,6 +184,55 @@ func (f *fakeKMS) key(id string) *crypto.LockedSigner {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.keys[id]
+}
+
+func (f *fakeKMS) pqKey(id string) *pqc.Signer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pq[id]
+}
+
+// signMLDSA models KMS Sign for an ML-DSA key: only ML_DSA_SHAKE_256, RAW up
+// to 4096 bytes, or EXTERNAL_MU of exactly 64 bytes.
+func (f *fakeKMS) signMLDSA(w http.ResponseWriter, key *pqc.Signer, in map[string]string) {
+	payload, err := base64.StdEncoding.DecodeString(in["Message"])
+	if err != nil || in["SigningAlgorithm"] != "ML_DSA_SHAKE_256" {
+		http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
+		return
+	}
+	var message []byte
+	switch in["MessageType"] {
+	case "RAW":
+		if len(payload) > 4096 {
+			http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
+			return
+		}
+		message = payload
+	case "EXTERNAL_MU":
+		f.mu.Lock()
+		for _, candidate := range f.pending {
+			if mu, err := crypto.MLDSAExternalMu(key.Public(), candidate); err == nil && string(mu) == string(payload) {
+				message = candidate
+			}
+		}
+		f.mu.Unlock()
+		if len(payload) != 64 || message == nil {
+			http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, `{"__type":"ValidationException"}`, http.StatusBadRequest)
+		return
+	}
+	sig, err := key.Sign(message, crypto.SignOptions{})
+	if err != nil {
+		http.Error(w, `{"__type":"KMSInternalException"}`, http.StatusInternalServerError)
+		return
+	}
+	f.mu.Lock()
+	f.signs = append(f.signs, in["MessageType"])
+	f.mu.Unlock()
+	writeJSON(w, map[string]string{"Signature": base64.StdEncoding.EncodeToString(sig)})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

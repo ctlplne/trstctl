@@ -222,6 +222,9 @@ func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) 
 // publicKey fetches the key version's public key (PEM SubjectPublicKeyInfo) and decodes
 // the PEM wrapper to the DER that crypto.PublicKey carries.
 func (b *Backend) publicKey(ctx context.Context, versionName string, alg crypto.Algorithm) (crypto.PublicKey, error) {
+	if _, ok := crypto.MLDSAParameterSet(alg); ok {
+		return b.mldsaPublicKey(ctx, versionName, alg)
+	}
 	var out struct {
 		PEM string `json:"pem"` // PEM-encoded SubjectPublicKeyInfo
 	}
@@ -233,6 +236,72 @@ func (b *Backend) publicKey(ctx context.Context, versionName string, alg crypto.
 		return crypto.PublicKey{}, fmt.Errorf("gcp-kms: public key is not valid PEM")
 	}
 	return crypto.PublicKey{Algorithm: alg, DER: block.Bytes}, nil
+}
+
+// mldsaPublicKey reads an ML-DSA key version's public key. Cloud KMS serves a
+// post-quantum key only in its NIST_PQC format: the FIPS 204 bytes, which is
+// the form trstctl holds. A key that is not of the declared parameter set is
+// refused.
+func (b *Backend) mldsaPublicKey(ctx context.Context, versionName string, alg crypto.Algorithm) (crypto.PublicKey, error) {
+	var out struct {
+		Algorithm string `json:"algorithm"`
+		PublicKey struct {
+			Data string `json:"data"`
+		} `json:"publicKey"`
+	}
+	if err := b.call(ctx, http.MethodGet, versionName+"/publicKey?publicKeyFormat=NIST_PQC", nil, &out); err != nil {
+		return crypto.PublicKey{}, fmt.Errorf("gcp-kms: get public key: %w", err)
+	}
+	if want, _ := versionAlgorithm(alg); out.Algorithm != "" && out.Algorithm != want {
+		return crypto.PublicKey{}, fmt.Errorf("gcp-kms: the key version is %s, not %s", out.Algorithm, want)
+	}
+	raw, err := base64.StdEncoding.DecodeString(out.PublicKey.Data)
+	if err != nil {
+		return crypto.PublicKey{}, fmt.Errorf("gcp-kms: decode public key: %w", err)
+	}
+	pub := crypto.PublicKey{Algorithm: alg, DER: raw}
+	if err := crypto.CheckMLDSAPublicKey(pub); err != nil {
+		return crypto.PublicKey{}, fmt.Errorf("gcp-kms: get public key: %w", err)
+	}
+	return pub, nil
+}
+
+// signMLDSA signs a whole message with an ML-DSA key version. ML-DSA signs the
+// message itself, not a digest. The key is created as an external-mu key: this
+// process computes the 64-byte FIPS 204 message representative from the key's
+// public half and Cloud KMS signs that, so a message of any size (a large CRL)
+// fits and the result is an ordinary pure ML-DSA signature. pub may be nil, in
+// which case it is read from Cloud KMS.
+func (b *Backend) signMLDSA(ctx context.Context, versionName string, alg crypto.Algorithm, pub *crypto.PublicKey, message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if opts.Hash != "" && opts.Hash != crypto.HashNone {
+		return nil, fmt.Errorf("gcp-kms: %s signs the whole message; hash %q is refused", alg, opts.Hash)
+	}
+	if opts.RSAPadding != "" && opts.RSAPadding != crypto.RSAPKCS1v15 {
+		return nil, fmt.Errorf("gcp-kms: %s takes no RSA padding (%q)", alg, opts.RSAPadding)
+	}
+	if pub == nil {
+		fetched, err := b.mldsaPublicKey(ctx, versionName, alg)
+		if err != nil {
+			return nil, err
+		}
+		pub = &fetched
+	}
+	mu, err := crypto.MLDSAExternalMu(*pub, message)
+	if err != nil {
+		return nil, fmt.Errorf("gcp-kms: %w", err)
+	}
+	req := map[string]any{"digest": map[string]string{"externalMu": base64.StdEncoding.EncodeToString(mu)}}
+	var out struct {
+		Signature string `json:"signature"`
+	}
+	if err := b.call(ctx, http.MethodPost, versionName+":asymmetricSign", req, &out); err != nil {
+		return nil, fmt.Errorf("gcp-kms: sign: %w", err)
+	}
+	sig, err := base64.StdEncoding.DecodeString(out.Signature)
+	if err != nil || len(sig) == 0 {
+		return nil, fmt.Errorf("gcp-kms: decode signature: %w", err)
+	}
+	return sig, nil
 }
 
 // kmsSigner signs a digest via the Cloud KMS asymmetricSign API; the key never leaves KMS.
@@ -259,6 +328,11 @@ func (s *kmsSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error
 // SignContext is the context-bearing signing operation (crypto.ContextSigner): the
 // caller's context bounds and can cancel the remote asymmetricSign call.
 func (s *kmsSigner) SignContext(ctx context.Context, message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if _, ok := crypto.MLDSAParameterSet(s.alg); ok {
+		ctx, cancel := s.b.opContext(ctx)
+		defer cancel()
+		return s.b.signMLDSA(ctx, s.versionName, s.alg, &s.pub, message, opts)
+	}
 	h := hashOf(opts)
 	digest, err := crypto.Digest(h, message)
 	if err != nil {
@@ -390,6 +464,12 @@ func versionAlgorithm(alg crypto.Algorithm) (string, error) {
 		return "EC_SIGN_P256_SHA256", nil
 	case crypto.ECDSAP384:
 		return "EC_SIGN_P384_SHA384", nil
+	case crypto.Algorithm("ML-DSA-44"):
+		return "PQ_SIGN_ML_DSA_44_EXTERNAL_MU", nil
+	case crypto.Algorithm("ML-DSA-65"):
+		return "PQ_SIGN_ML_DSA_65_EXTERNAL_MU", nil
+	case crypto.Algorithm("ML-DSA-87"):
+		return "PQ_SIGN_ML_DSA_87_EXTERNAL_MU", nil
 	default:
 		return "", fmt.Errorf("gcp-kms: unsupported algorithm %q", alg)
 	}

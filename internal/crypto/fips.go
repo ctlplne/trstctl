@@ -50,12 +50,13 @@ var ErrSelfTestFailed = errors.New("crypto: cryptographic self-test failed")
 // is the single read of crypto/fips140.Enabled() in the tree (AN-3).
 func FIPSEnabled() bool { return fips140.Enabled() }
 
-// ErrPQCNotFIPSValidated is returned for every post-quantum operation while the
-// FIPS module is active. The post-quantum implementations this build links are
-// outside the validated module, so a FIPS deployment reaches none of them:
-// generating, loading, signing, verifying, encapsulating and decapsulating are
-// all refused. An algorithm leaves this rule when its implementation moves
-// inside the validated module.
+// ErrPQCNotFIPSValidated is returned for a post-quantum operation that runs
+// outside the FIPS module while the module is active. ML-KEM-768 and
+// ML-KEM-1024 run inside it (see mlkem.go) and are served. Every other
+// post-quantum implementation this build links is outside it, so a FIPS
+// deployment reaches none of them: generating, loading, signing, verifying,
+// encapsulating and decapsulating are all refused. An algorithm leaves this
+// rule when its implementation moves inside the module.
 var ErrPQCNotFIPSValidated = errors.New("crypto: post-quantum algorithms are outside the FIPS 140-3 validated module and are refused while it is active")
 
 // pqcFIPSProbe is FIPSEnabled, replaceable in this package's tests.

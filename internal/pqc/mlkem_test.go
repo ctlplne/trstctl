@@ -68,8 +68,33 @@ func TestMLKEMFIPS203KATVectors(t *testing.T) {
 				t.Fatalf("PrivateKeyBytes: %v", err)
 			}
 			defer secret.Wipe(privateKey)
-			if want := mustHex(t, kat.KeyGen.DK); !bytes.Equal(privateKey, want) {
-				t.Fatalf("keygen private key mismatch\n got: %X\nwant: %X", privateKey, want)
+			// A key that runs in the Go Cryptographic Module is held as its
+			// seed; the expanded form is checked against CIRCL's expansion of
+			// the same seed, and loaded from the vector below.
+			want := mustHex(t, kat.KeyGen.DK)
+			if key.InModule() {
+				if !bytes.Equal(privateKey, keySeed) {
+					t.Fatal("a module key's private form is not its seed")
+				}
+				scheme, _ := kemSchemeFor(alg)
+				_, expanded := scheme.DeriveKeyPair(keySeed)
+				privateKey, err = expanded.MarshalBinary()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(privateKey, want) {
+				t.Fatalf("keygen private key mismatch (%d bytes, want %d)", len(privateKey), len(want))
+			}
+			// The module must reach the vector's shared secret from the seed.
+			if key.InModule() {
+				seedSS, err := key.Decapsulate(mustHex(t, kat.Decapsulate.C))
+				if err != nil {
+					t.Fatalf("Decapsulate from seed: %v", err)
+				}
+				if kat.Decapsulate.DK == kat.KeyGen.DK && !bytes.Equal(seedSS, mustHex(t, kat.Decapsulate.K)) {
+					t.Fatal("module decapsulation from the seed disagrees with the vector")
+				}
 			}
 
 			encPublic := crypto.PublicKey{Algorithm: alg, DER: mustHex(t, kat.Encapsulate.EK)}
@@ -154,4 +179,68 @@ func mustHex(t *testing.T, s string) []byte {
 		t.Fatalf("decode hex: %v", err)
 	}
 	return b
+}
+
+// TestMLKEMModuleAndCIRCLAgree proves the two implementations are the same
+// FIPS 203 function: one seed gives one public key on both, and a ciphertext
+// made by either opens to the same shared secret on the other.
+func TestMLKEMModuleAndCIRCLAgree(t *testing.T) {
+	if crypto.FIPSEnabled() {
+		t.Skip("CIRCL is refused while the FIPS module is active")
+	}
+	for _, alg := range []crypto.Algorithm{MLKEM768, MLKEM1024} {
+		t.Run(string(alg), func(t *testing.T) {
+			seed := bytes.Repeat([]byte{0x5a}, crypto.MLKEMSeedSize)
+			moduleKey, err := DeriveKEMKey(alg, seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer moduleKey.Destroy()
+			scheme, _ := kemSchemeFor(alg)
+			circlPub, circlPriv := scheme.DeriveKeyPair(seed)
+			circlPubBytes, err := circlPub.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(moduleKey.Public().DER, circlPubBytes) {
+				t.Fatal("the same seed gives different public keys")
+			}
+			expanded, err := circlPriv.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer secret.Wipe(expanded)
+			circlKey, err := NewKEMPrivateKey(alg, expanded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer circlKey.Destroy()
+			if circlKey.InModule() || !moduleKey.InModule() {
+				t.Fatal("key forms are not told apart")
+			}
+
+			// Module encapsulation, CIRCL decapsulation.
+			ct, ss, err := Encapsulate(moduleKey.Public())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := circlKey.Decapsulate(ct)
+			if err != nil || !bytes.Equal(got, ss) {
+				t.Fatalf("CIRCL did not open a module ciphertext: %v", err)
+			}
+			// CIRCL encapsulation, module decapsulation.
+			ct, ss, err = EncapsulateDeterministically(moduleKey.Public(), bytes.Repeat([]byte{0x11}, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err = moduleKey.Decapsulate(ct)
+			if err != nil || !bytes.Equal(got, ss) {
+				t.Fatalf("the module did not open a CIRCL ciphertext: %v", err)
+			}
+			// A malformed public key is refused by the module's own check.
+			if _, _, err := Encapsulate(crypto.PublicKey{Algorithm: alg, DER: bytes.Repeat([]byte{0xff}, len(circlPubBytes))}); err == nil {
+				t.Fatal("a public key with out-of-range coefficients was accepted")
+			}
+		})
+	}
 }
