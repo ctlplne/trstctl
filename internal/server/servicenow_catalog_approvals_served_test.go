@@ -31,6 +31,10 @@ func (s *p13l2Catalog) handler(t *testing.T) http.Handler {
 		defer s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		table := strings.TrimPrefix(r.URL.Path, "/api/now/table/")
+		if r.Method == http.MethodGet && table == "sysapproval_approver" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": standInApproverRows(r.URL.Query().Get("sysparm_query"), nil)})
+			return
+		}
 		rows, ok := s.approvals[table]
 		if r.Method != http.MethodGet || !ok {
 			t.Errorf("unexpected ServiceNow call: %s %s", r.Method, r.URL.String())
@@ -128,7 +132,7 @@ func TestServedCatalogApprovalsDecideTheirRequestsP13L2(t *testing.T) {
 	sn.approvals["sc_req_item"]["ri0001"], sn.approvals["sc_request"]["rq0002"] = "approved", "rejected"
 	sn.mu.Unlock()
 	readApprovals()
-	if s, by, reason := request("sc_req_item:ri0001"); s != "approved" || by != "servicenow:sc_req_item:RITM0010001" ||
+	if s, by, reason := request("sc_req_item:ri0001"); s != "approved" || by != "servicenow:sc_req_item:RITM0010001 (approved by cab.manager@example.test)" ||
 		!strings.Contains(reason, "requested item RITM0010001 was approved in ServiceNow") {
 		t.Fatalf("the approved requested item's request = %s %s %q", s, by, reason)
 	}

@@ -1212,11 +1212,29 @@ includes it, so post that object unchanged. A request with no fingerprint answer
 `400`. If the matched records, the archive evidence or the request changed since the
 review, the erase answers `409` and nothing is erased; review again.
 
-Do not put personal data in an `Idempotency-Key`. For a legacy (schema v1 or v2)
-code-signing command whose key held the erased subject, the erasure replaces the key
-with an unkeyed SHA-256 digest and keeps the operation ID derived from the raw key, so
-it is pseudonymization: someone holding a candidate key and the tenant ID can confirm
-a guess offline.
+An erased subject leaves two things behind: a reference (`subject_ref`, 64 hex
+characters) and a placeholder cut from it (`erased:` plus 12 hex characters). Both
+are an HMAC of the subject under a key that belongs to the tenant. The key is derived
+from a random value in the tenant's own database row and from the deployment key
+file, so a reference, an event-log export or a database backup does not let someone
+confirm a guessed email address: they would also need the deployment key file. The
+running control plane can still compute a reference for any subject, so treat a
+reference as personal data. Offboarding a tenant deletes its random value, which
+destroys the key; references left in old backups and exports can then no longer be
+matched to anyone.
+
+A tenant registered before this release keeps its earlier references, an unkeyed
+SHA-256 of the tenant ID and the subject, so its stored rows and events keep
+matching. Those can be confirmed by guessing. There is no in-place conversion; a
+tenant registered on this release or later is keyed from its first reference.
+
+Do not put personal data in an `Idempotency-Key`. A code-signing command stores a
+digest of its key, never the key. For a keyed tenant the digest is an HMAC under the
+same tenant key. For a legacy (schema v1 or v2) code-signing command whose key held
+the erased subject, the erasure replaces the key with that digest and keeps the
+operation ID derived from the raw key, so for those commands it is pseudonymization:
+someone holding a candidate key and the tenant ID can confirm a guess offline from
+the operation ID.
 
 An erasure rewrites the event log that every tenant shares, so erasures run one at a
 time. A tenant runs one erasure at once and a control plane carries at most three,
@@ -1608,11 +1626,18 @@ the approval and state of the change requests whose trstctl requests still wait 
 most 100, by `sys_id`, with the schedule's token redeemed for that one read). A change
 approved in ServiceNow approves the matching request once, attributed to the change
 (`servicenow:change_request:<number>`, "change <number> was approved in ServiceNow");
-a rejected change denies it. The approval decision is delegated to ServiceNow: the
-decider recorded is the ticket, not a person, so trstctl's requester-is-not-approver check
-cannot refuse here and separation of duties is whatever the ServiceNow workflow enforces
-(a request whose requester field names the ticket itself stays waiting without blocking
-the other tickets in the report). Other approval
+a rejected change denies it. An approval counts only with a named, independent
+approver: the relay also reads the ticket's approved rows in `sysapproval_approver`
+(user name and mail address) and who opened and asked for the ticket (`opened_by`, and
+`requested_by` or `requested_for`). An approver who is the ticket's opener or requester,
+or who is the trstctl request's requester under any identifier trstctl knows, is not
+counted. With no approver left (for example a workflow that approves by itself) the
+request stays waiting, without blocking the other tickets in the report, until someone
+else approves the ticket or a reviewer decides the request in trstctl. The decision
+records the approvers counted, for example
+`servicenow:change_request:<number> (approved by cab.manager@example.test)`. The
+schedule's token needs read access to `sysapproval_approver`. A denial needs no
+approver. Other approval
 values change nothing, and reading the same approvals again records nothing new.
 Catalog requested items (`sc_req_item`) and requests (`sc_request`) decide the
 requests intake opened from them the same way (P13-L2), each schedule's read on its

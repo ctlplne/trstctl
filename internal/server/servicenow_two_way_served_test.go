@@ -32,9 +32,30 @@ type p13ServiceNow struct {
 	approvals map[string]string // change sys_id -> approval
 	numbers   map[string]string // change sys_id -> number
 	subjects  map[string]string // change sys_id -> mapped subject (profile is always tls-server)
-	incidents []map[string]string
-	patches   int
-	statusGET int
+	// approvers and requesters: change sys_id -> people. A change with no
+	// entry in approvers was approved by the change manager (C0480).
+	approvers  map[string][]string
+	requesters map[string]string
+	incidents  []map[string]string
+	patches    int
+	statusGET  int
+}
+
+// standInApproverRows answers a sysapproval_approver read: one approved row
+// per approver of each asked ticket.
+func standInApproverRows(query string, approvers map[string][]string) []map[string]string {
+	ids := strings.Split(strings.TrimSuffix(strings.TrimPrefix(query, "sysapprovalIN"), "^state=approved"), ",")
+	rows := []map[string]string{}
+	for _, id := range ids {
+		people, ok := approvers[id]
+		if !ok {
+			people = []string{"cab.manager@example.test"}
+		}
+		for _, person := range people {
+			rows = append(rows, map[string]string{"sysapproval": id, "approver.user_name": strings.Split(person, "@")[0], "approver.email": person})
+		}
+	}
+	return rows
 }
 
 func (s *p13ServiceNow) handler(t *testing.T) http.Handler {
@@ -54,10 +75,15 @@ func (s *p13ServiceNow) handler(t *testing.T) http.Handler {
 					if subject, ok := s.subjects[id]; ok {
 						row["u_subject"], row["u_profile"] = subject, "tls-server"
 					}
+					if who, ok := s.requesters[id]; ok {
+						row["requested_by.email"], row["opened_by.email"] = who, who
+					}
 					rows = append(rows, row)
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": rows})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/now/table/sysapproval_approver":
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": standInApproverRows(r.URL.Query().Get("sysparm_query"), s.approvers)})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/now/table/incident":
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -163,7 +189,7 @@ func TestServedServiceNowChangeApprovalDecidesTheRequestOnceP13(t *testing.T) {
 	sn.mu.Unlock()
 	channel := readApprovals()
 	approved, denied := request("a1b2c3"), request("d4e5f6")
-	if approved.Status != "approved" || approved.DecidedBy != "servicenow:change_request:CHG0030001" ||
+	if approved.Status != "approved" || approved.DecidedBy != "servicenow:change_request:CHG0030001 (approved by cab.manager@example.test)" ||
 		!strings.Contains(approved.DecisionReason, "CHG0030001 was approved in ServiceNow") {
 		t.Fatalf("approved change = %+v", approved)
 	}
@@ -192,7 +218,7 @@ func TestServedServiceNowChangeApprovalDecidesTheRequestOnceP13(t *testing.T) {
 		t.Fatalf("the replay changed the decision: %+v", again)
 	}
 	if recorded, err := h.srv.orch.DecideIssuanceRequestFromTicket(ctx, h.tenant, approved.ID, "approved",
-		"servicenow:change_request:CHG0030001", "again"); err != nil || recorded {
+		"servicenow:change_request:CHG0030001", "again", [][]string{{"cab.manager@example.test"}}); err != nil || recorded {
 		t.Fatalf("deciding the approved change again recorded=%v err=%v", recorded, err)
 	}
 	if _, found, err := h.log.EventByID(ctx, orchestrator.TicketDecisionEventID(h.tenant, approved.ID)); err != nil || !found {

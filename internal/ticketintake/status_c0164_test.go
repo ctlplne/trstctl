@@ -16,7 +16,7 @@ func TestC0164StatusReadCarriesMappedSubjectAndProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(endpoint)
-	if got := u.Query().Get("sysparm_fields"); got != "sys_id,number,approval,state,u_subject,u_profile" {
+	if got := u.Query().Get("sysparm_fields"); got != "sys_id,number,approval,state,opened_by.user_name,opened_by.email,requested_by.user_name,requested_by.email,u_subject,u_profile" {
 		t.Fatalf("sysparm_fields = %q", got)
 	}
 	got, err := ParseStatusPage(strings.NewReader(`{"result":[

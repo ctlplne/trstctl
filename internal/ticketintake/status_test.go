@@ -28,7 +28,7 @@ func TestStatusEndpointReadsOnlyTheNamedChangeRequestsP13(t *testing.T) {
 	}
 	q := u.Query()
 	if u.Path != "/api/now/table/change_request" || q.Get("sysparm_query") != "sys_idINa1b2c3,d4e5f6" ||
-		q.Get("sysparm_fields") != "sys_id,number,approval,state" || q.Get("sysparm_limit") != "2" {
+		!strings.HasPrefix(q.Get("sysparm_fields"), "sys_id,number,approval,state,opened_by.") || q.Get("sysparm_limit") != "2" {
 		t.Fatalf("endpoint = %s", endpoint)
 	}
 	for name, mutate := range map[string]func(*StatusIntent){

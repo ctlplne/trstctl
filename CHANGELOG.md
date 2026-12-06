@@ -1,6 +1,31 @@
 ## [Unreleased]
 
 ### Added
+- Composite ML-DSA (RFC 10073) is the default hybrid: an ML-DSA key joined to an
+  ECDSA or Ed25519 key, valid only if both signatures verify. Six combinations are
+  built in and checked against the RFC's test vectors. `trstctl-cli certificates
+  new-request` creates the key and its PKCS#10 request on the requester's machine
+  (the key never leaves it), the ML-DSA leaf signers issue for a composite request,
+  agents generate composite host keys, and inventory, CBOM and migration plans read
+  composite certificates as hybrid. TLS stacks cannot serve composite keys yet, so
+  TLS endpoint bindings, the ACME hybrid leaf and SPIFFE hybrid SVIDs keep the
+  earlier hybrid form, which stays until 1.0. Refused in a FIPS build.
+- Managed keys in an HSM or cloud KMS can be ML-DSA keys (ML-DSA-44/65/87), generated
+  and used inside the provider: AWS KMS, Google Cloud KMS, and any PKCS #11 3.2 token.
+  The isolated signer signs whole messages for them (ML-DSA takes no pre-hash); a
+  message past a service's size cap is signed through the FIPS 204 message
+  representative, computed from the public key, with the same signature as a result.
+  New keys pass a whole-message custody proof before use. Azure Key Vault, TPM 2.0 and
+  YubiHSM 2 have no ML-DSA key type and are refused with the reason. The PKCS #11 path
+  is proven against a real 3.2 software token; the cloud paths against doubles that
+  enforce the documented request rules. Refused in a FIPS build.
+- ML-KEM-768 and ML-KEM-1024 now run on the Go standard library, inside the Go
+  Cryptographic Module the FIPS build pins, so a FIPS build keeps them: key
+  generation, encapsulation and decapsulation. New keys are held as the 64-byte
+  FIPS 203 seed. A key an earlier build sealed in expanded form still opens outside
+  FIPS and is refused under it; rotate it to bring it into the module. ML-KEM-512,
+  ML-DSA and SLH-DSA stay outside the module and stay refused in a FIPS build.
+  `compliance` FIPS posture lists the two ML-KEM sets as approved.
 - Network discovery can also find MCP servers on its targets (P7's network probe): a
   `network` source with `"mcp": true` (the console's **MCP servers** section) sends each
   target the MCP initialize request, never a credential, over HTTPS (or HTTPS then
@@ -3771,6 +3796,21 @@
 
 ### Security
 
+- **A ServiceNow approval needs a named, independent approver (C0480).** A change, requested item or request approved in ServiceNow used to approve the trstctl request under the ticket's own name, so the requester-is-not-approver rule could never refuse. The relay now also reads who approved the ticket (`sysapproval_approver`) and who opened and asked for it. An approver who is the ticket's opener or requester, or the trstctl request's requester, is not counted; with none left the request stays waiting. The decision records the approvers counted. The schedule's token needs read access to `sysapproval_approver`, and relays must be upgraded with the control plane: an older relay reports no approver, so its approvals wait.
+- A PCAS KEM re-wrap now moves an epoch's data-key envelopes one bounded page at a
+  time (256), reading no ciphertext to find the ones an earlier attempt already moved,
+  so a stage never holds the whole inventory in memory. The stage receipt still counts
+  every envelope. (N0277)
+- XREC divergence-witness proofs bind each bracketing key to its leaf (N0236,
+  N0050). A leaf is now `H(0x00 || "xrec/leaf/v2" || len(key) || key ||
+  H(record))`, and an absence proof's bracket carries the neighbor's record hash
+  (`record_hash`) in place of a bare leaf hash, so the verifier recomputes the
+  leaf from the key shown. A bracket relabeled with another key, or a tree node
+  offered as a leaf, no longer verifies. This changes every XREC Merkle root and
+  the witness proof wire format: digests and witnesses made by earlier builds do
+  not verify on this one. Finish any open authority quarantine before upgrading;
+  the next reconcile round signs fresh digests.
+- **Erased-subject references are keyed per tenant (N0220, N0187).** A subject reference (`subject_ref`) and the `erased:` placeholder cut from it were an unkeyed SHA-256 of the tenant ID and the subject, so anyone holding one and a list of candidate subjects could confirm a guess. They are now an HMAC under a per-tenant key derived from a random value in the tenant's database row and the deployment key file. A database backup or an event-log export alone no longer confirms a guess, and offboarding a tenant destroys its key. Code-signing idempotency-key digests use the same key. Tenants that exist before the upgrade keep their unkeyed references so stored data keeps matching; tenants registered afterwards are keyed. The new `tenant_privacy_ref_keys` table is part of the PostgreSQL backup and must be restored with it.
 - **PCAS recovery needs a root pinned on the signer host (C0514).** The isolated signer used to check a recovery authorization against the trust root named in the request, so whoever could talk to the signer as the control plane could name a root of their own. The signer now mints a recovery record only under a root listed in `pcas-recovery-roots.json` in its custody directory, a file the signer's operator writes and the control plane cannot. **Upgrade step:** copy each recovery root's public `keygen` document into that file before the next recovery (`docs/runbooks/pcas-operations.md`). Without it, recovery requests fail with "not pinned in the signer custody directory".
 - **The signer seals CA keys under its own key-encryption key, which the
   control plane cannot read (C0032).** Before, the chart and the Compose

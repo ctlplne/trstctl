@@ -187,7 +187,7 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 			}
 			if !ticket.MatchesIntake(request.Subject, request.Profile) {
 				if _, err := a.orch.DecideIssuanceRequestFromTicket(ctx, tenantID, request.ID, issuancerequest.StateDenied,
-					"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" changed after intake; raise a new ticket"); err != nil {
+					"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" changed after intake; raise a new ticket", nil); err != nil {
 					return err
 				}
 				continue
@@ -196,12 +196,16 @@ func (a *agentService) recordTicketStatus(ctx context.Context, tenantID string, 
 		// P13-L2: a catalog requested item or request decides as a change does,
 		// attributed to its own table and number.
 		if _, err := a.orch.DecideIssuanceRequestFromTicket(ctx, tenantID, request.ID, to,
-			"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" was "+verb+" in ServiceNow"); err != nil {
+			"servicenow:"+intent.SNTable+":"+number, ticketintake.StatusTicketNoun(intent.SNTable)+" "+number+" was "+verb+" in ServiceNow",
+			ticket.IndependentApprovers()); err != nil {
 			if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
-				// C0480: one ticket's separation-of-duties refusal must not stall
-				// the other tickets in the same status report.
+				// C0480: an approval counts only with an approver who is neither
+				// the ticket's opener or requester nor this request's requester.
+				// Without one the request waits, and one ticket's refusal must
+				// not stall the other tickets in the same status report.
 				if a.logger != nil {
-					a.logger.Warn("ticket status: request left waiting, requester cannot decide", slog.String("tenant_id", tenantID), slog.String("request_id", request.ID))
+					a.logger.Warn("ticket status: request left waiting, the ticket names no independent approver",
+						slog.String("tenant_id", tenantID), slog.String("request_id", request.ID), slog.String("ticket", number))
 				}
 				continue
 			}

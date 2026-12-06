@@ -44,6 +44,11 @@ func TestReviewV2C2L2CertsWriteSourceDecidesAnotherSourcesRequest(t *testing.T) 
 	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.Method == http.MethodGet && r.URL.Path == "/api/now/table/sysapproval_approver" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": standInApproverRows(r.URL.Query().Get("sysparm_query"), nil)})
+			return
+		}
 		if r.Method != http.MethodGet || r.URL.Path != "/api/now/table/change_request" {
 			http.NotFound(w, r)
 			return

@@ -72,6 +72,36 @@ func runTicketStatus(ctx context.Context, ch Channel, client *http.Client, job J
 		report(ctx, ch, job, OutcomeFailed, "ticket status response could not be parsed")
 		return false
 	}
+	// C0480: an approval counts only with the people who gave it, so read the
+	// approved approval rows of the tickets reported as approved.
+	if refs := ticketintake.ApprovedRefs(tickets); len(refs) != 0 {
+		approvers, err := ticketintake.ApproverEndpoint(intent, refs)
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "ticket approver endpoint is not usable")
+			return false
+		}
+		approverReq, err := http.NewRequestWithContext(ctx, http.MethodGet, approvers, nil)
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "ticket approver request could not be built")
+			return false
+		}
+		approverReq.Header.Set("Authorization", secrettext.Prefixed("Bearer ", token))
+		approverReq.Header.Set("Accept", "application/json")
+		approverResp, err := client.Do(approverReq)
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "ticket approver read failed from this relay's vantage")
+			return false
+		}
+		defer func() { _ = approverResp.Body.Close() }()
+		if approverResp.StatusCode < 200 || approverResp.StatusCode > 299 {
+			report(ctx, ch, job, OutcomeFailed, fmt.Sprintf("ticket approver read failed with status %d", approverResp.StatusCode))
+			return false
+		}
+		if tickets, err = ticketintake.ParseApproverPage(io.LimitReader(approverResp.Body, maxCMDBResponseBytes), intent, tickets); err != nil {
+			report(ctx, ch, job, OutcomeFailed, "ticket approver response could not be parsed")
+			return false
+		}
+	}
 	detail, err := json.Marshal(ticketintake.StatusReport{Schedule: ticketintake.ScheduleName(intent.Schedule),
 		StatusID: intent.StatusID, ObservedAt: time.Now().UTC(), Tickets: tickets})
 	if err != nil {
