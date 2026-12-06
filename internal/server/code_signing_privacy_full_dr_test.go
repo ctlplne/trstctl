@@ -241,7 +241,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	}
 
 	subjectOperationID := projections.LegacyCodeSigningOperationID(tenantID, subjectKey)
-	subjectResourceID := store.CodeSigningApprovalResourceID(subjectRequestHash, subjectKey)
+	subjectResourceID := store.CodeSigningApprovalResourceID(tenantID, subjectRequestHash, subjectKey)
 	subjectUse := appendCodeSigningPrivacyFullDRApproval(
 		t, ctx, h.store, sourceLog, projector, tenantID, subject,
 		subjectRequestID, subjectDecisionID, "sha256:"+strings.Repeat("c", 64),
@@ -282,7 +282,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	if _, created, err := h.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: tenantID, TargetKind: store.ApprovedTargetCodeSigningCommand,
 		CommandKey:     subjectOperationID,
-		RequestBinding: projections.CodeSigningRequestBinding(subjectRequestHash, subjectKey),
+		RequestBinding: projections.CodeSigningRequestBinding(tenantID, subjectRequestHash, subjectKey),
 		EventID:        subjectEvent.ID, EventType: subjectEvent.Type,
 		SchemaVersion: subjectEvent.SchemaVersion, EventTime: subjectEvent.Time,
 		Actor: subjectEvent.Actor, Payload: subjectEvent.Data, SemanticDigest: subjectHistorical,
@@ -297,7 +297,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	}
 
 	fencedOperationID := projections.LegacyCodeSigningOperationID(tenantID, fencedKey)
-	fencedResourceID := store.CodeSigningApprovalResourceID(fencedRequestHash, fencedKey)
+	fencedResourceID := store.CodeSigningApprovalResourceID(tenantID, fencedRequestHash, fencedKey)
 	fencedUse := appendCodeSigningPrivacyFullDRApproval(
 		t, ctx, h.store, sourceLog, projector, tenantID, subject,
 		fencedRequestID, fencedDecisionID, "sha256:"+strings.Repeat("d", 64),
@@ -337,7 +337,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	if _, created, err := h.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: tenantID, TargetKind: store.ApprovedTargetCodeSigningCommand,
 		CommandKey:     fencedOperationID,
-		RequestBinding: projections.CodeSigningRequestBinding(fencedRequestHash, fencedKey),
+		RequestBinding: projections.CodeSigningRequestBinding(tenantID, fencedRequestHash, fencedKey),
 		EventID:        fencedEvent.ID, EventType: fencedEvent.Type,
 		SchemaVersion: fencedEvent.SchemaVersion, EventTime: fencedEvent.Time,
 		Actor: fencedEvent.Actor, Payload: fencedEvent.Data, SemanticDigest: fencedHistorical,
@@ -496,7 +496,7 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 		ctx, tenantID, subjectOperationID,
 	)
 	if err != nil || !found ||
-		warmSubjectOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(subjectOperationID, subjectKey) ||
+		warmSubjectOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(tenantID, subjectOperationID, subjectKey) ||
 		warmSubjectOperation.SemanticDigest != subjectCanonical {
 		t.Fatalf("coordinated privacy SQL code-signing operation = found %t op=%+v err=%v",
 			found, warmSubjectOperation, err)
@@ -510,8 +510,8 @@ func TestLegacyApprovedCodeSigningPrivacyFullBackupRestoreConverges(t *testing.T
 	if err := json.Unmarshal(canonicalSubjectEvent.Data, &canonicalSubjectPayload); err != nil {
 		t.Fatal(err)
 	}
-	wantSubjectKey := store.LegacyCodeSigningStorageKey(subjectOperationID, subjectKey)
-	wantFencedKey := store.LegacyCodeSigningStorageKey(fencedOperationID, fencedKey)
+	wantSubjectKey := store.LegacyCodeSigningStorageKey(tenantID, subjectOperationID, subjectKey)
+	wantFencedKey := store.LegacyCodeSigningStorageKey(tenantID, fencedOperationID, fencedKey)
 	if canonicalSubjectPayload.IdempotencyKey != wantSubjectKey {
 		t.Fatalf("rewritten subject-key identity=%q, want %q", canonicalSubjectPayload.IdempotencyKey, wantSubjectKey)
 	}

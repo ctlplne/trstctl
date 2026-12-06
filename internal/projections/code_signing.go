@@ -107,9 +107,9 @@ func CodeSigningApprovalEventID(tenantID, operationID string) string {
 // CodeSigningRequestBinding is the privacy-safe first-command key. It binds the
 // complete plaintext command digest and the caller's raw idempotency key without
 // persisting either plaintext personal data or a reusable raw key.
-func CodeSigningRequestBinding(requestHash, idempotencyKey string) string {
+func CodeSigningRequestBinding(tenantID, requestHash, idempotencyKey string) string {
 	binding, _ := CodeSigningRequestBindingFromRef(
-		requestHash, store.CodeSigningIdempotencyKeyRef(idempotencyKey),
+		requestHash, store.CodeSigningIdempotencyKeyRef(tenantID, idempotencyKey),
 	)
 	return binding
 }
@@ -140,7 +140,7 @@ func CodeSigningCommandSemanticDigest(event events.Event, payload CodeSigningCom
 		keyDigest := ""
 		switch {
 		case LegacyCodeSigningOperationID(event.TenantID, payload.IdempotencyKey) == payload.OperationID:
-			keyDigest = store.CodeSigningIdempotencyKeyDigest(payload.IdempotencyKey)
+			keyDigest = store.CodeSigningIdempotencyKeyDigest(event.TenantID, payload.IdempotencyKey)
 		default:
 			var ok bool
 			keyDigest, ok = store.LegacyCodeSigningStorageKeyDigest(payload.IdempotencyKey, payload.OperationID)
@@ -352,8 +352,8 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 			}
 		} else if LegacyCodeSigningOperationID(event.TenantID, payload.IdempotencyKey) == payload.OperationID {
 			legacyRawKey = true
-			expectedResourceID = store.CodeSigningApprovalResourceID(payload.RequestHash, payload.IdempotencyKey)
-			storedIdempotencyKey = store.LegacyCodeSigningStorageKey(payload.OperationID, payload.IdempotencyKey)
+			expectedResourceID = store.CodeSigningApprovalResourceID(event.TenantID, payload.RequestHash, payload.IdempotencyKey)
+			storedIdempotencyKey = store.LegacyCodeSigningStorageKey(event.TenantID, payload.OperationID, payload.IdempotencyKey)
 		} else if store.IsLegacyCodeSigningStorageKey(payload.IdempotencyKey, payload.OperationID) {
 			// Privacy erasure may replace a subject-bearing v1/v2 API key only
 			// with the exact historical operation-bound storage identity. The

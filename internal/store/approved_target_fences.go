@@ -499,7 +499,7 @@ func decodeLegacyApprovedCodeSigningFenceBasis(
 	keyDigest := ""
 	switch {
 	case LegacyCodeSigningOperationID(in.TenantID, command.IdempotencyKey) == command.OperationID:
-		keyDigest = CodeSigningIdempotencyKeyDigest(command.IdempotencyKey)
+		keyDigest = CodeSigningIdempotencyKeyDigest(in.TenantID, command.IdempotencyKey)
 	default:
 		var ok bool
 		keyDigest, ok = LegacyCodeSigningStorageKeyDigest(

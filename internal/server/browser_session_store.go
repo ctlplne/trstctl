@@ -9,6 +9,7 @@ import (
 
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -144,7 +145,8 @@ func (s postgresBrowserSessionStore) Touch(ctx context.Context, tenantID, id str
 }
 
 func browserSessionSubjectHash(tenantID, subject string) string {
-	return crypto.SHA256Hex([]byte(tenantID + "\x00" + subject))
+	// The same reference the projection revokes sessions by (N0220).
+	return privacyref.SubjectRef(tenantID, subject)
 }
 
 func oidcProviderHash(issuer, clientID string) string {

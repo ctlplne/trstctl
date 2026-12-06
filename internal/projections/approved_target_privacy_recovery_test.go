@@ -40,7 +40,7 @@ func TestApprovedCodeSigningFenceProjectsAfterAuthorizedHistoryPrivacyRewrite(t 
 		decisionID     = "77100000-0000-4000-8000-000000000902"
 	)
 	requestHash := crypto.SHA256Hex([]byte("exact sealed code-signing command"))
-	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
+	resourceID := store.CodeSigningApprovalResourceID(tenantA, requestHash, idempotencyKey)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: tenantA, IntentDigest: "sha256:" + strings.Repeat("a", 64),
@@ -72,8 +72,8 @@ func TestApprovedCodeSigningFenceProjectsAfterAuthorizedHistoryPrivacyRewrite(t 
 		t.Fatal(err)
 	}
 	operationID := projections.CodeSigningOperationID(tenantA, idempotencyKey)
-	keyRef := store.CodeSigningIdempotencyKeyRef(idempotencyKey)
-	requestBinding := projections.CodeSigningRequestBinding(requestHash, idempotencyKey)
+	keyRef := store.CodeSigningIdempotencyKeyRef(tenantA, idempotencyKey)
+	requestBinding := projections.CodeSigningRequestBinding(tenantA, requestHash, idempotencyKey)
 	payload := projections.CodeSigningCommanded{
 		OperationID: operationID, IdempotencyKeyRef: keyRef, RequestBinding: requestBinding,
 		Mode: "key", RequestHash: requestHash,

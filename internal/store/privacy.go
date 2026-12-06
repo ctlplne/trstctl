@@ -984,8 +984,8 @@ func pseudonymizeLegacyCodeSigningOperationKeysTx(
 				LegacyCodeSigningOperationID(tenantID, item.idempotencyKey) != operationID {
 				return fmt.Errorf("%w: selected code-signing operation is not a legacy raw-key row", ErrIdempotencyConflict)
 			}
-			keyDigest = CodeSigningIdempotencyKeyDigest(item.idempotencyKey)
-			mapped = LegacyCodeSigningStorageKey(operationID, item.idempotencyKey)
+			keyDigest = CodeSigningIdempotencyKeyDigest(tenantID, item.idempotencyKey)
+			mapped = LegacyCodeSigningStorageKey(tenantID, operationID, item.idempotencyKey)
 		}
 		semanticDigest := item.semanticDigest
 		switch {

@@ -798,7 +798,7 @@ func TestPreparePrivacySubjectErasureSnapshotsAuthorityAndRewritesRecoveryFences
 	}
 	legacyOperation, found, err := st.CodeSigningOperationByID(ctx, tenantA, legacyCodeSigningOperationID)
 	if err != nil || !found ||
-		legacyOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(legacyCodeSigningOperationID, legacyCodeSigningKey) ||
+		legacyOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(tenantA, legacyCodeSigningOperationID, legacyCodeSigningKey) ||
 		strings.Contains(legacyOperation.IdempotencyKey, subject) {
 		t.Fatalf("warm legacy code-signing privacy mapping = found %t op=%+v err=%v", found, legacyOperation, err)
 	}
@@ -891,7 +891,7 @@ func TestPreparePrivacySubjectErasureSnapshotsAuthorityAndRewritesRecoveryFences
 		t.Fatalf("projected event did not atomically retire preparation: %v", err)
 	}
 	legacyOperation, found, err = st.CodeSigningOperationByID(ctx, tenantA, legacyCodeSigningOperationID)
-	if err != nil || !found || legacyOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(legacyCodeSigningOperationID, legacyCodeSigningKey) {
+	if err != nil || !found || legacyOperation.IdempotencyKey != store.LegacyCodeSigningStorageKey(tenantA, legacyCodeSigningOperationID, legacyCodeSigningKey) {
 		t.Fatalf("completed privacy projection changed legacy mapping = found %t op=%+v err=%v", found, legacyOperation, err)
 	}
 	if err := st.AdvanceProjectionCheckpoint(ctx, op.EventSequence); err != nil {
@@ -907,7 +907,7 @@ func TestPreparePrivacySubjectErasureSnapshotsAuthorityAndRewritesRecoveryFences
 	}
 	if bytes.Contains(snapshotPayload, []byte(subject)) ||
 		bytes.Contains(snapshotPayload, []byte(legacyCodeSigningKey)) ||
-		!bytes.Contains(snapshotPayload, []byte(store.LegacyCodeSigningStorageKey(legacyCodeSigningOperationID, legacyCodeSigningKey))) {
+		!bytes.Contains(snapshotPayload, []byte(store.LegacyCodeSigningStorageKey(tenantA, legacyCodeSigningOperationID, legacyCodeSigningKey))) {
 		t.Fatalf("snapshot did not converge on legacy privacy mapping: %s", snapshotPayload)
 	}
 }
@@ -927,7 +927,7 @@ func TestLegacyApprovedCodeSigningPrivacySemanticConvergesHotSnapshotRedeliveryA
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: tenantA, IntentDigest: "sha256:" + strings.Repeat("c", 64),
 		ResourceKind: "code_signing",
-		ResourceID:   store.CodeSigningApprovalResourceID(requestHash, idempotencyKey),
+		ResourceID:   store.CodeSigningApprovalResourceID(tenantA, requestHash, idempotencyKey),
 		ResourceName: "release-key", Action: "sign", Requester: "release-bot",
 		RequiredApprovals: 1, CreatedAt: operationApprovalBaseTime,
 		ExpiresAt: operationApprovalBaseTime.Add(time.Hour),
@@ -1016,7 +1016,7 @@ func TestLegacyApprovedCodeSigningPrivacySemanticConvergesHotSnapshotRedeliveryA
 	if err := json.Unmarshal(rewrittenData, &rewrittenPayload); err != nil {
 		t.Fatal(err)
 	}
-	if rewrittenPayload.IdempotencyKey != store.LegacyCodeSigningStorageKey(operationID, idempotencyKey) {
+	if rewrittenPayload.IdempotencyKey != store.LegacyCodeSigningStorageKey(tenantA, operationID, idempotencyKey) {
 		t.Fatalf("rewritten key = %q", rewrittenPayload.IdempotencyKey)
 	}
 	rewrittenSemantic, err := projections.CodeSigningCommandSemanticDigest(rewrittenEvent, rewrittenPayload)
@@ -1136,7 +1136,7 @@ func TestPreparePrivacySubjectErasurePreservesLegacyCodeSigningFenceWithMappedKe
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: tenantA, IntentDigest: "sha256:" + strings.Repeat("b", 64),
 		ResourceKind: "code_signing",
-		ResourceID:   store.CodeSigningApprovalResourceID(requestHash, idempotencyKey),
+		ResourceID:   store.CodeSigningApprovalResourceID(tenantA, requestHash, idempotencyKey),
 		ResourceName: "release-key", Action: "sign", Requester: "release-bot",
 		RequiredApprovals: 1, CreatedAt: operationApprovalBaseTime,
 		ExpiresAt: operationApprovalBaseTime.Add(time.Hour),
@@ -1180,7 +1180,7 @@ func TestPreparePrivacySubjectErasurePreservesLegacyCodeSigningFenceWithMappedKe
 	}
 	fence, created, err := st.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: tenantA, TargetKind: store.ApprovedTargetCodeSigningCommand,
-		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
+		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(tenantA, requestHash, idempotencyKey),
 		EventID: event.ID, EventType: event.Type, SchemaVersion: event.SchemaVersion,
 		EventTime: event.Time, Payload: event.Data, SemanticDigest: semantic,
 	}, use)
@@ -1212,7 +1212,7 @@ func TestPreparePrivacySubjectErasurePreservesLegacyCodeSigningFenceWithMappedKe
 		event.Data, tenantA, subject, event.Type, event.SchemaVersion,
 	)
 	if err != nil || !changed || bytes.Contains(rewritten, []byte(idempotencyKey)) ||
-		!bytes.Contains(rewritten, []byte(store.LegacyCodeSigningStorageKey(operationID, idempotencyKey))) {
+		!bytes.Contains(rewritten, []byte(store.LegacyCodeSigningStorageKey(tenantA, operationID, idempotencyKey))) {
 		t.Fatalf("legacy event privacy mapping changed=%t err=%v payload=%s", changed, err, rewritten)
 	}
 	rewrittenEvent := event

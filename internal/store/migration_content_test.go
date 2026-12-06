@@ -1166,6 +1166,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	565: true, // TestMigrationDataContentBackfills/0565_notification_channel_endpoint_starts_clear
 	563: true, // TestMigrationDataContentBackfills/0563_attester_trust_commands_start_without_tombstone
 	562: true, // TestMigrationDataContentBackfills/0562_provider_breakglass_grants_start_without_recorded_policy
+	569: true, // TestMigrationDataContentBackfills/0569_existing_tenants_keep_unkeyed_privacy_references
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2615,6 +2616,7 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0565_notification_channel_endpoint_starts_clear", testMigration0565NotificationChannelEndpointStartsClear)
 	t.Run("0563_attester_trust_commands_start_without_tombstone", testMigration0563AttesterTrustCommandsStartWithoutTombstone)
 	t.Run("0562_provider_breakglass_grants_start_without_recorded_policy", testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy)
+	t.Run("0569_existing_tenants_keep_unkeyed_privacy_references", testMigration0569ExistingTenantsKeepUnkeyedPrivacyReferences)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -4160,6 +4162,41 @@ func testMigration0559ProviderBreakglassApproverEmailStartsEmpty(t *testing.T) {
 			}
 			if rows != want || !empty {
 				t.Fatalf("0559 invented approver e-mails: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+// N0220: a tenant that exists when 0569 runs is marked scheme 1 (unkeyed, no
+// salt), so the references already in its rows and events keep matching. The
+// migration invents no key for it and leaves the tenants themselves untouched.
+func testMigration0569ExistingTenantsKeepUnkeyedPrivacyReferences(t *testing.T) {
+	const stable = `SELECT tenant_id::text, name FROM tenants ORDER BY tenant_id`
+	runPopulatedDefaultMigrationHarness(t, 569, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO tenants (tenant_id, name) VALUES ($1, $2)
+					ON CONFLICT (tenant_id) DO NOTHING`, tenantID, fmt.Sprintf("pre-0569-tenant-%d", i+1)); err != nil {
+					t.Fatalf("seed pre-0569 tenant %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var unkeyed bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), COALESCE(bool_and(scheme = 1 AND octet_length(salt) = 0), false)
+				FROM tenant_privacy_ref_keys`).Scan(&rows, &unkeyed); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !unkeyed {
+				t.Fatalf("0569 marked %d of %d existing tenants, all unkeyed = %t", rows, want, unkeyed)
+			}
+			var missing int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM tenants t
+				WHERE NOT EXISTS (SELECT 1 FROM tenant_privacy_ref_keys k WHERE k.tenant_id = t.tenant_id)`).Scan(&missing); err != nil {
+				t.Fatal(err)
+			}
+			if missing != 0 {
+				t.Fatalf("0569 left %d existing tenants without a scheme row", missing)
 			}
 		})
 }

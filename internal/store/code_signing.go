@@ -75,15 +75,15 @@ type CodeSigningOperation struct {
 // API mutation key. V3 rows carry this reference; v1/v2 rows converge on an
 // operation-bound legacy storage identity so neither representation serves the
 // raw mutation key after projection or privacy erasure.
-func CodeSigningIdempotencyKeyDigest(idempotencyKey string) string {
-	return codesigningref.IdempotencyKeyDigest(idempotencyKey)
+func CodeSigningIdempotencyKeyDigest(tenantID, idempotencyKey string) string {
+	return codesigningref.IdempotencyKeyDigest(tenantID, idempotencyKey)
 }
 
 // CodeSigningIdempotencyKeyRef is the non-reversible v3 event/read-model key.
 // The prefix makes the stored representation self-describing; the digest remains
 // domain-separated from every other SHA-256 use in the product.
-func CodeSigningIdempotencyKeyRef(idempotencyKey string) string {
-	return codeSigningIdempotencyKeyRefPrefix + CodeSigningIdempotencyKeyDigest(idempotencyKey)
+func CodeSigningIdempotencyKeyRef(tenantID, idempotencyKey string) string {
+	return codeSigningIdempotencyKeyRefPrefix + CodeSigningIdempotencyKeyDigest(tenantID, idempotencyKey)
 }
 
 func codeSigningIdempotencyKeyRefDigest(ref string) (string, bool) {
@@ -112,7 +112,7 @@ func IsCodeSigningIdempotencyKeyRef(ref string) bool {
 // reference. A raw key appears only transiently while this function computes the
 // reference; it never needs to enter event history or a rebuilt read model.
 func CodeSigningOperationID(tenantID, idempotencyKey string) string {
-	return CodeSigningOperationIDFromRef(tenantID, CodeSigningIdempotencyKeyRef(idempotencyKey))
+	return CodeSigningOperationIDFromRef(tenantID, CodeSigningIdempotencyKeyRef(tenantID, idempotencyKey))
 }
 
 // CodeSigningOperationIDFromRef repeats the v3 projector derivation.
@@ -131,8 +131,8 @@ func LegacyCodeSigningOperationID(tenantID, idempotencyKey string) string {
 // LegacyCodeSigningStorageKey is the non-PII SQL/history representation for a
 // schema-v1/v2 operation. Its operation ID stays byte-identical to historical
 // releases, but the raw API key no longer needs to survive in a rebuilt row.
-func LegacyCodeSigningStorageKey(operationID, idempotencyKey string) string {
-	return codesigningref.LegacyStorageKeyForRaw(operationID, idempotencyKey)
+func LegacyCodeSigningStorageKey(tenantID, operationID, idempotencyKey string) string {
+	return codesigningref.LegacyStorageKeyForRaw(tenantID, operationID, idempotencyKey)
 }
 
 // IsLegacyCodeSigningStorageKey proves that value belongs to this exact legacy
@@ -150,8 +150,8 @@ func LegacyCodeSigningStorageKeyDigest(value, operationID string) (string, bool)
 // CodeSigningApprovalResourceID names exactly one command and one mutation-key
 // attempt. A same-key retry therefore finds the same request, while a fresh key
 // creates fresh, single-use authority even for byte-identical artifact input.
-func CodeSigningApprovalResourceID(requestHash, idempotencyKey string) string {
-	keyDigest := CodeSigningIdempotencyKeyDigest(idempotencyKey)
+func CodeSigningApprovalResourceID(tenantID, requestHash, idempotencyKey string) string {
+	keyDigest := CodeSigningIdempotencyKeyDigest(tenantID, idempotencyKey)
 	return "codesign:" + crypto.SHA256Hex([]byte("trstctl:codesign-approval:v1\x00"+requestHash+"\x00"+keyDigest))
 }
 
@@ -188,7 +188,7 @@ func CodeSigningApprovalResourceIDForOperation(
 		return resourceID, nil
 	}
 	if LegacyCodeSigningOperationID(tenantID, storedIdempotencyKey) == operationID {
-		resourceID := CodeSigningApprovalResourceID(requestHash, storedIdempotencyKey)
+		resourceID := CodeSigningApprovalResourceID(tenantID, requestHash, storedIdempotencyKey)
 		if len(boundResourceIDs) == 1 && boundResourceIDs[0] != resourceID {
 			return "", fmt.Errorf("%w: legacy code-signing approval resource differs", ErrApprovalDrifted)
 		}
@@ -285,7 +285,7 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 
 func (s *Store) CodeSigningOperationByIdempotency(ctx context.Context, tenantID, key string) (CodeSigningOperation, bool, error) {
 	var op CodeSigningOperation
-	keyRef := CodeSigningIdempotencyKeyRef(key)
+	keyRef := CodeSigningIdempotencyKeyRef(tenantID, key)
 	operationID := CodeSigningOperationIDFromRef(tenantID, keyRef)
 	legacyOperationID := LegacyCodeSigningOperationID(tenantID, key)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -524,7 +524,7 @@ func normalizeLegacyCodeSigningProjectionKeyTx(ctx context.Context, tx pgx.Tx, o
 		return err
 	}
 	if LegacyCodeSigningOperationID(op.TenantID, existing) != op.OperationID ||
-		LegacyCodeSigningStorageKey(op.OperationID, existing) != op.IdempotencyKey {
+		LegacyCodeSigningStorageKey(op.TenantID, op.OperationID, existing) != op.IdempotencyKey {
 		return fmt.Errorf("%w: legacy code-signing projection key differs", ErrIdempotencyConflict)
 	}
 	tag, err := tx.Exec(ctx, `UPDATE code_signing_operations SET idempotency_key = $3
@@ -550,7 +550,7 @@ func normalizeCollidingLegacyCodeSigningKeyTx(ctx context.Context, tx pgx.Tx, op
 		return nil
 	}
 	legacyOperationID := LegacyCodeSigningOperationID(op.TenantID, op.IdempotencyKey)
-	mapped := LegacyCodeSigningStorageKey(legacyOperationID, op.IdempotencyKey)
+	mapped := LegacyCodeSigningStorageKey(op.TenantID, legacyOperationID, op.IdempotencyKey)
 	_, err := tx.Exec(ctx, `UPDATE code_signing_operations
 		SET idempotency_key = $4, updated_at = now()
 		WHERE tenant_id = $1 AND operation_id = $2 AND idempotency_key = $3`,

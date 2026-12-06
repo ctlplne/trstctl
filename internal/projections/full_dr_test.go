@@ -166,6 +166,13 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 		t.Fatalf("load source scheduled-rotation tick: %v", err)
 	}
 
+	// The tenant's erasure-reference key exists only in PostgreSQL (N0220): a
+	// restore that lost it would re-key the tenant and orphan every reference.
+	srcRefKey, err := src.EnsureTenantPrivacyRefKey(ctx, tenantA, bytes.Repeat([]byte{0x22}, store.PrivacyRefSaltSize))
+	if err != nil || srcRefKey.Scheme != store.PrivacyRefSchemeKeyed {
+		t.Fatalf("seed tenant erasure-reference key: %+v, %v", srcRefKey, err)
+	}
+
 	srcCounts := recoveredTableCounts(t, src)
 	var unseeded []string
 	for _, table := range backup.RecoveredFromPostgresBackup {
@@ -326,6 +333,10 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 	if err != nil || restoredCursor.AfterScheduleID != "00000000-0000-4000-8000-00000000a106" ||
 		restoredCursor.Generation != 500 || restoredCursor.LeaseToken != "" {
 		t.Fatalf("rotation scan cursor changed across full DR: %+v err=%v", restoredCursor, err)
+	}
+	restoredRefKey, err := dst.EnsureTenantPrivacyRefKey(ctx, tenantA, bytes.Repeat([]byte{0x33}, store.PrivacyRefSaltSize))
+	if err != nil || restoredRefKey.Scheme != srcRefKey.Scheme || !bytes.Equal(restoredRefKey.Salt, srcRefKey.Salt) {
+		t.Fatalf("tenant erasure-reference key changed across full DR: source=%+v restored=%+v err=%v", srcRefKey, restoredRefKey, err)
 	}
 	restoredTick, err := dst.GetSecretRotationScheduleTick(ctx, tenantA, "full-dr-idempotency")
 	if err != nil || restoredTick.IdempotencyKey != srcTick.IdempotencyKey ||

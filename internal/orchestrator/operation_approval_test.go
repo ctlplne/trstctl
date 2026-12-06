@@ -1499,7 +1499,7 @@ func TestCodeSigningColdRebuildKeepsConflictingApprovalUnconsumed(t *testing.T) 
 	ensureApproval := func(resourceName, requester, requestHash string) (store.OperationApprovalRequest, store.OperationApprovalUse) {
 		t.Helper()
 		request, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, orchestrator.OperationApprovalIntent{
-			ResourceKind: "code_signing", ResourceID: store.CodeSigningApprovalResourceID(requestHash, idempotencyKey),
+			ResourceKind: "code_signing", ResourceID: store.CodeSigningApprovalResourceID(tenantA, requestHash, idempotencyKey),
 			ResourceName: resourceName, Action: "sign", Requester: requester,
 			Reason: "one exact code-signing command", EvidenceRefs: []string{"request-sha256:" + requestHash},
 			RequiredApprovals: 1, TTL: time.Hour,

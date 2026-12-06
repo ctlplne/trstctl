@@ -76,7 +76,7 @@ func TestPseudonymizeLegacyCodeSigningKeyUsesOperationBoundMapping(t *testing.T)
 		t.Fatal(err)
 	}
 	if got.OperationID != operationID ||
-		got.IdempotencyKey != codesigningref.LegacyStorageKeyForRaw(operationID, "release/alice@example.com/42") ||
+		got.IdempotencyKey != codesigningref.LegacyStorageKeyForRaw(tenantID, operationID, "release/alice@example.com/42") ||
 		got.Approval.ResourceID != "codesign:"+strings.Repeat("b", 64) ||
 		len(got.Approval.EvidenceRefs) != 1 || got.Approval.EvidenceRefs[0] != "" {
 		t.Fatalf("legacy identity rewrite = %+v", got)

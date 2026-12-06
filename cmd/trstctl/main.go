@@ -39,12 +39,15 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/server"
 )
 
 func main() {
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
+	// Subject references need each tenant's key from the database (N0220).
+	privacyref.Strict()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

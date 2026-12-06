@@ -26,7 +26,7 @@ func TestLegacyCodeSigningPrivacyMappingRebuildsWithoutServingRawKey(t *testing.
 	}
 	const rawKey = "release/alice@example.com/legacy"
 	operationID := store.LegacyCodeSigningOperationID(tenantID, rawKey)
-	mappedKey := store.LegacyCodeSigningStorageKey(operationID, rawKey)
+	mappedKey := store.LegacyCodeSigningStorageKey(tenantID, operationID, rawKey)
 	payload := projections.CodeSigningCommanded{
 		OperationID: operationID, IdempotencyKey: mappedKey, Mode: "key",
 		RequestHash: strings.Repeat("a", 64), SealedCommand: []byte("tenant-sealed-legacy-command"),

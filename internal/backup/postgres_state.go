@@ -1381,6 +1381,9 @@ func postgresStateTables() []string {
 
 func postgresStateRestoreOrder() ([]string, error) {
 	parentFirst := []string{
+		// N0220: subject-reference key salts first. No foreign keys; every
+		// reference the recovered server computes needs its tenant's row back.
+		"tenant_privacy_ref_keys",
 		"api_tokens",
 		// Admission must remain denied after restore even when privacy retention
 		// removed the original poison event from the paired log artifact.

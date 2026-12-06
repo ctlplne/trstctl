@@ -348,7 +348,7 @@ func (s *servedCodeSigningService) submitAndWaitFenced(ctx context.Context, tena
 		}
 	}
 	if !found {
-		requestBinding := projections.CodeSigningRequestBinding(requestHash, idempotencyKey)
+		requestBinding := projections.CodeSigningRequestBinding(tenantID, requestHash, idempotencyKey)
 		fence, fenceErr := s.store.GetApprovedTargetFence(ctx, tenantID,
 			store.ApprovedTargetCodeSigningCommand, operationID)
 		if store.IsNotFound(fenceErr) {
@@ -377,7 +377,7 @@ func (s *servedCodeSigningService) submitAndWaitFenced(ctx context.Context, tena
 				return api.CodeSigningResponse{}, fmt.Errorf("codesign: seal command: %w", sealErr)
 			}
 			defer secret.Wipe(sealed)
-			keyRef := store.CodeSigningIdempotencyKeyRef(idempotencyKey)
+			keyRef := store.CodeSigningIdempotencyKeyRef(tenantID, idempotencyKey)
 			commanded := projections.CodeSigningCommanded{
 				OperationID: operationID, IdempotencyKeyRef: keyRef,
 				RequestBinding: requestBinding, Mode: command.Mode,
@@ -532,8 +532,8 @@ func (s *servedCodeSigningService) validateRetainedCodeSigningCommand(
 			return fmt.Errorf("%w: retained legacy code-signing key identity differs", store.ErrIdempotencyConflict)
 		}
 	} else {
-		keyRef := store.CodeSigningIdempotencyKeyRef(idempotencyKey)
-		requestBinding := projections.CodeSigningRequestBinding(requestHash, idempotencyKey)
+		keyRef := store.CodeSigningIdempotencyKeyRef(tenantID, idempotencyKey)
+		requestBinding := projections.CodeSigningRequestBinding(tenantID, requestHash, idempotencyKey)
 		if payload.IdempotencyKey != "" || payload.IdempotencyKeyRef != keyRef ||
 			payload.RequestBinding != requestBinding {
 			return fmt.Errorf("%w: retained privacy-safe code-signing request binding differs", store.ErrIdempotencyConflict)
@@ -560,7 +560,7 @@ func (s *servedCodeSigningService) validateRetainedCodeSigningApproval(
 	if use == nil || use.RequestID == "" || use.IntentDigest == "" || use.Requester == "" ||
 		use.RequiredApprovals <= 0 || use.FromState != "" || use.ToState != "" || use.TargetVersion != 0 ||
 		use.Issuance != nil || use.ResourceKind != "code_signing" || use.Action != "sign" ||
-		use.ResourceID != store.CodeSigningApprovalResourceID(payload.RequestHash, idempotencyKey) {
+		use.ResourceID != store.CodeSigningApprovalResourceID(retained.TenantID, payload.RequestHash, idempotencyKey) {
 		return fmt.Errorf("%w: retained code-signing capability identity differs", store.ErrApprovalDrifted)
 	}
 	request, err := s.store.GetOperationApproval(ctx, retained.TenantID, use.RequestID)
@@ -588,12 +588,12 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 	if !ok || !gate.CodeSigningApprovalRequired() {
 		return nil, nil
 	}
-	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
+	resourceID := store.CodeSigningApprovalResourceID(tenantID, requestHash, idempotencyKey)
 	resourceName := command.KeyID
 	if resourceName == "" {
 		resourceName = "keyless " + command.ArtifactType
 	}
-	keyDigest := store.CodeSigningIdempotencyKeyDigest(idempotencyKey)
+	keyDigest := store.CodeSigningIdempotencyKeyDigest(tenantID, idempotencyKey)
 	intent := api.ApprovalIntent{
 		TenantID: tenantID, ResourceKind: "code_signing", ResourceID: resourceID,
 		ResourceName: resourceName, Action: codeSigningApprovalAction, Requester: command.Principal,

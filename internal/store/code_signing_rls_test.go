@@ -60,7 +60,7 @@ func TestCodeSigningOperationIdentityDomainsSeparateLegacyRawKeyEqualToV3Referen
 		keyK        = "release-key-k"
 		requestHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	)
-	keyJ := store.CodeSigningIdempotencyKeyRef(keyK)
+	keyJ := store.CodeSigningIdempotencyKeyRef(tenantA, keyK)
 	v3OperationK := store.CodeSigningOperationID(tenantA, keyK)
 	legacyOperationJ := store.LegacyCodeSigningOperationID(tenantA, keyJ)
 	if v3OperationK == legacyOperationJ {
@@ -95,14 +95,14 @@ func TestCodeSigningOperationIdentityDomainsSeparateLegacyRawKeyEqualToV3Referen
 		t.Fatalf("lookup K = found %t op=%+v err=%v", found, gotK, err)
 	}
 	gotJ, found, err := s.CodeSigningOperationByIdempotency(ctx, tenantA, keyJ)
-	wantLegacyStorage := store.LegacyCodeSigningStorageKey(legacyOperationJ, keyJ)
+	wantLegacyStorage := store.LegacyCodeSigningStorageKey(tenantA, legacyOperationJ, keyJ)
 	if err != nil || !found || gotJ.OperationID != legacyOperationJ ||
 		gotJ.IdempotencyKey != wantLegacyStorage {
 		t.Fatalf("lookup J = found %t op=%+v err=%v", found, gotJ, err)
 	}
 
-	v3Resource := store.CodeSigningApprovalResourceID(requestHash, keyK)
-	legacyResource := store.CodeSigningApprovalResourceID(requestHash, keyJ)
+	v3Resource := store.CodeSigningApprovalResourceID(tenantA, requestHash, keyK)
+	legacyResource := store.CodeSigningApprovalResourceID(tenantA, requestHash, keyJ)
 	if v3Resource == legacyResource {
 		t.Fatalf("v3 K and legacy J approval resources alias: %q", v3Resource)
 	}
@@ -205,7 +205,7 @@ func TestCodeSigningIdentitiesJoinTransparencyByOutboxIdentity(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	op := store.CodeSigningOperation{
 		TenantID: tenantA, OperationID: "codesign-history-transparency",
-		IdempotencyKey: store.CodeSigningIdempotencyKeyRef("history-request"),
+		IdempotencyKey: store.CodeSigningIdempotencyKeyRef(tenantA, "history-request"),
 		Mode:           "key", RequestHash: strings.Repeat("a", 64),
 		SealedCommand: []byte("sealed-command"), CreatedAt: now, UpdatedAt: now,
 	}
@@ -250,9 +250,9 @@ func TestCodeSigningIntentConsumesExactApprovalInOperationOutboxTransaction(t *t
 		requestHash  = "5c87767f674107a10f277690a7d8e3bf8b48841b13aeca5ef0b1b563775d473d"
 		requestKey   = "codesign-exact-approval"
 	)
-	resourceID := store.CodeSigningApprovalResourceID(requestHash, requestKey)
+	resourceID := store.CodeSigningApprovalResourceID(tenantA, requestHash, requestKey)
 	operationID := store.CodeSigningOperationID(tenantA, requestKey)
-	keyRef := store.CodeSigningIdempotencyKeyRef(requestKey)
+	keyRef := store.CodeSigningIdempotencyKeyRef(tenantA, requestKey)
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: tenantA, IntentDigest: "sha256:" + strings.Repeat("a", 64),
 		ResourceKind: "code_signing", ResourceID: resourceID,
@@ -321,7 +321,7 @@ func TestCodeSigningIntentConsumesExactApprovalInOperationOutboxTransaction(t *t
 	conflictingRequest := store.OperationApprovalRequest{
 		ID: "f1a6773b-4f13-44e6-89db-70faef0fd6a1", TenantID: tenantA,
 		IntentDigest: "sha256:" + strings.Repeat("b", 64), ResourceKind: "code_signing",
-		ResourceID:   store.CodeSigningApprovalResourceID(conflictingHash, requestKey),
+		ResourceID:   store.CodeSigningApprovalResourceID(tenantA, conflictingHash, requestKey),
 		ResourceName: "other-release-key", Action: "sign", Requester: "other-release-bot",
 		EvidenceRefs: []string{"request-sha256:" + conflictingHash}, RequiredApprovals: 1,
 		CreatedAt: now.Add(3 * time.Minute), ExpiresAt: now.Add(time.Hour), UpdatedAt: now.Add(3 * time.Minute),

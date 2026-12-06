@@ -437,7 +437,7 @@ func TestPrivacySafeCodeSigningRetryAfterAppendACKAndSQLFailureReprojectsCanonic
 		t.Fatal(err)
 	}
 	if op.OperationID != codeSigningOperationID(h.tenant, idempotencyKey) ||
-		op.IdempotencyKey != store.CodeSigningIdempotencyKeyRef(idempotencyKey) ||
+		op.IdempotencyKey != store.CodeSigningIdempotencyKeyRef(h.tenant, idempotencyKey) ||
 		!bytes.Equal(op.SealedCommand, canonical.SealedCommand) || signer.calls.Load() != 0 {
 		t.Fatalf("reprojected v3 command/provider calls differ: op=%+v calls=%d", op, signer.calls.Load())
 	}
@@ -489,8 +489,8 @@ func TestCodeSigningRetryRejectsRetainedV3AndLegacyCommandDisagreement(t *testin
 	legacyCiphertext := sealedCodeSigningCommandFixture(t, h, legacyOperation, requestHash, command)
 	v3Payload, err := json.Marshal(projections.CodeSigningCommanded{
 		OperationID:       v3Operation,
-		IdempotencyKeyRef: store.CodeSigningIdempotencyKeyRef(idempotencyKey),
-		RequestBinding:    projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
+		IdempotencyKeyRef: store.CodeSigningIdempotencyKeyRef(h.tenant, idempotencyKey),
+		RequestBinding:    projections.CodeSigningRequestBinding(h.tenant, requestHash, idempotencyKey),
 		Mode:              command.Mode, RequestHash: requestHash, SealedCommand: v3Ciphertext,
 	})
 	if err != nil {
@@ -594,8 +594,8 @@ func TestApprovedCodeSigningRetryAfterAppendAndSQLRollbackUsesDurableFirstComman
 		t.Fatal(err)
 	}
 	operationID := codeSigningOperationID(h.tenant, idempotencyKey)
-	keyRef := store.CodeSigningIdempotencyKeyRef(idempotencyKey)
-	requestBinding := projections.CodeSigningRequestBinding(requestHash, idempotencyKey)
+	keyRef := store.CodeSigningIdempotencyKeyRef(h.tenant, idempotencyKey)
+	requestBinding := projections.CodeSigningRequestBinding(h.tenant, requestHash, idempotencyKey)
 	untruncated := approval.ExpiresAt.Add(-time.Minute + 789*time.Nanosecond).
 		In(time.FixedZone("approval-test", 9*60*60))
 	h.srv.codeSign.now = func() time.Time { return untruncated }
@@ -781,7 +781,7 @@ func TestLegacyApprovedCodeSigningRetainedNanosecondsRecoverAcrossPostgresFenceP
 	}
 	operationID := projections.LegacyCodeSigningOperationID(h.tenant, idempotencyKey)
 	sealed := sealedCodeSigningCommandFixture(t, h, operationID, requestHash, command)
-	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
+	resourceID := store.CodeSigningApprovalResourceID(h.tenant, requestHash, idempotencyKey)
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: h.tenant, IntentDigest: "sha256:" + strings.Repeat("c", 64),
@@ -829,7 +829,7 @@ func TestLegacyApprovedCodeSigningRetainedNanosecondsRecoverAcrossPostgresFenceP
 	}
 	fence, created, err := h.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: h.tenant, TargetKind: store.ApprovedTargetCodeSigningCommand,
-		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
+		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(h.tenant, requestHash, idempotencyKey),
 		EventID: event.ID, EventType: event.Type, SchemaVersion: event.SchemaVersion,
 		EventTime: event.Time, Payload: event.Data, SemanticDigest: semantic,
 	}, use)
@@ -852,7 +852,7 @@ func TestLegacyApprovedCodeSigningRetainedNanosecondsRecoverAcrossPostgresFenceP
 	}
 	op, found, err := h.store.CodeSigningOperationByID(ctx, h.tenant, operationID)
 	if err != nil || !found || op.SourceEventID != event.ID ||
-		op.IdempotencyKey != store.LegacyCodeSigningStorageKey(operationID, idempotencyKey) {
+		op.IdempotencyKey != store.LegacyCodeSigningStorageKey(h.tenant, operationID, idempotencyKey) {
 		t.Fatalf("legacy nanosecond recovery = found %t op=%+v err=%v", found, op, err)
 	}
 	if _, err := h.store.GetApprovedTargetFence(ctx, h.tenant, fence.TargetKind, fence.CommandKey); !store.IsNotFound(err) {
@@ -887,7 +887,7 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 	}
 	operationID := projections.LegacyCodeSigningOperationID(h.tenant, idempotencyKey)
 	sealed := sealedCodeSigningCommandFixture(t, h, operationID, requestHash, command)
-	resourceID := store.CodeSigningApprovalResourceID(requestHash, idempotencyKey)
+	resourceID := store.CodeSigningApprovalResourceID(h.tenant, requestHash, idempotencyKey)
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: h.tenant, IntentDigest: "sha256:" + strings.Repeat("d", 64),
@@ -937,7 +937,7 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 	}
 	fence, created, err := h.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: h.tenant, TargetKind: store.ApprovedTargetCodeSigningCommand,
-		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
+		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(h.tenant, requestHash, idempotencyKey),
 		EventID: event.ID, EventType: event.Type, SchemaVersion: event.SchemaVersion,
 		EventTime: event.Time, Actor: event.Actor, Payload: event.Data, SemanticDigest: historical,
 	}, use)
@@ -1001,7 +1001,7 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 	if err := json.Unmarshal(retained.Data, &retainedPayload); err != nil {
 		t.Fatal(err)
 	}
-	if retainedPayload.IdempotencyKey != store.LegacyCodeSigningStorageKey(operationID, idempotencyKey) {
+	if retainedPayload.IdempotencyKey != store.LegacyCodeSigningStorageKey(h.tenant, operationID, idempotencyKey) {
 		t.Fatalf("recovered legacy key=%q", retainedPayload.IdempotencyKey)
 	}
 	canonical, err := projections.CodeSigningCommandSemanticDigest(retained, retainedPayload)
@@ -1010,7 +1010,7 @@ func TestPrivacyRewrittenLegacyApprovedFenceWithoutRetainedEventRecoversExactNan
 	}
 	op, found, err := h.store.CodeSigningOperationByID(ctx, h.tenant, operationID)
 	if err != nil || !found || op.SourceEventID != event.ID || op.SemanticDigest != canonical ||
-		op.IdempotencyKey != store.LegacyCodeSigningStorageKey(operationID, idempotencyKey) {
+		op.IdempotencyKey != store.LegacyCodeSigningStorageKey(h.tenant, operationID, idempotencyKey) {
 		t.Fatalf("restart-recovered legacy operation = found %t op=%+v err=%v", found, op, err)
 	}
 	if _, err := h.store.GetApprovedTargetFence(ctx, h.tenant,
@@ -1043,7 +1043,7 @@ func TestLegacyApprovedCodeSigningFenceWithoutRetainedEventRejectsSemanticDrift(
 	request := store.OperationApprovalRequest{
 		ID: requestID, TenantID: h.tenant, IntentDigest: "sha256:" + strings.Repeat("e", 64),
 		ResourceKind: "code_signing",
-		ResourceID:   store.CodeSigningApprovalResourceID(requestHash, idempotencyKey),
+		ResourceID:   store.CodeSigningApprovalResourceID(h.tenant, requestHash, idempotencyKey),
 		ResourceName: "release-key", Action: "sign", Requester: "release-bot",
 		RequiredApprovals: 1, CreatedAt: base, ExpiresAt: base.Add(time.Hour), UpdatedAt: base,
 	}
@@ -1093,7 +1093,7 @@ func TestLegacyApprovedCodeSigningFenceWithoutRetainedEventRejectsSemanticDrift(
 	}
 	if _, created, err := h.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: h.tenant, TargetKind: store.ApprovedTargetCodeSigningCommand,
-		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(requestHash, idempotencyKey),
+		CommandKey: operationID, RequestBinding: projections.CodeSigningRequestBinding(h.tenant, requestHash, idempotencyKey),
 		EventID: event.ID, EventType: event.Type, SchemaVersion: event.SchemaVersion,
 		EventTime: event.Time, Payload: event.Data, SemanticDigest: string(corrupt),
 	}, use); err != nil || !created {
@@ -1406,8 +1406,8 @@ allow if {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resource := store.CodeSigningApprovalResourceID(requestHash, "codesign-policy-approval-denied")
-	idempotencyDigest := store.CodeSigningIdempotencyKeyDigest("codesign-policy-approval-denied")
+	resource := store.CodeSigningApprovalResourceID(h.tenant, requestHash, "codesign-policy-approval-denied")
+	idempotencyDigest := store.CodeSigningIdempotencyKeyDigest(h.tenant, "codesign-policy-approval-denied")
 	if approval.ResourceKind != "code_signing" || approval.ResourceID != resource ||
 		approval.Action != codeSigningApprovalAction || approval.Requester != "release-bot" ||
 		approval.TargetVersion != 0 || approval.RequiredApprovals != 1 ||
@@ -1456,7 +1456,7 @@ allow if {
 		t.Fatalf("approved code-signing replay = %d body=%s, want exact 200 body=%s", replayCode, replayBody, body)
 	}
 	secondKey := "codesign-policy-approval-second-use"
-	secondResource := store.CodeSigningApprovalResourceID(requestHash, secondKey)
+	secondResource := store.CodeSigningApprovalResourceID(h.tenant, requestHash, secondKey)
 	if statusCode, secondBody := doBearer(t, h.ts, http.MethodPost, "/api/v1/code-signing/sign",
 		requesterToken, secondKey, request); statusCode != http.StatusForbidden ||
 		!bytes.Contains(secondBody, []byte("approval_required:"+secondResource)) {

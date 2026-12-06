@@ -962,7 +962,7 @@ func pseudonymizeCodeSigningCommandData(
 			_, containsIdentity := replaceSubjectTokens(key, subject, "")
 			return containsIdentity
 		}():
-			replacement, err := json.Marshal(codesigningref.LegacyStorageKeyForRaw(operationID, key))
+			replacement, err := json.Marshal(codesigningref.LegacyStorageKeyForRaw(tenantID, operationID, key))
 			if err != nil {
 				return nil, false, err
 			}

@@ -218,6 +218,10 @@ var RecoveredFromPostgresBackup = []string{
 	// undecryptable. The operator tenant's deployment.kek.* history carries
 	// the same snapshots, and replaying it re-applies them in sequence order.
 	"deployment_kek_domain",
+	// N0220: each tenant's subject-reference key salt. Never event-sourced, so
+	// a replay cannot rebuild it; a restore that lost it would give the tenant
+	// a new key and every stored reference would stop matching.
+	"tenant_privacy_ref_keys",
 	// C0432: the installation's ID and license clock floor. Minted once and
 	// never event-sourced, so a replay cannot rebuild it; a restore that lost
 	// it would mint a new ID and the installation's license would stop

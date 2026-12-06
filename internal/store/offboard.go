@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/tenancy"
 )
 
@@ -381,6 +382,9 @@ var TenantScopedTables = []string{
 	"tenant_control_plane_keygen",
 	// M0084: the tenant's CAA issuer setting.
 	"tenant_acme_caa_policy",
+	// N0220: the tenant's subject-reference key salt. Deleting it destroys the
+	// key, so references left in backups and exports can no longer be matched.
+	"tenant_privacy_ref_keys",
 	// A5: staged upgrade campaigns and their dispatch ledger are the tenant's
 	// own rollout history.
 	"agent_upgrade_campaigns",
@@ -930,6 +934,9 @@ func (s *Store) OffboardTenantTx(ctx context.Context, tx pgx.Tx, tenantID string
 			return att, fmt.Errorf("store: offboard incomplete: %d row(s) remain in %s for tenant %s", remaining, table, tenantID)
 		}
 	}
+	// N0220: the tenant's reference-key salt is deleted above; drop the key
+	// this process derived from it.
+	privacyref.Forget(tenantID)
 	att.Complete = true
 	return att, nil
 }

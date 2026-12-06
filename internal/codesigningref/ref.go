@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/privacyref"
 )
 
 const legacyStorageKeyPrefix = "privacy:codesign-legacy-key:v1:"
@@ -38,8 +39,15 @@ type LegacyApprovedCommandSemanticBasis struct {
 // IdempotencyKeyDigest is the shared one-way mutation-key evidence. Keeping the
 // domain here makes the event rewriter and SQL projector incapable of inventing
 // subtly different legacy mappings.
-func IdempotencyKeyDigest(idempotencyKey string) string {
-	return crypto.SHA256Hex([]byte("trstctl:codesign-idempotency-key:v1\x00" + idempotencyKey))
+//
+// For a tenant with keyed references it is an HMAC under the tenant's
+// reference key, so a stored digest does not confirm a guessed key (N0187). A
+// tenant registered before keyed references keeps the unkeyed digest its
+// stored rows and events already carry.
+func IdempotencyKeyDigest(tenantID, idempotencyKey string) string {
+	return privacyref.KeyedDigest(tenantID, "trstctl:codesign-idempotency-key:v2\x00", idempotencyKey, func() string {
+		return crypto.SHA256Hex([]byte("trstctl:codesign-idempotency-key:v1\x00" + idempotencyKey))
+	})
 }
 
 // LegacyApprovedCommandSemanticDigest gives raw and privacy-mapped schema-v2
@@ -97,8 +105,8 @@ func LegacyStorageKey(operationID, keyDigest string) string {
 	return legacyStorageKeyPrefix + operationID + ":" + keyDigest
 }
 
-func LegacyStorageKeyForRaw(operationID, idempotencyKey string) string {
-	return LegacyStorageKey(operationID, IdempotencyKeyDigest(idempotencyKey))
+func LegacyStorageKeyForRaw(tenantID, operationID, idempotencyKey string) string {
+	return LegacyStorageKey(operationID, IdempotencyKeyDigest(tenantID, idempotencyKey))
 }
 
 // IsLegacyStorageKeyForOperation accepts only the exact versioned mapping for

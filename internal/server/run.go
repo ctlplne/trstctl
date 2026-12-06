@@ -1146,6 +1146,10 @@ func newRunTenantCustodyCore(
 	if err != nil {
 		return nil, fmt.Errorf("tenant result protection: %w", err)
 	}
+	// Every path that computes a subject reference (serving, bootstrap,
+	// rebuild, restore) builds this core first, so the reference keys are
+	// attached here (N0220).
+	attachPrivacyRefKeys(st, keyring)
 	return &runTenantCustodyCore{protector: protector, migrator: migrator,
 		registry: registry, access: access, keyring: keyring}, nil
 }
