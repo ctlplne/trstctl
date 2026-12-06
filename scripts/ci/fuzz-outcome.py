@@ -14,7 +14,13 @@ import argparse
 import re
 import sys
 
-ELAPSED = re.compile(r"^fuzz: elapsed: (\d+)s,")
+# Go prints the elapsed time as a duration: "57s", then "1m0s", "2m0s", "1h0m3s".
+ELAPSED = re.compile(r"^fuzz: elapsed: (?:(\d+)h)?(?:(\d+)m)?(\d+)s,")
+
+
+def elapsed_seconds(match):
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
 BOILERPLATE = re.compile(r"^(FAIL|exit status 1|FAIL\t\S+\t[0-9.]+s)$")
 FAILURE_MARKERS = ("Failing input written to", "panic:", "fuzz: minimizing", "--- FAIL: Fuzz")
 
@@ -42,7 +48,7 @@ def classify(target, status, output, budget):
         return False, "the target failed"
     if not all(BOILERPLATE.match(line) for line in lines[first + 2:] if line.strip()):
         return False, "the target failed"
-    elapsed = [int(m.group(1)) for m in map(ELAPSED.match, lines[:first]) if m]
+    elapsed = [elapsed_seconds(m) for m in map(ELAPSED.match, lines[:first]) if m]
     ran = float(header.match(lines[first]).group(1))
     need = budget_seconds(budget)
     if not elapsed or max(elapsed) < need or ran < need:

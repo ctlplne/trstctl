@@ -59,3 +59,17 @@ func TestC0252ValidKeystoreStillLists(t *testing.T) {
 		t.Fatalf("entries=%d verified=%v err=%v", len(entries), verified, err)
 	}
 }
+
+// Decode takes the same walk as the listing readers: found by the nightly
+// fuzz run, where a 40 byte file made Decode allocate gigabytes.
+func TestDecodeBoundsDeclaredLengthsBeforeLoad(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"key length 4GiB": craftedJKS(0xFFFFFFFF, 0),
+		"chain count 4G":  craftedJKS(0, 0xFFFFFFFF),
+	} {
+		key, chain, err := jks.Decode(data, "changeit", "a")
+		if err == nil || key != nil || chain != nil || strings.Contains(err.Error(), "jks: load") {
+			t.Fatalf("%s: Decode err %v (want the bounds walk's refusal, before the library loads)", name, err)
+		}
+	}
+}

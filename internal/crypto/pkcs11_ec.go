@@ -68,10 +68,15 @@ func ECDSAPublicKeyDERFromPKCS11(ecParams, ecPoint []byte) ([]byte, Algorithm, e
 		return nil, "", fmt.Errorf("crypto: CKA_EC_PARAMS names curve %s, not P-256 or P-384", oid)
 	}
 	curve, size, _, _ := ecCurveFor(alg)
+	// A bare point is told apart by its length, never by trying ASN.1 first:
+	// it begins with 0x04, the OCTET STRING tag, so a bare point whose first
+	// X byte equals the remaining length also parses as a (wrong) wrapped one.
 	point := ecPoint
-	var wrapped []byte
-	if rest, err := asn1.Unmarshal(ecPoint, &wrapped); err == nil && len(rest) == 0 {
-		point = wrapped
+	if len(ecPoint) != 1+2*size || ecPoint[0] != 4 {
+		var wrapped []byte
+		if rest, err := asn1.Unmarshal(ecPoint, &wrapped); err == nil && len(rest) == 0 {
+			point = wrapped
+		}
 	}
 	if len(point) != 1+2*size || point[0] != 4 {
 		return nil, "", errors.New("crypto: CKA_EC_POINT is not an uncompressed point on the curve")

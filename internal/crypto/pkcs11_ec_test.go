@@ -83,3 +83,43 @@ func TestPKCS11ECConversionsP9L3(t *testing.T) {
 		t.Fatal("RSA-2048 read as an EC algorithm")
 	}
 }
+
+// A bare point starts with 0x04, the OCTET STRING tag. When its first X byte
+// equals the number of bytes that follow, the point also parses as a wrapped
+// value (seen once in about 256 keys). It must still be read as the bare point.
+func TestPKCS11BarePointThatParsesAsWrapped(t *testing.T) {
+	for _, tc := range []struct {
+		alg   Algorithm
+		curve elliptic.Curve
+	}{{ECDSAP256, elliptic.P256()}, {ECDSAP384, elliptic.P384()}} {
+		params, err := PKCS11ECParams(tc.alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for tries := 0; ; tries++ {
+			if tries > 20000 {
+				t.Fatalf("%s: no key with the ambiguous first byte", tc.alg)
+			}
+			key, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			point, err := key.PublicKey.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if int(point[1]) != len(point)-2 {
+				continue
+			}
+			want, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			der, alg, err := ECDSAPublicKeyDERFromPKCS11(params, point)
+			if err != nil || alg != tc.alg || string(der) != string(want) {
+				t.Fatalf("%s: ambiguous bare point: alg %s err %v", tc.alg, alg, err)
+			}
+			break
+		}
+	}
+}

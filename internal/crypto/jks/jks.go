@@ -77,6 +77,11 @@ func EncodeDeterministicBytes(keyPEM, certChainPEM, password []byte, alias strin
 // certificate chain (leaf first) under alias as PEM. It is the inverse of
 // EncodeDeterministic, used to verify a written keystore.
 func Decode(jksData []byte, password, alias string) (keyPEM, certChainPEM []byte, err error) {
+	// The library allocates from every length the file declares; walk the
+	// structure first so a few bytes cannot ask for gigabytes.
+	if err := checkJKSBounds(jksData); err != nil {
+		return nil, nil, err
+	}
 	ks := keystore.New()
 	if err := ks.Load(bytes.NewReader(jksData), []byte(password)); err != nil {
 		return nil, nil, fmt.Errorf("jks: load: %w", err)

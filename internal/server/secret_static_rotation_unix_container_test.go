@@ -113,7 +113,11 @@ type unixOrdersApp struct {
 	token  string
 	client *http.Client
 	paused atomic.Bool
-	quiet  atomic.Bool
+	// resumed is set once the host is unpaused; the paused window then ends
+	// at the application's own first successful login, not at the moment the
+	// test's one probe got through a host that is still catching up.
+	resumed atomic.Bool
+	quiet   atomic.Bool
 
 	mu         sync.Mutex
 	version    int
@@ -178,6 +182,9 @@ func (app *unixOrdersApp) tick(ctx context.Context) {
 			app.fail(fmt.Sprintf("log in with version %d", current), pausedAtStart)
 		}
 		return
+	}
+	if app.resumed.Load() {
+		app.paused.Store(false)
 	}
 	app.mu.Lock()
 	app.logins[credential.Username]++
@@ -451,7 +458,12 @@ func TestServedUnixLocalAccountsRotateA240(t *testing.T) {
 		t.Fatal("a timed-out retirement left the predecessor unable to log in")
 	}
 	// The paused window ends once the resumed host serves logins again.
-	app.paused.Store(false)
+	app.resumed.Store(true)
+	for deadline := time.Now().Add(60 * time.Second); app.paused.Load(); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the application did not log in again after the host resumed")
+		}
+	}
 	if final := await(cmd.ID, ""); final.Phase != store.SecretStaticRotationCompleted {
 		t.Fatalf("cycle 4 after the host resumed: %+v", final)
 	}

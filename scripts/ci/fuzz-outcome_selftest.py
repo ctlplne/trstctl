@@ -68,6 +68,17 @@ class FuzzOutcomeTests(unittest.TestCase):
     def test_a_build_error_fails(self):
         self.assertFalse(fuzz_outcome.classify("FuzzA", 1, "# pkg\n./a_test.go:3:1: syntax error\nFAIL\tpkg [build failed]\n", "15s")[0])
 
+    def test_a_two_minute_run_prints_minutes(self):
+        # CI 47646060631, fuzz / targets 2: Go prints "2m0s", not "120s".
+        nightly = ("fuzz: elapsed: 57s, execs: 1 (1/sec), new interesting: 1 (total: 2)\n"
+                   "fuzz: elapsed: 1m57s, execs: 3306312 (28692/sec), new interesting: 37 (total: 41)\n"
+                   "fuzz: elapsed: 2m0s, execs: 3394585 (0/sec), new interesting: 37 (total: 41)\n"
+                   "--- FAIL: FuzzX509Decoder (120.08s)\n    context deadline exceeded\nFAIL\nexit status 1\n"
+                   "FAIL\ttrstctl.com/trstctl/x\t120.088s\n")
+        completed, reason = fuzz_outcome.classify("FuzzX509Decoder", 1, nightly, "2m")
+        self.assertTrue(completed, reason)
+        self.assertFalse(fuzz_outcome.classify("FuzzX509Decoder", 1, nightly.replace("2m0s", "1m59s"), "2m")[0])
+
     def test_minute_budgets(self):
         self.assertEqual(fuzz_outcome.budget_seconds("2m"), 120)
         with self.assertRaises(ValueError):
