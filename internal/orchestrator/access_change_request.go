@@ -46,6 +46,9 @@ type AccessChangeDecisionRequest struct {
 	ApproverSubject      string   `json:"approver_subject,omitempty"`
 	Reason               string   `json:"reason,omitempty"`
 	DecisionEvidenceRefs []string `json:"decision_evidence_refs,omitempty"`
+	// SingleOperator is the requester approving their own request. It is
+	// accepted only under the tenant's single-operator mode.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 func (o *Orchestrator) CreateAccessChangeRequest(ctx context.Context, tenantID string, in AccessChangeRequestCreateRequest) (store.AccessChangeRequest, error) {
@@ -95,7 +98,7 @@ func (o *Orchestrator) DecideAccessChangeRequest(ctx context.Context, tenantID, 
 	}
 	var ev events.Event
 	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if err := o.store.CheckAccessChangeDecisionAuthorityTx(ctx, tx, tenantID, req.ID, payload.ApproverSubject); err != nil {
+		if err := o.store.CheckAccessChangeDecisionAuthoritySoleTx(ctx, tx, tenantID, req.ID, payload.ApproverSubject, payload.SoleOperator); err != nil {
 			return err
 		}
 		var err error
@@ -227,7 +230,14 @@ func normalizeAccessChangeDecision(ctx context.Context, req store.AccessChangeRe
 	if claimed := trimBounded(in.ApproverSubject, 180); claimed != "" && claimed != approver {
 		return projections.AccessChangeRequestDecided{}, store.ErrAccessChangeActorUnauthorized
 	}
-	if approver == req.RequesterSubject {
+	if in.SingleOperator {
+		if approver != req.RequesterSubject {
+			return projections.AccessChangeRequestDecided{}, store.ErrApprovalSoleOperatorNotRequester
+		}
+		if decision != "approved" {
+			return projections.AccessChangeRequestDecided{}, fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
+		}
+	} else if approver == req.RequesterSubject {
 		return projections.AccessChangeRequestDecided{}, store.ErrAccessChangeActorUnauthorized
 	}
 	reason := trimBounded(in.Reason, 500)
@@ -241,6 +251,7 @@ func normalizeAccessChangeDecision(ctx context.Context, req store.AccessChangeRe
 	return projections.AccessChangeRequestDecided{
 		RequestID: req.ID, Decision: decision, ApproverSubject: approver,
 		Reason: reason, DecisionEvidenceRefs: refs, DecidedAt: time.Now().UTC(),
+		SoleOperator: in.SingleOperator,
 	}, nil
 }
 

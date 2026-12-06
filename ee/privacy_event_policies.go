@@ -479,6 +479,10 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(provider.EventTenantBillingCompanyCleared, 1, providerPolicy[providerBillingCompanyAuthorityPayload](
 			licensedPrivacyRule("/billing_company/mapped_by", events.PrivacyFieldIdentityExact),
 		)),
+		// The customer-visible record of a refused provider action and of a
+		// provider read: an audit block only, naming the operator.
+		entry(provider.AuditProviderActionRefused, 1, providerPolicy[providerTenantAuthorityPayload]()),
+		entry(provider.AuditProviderTenantRead, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditBreakGlassRequested, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassConsented, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassDenied, 1, breakGlassPolicy),

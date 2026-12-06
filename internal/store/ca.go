@@ -430,6 +430,9 @@ type KeyCeremonyApprovalEvidence struct {
 	EventID       string
 	EventSequence uint64
 	ApprovedAt    time.Time
+	// SoleOperator marks the opener's own approval under single-operator
+	// standing. One such approval stands for the ceremony's whole threshold.
+	SoleOperator bool
 }
 
 // ErrSelfApproval is returned when a ceremony's opener attempts to approve their
@@ -452,6 +455,16 @@ var ErrKeyCeremonyPurposeMismatch = errors.New("store: key ceremony purpose mism
 // ErrKeyCeremonyQuorumNotMet is returned when a CA operation tries to consume a
 // ceremony before its approval threshold is reached.
 var ErrKeyCeremonyQuorumNotMet = errors.New("store: key ceremony quorum not met")
+
+var (
+	// ErrCeremonySoleOperatorUnavailable refuses an opener's approval of their
+	// own ceremony when single-operator mode is off or another member can
+	// operate the tenant.
+	ErrCeremonySoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
+	// ErrCeremonySoleOperatorNotOpener refuses a single-operator approval from
+	// anyone but the ceremony's opener.
+	ErrCeremonySoleOperatorNotOpener = errors.New("store: a single-operator approval is the ceremony opener's own")
+)
 
 // CreateKeyCeremony starts a ceremony requiring threshold approvals, recording the
 // opener (the authenticated principal starting it, for opener != approver SoD),
@@ -508,6 +521,30 @@ func (s *Store) KeyCeremonyApprovalEvidenced(ctx context.Context, tenantID, cere
 // evidence-backed approval read model. The event envelope supplies the immutable
 // event id and sequence; without those, the approval cannot count toward quorum.
 func (s *Store) ApplyKeyCeremonyApprovedTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, custodian, eventID string, eventSequence uint64, approvedAt time.Time) error {
+	return s.ApplyKeyCeremonyApprovalTx(ctx, tx, tenantID, ceremonyID, custodian, eventID, eventSequence, approvedAt, false)
+}
+
+// SoleOperatorCeremonyApprovalAllowedTx is the live check for an opener's own
+// approval: custodian must be the ceremony's opener and hold single-operator
+// standing. The caller holds the ceremony row lock.
+func (s *Store) SoleOperatorCeremonyApprovalAllowedTx(ctx context.Context, tx pgx.Tx, tenantID, opener, custodian string) error {
+	if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+		return ErrCeremonySoleOperatorNotOpener
+	}
+	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian)
+	if err != nil {
+		return err
+	}
+	if !standing {
+		return ErrCeremonySoleOperatorUnavailable
+	}
+	return nil
+}
+
+// ApplyKeyCeremonyApprovalTx is ApplyKeyCeremonyApprovedTx with the recorded
+// single-operator mark. A recorded mark is trusted on replay (the member list
+// may have changed since) but must still be the opener's own approval.
+func (s *Store) ApplyKeyCeremonyApprovalTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, custodian, eventID string, eventSequence uint64, approvedAt time.Time, soleOperator bool) error {
 	if custodian == "" {
 		return ErrAnonymousApproval
 	}
@@ -545,7 +582,11 @@ func (s *Store) ApplyKeyCeremonyApprovedTx(ctx context.Context, tx pgx.Tx, tenan
 	}
 	// Keep replay compatible with alias votes accepted before C0004. Live
 	// reservation rejects them, and quorum validation excludes them.
-	if opener != "" && opener == custodian {
+	if soleOperator {
+		if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+			return ErrCeremonySoleOperatorNotOpener
+		}
+	} else if opener != "" && opener == custodian {
 		return ErrSelfApproval
 	}
 	if err := lockUpsertArbiterTx(ctx, tx, "ca_ceremony_approvals", tenantID, ceremonyID, custodian); err != nil {
@@ -553,12 +594,14 @@ func (s *Store) ApplyKeyCeremonyApprovedTx(ctx context.Context, tx pgx.Tx, tenan
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO ca_ceremony_approvals
-		        (tenant_id, ceremony_id, custodian, approved_at, approval_event_id, approval_event_sequence)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		        (tenant_id, ceremony_id, custodian, approved_at, approval_event_id, approval_event_sequence, sole_operator)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, ceremony_id, custodian) DO UPDATE
-		    SET approval_event_id = COALESCE(ca_ceremony_approvals.approval_event_id, EXCLUDED.approval_event_id),
+		    SET sole_operator = CASE WHEN ca_ceremony_approvals.approval_event_id IS NULL
+		                             THEN EXCLUDED.sole_operator ELSE ca_ceremony_approvals.sole_operator END,
+		        approval_event_id = COALESCE(ca_ceremony_approvals.approval_event_id, EXCLUDED.approval_event_id),
 		        approval_event_sequence = COALESCE(ca_ceremony_approvals.approval_event_sequence, EXCLUDED.approval_event_sequence)`,
-		tenantID, ceremonyID, custodian, approvedAt, eventID, int64(eventSequence)) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
+		tenantID, ceremonyID, custodian, approvedAt, eventID, int64(eventSequence), soleOperator) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
 	return err
 }
 
@@ -686,17 +729,22 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 // Keep pre-fix event-backed approvals in the audit history, but give them no
 // quorum power when the custodian minted a token for the ceremony opener.
 func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, opener string) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT custodian FROM ca_ceremony_approvals
+	rows, err := tx.Query(ctx, `SELECT custodian, sole_operator FROM ca_ceremony_approvals
 		WHERE tenant_id=$1 AND ceremony_id=$2 AND approval_event_id IS NOT NULL ORDER BY custodian LIMIT 1025`, tenantID, ceremonyID)
 	if err != nil {
 		return 0, err
 	}
 	custodians := make([]string, 0)
+	soleSeen := false
 	for rows.Next() {
 		var custodian string
-		if err := rows.Scan(&custodian); err != nil {
+		var sole bool
+		if err := rows.Scan(&custodian, &sole); err != nil {
 			rows.Close()
 			return 0, err
+		}
+		if sole && opener != "" && authz.SameApprovalPrincipal(custodian, opener) {
+			soleSeen = true
 		}
 		custodians = append(custodians, custodian)
 	}
@@ -719,6 +767,17 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 		}
 		if !minter {
 			count++
+		}
+	}
+	if soleSeen {
+		// A single-operator approval stands for the ceremony's whole threshold.
+		var threshold int
+		if err := tx.QueryRow(ctx, `SELECT threshold FROM ca_key_ceremonies WHERE tenant_id=$1 AND id=$2`,
+			tenantID, ceremonyID).Scan(&threshold); err != nil {
+			return 0, err
+		}
+		if count < threshold {
+			count = threshold
 		}
 	}
 	return count, nil
@@ -793,7 +852,7 @@ func (s *Store) ListKeyCeremonyApprovalEvidence(ctx context.Context, tenantID, i
 	var out []KeyCeremonyApprovalEvidence
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT custodian, approval_event_id, approval_event_sequence, approved_at
+			`SELECT custodian, approval_event_id, approval_event_sequence, approved_at, sole_operator
 			   FROM ca_ceremony_approvals
 			  WHERE tenant_id = $1 AND ceremony_id = $2
 			    AND approval_event_id IS NOT NULL
@@ -806,7 +865,7 @@ func (s *Store) ListKeyCeremonyApprovalEvidence(ctx context.Context, tenantID, i
 		for rows.Next() {
 			var item KeyCeremonyApprovalEvidence
 			var sequence int64
-			if err := rows.Scan(&item.Custodian, &item.EventID, &sequence, &item.ApprovedAt); err != nil {
+			if err := rows.Scan(&item.Custodian, &item.EventID, &sequence, &item.ApprovedAt, &item.SoleOperator); err != nil {
 				return err
 			}
 			if sequence <= 0 {
@@ -926,7 +985,7 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	}
 	rawApprovalCount := c.Approvals
 	rows, err := tx.Query(ctx,
-		`SELECT custodian, approval_event_id, approval_event_sequence, approved_at
+		`SELECT custodian, approval_event_id, approval_event_sequence, approved_at, sole_operator
 		   FROM ca_ceremony_approvals
 		  WHERE tenant_id = $1 AND ceremony_id = $2
 		    AND approval_event_id IS NOT NULL
@@ -939,7 +998,7 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	for rows.Next() {
 		var item KeyCeremonyApprovalEvidence
 		var sequence int64
-		if err := rows.Scan(&item.Custodian, &item.EventID, &sequence, &item.ApprovedAt); err != nil {
+		if err := rows.Scan(&item.Custodian, &item.EventID, &sequence, &item.ApprovedAt, &item.SoleOperator); err != nil {
 			rows.Close()
 			return c, nil, err
 		}
@@ -959,7 +1018,16 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 		return c, nil, errors.New("store: ceremony approval evidence count changed while locked")
 	}
 	valid := evidence[:0]
+	soleStands := false
 	for _, item := range evidence {
+		if item.SoleOperator && c.Opener != "" && authz.SameApprovalPrincipal(item.Custodian, c.Opener) {
+			// The opener's recorded single-operator approval: kept as evidence
+			// and standing for the whole threshold. The recorded flag is trusted;
+			// the live standing is not re-read.
+			soleStands = true
+			valid = append(valid, item)
+			continue
+		}
 		if authz.SameApprovalPrincipal(item.Custodian, c.Opener) {
 			continue
 		}
@@ -973,6 +1041,9 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	}
 	evidence = valid
 	c.Approvals = len(evidence)
+	if soleStands && c.Approvals < c.Threshold {
+		c.Approvals = c.Threshold
+	}
 	if c.Approvals < c.Threshold {
 		return c, nil, ErrKeyCeremonyQuorumNotMet
 	}
@@ -992,4 +1063,16 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	}
 	c.Status = "completed"
 	return c, evidence, nil
+}
+
+// KeyCeremonyEvidenceMeetsThreshold reports whether validated approval evidence
+// satisfies a ceremony's threshold: enough distinct custodians, or one
+// single-operator approval standing for all of them.
+func KeyCeremonyEvidenceMeetsThreshold(threshold int, evidence []KeyCeremonyApprovalEvidence) bool {
+	for _, item := range evidence {
+		if item.SoleOperator {
+			return len(evidence) > 0
+		}
+	}
+	return len(evidence) >= threshold
 }

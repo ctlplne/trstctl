@@ -12160,6 +12160,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/provider-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read what a managed-service provider may do to this tenant */
+        get: operations["getProviderPermissions"];
+        /** Allow or refuse classes of managed-service provider action on this tenant (administrator only) */
+        put: operations["putProviderPermissions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/single-operator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read whether the only operator of this tenant may approve their own requests */
+        get: operations["getSingleOperator"];
+        /** Allow or stop allowing the only operator of this tenant to approve their own requests (administrator only) */
+        put: operations["putSingleOperator"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/transit/decrypt": {
         parameters: {
             query?: never;
@@ -14094,6 +14130,8 @@ export interface components {
             revoked_at?: string;
             revoked_by?: string;
             role: string;
+            /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
+            sole_operator?: boolean;
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
             target_id: string;
@@ -14118,6 +14156,8 @@ export interface components {
                 revoked_at?: string;
                 revoked_by?: string;
                 role: string;
+                /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
+                sole_operator?: boolean;
                 /** @enum {string} */
                 status: "active" | "expired" | "revoked";
                 target_id: string;
@@ -14130,6 +14170,8 @@ export interface components {
             expires_at: string;
             reason: string;
             role: string;
+            /** @description the tenant's only operator grants an approval that may approve their own run, while single-operator mode holds (refused under regulated governance) */
+            single_operator?: boolean;
             target_id: string;
             /** @enum {string} */
             target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh";
@@ -14155,6 +14197,8 @@ export interface components {
                 revoked_at?: string;
                 revoked_by?: string;
                 role: string;
+                /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
+                sole_operator?: boolean;
                 /** @enum {string} */
                 status: "active" | "expired" | "revoked";
                 target_id: string;
@@ -14173,6 +14217,7 @@ export interface components {
             reason?: string;
             /** Format: uuid */
             request_id: string;
+            sole_operator?: boolean;
         };
         AccessChangeDecisionRequest: {
             approver_subject?: string;
@@ -14180,6 +14225,7 @@ export interface components {
             decision: "approved" | "denied";
             decision_evidence_refs?: string[];
             reason?: string;
+            single_operator?: boolean;
         };
         AccessChangeRequest: {
             approval_count: number;
@@ -21067,6 +21113,7 @@ export interface components {
             /** Format: uuid */
             identity_id?: string;
             reason?: string;
+            single_operator?: boolean;
         };
         IssuanceRegion: {
             datastore: string;
@@ -21098,6 +21145,7 @@ export interface components {
             owner_id?: string;
             profile?: string;
             requester: string;
+            sole_operator?: boolean;
             /** @enum {string} */
             status: "requested" | "approved" | "denied" | "expired" | "cancelled" | "issued";
             subject: string;
@@ -22329,6 +22377,8 @@ export interface components {
             key_id: string;
             /** Format: uuid */
             request_id: string;
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         ManagedKeyCustodyPlan: {
             blockers: string[];
@@ -24390,6 +24440,8 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
+            /** @description the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance) */
+            single_operator?: boolean;
             target_ids?: string[];
             target_types?: string[];
             /** @description RE2 expression matched against the complete requester reason; verifies syntax, not ticket existence */
@@ -24413,6 +24465,8 @@ export interface components {
             name: string;
             requester_roles?: string[];
             revision?: number;
+            /** @description the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance) */
+            single_operator?: boolean;
             target_ids?: string[];
             target_types?: string[];
             /** @description RE2 expression matched against the complete requester reason; verifies syntax, not ticket existence */
@@ -24955,6 +25009,8 @@ export interface components {
                 /** Format: date-time */
                 reviewed_at?: string;
                 reviewer?: string;
+                /** @description the responder reviewed their own emergency access as the tenant's only operator (single-operator mode) */
+                sole_operator?: boolean;
                 /** @enum {string} */
                 status: "pending" | "reviewed";
             };
@@ -24968,12 +25024,16 @@ export interface components {
             items: components["schemas"]["PAMEmergencyGrant"][];
         };
         PAMEmergencyResponders: {
+            /** @description PUT only: the tenant's only operator names themself (single-operator mode is on and no other member can operate the tenant; refused under regulated governance) */
+            single_operator?: boolean;
             subjects: string[];
         };
         PAMEmergencyReviewRequest: {
             notes: string;
             /** @enum {string} */
             outcome: "justified" | "unjustified";
+            /** @description the grant's responder reviews their own emergency access as the tenant's only operator (single-operator mode; refused under regulated governance) */
+            single_operator?: boolean;
         };
         PAMEmergencySessionRequest: {
             method: string;
@@ -26608,6 +26668,7 @@ export interface components {
         };
         ProfileEditApprovalDecisionRequest: {
             reason?: string;
+            single_operator?: boolean;
         };
         ProfileEditApprovalList: {
             items: components["schemas"]["ProfileEditApprovalRecord"][];
@@ -26726,6 +26787,26 @@ export interface components {
                 /** Format: date-time */
                 requested_at: string;
             }[];
+        };
+        ProviderPermissions: {
+            /** @description True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up. */
+            claimed: boolean;
+            /** @description True once an administrator of this tenant has set a class; false means every class is at its default. */
+            configured: boolean;
+            guidance: string;
+            /** @description Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse. */
+            operations: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            set_at: string;
+            set_by: string;
+        };
+        ProviderPermissionsInput: {
+            /** @description Class to mode (allow or refuse). May name only some classes; the others keep their value. */
+            operations: {
+                [key: string]: string;
+            };
         };
         RCARequest: {
             question: string;
@@ -29385,6 +29466,22 @@ export interface components {
         };
         ShareValue: {
             value: string;
+        };
+        SingleOperator: {
+            /** @description False when the deployment runs ca.governance_mode regulated; the setting cannot be turned on there. */
+            available: boolean;
+            /** @description True once an administrator has made the setting; false means it was never made and reads as off. */
+            configured: boolean;
+            /** @description True when the only operator of this tenant may approve their own requests. */
+            enabled: boolean;
+            guidance: string;
+            /** Format: date-time */
+            set_at: string;
+            set_by: string;
+        };
+        SingleOperatorInput: {
+            /** @description True to let the only operator of this tenant approve their own requests; false to require another approver. */
+            enabled: boolean;
         };
         SlackApp: {
             approval_channel_id?: string;
@@ -66383,6 +66480,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlPlaneKeygen"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getProviderPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPermissions"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putProviderPermissions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderPermissionsInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPermissions"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSingleOperator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleOperator"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putSingleOperator: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SingleOperatorInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleOperator"];
                 };
             };
             /** @description client error */

@@ -40,6 +40,10 @@ type PAMAutoApprovalRule struct {
 	Revision       int64                  `json:"revision"`
 	SavedBy        string                 `json:"saved_by,omitempty"`
 	SavedAt        time.Time              `json:"saved_at"`
+	// SingleOperator marks a rule the tenant's only operator saves so it may
+	// approve their own requests, while single-operator mode holds for them
+	// (checked at each use; refused under regulated governance).
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type PAMAutoApprovalRuleService interface {
@@ -140,6 +144,9 @@ func (a *API) savePAMAutoApprovalRule(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		if body.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
 		body.ID = r.PathValue("id")
 		saved, err := svc.SavePAMAutoApprovalRule(ctx, tenantID, principal.Subject, body)
 		if err != nil {

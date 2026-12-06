@@ -826,6 +826,8 @@ import type {
   EdgeReconcileResult,
   ControlPlaneKeygen,
   ControlPlaneKeygenInput,
+  SingleOperator,
+  SingleOperatorInput,
 } from "./api-types.gen";
 
 // Re-export the generated, contract-bound resource types under the names the SPA uses.
@@ -1060,6 +1062,10 @@ export type {
 export type { OwnershipConflictList, OwnershipConflict, OwnershipImportResult } from "./api-types.gen";
 export type { CMDBReconcileRunNow, CMDBReconcileSchedule, CMDBReconcileScheduleInput } from "./api-types.gen";
 export type { ControlPlaneKeygen, ControlPlaneKeygenInput } from "./api-types.gen";
+export type { SingleOperator, SingleOperatorInput } from "./api-types.gen";
+
+/** Marks an approval as the tenant's only operator approving their own request; sent only from the distinct console action. */
+export type SingleOperatorApprovalOptions = { singleOperator?: boolean };
 export type { CertificateKeyAttestation } from "./api-types.gen";
 
 /** A95: the customer's Provider-access policy. */
@@ -2390,6 +2396,9 @@ export interface Api {
   /** Owner decision 2026-10-24: whether the control plane may generate subject keys for this tenant. */
   controlPlaneKeygen(): Promise<ControlPlaneKeygen>;
   putControlPlaneKeygen(input: ControlPlaneKeygenInput, idempotencyKey?: string): Promise<ControlPlaneKeygen>;
+  /** Whether the only operator of this tenant may approve their own requests; changing it needs an administrator. */
+  singleOperator(): Promise<SingleOperator>;
+  putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
   /** A95: the customer's side of Provider emergency access. */
   providerAccessPolicy(): Promise<ProviderAccessPolicy>;
   putProviderAccessPolicy(input: { require_tenant_consent: boolean; approvals?: number }, idempotencyKey?: string): Promise<ProviderAccessPolicy>;
@@ -2410,7 +2419,7 @@ export interface Api {
   /** F4: validate and normalize the exact request without writing state or contacting a CA. */
   previewIssuanceRequest(input: IssuanceRequestInput): Promise<IssuanceRequestPreview>;
   /** I3: record an independent approval. Approval is a decision, not issuance. */
-  approveIssuanceRequest(id: string): Promise<IssuanceRequest>;
+  approveIssuanceRequest(id: string, options?: SingleOperatorApprovalOptions): Promise<IssuanceRequest>;
   /** I3: deny one exact request with a reason the requester can act on. */
   denyIssuanceRequest(id: string, reason: string): Promise<IssuanceRequest>;
   /** I3: let the original requester withdraw a request they no longer need. */
@@ -2502,7 +2511,7 @@ export interface Api {
   /** One newest-first page across all statuses; a completed decision stays visible after it leaves the pending queue. */
   approvalRequestHistory(options: { cursor: string; limit: number }): Promise<PendingApprovalRequestList>;
   /** AUD-77: bind the vote to both the immutable request id and its intent digest. */
-  approveApprovalRequest(id: string, intentDigest: string): Promise<ApprovalRequestDecision>;
+  approveApprovalRequest(id: string, intentDigest: string, options?: SingleOperatorApprovalOptions): Promise<ApprovalRequestDecision>;
   /** AUD-77: deny the immutable request itself; never mutate its target resource. */
   denyApprovalRequest(id: string, intentDigest: string, reason: string): Promise<ApprovalRequestDecision>;
   nhiInventory(): Promise<NHIInventory>;
@@ -2664,14 +2673,14 @@ export interface Api {
   profiles(): Promise<Profile[]>;
   profileEditApprovals(): Promise<ProfileEditApprovalList>;
   getProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
-  approveProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
+  approveProfileEditApproval(id: string, options?: SingleOperatorApprovalOptions): Promise<ProfileEditApprovalRecord>;
   getProfileVersion(name: string, version: number): Promise<Profile>;
   createProfile(input: ProfileRequest): Promise<ProfileMutationResult>;
   previewProfileRestore(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileRestorePreview>;
   restoreProfileVersion(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileMutationResult>;
   previewCACeremony(input: CACeremonyStartRequest): Promise<CACeremonyPlanPreview>;
   createCACeremony(input: CACeremonyStartRequest): Promise<CAKeyCeremony>;
-  approveCACeremony(id: string): Promise<CAKeyCeremony>;
+  approveCACeremony(id: string, options?: SingleOperatorApprovalOptions): Promise<CAKeyCeremony>;
   cancelCACeremony(id: string, input: { reason: string }): Promise<CAKeyCeremony>;
   importOfflineRootCA(input: CAImportOfflineRootRequest): Promise<CAAuthority>;
   importExistingCA(input: CAImportExistingRequest): Promise<CAAuthority>;
@@ -3346,6 +3355,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   controlPlaneKeygen: () => req<ControlPlaneKeygen>("/api/v1/tenant/key-generation"),
   putControlPlaneKeygen: (input, idempotencyKey) => mutate<ControlPlaneKeygen>("PUT", "/api/v1/tenant/key-generation", input, idempotencyKey),
+  singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
+  putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
   providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy"),
   putProviderAccessPolicy: (input, idempotencyKey) => mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey),
   providerAccessRequests: async () => {
@@ -3368,7 +3379,12 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   issuanceRequestIssuers: () => req<IssuanceRequestIssuerList>("/api/v1/issuance-requests/issuers"),
   previewIssuanceRequest: (input) => postRead<IssuanceRequestPreview>("/api/v1/issuance-requests/preview", input),
   createIssuanceRequest: (input) => mutate<IssuanceRequest>("POST", "/api/v1/issuance-requests", input),
-  approveIssuanceRequest: (id) => mutate<IssuanceRequest>("POST", `/api/v1/issuance-requests/${encodeURIComponent(id)}/approve`),
+  approveIssuanceRequest: (id, options) =>
+    mutate<IssuanceRequest>(
+      "POST",
+      `/api/v1/issuance-requests/${encodeURIComponent(id)}/approve`,
+      options?.singleOperator ? { single_operator: true } : undefined,
+    ),
   denyIssuanceRequest: (id, reason) => mutate<IssuanceRequest>("POST", `/api/v1/issuance-requests/${encodeURIComponent(id)}/deny`, { reason }),
   cancelIssuanceRequest: (id) => mutate<IssuanceRequest>("POST", `/api/v1/issuance-requests/${encodeURIComponent(id)}/cancel`),
   prepareIssuanceRequest: (id) =>
@@ -3521,8 +3537,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (cursor) query.set("cursor", cursor);
     return req<PendingApprovalRequestList>(`/api/v1/approval-requests?${query.toString()}`);
   },
-  approveApprovalRequest: (id, intentDigest) =>
-    mutate<ApprovalRequestDecision>("POST", `/api/v1/approval-requests/${encodeURIComponent(id)}/approvals`, { intent_digest: intentDigest }),
+  approveApprovalRequest: (id, intentDigest, options) =>
+    mutate<ApprovalRequestDecision>("POST", `/api/v1/approval-requests/${encodeURIComponent(id)}/approvals`, {
+      intent_digest: intentDigest,
+      ...(options?.singleOperator ? { single_operator: true } : {}),
+    }),
   denyApprovalRequest: (id, intentDigest, reason) =>
     mutate<ApprovalRequestDecision>("POST", `/api/v1/approval-requests/${encodeURIComponent(id)}/denials`, {
       intent_digest: intentDigest,
@@ -3741,7 +3760,12 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   profiles: () => req<{ items: Profile[] }>("/api/v1/profiles").then((r) => r.items ?? []),
   profileEditApprovals: () => req<ProfileEditApprovalList>("/api/v1/profiles/approvals"),
   getProfileEditApproval: (id) => req<ProfileEditApprovalRecord>(`/api/v1/profiles/approvals/${encodeURIComponent(id)}`),
-  approveProfileEditApproval: (id) => mutate<ProfileEditApprovalRecord>("POST", `/api/v1/profiles/approvals/${encodeURIComponent(id)}/approvals`, {}),
+  approveProfileEditApproval: (id, options) =>
+    mutate<ProfileEditApprovalRecord>(
+      "POST",
+      `/api/v1/profiles/approvals/${encodeURIComponent(id)}/approvals`,
+      options?.singleOperator ? { single_operator: true } : {},
+    ),
   getProfileVersion: (name, version) => req<Profile>(`/api/v1/profiles/${encodeURIComponent(name)}/versions/${version}`),
   createProfile: (input) => mutate<ProfileMutationResult>("POST", "/api/v1/profiles", input),
   previewProfileRestore: (name, version, input) =>
@@ -3750,7 +3774,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<ProfileMutationResult>("POST", `/api/v1/profiles/${encodeURIComponent(name)}/versions/${version}/restore`, input),
   previewCACeremony: (input) => postRead<CACeremonyPlanPreview>("/api/v1/ca/ceremonies/preview", input),
   createCACeremony: (input) => mutate<CAKeyCeremony>("POST", "/api/v1/ca/ceremonies", input),
-  approveCACeremony: (id) => mutate<CAKeyCeremony>("POST", `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/approvals`),
+  approveCACeremony: (id, options) =>
+    mutate<CAKeyCeremony>("POST", `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/approvals`, options?.singleOperator ? { single_operator: true } : undefined),
   cancelCACeremony: (id, input) => mutate<CAKeyCeremony>("POST", `/api/v1/ca/ceremonies/${encodeURIComponent(id)}/cancel`, input),
   importOfflineRootCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/offline-roots", input),
   importExistingCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/imported", input),

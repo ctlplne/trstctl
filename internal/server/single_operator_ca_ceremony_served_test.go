@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"trstctl.com/trstctl/internal/config"
+)
+
+// TestServedSingleOperatorRunsRootCeremonyAlone: a tenant's only operator can
+// run a root-CA creation ceremony that asks for two approvals once the tenant
+// has turned single-operator mode on. Their own approval is refused without the
+// explicit single_operator mark and refused while the mode is off; with both it
+// stands for the whole threshold, is recorded as a single-operator approval,
+// and the root is created. The recorded approval still holds at execution after
+// a second operator joins; a second operator ends the standing for the next
+// ceremony; and nobody but the opener can use the mark.
+func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const soloSubject = "solo-ca@example.test"
+	solo := seedScopedTokenSubject(t, h.store, h.tenant, soloSubject, "*")
+	outsider := seedScopedTokenSubject(t, h.store, h.tenant, "outsider-ca@example.test", "issuers:write", "issuers:read")
+
+	spec := func(name string) map[string]any {
+		return map[string]any{
+			"common_name": name, "max_path_len": 1,
+			"ttl_seconds":         int64((365 * 24 * time.Hour).Seconds()),
+			"extended_key_usages": []string{"serverAuth"}, "signature_algorithm": "ecdsa-p256",
+		}
+	}
+	approve := func(token, idem, ceremonyID string, single bool) (int, string) {
+		t.Helper()
+		var body any
+		if single {
+			body = map[string]any{"single_operator": true}
+		}
+		code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/"+ceremonyID+"/approvals", token, idem, body)
+		return code, string(raw)
+	}
+	setMode := func(enabled bool) {
+		t.Helper()
+		if _, err := h.srv.orch.SetSingleOperator(t.Context(), h.tenant, enabled, soloSubject); err != nil {
+			t.Fatalf("set single-operator mode: %v", err)
+		}
+	}
+	addMember := func(subject, role, idem string) {
+		t.Helper()
+		if st, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/"+subject, solo, idem,
+			map[string]any{"display_name": subject, "email": subject + "@solo.example.test", "roles": []string{role}, "source": "manual"}); st != http.StatusOK {
+			t.Fatalf("add %s %s: %d %s", role, subject, st, body)
+		}
+	}
+
+	rootSpec := spec("solo customer root")
+	ceremony := createCACeremony(t, h, solo, "create_root", "", rootSpec, 2, "solo-root-ceremony")
+
+	if code, body := approve(solo, "solo-plain", ceremony.ID, false); code != http.StatusConflict {
+		t.Fatalf("own approval without the mark: %d %s; want today's 409 refusal", code, body)
+	}
+	if code, body := approve(solo, "solo-mode-off", ceremony.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") {
+		t.Fatalf("single-operator approval while the mode is off: %d %s", code, body)
+	}
+
+	setMode(true)
+	addMember("viewer-solo-ca", "viewer", "solo-ca-viewer") // a viewer is not a second operator
+	if code, body := approve(outsider, "outsider-mark", ceremony.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single_operator is for the ceremony opener") {
+		t.Fatalf("another subject using the mark: %d %s", code, body)
+	}
+	if code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/roots", solo, "solo-root-early", map[string]any{
+		"ceremony_id": ceremony.ID, "spec": rootSpec,
+	}); code != http.StatusConflict {
+		t.Fatalf("root before any approval: %d %s; want 409", code, body)
+	}
+
+	code, raw := approve(solo, "solo-approve", ceremony.ID, true)
+	var got servedCACeremony
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &got) != nil || got.Approvals != 2 || got.Threshold != 2 {
+		t.Fatalf("single-operator ceremony approval: %d %s; want 200 standing for both approvals", code, raw)
+	}
+	var sole bool
+	var custodian string
+	if err := h.store.SystemPool().QueryRow(t.Context(),
+		`SELECT sole_operator, custodian FROM ca_ceremony_approvals WHERE tenant_id = $1 AND ceremony_id = $2`,
+		h.tenant, ceremony.ID).Scan(&sole, &custodian); err != nil || !sole || custodian != soloSubject {
+		t.Fatalf("recorded approval: sole_operator=%v custodian=%q err=%v", sole, custodian, err)
+	}
+
+	// A second operator joins before the ceremony executes: the recorded
+	// approval is trusted as the fact it was, and the root is created.
+	addMember("second-operator-ca", "operator", "solo-ca-second")
+	root := createRootCA(t, h, solo, ceremony.ID, rootSpec, "solo-root-create")
+	if root.Kind != "root" || root.CertificatePEM == "" {
+		t.Fatalf("root = %+v; want a created root", root)
+	}
+
+	// With a second operator present the standing is gone for a new ceremony.
+	next := createCACeremony(t, h, solo, "create_root", "", spec("solo second root"), 2, "solo-root-ceremony-2")
+	if code, body := approve(solo, "solo-second-approve", next.ID, true); code != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") {
+		t.Fatalf("single-operator approval with a second operator present: %d %s", code, body)
+	}
+}
+
+// TestServedSingleOperatorCeremonyRefusedUnderRegulatedGovernance: the mark is
+// refused outright under ca.governance_mode: regulated.
+func TestServedSingleOperatorCeremonyRefusedUnderRegulatedGovernance(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.RegulatedGovernance = true })
+	solo := seedScopedTokenSubject(t, h.store, h.tenant, "solo-reg@example.test", "*")
+	ceremony := createCACeremony(t, h, solo, "create_root", "", map[string]any{
+		"common_name": "regulated root", "max_path_len": 1,
+		"ttl_seconds":         int64((365 * 24 * time.Hour).Seconds()),
+		"extended_key_usages": []string{"serverAuth"}, "signature_algorithm": "ecdsa-p256",
+	}, 2, "reg-root-ceremony")
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/"+ceremony.ID+"/approvals", solo, "reg-solo",
+		map[string]any{"single_operator": true})
+	if code != http.StatusForbidden || !strings.Contains(string(body), "not available under regulated governance") {
+		t.Fatalf("single-operator ceremony approval under regulated governance: %d %s", code, body)
+	}
+}

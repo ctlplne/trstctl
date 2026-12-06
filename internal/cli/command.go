@@ -21,6 +21,7 @@ const (
 	bodyCertificateFile                    // PEM certificate or JSON ingest body from -f
 	bodyChangeSetFile                      // a change set written as YAML or JSON, from -f (A248)
 	bodyChangeSetApply                     // that change set plus one positional plan digest, wrapped for apply
+	bodyEnabledFlag                        // --enabled=true|false wrapped as {"enabled": bool}
 )
 
 // Command maps a CLI invocation to one API operation, so the command set is
@@ -724,6 +725,10 @@ var coreCommandTable = []Command{
 	{Name: []string{"tenant", "key-generation", "set"}, Method: "PUT", Path: "/api/v1/tenant/key-generation", Body: bodyFile, Summary: "Turn control-plane key generation on or off for this tenant, with a reason"},
 	{Name: []string{"acme", "caa-policy", "show"}, Method: "GET", Path: "/api/v1/acme/caa-policy", Summary: "Show the CAA issuer this tenant's ACME server checks every order against"},
 	{Name: []string{"acme", "caa-policy", "set"}, Method: "PUT", Path: "/api/v1/acme/caa-policy", Body: bodyFile, Summary: "Set or clear the CAA issuer this tenant's ACME server checks every order against"},
+	{Name: []string{"tenant", "single-operator", "get"}, Method: "GET", Path: "/api/v1/tenant/single-operator", Summary: "Show whether the only operator of this tenant may approve their own requests"},
+	{Name: []string{"tenant", "single-operator", "set"}, Method: "PUT", Path: "/api/v1/tenant/single-operator", Body: bodyEnabledFlag, Summary: "Allow or stop allowing the only operator of this tenant to approve their own requests"},
+	{Name: []string{"tenant", "provider-permissions", "get"}, Method: "GET", Path: "/api/v1/tenant/provider-permissions", Summary: "Show what a managed-service provider may do to this tenant"},
+	{Name: []string{"tenant", "provider-permissions", "set"}, Method: "PUT", Path: "/api/v1/tenant/provider-permissions", Body: bodyFile, Summary: "Allow or refuse classes of managed-service provider action on this tenant, from a JSON file"},
 	{Name: []string{"provider-access", "policy", "show"}, Method: "GET", Path: "/api/v1/provider-access/policy", Summary: "Show whether this tenant's own consent is required before a Provider emergency grant may be used"},
 	{Name: []string{"provider-access", "policy", "set"}, Method: "PUT", Path: "/api/v1/provider-access/policy", Body: bodyFile, Summary: "Require or stop requiring this tenant's own consent for Provider emergency access"},
 	{Name: []string{"provider-access", "requests"}, Method: "GET", Path: "/api/v1/provider-access/requests", Summary: "List the Provider emergency requests this tenant can decide on"},

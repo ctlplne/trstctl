@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/breakglass"
+	bgquorum "trstctl.com/trstctl/internal/breakglass/quorum"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -80,10 +82,14 @@ type configuredBreakglassRuntime struct {
 	tenantID  string
 	threshold int
 	operators []string
-	store     *store.Store
-	log       *events.Log
-	provider  SignerProvider
-	signAuthz signing.SignTokenProvider
+	// singleOperator is breakglass.single_operator: threshold 1 and a one-entry
+	// roster were accepted at startup. The approval itself still needs the
+	// explicit mark and the tenant's live standing (the ceremony approval path).
+	singleOperator bool
+	store          *store.Store
+	log            *events.Log
+	provider       SignerProvider
+	signAuthz      signing.SignTokenProvider
 
 	activeHandle  string
 	baseHandle    string
@@ -98,7 +104,7 @@ type configuredBreakglassRuntime struct {
 }
 
 func (r *configuredBreakglassRuntime) BreakglassConfiguration() api.BreakglassConfiguration {
-	return api.BreakglassConfiguration{TenantID: r.tenantID, ApprovalThreshold: r.threshold, ConfiguredOperatorCount: len(r.operators)}
+	return api.BreakglassConfiguration{TenantID: r.tenantID, ApprovalThreshold: r.threshold, ConfiguredOperatorCount: len(r.operators), SingleOperator: r.singleOperator}
 }
 
 // breakglassRotationFromConfig is the explicit production assembly seam. It
@@ -127,7 +133,7 @@ func breakglassRotationFromConfig(ctx context.Context, cfg config.Breakglass, st
 	}
 	operators := compactSortedOperators(cfg.Operators)
 	runtime := &configuredBreakglassRuntime{
-		tenantID: strings.TrimSpace(cfg.TenantID), threshold: cfg.Threshold, operators: operators,
+		tenantID: strings.TrimSpace(cfg.TenantID), threshold: cfg.Threshold, operators: operators, singleOperator: cfg.SingleOperator,
 		store: st, log: log, provider: provider, signAuthz: signAuthz,
 		activeHandle: strings.TrimSpace(cfg.SignerHandle), baseHandle: strings.TrimSpace(cfg.SignerHandle), activeCertDER: append([]byte(nil), caCertDER...),
 		activeSigner: signer,
@@ -211,12 +217,12 @@ func (r *configuredBreakglassRuntime) IssueBreakglass(ctx context.Context, tenan
 	var canonicalEvent events.Event
 	var appendAttempted bool
 	err := r.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		approvers, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
+		approvers, sole, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
 		if err != nil {
 			return err
 		}
 		svc, err := breakglass.New(breakglass.Config{
-			TenantID: tenantID, Quorum: breakglass.Quorum{Threshold: r.threshold, Operators: r.operators},
+			TenantID: tenantID, Quorum: r.quorum(sole),
 			CACertDER: r.activeCertDER, CASigner: r.activeSigner,
 		})
 		if err != nil {
@@ -248,7 +254,7 @@ func (r *configuredBreakglassRuntime) IssueBreakglass(ctx context.Context, tenan
 			}
 		}
 		var errValidation error
-		bundle, errValidation = r.validatedIssueBundle(event, tenantID, req, purpose)
+		bundle, errValidation = r.validatedIssueBundle(ctx, event, tenantID, req, purpose)
 		return errValidation
 	})
 	if err != nil {
@@ -266,7 +272,7 @@ func (r *configuredBreakglassRuntime) IssueBreakglass(ctx context.Context, tenan
 				return breakglass.Bundle{}, 0, err
 			}
 		}
-		bundle, err = r.validatedIssueBundle(canonicalEvent, tenantID, req, purpose)
+		bundle, err = r.validatedIssueBundle(ctx, canonicalEvent, tenantID, req, purpose)
 		if err != nil {
 			return breakglass.Bundle{}, 0, err
 		}
@@ -280,7 +286,7 @@ func (r *configuredBreakglassRuntime) IssueBreakglass(ctx context.Context, tenan
 	return bundle, 1, nil
 }
 
-func (r *configuredBreakglassRuntime) validatedIssueBundle(event events.Event, tenantID string, req breakglass.EmergencyRequest, purpose string) (breakglass.Bundle, error) {
+func (r *configuredBreakglassRuntime) validatedIssueBundle(ctx context.Context, event events.Event, tenantID string, req breakglass.EmergencyRequest, purpose string) (breakglass.Bundle, error) {
 	if event.ID != "breakglass-issued-"+req.CeremonyID || event.Type != projections.EventBreakglassIssued || event.TenantID != tenantID || event.Sequence == 0 {
 		return breakglass.Bundle{}, errors.New("breakglass: canonical issue event has the wrong identity, scope, or source sequence")
 	}
@@ -294,7 +300,7 @@ func (r *configuredBreakglassRuntime) validatedIssueBundle(event events.Event, t
 		!canonical.IssuedAt.Equal(canonical.Bundle.IssuedAt) || canonical.Approvals != len(canonical.Bundle.Approvals) {
 		return breakglass.Bundle{}, errors.New("breakglass: canonical issue event does not match the consumed exact request")
 	}
-	if err := (breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}).Verify(canonical.Bundle.Approvals); err != nil {
+	if err := r.verifyQuorum(ctx, canonical.CeremonyID, canonical.Bundle.Approvals); err != nil {
 		return breakglass.Bundle{}, err
 	}
 	if err := breakglass.Verify(canonical.Bundle, r.activeCertDER, r.activeSigner.Public().DER); err != nil {
@@ -318,7 +324,7 @@ func (r *configuredBreakglassRuntime) RotateBreakglass(ctx context.Context, tena
 	var signerCreated, appendAttempted bool
 	var canonicalEvent events.Event
 	err := r.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		approvers, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
+		approvers, _, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
 		if err != nil {
 			return err
 		}
@@ -434,7 +440,7 @@ func (r *configuredBreakglassRuntime) CrossSignBreakglass(ctx context.Context, t
 	var canonicalEvent events.Event
 	var appendAttempted bool
 	err = r.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		approvers, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
+		approvers, _, err := r.consumeAndVerifyCeremony(ctx, tx, req.CeremonyID, purpose)
 		if err != nil {
 			return err
 		}
@@ -487,7 +493,7 @@ func (r *configuredBreakglassRuntime) CrossSignBreakglass(ctx context.Context, t
 		canonical.RequestDigest != strings.TrimPrefix(purpose, "breakglass-cross-sign:") {
 		return api.BreakglassCrossSign{}, errors.New("breakglass: canonical cross-sign event does not match the consumed exact request")
 	}
-	if err := (breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}).Verify(canonical.Approvers); err != nil {
+	if err := r.verifyQuorum(ctx, canonical.CeremonyID, canonical.Approvers); err != nil {
 		return api.BreakglassCrossSign{}, err
 	}
 	if err := crypto.VerifyCrossSignedCA(canonical.IssuerCertificateDER, canonical.TargetCertificateDER, canonical.CrossCertificateDER); err != nil {
@@ -537,15 +543,15 @@ func (r *configuredBreakglassRuntime) ReconcileBreakglass(ctx context.Context, t
 	return reconcileVerifiedBreakglassBundles(ctx, tenantID, bundles, r.store, r.log)
 }
 
-func (r *configuredBreakglassRuntime) consumeAndVerifyCeremony(ctx context.Context, tx pgx.Tx, ceremonyID, purpose string) ([]string, error) {
+func (r *configuredBreakglassRuntime) consumeAndVerifyCeremony(ctx context.Context, tx pgx.Tx, ceremonyID, purpose string) ([]string, bool, error) {
 	ceremony, evidence, err := r.store.ValidateKeyCeremonyWithApprovalEvidenceTx(ctx, tx, r.tenantID, ceremonyID, purpose)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if ceremony.Threshold != r.threshold {
-		return nil, fmt.Errorf("breakglass: ceremony threshold %d does not match configured threshold %d", ceremony.Threshold, r.threshold)
+		return nil, false, fmt.Errorf("breakglass: ceremony threshold %d does not match configured threshold %d", ceremony.Threshold, r.threshold)
 	}
-	return r.verifyApprovalEvidence(ctx, ceremonyID, evidence)
+	return r.verifyApprovalEvidenceSole(ctx, ceremonyID, evidence)
 }
 
 // verifyApprovalEvidence reads the exact event identities projected into the
@@ -553,6 +559,13 @@ func (r *configuredBreakglassRuntime) consumeAndVerifyCeremony(ctx context.Conte
 // quorum, even if an earlier replay pass already saw a valid approval. The
 // generation lease keeps the two reads on one immutable history cut.
 func (r *configuredBreakglassRuntime) verifyApprovalEvidence(ctx context.Context, ceremonyID string, evidence []store.KeyCeremonyApprovalEvidence) ([]string, error) {
+	approvers, _, err := r.verifyApprovalEvidenceSole(ctx, ceremonyID, evidence)
+	return approvers, err
+}
+
+// verifyApprovalEvidenceSole is verifyApprovalEvidence that also reports
+// whether the quorum was met by the opener's single-operator approval.
+func (r *configuredBreakglassRuntime) verifyApprovalEvidenceSole(ctx context.Context, ceremonyID string, evidence []store.KeyCeremonyApprovalEvidence) ([]string, bool, error) {
 	validated := make(map[string]bool, len(evidence))
 	err := r.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		for _, item := range evidence {
@@ -574,7 +587,8 @@ func (r *configuredBreakglassRuntime) verifyApprovalEvidence(ctx context.Context
 			if err := json.Unmarshal(event.Data, &payload); err != nil {
 				return err
 			}
-			if payload.CeremonyID != ceremonyID || payload.Custodian != item.Custodian || event.Actor.Subject != item.Custodian {
+			if payload.CeremonyID != ceremonyID || payload.Custodian != item.Custodian || event.Actor.Subject != item.Custodian ||
+				payload.SoleOperator != item.SoleOperator {
 				return errors.New("breakglass: approval event actor/custodian/ceremony binding mismatch")
 			}
 			validated[item.Custodian] = true
@@ -582,20 +596,54 @@ func (r *configuredBreakglassRuntime) verifyApprovalEvidence(ctx context.Context
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(validated) != len(evidence) {
-		return nil, errors.New("breakglass: immutable approval evidence is incomplete")
+		return nil, false, errors.New("breakglass: immutable approval evidence is incomplete")
 	}
 	approvers := make([]string, 0, len(validated))
-	for approver := range validated {
-		approvers = append(approvers, approver)
+	sole := false
+	for _, item := range evidence {
+		approvers = append(approvers, item.Custodian)
+		sole = sole || item.SoleOperator
 	}
 	sort.Strings(approvers)
-	if err := (breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}).Verify(approvers); err != nil {
-		return nil, err
+	if err := r.quorum(sole).Verify(approvers); err != nil {
+		return nil, false, err
 	}
-	return approvers, nil
+	return approvers, sole, nil
+}
+
+// quorum is the configured m-of-n quorum, or, when the ceremony carries the
+// opener's recorded single-operator approval, that one approval standing for
+// the whole threshold. Every approver must still be a configured operator.
+func (r *configuredBreakglassRuntime) quorum(sole bool) breakglass.Quorum {
+	q := breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}
+	if sole {
+		q.Threshold = 1
+	}
+	return q
+}
+
+// verifyQuorum checks a recorded approver list against the configured quorum,
+// reading whether the ceremony's approval was recorded as single-operator from
+// the ceremony's immutable-event-backed approval rows (never the live member
+// list, which may have changed since).
+func (r *configuredBreakglassRuntime) verifyQuorum(ctx context.Context, ceremonyID string, approvers []string) error {
+	err := r.quorum(false).Verify(approvers)
+	if err == nil || !errors.Is(err, bgquorum.ErrNotSatisfied) || len(approvers) == 0 {
+		return err
+	}
+	evidence, lookupErr := r.store.ListKeyCeremonyApprovalEvidence(ctx, r.tenantID, ceremonyID)
+	if lookupErr != nil {
+		return err
+	}
+	for _, item := range evidence {
+		if item.SoleOperator && slices.Contains(approvers, item.Custodian) {
+			return r.quorum(true).Verify(approvers)
+		}
+	}
+	return err
 }
 
 func (r *configuredBreakglassRuntime) replayRotations(ctx context.Context) error {
@@ -615,7 +663,7 @@ func (r *configuredBreakglassRuntime) replayRotations(ctx context.Context) error
 			if payload.RequestDigest != strings.TrimPrefix(expected, "breakglass-cross-sign:") {
 				return fmt.Errorf("breakglass: replay cross-sign event %s has the wrong request digest", event.ID)
 			}
-			if err := (breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}).Verify(payload.Approvers); err != nil {
+			if err := r.verifyQuorum(ctx, payload.CeremonyID, payload.Approvers); err != nil {
 				return fmt.Errorf("breakglass: replay cross-sign event %s approvers: %w", event.ID, err)
 			}
 			return crypto.VerifyCrossSignedCA(payload.IssuerCertificateDER, payload.TargetCertificateDER, payload.CrossCertificateDER)
@@ -642,7 +690,7 @@ func (r *configuredBreakglassRuntime) replayRotations(ctx context.Context) error
 	})
 }
 
-func (r *configuredBreakglassRuntime) validateRotationEvent(_ context.Context, payload breakglassRotationEvent, previousHandle string, previousDER []byte, nextSigner *signing.RemoteSigner) error {
+func (r *configuredBreakglassRuntime) validateRotationEvent(ctx context.Context, payload breakglassRotationEvent, previousHandle string, previousDER []byte, nextSigner *signing.RemoteSigner) error {
 	if payload.PreviousSignerHandle != previousHandle || !bytes.Equal(payload.PreviousCertificateDER, previousDER) {
 		return errors.New("rotation predecessor does not match active replay state")
 	}
@@ -653,7 +701,7 @@ func (r *configuredBreakglassRuntime) validateRotationEvent(_ context.Context, p
 	if payload.RequestDigest != strings.TrimPrefix(expectedPurpose, "breakglass-rotate:") {
 		return errors.New("rotation event request digest does not bind its predecessor, reason, and lifetime")
 	}
-	if err := (breakglass.Quorum{Threshold: r.threshold, Operators: r.operators}).Verify(payload.Approvers); err != nil {
+	if err := r.verifyQuorum(ctx, payload.CeremonyID, payload.Approvers); err != nil {
 		return fmt.Errorf("rotation event approvers: %w", err)
 	}
 	if err := crypto.VerifyCertificateSigner(payload.ActiveCertificateDER, nextSigner.Public()); err != nil {

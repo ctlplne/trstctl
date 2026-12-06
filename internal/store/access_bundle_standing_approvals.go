@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,9 @@ type AccessBundleStandingApproval struct {
 	Approvals      int64
 	LastApprovedAt *time.Time
 	EventSequence  uint64
+	// SoleOperator marks an approval its granter saved as the tenant's only
+	// operator (single-operator mode).
+	SoleOperator bool
 }
 
 // Account is the approval's account and role as the console and the activity
@@ -53,11 +57,11 @@ func (s *Store) ApplyAccessBundleStandingApprovalGrantedTx(ctx context.Context, 
 	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO access_bundle_standing_approvals
-		  (tenant_id, id, bundle_id, target_type, target_id, role, reason, granted_by, granted_at, expires_at, event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		  (tenant_id, id, bundle_id, target_type, target_id, role, reason, granted_by, granted_at, expires_at, event_sequence, sole_operator)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		a.TenantID, a.ID, a.BundleID, a.TargetType, a.TargetID, a.Role, a.Reason, a.GrantedBy, a.GrantedAt.UTC(),
-		a.ExpiresAt.UTC(), seq)
+		a.ExpiresAt.UTC(), seq, a.SoleOperator)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -132,13 +136,13 @@ func (s *Store) ApplyAccessBundleStandingApprovalUsedTx(ctx context.Context, tx 
 }
 
 const accessBundleStandingApprovalColumns = `tenant_id::text, id::text, bundle_id::text, target_type, target_id, role, reason,
-	granted_by, granted_at, expires_at, revoked_at, revoked_by, revoke_reason, approvals, last_approved_at, event_sequence`
+	granted_by, granted_at, expires_at, revoked_at, revoked_by, revoke_reason, approvals, last_approved_at, event_sequence, sole_operator`
 
 func scanAccessBundleStandingApproval(row pgx.Row, a *AccessBundleStandingApproval) error {
 	var seq int64
 	if err := row.Scan(&a.TenantID, &a.ID, &a.BundleID, &a.TargetType, &a.TargetID, &a.Role, &a.Reason,
 		&a.GrantedBy, &a.GrantedAt, &a.ExpiresAt, &a.RevokedAt, &a.RevokedBy, &a.RevokeReason, &a.Approvals,
-		&a.LastApprovedAt, &seq); err != nil {
+		&a.LastApprovedAt, &seq, &a.SoleOperator); err != nil {
 		return err
 	}
 	a.EventSequence = uint64(seq) // #nosec G115 -- positive by constraint (CWE-190)
@@ -169,8 +173,8 @@ func (s *Store) ActiveRunStandingApproval(ctx context.Context, tenantID, runID, 
 			SELECT `+accessBundleStandingApprovalColumns+`
 			  FROM access_bundle_standing_approvals a
 			 WHERE a.tenant_id = $1 AND a.target_type = $5 AND a.target_id = $6 AND a.role = $7
-		   AND a.revoked_at IS NULL AND a.expires_at > $3 AND a.granted_by <> $2
-		   AND a.granted_by <> $8
+		   AND a.revoked_at IS NULL AND a.expires_at > $3
+		   AND (a.sole_operator OR (a.granted_by <> $2 AND a.granted_by <> $8))
 			   AND EXISTS (
 			       SELECT 1 FROM access_bundle_grants g
 			         JOIN access_bundles b ON b.tenant_id = g.tenant_id AND b.id = g.bundle_id
@@ -178,7 +182,7 @@ func (s *Store) ActiveRunStandingApproval(ctx context.Context, tenantID, runID, 
 			          AND g.id::text = ANY($4::text[]) AND b.id = a.bundle_id
 			          AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.access_targets) t
 			                       WHERE t->>'target_type' = $5 AND t->>'target_id' = $6 AND t->'roles' ? $7))
-			 ORDER BY a.expires_at DESC, a.id
+			 ORDER BY a.sole_operator, a.expires_at DESC, a.id
 			LIMIT 1`, tenantID, run.Principal, now.UTC(), run.GrantIDs, targetType, targetID, role, run.IssuedBy), &out)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -215,10 +219,25 @@ func (s *Store) GetAccessBundleStandingApproval(ctx context.Context, tenantID, i
 func (s *Store) HasLiveAccessBundleStandingApprovalByGranter(ctx context.Context, tenantID, bundleID, granter string, now time.Time) (bool, error) {
 	var found bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM access_bundle_standing_approvals
+		var ordinary, marked bool
+		if err := tx.QueryRow(ctx, `SELECT
+			  COALESCE(bool_or(NOT sole_operator), false), COALESCE(bool_or(sole_operator), false)
+			  FROM access_bundle_standing_approvals
 			 WHERE tenant_id = $1 AND bundle_id = $2 AND granted_by = $3
-			   AND revoked_at IS NULL AND expires_at > $4)`, tenantID, bundleID, granter, now.UTC()).Scan(&found)
+			   AND revoked_at IS NULL AND expires_at > $4`, tenantID, bundleID, granter, now.UTC()).Scan(&ordinary, &marked); err != nil {
+			return err
+		}
+		found = ordinary
+		if marked && !found {
+			// A single-operator approval stands beside its granter's own grant
+			// or run only while the tenant's only operator holds it.
+			standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, granter)
+			if err != nil {
+				return err
+			}
+			found = !standing
+		}
+		return nil
 	})
 	return found, err
 }
@@ -247,6 +266,16 @@ func (s *Store) ListAccessBundleStandingApprovals(ctx context.Context, tenantID,
 	return out, err
 }
 
+// approverStandingID is the standing approval an approver name
+// ("standing-approval:<id>") stands for, or "" for any other approver.
+func approverStandingID(approver string) string {
+	id, _ := strings.CutPrefix(approver, "standing-approval:")
+	if id == approver {
+		return ""
+	}
+	return id
+}
+
 // ListLivePAMSessionsApprovedBy lists the active privileged sessions whose
 // request the given approver approved (for a standing approval,
 // "standing-approval:<id>"), oldest first, at most limit (1 to 100).
@@ -266,12 +295,17 @@ func (s *Store) ListLivePAMSessionsApprovedBy(ctx context.Context, tenantID, app
 			        gateway_ended_at, gateway_ended, command_policy, COALESCE(approval_request_id::text, ''), web_sign_in
 			   FROM pam_sessions s
 			  WHERE s.tenant_id = $1 AND s.status = 'active' AND s.approval_request_id::text <> ''
-			    AND EXISTS (SELECT 1 FROM operation_approval_decisions d
+			    AND (EXISTS (SELECT 1 FROM operation_approval_decisions d
 			                 WHERE d.tenant_id = s.tenant_id AND d.request_id::text = s.approval_request_id::text
 			                   AND d.approver = $2 AND d.decision = $3)
+			         -- a single-operator approval is the granter's own decision; the request's
+			         -- evidence still names the standing approval that approved it
+			         OR ($5 <> '' AND EXISTS (SELECT 1 FROM operation_approval_requests r
+			                 WHERE r.tenant_id = s.tenant_id AND r.id::text = s.approval_request_id::text
+			                   AND r.evidence_refs ? ('pam-standing-approval:' || $5::text))))
 			  ORDER BY s.started_at, s.id
 			  LIMIT $4`,
-			tenantID, approver, ApprovalDecisionApprove, limit)
+			tenantID, approver, ApprovalDecisionApprove, limit, approverStandingID(approver))
 		if err != nil {
 			return err
 		}

@@ -35,7 +35,7 @@ type CAHierarchyService interface {
 	PreviewCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CACeremonyPlanPreview, error)
 	StartCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CAKeyCeremony, error)
 	GetCeremony(ctx context.Context, tenantID, id string) (CAKeyCeremony, error)
-	ApproveCeremony(ctx context.Context, tenantID, id string) (CAKeyCeremony, error)
+	ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (CAKeyCeremony, error)
 	CancelCeremony(ctx context.Context, tenantID, id, reason string) (CAKeyCeremony, error)
 	ListAuthorities(ctx context.Context, tenantID string) ([]CAAuthority, error)
 	CreateRoot(ctx context.Context, tenantID string, req CACreateRootRequest) (CAAuthority, error)
@@ -568,6 +568,13 @@ func (a *API) getCACeremony(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, c)
 }
 
+// caCeremonyApproveJSON is the optional body of a ceremony approval. The mark
+// is how an opener asks to approve their own ceremony under single-operator
+// standing.
+type caCeremonyApproveJSON struct {
+	SingleOperator bool `json:"single_operator,omitempty"`
+}
+
 //trstctl:mutation
 func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -576,8 +583,21 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 		if a.caHierarchy == nil {
 			return 0, nil, ErrCAHierarchyUnavailable
 		}
-		c, err := a.caHierarchy.ApproveCeremony(ctx, tenantID, id)
+		var body caCeremonyApproveJSON
+		if err := decodeOptionalJSON(r, &body); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if body.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
+		c, err := a.caHierarchy.ApproveCeremony(ctx, tenantID, id, body.SingleOperator)
 		if err != nil {
+			switch {
+			case errors.Is(err, store.ErrCeremonySoleOperatorUnavailable):
+				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
+				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
+			}
 			return 0, nil, err
 		}
 		return http.StatusOK, c, nil

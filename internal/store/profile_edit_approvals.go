@@ -18,6 +18,9 @@ type ProfileEditApprovalDecision struct {
 	Approver string    `json:"approver"`
 	Decision string    `json:"decision"`
 	At       time.Time `json:"at"`
+	// SoleOperator marks the requester's own approval under the tenant's
+	// single-operator mode. It stands for the whole required count.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // ProfileEditApproval is the projected row of a parked profile create/edit
@@ -90,7 +93,14 @@ func (s *Store) ApplyProfileEditApprovalRequestedTx(ctx context.Context, tx pgx.
 // the containment check) and the request moves to approved while it is still
 // awaiting approval. A request already issued keeps its terminal state.
 func (s *Store) ApplyProfileEditApprovalApprovedTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, approver string, at time.Time) error {
-	decision, err := json.Marshal([]ProfileEditApprovalDecision{{Approver: approver, Decision: "approve", At: at.UTC()}})
+	return s.ApplyProfileEditApprovalDecisionTx(ctx, tx, tenantID, requestID, approver, false, at)
+}
+
+// ApplyProfileEditApprovalDecisionTx is the approval projection with the
+// recorded single-operator mark. Replay trusts the mark; it never re-checks the
+// tenant's live standing.
+func (s *Store) ApplyProfileEditApprovalDecisionTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, approver string, soleOperator bool, at time.Time) error {
+	decision, err := json.Marshal([]ProfileEditApprovalDecision{{Approver: approver, Decision: "approve", At: at.UTC(), SoleOperator: soleOperator}})
 	if err != nil {
 		return err
 	}

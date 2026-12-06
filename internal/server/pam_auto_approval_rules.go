@@ -21,7 +21,7 @@ import (
 )
 
 func pamAutoApprovalRuleView(r store.PAMAutoApprovalRule) api.PAMAutoApprovalRule {
-	out := api.PAMAutoApprovalRule{ID: r.ID, Name: r.Name, AppliesTo: r.AppliesTo, TargetTypes: r.TargetTypes, TargetIDs: r.TargetIDs, Folders: r.Folders, RequesterRoles: r.RequesterRoles, TicketPattern: r.TicketPattern, MaxTTLSeconds: r.MaxTTLSeconds, Enabled: r.Enabled, Revision: r.Revision, SavedBy: r.SavedBy, SavedAt: r.SavedAt.UTC()}
+	out := api.PAMAutoApprovalRule{SingleOperator: r.SoleOperator, ID: r.ID, Name: r.Name, AppliesTo: r.AppliesTo, TargetTypes: r.TargetTypes, TargetIDs: r.TargetIDs, Folders: r.Folders, RequesterRoles: r.RequesterRoles, TicketPattern: r.TicketPattern, MaxTTLSeconds: r.MaxTTLSeconds, Enabled: r.Enabled, Revision: r.Revision, SavedBy: r.SavedBy, SavedAt: r.SavedAt.UTC()}
 	if r.WindowStart != "" {
 		out.Window = &api.PAMAutoApprovalWindow{Days: r.WindowDays, Start: r.WindowStart, End: r.WindowEnd, TimeZone: r.TimeZone}
 	}
@@ -53,7 +53,7 @@ func (s *pamService) SavePAMAutoApprovalRule(ctx context.Context, tenantID, acto
 	if actor == "" || !validUUID(in.ID) || in.Name == "" || utf8.RuneCountInString(in.Name) > 120 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		return api.PAMAutoApprovalRule{}, fmt.Errorf("%w: author, rule UUID and a name up to 120 characters are required", api.ErrPAMInvalid)
 	}
-	r := store.PAMAutoApprovalRule{ID: in.ID, Name: in.Name, TicketPattern: in.TicketPattern, MaxTTLSeconds: in.MaxTTLSeconds, Enabled: in.Enabled}
+	r := store.PAMAutoApprovalRule{ID: in.ID, Name: in.Name, TicketPattern: in.TicketPattern, MaxTTLSeconds: in.MaxTTLSeconds, Enabled: in.Enabled, SoleOperator: in.SingleOperator}
 	lists := []struct {
 		src []string
 		dst *[]string
@@ -121,6 +121,13 @@ func (s *pamService) SavePAMAutoApprovalRule(ctx context.Context, tenantID, acto
 	} else if !may {
 		return api.PAMAutoApprovalRule{}, fmt.Errorf("%w: a rule applies only while its author may approve access, and no member role or API token of yours grants access:approve; "+
 			"identity-provider sign-in roles cannot be checked again each time the rule applies, so give your member record a role that grants it", api.ErrPAMRejected)
+	}
+	if in.SingleOperator {
+		// A rule that may approve its own author's requests is saved only by
+		// the tenant's only operator, checked now; each use checks again.
+		if err := s.requirePAMSoleOperator(ctx, tenantID, actor); err != nil {
+			return api.PAMAutoApprovalRule{}, err
+		}
 	}
 	err := s.store.WithPAMCatalogLock(ctx, tenantID, func() error {
 		revision := int64(1)

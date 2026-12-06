@@ -688,6 +688,56 @@ record another use. A retry after access is revoked or the grant expires returns
 use a new idempotency key. These emergency approvals do not grant lifecycle
 operations such as suspend or offboard.
 
+### What the customer lets you do
+
+A customer tenant holds its own list of what a provider may do to it. The provider
+cannot change that list: only the tenant's own administrator can.
+
+| Class | Covers | Before the customer has a member | Once it has one, unless it says otherwise |
+|---|---|---|---|
+| `read` | Tenant snapshots, reports, isolation assurance, quota and brand reads | allow | allow |
+| `configure` | Templates, baselines, quota | allow | allow |
+| `brand` | The tenant's brand | allow | allow |
+| `suspend` | Pause and resume | allow | allow |
+| `export` | Sending tenant records to a PSA or documentation system | allow | refuse |
+| `enroll` | Enrolling agents through an RMM | allow | refuse |
+| `offboard` | Offboarding the tenant | allow | refuse |
+
+A tenant with no member yet allows everything, so you can set it up. From its
+first member on, exporting its records, enrolling agents into it and offboarding
+it need the customer to allow that class first:
+
+```bash
+trstctl-cli tenant provider-permissions get
+trstctl-cli tenant provider-permissions set -f permissions.json
+```
+
+```json
+{"operations": {"offboard": "allow", "read": "refuse"}}
+```
+
+Reading needs `access:read`; changing needs the administrator (`*`) permission.
+A change names only the classes it sets, and each change is a
+`tenant.provider_permissions.set` event in the tenant's history. API: `GET` and
+`PUT /api/v1/tenant/provider-permissions`.
+
+What the customer sees: every provider action a customer refuses is recorded in
+that customer's history as `provider.action_refused`, and provider reads of a
+tenant snapshot are recorded as `provider.tenant_read` (at most one record per
+operator and tenant every five minutes). If the read record cannot be written, the
+read is refused.
+
+What this does not cover, stated plainly:
+
+- The provider runs the deployment. It holds the database and the keys that wrap
+  tenant data, so a provider with host access can read a tenant's stored data
+  whatever this list says. The list governs the product's provider API, and the
+  records above make its use visible; it is not protection against the host.
+- Emergency access keeps its own consent rule (two provider custodians, and the
+  customer's consent when the customer has turned that on).
+- Listing customers and granting or revoking your own operators' delegations to a
+  customer are not governed by a class.
+
 ### 6. Prove the refusals
 
 - Revoke or let a delegation expire, then repeat a read or mutation for that

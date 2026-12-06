@@ -1397,13 +1397,16 @@ func accessBundleSchemas() map[string]*Schema {
 	standing := object(map[string]*Schema{"id": str(), "bundle_id": str(), "target_type": {Type: "string", Enum: accessBundleTargetTypes},
 		"target_id": str(), "role": str(), "reason": str(), "granted_by": str(), "granted_at": ts(), "expires_at": ts(),
 		"status": {Type: "string", Enum: []string{"active", "expired", "revoked"}}, "revoked_at": ts(), "revoked_by": str(),
-		"revoke_reason": str(), "approvals": integer(), "last_approved_at": ts()},
+		"revoke_reason": str(), "approvals": integer(), "last_approved_at": ts(),
+		"sole_operator": {Type: "boolean", Description: "granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds"}},
 		"id", "bundle_id", "target_type", "target_id", "role", "reason", "granted_by", "granted_at", "expires_at", "status", "approvals")
 	return map[string]*Schema{
 		"AccessBundleStandingApproval":     standing,
 		"AccessBundleStandingApprovalList": object(map[string]*Schema{"items": list(standing)}, "items"),
 		"AccessBundleStandingApprovalRequest": object(map[string]*Schema{"target_type": {Type: "string", Enum: accessBundleTargetTypes},
-			"target_id": str(), "role": str(), "reason": str(), "expires_at": ts()}, "target_type", "target_id", "role", "reason", "expires_at"),
+			"target_id": str(), "role": str(), "reason": str(), "expires_at": ts(),
+			"single_operator": {Type: "boolean", Description: "the tenant's only operator grants an approval that may approve their own run, while single-operator mode holds (refused under regulated governance)"}},
+			"target_type", "target_id", "role", "reason", "expires_at"),
 		"AccessBundleStandingApprovalRevokeRequest": object(map[string]*Schema{"reason": str()}, "reason"),
 		"AccessBundleStandingApprovalRevoked": object(map[string]*Schema{"approval": standing, "ended_sessions": list(ref("PAMSession"))},
 			"approval", "ended_sessions"),

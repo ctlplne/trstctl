@@ -33,7 +33,7 @@ func (s *Service) reportsReady(ctx context.Context, actor Operator, customerID s
 	if err := s.requireOperator(actor); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return err
 	}
 	if s.reports == nil {

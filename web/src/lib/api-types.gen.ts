@@ -1119,19 +1119,21 @@ export interface AccessBundleStandingApproval {
   revoked_at?: string;
   revoked_by?: string;
   role: string;
+  sole_operator?: boolean;
   status: "active" | "expired" | "revoked";
   target_id: string;
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh";
 }
 
 export interface AccessBundleStandingApprovalList {
-  items: ({ approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[];
+  items: ({ approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[];
 }
 
 export interface AccessBundleStandingApprovalRequest {
   expires_at: string;
   reason: string;
   role: string;
+  single_operator?: boolean;
   target_id: string;
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh";
 }
@@ -1141,7 +1143,7 @@ export interface AccessBundleStandingApprovalRevokeRequest {
 }
 
 export interface AccessBundleStandingApprovalRevoked {
-  approval: { approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" };
+  approval: { approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" };
   ended_sessions: PAMSession[];
 }
 
@@ -1152,6 +1154,7 @@ export interface AccessChangeDecision {
   decision_evidence_refs: string[];
   reason?: string;
   request_id: string;
+  sole_operator?: boolean;
 }
 
 export interface AccessChangeDecisionRequest {
@@ -1159,6 +1162,7 @@ export interface AccessChangeDecisionRequest {
   decision: "approved" | "denied";
   decision_evidence_refs?: string[];
   reason?: string;
+  single_operator?: boolean;
 }
 
 export interface AccessChangeRequest {
@@ -6263,6 +6267,7 @@ export interface IncidentExecutionRequest {
 export interface IssuanceDecisionInput {
   identity_id?: string;
   reason?: string;
+  single_operator?: boolean;
 }
 
 export interface IssuanceRegion {
@@ -6293,6 +6298,7 @@ export interface IssuanceRequest {
   owner_id?: string;
   profile?: string;
   requester: string;
+  sole_operator?: boolean;
   status: "requested" | "approved" | "denied" | "expired" | "cancelled" | "issued";
   subject: string;
   tenant_id: string;
@@ -7311,6 +7317,7 @@ export interface ManagedKeyApprovalRequest {
   intent_digest: string;
   key_id: string;
   request_id: string;
+  single_operator?: boolean;
 }
 
 export interface ManagedKeyCustodyPlan {
@@ -9039,6 +9046,7 @@ export interface PAMAutoApprovalRule {
   revision: number;
   saved_at: string;
   saved_by?: string;
+  single_operator?: boolean;
   target_ids?: string[];
   target_types?: string[];
   ticket_pattern?: string;
@@ -9062,6 +9070,7 @@ export interface PAMAutoApprovalRuleRequest {
   name: string;
   requester_roles?: string[];
   revision?: number;
+  single_operator?: boolean;
   target_ids?: string[];
   target_types?: string[];
   ticket_pattern?: string;
@@ -9469,7 +9478,7 @@ export interface PAMEmergencyGrant {
   opened_at: string;
   reason: string;
   responder: string;
-  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; status: "pending" | "reviewed" };
+  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; sole_operator?: boolean; status: "pending" | "reviewed" };
   role: string;
   session_id: string;
   target_id: string;
@@ -9481,12 +9490,14 @@ export interface PAMEmergencyGrantList {
 }
 
 export interface PAMEmergencyResponders {
+  single_operator?: boolean;
   subjects: string[];
 }
 
 export interface PAMEmergencyReviewRequest {
   notes: string;
   outcome: "justified" | "unjustified";
+  single_operator?: boolean;
 }
 
 export interface PAMEmergencySessionRequest {
@@ -10851,6 +10862,7 @@ export interface ProfileEditApprovalDecision {
 
 export interface ProfileEditApprovalDecisionRequest {
   reason?: string;
+  single_operator?: boolean;
 }
 
 export interface ProfileEditApprovalList {
@@ -10951,6 +10963,19 @@ export interface ProviderAccessPolicyInput {
 
 export interface ProviderAccessRequestList {
   items: { approvals: number; denied: boolean; expires_at: string; grant_id: string; operator_email?: string; reason?: string; requested_at: string }[];
+}
+
+export interface ProviderPermissions {
+  claimed: boolean;
+  configured: boolean;
+  guidance: string;
+  operations: Record<string, unknown>;
+  set_at: string;
+  set_by: string;
+}
+
+export interface ProviderPermissionsInput {
+  operations: Record<string, unknown>;
 }
 
 export interface RCARequest {
@@ -12976,6 +13001,19 @@ export interface ShareToken {
 
 export interface ShareValue {
   value: string;
+}
+
+export interface SingleOperator {
+  available: boolean;
+  configured: boolean;
+  enabled: boolean;
+  guidance: string;
+  set_at: string;
+  set_by: string;
+}
+
+export interface SingleOperatorInput {
+  enabled: boolean;
 }
 
 export interface SlackApp {

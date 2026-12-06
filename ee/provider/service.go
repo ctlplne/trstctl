@@ -109,6 +109,9 @@ type Config struct {
 	Quotas QuotaStore
 	// TenantConsent (A95) reads the customer's own consent policy and decisions.
 	TenantConsent TenantConsentReader
+	// TenantPermissions reads what the customer tenant lets a provider do,
+	// class by class. Nil means the customer's permissions are not consulted.
+	TenantPermissions TenantPermissionReader
 	// AuditStreams (A96) reports a customer lane's audit stream for the assurance console.
 	AuditStreams AuditStreamReader
 	// Evidence is the L2 canonical document builder's durable reader,
@@ -242,6 +245,8 @@ type Service struct {
 	brands            BrandStore
 	drills            IsolationDriller
 	tenantConsent     TenantConsentReader
+	tenantPermissions TenantPermissionReader
+	readEvents        readEventLimiter
 	auditStreams      AuditStreamReader
 	templates         TemplateDeps
 	billingTargets    []BillingTarget
@@ -292,7 +297,7 @@ func NewService(cfg Config) *Service {
 	return &Service{license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
 		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding,
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
-		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
+		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, tenantPermissions: cfg.TenantPermissions, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
 		billingTargets: append([]BillingTarget(nil), cfg.BillingTargets...), billingCompanies: cfg.BillingCompanies,
 		billingSyncPushes: cfg.BillingSyncPushes, psaTickets: cfg.PSATickets, rmmDevices: cfg.RMMDevices, rmmActions: cfg.RMMActions, docRecords: cfg.DocRecords}
 }
@@ -370,7 +375,7 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	// must be deterministic, not random, precisely because we authorize against
 	// it here BEFORE the row exists: a random id could not be pre-delegated.
 	id := CustomerID(slug)
-	if err := s.authorize(ctx, actor, id, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, id, OpProvision, ClassNone); err != nil {
 		return Tenant{}, err
 	}
 	var result Tenant
@@ -505,7 +510,7 @@ func (s *Service) ListBreakGlassGrants(ctx context.Context, actor Operator, cust
 	if err := s.requireOperator(actor); err != nil {
 		return BreakGlassGrantPage{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpBreakGlass); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpBreakGlass, ClassNone); err != nil {
 		return BreakGlassGrantPage{}, err
 	}
 	if limit < 1 || limit > 100 || len(before) > 128 {
@@ -605,7 +610,13 @@ func (s *Service) DirectTenantSnapshot(ctx context.Context, actor Operator, tena
 	// A snapshot is a read of a customer's whole estate, so it is delegated
 	// like any other action. "Read-only" is not "harmless" when the thing read
 	// is another customer's inventory.
-	if err := s.authorize(ctx, actor, tenantID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, tenantID, OpRead, ClassRead); err != nil {
+		return TenantSnapshot{}, err
+	}
+	// The one provider read that leaves no other trace: record it in the
+	// customer's own history (at most once per operator and tenant per five
+	// minutes). A read that cannot be recorded is not served.
+	if err := s.noteTenantRead(ctx, actor, tenantID, "tenant_snapshot"); err != nil {
 		return TenantSnapshot{}, err
 	}
 	snapshot, err := s.store.DirectTenantSnapshot(ctx, tenantID)
@@ -635,7 +646,7 @@ func (s *Service) RequestBreakGlass(ctx context.Context, actor Operator, req Bre
 	// day-to-day tenancy is not automatically trusted to ask for emergency
 	// access into it, and the tenant consent that follows is a second gate, not
 	// a substitute for this one.
-	if err := s.authorize(ctx, actor, req.TenantID, OpBreakGlass); err != nil {
+	if err := s.authorize(ctx, actor, req.TenantID, OpBreakGlass, ClassNone); err != nil {
 		return BreakGlassGrant{}, err
 	}
 	if _, err := s.store.Tenant(ctx, req.TenantID); err != nil {
@@ -721,7 +732,7 @@ func (s *Service) consentBreakGlassFenced(ctx context.Context, actor Operator, t
 	if err := s.requirePermission(ctx, actor, PermBreakGlassConsent); err != nil {
 		return BreakGlassGrant{}, err
 	}
-	if err := s.authorize(ctx, actor, tenantID, OpBreakGlass); err != nil {
+	if err := s.authorize(ctx, actor, tenantID, OpBreakGlass, ClassNone); err != nil {
 		return BreakGlassGrant{}, err
 	}
 	subject := strings.TrimSpace(actor.ID)
@@ -867,7 +878,7 @@ func (s *Service) authorizeBreakGlassResults(ctx context.Context, actor Operator
 	// delegation revoked after a grant was consented must stop the access it
 	// would otherwise still authorise — otherwise revocation only takes effect
 	// for operators who had not already asked.
-	if err := s.authorize(ctx, actor, grant.TenantID, OpBreakGlass); err != nil {
+	if err := s.authorize(ctx, actor, grant.TenantID, OpBreakGlass, ClassNone); err != nil {
 		return BreakGlassGrant{}, err
 	}
 	now := s.clock()
@@ -1039,7 +1050,11 @@ func (s *Service) authorizeTenantStatus(ctx context.Context, actor Operator, ten
 		// operation available.
 		return fmt.Errorf("%w: no delegable operation corresponds to status %q", ErrForbidden, status)
 	}
-	if err := s.authorize(ctx, actor, tenantID, op); err != nil {
+	class := ClassSuspend
+	if op == OpOffboard {
+		class = ClassOffboard
+	}
+	if err := s.authorize(ctx, actor, tenantID, op, class); err != nil {
 		return err
 	}
 	return nil
@@ -1152,7 +1167,29 @@ func (s *Service) requireMutationLicence() error {
 // indistinguishable to the caller in outcome, because an operator who could
 // tell "the delegation service is down" from "you have no grant" could probe
 // which customers exist by watching which error they get.
-func (s *Service) authorize(ctx context.Context, actor Operator, customerID string, op Operation) error {
+//
+// The customer's own provider permissions are checked here too, after the
+// delegation passes, so no call site can forget them: class names the kind of
+// action (ClassNone for an action the customer's permissions do not govern).
+// A refusal is recorded in the customer's history.
+func (s *Service) authorize(ctx context.Context, actor Operator, customerID string, op Operation, class PermissionClass) error {
+	return s.authorizeClass(ctx, actor, customerID, op, class, true)
+}
+
+// authorizeQuiet is authorize for a caller that filters a list by it: a refusal
+// hides the entry and is not recorded once per entry.
+func (s *Service) authorizeQuiet(ctx context.Context, actor Operator, customerID string, op Operation, class PermissionClass) error {
+	return s.authorizeClass(ctx, actor, customerID, op, class, false)
+}
+
+func (s *Service) authorizeClass(ctx context.Context, actor Operator, customerID string, op Operation, class PermissionClass, record bool) error {
+	if err := s.authorizeDelegation(ctx, actor, customerID, op); err != nil {
+		return err
+	}
+	return s.checkCustomerPermission(ctx, actor, customerID, class, record)
+}
+
+func (s *Service) authorizeDelegation(ctx context.Context, actor Operator, customerID string, op Operation) error {
 	if s.delegations == nil {
 		return fmt.Errorf("%w: no delegation source is configured, so no operator may act on any "+
 			"customer. Reading an absent delegation source as \"everything is permitted\" is how one "+

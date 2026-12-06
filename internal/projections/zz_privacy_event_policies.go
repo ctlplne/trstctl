@@ -289,6 +289,15 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	acmeCAAPolicy := privacyRules(
 		privacyRule("/issuer_domain", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
 	)
+	// The single-operator setting names who set it; the flag is a plain boolean.
+	singleOperator := privacyRules(
+		privacyRule("/enabled", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
+	)
+	// The tenant's provider permissions name who set them; classes and modes
+	// are fixed vocabulary.
+	providerPermissions := privacyRules(
+		privacyRule("/operations", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque),
+	)
 	// A95: the customer's Provider-access policy names who set it; a consent
 	// names the deciding subject and may carry a free-text reason.
 	providerAccessPolicy := privacyRules(
@@ -455,6 +464,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/csr_sha256", opaque),
 		privacyRule("/decided_by", exact), privacyRule("/reason", clear),
 		privacyRule("/identity_id", opaque), privacyRule("/decided_at", opaque),
+		privacyRule("/sole_operator", opaque),
 	)
 	issuanceRequestPrepared := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/identity_id", opaque),
@@ -864,6 +874,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/request_id", opaque), privacyRule("/decision", opaque),
 		privacyRule("/approver_subject", exact), privacyRule("/reason", clear),
 		privacyRule("/decision_evidence_refs/*", clear), privacyRule("/decided_at", opaque),
+		privacyRule("/sole_operator", opaque),
 	)
 	complianceSchedule := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/framework", opaque),
@@ -1050,6 +1061,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventProviderAccessConsented, 1}:                            providerAccessConsent,
 		{EventControlPlaneKeygenSet, 1}:                              controlPlaneKeygen,
 		{EventACMECAAPolicySet, 1}:                                   acmeCAAPolicy,
+		{EventSingleOperatorSet, 1}:                                  singleOperator,
+		{EventProviderPermissionsSet, 1}:                             providerPermissions,
 		{EventSCIMWritebackRecorded, 1}:                              scimWriteback,
 		{EventLDAPWritebackRecorded, 1}:                              ldapWriteback,
 		{EventTenantMemberUpserted, TenantMemberSCIMSchemaVersion}:   tenantMemberSCIM,
@@ -1880,6 +1893,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventProviderAccessConsented, 1}:                                                    privacyPayloadShape[ProviderAccessConsented](),
 		{EventControlPlaneKeygenSet, 1}:                                                      privacyPayloadShape[ControlPlaneKeygenSet](),
 		{EventACMECAAPolicySet, 1}:                                                           privacyPayloadShape[ACMECAAPolicySet](),
+		{EventSingleOperatorSet, 1}:                                                          privacyPayloadShape[SingleOperatorSet](),
+		{EventProviderPermissionsSet, 1}:                                                     privacyPayloadShape[ProviderPermissionsSet](),
 		{EventTenantMemberOffboarded, 1}:                                                     privacyPayloadShape[privacyTenantMemberOffboardedV1](),
 		{EventAPITokenCreated, 1}:                                                            privacyPayloadShape[APITokenCreated](),
 		{EventAPITokenRevoked, 1}:                                                            privacyPayloadShape[APITokenRevoked](),

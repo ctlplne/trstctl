@@ -412,7 +412,12 @@ import (
 // CRL's last part could then never be assembled.
 // Version 147 carries the tenant's CAA issuer setting (M0084); an older
 // snapshot would restore a tenant with the tenant-wide CAA check off.
-const SnapshotFormatVersion = 147
+// Version 148 carries the tenant's single-operator setting; an older snapshot
+// would restore a tenant with it off.
+// Version 149 carries the tenant's provider permissions; an older snapshot
+// would restore a claimed tenant with its refusals gone, so the provider could
+// act where the tenant had said no.
+const SnapshotFormatVersion = 149
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -584,7 +589,13 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"tenant_control_plane_keygen",
 	// Format 147 (M0084): the tenant's CAA issuer setting; same pairing with
 	// ReadModelTables.
-	"tenant_acme_caa_policy"}
+	"tenant_acme_caa_policy",
+	// Format 148: the tenant's single-operator setting; same pairing with
+	// ReadModelTables.
+	"tenant_single_operator",
+	// Format 149: the tenant's provider permissions; same pairing with
+	// ReadModelTables.
+	"tenant_provider_permissions"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -979,7 +990,9 @@ SELECT jsonb_build_object(
   'projection_applied_event_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM projection_applied_event_receipts t),
   'kubernetes_cluster_controllers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM kubernetes_cluster_controllers t),
   'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t),
-  'tenant_acme_caa_policy', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_acme_caa_policy t)
+  'tenant_acme_caa_policy', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_acme_caa_policy t),
+  'tenant_single_operator', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_single_operator t),
+  'tenant_provider_permissions', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_permissions t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

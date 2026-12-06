@@ -339,7 +339,10 @@ type Deps struct {
 	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
 	CAHierarchyRequireRevocationPointers bool
-	DefaultProfile                       string // certificate-profile name enforced on the served mint when it resolves (PKIGOV-002); empty = none
+	// RegulatedGovernance is ca.governance_mode: regulated. The tenant
+	// single-operator setting cannot be turned on under it.
+	RegulatedGovernance bool
+	DefaultProfile      string // certificate-profile name enforced on the served mint when it resolves (PKIGOV-002); empty = none
 	// CACeremonyMinApprovals is the CA key-ceremony approval floor (config
 	// ca.ceremony_min_approvals, raised to 2 by regulated governance; F264).
 	CACeremonyMinApprovals int
@@ -2197,6 +2200,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithEventLog(d.Log),
 		api.WithLicense(d.License),
 		api.WithFIPSRequired(d.FIPSRequired),
+		api.WithRegulatedGovernance(d.RegulatedGovernance),
 		api.WithFeatureObserver(s.featureMetrics.Hook()),
 		api.WithCBOM(s.buildCBOMService(d)),
 		api.WithNotificationChannels(notificationChannelNames(d.NotificationChannels)...),
@@ -2937,6 +2941,7 @@ func (s *Server) configurePAMSurface(d Deps) error {
 	}
 	svc, err := newPAMService(pamDeps{
 		ApproverNoticesByName:               notify.AddressesRecipients(d.NotificationChannels),
+		RegulatedGovernance:                 d.RegulatedGovernance,
 		DesktopJobEnabled:                   AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionDesktop],
 		ADDesktopJobEnabled:                 AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionADDesktop],
 		NetDeviceJobEnabled:                 AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionNetDevice],

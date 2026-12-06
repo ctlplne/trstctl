@@ -49,6 +49,7 @@ type accessChangeDecisionResponse struct {
 	Reason               string    `json:"reason,omitempty"`
 	DecisionEvidenceRefs []string  `json:"decision_evidence_refs"`
 	DecidedAt            time.Time `json:"decided_at"`
+	SoleOperator         bool      `json:"sole_operator,omitempty"`
 }
 
 //trstctl:mutation
@@ -158,8 +159,17 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change decision")
 		}
+		if req.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
 		updated, err := a.orch.DecideAccessChangeRequest(ctx, tenantID, requestID, req)
 		if err != nil {
+			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+			}
+			if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
+				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
+			}
 			if errors.Is(err, store.ErrAccessChangeActorUnauthorized) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
 			}
@@ -207,5 +217,6 @@ func toAccessChangeDecisionResponse(decision store.AccessChangeDecision) accessC
 		RequestID: decision.RequestID, ApproverSubject: decision.ApproverSubject,
 		Decision: decision.Decision, Reason: decision.Reason,
 		DecisionEvidenceRefs: refs, DecidedAt: decision.DecidedAt,
+		SoleOperator: decision.SoleOperator,
 	}
 }

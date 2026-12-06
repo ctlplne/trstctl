@@ -47,7 +47,7 @@ func (s *Service) CustomerIsolation(ctx context.Context, actor Operator, tenantI
 	if err := s.requireOperator(actor); err != nil {
 		return CustomerIsolation{}, err
 	}
-	if err := s.authorize(ctx, actor, tenantID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, tenantID, OpRead, ClassRead); err != nil {
 		return CustomerIsolation{}, err
 	}
 	if _, err := s.store.Tenant(ctx, tenantID); err != nil {

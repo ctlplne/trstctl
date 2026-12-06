@@ -27,6 +27,12 @@ type OfflinePolicy struct {
 	PermittedEmailDomains []string           `json:"permitted_email_domains,omitempty"`
 	PermittedURIPrefixes  []string           `json:"permitted_uri_prefixes,omitempty"`
 	Custodians            []OfflineCustodian `json:"custodians"`
+	// SingleCustodian is the explicit single-operator option: a policy that
+	// names exactly one custodian and threshold 1, whose custodian may also be
+	// the requester. It is part of the policy JSON, so it is covered by the kit
+	// digest and the kit's canonical bytes. Omitted (false) for every policy
+	// that predates it, which therefore serializes and verifies unchanged.
+	SingleCustodian bool `json:"single_custodian,omitempty"`
 }
 
 type OfflineCustodian struct {
@@ -130,7 +136,8 @@ func VerifyOfflineApprovals(policy OfflinePolicy, request OfflineRequest, approv
 	seen := make(map[string]bool, len(approvals))
 	for _, approval := range approvals {
 		pub, allowed := roster[approval.CustodianID]
-		if !allowed || seen[approval.CustodianID] || approval.CustodianID == request.Requester {
+		selfApproving := approval.CustodianID == request.Requester && !policy.SingleCustodian
+		if !allowed || seen[approval.CustodianID] || selfApproving {
 			return errors.New("breakglass: unauthorized, repeated or self-approving custodian")
 		}
 		if err := crypto.VerifyEd25519(pub, message, approval.Signature); err != nil {
@@ -158,7 +165,14 @@ func InspectEmergencyCSR(subject string, csrDER []byte) (crypto.CSRInfo, error) 
 // a kit. Duplicate identities and unparseable keys must not become authority.
 func ValidateOfflinePolicy(policy OfflinePolicy) error {
 	if policy.TenantID == "" || policy.DeploymentID == "" || policy.Epoch == 0 ||
-		policy.Threshold < 2 || policy.Threshold > len(policy.Custodians) || policy.MaxTTLSeconds <= 0 {
+		policy.Threshold < 1 || policy.Threshold > len(policy.Custodians) || policy.MaxTTLSeconds <= 0 {
+		return errors.New("breakglass: invalid offline policy")
+	}
+	if policy.SingleCustodian {
+		if policy.Threshold != 1 || len(policy.Custodians) != 1 {
+			return errors.New("breakglass: single_custodian policy needs threshold 1 and exactly one custodian")
+		}
+	} else if policy.Threshold < 2 {
 		return errors.New("breakglass: invalid offline policy")
 	}
 	if len(policy.PermittedDNSSuffixes)+len(policy.PermittedIPCIDRs)+len(policy.PermittedEmailDomains)+len(policy.PermittedURIPrefixes) == 0 {

@@ -91,20 +91,32 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 					continue
 				}
 				// A requester never reviews its own request, so a rule never
-				// approves a request its own author makes.
+				// approves a request its own author makes, unless the
+				// tenant's only operator marked the rule single_operator
+				// and that standing still holds (checked live, each use).
+				selfSole := false
 				if authz.SameApprovalPrincipal(rule.SavedBy, intent.Requester) {
-					continue
+					applies, err := s.pamSoleSelfApplies(work, tenantID, rule.SavedBy, intent.Requester, rule.SoleOperator)
+					if err != nil {
+						return err
+					}
+					if !applies {
+						continue
+					}
+					selfSole = true
 				}
 				matched, ok := pamAutoApprovalMatches(rule, facts)
 				if !ok {
 					continue
 				}
-				conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, rule.SavedBy, intent.Requester)
-				if err != nil {
-					return err
-				}
-				if conflict {
-					continue
+				if !selfSole {
+					conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, rule.SavedBy, intent.Requester)
+					if err != nil {
+						return err
+					}
+					if conflict {
+						continue
+					}
 				}
 				// A rule applies only while its author may still approve
 				// access: the rules of an offboarded author, or of one whose
@@ -150,8 +162,16 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 			if err != nil {
 				return err
 			}
-			conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, standing.GrantedBy, intent.Requester)
-			if err != nil {
+			var conflict bool
+			if evaluated.Standing.SoleOperator {
+				// A single-operator approval stands for its granter's own
+				// run only while that standing holds, checked at each use.
+				applies, err := s.pamSoleSelfApplies(work, tenantID, standing.GrantedBy, intent.Requester, standing.SoleOperator)
+				if err != nil {
+					return err
+				}
+				conflict = !applies
+			} else if conflict, err = s.pamApprovalPrincipalConflict(work, tenantID, standing.GrantedBy, intent.Requester); err != nil {
 				return err
 			}
 			if standing.BundleID != evaluated.Standing.BundleID || standing.TargetType != facts.TargetType ||
@@ -197,16 +217,39 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 			result = approval
 			return nil
 		}
-		conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, evaluated.Rule.SavedBy, intent.Requester)
-		if err != nil {
-			return err
-		}
-		if conflict {
-			return fmt.Errorf("%w: the automatic review rule's author is this requester", api.ErrPAMRejected)
-		}
+		// A rule its author marked single_operator approves its author's own
+		// request as the author's single-operator approval: the engine records
+		// it under the requester's name, checks the standing under the
+		// request's lock, and it stands for the whole quorum.
+		selfSole := evaluated.Rule.SoleOperator && authz.SameApprovalPrincipal(evaluated.Rule.SavedBy, intent.Requester)
 		approver := "auto-approval:" + evaluated.Rule.ID
 		system := events.ContextWithActor(work, events.Actor{Subject: approver, Roles: []string{"policy"}})
-		approval, err = s.orch.RecordOperationApprovalDecision(system, tenantID, orchestrator.OperationApprovalDecision{RequestID: approval.ID, IntentDigest: approval.IntentDigest, Approver: approver, Decision: store.ApprovalDecisionApprove, Reason: fmt.Sprintf("rule %s@%d matched", evaluated.Rule.Name, evaluated.Rule.Revision), ExpectedResourceKind: intent.ResourceKind, ExpectedResourceID: intent.ResourceID, ExpectedAction: intent.Action})
+		decision := orchestrator.OperationApprovalDecision{RequestID: approval.ID, IntentDigest: approval.IntentDigest, Approver: approver, Decision: store.ApprovalDecisionApprove, Reason: fmt.Sprintf("rule %s@%d matched", evaluated.Rule.Name, evaluated.Rule.Revision), ExpectedResourceKind: intent.ResourceKind, ExpectedResourceID: intent.ResourceID, ExpectedAction: intent.Action}
+		if selfSole {
+			holds, err := s.pamSoleOperatorHolds(work, tenantID, evaluated.Rule.SavedBy)
+			if err != nil {
+				return err
+			}
+			if !holds {
+				return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
+			}
+			approver = intent.Requester
+			system = events.ContextWithActor(work, events.Actor{Subject: approver, Roles: slices.Clone(actor.Roles)})
+			decision.Approver, decision.SoleOperator = approver, true
+			decision.Reason = fmt.Sprintf("rule %s@%d matched; single-operator approval of its author's own request", evaluated.Rule.Name, evaluated.Rule.Revision)
+		} else {
+			conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, evaluated.Rule.SavedBy, intent.Requester)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return fmt.Errorf("%w: the automatic review rule's author is this requester", api.ErrPAMRejected)
+			}
+		}
+		approval, err = s.orch.RecordOperationApprovalDecision(system, tenantID, decision)
+		if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+			return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
+		}
 		if err != nil {
 			return err
 		}
@@ -217,7 +260,7 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 				return err
 			}
 		}
-		applied := projections.PAMAutoApprovalApplied{RuleID: evaluated.Rule.ID, RuleName: evaluated.Rule.Name, RuleRevision: evaluated.Rule.Revision, ApprovalRequestID: approval.ID, IntentDigest: approval.IntentDigest, Kind: evaluated.Kind, TargetType: evaluated.TargetType, TargetID: evaluated.TargetID, Folder: evaluated.Folder, Requester: evaluated.Requester, MatchedRoles: evaluated.Facts.Roles, Window: evaluated.Facts.Window, Ticket: evaluated.Facts.Ticket, At: evaluated.At}
+		applied := projections.PAMAutoApprovalApplied{RuleID: evaluated.Rule.ID, RuleName: evaluated.Rule.Name, RuleRevision: evaluated.Rule.Revision, ApprovalRequestID: approval.ID, IntentDigest: approval.IntentDigest, Kind: evaluated.Kind, TargetType: evaluated.TargetType, TargetID: evaluated.TargetID, Folder: evaluated.Folder, Requester: evaluated.Requester, MatchedRoles: evaluated.Facts.Roles, Window: evaluated.Facts.Window, Ticket: evaluated.Facts.Ticket, At: evaluated.At, SoleOperator: selfSole}
 		raw, err := json.Marshal(applied)
 		if err != nil {
 			return err
@@ -269,7 +312,7 @@ func pamCanonicalAutoEvaluation(source events.Event, tenantID, eventID, requestI
 		return out, fmt.Errorf("%w: automatic review evaluation command differs", store.ErrIdempotencyConflict)
 	}
 	if out.Rule != nil && (!validUUID(out.Rule.ID) || out.Rule.Name == "" || out.Rule.Revision < 1 || out.Rule.SavedBy == "" || out.Facts.Target != req.TargetType+"/"+req.TargetID || "auto-approval:"+out.Rule.ID == requester ||
-		authz.SameApprovalPrincipal(out.Rule.SavedBy, requester)) {
+		(authz.SameApprovalPrincipal(out.Rule.SavedBy, requester) && !out.Rule.SoleOperator)) {
 		return out, fmt.Errorf("%w: automatic review rule witness is incomplete", store.ErrIdempotencyConflict)
 	}
 	standingPrincipal, standingRun := orchestrator.BundleRunPrincipal(requester)
@@ -342,13 +385,21 @@ func (s *pamService) pamStandingApproval(ctx context.Context, tenantID, requeste
 		return nil, err
 	}
 	expires := approval.ExpiresAt.UTC().Truncate(time.Microsecond)
-	if pamStandingApprover(approval.ID) == requester || authz.SameApprovalPrincipal(approval.GrantedBy, requester) ||
+	// An approval its granter marked single_operator may approve the granter's
+	// own run while the tenant's single-operator standing holds (each use).
+	sole, err := s.pamSoleSelfApplies(ctx, tenantID, approval.GrantedBy, requester, approval.SoleOperator)
+	if err != nil {
+		return nil, err
+	}
+	if pamStandingApprover(approval.ID) == requester || (!sole && authz.SameApprovalPrincipal(approval.GrantedBy, requester)) ||
 		facts.At.Add(time.Duration(facts.TTLSeconds)*time.Second).After(expires) {
 		return nil, nil
 	}
-	conflict, err := s.pamApprovalPrincipalConflict(ctx, tenantID, approval.GrantedBy, requester)
-	if err != nil || conflict {
-		return nil, err
+	if !sole {
+		conflict, err := s.pamApprovalPrincipalConflict(ctx, tenantID, approval.GrantedBy, requester)
+		if err != nil || conflict {
+			return nil, err
+		}
 	}
 	// C0380: a standing approval is the granter's approval authority, so it
 	// applies only while the granter may still approve access.
@@ -357,7 +408,7 @@ func (s *pamService) pamStandingApproval(ctx context.Context, tenantID, requeste
 		return nil, err
 	}
 	return &projections.PAMStandingApprovalMatch{ApprovalID: approval.ID, BundleID: approval.BundleID, RunID: facts.RunID,
-		Principal: principal, Role: facts.Role, ExpiresAt: expires}, nil
+		Principal: principal, Role: facts.Role, ExpiresAt: expires, SoleOperator: sole}, nil
 }
 
 // pamApproveUnderStandingApproval records the standing approval's one
@@ -367,16 +418,37 @@ func (s *pamService) pamApproveUnderStandingApproval(work context.Context, tenan
 	st := evaluated.Standing
 	approver := pamStandingApprover(st.ApprovalID)
 	system := events.ContextWithActor(work, events.Actor{Subject: approver, Roles: []string{"policy"}})
-	approval, err := s.orch.RecordOperationApprovalDecision(system, tenantID, orchestrator.OperationApprovalDecision{
+	decision := orchestrator.OperationApprovalDecision{
 		RequestID: approval.ID, IntentDigest: approval.IntentDigest, Approver: approver, Decision: store.ApprovalDecisionApprove,
 		Reason:               fmt.Sprintf("standing approval %s of access bundle %s for %s/%s as %s", st.ApprovalID, st.BundleID, evaluated.TargetType, evaluated.TargetID, st.Role),
 		ExpectedResourceKind: intent.ResourceKind, ExpectedResourceID: intent.ResourceID, ExpectedAction: intent.Action,
-	})
+	}
+	decisionCtx := system
+	if st.SoleOperator {
+		// The granter's own run: recorded as the granter's single-operator
+		// approval (the engine checks the standing under the request's lock),
+		// which stands for the whole quorum. Revoking the approval still ends
+		// the sessions it approved: the request's evidence names it.
+		holds, err := s.pamSoleOperatorHolds(work, tenantID, intent.Requester)
+		if err != nil {
+			return approval, err
+		}
+		if !holds {
+			return approval, fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
+		}
+		decision.Approver, decision.SoleOperator = intent.Requester, true
+		decision.Reason += "; single-operator approval of the granter's own run"
+		decisionCtx = events.ContextWithActor(work, events.Actor{Subject: intent.Requester, Roles: []string{"operator"}})
+	}
+	approval, err := s.orch.RecordOperationApprovalDecision(decisionCtx, tenantID, decision)
+	if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+		return approval, fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
+	}
 	if err != nil {
 		return approval, err
 	}
 	used := projections.AccessBundleStandingApprovalUsed{ID: st.ApprovalID, BundleID: st.BundleID, RunID: st.RunID,
-		Principal: st.Principal, RequestID: requestID, ApprovalRequestID: approval.ID}
+		Principal: st.Principal, RequestID: requestID, ApprovalRequestID: approval.ID, SoleOperator: st.SoleOperator}
 	raw, err := json.Marshal(used)
 	if err != nil {
 		return approval, err
@@ -423,18 +495,30 @@ func (s *pamService) pamStandingApprovalInForce(ctx context.Context, tenantID, r
 		if err != nil {
 			return err
 		}
-		if authz.SameApprovalPrincipal(approval.GrantedBy, requester) {
-			return fmt.Errorf("%w: the standing approval's author cannot approve their own run", api.ErrPAMRejected)
-		}
-		if authz.SameApprovalPrincipal(approval.GrantedBy, run.IssuedBy) {
-			return fmt.Errorf("%w: the standing approval's author cannot issue the run it approves", api.ErrPAMRejected)
-		}
-		conflict, err := s.pamApprovalPrincipalConflict(ctx, tenantID, approval.GrantedBy, requester)
+		// A single-operator approval stands for its granter's own run only
+		// while the tenant's single-operator standing holds: checked now, as
+		// at the request.
+		sole, err := s.pamSoleSelfApplies(ctx, tenantID, approval.GrantedBy, requester, approval.SoleOperator)
 		if err != nil {
 			return err
 		}
-		if conflict {
-			return fmt.Errorf("%w: the standing approval's author cannot approve their own run", api.ErrPAMRejected)
+		if approval.SoleOperator && authz.SameApprovalPrincipal(approval.GrantedBy, requester) && !sole {
+			return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
+		}
+		if !sole {
+			if authz.SameApprovalPrincipal(approval.GrantedBy, requester) {
+				return fmt.Errorf("%w: the standing approval's author cannot approve their own run", api.ErrPAMRejected)
+			}
+			if authz.SameApprovalPrincipal(approval.GrantedBy, run.IssuedBy) {
+				return fmt.Errorf("%w: the standing approval's author cannot issue the run it approves", api.ErrPAMRejected)
+			}
+			conflict, err := s.pamApprovalPrincipalConflict(ctx, tenantID, approval.GrantedBy, requester)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return fmt.Errorf("%w: the standing approval's author cannot approve their own run", api.ErrPAMRejected)
+			}
 		}
 		if approval.RevokedAt != nil || !approval.ExpiresAt.After(s.clock().UTC()) {
 			return fmt.Errorf("%w: the standing approval that approved this request was revoked or has expired; start a new request", api.ErrPAMRejected)

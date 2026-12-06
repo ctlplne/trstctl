@@ -207,6 +207,9 @@ func estEnroll(t *testing.T, client *http.Client, url, token string, csrDER []by
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("POST %s: X-Content-Type-Options = %q, want nosniff", url, got)
+	}
 	if resp.StatusCode != want {
 		t.Fatalf("POST %s: status=%d want %d body=%s", url, resp.StatusCode, want, strings.TrimSpace(string(body)))
 	}

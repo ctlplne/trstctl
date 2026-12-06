@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -271,11 +272,37 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, cleanPath string
 		marker.markUpstreamResponse()
 	}
 
+	if !relayableContentType(resp.Header.Get("Content-Type")) {
+		// The relay carries enrollment protocol answers only; anything a
+		// browser could render as a page is never relayed to a device segment.
+		http.Error(w, "the control plane answered with an unexpected content type", http.StatusBadGateway)
+		return
+	}
 	copyProxiedHeaders(w.Header(), resp.Header)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	p.forwarded.Add(1)
 	p.lastForwardedUnixNano.Store(time.Now().UTC().UnixNano())
+}
+
+// relayableMediaTypes are the response types the enrollment protocols (ACME,
+// EST, SCEP, CMP) and their error bodies use. A response without a type is
+// relayed (an empty ACME nonce answer has none).
+var relayableMediaTypes = map[string]bool{
+	"application/json": true, "application/problem+json": true, "application/jose+json": true,
+	"application/pem-certificate-chain": true, "application/pkcs10": true, "application/pkcs7-mime": true,
+	"application/pkcs8": true, "application/pkixcmp": true, "application/x-pki-message": true,
+	"application/x-x509-ca-cert": true, "application/x-x509-ca-ra-cert": true,
+	"application/octet-stream": true, "multipart/mixed": true, "text/plain": true,
+}
+
+func relayableContentType(contentType string) bool {
+	if strings.TrimSpace(contentType) == "" {
+		return true
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && relayableMediaTypes[mediaType]
 }
 
 // hopByHopHeaders are stripped in both directions per RFC 7230.

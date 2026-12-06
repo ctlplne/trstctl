@@ -227,7 +227,26 @@ func (m *Middleware) CreateSessionFromAssertion(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	http.Redirect(w, r, redirectURI, http.StatusFound)
+	http.Redirect(w, r, sameOriginPath(redirectURI), http.StatusFound)
+}
+
+// sameOriginPath returns uri only when it is a same-origin relative path: it
+// starts with a single "/", has no "//" or backslash lead, and no control
+// characters. Anything else (absolute URL, scheme-relative, backslash tricks)
+// becomes "/", so a RelayState can never send the browser to another origin.
+func sameOriginPath(uri string) string {
+	if len(uri) == 0 || uri[0] != '/' {
+		return "/"
+	}
+	if len(uri) > 1 && (uri[1] == '/' || uri[1] == '\\') {
+		return "/"
+	}
+	for i := 0; i < len(uri); i++ {
+		if uri[i] < 0x20 || uri[i] == 0x7f || uri[i] == '\\' {
+			return "/"
+		}
+	}
+	return uri
 }
 
 // RequireAttribute returns a middleware function that requires that the

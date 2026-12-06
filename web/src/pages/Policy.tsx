@@ -4,6 +4,7 @@ import { ComplianceEvidencePackPanel } from "@/components/ComplianceEvidencePack
 import { PolicyRuleEditor } from "@/pages/policy/PolicyRuleEditor";
 import { AccessReviewGenerate, AccessReviewItemEvidence, AccessReviewOutcome, AccessReviewSignedResult } from "@/pages/policy/AccessReviewActs";
 import { useAuth } from "@/auth/AuthProvider";
+import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { hasPermission } from "@/lib/access";
 import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
@@ -657,7 +658,7 @@ function PolicyContent() {
     }
   }
 
-  async function decideAccessChangeRequest(request: AccessChangeRequest, decision: AccessChangeDecisionRequest["decision"]) {
+  async function decideAccessChangeRequest(request: AccessChangeRequest, decision: AccessChangeDecisionRequest["decision"], singleOperator = false) {
     const action = `${request.id}:${decision}`;
     setAccessAction(action);
     setAccessError(null);
@@ -667,6 +668,7 @@ function PolicyContent() {
         decision,
         reason: optionalText(accessDecisionReasons[request.id]),
         decision_evidence_refs: splitRefs(accessDecisionEvidenceRefs[request.id] ?? ""),
+        ...(singleOperator ? { single_operator: true } : {}),
       });
       setActiveAccessRequest(updated);
       setAccessDecisionEvidenceRefs((current) => ({ ...current, [request.id]: "" }));
@@ -1818,11 +1820,14 @@ function AccessChangeRequestPanel({
   accessAction: string | null;
   decisionEvidenceRefs: Record<string, string>;
   decisionReasons: Record<string, string>;
-  onDecision: (request: AccessChangeRequest, decision: AccessChangeDecisionRequest["decision"]) => Promise<void>;
+  onDecision: (request: AccessChangeRequest, decision: AccessChangeDecisionRequest["decision"], singleOperator?: boolean) => Promise<void>;
   onEvidenceRefsChange: (value: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void;
   onReasonChange: (value: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const ownRequest = request.status === "pending" && isSignedInPerson(request.requester_subject, user);
+  const singleOperatorOn = useSingleOperatorMode(ownRequest);
   const decisions = request.decisions ?? [];
   const reason = decisionReasons[request.id] ?? "";
   const evidenceRefs = decisionEvidenceRefs[request.id] ?? "";
@@ -1901,6 +1906,7 @@ function AccessChangeRequestPanel({
             <Button type="button" variant="outline" disabled={busy} onClick={approve}>
               {t("policy.accessChange.approve")}
             </Button>
+            {singleOperatorOn && ownRequest ? <SingleOperatorApproveAction busy={busy} onConfirm={() => onDecision(request, "approved", true)} /> : null}
             <Button type="button" variant="outline" disabled={busy || !reason.trim()} onClick={deny}>
               {t("policy.accessChange.deny")}
             </Button>

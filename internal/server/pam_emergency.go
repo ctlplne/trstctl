@@ -57,7 +57,7 @@ func templateView(t store.PAMAccessTemplate) api.PAMAccessTemplate {
 func emergencyView(g store.PAMEmergencyGrant) api.PAMEmergencyGrant {
 	return api.PAMEmergencyGrant{SessionID: g.SessionID, Responder: g.Responder, Reason: g.Reason, TargetType: g.TargetType,
 		TargetID: g.TargetID, Role: g.Role, OpenedAt: g.OpenedAt.UTC(), ExpiresAt: g.ExpiresAt.UTC(), NotifiedApprovers: g.NotifiedApprovers,
-		Review: api.PAMEmergencyReview{Status: g.ReviewStatus, Reviewer: g.Reviewer, Outcome: g.Outcome, Notes: g.Notes, ReviewedAt: g.ReviewedAt}}
+		Review: api.PAMEmergencyReview{Status: g.ReviewStatus, Reviewer: g.Reviewer, Outcome: g.Outcome, Notes: g.Notes, ReviewedAt: g.ReviewedAt, SoleOperator: g.ReviewSoleOperator}}
 }
 
 // SavePAMTemplate creates a template (no ID) or replaces one at the revision
@@ -255,17 +255,29 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 }
 
 func (s *pamService) SetPAMEmergencyResponders(ctx context.Context, tenantID, actor string, subjects []string) ([]string, error) {
+	return s.SetPAMEmergencyRespondersSole(ctx, tenantID, actor, subjects, false)
+}
+
+// SetPAMEmergencyRespondersSole is SetPAMEmergencyResponders with the explicit
+// single-operator mark: the tenant's only operator may name themself. The
+// mark is checked live, refused under regulated governance, refused when the
+// list does not name its author, and recorded on the event and the row.
+func (s *pamService) SetPAMEmergencyRespondersSole(ctx context.Context, tenantID, actor string, subjects []string, soleOperator bool) ([]string, error) {
 	if strings.TrimSpace(actor) == "" {
 		return nil, fmt.Errorf("%w: a named list author is required", api.ErrPAMInvalid)
 	}
 	clean := make([]string, 0, len(subjects))
+	namesAuthor := false
 	for _, subject := range subjects {
 		subject = strings.TrimSpace(subject)
 		if subject == "" || len(subject) > 320 || strings.ContainsAny(subject, "\r\n") || strings.HasPrefix(subject, orchestrator.BundleRunSubjectPrefix) {
 			return nil, fmt.Errorf("%w: a responder is a named principal (not a bundle run), 1-320 characters", api.ErrPAMInvalid)
 		}
 		if authz.SameEmergencyPrincipal(actor, subject) {
-			return nil, fmt.Errorf("%w: a responder-list author cannot name themselves", api.ErrPAMRejected)
+			if !soleOperator {
+				return nil, fmt.Errorf("%w: a responder-list author cannot name themselves", api.ErrPAMRejected)
+			}
+			namesAuthor = true
 		}
 		if !slices.Contains(clean, subject) {
 			clean = append(clean, subject)
@@ -275,7 +287,15 @@ func (s *pamService) SetPAMEmergencyResponders(ctx context.Context, tenantID, ac
 		return nil, fmt.Errorf("%w: at most %d responders", api.ErrPAMInvalid, pamEmergencyMaxResponder)
 	}
 	slices.Sort(clean)
-	data, err := json.Marshal(projections.PAMEmergencyRespondersSet{Subjects: clean, Actor: actor, At: s.clock().UTC()})
+	if soleOperator {
+		if !namesAuthor {
+			return nil, fmt.Errorf("%w: single_operator is for naming yourself as an emergency responder; save the list without it", api.ErrPAMRejected)
+		}
+		if err := s.requirePAMSoleOperator(ctx, tenantID, actor); err != nil {
+			return nil, err
+		}
+	}
+	data, err := json.Marshal(projections.PAMEmergencyRespondersSet{Subjects: clean, Actor: actor, At: s.clock().UTC(), SoleOperator: soleOperator})
 	if err != nil {
 		return nil, err
 	}
@@ -429,8 +449,25 @@ func (s *pamService) requireIndependentEmergencyResponder(ctx context.Context, t
 	if !found {
 		return fmt.Errorf("%w: %s is not a named emergency responder", api.ErrPAMRejected, responder)
 	}
-	if author == "" || authz.SameEmergencyPrincipal(author, responder) {
+	if author == "" {
 		return fmt.Errorf("%w: emergency access requires a responder named by another custodian", api.ErrPAMRejected)
+	}
+	if authz.SameEmergencyPrincipal(author, responder) {
+		// A responder the tenant's only operator named themself under
+		// single-operator mode keeps the standing only while it holds.
+		sole, err := s.store.EmergencyResponderSoleOperator(ctx, tenantID, responder)
+		if err != nil {
+			return err
+		}
+		holds := false
+		if sole {
+			if holds, err = s.pamSoleOperatorHolds(ctx, tenantID, responder); err != nil {
+				return err
+			}
+		}
+		if !holds {
+			return fmt.Errorf("%w: emergency access requires a responder named by another custodian", api.ErrPAMRejected)
+		}
 	}
 	return nil
 }
@@ -602,6 +639,14 @@ func (s *pamService) ListPAMEmergencyGrants(ctx context.Context, tenantID string
 // ReviewPAMEmergencyGrant records a grant's post-incident review. Its
 // responder cannot review it, and a grant is reviewed once.
 func (s *pamService) ReviewPAMEmergencyGrant(ctx context.Context, tenantID, sessionID, reviewer, outcome, notes string) (api.PAMEmergencyGrant, error) {
+	return s.ReviewPAMEmergencyGrantSole(ctx, tenantID, sessionID, reviewer, outcome, notes, false)
+}
+
+// ReviewPAMEmergencyGrantSole is ReviewPAMEmergencyGrant with the explicit
+// single-operator mark: the grant's responder, as the tenant's only operator,
+// reviews their own emergency access. The mark is checked live, refused under
+// regulated governance, refused to anyone but the responder, and recorded.
+func (s *pamService) ReviewPAMEmergencyGrantSole(ctx context.Context, tenantID, sessionID, reviewer, outcome, notes string, soleOperator bool) (api.PAMEmergencyGrant, error) {
 	notes = strings.TrimSpace(notes)
 	if outcome != "justified" && outcome != "unjustified" {
 		return api.PAMEmergencyGrant{}, fmt.Errorf("%w: outcome is justified or unjustified", api.ErrPAMInvalid)
@@ -613,14 +658,22 @@ func (s *pamService) ReviewPAMEmergencyGrant(ctx context.Context, tenantID, sess
 	if err != nil {
 		return api.PAMEmergencyGrant{}, err
 	}
+	own := reviewer != "" && reviewer == grant.Responder
 	switch {
-	case reviewer == "" || reviewer == grant.Responder:
+	case reviewer == "" || (own && !soleOperator):
 		return api.PAMEmergencyGrant{}, fmt.Errorf("%w: the responder cannot review their own emergency access", api.ErrPAMRejected)
+	case soleOperator && !own:
+		return api.PAMEmergencyGrant{}, fmt.Errorf("%w: single_operator is for the responder reviewing their own emergency access; review without it", api.ErrPAMRejected)
 	case grant.ReviewStatus != "pending":
 		return api.PAMEmergencyGrant{}, fmt.Errorf("%w: the grant was already reviewed", api.ErrPAMTerminal)
 	}
+	if soleOperator {
+		if err := s.requirePAMSoleOperator(ctx, tenantID, reviewer); err != nil {
+			return api.PAMEmergencyGrant{}, err
+		}
+	}
 	if err := s.appendProject(ctx, tenantID, projections.EventPAMEmergencyReviewed, projections.PAMEmergencyReviewed{
-		SessionID: sessionID, Reviewer: reviewer, Outcome: outcome, Notes: notes, At: s.clock().UTC()}); err != nil {
+		SessionID: sessionID, Reviewer: reviewer, Outcome: outcome, Notes: notes, At: s.clock().UTC(), SoleOperator: soleOperator}); err != nil {
 		return api.PAMEmergencyGrant{}, err
 	}
 	grant, err = s.store.GetPAMEmergencyGrant(ctx, tenantID, sessionID)
@@ -665,6 +718,20 @@ func (s *Server) SetPAMEmergencyResponders(ctx context.Context, tenantID, actor 
 		return nil, api.ErrPAMUnavailable
 	}
 	return s.pam.SetPAMEmergencyResponders(ctx, tenantID, actor, subjects)
+}
+
+func (s *Server) SetPAMEmergencyRespondersSole(ctx context.Context, tenantID, actor string, subjects []string, soleOperator bool) ([]string, error) {
+	if s.pam == nil {
+		return nil, api.ErrPAMUnavailable
+	}
+	return s.pam.SetPAMEmergencyRespondersSole(ctx, tenantID, actor, subjects, soleOperator)
+}
+
+func (s *Server) ReviewPAMEmergencyGrantSole(ctx context.Context, tenantID, sessionID, reviewer, outcome, notes string, soleOperator bool) (api.PAMEmergencyGrant, error) {
+	if s.pam == nil {
+		return api.PAMEmergencyGrant{}, api.ErrPAMUnavailable
+	}
+	return s.pam.ReviewPAMEmergencyGrantSole(ctx, tenantID, sessionID, reviewer, outcome, notes, soleOperator)
 }
 
 func (s *Server) ListPAMEmergencyResponders(ctx context.Context, tenantID string) ([]string, error) {

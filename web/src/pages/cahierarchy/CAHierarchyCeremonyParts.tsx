@@ -7,6 +7,7 @@ import { Dialog } from "@/components/Dialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { CAAuthority, CAAuthorityRotationPlanPreview, CACeremonyPlanPreview, CACeremonyStartRequest, CAKeyCeremony } from "@/lib/api";
 
@@ -356,12 +357,15 @@ export function CeremonyPanel({
   busy,
   ceremony,
   onApprove,
+  onApproveAsOnlyOperator,
   onCancel,
   onView,
 }: {
   busy: boolean;
   ceremony: CAKeyCeremony;
   onApprove: (id: string) => void;
+  /** Given only when the signed-in person opened this ceremony and single-operator mode is on. */
+  onApproveAsOnlyOperator?: (id: string) => void;
   onCancel: (ceremony: CAKeyCeremony) => void;
   onView: (id: string) => void;
 }) {
@@ -391,6 +395,9 @@ export function CeremonyPanel({
           >
             {translateNow("source.approve.6007acbe30")}
           </Button>
+          {onApproveAsOnlyOperator && ceremony.status === "pending" ? (
+            <SingleOperatorApproveAction busy={busy} disabled={complete} onConfirm={() => onApproveAsOnlyOperator(ceremony.id)} />
+          ) : null}
           <Button
             type="button"
             variant="ghost"

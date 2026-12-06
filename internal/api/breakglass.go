@@ -57,6 +57,9 @@ type BreakglassConfiguration struct {
 	TenantID                string
 	ApprovalThreshold       int
 	ConfiguredOperatorCount int
+	// SingleOperator is the deployment's explicit single-operator option: a
+	// threshold of 1 with a one-operator roster is a ready configuration.
+	SingleOperator bool
 }
 
 // BreakglassRotationService performs signer-backed emergency-CA rotation and
@@ -257,7 +260,11 @@ func (a *API) previewBreakglassIssue(w http.ResponseWriter, r *http.Request) {
 		configuration = BreakglassConfiguration{}
 	}
 	onlineReady := owningTenant && a.breakglassCeremonies != nil && a.breakglassIssuer != nil
-	rosterReady := configuration.ApprovalThreshold >= 2 && configuration.ConfiguredOperatorCount >= configuration.ApprovalThreshold
+	minThreshold := 2
+	if configuration.SingleOperator {
+		minThreshold = 1
+	}
+	rosterReady := configuration.ApprovalThreshold >= minThreshold && configuration.ConfiguredOperatorCount >= configuration.ApprovalThreshold
 	blockers := make([]string, 0, 2)
 	if !owningTenant {
 		blockers = append(blockers, "Online break-glass custody is not configured for this tenant.")

@@ -1169,6 +1169,8 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	569: true, // TestMigrationDataContentBackfills/0569_existing_tenants_keep_unkeyed_privacy_references
 	571: true, // TestMigrationDataContentBackfills/0571_usage_windows_start_without_replica
 	574: true, // TestMigrationDataContentBackfills/0574_federation_peers_start_without_tenant_holds
+	577: true, // TestMigration0577KeepsDecisionsAndMarksNoneSoleOperator
+	578: true, // TestMigration0578KeepsCeremonyApprovalsAndMarksNoneSoleOperator
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -1326,6 +1328,10 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	102: true,
 	105: true,
 	106: true,
+	579: true, // TestMigration0579KeepsIssuanceRequestsAndMarksNoneSoleOperator
+	580: true, // TestMigration0580KeepsAccessChangeDecisionsAndMarksNoneSoleOperator
+	582: true, // TestMigration0582KeepsEmergencyRowsAndMarksNoneSoleOperator
+	583: true, // TestMigration0583KeepsRulesAndStandingApprovalsAndMarksNoneSoleOperator
 }
 
 func TestMigration0184BackfillsCTWatchlistAuthorityWithoutLosingCheckpointsAUD70(t *testing.T) {

@@ -451,7 +451,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		"secret.rotation_schedule.completed", "secret.rotation_schedule.queued", "secret.sync.requested":
 		return shape(`{"name":"","version":1}`), true
 	case "profile.edit_approval.approved":
-		return shape(`{"id":"","approver":"","requester":"","resource":""}`), true
+		return shape(`{"id":"","approver":"","requester":"","resource":"","sole_operator":true}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/sole_operator"}}), true
 	case "profile.edit_approval.refused":
 		return shape(`{"id":"","approver":"","reason":""}`), true
 	case "profile.edit_approval.requested":

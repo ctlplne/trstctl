@@ -349,7 +349,7 @@ func (h *caHierarchyService) GetCeremony(ctx context.Context, tenantID, id strin
 	return h.enrichManagedLeafReleaseCeremony(ctx, tenantID, ceremonyResponse(c), c.Purpose)
 }
 
-func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id string) (api.CAKeyCeremony, error) {
+func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (api.CAKeyCeremony, error) {
 	custodian := ""
 	if a, ok := events.ActorFromContext(ctx); ok {
 		custodian = a.Subject
@@ -371,7 +371,14 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 			FROM ca_key_ceremonies c WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&opener, &approvals); err != nil {
 			return err
 		}
-		if opener != "" && authz.SameApprovalPrincipal(opener, custodian) {
+		if soleOperator {
+			// The one case an opener approves their own ceremony: the tenant
+			// has single-operator mode on and nobody else can operate it,
+			// checked here under the ceremony row's lock.
+			if err := h.store.SoleOperatorCeremonyApprovalAllowedTx(ctx, tx, tenantID, opener, custodian); err != nil {
+				return err
+			}
+		} else if opener != "" && authz.SameApprovalPrincipal(opener, custodian) {
 			return store.ErrSelfApproval
 		}
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ca_ceremony_approvals
@@ -383,7 +390,7 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 			return nil
 		}
 		ev, err := h.appendEvent(ctx, tenantID, projections.EventCACeremonyApproved, projections.CACeremonyApproved{
-			CeremonyID: id, Custodian: custodian, Approvals: approvals + 1,
+			CeremonyID: id, Custodian: custodian, Approvals: approvals + 1, SoleOperator: soleOperator,
 		})
 		if err != nil {
 			return err

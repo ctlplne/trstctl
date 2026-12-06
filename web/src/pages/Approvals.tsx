@@ -38,6 +38,7 @@ import { SlackApprovalsPanel } from "./SlackApprovalsPanel";
 import { CloudChangeIntent } from "./discovery/CloudChangeIntent";
 import { getCloudMachineChange } from "@/lib/cloudMachineApi";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type OpenSections = { queue: boolean; history: boolean; specialized: boolean; slack: boolean };
@@ -128,6 +129,11 @@ export function Approvals() {
   const reviewableRequest = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const reviewableIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user)) ?? null;
   const reviewableProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
+  const hasOwnRequest =
+    rows.some((row) => requesterMatchesPrincipal(row, user)) ||
+    waitingIssuance.some((request) => issuanceRequesterMatchesPrincipal(request, user)) ||
+    waitingProfiles.some((request) => profileRequesterMatchesPrincipal(request, user));
+  const singleOperatorOn = useSingleOperatorMode(hasOwnRequest);
   const ownOnly = waitingCount > 0 && !reviewableRequest && !reviewableIssuance && !reviewableProfile;
   const profileWriteNeeded = ownOnly && !canApproveProfiles && waitingProfiles.some((request) => !profileRequesterMatchesPrincipal(request, user));
   const queryError = canReadGeneral && requests.errorValue ? noticeForError(requests.errorValue) : null;
@@ -178,16 +184,22 @@ export function Approvals() {
   }, []);
 
   const approveProfile = useCallback(
-    async (request: ProfileEditApprovalRecord) => {
+    async (request: ProfileEditApprovalRecord, singleOperator = false) => {
       setBusyKey(`profile:${request.id}`);
       setError(null);
       setNotice(null);
       try {
-        const updated = await api.approveProfileEditApproval(request.id);
+        const updated = await (singleOperator
+          ? api.approveProfileEditApproval(request.id, { singleOperator: true })
+          : api.approveProfileEditApproval(request.id));
         queryClient.setQueryData<{ items: ProfileEditApprovalRecord[] }>(profileApprovalsQueryKey, (current) =>
           current ? { ...current, items: current.items.map((item) => (item.id === updated.id ? updated : item)) } : current,
         );
-        setNotice(t("approvals.profile.applied", { name: request.profile_name }));
+        setNotice(
+          singleOperator
+            ? t("singleOperator.approve.recorded", { resource: request.profile_name })
+            : t("approvals.profile.applied", { name: request.profile_name }),
+        );
         setSelectedProfile(null);
         setOpen((current) => ({ ...current, history: true }));
         void queryClient.invalidateQueries({ queryKey: profileApprovalsQueryKey });
@@ -222,16 +234,22 @@ export function Approvals() {
   );
 
   const approve = useCallback(
-    async (row: ApprovalQueueRow) => {
+    async (row: ApprovalQueueRow, singleOperator = false) => {
       if (row.resource_kind === "pam_service_reconcile" && (reconcileUnavailable || selectedRequest?.id !== row.id)) return;
       const key = rowKey(row);
       setBusyKey(key);
       setError(null);
       setNotice(null);
       try {
-        const result = await api.approveApprovalRequest(row.id, row.intent_digest);
+        const result = await (singleOperator
+          ? api.approveApprovalRequest(row.id, row.intent_digest, { singleOperator: true })
+          : api.approveApprovalRequest(row.id, row.intent_digest));
         retainDecision(row, result);
-        setNotice(t("approvals.design.approvalRecorded", { action: row.action, resource: row.resource_name || row.resource_id }));
+        setNotice(
+          singleOperator
+            ? t("singleOperator.approve.recorded", { resource: row.resource_name || row.resource_id })
+            : t("approvals.design.approvalRecorded", { action: row.action, resource: row.resource_name || row.resource_id }),
+        );
         closeReview();
         void queryClient.invalidateQueries({ queryKey: approvalRequestsQueryKey });
         void queryClient.invalidateQueries({ queryKey: approvalRequestHistoryQueryKey });
@@ -277,13 +295,19 @@ export function Approvals() {
   );
 
   const approveIssuance = useCallback(
-    async (request: IssuanceRequest) => {
+    async (request: IssuanceRequest, singleOperator = false) => {
       setBusyKey(`issuance:${request.id}`);
       setError(null);
       setNotice(null);
       try {
-        retainIssuanceDecision(await api.approveIssuanceRequest(request.id));
-        setNotice(t("approvals.design.approvalRecorded", { action: "issue", resource: request.subject }));
+        retainIssuanceDecision(
+          await (singleOperator ? api.approveIssuanceRequest(request.id, { singleOperator: true }) : api.approveIssuanceRequest(request.id)),
+        );
+        setNotice(
+          singleOperator
+            ? t("singleOperator.approve.recorded", { resource: request.subject })
+            : t("approvals.design.approvalRecorded", { action: "issue", resource: request.subject }),
+        );
         setOpen((current) => ({ ...current, history: true }));
         closeIssuanceReview();
         void queryClient.invalidateQueries({ queryKey: issuanceRequestsQueryKey });
@@ -770,6 +794,13 @@ export function Approvals() {
                 >
                   {t("approvals.design.approve")}
                 </Button>
+                {singleOperatorOn && requesterMatchesPrincipal(selectedRequest, user) ? (
+                  <SingleOperatorApproveAction
+                    busy={busyKey === rowKey(selectedRequest)}
+                    disabled={Boolean(cloudReviewUnavailable || reconcileUnavailable)}
+                    onConfirm={() => approve(selectedRequest, true)}
+                  />
+                ) : null}
               </div>
             )}
           </div>
@@ -840,6 +871,12 @@ export function Approvals() {
               >
                 {t("approvals.design.approve")}
               </Button>
+              {singleOperatorOn &&
+              canApproveProfiles &&
+              profileRequesterMatchesPrincipal(selectedProfile, user) &&
+              selectedProfile.state === "awaiting_approval" ? (
+                <SingleOperatorApproveAction busy={busyKey === `profile:${selectedProfile.id}`} onConfirm={() => approveProfile(selectedProfile, true)} />
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -925,6 +962,9 @@ export function Approvals() {
                 <Button type="button" disabled={busyKey === `issuance:${selectedIssuance.id}`} onClick={() => void approveIssuance(selectedIssuance)}>
                   {t("approvals.design.approve")}
                 </Button>
+                {singleOperatorOn && issuanceRequesterMatchesPrincipal(selectedIssuance, user) ? (
+                  <SingleOperatorApproveAction busy={busyKey === `issuance:${selectedIssuance.id}`} onConfirm={() => approveIssuance(selectedIssuance, true)} />
+                ) : null}
               </div>
             )}
           </div>

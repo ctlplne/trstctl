@@ -19,7 +19,7 @@ func addCACeremonyPrivacyPolicies(policies map[privacyEventPolicyKey]events.Priv
 	)
 	policies[privacyEventPolicyKey{EventType: EventCACeremonyApproved, Version: 1}] = privacyRules(
 		privacyRule("/ceremony_id", opaque), privacyRule("/custodian", exact),
-		privacyRule("/approvals", opaque),
+		privacyRule("/approvals", opaque), privacyRule("/sole_operator", opaque),
 	)
 	policies[privacyEventPolicyKey{EventType: EventCACeremonyCancelled, Version: 1}] = privacyRules(
 		privacyRule("/ceremony_id", opaque), privacyRule("/actor", exact),

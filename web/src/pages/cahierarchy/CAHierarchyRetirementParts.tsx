@@ -1,3 +1,5 @@
+import { useAuth } from "@/auth/AuthProvider";
+import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -107,6 +109,7 @@ function RetryDeliveryForm({ checklist, onRecovered }: { checklist: RetirementCh
 // dependents" is permission to destroy, and it must never appear because a
 // request failed.
 function RetirementChecklistPanel({ keyId }: { keyId: string }) {
+  const { user } = useAuth();
   const [checklist, setChecklist] = useState<RetirementChecklist | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -119,6 +122,7 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
   const [releasePreview, setReleasePreview] = useState<CACeremonyPlanPreview | null>(null);
   const [releaseRequest, setReleaseRequest] = useState<CACeremonyStartRequest | null>(null);
   const [releaseCeremony, setReleaseCeremony] = useState<CAKeyCeremony | null>(null);
+  const singleOperatorOn = useSingleOperatorMode(isSignedInPerson(releaseCeremony?.opener, user));
   const [releaseReceiptID, setReleaseReceiptID] = useState("");
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
@@ -206,12 +210,14 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
     }
   }
 
-  async function approveReleaseCeremony() {
+  async function approveReleaseCeremony(singleOperator = false) {
     if (!releaseCeremony) return;
     setReleaseBusy(true);
     setReleaseError(null);
     try {
-      setReleaseCeremony(await api.approveCACeremony(releaseCeremony.id));
+      setReleaseCeremony(
+        await (singleOperator ? api.approveCACeremony(releaseCeremony.id, { singleOperator: true }) : api.approveCACeremony(releaseCeremony.id)),
+      );
     } catch (err) {
       setReleaseError(errorText(err, translateNow("caHierarchy.release.approvalFailed")));
     } finally {
@@ -423,6 +429,9 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
                 >
                   {translateNow("caHierarchy.release.approve")}
                 </Button>
+                {singleOperatorOn && isSignedInPerson(releaseCeremony.opener, user) && releaseCeremony.status === "pending" ? (
+                  <SingleOperatorApproveAction busy={releaseBusy} onConfirm={() => approveReleaseCeremony(true)} />
+                ) : null}
                 <Button type="button" variant="outline" disabled={releaseBusy} onClick={() => void refreshReleaseCeremony()}>
                   {translateNow("caHierarchy.release.refresh")}
                 </Button>

@@ -2063,14 +2063,14 @@ func componentSchemas() map[string]*Schema {
 	}, "requested_action", "nhi_id", "nhi_kind", "resource", "entitlement", "change_ref", "reason")
 	accessChangeDecisionReq := object(map[string]*Schema{
 		"decision":         {Type: "string", Enum: []string{"approved", "denied"}},
-		"approver_subject": str(), "reason": str(),
+		"approver_subject": str(), "reason": str(), "single_operator": {Type: "boolean"},
 		"decision_evidence_refs": {Type: "array", Items: str()},
 	}, "decision")
 	accessChangeDecision := object(map[string]*Schema{
 		"request_id": uuid(), "approver_subject": str(),
 		"decision": {Type: "string", Enum: []string{"approved", "denied"}},
 		"reason":   str(), "decision_evidence_refs": {Type: "array", Items: str()},
-		"decided_at": timestamp(),
+		"decided_at": timestamp(), "sole_operator": {Type: "boolean"},
 	}, "request_id", "approver_subject", "decision", "decision_evidence_refs", "decided_at")
 	accessChangeRequest := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(),
@@ -6244,6 +6244,7 @@ func componentSchemas() map[string]*Schema {
 		"review": object(map[string]*Schema{
 			"status": {Type: "string", Enum: []string{"pending", "reviewed"}}, "reviewer": str(),
 			"outcome": {Type: "string", Enum: []string{"justified", "unjustified"}}, "notes": str(), "reviewed_at": timestamp(),
+			"sole_operator": {Type: "boolean", Description: "the responder reviewed their own emergency access as the tenant's only operator (single-operator mode)"},
 		}, "status"),
 		"notified_approvers": {Type: "array", Items: str(), Description: "the approvers the grant's notice was also addressed to by name, at their own " +
 			"addresses (A258-L2): members whose roles grant access:approve, not the responder, when the operator's email channel addresses named " +
@@ -6843,7 +6844,7 @@ func componentSchemas() map[string]*Schema {
 		// server validates against — a hand-copied second enum drifts, and the
 		// one that drifts accepts a state the other rejects.
 		"status":     {Type: "string", Enum: append([]string(nil), issuancerequest.States...)},
-		"decided_by": str(), "decision_reason": str(), "decided_at": str(),
+		"decided_by": str(), "sole_operator": {Type: "boolean"}, "decision_reason": str(), "decided_at": str(),
 		"identity_id": uuid(), "issued_by": str(), "issued_at": str(),
 		"expires_at": str(), "created_at": str(),
 	}, "id", "tenant_id", "subject", "requester", "status", "expires_at", "created_at")
@@ -6868,7 +6869,7 @@ func componentSchemas() map[string]*Schema {
 		"approval_required", "approval_permission", "issuance_permissions", "preview_writes",
 		"preview_external_effects", "submission_effects", "steps", "warnings", "blockers", "guidance")
 	issuanceDecisionInput := object(map[string]*Schema{
-		"reason": str(), "identity_id": uuid(),
+		"reason": str(), "identity_id": uuid(), "single_operator": {Type: "boolean"},
 	})
 	issuanceRequestListSchema := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("IssuanceRequest")},
@@ -6964,6 +6965,25 @@ func componentSchemas() map[string]*Schema {
 	acmeCAAPolicyInput := object(map[string]*Schema{
 		"issuer_domain": {Type: "string", Description: "The CA identifier CAA records must name; an empty string turns the tenant-wide check off."},
 	}, "issuer_domain")
+	singleOperator := object(map[string]*Schema{
+		"configured": {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
+		"enabled":    {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
+		"set_by":     str(), "set_at": timestamp(),
+		"available": {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated; the setting cannot be turned on there."},
+		"guidance":  str(),
+	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
+	singleOperatorInput := object(map[string]*Schema{
+		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
+	}, "enabled")
+	providerPermissions := object(map[string]*Schema{
+		"configured": {Type: "boolean", Description: "True once an administrator of this tenant has set a class; false means every class is at its default."},
+		"claimed":    {Type: "boolean", Description: "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up."},
+		"operations": {Type: "object", AdditionalProperties: str(), Description: "Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse."},
+		"set_by":     str(), "set_at": timestamp(), "guidance": str(),
+	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance")
+	providerPermissionsInput := object(map[string]*Schema{
+		"operations": {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
+	}, "operations")
 	providerAccessPolicy := object(map[string]*Schema{
 		"configured": {Type: "boolean"}, "require_tenant_consent": {Type: "boolean", Description: "A95: the Provider may use an emergency grant only after this tenant records the configured approvals and no denial for it."},
 		"approvals": {Type: "integer"}, "set_by": str(), "set_at": timestamp(), "guidance": str(),
@@ -7492,7 +7512,7 @@ func componentSchemas() map[string]*Schema {
 		"profile_id": uuid(), "created_at": timestamp(), "expires_at": timestamp(),
 		"restored_from_version": {Type: "integer"}, "restore_reason": str(), "expected_active_version": {Type: "integer"},
 	}, Required: []string{"id", "kind", "resource", "profile_name", "spec", "spec_sha256", "requester", "required_approvals", "approvals", "state", "created_at", "expires_at"}}
-	profileEditApprovalDecisionReq := &Schema{Type: "object", Properties: map[string]*Schema{"reason": str()}}
+	profileEditApprovalDecisionReq := &Schema{Type: "object", Properties: map[string]*Schema{"reason": str(), "single_operator": {Type: "boolean"}}}
 	profileApproval := object(map[string]*Schema{
 		"approval_id": uuid(), "state": str(), "resource": str(),
 	}, "approval_id", "state", "resource")
@@ -8503,6 +8523,7 @@ func componentSchemas() map[string]*Schema {
 	managedKeyApprovalReq := object(map[string]*Schema{
 		"key_id": str(), "action": {Type: "string", Enum: managedKeyApprovalActions},
 		"request_id": uuid(), "intent_digest": str(),
+		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
 	}, "key_id", "action", "request_id", "intent_digest")
 	managedKeyApproval := object(map[string]*Schema{
 		"resource": str(), "action": {Type: "string", Enum: managedKeyCanonicalApprovalActions},
@@ -9476,8 +9497,9 @@ func componentSchemas() map[string]*Schema {
 			"sign_out_method": {Type: "string", Enum: []string{"get", "post"}, Description: "how the sign-out page is called; none: get"},
 		}, "mode"),
 		"PAMAccessTemplateDeleted": object(map[string]*Schema{"id": uuid(), "deleted": {Type: "boolean"}}, "id", "deleted"),
-		"PAMEmergencyResponders":   object(map[string]*Schema{"subjects": {Type: "array", Items: str()}}, "subjects"),
-		"PAMEmergencyGrant":        pamEmergencyGrant,
+		"PAMEmergencyResponders": object(map[string]*Schema{"subjects": {Type: "array", Items: str()},
+			"single_operator": {Type: "boolean", Description: "PUT only: the tenant's only operator names themself (single-operator mode is on and no other member can operate the tenant; refused under regulated governance)"}}, "subjects"),
+		"PAMEmergencyGrant": pamEmergencyGrant,
 		"PAMEmergencySessionRequest": object(map[string]*Schema{
 			"target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "netdevice", "webconsole"}},
 			"target_id":   str(), "role": str(), "reason": str(), "method": str(), "payload_base64": str(),
@@ -9561,6 +9583,7 @@ func componentSchemas() map[string]*Schema {
 			"ticket_pattern":  {Type: "string", Description: "RE2 expression matched against the complete requester reason; verifies syntax, not ticket existence"},
 			"max_ttl_seconds": {Type: "integer", Description: "requests longer than this do not match"},
 			"enabled":         {Type: "boolean"}, "revision": {Type: "integer"},
+			"single_operator": {Type: "boolean", Description: "the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance)"},
 		}, "name", "applies_to", "max_ttl_seconds", "enabled"),
 		"PAMAutoApprovalRule": object(map[string]*Schema{
 			"name": str(), "applies_to": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"session", "checkout"}}},
@@ -9570,6 +9593,7 @@ func componentSchemas() map[string]*Schema {
 			"ticket_pattern":  {Type: "string", Description: "RE2 expression matched against the complete requester reason; verifies syntax, not ticket existence"},
 			"max_ttl_seconds": {Type: "integer", Description: "requests longer than this do not match"},
 			"enabled":         {Type: "boolean"}, "revision": {Type: "integer"},
+			"single_operator": {Type: "boolean", Description: "the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance)"},
 
 			"id": uuid(), "saved_by": str(), "saved_at": timestamp(),
 		}, "id", "name", "applies_to", "max_ttl_seconds", "enabled", "revision", "saved_at"),
@@ -9615,7 +9639,8 @@ func componentSchemas() map[string]*Schema {
 			"hardware_key_holders": {Type: "array", Items: str(), Description: "who holds the account's hardware security keys"},
 			"emergency":            ref("PAMEmergencyGrant"),
 		}, "checkout", "credential", "emergency"),
-		"PAMEmergencyReviewRequest": object(map[string]*Schema{"outcome": {Type: "string", Enum: []string{"justified", "unjustified"}}, "notes": str()}, "outcome", "notes"),
+		"PAMEmergencyReviewRequest": object(map[string]*Schema{"outcome": {Type: "string", Enum: []string{"justified", "unjustified"}}, "notes": str(),
+			"single_operator": {Type: "boolean", Description: "the grant's responder reviews their own emergency access as the tenant's only operator (single-operator mode; refused under regulated governance)"}}, "outcome", "notes"),
 		"PAMQueryRequest": object(map[string]*Schema{
 			"sql":     {Type: "string", Description: "PostgreSQL or MySQL sessions: one SQL text (up to 64 KiB); the last statement's result is returned. A MySQL console runs one statement at a time."},
 			"command": {Type: "string", Description: "Redis sessions: one command as redis-cli takes it (words, double- or single-quoted); MongoDB sessions: one extended JSON command document, run on the provider's database unless it names $db. Up to 64 KiB. Give sql or command, not both."},
@@ -9714,6 +9739,10 @@ func componentSchemas() map[string]*Schema {
 		"ControlPlaneKeygenInput":            controlPlaneKeygenInput,
 		"ACMECAAPolicy":                      acmeCAAPolicy,
 		"ACMECAAPolicyInput":                 acmeCAAPolicyInput,
+		"SingleOperator":                     singleOperator,
+		"SingleOperatorInput":                singleOperatorInput,
+		"ProviderPermissions":                providerPermissions,
+		"ProviderPermissionsInput":           providerPermissionsInput,
 		"ProviderAccessPolicy":               providerAccessPolicy,
 		"ProviderAccessPolicyInput":          providerAccessPolicyInput,
 		"ProviderAccessRequestList":          providerAccessRequestList,

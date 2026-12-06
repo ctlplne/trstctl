@@ -104,10 +104,64 @@ type issuanceRecorder struct {
 	n       [numBreakdownKinds]int
 	byPhase map[string][]IssuanceRequest
 	order   []string
+	// stmts counts statements by their leading text across measured requests;
+	// filled only when TRSTCTL_PERF_SQL_TOP names a file to write the list to.
+	stmts    map[string]*statementTotal
+	requests int
+}
+
+type statementTotal struct {
+	n int
+	d time.Duration
+}
+
+// addStatement counts one statement of a measured request by its leading text.
+func (r *issuanceRecorder) addStatement(sql string, d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.inReq || r.warm || r.stmts == nil {
+		return
+	}
+	key := strings.Join(strings.Fields(sql), " ")
+	if len(key) > 110 {
+		key = key[:110]
+	}
+	t := r.stmts[key]
+	if t == nil {
+		t = &statementTotal{}
+		r.stmts[key] = t
+	}
+	t.n++
+	t.d += d
+}
+
+// writeStatements writes the per-request statement list, most time first.
+func (r *issuanceRecorder) writeStatements(path string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stmts == nil || r.requests == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(r.stmts))
+	for k := range r.stmts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return r.stmts[keys[i]].d > r.stmts[keys[j]].d })
+	var b strings.Builder
+	fmt.Fprintf(&b, "statements per issuance over %d requests: count/request  ms/request  text\n", r.requests)
+	for _, k := range keys {
+		t := r.stmts[k]
+		fmt.Fprintf(&b, "%7.2f %8.3f  %s\n", float64(t.n)/float64(r.requests), ms(t.d)/float64(r.requests), k)
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o600) // #nosec G703 -- the operator running the perf harness names this report file in TRSTCTL_PERF_SQL_TOP (CWE-22)
 }
 
 func newIssuanceRecorder() *issuanceRecorder {
-	return &issuanceRecorder{byPhase: map[string][]IssuanceRequest{}}
+	r := &issuanceRecorder{byPhase: map[string][]IssuanceRequest{}}
+	if os.Getenv("TRSTCTL_PERF_SQL_TOP") != "" {
+		r.stmts = map[string]*statementTotal{}
+	}
+	return r
 }
 
 // startPhase records the next requests under phase; the first one is the
@@ -161,6 +215,7 @@ func (r *issuanceRecorder) end(total time.Duration) {
 		r.warm = false
 		return
 	}
+	r.requests++
 	req := IssuanceRequest{
 		TotalMS: ms(total), PoolAcquireMS: ms(r.d[kindPoolAcquire]), PGRoundTripsMS: ms(r.d[kindPGRoundTrip]),
 		PGCommitMS: ms(r.d[kindPGCommit]), IdempotencyMS: ms(r.d[kindIdempotency]),
@@ -259,6 +314,7 @@ type breakdownTracer struct{ rec *issuanceRecorder }
 type tracedStart struct {
 	at   time.Time
 	kind breakdownKind
+	sql  string
 }
 
 type (
@@ -279,12 +335,14 @@ func classifySQL(sql string) breakdownKind {
 }
 
 func (t *breakdownTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, queryTraceKey{}, tracedStart{at: time.Now(), kind: classifySQL(data.SQL)})
+	return context.WithValue(ctx, queryTraceKey{}, tracedStart{at: time.Now(), kind: classifySQL(data.SQL), sql: data.SQL})
 }
 
 func (t *breakdownTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
 	if s, ok := ctx.Value(queryTraceKey{}).(tracedStart); ok {
-		t.rec.add(s.kind, time.Since(s.at))
+		d := time.Since(s.at)
+		t.rec.add(s.kind, d)
+		t.rec.addStatement(s.sql, d)
 	}
 }
 
@@ -298,14 +356,26 @@ func (t *breakdownTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data
 			}
 		}
 	}
-	return context.WithValue(ctx, batchTraceKey{}, tracedStart{at: time.Now(), kind: kind})
+	sql := "BATCH"
+	if data.Batch != nil {
+		for _, q := range data.Batch.QueuedQueries {
+			first := strings.Join(strings.Fields(q.SQL), " ")
+			if len(first) > 40 {
+				first = first[:40]
+			}
+			sql += " | " + first
+		}
+	}
+	return context.WithValue(ctx, batchTraceKey{}, tracedStart{at: time.Now(), kind: kind, sql: sql})
 }
 
 func (t *breakdownTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
 
 func (t *breakdownTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchEndData) {
 	if s, ok := ctx.Value(batchTraceKey{}).(tracedStart); ok {
-		t.rec.add(s.kind, time.Since(s.at))
+		d := time.Since(s.at)
+		t.rec.add(s.kind, d)
+		t.rec.addStatement(s.sql, d)
 	}
 }
 

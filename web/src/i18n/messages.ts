@@ -34650,6 +34650,74 @@ export const messages = {
     defaultMessage: "Open key generation settings",
     description: "Link from the issue review to the tenant's control-plane key generation switch.",
   },
+  "singleOperator.heading": {
+    defaultMessage: "Single-operator mode",
+    description: "Heading of the tenant's single-operator mode setting.",
+  },
+  "singleOperator.intro": {
+    defaultMessage:
+      "Lets the only operator of this tenant approve their own requests. It applies only while no other member can operate the tenant, so it stops applying as soon as a second operator exists. Each such approval is recorded as a single-operator approval in this tenant's history, and nobody uses it by accident: the approver has to choose it each time.",
+    description: "Plain-language explanation of the tenant's single-operator mode setting.",
+  },
+  "singleOperator.state.on": {
+    defaultMessage: "On: the only operator may approve their own requests.",
+    description: "State of the single-operator setting when it is on.",
+  },
+  "singleOperator.state.off": {
+    defaultMessage: "Off: a person cannot approve their own request.",
+    description: "State of the single-operator setting when it is off.",
+  },
+  "singleOperator.unavailable": {
+    defaultMessage: "Not available under regulated governance. A deployment that runs regulated governance always needs a second person.",
+    description: "Shown when the deployment's regulated governance mode rules out single-operator mode.",
+  },
+  "singleOperator.setBy": {
+    defaultMessage: "Set by {who} on {at}.",
+    description: "Who last changed the single-operator setting and when.",
+  },
+  "singleOperator.neverSet": {
+    defaultMessage: "Never changed. It has been off since this tenant was created.",
+    description: "Shown when the single-operator setting has never been changed.",
+  },
+  "singleOperator.turnOn": { defaultMessage: "Turn on single-operator mode", description: "Action that turns on the single-operator setting." },
+  "singleOperator.turnOff": { defaultMessage: "Turn off single-operator mode", description: "Action that turns off the single-operator setting." },
+  "singleOperator.changed.on": {
+    defaultMessage: "Single-operator mode is on for this tenant.",
+    description: "Confirmation after single-operator mode was turned on.",
+  },
+  "singleOperator.changed.off": {
+    defaultMessage: "Single-operator mode is off for this tenant.",
+    description: "Confirmation after single-operator mode was turned off.",
+  },
+  "singleOperator.adminOnly": {
+    defaultMessage: "Only an administrator can change this setting.",
+    description: "Shown to people who can read but not change the single-operator setting.",
+  },
+  "singleOperator.approve.action": {
+    defaultMessage: "Approve as the only operator",
+    description: "Action that approves the person's own request under single-operator mode.",
+  },
+  "singleOperator.approve.confirmTitle": {
+    defaultMessage: "Approve your own request?",
+    description: "Heading of the confirmation for a single-operator approval.",
+  },
+  "singleOperator.approve.confirmBody": {
+    defaultMessage:
+      "You opened this request. Single-operator mode is on, so you can approve it yourself while no other operator can. It will be recorded as a single-operator approval. If another operator now exists, the server refuses.",
+    description: "Explains what a single-operator approval records before it is sent.",
+  },
+  "singleOperator.approve.confirm": {
+    defaultMessage: "Record single-operator approval",
+    description: "Final action that sends a single-operator approval.",
+  },
+  "singleOperator.approve.cancel": {
+    defaultMessage: "Do not approve",
+    description: "Dismisses the single-operator approval confirmation.",
+  },
+  "singleOperator.approve.recorded": {
+    defaultMessage: "Recorded your single-operator approval for {resource}.",
+    description: "Notice after a single-operator approval was accepted.",
+  },
   "keygen.heading": {
     defaultMessage: "Control-plane key generation",
     description: "Heading of the tenant's control-plane key generation switch.",

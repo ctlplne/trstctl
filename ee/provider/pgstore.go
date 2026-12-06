@@ -269,3 +269,11 @@ func (p *PGStore) TenantConsentDecisions(ctx context.Context, tenantID, grantID 
 	}
 	return out, nil
 }
+
+// TenantProviderPermissions implements TenantPermissionReader over the
+// customer's own read model, under the customer's RLS. The core resolves the
+// tenant's defaults once, so the provider and the tenant API cannot disagree.
+func (p *PGStore) TenantProviderPermissions(ctx context.Context, tenantID string) (map[string]string, error) {
+	modes, _, err := p.store.EffectiveProviderPermissions(ctx, tenantID)
+	return modes, err
+}

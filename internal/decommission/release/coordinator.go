@@ -215,7 +215,7 @@ func (c *Coordinator) claim(ctx context.Context, tenantID, keyID, ceremonyID str
 			if err != nil {
 				return err
 			}
-			if ceremony.Threshold < 2 || len(approvals) < ceremony.Threshold {
+			if ceremony.Threshold < 2 || !corestore.KeyCeremonyEvidenceMeetsThreshold(ceremony.Threshold, approvals) {
 				return ErrConflict
 			}
 			v := review.releasePayload()

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import hashlib
 import hmac
 import json
@@ -211,6 +212,10 @@ class State:
         self.lock = threading.Lock()
         self.requests: list[tuple[str, str]] = []
         self.principals: dict[str, dict] = {}
+        # AWS STS stand-in: inline role policies by role name, and a test-only
+        # clock offset (seconds) that only the session-expiry check reads.
+        self.role_policies: dict[str, dict[str, str]] = {}
+        self.clock_offset = 0
         self.values: dict[str, bytes] = {}
         self.sync_operations: dict[str, tuple[str, bytes]] = {}
         self.sync_versions: dict[str, int] = {}
@@ -554,6 +559,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/dod/auth":
             self._auth(parsed)
             return
+        if parsed.path == "/dod/clock" and self.state.entry_id == "dynamic_secret.aws_iam":
+            self._aws_clock(parsed)
+            return
         if parsed.path == "/dod/readback":
             self._readback(parsed)
             return
@@ -637,12 +645,10 @@ class Handler(BaseHTTPRequestHandler):
         authorization = self.headers.get("Authorization", "")
         valid = False
         with self.state.lock:
-            aws_access_key = self._sigv4_access_key()
             if self.state.entry_id == "dynamic_secret.aws_iam":
-                record = self.state.principals.get(aws_access_key)
-                valid = bool(aws_access_key and record and self._verify_sigv4(
-                    parsed, b"", aws_access_key, record.get("secret", ""), "us-east-1", "sts",
-                ))
+                # AWS sessions prove themselves natively: a signed STS or IAM
+                # request to the service endpoint, not this control path.
+                valid = False
             elif key in self.state.principals:
                 record = self.state.principals[key]
                 if record.get("certificate") and query.get("signature", [""])[0]:
@@ -665,12 +671,6 @@ class Handler(BaseHTTPRequestHandler):
             if valid:
                 self.state.used = True
         self.send_body(200 if valid else 401, b'{"authenticated":true}' if valid else b'{"authenticated":false}')
-
-    def _sigv4_access_key(self) -> str:
-        match = re.match(
-            r"^AWS4-HMAC-SHA256 Credential=([^/]+)/", self.headers.get("Authorization", ""),
-        )
-        return match.group(1) if match else ""
 
     def _verify_sigv4(self, parsed, body: bytes, access_key: str, secret_key: str,
                       region: str, service: str, required_signed: tuple[str, ...] = ()) -> bool:
@@ -883,41 +883,243 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_body(404)
 
+    # --- dynamic_secret.aws_iam: an STS AssumeRole stand-in -----------------
+    # The product issues AWS credentials with STS AssumeRole and revokes a
+    # session early only with an inline deny policy on the role (a native
+    # session cannot be deleted). This stand-in enforces that wire contract:
+    # SigV4 for the calling identity, the exact AssumeRole request the product
+    # sends, temporary credentials in the real STS XML shape, and sessions that
+    # authenticate natively (a signed request carrying X-Amz-Security-Token)
+    # until their expiry or a matching deny policy. It is a stand-in: a run
+    # against a real AWS account (CloudTrail reconciliation, real IAM policy
+    # evaluation) is a separate, later proof.
+    AWS_ACCOUNT = "123456789012"
+    AWS_ADMIN_KEY = "AKIADODADMIN"
+    AWS_ADMIN_SECRET = "dod-aws-admin-secret"
+    AWS_ROLE_NAME = "DODReader"
+    AWS_ROLE_ARN = "arn:aws:iam::123456789012:role/DODReader"
+    AWS_ROLE_ID = "AROADODREADER00001"
+    AWS_MIN_DURATION = 900
+    AWS_MAX_DURATION = 43200
+    AWS_SESSION_NAME = re.compile(r"[\w+=,.@-]{2,64}")
+    AWS_FORM_TYPE = "application/x-www-form-urlencoded; charset=utf-8"
+
+    def _aws_clock(self, parsed) -> None:
+        # Test-only control channel: the substrate's session-expiry clock runs
+        # ahead by the requested seconds (STS sessions cannot be revoked, so
+        # passive expiry is proven without sleeping for the session's life).
+        query = parse_qs(parsed.query)
+        try:
+            advance = int(query.get("advance", ["0"])[0])
+        except ValueError:
+            self.send_body(400); return
+        if advance < 0 or advance > 7 * 86400:
+            self.send_body(400); return
+        with self.state.lock:
+            self.state.clock_offset += advance
+            offset = self.state.clock_offset
+        self.send_body(200, json.dumps({"offset": offset}).encode())
+
+    def _aws_error(self, status: int, code: str, message: str, service: str = "sts") -> None:
+        xml = (f'<ErrorResponse xmlns="https://{service}.amazonaws.com/doc/'
+               f'{"2011-06-15" if service == "sts" else "2010-05-08"}/"><Error><Type>Sender</Type>'
+               f"<Code>{code}</Code><Message>{message}</Message></Error>"
+               f"<RequestId>{secrets.token_hex(16)}</RequestId></ErrorResponse>").encode()
+        self.send_body(status, xml, "text/xml")
+
+    def _aws_scope(self) -> tuple[str, str, str]:
+        match = re.match(
+            r"^AWS4-HMAC-SHA256 Credential=([^/]+)/\d{8}/([^/]+)/([^/]+)/aws4_request,",
+            self.headers.get("Authorization", ""),
+        )
+        return match.groups() if match else ("", "", "")
+
+    @staticmethod
+    def _aws_policy_denies(document: str, assumed_role_id: str) -> bool:
+        try:
+            statements = json.loads(document).get("Statement", [])
+        except (ValueError, AttributeError):
+            return False
+        if isinstance(statements, dict):
+            statements = [statements]
+
+        def values(raw):
+            return raw if isinstance(raw, list) else [raw]
+        for statement in statements:
+            if not isinstance(statement, dict) or statement.get("Effect") != "Deny":
+                continue
+            if "*" not in values(statement.get("Action")) or "*" not in values(statement.get("Resource")):
+                continue
+            condition = statement.get("Condition", {}).get("StringEquals", {})
+            if assumed_role_id in values(condition.get("aws:userid", [])):
+                return True
+        return False
+
+    def _aws_session_state(self, record: dict) -> str:
+        """Returns "ok", "expired" or "denied" for an issued session."""
+        if time.time() + self.state.clock_offset >= record["expires"]:
+            return "expired"
+        for document in self.state.role_policies.get(self.AWS_ROLE_NAME, {}).values():
+            if self._aws_policy_denies(document, record["assumed_role_id"]):
+                return "denied"
+        return "ok"
+
     def _aws_iam(self, parsed, body: bytes) -> None:
-        if not self._verify_sigv4(
-                parsed, body, "AKIADODADMIN", "dod-aws-admin-secret", "us-east-1", "iam",
-                ("content-type",)) or self.headers.get("Content-Type") != "application/x-www-form-urlencoded; charset=utf-8":
-            self.send_body(401); return
-        form = parse_qs(body.decode())
-        action = form.get("Action", [""])[0]
-        user = form.get("UserName", [""])[0]
-        if action == "CreateUser":
-            self.state.principals.setdefault(user, {})
-            self.send_body(200, b"<CreateUserResponse/>", "application/xml")
-        elif action in {"AttachUserPolicy", "DetachUserPolicy"}:
-            self.send_body(200, b"<ok/>", "application/xml")
-        elif action == "CreateAccessKey":
-            suffix = self.state.next_id("")
-            key, secret_value = "AKIADODDYNAMIC" + suffix, "dod-aws-dynamic-secret-" + suffix
-            self.state.principals[key] = {"secret": secret_value, "user": user}
-            self.state.issued = True
-            xml = f"<CreateAccessKeyResponse><CreateAccessKeyResult><AccessKey><AccessKeyId>{key}</AccessKeyId><SecretAccessKey>{secret_value}</SecretAccessKey></AccessKey></CreateAccessKeyResult></CreateAccessKeyResponse>".encode()
-            self.send_body(200, xml, "application/xml")
-        elif action == "DeleteAccessKey":
-            self.state.principals.pop(form.get("AccessKeyId", [""])[0], None); self.send_body(200, b"<ok/>", "application/xml")
-        elif action == "DeleteUser":
-            self.state.principals.pop(user, None)
-            self.state.revoked = not any(v.get("user") == user for v in self.state.principals.values()); self.send_body(200, b"<ok/>", "application/xml")
-        elif action == "ListAccessKeys":
-            if user not in self.state.principals and not any(v.get("user") == user for v in self.state.principals.values()):
-                self.send_body(404, b"<Error><Code>NoSuchEntity</Code></Error>", "application/xml"); return
-            members = "".join(
-                f"<member><AccessKeyId>{key}</AccessKeyId></member>"
-                for key, value in self.state.principals.items() if value.get("user") == user
-            )
-            self.send_body(200, f"<ListAccessKeysResponse><ListAccessKeysResult><AccessKeyMetadata>{members}</AccessKeyMetadata></ListAccessKeysResult></ListAccessKeysResponse>".encode(), "application/xml")
+        access_key, region, service = self._aws_scope()
+        if (parsed.path != "/" or self.command != "POST" or region != "us-east-1" or service not in {"sts", "iam"}
+                or self.headers.get("Content-Type") != self.AWS_FORM_TYPE):
+            self._aws_error(400, "InvalidAction", "unsupported request", service if service in {"sts", "iam"} else "sts"); return
+        amz_date = self.headers.get("X-Amz-Date", "")
+        try:
+            sent = calendar.timegm(time.strptime(amz_date, "%Y%m%dT%H%M%SZ"))
+        except ValueError:
+            self._aws_error(403, "IncompleteSignature", "bad X-Amz-Date", service); return
+        if abs(time.time() - sent) > 900:
+            self._aws_error(403, "RequestExpired", "request timestamp is outside the 15 minute window", service); return
+        with self.state.lock:
+            if access_key == self.AWS_ADMIN_KEY:
+                if not self._verify_sigv4(parsed, body, access_key, self.AWS_ADMIN_SECRET, "us-east-1", service, ("content-type",)):
+                    self._aws_error(403, "SignatureDoesNotMatch", "the request signature does not match", service); return
+                self._aws_admin(service, body)
+                return
+            record = self.state.principals.get(access_key)
+            if record is None:
+                self._aws_error(403, "InvalidClientTokenId", "the security token included in the request is invalid", service); return
+            if not self._verify_sigv4(parsed, body, access_key, record["secret"], "us-east-1", service,
+                                      ("content-type", "x-amz-security-token")):
+                self._aws_error(403, "SignatureDoesNotMatch", "the request signature does not match", service); return
+            if not hmac.compare_digest(self.headers.get("X-Amz-Security-Token", ""), record["token"]):
+                self._aws_error(403, "InvalidClientTokenId", "the security token included in the request is invalid", service); return
+            state = self._aws_session_state(record)
+            if state == "expired":
+                self.state.revoked = self.state.used or self.state.revoked
+                self._aws_error(403, "ExpiredToken", "the security token included in the request is expired", service); return
+            form = parse_qs(body.decode())
+            action = form.get("Action", [""])[0]
+            if service == "sts" and action == "GetCallerIdentity":
+                # Real STS answers GetCallerIdentity for any valid session and
+                # lets no IAM policy deny it, so a deny policy does not end it.
+                self.state.used = True
+                self.send_body(200, (
+                    '<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>'
+                    f"<Arn>{record['arn']}</Arn><UserId>{record['assumed_role_id']}</UserId><Account>{self.AWS_ACCOUNT}</Account>"
+                    "</GetCallerIdentityResult></GetCallerIdentityResponse>").encode(), "text/xml")
+            elif service == "iam" and action == "GetRole" and form.get("RoleName", [""])[0] == self.AWS_ROLE_NAME:
+                # The one permission the stand-in role grants, so a deny policy
+                # has something to take away.
+                if state == "denied":
+                    self.state.revoked = self.state.used or self.state.revoked
+                    self._aws_error(403, "AccessDenied", "explicit deny in an identity-based policy", service); return
+                self.state.used = True
+                self._aws_role_xml(200)
+            else:
+                self._aws_error(403, "AccessDenied", "the session's role does not allow this action", service)
+
+    def _aws_role_xml(self, status: int) -> None:
+        self.send_body(status, (
+            '<GetRoleResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><GetRoleResult><Role>'
+            f"<Path>/</Path><RoleName>{self.AWS_ROLE_NAME}</RoleName><RoleId>{self.AWS_ROLE_ID}</RoleId>"
+            f"<Arn>{self.AWS_ROLE_ARN}</Arn></Role></GetRoleResult></GetRoleResponse>").encode(), "text/xml")
+
+    def _aws_admin(self, service: str, body: bytes) -> None:
+        form = parse_qs(body.decode(), keep_blank_values=True)
+        one = lambda name: form.get(name, [""])[0]
+        action = one("Action")
+        if service == "sts" and action == "GetCallerIdentity":
+            self.send_body(200, (
+                '<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>'
+                f"<Arn>arn:aws:iam::{self.AWS_ACCOUNT}:user/dod-admin</Arn><UserId>AIDADODADMIN0001</UserId>"
+                f"<Account>{self.AWS_ACCOUNT}</Account></GetCallerIdentityResult></GetCallerIdentityResponse>").encode(), "text/xml")
+            return
+        if service == "sts" and action == "AssumeRole":
+            self._aws_assume_role(form)
+            return
+        if service != "iam" or one("Version") != "2010-05-08":
+            self._aws_error(400, "InvalidAction", "unsupported action", service); return
+        role = one("RoleName")
+        if role != self.AWS_ROLE_NAME:
+            self._aws_error(404, "NoSuchEntity", "the role cannot be found", service); return
+        policies = self.state.role_policies.setdefault(role, {})
+        if action == "GetRole":
+            self._aws_role_xml(200)
+        elif action == "PutRolePolicy":
+            document = one("PolicyDocument")
+            try:
+                json.loads(document)
+            except ValueError:
+                self._aws_error(400, "MalformedPolicyDocument", "the policy is not valid JSON", service); return
+            if not one("PolicyName") or len(policies) >= 10 and one("PolicyName") not in policies:
+                self._aws_error(409, "LimitExceeded", "inline policy quota exceeded", service); return
+            policies[one("PolicyName")] = document
+            self.send_body(200, b'<PutRolePolicyResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"/>', "text/xml")
+        elif action == "GetRolePolicy":
+            name = one("PolicyName")
+            if name not in policies:
+                self._aws_error(404, "NoSuchEntity", "the role policy cannot be found", service); return
+            self.send_body(200, (
+                '<GetRolePolicyResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><GetRolePolicyResult>'
+                f"<RoleName>{role}</RoleName><PolicyName>{name}</PolicyName>"
+                f"<PolicyDocument>{quote(policies[name], safe='')}</PolicyDocument></GetRolePolicyResult></GetRolePolicyResponse>").encode(), "text/xml")
+        elif action == "ListRolePolicies":
+            members = "".join(f"<member>{name}</member>" for name in sorted(policies))
+            self.send_body(200, (
+                '<ListRolePoliciesResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><ListRolePoliciesResult>'
+                f"<PolicyNames>{members}</PolicyNames><IsTruncated>false</IsTruncated></ListRolePoliciesResult></ListRolePoliciesResponse>").encode(), "text/xml")
+        elif action == "ListAttachedRolePolicies":
+            self.send_body(200, (
+                '<ListAttachedRolePoliciesResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"><ListAttachedRolePoliciesResult>'
+                "<AttachedPolicies/><IsTruncated>false</IsTruncated></ListAttachedRolePoliciesResult></ListAttachedRolePoliciesResponse>").encode(), "text/xml")
+        elif action == "DeleteRolePolicy":
+            if policies.pop(one("PolicyName"), None) is None:
+                self._aws_error(404, "NoSuchEntity", "the role policy cannot be found", service); return
+            self.send_body(200, b'<DeleteRolePolicyResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/"/>', "text/xml")
         else:
-            self.send_body(400, b"<Error>unsupported action</Error>", "application/xml")
+            self._aws_error(400, "InvalidAction", "unsupported action", service)
+
+    def _aws_assume_role(self, form) -> None:
+        one = lambda name: form.get(name, [""])[0]
+        if one("Version") != "2011-06-15":
+            self._aws_error(400, "InvalidAction", "unsupported version"); return
+        unknown = set(form) - {"Action", "Version", "RoleArn", "RoleSessionName", "DurationSeconds", "Policy"}
+        if unknown:
+            self._aws_error(400, "InvalidParameterValue", "unsupported parameter"); return
+        if one("RoleArn") != self.AWS_ROLE_ARN:
+            self._aws_error(403, "AccessDenied", "the caller may not assume this role"); return
+        session = one("RoleSessionName")
+        if not self.AWS_SESSION_NAME.fullmatch(session):
+            self._aws_error(400, "ValidationError", "invalid RoleSessionName"); return
+        try:
+            duration = int(one("DurationSeconds"))
+        except ValueError:
+            self._aws_error(400, "ValidationError", "DurationSeconds is required"); return
+        if duration < self.AWS_MIN_DURATION or duration > self.AWS_MAX_DURATION:
+            self._aws_error(400, "ValidationError", "DurationSeconds must be between 900 and 43200"); return
+        policy = one("Policy")
+        if policy:
+            if len(policy) > 2048:
+                self._aws_error(400, "PackedPolicyTooLarge", "the session policy is too large"); return
+            try:
+                if not isinstance(json.loads(policy).get("Statement"), list):
+                    raise ValueError
+            except (ValueError, AttributeError):
+                self._aws_error(400, "MalformedPolicyDocument", "the session policy is not a valid policy"); return
+        key = "ASIA" + secrets.token_hex(8).upper()
+        record = {
+            "secret": secrets.token_urlsafe(30), "token": "IQoJb3JpZ2luX2Vj" + secrets.token_urlsafe(96),
+            "expires": int(time.time()) + duration, "session": session, "policy": policy,
+            "assumed_role_id": f"{self.AWS_ROLE_ID}:{session}",
+            "arn": f"arn:aws:sts::{self.AWS_ACCOUNT}:assumed-role/{self.AWS_ROLE_NAME}/{session}",
+        }
+        self.state.principals[key] = record
+        self.state.issued = True
+        expiration = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record["expires"]))
+        self.send_body(200, (
+            '<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials>'
+            f"<AccessKeyId>{key}</AccessKeyId><SecretAccessKey>{record['secret']}</SecretAccessKey>"
+            f"<SessionToken>{record['token']}</SessionToken><Expiration>{expiration}</Expiration></Credentials>"
+            f"<AssumedRoleUser><AssumedRoleId>{record['assumed_role_id']}</AssumedRoleId><Arn>{record['arn']}</Arn></AssumedRoleUser>"
+            "</AssumeRoleResult><ResponseMetadata><RequestId>" + secrets.token_hex(16) +
+            "</RequestId></ResponseMetadata></AssumeRoleResponse>").encode(), "text/xml")
 
     def _gcp_iam(self, method: str, path: str, body: bytes) -> None:
         if self.headers.get("Authorization") != "Bearer dod-gcp-admin-token":

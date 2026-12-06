@@ -53,11 +53,22 @@ type AccessChangeDecision struct {
 	Reason               string
 	DecisionEvidenceRefs []string
 	DecidedAt            time.Time
+	// SoleOperator marks the requester's own approval under the tenant's
+	// single-operator mode. It stands for the whole required count.
+	SoleOperator bool
 }
 
 // CheckAccessChangeDecisionAuthorityTx serializes decisions for one request and
 // rejects unauthorized or duplicate actors before the decision event append.
 func (s *Store) CheckAccessChangeDecisionAuthorityTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, approver string) error {
+	return s.CheckAccessChangeDecisionAuthoritySoleTx(ctx, tx, tenantID, requestID, approver, false)
+}
+
+// CheckAccessChangeDecisionAuthoritySoleTx is the authority check with the
+// explicit single-operator mark. With it the approver must be the requester and
+// the tenant must hold single-operator standing, checked live under the same
+// row lock that serializes the request's decisions.
+func (s *Store) CheckAccessChangeDecisionAuthoritySoleTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, approver string, soleOperator bool) error {
 	var requester, status string
 	var required int
 	err := tx.QueryRow(ctx,
@@ -68,17 +79,30 @@ func (s *Store) CheckAccessChangeDecisionAuthorityTx(ctx context.Context, tx pgx
 	if err != nil {
 		return err
 	}
-	if approver == "" || approver == requester {
-		return ErrAccessChangeActorUnauthorized
+	if soleOperator {
+		if approver == "" || approver != requester {
+			return ErrApprovalSoleOperatorNotRequester
+		}
+		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, approver)
+		if err != nil {
+			return err
+		}
+		if !standing {
+			return ErrApprovalSoleOperatorUnavailable
+		}
+	} else {
+		if approver == "" || approver == requester {
+			return ErrAccessChangeActorUnauthorized
+		}
+		minter, err := s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, requester, []string{approver})
+		if err != nil {
+			return err
+		}
+		if minter {
+			return ErrAccessChangeActorUnauthorized
+		}
 	}
-	minter, err := s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, requester, []string{approver})
-	if err != nil {
-		return err
-	}
-	if minter {
-		return ErrAccessChangeActorUnauthorized
-	}
-	count, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, requestID, requester)
+	count, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, requestID, requester, required)
 	if err != nil {
 		return err
 	}
@@ -137,7 +161,7 @@ func (s *Store) ApplyAccessChangeRequestDecidedTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return err
 	}
-	priorCount, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, d.RequestID, requester)
+	priorCount, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, d.RequestID, requester, required)
 	if err != nil {
 		return err
 	}
@@ -151,17 +175,17 @@ func (s *Store) ApplyAccessChangeRequestDecidedTx(ctx context.Context, tx pgx.Tx
 	}
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO access_change_request_decisions
-		        (tenant_id, request_id, approver_subject, decision, reason, decision_evidence_refs, decided_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		        (tenant_id, request_id, approver_subject, decision, reason, decision_evidence_refs, decided_at, sole_operator)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		 ON CONFLICT (tenant_id, request_id, approver_subject) DO NOTHING`,
-		tenantID, d.RequestID, d.ApproverSubject, d.Decision, d.Reason, refs, d.DecidedAt)
+		tenantID, d.RequestID, d.ApproverSubject, d.Decision, d.Reason, refs, d.DecidedAt, d.SoleOperator)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: %s already decided request %s", ErrAccessChangeDecisionDuplicate, d.ApproverSubject, d.RequestID)
 	}
-	count, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, d.RequestID, requester)
+	count, err := s.countIndependentAccessChangeApprovalsTx(ctx, tx, tenantID, d.RequestID, requester, required)
 	if err != nil {
 		return err
 	}
@@ -191,15 +215,21 @@ func (s *Store) ApplyAccessChangeRequestDecidedTx(ctx context.Context, tx pgx.Tx
 	return err
 }
 
-func (s *Store) countIndependentAccessChangeApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, requester string) (int, error) {
+func (s *Store) countIndependentAccessChangeApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, requester string, required int) (int, error) {
 	decisions, err := s.listAccessChangeDecisionsTx(ctx, tx, tenantID, requestID)
 	if err != nil {
 		return 0, err
 	}
-	return s.independentAccessChangeApprovalCountTx(ctx, tx, tenantID, requester, decisions)
+	return s.independentAccessChangeApprovalCountTx(ctx, tx, tenantID, requester, required, decisions)
 }
 
-func (s *Store) independentAccessChangeApprovalCountTx(ctx context.Context, tx pgx.Tx, tenantID, requester string, decisions []AccessChangeDecision) (int, error) {
+func (s *Store) independentAccessChangeApprovalCountTx(ctx context.Context, tx pgx.Tx, tenantID, requester string, required int, decisions []AccessChangeDecision) (int, error) {
+	for _, d := range decisions {
+		if d.Decision == "approved" && d.SoleOperator && d.ApproverSubject == requester {
+			// A recorded single-operator approval stands for the whole count.
+			return required, nil
+		}
+	}
 	count := 0
 	for _, d := range decisions {
 		if d.Decision != "approved" || d.ApproverSubject == requester {
@@ -217,7 +247,7 @@ func (s *Store) independentAccessChangeApprovalCountTx(ctx context.Context, tx p
 }
 
 func (s *Store) effectiveAccessChangeRequestTx(ctx context.Context, tx pgx.Tx, r AccessChangeRequest) (AccessChangeRequest, error) {
-	count, err := s.independentAccessChangeApprovalCountTx(ctx, tx, r.TenantID, r.RequesterSubject, r.Decisions)
+	count, err := s.independentAccessChangeApprovalCountTx(ctx, tx, r.TenantID, r.RequesterSubject, r.RequiredApprovals, r.Decisions)
 	if err != nil {
 		return AccessChangeRequest{}, err
 	}
@@ -326,7 +356,7 @@ func (s *Store) ListAccessChangeRequestsPage(ctx context.Context, tenantID, afte
 
 func (s *Store) listAccessChangeDecisionsTx(ctx context.Context, tx pgx.Tx, tenantID, requestID string) ([]AccessChangeDecision, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT request_id::text, approver_subject, decision, reason, decision_evidence_refs, decided_at
+		`SELECT request_id::text, approver_subject, decision, reason, decision_evidence_refs, decided_at, sole_operator
 		   FROM access_change_request_decisions
 		  WHERE tenant_id = $1
 		    AND request_id = $2
@@ -339,7 +369,7 @@ func (s *Store) listAccessChangeDecisionsTx(ctx context.Context, tx pgx.Tx, tena
 	var out []AccessChangeDecision
 	for rows.Next() {
 		var d AccessChangeDecision
-		if err := rows.Scan(&d.RequestID, &d.ApproverSubject, &d.Decision, &d.Reason, &d.DecisionEvidenceRefs, &d.DecidedAt); err != nil {
+		if err := rows.Scan(&d.RequestID, &d.ApproverSubject, &d.Decision, &d.Reason, &d.DecisionEvidenceRefs, &d.DecidedAt, &d.SoleOperator); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

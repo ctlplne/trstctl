@@ -35,16 +35,20 @@ type PAMAutoApprovalRule struct {
 	SavedBy        string     `json:"saved_by"`
 	SavedAt        time.Time  `json:"saved_at"`
 	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
+	// SoleOperator marks a rule its author saved as the tenant's only
+	// operator (single-operator mode): it may approve its author's own run,
+	// but only while that standing still holds, checked at each use.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 const pamAutoApprovalRuleColumns = `id::text, name, applies_to, target_types, target_ids, folders, requester_roles, window_days,
-    window_start, window_end, time_zone, ticket_pattern, max_ttl_seconds, enabled, revision, saved_by, saved_at, deleted_at`
+    window_start, window_end, time_zone, ticket_pattern, max_ttl_seconds, enabled, revision, saved_by, saved_at, deleted_at, sole_operator`
 
 func scanPAMAutoApprovalRule(row pgx.Row) (PAMAutoApprovalRule, error) {
 	var r PAMAutoApprovalRule
 	err := row.Scan(&r.ID, &r.Name, &r.AppliesTo, &r.TargetTypes, &r.TargetIDs, &r.Folders, &r.RequesterRoles, &r.WindowDays,
 		&r.WindowStart, &r.WindowEnd, &r.TimeZone, &r.TicketPattern, &r.MaxTTLSeconds, &r.Enabled, &r.Revision, &r.SavedBy, &r.SavedAt,
-		&r.DeletedAt)
+		&r.DeletedAt, &r.SoleOperator)
 	return r, err
 }
 
@@ -61,18 +65,19 @@ func pamRuleList(list []string) []string {
 func (s *Store) ApplyPAMAutoApprovalRuleSavedTx(ctx context.Context, tx pgx.Tx, tenantID string, r PAMAutoApprovalRule) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO pam_auto_approval_rules AS cur (tenant_id, id, name, applies_to, target_types, target_ids, folders, requester_roles,
-		    window_days, window_start, window_end, time_zone, ticket_pattern, max_ttl_seconds, enabled, revision, saved_by, saved_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		    window_days, window_start, window_end, time_zone, ticket_pattern, max_ttl_seconds, enabled, revision, saved_by, saved_at, sole_operator)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (tenant_id, id) DO UPDATE SET
 		    name = EXCLUDED.name, applies_to = EXCLUDED.applies_to, target_types = EXCLUDED.target_types,
 		    target_ids = EXCLUDED.target_ids, folders = EXCLUDED.folders, requester_roles = EXCLUDED.requester_roles,
 		    window_days = EXCLUDED.window_days, window_start = EXCLUDED.window_start, window_end = EXCLUDED.window_end,
 		    time_zone = EXCLUDED.time_zone, ticket_pattern = EXCLUDED.ticket_pattern, max_ttl_seconds = EXCLUDED.max_ttl_seconds,
-		    enabled = EXCLUDED.enabled, revision = EXCLUDED.revision, saved_by = EXCLUDED.saved_by, saved_at = EXCLUDED.saved_at
+		    enabled = EXCLUDED.enabled, revision = EXCLUDED.revision, saved_by = EXCLUDED.saved_by, saved_at = EXCLUDED.saved_at,
+		    sole_operator = EXCLUDED.sole_operator
 		  WHERE cur.revision < EXCLUDED.revision AND cur.deleted_at IS NULL`,
 		tenantID, r.ID, r.Name, pamRuleList(r.AppliesTo), pamRuleList(r.TargetTypes), pamRuleList(r.TargetIDs), pamRuleList(r.Folders), pamRuleList(r.RequesterRoles),
 		pamRuleList(r.WindowDays), r.WindowStart, r.WindowEnd, r.TimeZone, r.TicketPattern, r.MaxTTLSeconds, r.Enabled, r.Revision, r.SavedBy,
-		r.SavedAt.UTC())
+		r.SavedAt.UTC(), r.SoleOperator)
 	return err
 }
 

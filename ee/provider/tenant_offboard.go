@@ -92,7 +92,7 @@ func (o *TenantOffboarder) authorizeBeforeServiceBarrier(ctx context.Context, se
 		if requestID != "" {
 			return ErrMutationConflict
 		}
-		return service.authorize(ctx, actor, tenantID, OpOffboard)
+		return service.authorize(ctx, actor, tenantID, OpOffboard, ClassOffboard)
 	}
 	var request AuthorityEvent
 	if retained.Type != AuditTenantErasureRequested || retained.TenantID != tenantID || retained.SchemaVersion != events.DefaultSchemaVersion ||
@@ -141,7 +141,7 @@ func (o *TenantOffboarder) executeQuiesced(ctx context.Context, service *Service
 			if requestID != "" {
 				return ErrMutationConflict
 			}
-			if err := service.authorize(ctx, actor, tenantID, OpOffboard); err != nil {
+			if err := service.authorize(ctx, actor, tenantID, OpOffboard, ClassOffboard); err != nil {
 				return err
 			}
 			tenant, err := service.store.Tenant(ctx, tenantID)

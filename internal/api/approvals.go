@@ -52,6 +52,10 @@ type ApprovalDecisionCommand struct {
 	ExpectedResourceKind string
 	ExpectedResourceID   string
 	ExpectedAction       string
+	// SoleOperator records the requester's own approval under the tenant's
+	// single-operator mode. The recorder refuses it unless the mode is on
+	// and no other member can operate the tenant.
+	SoleOperator bool
 }
 
 // ApprovalRecorder is the shared event-sourced approval service. Recording a
@@ -94,6 +98,9 @@ type approvalRequest struct {
 
 type approvalDecisionInput struct {
 	IntentDigest string `json:"intent_digest"`
+	// SingleOperator is the requester approving their own request. It is
+	// accepted only under the tenant's single-operator mode.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type approvalDenialInput struct {
@@ -210,6 +217,7 @@ func (a *API) approveApprovalRequest(w http.ResponseWriter, r *http.Request) {
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(r.PathValue("id")), IntentDigest: strings.TrimSpace(body.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
+		SoleOperator: body.SingleOperator,
 	}
 	record, err := a.preflightApprovalDecision(r, command)
 	if err != nil {
@@ -445,8 +453,13 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 	}
 	// The requester match is visible only after the caller is allowed to review
 	// this domain and target. A self-decision still stops before idempotency.
-	if authz.SameApprovalPrincipal(record.Requester, command.Approver) {
+	if command.SoleOperator && a.regulatedGovernance {
+		return errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+	}
+	if same := authz.SameApprovalPrincipal(record.Requester, command.Approver); same && !command.SoleOperator {
 		return approvalAPIError(store.ErrApprovalSelfDecision)
+	} else if !same && command.SoleOperator {
+		return approvalAPIError(store.ErrApprovalSoleOperatorNotRequester)
 	}
 	// The preflight supplies the immutable target shown to the reviewer. Copy it
 	// into the command so RecordApproval rechecks the exact kind/resource/action
@@ -573,6 +586,10 @@ func approvalAPIError(err error) error {
 		return errStatus(http.StatusNotFound, "resource not found")
 	case errors.Is(err, store.ErrApprovalSelfDecision), errors.Is(err, store.ErrSelfIssuanceApproval):
 		return errStatus(http.StatusForbidden, "approval requester cannot approve their own request")
+	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
+		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
+		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 	case errors.Is(err, store.ErrApprovalReviewerNotIndependent):
 		return errStatus(http.StatusForbidden, "approval requires an independent reviewer")
 	case errors.Is(err, store.ErrApprovalExpired):

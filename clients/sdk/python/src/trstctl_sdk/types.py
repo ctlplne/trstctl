@@ -1551,6 +1551,7 @@ AccessBundleStandingApproval = TypedDict(
         'revoked_at': str,
         'revoked_by': str,
         'role': str,
+        'sole_operator': bool,
         'status': str,
         'target_id': str,
         'target_type': str,
@@ -1572,6 +1573,7 @@ AccessBundleStandingApprovalRequest = TypedDict(
         'expires_at': str,
         'reason': str,
         'role': str,
+        'single_operator': bool,
         'target_id': str,
         'target_type': str,
     },
@@ -1604,6 +1606,7 @@ AccessChangeDecision = TypedDict(
         'decision_evidence_refs': list[str],
         'reason': str,
         'request_id': str,
+        'sole_operator': bool,
     },
     total=False,
 )
@@ -1615,6 +1618,7 @@ AccessChangeDecisionRequest = TypedDict(
         'decision': str,
         'decision_evidence_refs': list[str],
         'reason': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -8691,6 +8695,7 @@ IssuanceDecisionInput = TypedDict(
     {
         'identity_id': str,
         'reason': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -8729,6 +8734,7 @@ IssuanceRequest = TypedDict(
         'owner_id': str,
         'profile': str,
         'requester': str,
+        'sole_operator': bool,
         'status': str,
         'subject': str,
         'tenant_id': str,
@@ -10143,6 +10149,7 @@ ManagedKeyApprovalRequest = TypedDict(
         'intent_digest': str,
         'key_id': str,
         'request_id': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -12507,6 +12514,7 @@ PAMAutoApprovalRule = TypedDict(
         'revision': int,
         'saved_at': str,
         'saved_by': str,
+        'single_operator': bool,
         'target_ids': list[str],
         'target_types': list[str],
         'ticket_pattern': str,
@@ -12542,6 +12550,7 @@ PAMAutoApprovalRuleRequest = TypedDict(
         'name': str,
         'requester_roles': list[str],
         'revision': int,
+        'single_operator': bool,
         'target_ids': list[str],
         'target_types': list[str],
         'ticket_pattern': str,
@@ -13157,6 +13166,7 @@ PAMEmergencyGrantList = TypedDict(
 PAMEmergencyResponders = TypedDict(
     'PAMEmergencyResponders',
     {
+        'single_operator': bool,
         'subjects': list[str],
     },
     total=False,
@@ -13167,6 +13177,7 @@ PAMEmergencyReviewRequest = TypedDict(
     {
         'notes': str,
         'outcome': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -15099,6 +15110,7 @@ ProfileEditApprovalDecisionRequest = TypedDict(
     'ProfileEditApprovalDecisionRequest',
     {
         'reason': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -15251,6 +15263,27 @@ ProviderAccessRequestList = TypedDict(
     'ProviderAccessRequestList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ProviderPermissions = TypedDict(
+    'ProviderPermissions',
+    {
+        'claimed': bool,
+        'configured': bool,
+        'guidance': str,
+        'operations': dict[str, Any],
+        'set_at': str,
+        'set_by': str,
+    },
+    total=False,
+)
+
+ProviderPermissionsInput = TypedDict(
+    'ProviderPermissionsInput',
+    {
+        'operations': dict[str, Any],
     },
     total=False,
 )
@@ -18028,6 +18061,27 @@ ShareValue = TypedDict(
     'ShareValue',
     {
         'value': str,
+    },
+    total=False,
+)
+
+SingleOperator = TypedDict(
+    'SingleOperator',
+    {
+        'available': bool,
+        'configured': bool,
+        'enabled': bool,
+        'guidance': str,
+        'set_at': str,
+        'set_by': str,
+    },
+    total=False,
+)
+
+SingleOperatorInput = TypedDict(
+    'SingleOperatorInput',
+    {
+        'enabled': bool,
     },
     total=False,
 )

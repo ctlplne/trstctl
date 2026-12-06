@@ -161,6 +161,7 @@ nav:
           - Weak keys: security/weak-keys.md
           - CWE register: security/cwe-register.md
           - CWE coverage ledger: security/cwe-coverage.md
+          - CodeQL alert triage: security/codeql-triage.md
           - Accepted advisory debt: security-exceptions.md
           - Dependency freshness: security/dependency-freshness.md
           - Supply chain: supply-chain.md

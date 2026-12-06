@@ -43,6 +43,10 @@ type AccessBundleStandingApprovalGranted struct {
 	Reason     string    `json:"reason"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	GrantedBy  string    `json:"granted_by"`
+	// SoleOperator marks an approval its granter saved as the tenant's only
+	// operator: it may approve the granter's own run while that standing
+	// holds, checked at each use.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // AccessBundleStandingApprovalRevoked is the payload of
@@ -65,6 +69,9 @@ type AccessBundleStandingApprovalUsed struct {
 	Principal         string `json:"principal"`
 	RequestID         string `json:"request_id"`
 	ApprovalRequestID string `json:"approval_request_id"`
+	// SoleOperator is true when the approval approved its own granter's run
+	// under single-operator mode.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // ValidateAccessBundleStandingApprovalGranted checks a grant made at.
@@ -99,7 +106,7 @@ func (p *Projector) applyAccessBundleStandingApprovalTx(ctx context.Context, tx 
 		}
 		return true, p.store.ApplyAccessBundleStandingApprovalGrantedTx(ctx, tx, store.AccessBundleStandingApproval{
 			TenantID: e.TenantID, ID: d.ID, BundleID: d.BundleID, TargetType: d.TargetType, TargetID: d.TargetID, Role: d.Role,
-			Reason: d.Reason, GrantedBy: d.GrantedBy, GrantedAt: e.Time, ExpiresAt: d.ExpiresAt,
+			Reason: d.Reason, GrantedBy: d.GrantedBy, GrantedAt: e.Time, ExpiresAt: d.ExpiresAt, SoleOperator: d.SoleOperator,
 		}, e.ID, e.Sequence)
 	case EventAccessBundleStandingApprovalRevoked:
 		var d AccessBundleStandingApprovalRevoked

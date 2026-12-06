@@ -53,6 +53,10 @@ type ApprovalDecisionRecorded struct {
 	ExpectedResourceKind string `json:"expected_resource_kind,omitempty"`
 	ExpectedResourceID   string `json:"expected_resource_id,omitempty"`
 	ExpectedAction       string `json:"expected_action,omitempty"`
+
+	// SoleOperator marks a requester's approval of their own request under
+	// the tenant's single-operator mode. Absent on every other decision.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 type ApprovalStatusChanged struct {
@@ -116,6 +120,7 @@ func (p *Projector) applyOperationApprovalTx(ctx context.Context, tx pgx.Tx, eve
 			Decision: payload.Decision, Reason: payload.Reason, EventID: event.ID,
 			DecidedAt: payload.DecidedAt, ExpectedResourceKind: payload.ExpectedResourceKind,
 			ExpectedResourceID: payload.ExpectedResourceID, ExpectedAction: payload.ExpectedAction,
+			SoleOperator: payload.SoleOperator,
 		})
 	case EventApprovalStatusChanged:
 		var payload ApprovalStatusChanged

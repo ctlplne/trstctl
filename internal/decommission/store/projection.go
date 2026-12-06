@@ -174,7 +174,7 @@ func (p *DependencyProjection) applySourceBoundRelease(ctx context.Context, tx p
 		v.Dependent.Class != depstate.DependentCredential || v.Dependent.ID == "" ||
 		v.SourceEventID == "" || v.SourceSequence == 0 || v.SourceSequence > math.MaxInt64 ||
 		v.CertificateSHA256 == "" || v.Serial == "" || v.CeremonyID == "" ||
-		v.Actor == "" || v.Reason != expectedReason || !v.RiskAccepted || len(v.ApprovalEventIDs) < 2 {
+		v.Actor == "" || v.Reason != expectedReason || !v.RiskAccepted || len(v.ApprovalEventIDs) < 1 {
 		return fmt.Errorf("vdec dependencies: source-bound release lacks exact public source, approval, or risk evidence")
 	}
 	sourcePosition := int64(v.SourceSequence) // #nosec G115 -- rejected values above MaxInt64 immediately above.
@@ -247,17 +247,26 @@ func validateSourceBoundReleaseApprovals(ctx context.Context, tx pgx.Tx, tenantI
 	if purpose != expectedPurpose || (status != "pending" && status != "completed") || threshold < 2 {
 		return fmt.Errorf("vdec dependencies: source-bound release differs from the reviewed ceremony")
 	}
-	rows, err := tx.Query(ctx, `SELECT custodian,approval_event_id FROM ca_ceremony_approvals
+	rows, err := tx.Query(ctx, `SELECT custodian,approval_event_id,sole_operator FROM ca_ceremony_approvals
 		WHERE tenant_id=$1 AND ceremony_id=$2 AND approval_event_id IS NOT NULL ORDER BY custodian`, tenantID, v.CeremonyID)
 	if err != nil {
 		return err
 	}
 	var approved []string
+	soleStands := false
 	for rows.Next() {
 		var custodian, eventID string
-		if err := rows.Scan(&custodian, &eventID); err != nil {
+		var sole bool
+		if err := rows.Scan(&custodian, &eventID, &sole); err != nil {
 			rows.Close()
 			return err
+		}
+		if sole && custodian != "" && custodian == opener && eventID != "" {
+			// The opener's recorded single-operator approval stands for the
+			// whole threshold; the recorded mark is trusted on replay.
+			soleStands = true
+			approved = append(approved, eventID)
+			continue
 		}
 		if custodian == "" || custodian == opener || eventID == "" {
 			rows.Close()
@@ -273,7 +282,7 @@ func validateSourceBoundReleaseApprovals(ctx context.Context, tx pgx.Tx, tenantI
 	claimed := append([]string(nil), v.ApprovalEventIDs...)
 	slices.Sort(approved)
 	slices.Sort(claimed)
-	if len(approved) < threshold || !slices.Equal(approved, claimed) {
+	if (len(approved) < threshold && !soleStands) || (len(claimed) < 2 && !soleStands) || !slices.Equal(approved, claimed) {
 		return fmt.Errorf("vdec dependencies: release approval events differ from the ceremony quorum")
 	}
 	return nil

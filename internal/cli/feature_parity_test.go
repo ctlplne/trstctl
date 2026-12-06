@@ -461,7 +461,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// `certificates new-request` creates a composite ML-DSA key and request locally (922).
 	// C0374 adds `code-signing keys detach-certificate` (923).
 	// C0385 adds the three `attestation-challenge` commands (926).
-	if len(out) != 926 {
+	// The tenant single-operator setting adds `tenant single-operator get` and `set` (928).
+	// Tenant-held provider permissions add `tenant provider-permissions get` and `set` (930).
+	if len(out) != 930 {
 		t.Fatalf("CLI commands = %d, want 926", len(out))
 	}
 	return out

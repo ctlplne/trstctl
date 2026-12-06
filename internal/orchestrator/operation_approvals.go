@@ -58,6 +58,9 @@ type OperationApprovalDecision struct {
 	ExpectedResourceKind string
 	ExpectedResourceID   string
 	ExpectedAction       string
+	// SoleOperator asks to record the requester's own approval under the
+	// tenant's single-operator mode.
+	SoleOperator bool
 }
 
 // EnsureOperationApprovalRequest returns the one event-sourced request for an
@@ -312,19 +315,29 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 			if err := validateOperationApprovalDecisionTarget(request, decision); err != nil {
 				return err
 			}
-			minter, err := o.store.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, request.Requester, []string{decision.Approver})
-			if err != nil {
-				return err
-			}
-			if minter {
-				return store.ErrApprovalSelfDecision
-			}
-			conflict, err := o.store.PAMAutoRuleReviewerConflictTx(ctx, tx, tenantID, request.EvidenceRefs, decision.Approver)
-			if err != nil {
-				return err
-			}
-			if conflict {
-				return store.ErrApprovalReviewerNotIndependent
+			if decision.SoleOperator {
+				standing, err := o.store.SingleOperatorStandingTx(ctx, tx, tenantID, decision.Approver)
+				if err != nil {
+					return err
+				}
+				if !standing {
+					return store.ErrApprovalSoleOperatorUnavailable
+				}
+			} else {
+				minter, err := o.store.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, request.Requester, []string{decision.Approver})
+				if err != nil {
+					return err
+				}
+				if minter {
+					return store.ErrApprovalSelfDecision
+				}
+				conflict, err := o.store.PAMAutoRuleReviewerConflictTx(ctx, tx, tenantID, request.EvidenceRefs, decision.Approver)
+				if err != nil {
+					return err
+				}
+				if conflict {
+					return store.ErrApprovalReviewerNotIndependent
+				}
 			}
 			var (
 				managedKey        store.ManagedKey
@@ -358,6 +371,7 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				Approver: decision.Approver, Decision: decision.Decision, Reason: decision.Reason,
 				EventID: eventID, ExpectedResourceKind: decision.ExpectedResourceKind,
 				ExpectedResourceID: decision.ExpectedResourceID, ExpectedAction: decision.ExpectedAction,
+				SoleOperator: decision.SoleOperator,
 			}
 			if replay, replayErr := o.store.MatchOperationApprovalDecisionCommandTx(ctx, tx, projectedDecision); replayErr != nil {
 				return replayErr
@@ -481,6 +495,7 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				ExpectedResourceKind: decision.ExpectedResourceKind,
 				ExpectedResourceID:   decision.ExpectedResourceID,
 				ExpectedAction:       decision.ExpectedAction,
+				SoleOperator:         decision.SoleOperator,
 			}
 			raw, marshalErr := json.Marshal(payload)
 			if marshalErr != nil {
@@ -532,8 +547,13 @@ func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequ
 	if request.IntentDigest != decision.IntentDigest {
 		return store.ErrApprovalDigestMismatch
 	}
-	if authz.SameApprovalPrincipal(request.Requester, decision.Approver) {
+	if same := authz.SameApprovalPrincipal(request.Requester, decision.Approver); same && !decision.SoleOperator {
 		return store.ErrApprovalSelfDecision
+	} else if !same && decision.SoleOperator {
+		return store.ErrApprovalSoleOperatorNotRequester
+	}
+	if decision.SoleOperator && decision.Decision != store.ApprovalDecisionApprove {
+		return fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
 	}
 	if decision.ExpectedResourceKind != "" && decision.ExpectedResourceKind != request.ResourceKind ||
 		decision.ExpectedResourceID != "" && decision.ExpectedResourceID != request.ResourceID ||
@@ -582,6 +602,7 @@ func validateCanonicalOperationApprovalDecision(event events.Event, tenantID str
 		ExpectedResourceKind: decision.ExpectedResourceKind,
 		ExpectedResourceID:   decision.ExpectedResourceID,
 		ExpectedAction:       decision.ExpectedAction,
+		SoleOperator:         decision.SoleOperator,
 	}
 	raw, err := json.Marshal(expected)
 	if err != nil {

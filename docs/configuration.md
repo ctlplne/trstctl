@@ -2849,6 +2849,12 @@ is missing or unreadable. `breakglass.online_enabled` additionally requires one
 tenant, an already-persisted dual-control signer handle whose public key matches both
 files, a distinct operator roster, and a threshold of at least two. Reconciliation-
 only deployments do not need the online fields.
+A one-person deployment sets `breakglass.single_operator: true`
+(`TRSTCTL_BREAKGLASS_SINGLE_OPERATOR`): the threshold is then 1 with exactly one
+roster operator, who approves their own request with the explicit single-operator
+mark while the tenant's [single-operator mode](features/policy-and-governance.md#single-operator-mode)
+holds. It is refused together with `ca.governance_mode: regulated`. An offline kit
+policy carries the same choice as `"single_custodian": true`.
 Set `breakglass.tenant_id` in every multi-tenant deployment: reconciliation then refuses bundles submitted by any other tenant (C0399). Version 0/1 bundles carry no tenant of their own, so a deployment that leaves it unset reconciles only version 2 bundles, which the pinned offline kit binds to a tenant; a legacy bundle is refused until `breakglass.tenant_id` is set.
 
 Startup also checks the keys themselves. The configured public key and the offline

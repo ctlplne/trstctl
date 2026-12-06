@@ -28,6 +28,7 @@ import {
 import { optionalApiCall } from "@/lib/optionalApi";
 import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
+import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
 import { ControlPlaneKeygenPanel } from "@/components/ControlPlaneKeygenPanel";
 
 export { AdminAccess } from "@/pages/AdminAccess";
@@ -369,6 +370,7 @@ export function AdminSystem() {
             <IdempotencyResultProtectionPanel readout={systemReadout} loading={protectionLoading} requestError={protectionError} />
             <UsageEvidencePanel />
             <ProviderAccessConsentPanel />
+            <SingleOperatorPanel />
             <ControlPlaneKeygenPanel />
           </div>
         </SystemDisclosure>

@@ -49,4 +49,7 @@ type PAMStandingApprovalMatch struct {
 	Principal  string    `json:"principal"`
 	Role       string    `json:"role"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	// SoleOperator is true when the approval approves its own granter's run
+	// as the tenant's only operator (single-operator mode, checked live).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }

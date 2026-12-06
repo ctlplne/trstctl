@@ -382,6 +382,10 @@ var TenantScopedTables = []string{
 	"tenant_control_plane_keygen",
 	// M0084: the tenant's CAA issuer setting.
 	"tenant_acme_caa_policy",
+	// The tenant's single-operator setting.
+	"tenant_single_operator",
+	// The tenant's provider permissions.
+	"tenant_provider_permissions",
 	// N0220: the tenant's subject-reference key salt. Deleting it destroys the
 	// key, so references left in backups and exports can no longer be matched.
 	"tenant_privacy_ref_keys",

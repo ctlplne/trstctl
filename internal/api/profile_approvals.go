@@ -27,9 +27,10 @@ import (
 // created or edited through the API.
 
 type profileEditApprovalDecision struct {
-	Approver string `json:"approver"`
-	Decision string `json:"decision"`
-	At       string `json:"at"`
+	Approver     string `json:"approver"`
+	Decision     string `json:"decision"`
+	At           string `json:"at"`
+	SoleOperator bool   `json:"sole_operator,omitempty"`
 }
 
 type profileEditApprovalRecord struct {
@@ -57,6 +58,9 @@ type profileEditApprovalList struct {
 
 type profileEditApprovalDecisionRequest struct {
 	Reason string `json:"reason"`
+	// SingleOperator is the requester approving their own profile change. It is
+	// accepted only under the tenant's single-operator mode.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 func toProfileEditApprovalRecord(r store.ProfileEditApproval, now time.Time) (profileEditApprovalRecord, error) {
@@ -83,7 +87,7 @@ func toProfileEditApprovalRecord(r store.ProfileEditApproval, now time.Time) (pr
 		ExpiresAt:             r.ExpiresAt.UTC().Format(time.RFC3339),
 	}
 	for _, a := range r.Approvals {
-		rec.Approvals = append(rec.Approvals, profileEditApprovalDecision{Approver: a.Approver, Decision: a.Decision, At: a.At.UTC().Format(time.RFC3339)})
+		rec.Approvals = append(rec.Approvals, profileEditApprovalDecision{Approver: a.Approver, Decision: a.Decision, At: a.At.UTC().Format(time.RFC3339), SoleOperator: a.SoleOperator})
 	}
 	return rec, nil
 }
@@ -99,6 +103,10 @@ func profileEditApprovalError(err error) error {
 		return errStatus(http.StatusConflict, "the profile approval request expired; resubmit the profile change to open a new request")
 	case errors.Is(err, orchestrator.ErrProfileEditSelfApproval):
 		return errStatus(http.StatusForbidden, "dual control: the requester cannot approve their own profile edit")
+	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
+		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
+		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 	default:
 		return err
 	}
@@ -161,17 +169,20 @@ func (a *API) approveProfileEdit(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	requestID := r.PathValue("id")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var body profileEditApprovalDecisionRequest
 		if r.ContentLength != 0 {
-			var body profileEditApprovalDecisionRequest
 			if err := decodeJSON(r, &body); err != nil {
 				return 0, nil, errWithStatus(http.StatusBadRequest, err)
 			}
+		}
+		if body.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 		if strings.TrimSpace(principal.Subject) == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "missing authenticated principal")
 		}
-		parked, err := a.orch.ApproveProfileEdit(ctx, tenantID, requestID, principal.Subject)
+		parked, err := a.orch.ApproveProfileEditAs(ctx, tenantID, requestID, principal.Subject, body.SingleOperator)
 		if err != nil {
 			return 0, nil, profileEditApprovalError(err)
 		}

@@ -20,22 +20,25 @@ import (
 // approved". This answers the requester's questions: was it denied, did it
 // expire, can I withdraw it.
 type IssuanceRequest struct {
-	ID             string
-	TenantID       string
-	Subject        string
-	OwnerID        string
-	Profile        string
-	IssuerSource   string
-	IssuerID       string
-	IssuerName     string
-	CSRPEM         string
-	Requester      string
-	Justification  string
-	Origin         string
-	TicketRef      string
-	TicketSource   string
-	Status         string
-	DecidedBy      string
+	ID            string
+	TenantID      string
+	Subject       string
+	OwnerID       string
+	Profile       string
+	IssuerSource  string
+	IssuerID      string
+	IssuerName    string
+	CSRPEM        string
+	Requester     string
+	Justification string
+	Origin        string
+	TicketRef     string
+	TicketSource  string
+	Status        string
+	DecidedBy     string
+	// SoleOperator marks a decision the requester made on their own request
+	// under the tenant's single-operator mode.
+	SoleOperator   bool
 	DecisionReason string
 	DecidedAt      *time.Time
 	IdentityID     string
@@ -47,7 +50,7 @@ type IssuanceRequest struct {
 
 const issuanceRequestCols = `id::text, tenant_id::text, subject, coalesce(owner_id::text, ''), profile,
 	issuer_source, issuer_id, issuer_name, csr_pem, requester,
-	justification, origin, ticket_ref, ticket_source, status, decided_by, decision_reason, decided_at,
+	justification, origin, ticket_ref, ticket_source, status, decided_by, decision_reason, decided_at, sole_operator,
 	coalesce(identity_id::text, ''), coalesce(issued_by, ''), issued_at, expires_at, created_at`
 
 func scanIssuanceRequest(row pgx.Row) (IssuanceRequest, error) {
@@ -55,7 +58,7 @@ func scanIssuanceRequest(row pgx.Row) (IssuanceRequest, error) {
 	err := row.Scan(&r.ID, &r.TenantID, &r.Subject, &r.OwnerID, &r.Profile,
 		&r.IssuerSource, &r.IssuerID, &r.IssuerName, &r.CSRPEM, &r.Requester,
 		&r.Justification, &r.Origin, &r.TicketRef, &r.TicketSource, &r.Status, &r.DecidedBy, &r.DecisionReason,
-		&r.DecidedAt, &r.IdentityID, &r.IssuedBy, &r.IssuedAt, &r.ExpiresAt, &r.CreatedAt)
+		&r.DecidedAt, &r.SoleOperator, &r.IdentityID, &r.IssuedBy, &r.IssuedAt, &r.ExpiresAt, &r.CreatedAt)
 	return r, err
 }
 

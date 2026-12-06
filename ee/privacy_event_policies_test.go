@@ -133,6 +133,8 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: provider.EventTenantBrandSet, SchemaVersion: 1},
 		{EventType: provider.EventTenantBillingCompanySet, SchemaVersion: 1},
 		{EventType: provider.EventTenantBillingCompanyCleared, SchemaVersion: 1},
+		{EventType: provider.AuditProviderActionRefused, SchemaVersion: 1},
+		{EventType: provider.AuditProviderTenantRead, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassRequested, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassConsented, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassDenied, SchemaVersion: 1},

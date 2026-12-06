@@ -1,3 +1,5 @@
+import { useAuth } from "@/auth/AuthProvider";
+import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -163,6 +165,7 @@ const externalCAIssueDefaults: ExternalCAIssueForm = {
 
 export function CAHierarchy() {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = caWorkspaceTabFromSearchParam(searchParams.get("tab"));
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
@@ -189,6 +192,7 @@ export function CAHierarchy() {
   const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const [ceremonyBusy, setCeremonyBusy] = useState(false);
   const [ceremonyError, setCeremonyError] = useState<string | null>(null);
+  const singleOperatorOn = useSingleOperatorMode(isSignedInPerson(ceremony?.opener, user));
   const [issuerDialogType, setIssuerDialogType] = useState<IssuerTypeConfig | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [offlineRootForm, setOfflineRootForm] = useState<OfflineCAForm>(offlineRootDefaults);
@@ -403,11 +407,11 @@ export function CAHierarchy() {
     await openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy);
   }
 
-  async function approveCeremony(id: string) {
+  async function approveCeremony(id: string, singleOperator = false) {
     setCeremonyBusy(true);
     setCeremonyError(null);
     try {
-      setCeremony(await api.approveCACeremony(id));
+      setCeremony(await (singleOperator ? api.approveCACeremony(id, { singleOperator: true }) : api.approveCACeremony(id)));
     } catch (err) {
       setCeremonyError(errorText(err, "Could not approve ceremony"));
     } finally {
@@ -1028,6 +1032,7 @@ export function CAHierarchy() {
             ceremony={ceremony}
             busy={ceremonyBusy}
             onApprove={(id) => void approveCeremony(id)}
+            onApproveAsOnlyOperator={singleOperatorOn && isSignedInPerson(ceremony.opener, user) ? (id) => void approveCeremony(id, true) : undefined}
             onCancel={setCancelTarget}
             onView={(id) => void readCeremony(id, true)}
           />

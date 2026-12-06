@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -189,6 +190,16 @@ func (o *Orchestrator) openIssuanceRequest(ctx context.Context, tenantID string,
 // rule enforced by whichever handler happens to run is a rule that holds until
 // somebody adds a second caller.
 func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string) (store.IssuanceRequest, error) {
+	return o.DecideIssuanceRequestAs(ctx, tenantID, id, to, decidedBy, reason, identityID, false)
+}
+
+// DecideIssuanceRequestAs is DecideIssuanceRequest with the explicit
+// single-operator mark. With soleOperator the decider must be the requester,
+// the decision must be an approval, and the tenant must hold single-operator
+// standing; the decision is recorded with sole_operator. Without the mark
+// nothing changes. Only this authenticated path takes the mark: a decision
+// arriving from a ticket system never does.
+func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string, soleOperator bool) (store.IssuanceRequest, error) {
 	current, err := o.store.GetIssuanceRequest(ctx, tenantID, id)
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -207,7 +218,11 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 	// Expiry is the one transition with no decider: nobody chose it, time ran
 	// out. Every other decision needs a principal who is not the requester.
 	if to != issuancerequest.StateExpired && to != issuancerequest.StateIssued {
-		if to == issuancerequest.StateApproved || to == issuancerequest.StateDenied {
+		if soleOperator {
+			if err := o.checkIssuanceSoleOperator(ctx, tenantID, current.Requester, decidedBy, to); err != nil {
+				return store.IssuanceRequest{}, err
+			}
+		} else if to == issuancerequest.StateApproved || to == issuancerequest.StateDenied {
 			if err := issuancerequest.CanDecide(current.Requester, decidedBy); err != nil {
 				return store.IssuanceRequest{}, err
 			}
@@ -215,6 +230,8 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 				return store.IssuanceRequest{}, err
 			}
 		}
+	} else if soleOperator {
+		return store.IssuanceRequest{}, fmt.Errorf("%w: a single-operator decision is an approval", store.ErrApprovalSoleOperatorUnavailable)
 	}
 	// Canceling is the requester's own right, and only theirs.
 	if to == issuancerequest.StateCancelled && decidedBy != current.Requester {
@@ -248,7 +265,7 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 	}
 	payload, err := json.Marshal(projections.IssuanceRequestDecided{
 		ID: id, Status: to, DecidedBy: decidedBy, Reason: reason,
-		IdentityID: identityID, DecidedAt: at, CSRSHA256: csrDigest,
+		IdentityID: identityID, DecidedAt: at, CSRSHA256: csrDigest, SoleOperator: soleOperator,
 	})
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -258,12 +275,43 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 	}
 	current.Status = to
 	current.DecidedBy = decidedBy
+	current.SoleOperator = soleOperator
 	current.DecisionReason = reason
 	current.DecidedAt = &at
 	if identityID != "" {
 		current.IdentityID = identityID
 	}
 	return current, nil
+}
+
+// checkIssuanceSoleOperator admits a requester approving their own issuance
+// request: the decider is the requester (by subject or by their member record),
+// the decision is an approval, and the tenant has single-operator standing.
+func (o *Orchestrator) checkIssuanceSoleOperator(ctx context.Context, tenantID, requester, decidedBy, to string) error {
+	if to != issuancerequest.StateApproved {
+		return fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
+	}
+	isRequester := authz.SameApprovalPrincipal(requester, decidedBy)
+	if !isRequester {
+		member, err := o.store.GetTenantMember(ctx, tenantID, decidedBy)
+		if err != nil && !store.IsNotFound(err) {
+			return err
+		}
+		if err == nil {
+			isRequester = issuancerequest.SameIdentity([]string{requester}, []string{member.Email, member.DisplayName})
+		}
+	}
+	if !isRequester {
+		return store.ErrApprovalSoleOperatorNotRequester
+	}
+	standing, err := o.store.SingleOperatorStanding(ctx, tenantID, decidedBy)
+	if err != nil {
+		return err
+	}
+	if !standing {
+		return store.ErrApprovalSoleOperatorUnavailable
+	}
+	return nil
 }
 
 // requesterIsNotDecider refuses a decider who is the request's requester

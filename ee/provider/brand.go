@@ -61,7 +61,7 @@ func (s *Service) SetTenantBrand(ctx context.Context, actor Operator, customerID
 	if err := s.requirePermission(ctx, actor, PermBrandWrite); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassBrand); err != nil {
 		return err
 	}
 	if s.brands == nil {
@@ -145,7 +145,7 @@ func (s *Service) GetTenantBrand(ctx context.Context, actor Operator, customerID
 	if err := s.requireOperator(actor); err != nil {
 		return TenantBrand{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassRead); err != nil {
 		return TenantBrand{}, err
 	}
 	if s.brands == nil {

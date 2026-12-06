@@ -17247,9 +17247,6 @@
             "dod_capabilities": [
                 "dynamic_secret"
             ],
-            "dod_residuals": {
-                "dynamic_secret": "AWS STS native issued-session use and passive expiry require an owner-controlled AWS account; the local signed Query API double cannot establish this runtime proof."
-            },
             "contract": {
                 "purpose": "Lets an operator understand and safely use dynamic secrets while tenant, policy, and security authority remain on the server.",
                 "tool": "secrets",
@@ -20247,6 +20244,10 @@
                 "listProviderAccessRequests",
                 "listProviderAccessConsents",
                 "consentProviderAccess",
+                "getSingleOperator",
+                "putSingleOperator",
+                "getProviderPermissions",
+                "putProviderPermissions",
                 "offboardMember",
                 "listCapabilities",
                 "createAccessBundle",
@@ -20312,6 +20313,10 @@
                 "provider-access requests",
                 "provider-access consents",
                 "provider-access consent",
+                "tenant single-operator get",
+                "tenant single-operator set",
+                "tenant provider-permissions get",
+                "tenant provider-permissions set",
                 "access members upsert",
                 "access members offboard",
                 "capabilities list",

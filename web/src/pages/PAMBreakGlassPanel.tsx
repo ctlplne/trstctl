@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/Dialog";
+import { SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { CredentialChip } from "@/components/CredentialChip";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
@@ -47,6 +48,9 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
   const [released, setReleased] = useState<{ result: PAMEmergencyCheckout; account: Released } | null>(null);
   const [reviewing, setReviewing] = useState<{ grant: PAMEmergencyGrant; outcome: "justified" | "unjustified"; notes: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const singleOperatorOn = useSingleOperatorMode(
+    canReview && (grants.data?.items ?? []).some((grant) => grant.responder === subject && grant.review.status === "pending"),
+  );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const keys = useRef({ release: crypto.randomUUID(), checkin: crypto.randomUUID(), review: crypto.randomUUID() });
@@ -86,10 +90,14 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
       setReleased(null);
       return t("admin.access.breakglass.checkedInNotice", { target });
     });
-  const review = () =>
+  const review = (singleOperator = false) =>
     act(async () => {
       if (!reviewing) return "";
-      await api.reviewPAMEmergencyGrant(reviewing.grant.session_id, { outcome: reviewing.outcome, notes: reviewing.notes.trim() }, keys.current.review);
+      await api.reviewPAMEmergencyGrant(
+        reviewing.grant.session_id,
+        { outcome: reviewing.outcome, notes: reviewing.notes.trim(), ...(singleOperator ? { single_operator: true } : {}) },
+        keys.current.review,
+      );
       keys.current.review = crypto.randomUUID();
       setReviewing(null);
       return t("admin.access.breakglass.reviewedNotice");
@@ -203,7 +211,7 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
                   <td>{grant.notified_approvers?.length ? grant.notified_approvers.join(", ") : t("admin.access.breakglass.notifiedNone")}</td>
                   <td>
                     {grant.review.status === "pending" ? (
-                      canReview && grant.responder !== subject ? (
+                      canReview && (grant.responder !== subject || singleOperatorOn) ? (
                         <Button
                           type="button"
                           size="sm"
@@ -254,9 +262,14 @@ export function PAMBreakGlassPanel({ subject, canRelease, canReview }: { subject
             onChange={(event) => setReviewing({ ...reviewing, notes: event.target.value })}
           />
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={busy || !reviewing.notes.trim()}>
-              {t("admin.access.breakglass.saveReview")}
-            </Button>
+            {reviewing.grant.responder !== subject ? (
+              <Button type="submit" size="sm" disabled={busy || !reviewing.notes.trim()}>
+                {t("admin.access.breakglass.saveReview")}
+              </Button>
+            ) : null}
+            {singleOperatorOn && reviewing.grant.responder === subject ? (
+              <SingleOperatorApproveAction size="sm" busy={busy} disabled={!reviewing.notes.trim()} onConfirm={() => review(true)} />
+            ) : null}
             <Button type="button" size="sm" variant="ghost" onClick={() => setReviewing(null)}>
               {t("admin.access.breakglass.cancel")}
             </Button>

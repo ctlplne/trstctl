@@ -994,6 +994,12 @@ type Breakglass struct {
 	SignerHandle     string   `json:"signer_handle,omitempty"`
 	Operators        []string `json:"operators,omitempty"`
 	Threshold        int      `json:"threshold,omitempty"`
+	// SingleOperator is the explicit single-operator option for online
+	// break-glass: it accepts threshold 1 and a one-entry roster. The one roster
+	// operator may then approve the ceremony they opened, but only with the
+	// explicit single_operator mark on the approval and while the tenant's
+	// single-operator standing holds. Refused under ca.governance_mode=regulated.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 // TenantMapping binds an OIDC user (by subject, by tenant-claim value, or by IdP
@@ -4286,6 +4292,7 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_BREAKGLASS_SIGNER_HANDLE", &c.Breakglass.SignerHandle)
 	setCSV(getenv, "TRSTCTL_BREAKGLASS_OPERATORS", &c.Breakglass.Operators)
 	setInt(getenv, "TRSTCTL_BREAKGLASS_THRESHOLD", &c.Breakglass.Threshold)
+	setBool(getenv, "TRSTCTL_BREAKGLASS_SINGLE_OPERATOR", &c.Breakglass.SingleOperator)
 	applyPrivacyEnv(getenv, &c.Privacy)
 	applyBackupEnv(getenv, &c.Backup)
 	applyObjectStoreEnv(getenv, &c.ObjectStore)
@@ -6117,6 +6124,9 @@ func validateServedSurfaces(c *Config) []error {
 	if c.Breakglass.Enabled || c.Breakglass.OnlineEnabled {
 		errs = append(errs, c.Breakglass.validate()...)
 	}
+	if c.Breakglass.SingleOperator && c.CA.GovernanceModeValue() == GovernanceRegulated {
+		errs = append(errs, errors.New("breakglass.single_operator cannot be true under ca.governance_mode=regulated"))
+	}
 	if c.Secrets.KEKOperatorTenantID != "" {
 		if err := uuid.Validate(c.Secrets.KEKOperatorTenantID); err != nil {
 			errs = append(errs, errors.New("secrets.kek_operator_tenant_id must be a UUID"))
@@ -7518,7 +7528,11 @@ func (b Breakglass) validate() []error {
 	if strings.TrimSpace(b.SignerHandle) == "" {
 		errs = append(errs, errors.New("breakglass.signer_handle is required when breakglass.online_enabled is true"))
 	}
-	if b.Threshold < 2 {
+	if b.SingleOperator {
+		if b.Threshold != 1 {
+			errs = append(errs, errors.New("breakglass.threshold must be 1 when breakglass.single_operator is true"))
+		}
+	} else if b.Threshold < 2 {
 		errs = append(errs, errors.New("breakglass.threshold must be at least 2 when breakglass.online_enabled is true"))
 	}
 	seen := map[string]bool{}
@@ -7532,6 +7546,9 @@ func (b Breakglass) validate() []error {
 			errs = append(errs, fmt.Errorf("breakglass.operators contains duplicate %q", operator))
 		}
 		seen[operator] = true
+	}
+	if b.SingleOperator && len(seen) != 1 {
+		errs = append(errs, errors.New("breakglass.operators must contain exactly one operator when breakglass.single_operator is true"))
 	}
 	if len(seen) < b.Threshold {
 		errs = append(errs, fmt.Errorf("breakglass.operators must contain at least threshold=%d distinct operators", b.Threshold))

@@ -366,6 +366,13 @@ func WithLicense(m *license.Manager) Option {
 	return func(c *config) { c.license = m }
 }
 
+// WithRegulatedGovernance reports that the deployment runs
+// ca.governance_mode: regulated. The single-operator setting is not available
+// there: the mode requires distinct approvers.
+func WithRegulatedGovernance(regulated bool) Option {
+	return func(c *config) { c.regulatedGovernance = regulated }
+}
+
 // WithFIPSRequired reports the assertion that already passed the startup POST.
 // The editions route still rechecks the live module on each request.
 func WithFIPSRequired(required bool) Option {

@@ -1179,7 +1179,7 @@ func (h *handler) serveUsageEvidence(w http.ResponseWriter, r *http.Request) {
 		writeProviderError(w, err)
 		return
 	}
-	if err := h.svc.authorize(r.Context(), op, customerID, OpRead); err != nil {
+	if err := h.svc.authorize(r.Context(), op, customerID, OpRead, ClassRead); err != nil {
 		writeProviderError(w, err)
 		return
 	}

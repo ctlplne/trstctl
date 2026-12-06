@@ -450,6 +450,10 @@ type managedKeyApprovalRequest struct {
 	Action       string `json:"action"`
 	RequestID    string `json:"request_id"`
 	IntentDigest string `json:"intent_digest"`
+	// SingleOperator is the requester approving their own managed-key request
+	// under the tenant's single-operator mode (the same mark as
+	// POST /approval-requests/{id}/approvals). Omitted, a self-approval is refused.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type managedKeyApprovalResponse struct {
@@ -873,7 +877,7 @@ func (a *API) approveManagedKeyAction(w http.ResponseWriter, r *http.Request) {
 	}
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(req.RequestID), IntentDigest: strings.TrimSpace(req.IntentDigest),
-		Approver: approver, Decision: store.ApprovalDecisionApprove,
+		Approver: approver, Decision: store.ApprovalDecisionApprove, SoleOperator: req.SingleOperator,
 		ExpectedResourceKind: "managed_key", ExpectedResourceID: req.KeyID,
 		ExpectedAction: canonicalAction,
 	}

@@ -201,7 +201,7 @@ func (s *Service) SetTenantBillingCompany(ctx context.Context, actor Operator, c
 	if err := s.requirePermission(ctx, actor, PermOperatorsAdmin); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassExport); err != nil {
 		return err
 	}
 	if _, ok := s.billingTarget(targetID); !ok {
@@ -237,7 +237,7 @@ func (s *Service) ClearTenantBillingCompany(ctx context.Context, actor Operator,
 	if err := s.requirePermission(ctx, actor, PermBillingWrite); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassExport); err != nil {
 		return err
 	}
 	if _, ok := s.billingTarget(targetID); !ok {
@@ -265,7 +265,7 @@ func (s *Service) ListTenantBillingCompanies(ctx context.Context, actor Operator
 	if err := s.requireOperator(actor); err != nil {
 		return TenantBillingCompanies{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return TenantBillingCompanies{}, err
 	}
 	out := TenantBillingCompanies{Targets: s.BillingTargets(), Companies: []BillingCompany{}}
@@ -362,7 +362,7 @@ func (s *Service) ListTenantPSATickets(ctx context.Context, actor Operator, cust
 	if err := s.requireOperator(actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return nil, err
 	}
 	out := []PSATicket{}
@@ -429,7 +429,7 @@ func (s *Service) ListTenantDocRecords(ctx context.Context, actor Operator, cust
 	if err := s.requireOperator(actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return nil, err
 	}
 	out := []DocRecord{}
@@ -481,7 +481,7 @@ func (s *Service) RequestTenantRMMAction(ctx context.Context, actor Operator, cu
 	if err := s.requirePermission(ctx, actor, PermRMMWrite); err != nil {
 		return "", err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassEnroll); err != nil {
 		return "", err
 	}
 	if t, ok := s.billingTarget(targetID); !ok || !t.RMM {
@@ -507,7 +507,7 @@ func (s *Service) ListTenantRMMDevices(ctx context.Context, actor Operator, cust
 	if err := s.requireOperator(actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return nil, err
 	}
 	out := []RMMDevice{}
@@ -537,7 +537,7 @@ func (s *Service) ListTenantBillingSyncPushes(ctx context.Context, actor Operato
 	if err := s.requireOperator(actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return nil, err
 	}
 	out := []BillingSyncPush{}

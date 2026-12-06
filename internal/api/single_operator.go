@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// singleOperatorGuidance is the operator-facing description of the switch.
+const singleOperatorGuidance = "Single-operator mode lets the only operator of this tenant approve their own " +
+	"requests. It applies only while no other member of this tenant can operate it (members with only the viewer " +
+	"or auditor role do not count). Each such approval is recorded as a single-operator approval in this tenant's " +
+	"history. It is not available under regulated governance."
+
+// singleOperatorRoutes serves the tenant's single-operator setting. Reading
+// needs access:read, like the other tenant settings; changing it needs the
+// administrator's wildcard permission, because it lowers an approval control.
+func (a *API) singleOperatorRoutes() []route {
+	return []route{
+		{method: "GET", path: "/api/v1/tenant/single-operator", opID: "getSingleOperator", summary: "Read whether the only operator of this tenant may approve their own requests", handler: a.getSingleOperator, resSchema: "SingleOperator", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/tenant/single-operator", opID: "putSingleOperator", summary: "Allow or stop allowing the only operator of this tenant to approve their own requests (administrator only)", handler: a.putSingleOperator, reqSchema: "SingleOperatorInput", resSchema: "SingleOperator", successCode: "200", mutation: true, perm: authz.Wildcard},
+	}
+}
+
+type singleOperatorBody struct {
+	Enabled *bool `json:"enabled"`
+}
+
+type singleOperatorResponse struct {
+	Configured bool   `json:"configured"`
+	Enabled    bool   `json:"enabled"`
+	SetBy      string `json:"set_by"`
+	SetAt      string `json:"set_at"`
+	Available  bool   `json:"available"`
+	Guidance   string `json:"guidance"`
+}
+
+func (a *API) singleOperatorFrom(p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
+	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
+		Available: !a.regulatedGovernance, Guidance: singleOperatorGuidance}
+	if !p.SetAt.IsZero() {
+		out.SetAt = p.SetAt.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+func (a *API) getSingleOperator(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	policy, found, err := a.store.SingleOperatorPolicyFor(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, a.singleOperatorFrom(policy, found))
+}
+
+//trstctl:mutation
+func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var body singleOperatorBody
+		if err := decodeJSON(r, &body); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if body.Enabled == nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "enabled is required")
+		}
+		if *body.Enabled && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusConflict, "single-operator mode is not available: this deployment runs ca.governance_mode regulated, which requires distinct approvers")
+		}
+		set, err := a.orch.SetSingleOperator(ctx, tenantID, *body.Enabled, principalSubject(ctx))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, a.singleOperatorFrom(store.SingleOperatorPolicy{TenantID: tenantID, Enabled: set.Enabled,
+			SetBy: set.SetBy, SetAt: set.SetAt}, true), nil
+	})
+}

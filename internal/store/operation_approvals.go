@@ -34,11 +34,18 @@ var (
 	ErrApprovalDigestMismatch         = errors.New("store: approval intent digest mismatch")
 	ErrApprovalSelfDecision           = errors.New("store: approval requester cannot decide their own request")
 	ErrApprovalReviewerNotIndependent = errors.New("store: approval reviewer is not independent")
-	ErrApprovalExpired                = errors.New("store: approval request expired")
-	ErrApprovalSuperseded             = errors.New("store: approval request superseded")
-	ErrApprovalConsumed               = errors.New("store: approval authority already consumed")
-	ErrApprovalDrifted                = errors.New("store: approval target version or state drifted")
-	ErrApprovalNotReady               = errors.New("store: approval request has not reached quorum")
+	// ErrApprovalSoleOperatorUnavailable refuses a requester's approval of
+	// their own request when the tenant's single-operator mode is off or
+	// another member can operate the tenant.
+	ErrApprovalSoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
+	// ErrApprovalSoleOperatorNotRequester refuses a single-operator approval
+	// from anyone but the request's own requester.
+	ErrApprovalSoleOperatorNotRequester = errors.New("store: a single-operator approval is the requester's own")
+	ErrApprovalExpired                  = errors.New("store: approval request expired")
+	ErrApprovalSuperseded               = errors.New("store: approval request superseded")
+	ErrApprovalConsumed                 = errors.New("store: approval authority already consumed")
+	ErrApprovalDrifted                  = errors.New("store: approval target version or state drifted")
+	ErrApprovalNotReady                 = errors.New("store: approval request has not reached quorum")
 )
 
 const pamAutoRuleReviewerEvidencePrefix = "pam-auto-reviewer:"
@@ -176,6 +183,9 @@ type OperationApprovalDecision struct {
 	ExpectedResourceKind string
 	ExpectedResourceID   string
 	ExpectedAction       string
+	// SoleOperator is the requester approving their own request under the
+	// tenant's single-operator mode. It stands for the whole quorum.
+	SoleOperator bool
 }
 
 const (
@@ -434,10 +444,30 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	if d.Approver == "" {
 		return ErrAnonymousIssuanceApproval
 	}
-	if r.Requester == d.Approver || (!recorded && authz.SameApprovalPrincipal(r.Requester, d.Approver)) {
+	if d.SoleOperator {
+		// The one case a requester decides their own request: the tenant has
+		// turned single-operator mode on and nobody else can operate it. The
+		// recorded form is trusted as a fact; the live form is checked here,
+		// under the request row's lock.
+		if !authz.SameApprovalPrincipal(r.Requester, d.Approver) {
+			return ErrApprovalSoleOperatorNotRequester
+		}
+		if d.Decision != ApprovalDecisionApprove {
+			return fmt.Errorf("store: a single-operator decision is an approval; withdraw the request instead of denying it")
+		}
+		if !recorded {
+			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver)
+			if err != nil {
+				return err
+			}
+			if !standing {
+				return ErrApprovalSoleOperatorUnavailable
+			}
+		}
+	} else if r.Requester == d.Approver || (!recorded && authz.SameApprovalPrincipal(r.Requester, d.Approver)) {
 		return ErrApprovalSelfDecision
 	}
-	if !recorded {
+	if !recorded && !d.SoleOperator {
 		minter, err := s.DelegatedTokenMinterMatchesTx(ctx, tx, d.TenantID, r.Requester, []string{d.Approver})
 		if err != nil {
 			return err
@@ -490,11 +520,11 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	command, err := tx.Exec(ctx, `
 		INSERT INTO operation_approval_decisions
 		       (tenant_id, request_id, intent_digest, approver, decision,
-		        reason, event_id, decided_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		        reason, event_id, decided_at, sole_operator)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (tenant_id, request_id, approver) DO NOTHING`,
 		d.TenantID, d.RequestID, d.IntentDigest, d.Approver, d.Decision,
-		d.Reason, d.EventID, d.DecidedAt)
+		d.Reason, d.EventID, d.DecidedAt, d.SoleOperator)
 	if err != nil {
 		return err
 	}
@@ -505,6 +535,8 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	status := ApprovalStatusPending
 	if d.Decision == ApprovalDecisionDeny {
 		status = ApprovalStatusDenied
+	} else if d.SoleOperator {
+		status = ApprovalStatusApproved
 	} else {
 		var count int
 		if recorded && !hasPAMAutoRuleReviewerEvidence(r.EvidenceRefs) {
@@ -535,17 +567,22 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 // Retained decisions remain in the audit log but cannot supply live quorum
 // when their reviewer minted a token for the requester's subject.
 func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, requestID string, request OperationApprovalRequest) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT approver FROM operation_approval_decisions
+	rows, err := tx.Query(ctx, `SELECT approver, sole_operator FROM operation_approval_decisions
 		WHERE tenant_id=$1 AND request_id=$2 AND decision='approve' ORDER BY approver LIMIT 1025`, tenantID, requestID)
 	if err != nil {
 		return 0, err
 	}
 	approvers := make([]string, 0)
+	soleOperator := false
 	for rows.Next() {
 		var approver string
-		if err := rows.Scan(&approver); err != nil {
+		var sole bool
+		if err := rows.Scan(&approver, &sole); err != nil {
 			rows.Close()
 			return 0, err
+		}
+		if sole && authz.SameApprovalPrincipal(request.Requester, approver) {
+			soleOperator = true
 		}
 		approvers = append(approvers, approver)
 	}
@@ -556,6 +593,10 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 	rows.Close()
 	if len(approvers) > 1024 {
 		return 0, fmt.Errorf("store: operation approvals exceed review bound")
+	}
+	if soleOperator {
+		// A recorded single-operator approval stands for the whole quorum.
+		return max(request.RequiredApprovals, 1), nil
 	}
 	synthetic, author, hasRuleReviewer := pamAutoRuleReviewer(request.EvidenceRefs)
 	autoPresent := false

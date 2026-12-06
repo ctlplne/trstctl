@@ -40,7 +40,7 @@ func (s *Service) SetTenantQuota(ctx context.Context, actor Operator, customerID
 	if err := s.requirePermission(ctx, actor, PermQuotaWrite); err != nil {
 		return err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassConfigure); err != nil {
 		return err
 	}
 	if q.MaxTenants != nil {
@@ -80,7 +80,7 @@ func (s *Service) GetTenantQuota(ctx context.Context, actor Operator, customerID
 	if err := s.requireOperator(actor); err != nil {
 		return billing.Quota{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return billing.Quota{}, err
 	}
 	if s.quotas == nil {

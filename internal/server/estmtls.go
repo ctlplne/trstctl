@@ -184,6 +184,12 @@ func (s *Server) serveESTMTLS(ctx context.Context, ln net.Listener, sc *mtls.Ser
 		return est.WithTenant(ctx, s.protocols.estTenant)
 	})
 	handler = bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, protocolActivationHandler(s.protocols.activation, handler))
+	// This listener bypasses securityHeadersMiddleware, so it sets nosniff itself.
+	inner := handler
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		inner.ServeHTTP(w, r)
+	})
 	httpSrv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10}
 	go func() { // #nosec G118 -- shutdown grace period must outlive the already-canceled parent context (CWE-664)
 		<-ctx.Done()

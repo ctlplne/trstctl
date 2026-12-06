@@ -731,6 +731,83 @@ targets, member role grants, owners, the lifecycle policy, notification channels
 schedules, agent role grants and secrets projects, with a rollback for every apply and AI drafts
 (see [limitations](../limitations.md#reviewed-configuration-change-sets-a248--served)).
 
+### Single-operator mode
+
+Single-operator mode lets the only operator of this tenant approve their own
+requests. It applies only while no other member of this tenant can operate it
+(members with only the viewer or auditor role do not count). Each such approval is
+recorded as a single-operator approval in this tenant's history. It is not
+available under regulated governance. The setting is off until an administrator
+turns it on, and each change is recorded as a `tenant.single_operator.set` event
+with who made it. How approvals behave under it: see below.
+
+```bash
+trstctl-cli tenant single-operator get
+trstctl-cli tenant single-operator set --enabled=true
+```
+
+Reading the setting needs `access:read`; changing it needs the administrator
+(`*`) permission. Turning it on is refused with a 409 when the deployment runs
+`ca.governance_mode: regulated`; the read then reports `"available": false`.
+API: `GET` and `PUT /api/v1/tenant/single-operator`.
+
+#### Approving your own request
+
+Every gate that asks for a second person has the same single-operator path. It
+never happens by default: the caller sends `"single_operator": true` on the
+approval, and the server then checks, at that moment, that
+
+1. the caller is the person who opened the request,
+2. the tenant has single-operator mode on,
+3. no other active member holds a role that can operate the tenant, and
+4. the deployment does not run `ca.governance_mode: regulated`.
+
+If all four hold, that one approval stands for the gate's whole count, and it is
+recorded as `sole_operator: true` on the event and on the record, so an auditor
+can list every such approval. Without the mark a self-approval is refused exactly
+as before. The moment a second operator is added, the path closes for new
+approvals; approvals already recorded stay valid.
+
+| Gate | Where the mark goes |
+|---|---|
+| Dual-control operations (certificate lifecycle, secrets, managed keys, access sessions, command rules, discovery imports and the rest of the shared approval list) | `POST /api/v1/approval-requests/{id}/approvals` |
+| Managed-key approvals | `POST /api/v1/managed-keys/approvals` |
+| CA key ceremonies, including online break-glass | `POST /api/v1/ca/ceremonies/{id}/approvals` |
+| Profile edits | `POST /api/v1/profiles/approvals/{id}/approvals` |
+| Issuance requests | `POST /api/v1/issuance-requests/{id}/approve` |
+| Access changes | `POST /api/v1/access/requests/{id}/decisions` |
+| Emergency responders (naming yourself) | `PUT /api/v1/access/emergency/responders` |
+| Emergency access review (your own) | `POST /api/v1/access/emergency-sessions/{id}/review` |
+| Automatic access review rules | `PUT /api/v1/access/auto-approval-rules/{id}` |
+| Standing approvals on an access bundle | `POST /api/v1/access/bundles/{id}/standing-approvals` |
+
+A rule or standing approval saved with the mark is a standing grant, so it is
+checked again each time it is used and stops applying once a second operator
+exists.
+
+Two gates are set in configuration, because they are not per tenant:
+
+- **Online break-glass:** `breakglass.single_operator: true` accepts a threshold
+  of 1 with one roster operator. That operator still sends the mark and still
+  needs the tenant's single-operator standing.
+- **Offline break-glass:** a policy with `"single_custodian": true` accepts a
+  threshold of 1 with one custodian, who may also be the requester. A valid
+  custodian signature is still required.
+
+What it does not do:
+
+- It is not a way around a second person who exists. An administrator of a
+  two-person tenant who removes the other operator and then approves alone leaves
+  both steps in the tenant's history; review `sole_operator` approvals and member
+  removals together.
+- A token another member minted for the requester cannot use it on access
+  changes.
+- Denying or cancelling with the mark is refused.
+- PCAS recovery and VDEC destruction are approved by keys, not people, and
+  accept a threshold of 1 by their own policy; this setting does not apply to them.
+- A managed-service provider cannot turn it on for a customer: changing it needs
+  the tenant's own administrator.
+
 ### ABAC deny overlay
 
 Attribute-based access control (ABAC) narrows a permission RBAC already granted. It's

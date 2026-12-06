@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -540,9 +541,24 @@ func secretStorePath(name string) string {
 // buildRequest resolves the path (substituting path params), query string, and
 // request body for a command from its arguments.
 func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, query url.Values, body []byte, force bool, err error) {
-	positionals, query, bodyFilePath, force, err := splitArgs(args, cmd.Query)
+	queryNames := cmd.Query
+	if cmd.Body == bodyEnabledFlag {
+		queryNames = append(append([]string(nil), cmd.Query...), "enabled")
+	}
+	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames)
 	if err != nil {
 		return "", nil, nil, false, err
+	}
+	if cmd.Body == bodyEnabledFlag {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(query.Get("enabled")))
+		if err != nil {
+			return "", nil, nil, false, fmt.Errorf("%s requires --enabled=true or --enabled=false", strings.Join(cmd.Name, " "))
+		}
+		query.Del("enabled")
+		body, err = json.Marshal(map[string]bool{"enabled": enabled})
+		if err != nil {
+			return "", nil, nil, false, err
+		}
 	}
 	for _, name := range cmd.RequiredQuery {
 		if strings.TrimSpace(query.Get(name)) == "" {
@@ -854,6 +870,9 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyFile || cmd.Body == bodyApprovalFile || cmd.Body == bodyCertificateFile {
 		_, _ = fmt.Fprint(w, " -f <file|->")
 	}
+	if cmd.Body == bodyEnabledFlag {
+		_, _ = fmt.Fprint(w, " --enabled=true|false")
+	}
 	if cmd.Body == bodyIntentDigest {
 		_, _ = fmt.Fprint(w, " <intent_digest>")
 	}
@@ -902,6 +921,9 @@ func commandExample(cmd Command) string {
 	}
 	if cmd.Body == bodyCertificateFile {
 		parts = append(parts, "-f", "server.pem")
+	}
+	if cmd.Body == bodyEnabledFlag {
+		parts = append(parts, "--enabled=true")
 	}
 	if cmd.Body == bodyIntentDigest {
 		parts = append(parts, "<intent_digest>")

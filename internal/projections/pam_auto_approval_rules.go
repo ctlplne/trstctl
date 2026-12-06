@@ -43,4 +43,7 @@ type PAMAutoApprovalApplied struct {
 	Window            string    `json:"window,omitempty"`
 	Ticket            string    `json:"ticket,omitempty"`
 	At                time.Time `json:"at"`
+	// SoleOperator is true when the rule approved its own author's request
+	// as the tenant's only operator (single-operator mode, checked live).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }

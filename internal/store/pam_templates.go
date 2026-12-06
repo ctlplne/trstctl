@@ -9,6 +9,7 @@ import (
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/accessweb"
+	"trstctl.com/trstctl/internal/authz"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -58,6 +59,9 @@ type PAMEmergencyGrant struct {
 	// NotifiedApprovers (A258-L2) are the members the grant's notice was
 	// also addressed to by name.
 	NotifiedApprovers []string
+	// ReviewSoleOperator is true when the responder reviewed their own
+	// emergency access as the tenant's only operator (single-operator mode).
+	ReviewSoleOperator bool
 }
 
 const pamTemplateColumns = `id::text, name, reason, required_approvals, max_ttl_seconds, require_recording, desktop_clipboard, revision, saved_by, saved_at, deleted_at, command_rules, web_sign_in, reauthenticate_within_seconds`
@@ -153,12 +157,21 @@ func (s *Store) ListPAMTemplates(ctx context.Context, tenantID string) ([]PAMAcc
 // ApplyPAMEmergencyRespondersSetTx projects pam.emergency.responders_set: the
 // tenant's whole responder list.
 func (s *Store) ApplyPAMEmergencyRespondersSetTx(ctx context.Context, tx pgx.Tx, tenantID string, subjects []string, by string, at time.Time) error {
+	return s.ApplyPAMEmergencyRespondersSetSoleTx(ctx, tx, tenantID, subjects, by, at, false)
+}
+
+// ApplyPAMEmergencyRespondersSetSoleTx is ApplyPAMEmergencyRespondersSetTx for
+// a list its author saved as the tenant's only operator: the author's own
+// entry is recorded as a single-operator naming. The recorded mark is trusted
+// on replay; the member list may have changed since.
+func (s *Store) ApplyPAMEmergencyRespondersSetSoleTx(ctx context.Context, tx pgx.Tx, tenantID string, subjects []string, by string, at time.Time, soleOperator bool) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM pam_emergency_responders WHERE tenant_id = $1`, tenantID); err != nil {
 		return err
 	}
 	for _, subject := range subjects {
-		if _, err := tx.Exec(ctx, `INSERT INTO pam_emergency_responders (tenant_id, subject, set_by, set_at) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (tenant_id, subject) DO NOTHING`, tenantID, subject, by, at.UTC()); err != nil {
+		sole := soleOperator && authz.SameEmergencyPrincipal(by, subject)
+		if _, err := tx.Exec(ctx, `INSERT INTO pam_emergency_responders (tenant_id, subject, set_by, set_at, sole_operator) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (tenant_id, subject) DO NOTHING`, tenantID, subject, by, at.UTC(), sole); err != nil {
 			return err
 		}
 	}
@@ -203,6 +216,21 @@ func (s *Store) EmergencyResponderAuthor(ctx context.Context, tenantID, subject 
 	return author, found, err
 }
 
+// EmergencyResponderSoleOperator reports whether the responder's entry in the
+// current list was recorded as the author naming themself under single-operator
+// mode.
+func (s *Store) EmergencyResponderSoleOperator(ctx context.Context, tenantID, subject string) (bool, error) {
+	var sole bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT sole_operator FROM pam_emergency_responders WHERE tenant_id = $1 AND subject = $2`, tenantID, subject).Scan(&sole)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return sole, err
+}
+
 // ApplyPAMEmergencyOpenedTx projects pam.emergency.opened.
 func (s *Store) ApplyPAMEmergencyOpenedTx(ctx context.Context, tx pgx.Tx, tenantID string, g PAMEmergencyGrant) error {
 	notified := g.NotifiedApprovers
@@ -220,20 +248,27 @@ func (s *Store) ApplyPAMEmergencyOpenedTx(ctx context.Context, tx pgx.Tx, tenant
 // ApplyPAMEmergencyReviewedTx projects pam.emergency.reviewed: the first
 // review closes the grant's review.
 func (s *Store) ApplyPAMEmergencyReviewedTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID, reviewer, outcome, notes string, at time.Time) error {
+	return s.ApplyPAMEmergencyReviewedSoleTx(ctx, tx, tenantID, sessionID, reviewer, outcome, notes, at, false)
+}
+
+// ApplyPAMEmergencyReviewedSoleTx is ApplyPAMEmergencyReviewedTx for a review
+// the sole responder gave their own grant under single-operator mode; the
+// recorded mark is trusted on replay.
+func (s *Store) ApplyPAMEmergencyReviewedSoleTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID, reviewer, outcome, notes string, at time.Time, soleOperator bool) error {
 	_, err := tx.Exec(ctx, `UPDATE pam_emergency_grants
-		SET review_status = 'reviewed', reviewer = $3, review_outcome = $4, review_notes = $5, reviewed_at = $6
+		SET review_status = 'reviewed', reviewer = $3, review_outcome = $4, review_notes = $5, reviewed_at = $6, review_sole_operator = $7
 		WHERE tenant_id = $1 AND session_id = $2 AND review_status = 'pending'`,
-		tenantID, sessionID, reviewer, outcome, notes, at.UTC())
+		tenantID, sessionID, reviewer, outcome, notes, at.UTC(), soleOperator)
 	return err
 }
 
 const pamEmergencyColumns = `session_id::text, responder, reason, target_type, target_id, role, opened_at, expires_at,
-	review_status, reviewer, review_outcome, review_notes, reviewed_at, notified_approvers`
+	review_status, reviewer, review_outcome, review_notes, reviewed_at, notified_approvers, review_sole_operator`
 
 func scanPAMEmergencyGrant(row pgx.Row) (PAMEmergencyGrant, error) {
 	var g PAMEmergencyGrant
 	err := row.Scan(&g.SessionID, &g.Responder, &g.Reason, &g.TargetType, &g.TargetID, &g.Role, &g.OpenedAt, &g.ExpiresAt,
-		&g.ReviewStatus, &g.Reviewer, &g.Outcome, &g.Notes, &g.ReviewedAt, &g.NotifiedApprovers)
+		&g.ReviewStatus, &g.Reviewer, &g.Outcome, &g.Notes, &g.ReviewedAt, &g.NotifiedApprovers, &g.ReviewSoleOperator)
 	return g, err
 }
 
@@ -315,7 +350,7 @@ func (s *Store) ListRecentPAMEmergencyGrants(ctx context.Context, since time.Tim
 	for rows.Next() {
 		var g PAMEmergencyGrant
 		if err := rows.Scan(&g.TenantID, &g.SessionID, &g.Responder, &g.Reason, &g.TargetType, &g.TargetID, &g.Role, &g.OpenedAt,
-			&g.ExpiresAt, &g.ReviewStatus, &g.Reviewer, &g.Outcome, &g.Notes, &g.ReviewedAt, &g.NotifiedApprovers); err != nil {
+			&g.ExpiresAt, &g.ReviewStatus, &g.Reviewer, &g.Outcome, &g.Notes, &g.ReviewedAt, &g.NotifiedApprovers, &g.ReviewSoleOperator); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

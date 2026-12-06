@@ -124,6 +124,8 @@ func (a *API) extractedRouteGroups() []route {
 	out = append(out, a.brokerRevokeRoutes()...)        // see broker_revoke.go
 	out = append(out, a.controlPlaneKeygenRoutes()...)  // see control_plane_keygen.go
 	out = append(out, a.acmeCAAPolicyRoutes()...)       // see acme_caa_policy.go (M0084)
+	out = append(out, a.singleOperatorRoutes()...)      // see single_operator.go
+	out = append(out, a.providerPermissionsRoutes()...) // see provider_permissions.go
 	out = append(out, a.revocationHealthRoutes()...)    // see revocation_health.go
 	out = append(out, a.verificationSuggestionRoutes()...)
 	out = append(out, a.certificateDERRecoveryRoutes()...)

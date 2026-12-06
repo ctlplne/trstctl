@@ -77,3 +77,40 @@ func TestBreakglassEnvOverlaysVerifierMaterial(t *testing.T) {
 		t.Fatalf("unexpected break-glass verifier overlay: %#v", cfg.Breakglass)
 	}
 }
+
+func TestBreakglassSingleOperatorIsExplicit(t *testing.T) {
+	online := func() *Config {
+		c := Default()
+		c.Breakglass = fullBreakglass()
+		c.Breakglass.OnlineEnabled = true
+		c.Breakglass.TenantID = "11111111-1111-4111-8111-111111111111"
+		c.Breakglass.SignerHandle = "breakglass-prod"
+		c.Breakglass.Operators = []string{"alice"}
+		c.Breakglass.Threshold = 1
+		return c
+	}
+	c := online()
+	if err := c.Validate(); err == nil {
+		t.Fatal("threshold 1 with one operator must be refused without breakglass.single_operator")
+	}
+	c.Breakglass.SingleOperator = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("explicit single-operator break-glass: %v", err)
+	}
+	c.Breakglass.Operators = []string{"alice", "bob"}
+	if err := c.Validate(); err == nil {
+		t.Fatal("single_operator with a two-entry roster must be refused")
+	}
+	c = online()
+	c.Breakglass.SingleOperator = true
+	c.Breakglass.Threshold = 2
+	if err := c.Validate(); err == nil {
+		t.Fatal("single_operator with threshold 2 must be refused")
+	}
+	c = online()
+	c.Breakglass.SingleOperator = true
+	c.CA.GovernanceMode = GovernanceRegulated
+	if err := c.Validate(); err == nil {
+		t.Fatal("single_operator under regulated governance must be refused")
+	}
+}

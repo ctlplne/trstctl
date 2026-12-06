@@ -1,6 +1,28 @@
 ## [Unreleased]
 
 ### Added
+- A per-tenant single-operator setting (`GET` and `PUT /api/v1/tenant/single-operator`,
+  `trstctl-cli tenant single-operator get` and `set --enabled=true|false`). It is off
+  until a tenant administrator turns it on, each change is a
+  `tenant.single_operator.set` event in the tenant's history, and it cannot be turned
+  on under `ca.governance_mode: regulated`.
+- Single-operator approvals: every gate that asks for a second person accepts an
+  explicit `"single_operator": true` from the person who opened the request, while
+  the tenant has single-operator mode on and no other member can operate it. One such
+  approval stands for the gate's whole count and is recorded as `sole_operator` on the
+  event and the record. Covered: the shared approval list, managed keys, CA key
+  ceremonies, profile edits, issuance requests, access changes, emergency responders
+  and reviews, automatic access review rules and standing approvals. Online break-glass
+  takes `breakglass.single_operator: true`; an offline kit policy takes
+  `"single_custodian": true`. Without the mark nothing changes. Migrations 0577-0583.
+- Tenant-held provider permissions (`GET` and `PUT /api/v1/tenant/provider-permissions`,
+  `trstctl-cli tenant provider-permissions get` and `set -f`): a customer tenant allows
+  or refuses seven classes of managed-service provider action (read, configure, brand,
+  export, enroll, suspend, offboard). From its first member on, export, agent
+  enrollment and offboarding are refused until the customer allows them. Refused
+  provider actions and provider reads of a tenant are recorded in the customer's
+  history. Migration 0581. Provider tier: an offboard, PSA export or RMM enrollment
+  against a tenant that has members now needs that tenant's permission first.
 - Composite ML-DSA (RFC 10073) is the default hybrid: an ML-DSA key joined to an
   ECDSA or Ed25519 key, valid only if both signatures verify. Six combinations are
   built in and checked against the RFC's test vectors. `trstctl-cli certificates
@@ -3796,6 +3818,21 @@
 
 ### Security
 
+- JKS keystores: `Decode` now checks every declared length against the file before
+  loading it, as the listing readers already did. A 40 byte file could make it
+  allocate gigabytes. Found by the nightly fuzz run.
+- PKCS #11: a bare EC public point is recognized by its length. About one key in 256
+  begins with bytes that also parse as a wrapped point, and was refused.
+- Static secret rotation: a delivery cut off by its deadline after recording the
+  staged or verified step could leave the rotation stuck on `conflicting event
+  identity`. A retry now follows the step already recorded.
+- The EST mutual-TLS listener sets `X-Content-Type-Options: nosniff`. The agent's
+  enrollment proxy relays only enrollment content types and answers 502 to anything
+  else. Triage of the 75 open code scanning alerts is recorded in
+  `docs/security/codeql-triage.md`.
+- Release gate: the soak, spine burst and live performance gates run on the released
+  commit inside the release workflow. The per-push check that only compared against
+  the last nightly run is gone.
 - **Event store (embedded mode): one writer at a time.** With `nats.mode: embedded`, an admin command such as `trstctl token create` started beside a running control plane opened a second broker on the same store directory. Both brokers then gave the next event the same sequence, and one event replaced the other on disk with no error. The store directory now carries an exclusive process lock: the second process is refused with a message that says to stop the service, use its API, or run an external event store. External mode is unchanged. Proof: `TestEmbeddedStoreHasOneWriter`. Limits: in embedded mode the first API token is created while the service is stopped.
 - **Agents no longer see the shared outbox counter (M0067).** The job ID an agent claims, signs in its receipt and sends back (results, CSR and SSH signing, credential redemption, gateway decisions, session recordings) is the tenant's keyed scrambling of the outbox row, the same number the tenant's API responses show for that job. The row ID, or another tenant's ID for it, names no job. No agent change is needed. A job an agent claimed from the earlier release and reports after the upgrade is refused once and claimed again when its lease ends.
 - **Host TLS session observer: bounded probes, process identity, visible blackouts (C0270, C0271, C0272).** Every probe table a process can fill is an LRU map, a thread's entries are removed when it exits, and an entry left by a call that never returned is told apart from a nested call by its stack position. Each process has a byte budget into the shared ring (about 2 MiB a second), events reserve only the space their size class needs, and release and handshake-return events are sent only for an SSL being followed. The kernel stamps each event with the process's start time, user and cgroup: a reused PID no longer finishes another process's session, and findings carry `uid`, `cgroup` and `cgroup_id`, which are part of the item. When events are lost and no session completes, the agent sends one `tls_session_observer_status` finding with the counters. `SSL_peek` and the early-data calls are probed. The observer now needs kernel type information (`/sys/kernel/btf/vmlinux`).

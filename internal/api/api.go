@@ -221,6 +221,7 @@ type API struct {
 	complianceReportArchive            reportarchive.Archive
 	license                            *license.Manager
 	fipsRequired                       bool
+	regulatedGovernance                bool
 	remediation                        bool
 	notificationChannels               []string
 	notificationEgress                 func(string, string) error
@@ -414,6 +415,7 @@ type config struct {
 	complianceReportArchive    reportarchive.Archive
 	license                    *license.Manager
 	fipsRequired               bool
+	regulatedGovernance        bool
 	remediation                bool
 	notificationChannels       []string
 	notificationEgress         func(string, string) error
@@ -764,6 +766,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		complianceReportArchive:     cfg.complianceReportArchive,
 		license:                     cfg.license,
 		fipsRequired:                cfg.fipsRequired,
+		regulatedGovernance:         cfg.regulatedGovernance,
 		remediation:                 cfg.remediation,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
 		notificationEgress:          cfg.notificationEgress,

@@ -517,6 +517,11 @@ func (a *API) stageStaticRotation(ctx context.Context, cmd store.SecretStaticRot
 	kind := dynsecret.HostedReferenceProviderType(provider)
 	var predecessor string
 	if kind == "" {
+		// The staged event carries a fresh seal; a retry after a cut-off append
+		// must follow it instead of minting and sealing a second successor.
+		if found, err := a.recoverStaticRotationAdvance(ctx, cmd, store.SecretStaticRotationStaged); err != nil || found {
+			return err
+		}
 		var err error
 		predecessor, err = a.authorizeStaticRotationReference(ctx, cmd, provider, true)
 		if err != nil {
@@ -654,6 +659,11 @@ func (a *API) verifyStaticRotation(ctx context.Context, cmd store.SecretStaticRo
 		return err
 	} else if rollback.committed || rollback.pending {
 		return a.rollbackStaticRotation(ctx, cmd, provider)
+	}
+	// A cut-off attempt may have appended the verified event (its deadline is
+	// time-derived) without projecting it: follow that event, never re-derive it.
+	if found, err := a.recoverStaticRotationAdvance(ctx, cmd, store.SecretStaticRotationVerified); err != nil || found {
+		return err
 	}
 	value, err := a.secrets.open(ctx, cmd.TenantID, cmd.SealedNew, staticRotationAAD(cmd.TenantID, cmd.ID, "new"))
 	if err != nil {

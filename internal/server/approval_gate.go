@@ -303,6 +303,7 @@ func (r storeApprovalRecorder) RecordApproval(ctx context.Context, tenantID stri
 		Approver: decision.Approver, Decision: decision.Decision, Reason: decision.Reason,
 		ExpectedResourceKind: decision.ExpectedResourceKind,
 		ExpectedResourceID:   decision.ExpectedResourceID, ExpectedAction: decision.ExpectedAction,
+		SoleOperator: decision.SoleOperator,
 	})
 	if err != nil {
 		return api.ApprovalRequestRecord{}, err

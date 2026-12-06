@@ -785,6 +785,7 @@ var providerAuthorityEventTypes = []string{
 	AuditBreakGlassWithdrawn, AuditBreakGlassAccessed,
 	EventTemplateRecorded, EventTenantTemplateApplied,
 	EventTenantBillingCompanySet, EventTenantBillingCompanyCleared,
+	AuditProviderActionRefused, AuditProviderTenantRead,
 }
 
 var providerAuthorityEventSet = func() map[string]struct{} {

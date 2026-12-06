@@ -73,6 +73,9 @@ type PAMEmergencyReview struct {
 	Outcome    string     `json:"outcome,omitempty"`
 	Notes      string     `json:"notes,omitempty"`
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	// SoleOperator is true when the grant's responder reviewed their own
+	// emergency access as the tenant's only operator (single-operator mode).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // PAMTemplateService keeps access templates; the served broker implements it.
@@ -81,6 +84,15 @@ type PAMTemplateService interface {
 	ListPAMTemplates(ctx context.Context, tenantID string) ([]PAMAccessTemplate, error)
 	GetPAMTemplate(ctx context.Context, tenantID, id string) (PAMAccessTemplate, error)
 	DeletePAMTemplate(ctx context.Context, tenantID, id, actor string) error
+}
+
+// PAMEmergencySoleOperatorService is the single-operator form of the
+// emergency calls: the tenant's only operator names themself an emergency
+// responder, and the sole responder reviews their own emergency access. The
+// served broker implements it.
+type PAMEmergencySoleOperatorService interface {
+	SetPAMEmergencyRespondersSole(ctx context.Context, tenantID, actor string, subjects []string, soleOperator bool) ([]string, error)
+	ReviewPAMEmergencyGrantSole(ctx context.Context, tenantID, sessionID, reviewer, outcome, notes string, soleOperator bool) (PAMEmergencyGrant, error)
 }
 
 // PAMEmergencyService is emergency access; the served broker implements it.
@@ -244,18 +256,33 @@ func (a *API) setPAMEmergencyResponders(w http.ResponseWriter, r *http.Request) 
 		}
 		var body struct {
 			Subjects []string `json:"subjects"`
+			// SingleOperator lets the tenant's only operator name themself
+			// (single-operator mode, checked live, never when regulated).
+			SingleOperator bool `json:"single_operator,omitempty"`
 		}
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		if body.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
 		for _, subject := range body.Subjects {
-			if authz.SameEmergencyPrincipal(principal.Subject, subject) {
+			if !body.SingleOperator && authz.SameEmergencyPrincipal(principal.Subject, subject) {
 				w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.recordReason(r, principal, authz.AccessApprove, "responder-list author cannot name themselves"))
 				return 0, nil, errStatus(http.StatusForbidden, "you cannot name yourself as an emergency responder")
 			}
 		}
-		subjects, err := svc.SetPAMEmergencyResponders(ctx, tenantID, principal.Subject, body.Subjects)
+		var subjects []string
+		if body.SingleOperator {
+			sole, ok := a.pam.(PAMEmergencySoleOperatorService)
+			if !ok {
+				return 0, nil, ErrPAMUnavailable
+			}
+			subjects, err = sole.SetPAMEmergencyRespondersSole(ctx, tenantID, principal.Subject, body.Subjects, true)
+		} else {
+			subjects, err = svc.SetPAMEmergencyResponders(ctx, tenantID, principal.Subject, body.Subjects)
+		}
 		if err != nil {
 			return 0, nil, err
 		}
@@ -357,6 +384,9 @@ func (a *API) reviewPAMEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Outcome string `json:"outcome"`
 			Notes   string `json:"notes"`
+			// SingleOperator lets the grant's responder, as the tenant's
+			// only operator, review their own emergency access.
+			SingleOperator bool `json:"single_operator,omitempty"`
 		}
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
@@ -365,7 +395,19 @@ func (a *API) reviewPAMEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 		if principal.Delegated {
 			return 0, nil, errStatus(http.StatusForbidden, "a token minted for another principal cannot review emergency access")
 		}
-		grant, err := svc.ReviewPAMEmergencyGrant(ctx, tenantID, r.PathValue("id"), principal.Subject, strings.TrimSpace(body.Outcome), body.Notes)
+		if body.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
+		var grant PAMEmergencyGrant
+		if body.SingleOperator {
+			sole, ok := a.pam.(PAMEmergencySoleOperatorService)
+			if !ok {
+				return 0, nil, ErrPAMUnavailable
+			}
+			grant, err = sole.ReviewPAMEmergencyGrantSole(ctx, tenantID, r.PathValue("id"), principal.Subject, strings.TrimSpace(body.Outcome), body.Notes, true)
+		} else {
+			grant, err = svc.ReviewPAMEmergencyGrant(ctx, tenantID, r.PathValue("id"), principal.Subject, strings.TrimSpace(body.Outcome), body.Notes)
+		}
 		if errors.Is(err, store.ErrPAMEmergencyGrantNotFound) {
 			return 0, nil, errStatus(http.StatusNotFound, "emergency grant not found")
 		}

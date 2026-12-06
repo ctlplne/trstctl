@@ -102,7 +102,7 @@ func (b *keyBuilder) validateRevokedSourceBoundRelease(e eventspec.Event, releas
 		release.CertificateSHA256 == "" || release.CeremonyID == "" || release.Actor == "" ||
 		release.RevocationEventID == "" || release.RevocationSequence == 0 ||
 		release.Reason != ReleaseReasonRevokedUnservedHostCustody || !release.RiskAccepted ||
-		len(release.ApprovalEventIDs) < 2 {
+		len(release.ApprovalEventIDs) < 1 {
 		return fmt.Errorf("revoked host release lacks exact identity, approval, or risk evidence")
 	}
 	key := release.Dependent.key()
@@ -121,7 +121,8 @@ func (b *keyBuilder) validateRevokedSourceBoundRelease(e eventspec.Event, releas
 	}
 	ceremony := b.ceremonies[release.CeremonyID]
 	if ceremony == nil || ceremony.cancelled || ceremony.purpose != ReleasePurposeV3(release) ||
-		ceremony.threshold < 2 || len(ceremony.approvals) < ceremony.threshold ||
+		ceremony.threshold < 2 || !ceremony.met() ||
+		(len(release.ApprovalEventIDs) < 2 && !ceremony.sole) ||
 		len(ceremony.approvals) != len(release.ApprovalEventIDs) {
 		return fmt.Errorf("revoked host release lacks its exact approved ceremony")
 	}

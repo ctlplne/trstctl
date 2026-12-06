@@ -5921,6 +5921,10 @@
           "role": {
             "type": "string"
           },
+          "sole_operator": {
+            "description": "granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "active",
@@ -6011,6 +6015,10 @@
                 "role": {
                   "type": "string"
                 },
+                "sole_operator": {
+                  "description": "granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds",
+                  "type": "boolean"
+                },
                 "status": {
                   "enum": [
                     "active",
@@ -6075,6 +6083,10 @@
           },
           "role": {
             "type": "string"
+          },
+          "single_operator": {
+            "description": "the tenant's only operator grants an approval that may approve their own run, while single-operator mode holds (refused under regulated governance)",
+            "type": "boolean"
           },
           "target_id": {
             "type": "string"
@@ -6162,6 +6174,10 @@
               "role": {
                 "type": "string"
               },
+              "sole_operator": {
+                "description": "granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds",
+                "type": "boolean"
+              },
               "status": {
                 "enum": [
                   "active",
@@ -6248,6 +6264,9 @@
           "request_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "sole_operator": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6279,6 +6298,9 @@
           },
           "reason": {
             "type": "string"
+          },
+          "single_operator": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -31245,6 +31267,9 @@
           },
           "reason": {
             "type": "string"
+          },
+          "single_operator": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -31340,6 +31365,9 @@
           },
           "requester": {
             "type": "string"
+          },
+          "sole_operator": {
+            "type": "boolean"
           },
           "status": {
             "enum": [
@@ -35704,6 +35732,10 @@
           "request_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -43206,6 +43238,10 @@
           "saved_by": {
             "type": "string"
           },
+          "single_operator": {
+            "description": "the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance)",
+            "type": "boolean"
+          },
           "target_ids": {
             "items": {
               "type": "string"
@@ -43303,6 +43339,10 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "single_operator": {
+            "description": "the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance)",
+            "type": "boolean"
           },
           "target_ids": {
             "items": {
@@ -45529,6 +45569,10 @@
               "reviewer": {
                 "type": "string"
               },
+              "sole_operator": {
+                "description": "the responder reviewed their own emergency access as the tenant's only operator (single-operator mode)",
+                "type": "boolean"
+              },
               "status": {
                 "enum": [
                   "pending",
@@ -45585,6 +45629,10 @@
       },
       "PAMEmergencyResponders": {
         "properties": {
+          "single_operator": {
+            "description": "PUT only: the tenant's only operator names themself (single-operator mode is on and no other member can operate the tenant; refused under regulated governance)",
+            "type": "boolean"
+          },
           "subjects": {
             "items": {
               "type": "string"
@@ -45608,6 +45656,10 @@
               "unjustified"
             ],
             "type": "string"
+          },
+          "single_operator": {
+            "description": "the grant's responder reviews their own emergency access as the tenant's only operator (single-operator mode; refused under regulated governance)",
+            "type": "boolean"
           }
         },
         "required": [
@@ -51403,6 +51455,9 @@
         "properties": {
           "reason": {
             "type": "string"
+          },
+          "single_operator": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -51847,6 +51902,59 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ProviderPermissions": {
+        "properties": {
+          "claimed": {
+            "description": "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up.",
+            "type": "boolean"
+          },
+          "configured": {
+            "description": "True once an administrator of this tenant has set a class; false means every class is at its default.",
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "operations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Every class (read, configure, brand, export, enroll, suspend, offboard) mapped to its effective mode, allow or refuse.",
+            "type": "object"
+          },
+          "set_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "set_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "claimed",
+          "operations",
+          "set_by",
+          "set_at",
+          "guidance"
+        ],
+        "type": "object"
+      },
+      "ProviderPermissionsInput": {
+        "properties": {
+          "operations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Class to mode (allow or refuse). May name only some classes; the others keep their value.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "operations"
         ],
         "type": "object"
       },
@@ -61569,6 +61677,53 @@
         },
         "required": [
           "value"
+        ],
+        "type": "object"
+      },
+      "SingleOperator": {
+        "properties": {
+          "available": {
+            "description": "False when the deployment runs ca.governance_mode regulated; the setting cannot be turned on there.",
+            "type": "boolean"
+          },
+          "configured": {
+            "description": "True once an administrator has made the setting; false means it was never made and reads as off.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "True when the only operator of this tenant may approve their own requests.",
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "set_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "set_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "set_by",
+          "set_at",
+          "available",
+          "guidance"
+        ],
+        "type": "object"
+      },
+      "SingleOperatorInput": {
+        "properties": {
+          "enabled": {
+            "description": "True to let the only operator of this tenant approve their own requests; false to require another approver.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -119052,6 +119207,232 @@
         ],
         "summary": "Turn control-plane key generation on or off for this tenant, with a reason",
         "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/tenant/provider-permissions": {
+      "get": {
+        "operationId": "getProviderPermissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPermissions"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read what a managed-service provider may do to this tenant",
+        "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "putProviderPermissions",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderPermissionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPermissions"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Allow or refuse classes of managed-service provider action on this tenant (administrator only)",
+        "x-trstctl-permission": "*"
+      }
+    },
+    "/api/v1/tenant/single-operator": {
+      "get": {
+        "operationId": "getSingleOperator",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingleOperator"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read whether the only operator of this tenant may approve their own requests",
+        "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "putSingleOperator",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SingleOperatorInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingleOperator"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Allow or stop allowing the only operator of this tenant to approve their own requests (administrator only)",
+        "x-trstctl-permission": "*"
       }
     },
     "/api/v1/transit/decrypt": {

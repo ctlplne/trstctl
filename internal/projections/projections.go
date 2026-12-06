@@ -162,6 +162,12 @@ const (
 	EventControlPlaneKeygenSet = "tenant.control_plane_keygen.set"
 	// EventACMECAAPolicySet records the tenant's CAA issuer setting (M0084).
 	EventACMECAAPolicySet = "tenant.acme_caa_policy.set"
+	// EventSingleOperatorSet records the tenant's single-operator setting: whether
+	// the lone operator of the tenant may approve their own requests.
+	EventSingleOperatorSet = "tenant.single_operator.set"
+	// EventProviderPermissionsSet records what the tenant allows or refuses a
+	// managed-service provider to do to it, class by class.
+	EventProviderPermissionsSet = "tenant.provider_permissions.set"
 	// A5: a staged agent-upgrade campaign and every state change on it. The
 	// halt is the product, so it is an event: an automatic halt that lived only
 	// in a mutable column could not be audited after the fact.
@@ -739,6 +745,22 @@ type ACMECAAPolicySet struct {
 	SetAt        time.Time `json:"set_at"`
 }
 
+// SingleOperatorSet is the payload of tenant.single_operator.set: whether the
+// only operator of the tenant may approve their own requests, and who decided.
+type SingleOperatorSet struct {
+	Enabled bool      `json:"enabled"`
+	SetBy   string    `json:"set_by"`
+	SetAt   time.Time `json:"set_at"`
+}
+
+// ProviderPermissionsSet is the payload of tenant.provider_permissions.set: the
+// classes the tenant set (class to allow or refuse) and who decided.
+type ProviderPermissionsSet struct {
+	Operations map[string]string `json:"operations"`
+	SetBy      string            `json:"set_by"`
+	SetAt      time.Time         `json:"set_at"`
+}
+
 // ProviderAccessPolicySet is the payload of tenant.provider_access.policy_set
 // (A95): whether this tenant's own consent is required before a Provider
 // emergency grant may be used, and how many distinct approvals it takes.
@@ -1134,6 +1156,8 @@ type IssuanceRequestDecided struct {
 	Reason     string    `json:"reason,omitempty"`
 	IdentityID string    `json:"identity_id,omitempty"`
 	DecidedAt  time.Time `json:"decided_at"`
+	// SoleOperator marks the requester's own approval under single-operator mode.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // IssuanceRequestPrepared links an approved business request to the exact
@@ -2133,6 +2157,8 @@ type AccessChangeRequestDecided struct {
 	Reason               string    `json:"reason,omitempty"`
 	DecisionEvidenceRefs []string  `json:"decision_evidence_refs,omitempty"`
 	DecidedAt            time.Time `json:"decided_at,omitempty"`
+	// SoleOperator marks the requester's own approval under single-operator mode.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // CAIssuedCertificateEvidenceSchemaVersion declares retained public leaf proof.
@@ -2308,6 +2334,9 @@ type CACeremonyApproved struct {
 	CeremonyID string `json:"ceremony_id"`
 	Custodian  string `json:"custodian"`
 	Approvals  int    `json:"approvals,omitempty"`
+	// SoleOperator marks the opener's own approval under single-operator
+	// standing; it stands for the ceremony's whole threshold.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // CACeremonyCancelled permanently closes a pending ceremony without consuming
@@ -3168,6 +3197,8 @@ type ProfileEditApprovalApproved struct {
 	Approver  string `json:"approver"`
 	Requester string `json:"requester"`
 	Resource  string `json:"resource"`
+	// SoleOperator marks the requester's own approval under single-operator mode.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // DiscoverySourceUpserted is the payload of discovery.source.upserted.
@@ -5357,6 +5388,9 @@ type PAMEmergencyRespondersSet struct {
 	Subjects []string  `json:"subjects"`
 	Actor    string    `json:"actor"`
 	At       time.Time `json:"at"`
+	// SoleOperator is true when the author named themself as the tenant's
+	// only operator (single-operator mode, checked live when saved).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // PAMEmergencyOpened records a session a named responder opened without
@@ -5388,6 +5422,9 @@ type PAMEmergencyReviewed struct {
 	Outcome   string    `json:"outcome"`
 	Notes     string    `json:"notes"`
 	At        time.Time `json:"at"`
+	// SoleOperator is true when the grant's responder reviewed their own
+	// emergency access as the tenant's only operator (single-operator mode).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // PAMDiscoverySourceSaved records a privileged account discovery source
@@ -6143,6 +6180,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventProviderAccessConsented:                  {1: true},
 	EventControlPlaneKeygenSet:                    {1: true},
 	EventACMECAAPolicySet:                         {1: true},
+	EventSingleOperatorSet:                        {1: true},
+	EventProviderPermissionsSet:                   {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
 	EventAgentUpgradeRingAssigned:                 {1: true},
@@ -6914,6 +6953,22 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyACMECAAPolicySetTx(ctx, tx, store.ACMECAAPolicy{
 			TenantID: e.TenantID, IssuerDomain: pl.IssuerDomain, SetBy: pl.SetBy, SetAt: pl.SetAt,
 		})
+	case EventSingleOperatorSet:
+		var pl SingleOperatorSet
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplySingleOperatorSetTx(ctx, tx, store.SingleOperatorPolicy{
+			TenantID: e.TenantID, Enabled: pl.Enabled, SetBy: pl.SetBy, SetAt: pl.SetAt,
+		})
+	case EventProviderPermissionsSet:
+		var pl ProviderPermissionsSet
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderPermissionsSetTx(ctx, tx, store.ProviderPermissions{
+			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt,
+		})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet
 		if err := decode(e, &pl); err != nil {
@@ -7205,8 +7260,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		if err := p.store.ApplyIssuanceRequestDecidedTx(ctx, tx, e.TenantID, pl.ID, pl.Status,
-			pl.DecidedBy, pl.Reason, pl.IdentityID, pl.DecidedAt, pl.CSRSHA256); err != nil {
+		if err := p.store.ApplyIssuanceRequestDecisionTx(ctx, tx, e.TenantID, pl.ID, pl.Status,
+			pl.DecidedBy, pl.Reason, pl.IdentityID, pl.SoleOperator, pl.DecidedAt, pl.CSRSHA256); err != nil {
 			return err
 		}
 		// P13-L1: the decision goes back to a ServiceNow ticket as a work note.
@@ -7749,7 +7804,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.CeremonyID == "" || pl.Custodian == "" {
 			return fmt.Errorf("projections: %s requires ceremony_id and custodian", e.Type)
 		}
-		return p.store.ApplyKeyCeremonyApprovedTx(ctx, tx, e.TenantID, pl.CeremonyID, pl.Custodian, e.ID, e.Sequence, e.Time)
+		return p.store.ApplyKeyCeremonyApprovalTx(ctx, tx, e.TenantID, pl.CeremonyID, pl.Custodian, e.ID, e.Sequence, e.Time, pl.SoleOperator)
 	case EventCACeremonyCancelled:
 		var pl CACeremonyCancelled
 		if err := decode(e, &pl); err != nil {
@@ -8271,7 +8326,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.Approver == "" {
 			return nil
 		}
-		return p.store.ApplyProfileEditApprovalApprovedTx(ctx, tx, e.TenantID, pl.ID, pl.Approver, e.Time)
+		return p.store.ApplyProfileEditApprovalDecisionTx(ctx, tx, e.TenantID, pl.ID, pl.Approver, pl.SoleOperator, e.Time)
 	case EventProfileEditApprovalRefused:
 		return nil // audit only: a refused self-approval changes no parked state
 	case EventDiscoverySegmentUpserted:
@@ -10395,7 +10450,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.At.IsZero() {
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
-		return p.store.ApplyPAMEmergencyRespondersSetTx(ctx, tx, e.TenantID, pl.Subjects, pl.Actor, pl.At)
+		return p.store.ApplyPAMEmergencyRespondersSetSoleTx(ctx, tx, e.TenantID, pl.Subjects, pl.Actor, pl.At, pl.SoleOperator)
 	case EventPAMEmergencyOpened:
 		var pl PAMEmergencyOpened
 		if err := decode(e, &pl); err != nil {
@@ -10416,7 +10471,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.SessionID == "" || pl.Reviewer == "" || pl.At.IsZero() || (pl.Outcome != "justified" && pl.Outcome != "unjustified") {
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
-		return p.store.ApplyPAMEmergencyReviewedTx(ctx, tx, e.TenantID, pl.SessionID, pl.Reviewer, pl.Outcome, pl.Notes, pl.At)
+		return p.store.ApplyPAMEmergencyReviewedSoleTx(ctx, tx, e.TenantID, pl.SessionID, pl.Reviewer, pl.Outcome, pl.Notes, pl.At, pl.SoleOperator)
 	case EventPAMDiscoverySourceSaved:
 		var pl PAMDiscoverySourceSaved
 		if err := decode(e, &pl); err != nil {
@@ -11142,6 +11197,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		decision := store.AccessChangeDecision{
 			RequestID: pl.RequestID, Decision: pl.Decision, ApproverSubject: pl.ApproverSubject,
 			Reason: pl.Reason, DecisionEvidenceRefs: pl.DecisionEvidenceRefs, DecidedAt: decidedAt,
+			SoleOperator: pl.SoleOperator,
 		}
 		if isGovernanceDecisionHistoryReplay(ctx) {
 			skipped, err := p.store.ApplyAccessChangeRequestDecidedReplayTx(ctx, tx, e.TenantID, decision)

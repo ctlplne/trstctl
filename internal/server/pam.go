@@ -272,7 +272,9 @@ type pamService struct {
 	// autoApprovalAlone lets a matching automatic approval rule approve a
 	// request by itself (CR-001, pam.auto_approval_alone).
 	autoApprovalAlone bool
-	targetDeps        pamDeps
+	// regulatedGovernance refuses every single-operator mark (ca.governance_mode: regulated).
+	regulatedGovernance bool
+	targetDeps          pamDeps
 	// agentCAPEM returns the agent CA PEM a client verifies a gateway's
 	// certificate against (A254); nil when no agent channel is served.
 	agentCAPEM func() []byte
@@ -351,7 +353,11 @@ type pamTargetID struct {
 type pamDeps struct {
 	// ApproverNoticesByName (A258-L2): a notification channel addresses named
 	// recipients, so an emergency grant's notice also goes to each approver.
-	ApproverNoticesByName               bool
+	ApproverNoticesByName bool
+	// RegulatedGovernance is ca.governance_mode: regulated; the
+	// single-operator marks on emergency access and automatic review are
+	// refused under it.
+	RegulatedGovernance                 bool
 	DesktopJobEnabled                   bool
 	ADDesktopJobEnabled                 bool
 	NetDeviceJobEnabled                 bool
@@ -464,7 +470,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 		providers: d.Providers, kek: d.KEK, outbox: d.Outbox, wakeOutbox: d.WakeOutbox, tenantCrypto: d.TenantCrypto,
 		sshTargets: sshTargets, sshCA: d.SSHCA, sshProtocol: d.SSHProtocol, defaultTTL: defaultTTL,
 		maxTTL: maxTTL, expiryInterval: expiryInterval, clock: clock,
-		orch: d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone,
+		orch: d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone, regulatedGovernance: d.RegulatedGovernance,
 		targetDeps: d, agentCAPEM: d.AgentCAPEM, secretReader: d.SecretReader, rotation: d.AccountRotation,
 	}, nil
 }

@@ -217,7 +217,7 @@ func (s *Service) RecordTemplate(ctx context.Context, actor Operator, req Templa
 			return TenantTemplate{}, err
 		}
 		for _, binding := range bindings {
-			if err := s.authorize(ctx, actor, binding.TenantID, OpProvision); err != nil {
+			if err := s.authorize(ctx, actor, binding.TenantID, OpProvision, ClassConfigure); err != nil {
 				return TenantTemplate{}, err
 			}
 		}
@@ -286,7 +286,7 @@ func (s *Service) GetTemplate(ctx context.Context, actor Operator, templateID st
 	}
 	detail := TemplateDetail{Latest: versions[len(versions)-1], Versions: versions, Tenants: []TemplateApplication{}}
 	for _, b := range bindings {
-		if s.authorize(ctx, actor, b.TenantID, OpRead) == nil {
+		if s.authorizeQuiet(ctx, actor, b.TenantID, OpRead, ClassRead) == nil {
 			detail.Tenants = append(detail.Tenants, b)
 		}
 	}
@@ -322,7 +322,7 @@ func (s *Service) ApplyTemplate(ctx context.Context, actor Operator, customerID 
 	if err := s.requirePermission(ctx, actor, PermTemplatesWrite); err != nil {
 		return TemplateApplication{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpProvision); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpProvision, ClassConfigure); err != nil {
 		return TemplateApplication{}, err
 	}
 	if err := s.templatesReady(); err != nil {
@@ -417,7 +417,7 @@ func (s *Service) TemplateDrift(ctx context.Context, actor Operator, customerID 
 	if err := s.requireOperator(actor); err != nil {
 		return TemplateDrift{}, err
 	}
-	if err := s.authorize(ctx, actor, customerID, OpRead); err != nil {
+	if err := s.authorize(ctx, actor, customerID, OpRead, ClassRead); err != nil {
 		return TemplateDrift{}, err
 	}
 	if err := s.templatesReady(); err != nil {
@@ -519,7 +519,7 @@ func (s *Service) rolloutCustomers(ctx context.Context, actor Operator, template
 	var out []TemplateApplication
 	if len(named) == 0 {
 		for _, b := range bindings {
-			if s.authorize(ctx, actor, b.TenantID, OpProvision) == nil {
+			if s.authorizeQuiet(ctx, actor, b.TenantID, OpProvision, ClassConfigure) == nil {
 				out = append(out, b)
 			}
 		}
@@ -532,7 +532,7 @@ func (s *Service) rolloutCustomers(ctx context.Context, actor Operator, template
 			continue
 		}
 		seen[id] = true
-		if err := s.authorize(ctx, actor, id, OpProvision); err != nil {
+		if err := s.authorize(ctx, actor, id, OpProvision, ClassConfigure); err != nil {
 			return nil, err
 		}
 		b, ok := bound[id]

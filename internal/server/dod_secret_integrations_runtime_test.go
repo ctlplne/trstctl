@@ -127,8 +127,10 @@ type dodDynamicLeaseWire struct {
 }
 
 // TestDODSecretIntegrationsProductionAssembly proves the locally runnable
-// providers against independent clients. AWS STS needs an actual AWS account:
-// a query-API double cannot prove native session use or expiry.
+// providers against independent clients. The AWS STS row runs against a
+// stand-in that verifies SigV4 and enforces session expiry and deny policies;
+// a run against a real AWS account (native session use, CloudTrail
+// reconciliation) is a separate, later proof.
 func TestDODSecretIntegrationsProductionAssembly(t *testing.T) {
 	only := dodRuntimeSelection(t,
 		"dynamic_secret.registry", "dynamic_secret.postgresql", "dynamic_secret.mysql",
@@ -160,7 +162,8 @@ func TestDODSecretIntegrationsProductionAssembly(t *testing.T) {
 		return
 	}
 	if only == "dynamic_secret.aws_iam" {
-		t.Skip("AWS STS native credential use and expiry require an AWS account; local Query API contract tests do not qualify this DoD row")
+		external := proof.StartCommand(t, "dynamic_secret.aws_iam")
+		dodRunFocusedDynamicSecret(t, "dynamic_secret.aws_iam", external, dodSecretIntegrationTarget{"dynamic_secret.aws_iam", "aws-iam", "aws-iam"})
 		return
 	}
 	if only == "dynamic_secret.gcp_iam" {
@@ -277,6 +280,7 @@ func dodRunAllDynamicSecretProductionAssembly(t *testing.T) {
 	dynamicMySQL, mysqlDB := dodStartDatabaseSecretSubstrate(t, "dynamic_secret.mysql")
 	dynamicMongo, mongoDB := dodStartDatabaseSecretSubstrate(t, "dynamic_secret.mongodb")
 	dynamicRedis, redisDB := dodStartDatabaseSecretSubstrate(t, "dynamic_secret.redis")
+	dynamicAWS := proof.StartCommand(t, "dynamic_secret.aws_iam")
 	dynamicGCP := proof.StartCommand(t, "dynamic_secret.gcp_iam")
 	dynamicAzure := proof.StartCommand(t, "dynamic_secret.azure_entra")
 	dynamicKubernetes := proof.StartCommand(t, "dynamic_secret.kubernetes")
@@ -300,6 +304,7 @@ func dodRunAllDynamicSecretProductionAssembly(t *testing.T) {
 		{TenantID: dodSecretIntegrationTenant, ID: "postgresql", Type: "postgresql", AdminDSNRef: fileRef("postgres-dsn", []byte(postgresDB.AdminDSN)), Database: postgresDB.Database, AllowedRoles: []string{"reader"}, MaxTTL: "15m", UsernamePrefix: "dod_postgres"},
 		{TenantID: dodSecretIntegrationTenant, ID: "mysql", Type: "mysql", AdminDSNRef: fileRef("mysql-dsn", []byte(mysqlDB.AdminDSN+"\n")), Database: mysqlDB.Database, Addr: mysqlDB.Addr, AccountHost: "%", AllowWildcardAccountHost: true, AllowedRoles: []string{"reader"}, MaxTTL: "15m", UsernamePrefix: "dod_mysql"},
 		{TenantID: dodSecretIntegrationTenant, ID: "mongodb", Type: "mongodb", AdminDSNRef: fileRef("mongo-dsn", []byte(mongoDB.AdminDSN+"\n")), Database: mongoDB.Database, AllowedRoles: []string{"reader"}, MaxTTL: "15m", UsernamePrefix: "dod_mongo"},
+		dodAWSDynamicProviderConfig(t, dynamicAWS.Endpoint(), dodSecretIntegrationTarget{"dynamic_secret.aws_iam", "aws-iam", "aws-iam"}, fileRef),
 		{TenantID: dodSecretIntegrationTenant, ID: "gcp-iam", Type: "gcp-iam", Endpoint: dynamicGCPEndpoint, Project: "p", ServiceAccount: "dyn@p.iam.gserviceaccount.com", BearerTokenRef: fileRef("gcp-admin-token", []byte("dod-gcp-admin-token")), AllowedRoles: []string{"reader"}, MaxTTL: "15m", AllowPrivate: private, AllowInsecureLoopback: true, PrivateEgressCIDRs: cidrs, UsernamePrefix: "dod-gcp"},
 		{TenantID: dodSecretIntegrationTenant, ID: "azure-entra", Type: "azure-entra", Endpoint: dynamicAzureEndpoint, ApplicationObject: "app-obj", ApplicationClient: "dod-client", AzureTenant: "dod-tenant", BearerTokenRef: fileRef("azure-admin-token", []byte("dod-azure-admin-token")), AllowedRoles: []string{"reader"}, MaxTTL: "15m", AllowPrivate: private, AllowInsecureLoopback: true, PrivateEgressCIDRs: cidrs, UsernamePrefix: "dod-azure"},
 		{TenantID: dodSecretIntegrationTenant, ID: "kubernetes", Type: "kubernetes", Endpoint: dynamicKubernetesEndpoint, Namespace: "apps", KubernetesAudience: "https://kubernetes.default.svc", BearerTokenRef: fileRef("kubernetes-admin-token", []byte("dod-k8s-admin-token")), AllowedRoles: []string{"reader"}, RoleBindings: map[string]string{"reader": "Role/dod-reader"}, MaxTTL: "15m", AllowPrivate: private, AllowInsecureLoopback: true, PrivateEgressCIDRs: cidrs, UsernamePrefix: "dod-k8s"},
@@ -340,10 +345,29 @@ func dodRunAllDynamicSecretProductionAssembly(t *testing.T) {
 	dodProveDynamicSecret(t, "dynamic_secret.postgresql", dynamicPostgres, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.postgresql", "postgresql", "postgresql"})
 	dodProveDynamicSecret(t, "dynamic_secret.mysql", dynamicMySQL, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.mysql", "mysql", "mysql"})
 	dodProveDynamicSecret(t, "dynamic_secret.mongodb", dynamicMongo, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.mongodb", "mongodb", "mongodb"})
+	dodProveDynamicSecret(t, "dynamic_secret.aws_iam", dynamicAWS, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.aws_iam", "aws-iam", "aws-iam"})
 	dodProveDynamicSecret(t, "dynamic_secret.gcp_iam", dynamicGCP, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.gcp_iam", "gcp-iam", "gcp-iam"})
 	dodProveDynamicSecret(t, "dynamic_secret.azure_entra", dynamicAzure, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.azure_entra", "azure-entra", "azure-entra"})
 	dodProveDynamicSecret(t, "dynamic_secret.kubernetes", dynamicKubernetes, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.kubernetes", "kubernetes", "kubernetes"})
 	dodProveDynamicSecret(t, "dynamic_secret.redis", dynamicRedis, srv, st, token, dynamicDeliveryErrorClass, dodSecretIntegrationTarget{"dynamic_secret.redis", "redis", "redis"})
+}
+
+// dodAWSDynamicProviderConfig is the production aws-iam provider: STS
+// AssumeRole for a full role ARN, and early revocation with an inline deny
+// policy on that role (a native session has no delete). One substrate answers
+// both the STS and the IAM endpoint. max_ttl leaves room for the rotating
+// renewal (an STS session is immutable, so a renewal issues a replacement).
+func dodAWSDynamicProviderConfig(t *testing.T, substrateEndpoint string, target dodSecretIntegrationTarget, fileRef func(string, []byte) string) config.DynamicSecretProviderConfig {
+	t.Helper()
+	endpoint := dodParentSubstrateLoopbackBridge(t, substrateEndpoint)
+	return config.DynamicSecretProviderConfig{
+		TenantID: dodSecretIntegrationTenant, ID: target.id, Type: "aws-iam",
+		Endpoint: endpoint, IAMEndpoint: endpoint, Region: "us-east-1", AccessKeyID: "AKIADODADMIN",
+		SecretAccessRef: fileRef("aws-admin-secret", []byte("dod-aws-admin-secret")), AllowedRoles: []string{"reader"},
+		RoleBindings:         map[string]string{"reader": "arn:aws:iam::123456789012:role/DODReader"},
+		RevokeWithDenyPolicy: true, MaxTTL: "1h",
+		AllowPrivate: true, AllowInsecureLoopback: true, PrivateEgressCIDRs: []string{"127.0.0.0/8"}, UsernamePrefix: "dod_aws",
+	}
 }
 
 func dodRunFocusedDynamicSecret(t *testing.T, entryID string, external *proof.ExternalSubstrate, target dodSecretIntegrationTarget) {
@@ -382,13 +406,7 @@ func dodRunFocusedDynamicSecret(t *testing.T, entryID string, external *proof.Ex
 			AllowedRoles: []string{"reader"}, MaxTTL: "15m", UsernamePrefix: "dod_mongo",
 		}
 	case "dynamic_secret.aws_iam":
-		provider = config.DynamicSecretProviderConfig{
-			TenantID: dodSecretIntegrationTenant, ID: target.id, Type: "aws-iam",
-			Endpoint: dodParentSubstrateLoopbackBridge(t, external.Endpoint()), Region: "us-east-1", AccessKeyID: "AKIADODADMIN",
-			SecretAccessRef: fileRef("aws-admin-secret", []byte("dod-aws-admin-secret")), AllowedRoles: []string{"reader"},
-			RoleBindings: map[string]string{"reader": "arn:aws:iam::123456789012:policy/DODReadOnly"}, MaxTTL: "15m",
-			AllowPrivate: private, AllowInsecureLoopback: true, PrivateEgressCIDRs: cidrs, UsernamePrefix: "dod_aws",
-		}
+		provider = dodAWSDynamicProviderConfig(t, external.Endpoint(), target, fileRef)
 	case "dynamic_secret.gcp_iam":
 		provider = config.DynamicSecretProviderConfig{
 			TenantID: dodSecretIntegrationTenant, ID: target.id, Type: "gcp-iam",
@@ -955,6 +973,12 @@ func dodProveDynamicSecret(t *testing.T, entryID string, external *proof.Externa
 	if target.kind == "kubernetes" {
 		ttlSeconds = 600
 	}
+	if target.kind == "aws-iam" {
+		// STS sessions last at least 900 seconds; a little more keeps the
+		// rounded native lifetime above the minimum and the rotating renewal
+		// (which needs 900 seconds left after its extension) valid.
+		ttlSeconds = 960
+	}
 	body, _ := json.Marshal(map[string]any{"provider": target.id, "role": "reader", "ttl_seconds": ttlSeconds})
 	idempotencyKey := "dod-" + strings.ReplaceAll(target.entryID, ".", "-") + "-issue"
 	firstSession := dodStartDynamicLeaseProofSession(t, entryID, external, srv, st, token, idempotencyKey, body, deliveryErrorClass)
@@ -992,8 +1016,22 @@ func dodProveDynamicSecret(t *testing.T, entryID string, external *proof.Externa
 	dodRevokeDynamicLease(t, srv, token, rotated.ID, "dod-revoke-"+rotated.ID)
 	dodWaitDynamicLeaseState(t, st, first.ID, store.DynamicSecretLeaseRevoked)
 	dodWaitDynamicLeaseState(t, st, rotated.ID, store.DynamicSecretLeaseRevoked)
+	if target.kind == "aws-iam" {
+		// An STS session has no delete: the product ends it early with a deny
+		// policy on the role, and must say so rather than call it a deletion.
+		for _, id := range []string{first.ID, rotated.ID} {
+			revoked, err := st.GetDynamicSecretLease(context.Background(), dodSecretIntegrationTenant, id)
+			if err != nil || revoked.RevocationMethod != dynsecret.RevocationMethodDenyPolicy {
+				t.Fatalf("%s lease %s revocation method=%q err=%v, want %q", target.entryID, id, revoked.RevocationMethod, err, dynsecret.RevocationMethodDenyPolicy)
+			}
+		}
+	}
 	revocationReceipt := dodAssertDynamicCredentialRevoked(t, external, target, firstRecord.BackendRef, first.Credential)
 	dodAssertDynamicCredentialRevoked(t, external, target, rotatedRecord.BackendRef, rotated.Credential)
+	if target.kind == "aws-iam" {
+		dodProveAWSAssumeRoleRefusals(t, external.Endpoint())
+		dodProveAWSSessionExpiry(t, external.Endpoint(), external, srv, st, token, deliveryErrorClass, target, body)
+	}
 	executionReceipt := external.StopAndReceipt()
 	firstSession.Complete(proof.CredentialLifecycle(proof.CredentialLifecycleProbe{
 		Issued: first.Credential, Rotated: rotated.Credential, RevocationReceipt: revocationReceipt,
@@ -1178,7 +1216,9 @@ func dodUseDynamicCredential(t *testing.T, external *proof.ExternalSubstrate, ta
 	case "redis":
 		conn := dodRedisCredentialConnection(t, credential)
 		defer func() { _ = conn.Close() }()
-	case "aws-iam", "gcp-iam", "azure-entra", "kubernetes":
+	case "aws-iam":
+		return dodUseAWSSession(t, external.Endpoint(), target, credential)
+	case "gcp-iam", "azure-entra", "kubernetes":
 		return dodCloudDynamicAuth(t, external, target, credential, true)
 	default:
 		t.Fatalf("unknown dynamic proof kind %q", target.kind)
@@ -1199,6 +1239,10 @@ func dodAssertDynamicCredentialRevoked(t *testing.T, external *proof.ExternalSub
 			t.Fatal(err)
 		}
 		return dodDynamicReadback(t, external.Endpoint(), principal, "absent", http.StatusOK)
+	case "aws-iam":
+		// The deny policy is what ends the session: the role's one allowed
+		// call is now refused for exactly this session.
+		return dodAWSSessionCall(t, external.Endpoint(), credential, "iam", "GetRole", http.StatusForbidden, "AccessDenied")
 	default:
 		return dodCloudDynamicAuth(t, external, target, credential, false)
 	}
@@ -1275,16 +1319,6 @@ func dodCloudDynamicAuth(t *testing.T, external *proof.ExternalSubstrate, target
 		t.Fatal(err)
 	}
 	switch target.kind {
-	case "aws-iam":
-		var value struct {
-			AccessKeyID     string         `json:"access_key_id"`
-			SecretAccessKey dodSecretBytes `json:"secret_access_key"`
-		}
-		if err := json.Unmarshal(credential, &value); err != nil {
-			t.Fatal(err)
-		}
-		dodSignAWSWorkloadRequest(req, value.AccessKeyID, value.SecretAccessKey)
-		defer secret.Wipe(value.SecretAccessKey)
 	case "gcp-iam":
 		var value struct {
 			PrivateKeyID string         `json:"private_key_id"`
@@ -1548,25 +1582,43 @@ func dodWaitSecretSyncReadback(t *testing.T, external *proof.ExternalSubstrate, 
 	}
 }
 
-// dodSignAWSWorkloadRequest uses the generated IAM key as an AWS workload
-// would: it signs an independent STS-scoped request. The external substrate
-// recomputes the entire canonical SigV4 value and rejects this request after
-// trstctl revokes the access key.
-func dodSignAWSWorkloadRequest(req *http.Request, accessKeyID string, secretAccessKey []byte) {
+// dodAWSSessionWire is the credential trstctl returns for an aws-iam lease.
+type dodAWSSessionWire struct {
+	AccessKeyID     string         `json:"access_key_id"`
+	SecretAccessKey dodSecretBytes `json:"secret_access_key"`
+	SessionToken    dodSecretBytes `json:"session_token"`
+	Expiration      time.Time      `json:"expiration"`
+}
+
+// dodAWSRequest signs one Query API call as an AWS SDK would: SigV4 over
+// content-type, host and x-amz-date, plus x-amz-security-token for a session.
+// The substrate recomputes the whole canonical request.
+func dodAWSRequest(t *testing.T, endpoint, service, accessKeyID string, secretAccessKey, sessionToken []byte, form url.Values) *http.Request {
+	t.Helper()
+	payload := []byte(form.Encode())
+	req, err := http.NewRequest(http.MethodPost, endpoint+"/", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
+	const contentType = "application/x-www-form-urlencoded; charset=utf-8"
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Amz-Date", amzDate)
-	const signedHeaders = "host;x-amz-date"
-	canonicalHeaders := "host:" + req.URL.Host + "\n" + "x-amz-date:" + amzDate + "\n"
+	signedHeaders := "content-type;host;x-amz-date"
+	canonicalHeaders := "content-type:" + contentType + "\nhost:" + req.URL.Host + "\nx-amz-date:" + amzDate + "\n"
+	if len(sessionToken) > 0 {
+		req.Header.Set("X-Amz-Security-Token", secrettext.String(sessionToken))
+		signedHeaders += ";x-amz-security-token"
+		canonicalHeaders += "x-amz-security-token:" + secrettext.String(sessionToken) + "\n"
+	}
 	canonicalRequest := strings.Join([]string{
-		req.Method, req.URL.EscapedPath(), "", canonicalHeaders,
-		signedHeaders, crypto.SHA256Hex(nil),
+		http.MethodPost, "/", "", canonicalHeaders, signedHeaders, crypto.SHA256Hex(payload),
 	}, "\n")
-	credentialScope := dateStamp + "/us-east-1/sts/aws4_request"
+	credentialScope := dateStamp + "/us-east-1/" + service + "/aws4_request"
 	stringToSign := strings.Join([]string{
-		"AWS4-HMAC-SHA256", amzDate, credentialScope,
-		crypto.SHA256Hex([]byte(canonicalRequest)),
+		"AWS4-HMAC-SHA256", amzDate, credentialScope, crypto.SHA256Hex([]byte(canonicalRequest)),
 	}, "\n")
 	seed := make([]byte, 0, len("AWS4")+len(secretAccessKey))
 	seed = append(seed, "AWS4"...)
@@ -1575,7 +1627,7 @@ func dodSignAWSWorkloadRequest(req *http.Request, accessKeyID string, secretAcce
 	secret.Wipe(seed)
 	kRegion := crypto.HMACSHA256(kDate, []byte("us-east-1"))
 	secret.Wipe(kDate)
-	kService := crypto.HMACSHA256(kRegion, []byte("sts"))
+	kService := crypto.HMACSHA256(kRegion, []byte(service))
 	secret.Wipe(kRegion)
 	kSigning := crypto.HMACSHA256(kService, []byte("aws4_request"))
 	secret.Wipe(kService)
@@ -1584,6 +1636,149 @@ func dodSignAWSWorkloadRequest(req *http.Request, accessKeyID string, secretAcce
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+accessKeyID+"/"+credentialScope+
 		", SignedHeaders="+signedHeaders+", Signature="+hex.EncodeToString(signature))
 	secret.Wipe(signature)
+	return req
+}
+
+func dodAWSDo(t *testing.T, req *http.Request, wantStatus int, wantCode string) []byte {
+	t.Helper()
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if response.StatusCode != wantStatus || (wantCode != "" && !bytes.Contains(body, []byte("<Code>"+wantCode+"</Code>"))) {
+		t.Fatalf("aws %s call status=%d, want %d with code %q; body=%s", req.Header.Get("X-Amz-Date"), response.StatusCode, wantStatus, wantCode, body)
+	}
+	return body
+}
+
+// dodAWSSessionCall signs one call with the issued session, as the workload
+// that was handed the credential would.
+func dodAWSSessionCall(t *testing.T, endpoint string, credential []byte, service, action string, wantStatus int, wantCode string) []byte {
+	t.Helper()
+	var value dodAWSSessionWire
+	if err := json.Unmarshal(credential, &value); err != nil || value.AccessKeyID == "" || len(value.SecretAccessKey) == 0 || len(value.SessionToken) == 0 {
+		t.Fatalf("aws session credential is incomplete: %v", err)
+	}
+	defer secret.Wipe(value.SecretAccessKey)
+	defer secret.Wipe(value.SessionToken)
+	form := url.Values{"Action": {action}}
+	switch service {
+	case "sts":
+		form.Set("Version", "2011-06-15")
+	default:
+		form.Set("Version", "2010-05-08")
+		form.Set("RoleName", "DODReader")
+	}
+	req := dodAWSRequest(t, endpoint, service, value.AccessKeyID, value.SecretAccessKey, value.SessionToken, form)
+	return dodAWSDo(t, req, wantStatus, wantCode)
+}
+
+// dodUseAWSSession is the workload's native use of an STS session: the
+// stand-in verifies the SigV4 signature and the session token. Real STS lets
+// any live session call GetCallerIdentity, so the role's allowed call (GetRole)
+// is what a later deny policy takes away. Wrong tokens, wrong secrets and a
+// missing token are refused.
+func dodUseAWSSession(t *testing.T, endpoint string, target dodSecretIntegrationTarget, credential []byte) []byte {
+	t.Helper()
+	var value dodAWSSessionWire
+	if err := json.Unmarshal(credential, &value); err != nil || value.AccessKeyID == "" || len(value.SecretAccessKey) == 0 || len(value.SessionToken) == 0 {
+		t.Fatalf("%s session credential is incomplete: %v", target.entryID, err)
+	}
+	defer secret.Wipe(value.SecretAccessKey)
+	defer secret.Wipe(value.SessionToken)
+	if !strings.HasPrefix(value.AccessKeyID, "ASIA") || time.Until(value.Expiration) < 14*time.Minute {
+		t.Fatalf("%s credential is not a temporary STS session (key %q, expires %s)", target.entryID, value.AccessKeyID, value.Expiration)
+	}
+	identity := dodAWSSessionCall(t, endpoint, credential, "sts", "GetCallerIdentity", http.StatusOK, "")
+	if !bytes.Contains(identity, []byte("assumed-role/DODReader/dod_aws")) || !bytes.Contains(identity, []byte("<UserId>AROADODREADER00001:dod_aws")) {
+		t.Fatalf("%s session identity is not the assumed role: %s", target.entryID, identity)
+	}
+	dodAWSSessionCall(t, endpoint, credential, "iam", "GetRole", http.StatusOK, "")
+	form := url.Values{"Action": {"GetCallerIdentity"}, "Version": {"2011-06-15"}}
+	wrongToken := dodAWSRequest(t, endpoint, "sts", value.AccessKeyID, value.SecretAccessKey, []byte("not-the-session-token"), form)
+	dodAWSDo(t, wrongToken, http.StatusForbidden, "InvalidClientTokenId")
+	wrongSecret := dodAWSRequest(t, endpoint, "sts", value.AccessKeyID, []byte("not-the-session-secret"), value.SessionToken, form)
+	dodAWSDo(t, wrongSecret, http.StatusForbidden, "SignatureDoesNotMatch")
+	noToken := dodAWSRequest(t, endpoint, "sts", value.AccessKeyID, value.SecretAccessKey, nil, form)
+	dodAWSDo(t, noToken, http.StatusForbidden, "SignatureDoesNotMatch")
+	return identity
+}
+
+// dodProveAWSAssumeRoleRefusals proves the stand-in enforces the AssumeRole
+// contract itself, with the administrator identity the product signs with: a
+// duration below STS's 900 seconds or above 12 hours, an unknown role, a bad
+// session name and a forged signature are all refused.
+func dodProveAWSAssumeRoleRefusals(t *testing.T, endpoint string) {
+	t.Helper()
+	assume := func(mutate func(url.Values)) url.Values {
+		form := url.Values{
+			"Action": {"AssumeRole"}, "Version": {"2011-06-15"}, "RoleArn": {"arn:aws:iam::123456789012:role/DODReader"},
+			"RoleSessionName": {"dod-refusal"}, "DurationSeconds": {"900"},
+		}
+		mutate(form)
+		return form
+	}
+	admin := []byte("dod-aws-admin-secret")
+	for name, tc := range map[string]struct {
+		mutate func(url.Values)
+		status int
+		code   string
+	}{
+		"duration too short": {func(f url.Values) { f.Set("DurationSeconds", "899") }, http.StatusBadRequest, "ValidationError"},
+		"duration too long":  {func(f url.Values) { f.Set("DurationSeconds", "43201") }, http.StatusBadRequest, "ValidationError"},
+		"unknown role":       {func(f url.Values) { f.Set("RoleArn", "arn:aws:iam::123456789012:role/Other") }, http.StatusForbidden, "AccessDenied"},
+		"bad session name":   {func(f url.Values) { f.Set("RoleSessionName", "x") }, http.StatusBadRequest, "ValidationError"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := dodAWSRequest(t, endpoint, "sts", "AKIADODADMIN", admin, nil, assume(tc.mutate))
+			dodAWSDo(t, req, tc.status, tc.code)
+		})
+	}
+	forged := dodAWSRequest(t, endpoint, "sts", "AKIADODADMIN", []byte("not-the-admin-secret"), nil, assume(func(url.Values) {}))
+	dodAWSDo(t, forged, http.StatusForbidden, "SignatureDoesNotMatch")
+	unknown := dodAWSRequest(t, endpoint, "sts", "AKIAUNKNOWNKEY00000", admin, nil, assume(func(url.Values) {}))
+	dodAWSDo(t, unknown, http.StatusForbidden, "InvalidClientTokenId")
+}
+
+// dodProveAWSSessionExpiry covers the other way an STS session ends: its own
+// expiry. It issues one more lease, never revokes it, and moves only the
+// substrate's expiry clock past the session's end. The session then fails
+// natively with ExpiredToken while the product still reports the expiry it
+// would wait for, because an STS session cannot be revoked or deleted.
+func dodProveAWSSessionExpiry(t *testing.T, endpoint string, external *proof.ExternalSubstrate, srv *Server, st *store.Store, token string, deliveryErrorClass func() string, target dodSecretIntegrationTarget, body []byte) {
+	t.Helper()
+	status, responseBody := dodWaitDynamicLeaseResponse(t, target.entryID, external, srv, st, token, "dod-"+strings.ReplaceAll(target.entryID, ".", "-")+"-expiry", body, deliveryErrorClass)
+	var lease dodDynamicLeaseWire
+	if status != http.StatusCreated || json.Unmarshal(responseBody, &lease) != nil || lease.ID == "" || len(lease.Credential) == 0 {
+		t.Fatalf("%s expiry lease status=%d body=%s", target.entryID, status, responseBody)
+	}
+	defer secret.Wipe(lease.Credential)
+	record, err := st.GetDynamicSecretLease(context.Background(), dodSecretIntegrationTenant, lease.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dodUseAWSSession(t, endpoint, target, lease.Credential)
+	var session dodAWSSessionWire
+	if err := json.Unmarshal(lease.Credential, &session); err != nil {
+		t.Fatal(err)
+	}
+	secret.Wipe(session.SecretAccessKey)
+	secret.Wipe(session.SessionToken)
+	if expiry, ok := dynsecret.AWSSTSExpiration(record.BackendRef); !ok || !expiry.Equal(session.Expiration) {
+		t.Fatalf("%s lease reports session expiry %v (ok=%t), want the credential's %v", target.entryID, expiry, ok, session.Expiration)
+	}
+	response, err := http.Get(endpoint + "/dod/clock?advance=" + strconv.Itoa(int(time.Until(session.Expiration).Seconds())+60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("%s substrate clock advance status=%d", target.entryID, response.StatusCode)
+	}
+	dodAWSSessionCall(t, endpoint, lease.Credential, "sts", "GetCallerIdentity", http.StatusForbidden, "ExpiredToken")
+	dodAWSSessionCall(t, endpoint, lease.Credential, "iam", "GetRole", http.StatusForbidden, "ExpiredToken")
 }
 
 func dodSecretAPIRequest(t *testing.T, method, path, token, idempotency string, body []byte) *http.Request {

@@ -77,6 +77,14 @@ type releaseCeremony struct {
 	opener    string
 	approvals map[string]string
 	cancelled bool
+	// sole is set when the opener's own single-operator approval was recorded;
+	// it stands for the ceremony's whole threshold.
+	sole bool
+}
+
+// met reports whether the recorded approvals satisfy the ceremony's threshold.
+func (c *releaseCeremony) met() bool {
+	return c.sole && len(c.approvals) > 0 || len(c.approvals) >= c.threshold
 }
 
 type managedLeafSource struct {
@@ -354,8 +362,9 @@ func applyReleaseCeremonyEvent(e eventspec.Event, builders map[ProjectionKey]*ke
 		index[started.CeremonyID] = builder
 	case caCeremonyApproved, caCeremonyCancelled:
 		var action struct {
-			CeremonyID string `json:"ceremony_id"`
-			Custodian  string `json:"custodian"`
+			CeremonyID   string `json:"ceremony_id"`
+			Custodian    string `json:"custodian"`
+			SoleOperator bool   `json:"sole_operator"`
 		}
 		if err := json.Unmarshal(e.Data, &action); err != nil {
 			return err
@@ -364,7 +373,7 @@ func applyReleaseCeremonyEvent(e eventspec.Event, builders map[ProjectionKey]*ke
 		if builder == nil || builder.state.TenantID != e.TenantID {
 			return nil
 		}
-		err := builder.applyCeremonyAction(e, action.CeremonyID, action.Custodian)
+		err := builder.applyCeremonyAction(e, action.CeremonyID, action.Custodian, action.SoleOperator)
 		if e.Type == caCeremonyCancelled {
 			delete(builder.ceremonies, action.CeremonyID)
 			delete(index, action.CeremonyID)
@@ -399,8 +408,9 @@ func applyReleaseCeremonyToKey(e eventspec.Event, keyID string, b *keyBuilder) e
 		b.ceremonies[started.CeremonyID] = &releaseCeremony{purpose: started.Purpose, threshold: started.Threshold, opener: started.Opener, approvals: map[string]string{}}
 	case caCeremonyApproved, caCeremonyCancelled:
 		var action struct {
-			CeremonyID string `json:"ceremony_id"`
-			Custodian  string `json:"custodian"`
+			CeremonyID   string `json:"ceremony_id"`
+			Custodian    string `json:"custodian"`
+			SoleOperator bool   `json:"sole_operator"`
 		}
 		if err := json.Unmarshal(e.Data, &action); err != nil {
 			return err
@@ -408,7 +418,7 @@ func applyReleaseCeremonyToKey(e eventspec.Event, keyID string, b *keyBuilder) e
 		if e.TenantID != b.state.TenantID {
 			return nil
 		}
-		err := b.applyCeremonyAction(e, action.CeremonyID, action.Custodian)
+		err := b.applyCeremonyAction(e, action.CeremonyID, action.Custodian, action.SoleOperator)
 		if e.Type == caCeremonyCancelled {
 			delete(b.ceremonies, action.CeremonyID)
 		}
@@ -417,7 +427,7 @@ func applyReleaseCeremonyToKey(e eventspec.Event, keyID string, b *keyBuilder) e
 	return nil
 }
 
-func (b *keyBuilder) applyCeremonyAction(e eventspec.Event, ceremonyID, custodian string) error {
+func (b *keyBuilder) applyCeremonyAction(e eventspec.Event, ceremonyID, custodian string, soleOperator bool) error {
 	ceremony := b.ceremonies[ceremonyID]
 	if ceremony == nil {
 		return nil
@@ -426,7 +436,14 @@ func (b *keyBuilder) applyCeremonyAction(e eventspec.Event, ceremonyID, custodia
 		ceremony.cancelled = true
 		return nil
 	}
-	if e.ID == "" || custodian == "" || custodian == ceremony.opener || ceremony.cancelled {
+	if soleOperator {
+		// The opener's own approval, recorded as single-operator. Replay trusts
+		// the recorded mark and requires it to be the opener's.
+		if e.ID == "" || custodian == "" || custodian != ceremony.opener || ceremony.cancelled {
+			return fmt.Errorf("release ceremony approval lacks distinct immutable evidence")
+		}
+		ceremony.sole = true
+	} else if e.ID == "" || custodian == "" || custodian == ceremony.opener || ceremony.cancelled {
 		return fmt.Errorf("release ceremony approval lacks distinct immutable evidence")
 	}
 	if prior, exists := ceremony.approvals[custodian]; exists && prior != e.ID {
@@ -511,7 +528,7 @@ func (b *keyBuilder) validateSourceBoundRelease(e eventspec.Event, release Depen
 		release.Dependent.Class != DependentCredential || release.Dependent.ID == "" ||
 		release.SourceEventID == "" || release.SourceSequence == 0 || release.Serial == "" ||
 		release.CertificateSHA256 == "" || release.CeremonyID == "" || release.Actor == "" ||
-		release.Reason != ReleaseReasonExpiredRequesterCustody || !release.RiskAccepted || len(release.ApprovalEventIDs) < 2 {
+		release.Reason != ReleaseReasonExpiredRequesterCustody || !release.RiskAccepted || len(release.ApprovalEventIDs) < 1 {
 		return fmt.Errorf("source-bound certificate release lacks required identity, approvals, reason, or risk acceptance")
 	}
 	seen := make(map[string]struct{}, len(release.ApprovalEventIDs))
@@ -535,7 +552,8 @@ func (b *keyBuilder) validateSourceBoundRelease(e eventspec.Event, release Depen
 	}
 	ceremony := b.ceremonies[release.CeremonyID]
 	if ceremony == nil || ceremony.cancelled || ceremony.purpose != ReleasePurposeV2(release) ||
-		ceremony.threshold < 2 || len(ceremony.approvals) < ceremony.threshold ||
+		ceremony.threshold < 2 || !ceremony.met() ||
+		(len(release.ApprovalEventIDs) < 2 && !ceremony.sole) ||
 		len(ceremony.approvals) != len(release.ApprovalEventIDs) {
 		return fmt.Errorf("source-bound certificate release lacks its exact approved ceremony")
 	}

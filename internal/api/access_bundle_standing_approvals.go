@@ -42,6 +42,8 @@ type AccessBundleStandingApproval struct {
 	// Approvals counts the session requests it approved.
 	Approvals      int64      `json:"approvals"`
 	LastApprovedAt *time.Time `json:"last_approved_at,omitempty"`
+	// SoleOperator: granted by the tenant's only operator (single-operator mode).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // AccessBundleStandingApprovalRevoked is a revoked approval and the live
@@ -57,6 +59,9 @@ type accessBundleStandingApprovalRequest struct {
 	Role       string    `json:"role"`
 	Reason     string    `json:"reason"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	// SingleOperator lets the tenant's only operator grant an approval that
+	// may approve their own run (single-operator mode, checked live).
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type accessBundleStandingApprovalRevokeRequest struct {
@@ -83,7 +88,7 @@ func accessStandingApprovalView(a store.AccessBundleStandingApproval, now time.T
 		ID: a.ID, BundleID: a.BundleID, TargetType: a.TargetType, TargetID: a.TargetID, Role: a.Role, Reason: a.Reason,
 		GrantedBy: a.GrantedBy, GrantedAt: a.GrantedAt.UTC(), ExpiresAt: a.ExpiresAt.UTC(), Status: status,
 		RevokedAt: a.RevokedAt, RevokedBy: a.RevokedBy, RevokeReason: a.RevokeReason,
-		Approvals: a.Approvals, LastApprovedAt: a.LastApprovedAt,
+		Approvals: a.Approvals, LastApprovedAt: a.LastApprovedAt, SoleOperator: a.SoleOperator,
 	}
 }
 
@@ -173,25 +178,41 @@ func (a *API) grantAccessBundleStandingApproval(w http.ResponseWriter, r *http.R
 		if expires.Before(now.Add(accessStandingApprovalMinLife)) || expires.After(now.Add(projections.MaxAccessBundleStandingApprovalValidity)) {
 			return 0, nil, errStatus(http.StatusUnprocessableEntity, "expires_at must be between five minutes and 90 days from now")
 		}
+		if req.SingleOperator && a.regulatedGovernance {
+			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+		}
 		id := googleuuid.NewString()
 		err = a.store.WithTenantResourceCreation(ctx, tenantID, standingApprovalAdmissionResource(bundle.ID), func(work context.Context) error {
-			grants, err := a.store.LiveAccessBundleGrants(work, tenantID, principal.Subject, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-			if slices.ContainsFunc(grants, func(g store.AccessBundleGrant) bool { return g.BundleID == bundle.ID }) {
-				return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to")
-			}
-			issued, err := a.store.HasLiveAccessBundleRunIssuedBy(work, tenantID, bundle.ID, principal.Subject, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-			if issued {
-				return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval")
+			if req.SingleOperator {
+				// The tenant's only operator may approve their own runs in
+				// advance: the live standing is checked here, and again each
+				// time the approval would apply.
+				standing, err := a.store.SingleOperatorStanding(work, tenantID, principal.Subject)
+				if err != nil {
+					return err
+				}
+				if !standing {
+					return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+				}
+			} else {
+				grants, err := a.store.LiveAccessBundleGrants(work, tenantID, principal.Subject, time.Now().UTC())
+				if err != nil {
+					return err
+				}
+				if slices.ContainsFunc(grants, func(g store.AccessBundleGrant) bool { return g.BundleID == bundle.ID }) {
+					return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to")
+				}
+				issued, err := a.store.HasLiveAccessBundleRunIssuedBy(work, tenantID, bundle.ID, principal.Subject, time.Now().UTC())
+				if err != nil {
+					return err
+				}
+				if issued {
+					return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval")
+				}
 			}
 			return a.orch.GrantAccessBundleStandingApproval(work, tenantID, projections.AccessBundleStandingApprovalGranted{
 				ID: id, BundleID: bundle.ID, TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role,
-				Reason: reason, ExpiresAt: expires, GrantedBy: principal.Subject,
+				Reason: reason, ExpiresAt: expires, GrantedBy: principal.Subject, SoleOperator: req.SingleOperator,
 			})
 		})
 		if err != nil {

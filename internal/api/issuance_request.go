@@ -38,6 +38,9 @@ type issuanceRequestBody struct {
 type issuanceDecisionBody struct {
 	Reason     string `json:"reason"`
 	IdentityID string `json:"identity_id"`
+	// SingleOperator is the requester approving their own request. It is
+	// accepted only under the tenant's single-operator mode.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type issuanceRequestIssuer struct {
@@ -72,6 +75,7 @@ type issuanceRequestResponse struct {
 	TicketRef      string                         `json:"ticket_ref,omitempty"`
 	Status         string                         `json:"status"`
 	DecidedBy      string                         `json:"decided_by,omitempty"`
+	SoleOperator   bool                           `json:"sole_operator,omitempty"`
 	DecisionReason string                         `json:"decision_reason,omitempty"`
 	DecidedAt      string                         `json:"decided_at,omitempty"`
 	IdentityID     string                         `json:"identity_id,omitempty"`
@@ -196,7 +200,7 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 	out := issuanceRequestResponse{
 		ID: r.ID, TenantID: r.TenantID, Subject: r.Subject, OwnerID: r.OwnerID, Profile: r.Profile,
 		Requester: r.Requester, Justification: r.Justification, Origin: r.Origin,
-		TicketRef: r.TicketRef, Status: r.Status, DecidedBy: r.DecidedBy,
+		TicketRef: r.TicketRef, Status: r.Status, DecidedBy: r.DecidedBy, SoleOperator: r.SoleOperator,
 		DecisionReason: r.DecisionReason, IdentityID: r.IdentityID,
 		IssuedBy:  r.IssuedBy,
 		ExpiresAt: r.ExpiresAt.UTC().Format(time.RFC3339),
@@ -496,6 +500,9 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				}
 			}
 			body.Reason = cleanDecisionReason(body.Reason)
+			if body.SingleOperator && a.regulatedGovernance {
+				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+			}
 			if to == issuancerequest.StateDenied && strings.TrimSpace(body.Reason) == "" {
 				// A denial with no reason is the thing that makes people stop
 				// using a request queue: the requester learns only that somebody
@@ -508,8 +515,8 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 					return 0, nil, err
 				}
 			}
-			out, err := a.orch.DecideIssuanceRequest(ctx, tenantID, r.PathValue("id"), to,
-				principalSubject(ctx), strings.TrimSpace(body.Reason), strings.TrimSpace(body.IdentityID))
+			out, err := a.orch.DecideIssuanceRequestAs(ctx, tenantID, r.PathValue("id"), to,
+				principalSubject(ctx), strings.TrimSpace(body.Reason), strings.TrimSpace(body.IdentityID), body.SingleOperator)
 			if err != nil {
 				if errors.Is(err, orchestrator.ErrIssuanceRequestNotReady) {
 					return 0, nil, errStatusFrom(http.StatusConflict, err)
@@ -523,6 +530,12 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				}
 				if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
 					return 0, nil, errStatusFrom(http.StatusForbidden, err)
+				}
+				if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+					return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+				}
+				if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
+					return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 				}
 				return 0, nil, err
 			}

@@ -165,6 +165,11 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 		}
 	}
 	breakdown.Phases = stack.breakdown.phases()
+	if path := os.Getenv("TRSTCTL_PERF_SQL_TOP"); path != "" {
+		if err := stack.breakdown.writeStatements(path); err != nil {
+			return Report{}, fmt.Errorf("perf: write the statement list: %w", err)
+		}
+	}
 	for i := range breakdown.Phases {
 		breakdown.Phases[i].WaitEvents = waits[breakdown.Phases[i].Phase]
 	}
