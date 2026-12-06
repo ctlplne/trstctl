@@ -809,7 +809,7 @@ func dodEvalSCEPRARecipient(t *testing.T, body []byte) []byte {
 	}
 	for _, certificate := range certificates {
 		info, inspectErr := certinfo.Inspect(certificate)
-		if inspectErr == nil && info.KeyAlgorithm == "RSA" {
+		if inspectErr == nil && info.KeyAlgorithm == "RSA" && (!info.KeyUsageSet || info.KeyUsageEncipher) {
 			return certificate
 		}
 	}

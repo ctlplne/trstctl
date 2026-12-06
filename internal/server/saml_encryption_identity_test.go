@@ -38,7 +38,7 @@ func TestSAMLEncryptionIdentityIsSealedOnceAndReloaded(t *testing.T) {
 	if err != nil || !bytes.Equal(again, certDER) || !bytes.Equal(againKey, keyPKCS8) {
 		t.Fatalf("reloaded identity differs or failed: %v", err)
 	}
-	if _, _, err := loadProtocolTransportKey(path, kek); err == nil {
+	if _, err := loadProtocolRAIdentity(path, kek); err == nil {
 		t.Fatal("a SAML SP encryption file opened as a protocol RA identity")
 	}
 	if _, _, err := SAMLEncryptionIdentity(path, nil); err == nil || !strings.Contains(err.Error(), "KEK") {

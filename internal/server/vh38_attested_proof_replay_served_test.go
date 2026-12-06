@@ -16,7 +16,6 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/attest"
-	"trstctl.com/trstctl/internal/attest/tpmquote"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -28,8 +27,8 @@ import (
 // workload first issues with its proof and its own key; a second caller then replays
 // the SAME captured proof under a new Idempotency-Key with a key of its choosing.
 // The replay must be refused:
-//   - tpm (B3c): the trust source carries expected_nonce_base64, which the docs call
-//     "a signed quote bound to a fresh nonce"; a fresh nonce cannot accept a replay.
+//   - tpm (B3c) is covered by TestC0385TPMQuoteIsBoundToAServedChallenge: a quote
+//     is made over a single-use challenge and the requested key.
 //   - aws_iid and azure_imds (B3a): the instance identity documents never expire
 //     and bind no key, so without a one-time fence they are bearer proofs.
 //   - k8s_sat (B3a): the service-account token is bound to no key either.
@@ -45,40 +44,6 @@ func TestVH38AttestedProofReplayMintsForAttackerKey(t *testing.T) {
 	}
 	certPEM := func(der []byte) string {
 		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	}
-
-	// TPM manufacturer root, an endorsed AK, and one quote over the operator's nonce.
-	manu, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(manu.Destroy)
-	manuCert, err := crypto.SelfSignedCACert(manu, "VH38 TPM Manufacturer", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ak, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(ak.Destroy)
-	akCSR, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: "AK"}, ak)
-	if err != nil {
-		t.Fatal(err)
-	}
-	akCert, err := crypto.SignLeafFromCSR(manuCert, manu, akCSR, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nonce := []byte("vh38-operator-nonce")
-	msg := append([]byte("PCR0:abcd|nonce:"), nonce...)
-	sig, err := crypto.SignMessage(ak, msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	quote, err := json.Marshal(tpmquote.Quote{AKCertDER: akCert, Message: msg, Signature: sig, Nonce: nonce})
-	if err != nil {
-		t.Fatal(err)
 	}
 
 	// AWS instance identity document (PKCS#7, no expiry, no nonce).
@@ -107,8 +72,6 @@ func TestVH38AttestedProofReplayMintsForAttackerKey(t *testing.T) {
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "vh38-trust-admin@example.test",
 		"certs:issue", "certs:read", "issuers:read", "issuers:write")
 	for _, src := range []map[string]any{
-		{"name": "vh38-tpm", "method": "tpm", "root_certs_pem": []string{certPEM(manuCert)},
-			"expected_nonce_base64": base64.StdEncoding.EncodeToString(nonce)},
 		{"name": "vh38-aws", "method": "aws_iid", "root_certs_pem": []string{certPEM(awsRoot)},
 			"allowed_accounts": []string{"111122223333"}},
 		{"name": "vh38-azure", "method": "azure_imds", "root_certs_pem": []string{certPEM(azureRoot), certPEM(azureRoot2)},
@@ -128,7 +91,6 @@ func TestVH38AttestedProofReplayMintsForAttackerKey(t *testing.T) {
 		lead, method string
 		proof        []byte
 	}{
-		{"B3c", "tpm", quote},
 		{"B3a", "aws_iid", awsIID},
 		{"B3a", "azure_imds", azureIMDS},
 		{"B3a", "k8s_sat", []byte(k8s.SAT)},

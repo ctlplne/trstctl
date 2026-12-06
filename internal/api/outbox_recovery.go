@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // outboxReconciliationConflictResponse deliberately contains command hashes,
@@ -43,8 +44,10 @@ type outboxReconciliationConflictListResponse struct {
 func toOutboxReconciliationConflictResponse(c store.OutboxReconciliationConflict) outboxReconciliationConflictResponse {
 	return outboxReconciliationConflictResponse{
 		ID: c.ID, TenantID: c.TenantID, SourceEventID: c.SourceEventID,
-		SourceEventSequence: c.SourceEventSequence, SourceEventType: c.SourceEventType,
-		IdempotencyKey: c.IdempotencyKey, ExistingOutboxID: c.ExistingOutboxID,
+		// C0543, M0067: stream positions and outbox row IDs are shared by every
+		// tenant; show per-tenant stand-ins that carry no count.
+		SourceEventSequence: tenantview.Mask(c.TenantID, tenantview.StreamPosition, c.SourceEventSequence), SourceEventType: c.SourceEventType,
+		IdempotencyKey: c.IdempotencyKey, ExistingOutboxID: tenantview.MaskID(c.TenantID, tenantview.OutboxID, c.ExistingOutboxID),
 		ExistingDestination: c.ExistingDestination, ExistingEffectLane: c.ExistingEffectLane,
 		ExistingPayloadSHA256:     c.ExistingPayloadSHA256,
 		ExistingRequiredAgentRole: c.ExistingRequiredAgentRole,

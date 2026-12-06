@@ -208,10 +208,24 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 	if status, page := public(http.MethodGet, callback, nil, ""); status != http.StatusOK || !strings.Contains(page, `method="post"`) || strings.Contains(page, "N8 Workspace") {
 		t.Fatalf("C0458 confirmation page = %d %s", status, page)
 	}
-	if status, page := public(http.MethodPost, callback, nil, ""); status != http.StatusOK || !strings.Contains(page, "N8 Workspace") {
+	// C0458: the confirmation must come from a member of the state's tenant
+	// who may manage connectors. A post with no session or token, one from a
+	// member without connectors:write, and a browser post another site sent
+	// are refused, and none of them spends the state.
+	as := func(token string) http.Header { return http.Header{"Authorization": {"Bearer " + token}} }
+	if status, page := public(http.MethodPost, callback, nil, ""); status != http.StatusForbidden || strings.Contains(page, "N8 Workspace") {
+		t.Fatalf("C0458 unauthenticated confirmation = %d %s", status, page)
+	}
+	if status, _ := public(http.MethodPost, callback, as(reviewer), ""); status != http.StatusForbidden {
+		t.Fatalf("C0458 confirmation without connectors:write = %d, want 403", status)
+	}
+	if status, _ := public(http.MethodPost, callback, http.Header{"Sec-Fetch-Site": {"cross-site"}}, ""); status != http.StatusForbidden {
+		t.Fatalf("C0458 cross-site confirmation = %d, want 403", status)
+	}
+	if status, page := public(http.MethodPost, callback, as(admin), ""); status != http.StatusOK || !strings.Contains(page, "N8 Workspace") {
 		t.Fatalf("callback = %d %s", status, page)
 	}
-	if status, _ := public(http.MethodPost, callback, nil, ""); status != http.StatusBadRequest {
+	if status, _ := public(http.MethodPost, callback, as(admin), ""); status != http.StatusBadRequest {
 		t.Fatalf("a replayed state = %d, want 400", status)
 	}
 	if strings.Contains(string(call(admin, http.MethodGet, "/api/v1/integrations/slack", "", nil, http.StatusOK)), "xoxb") || h.logContains(t, "xoxb-n8-bot-token") {

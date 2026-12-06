@@ -173,7 +173,15 @@ func BuildCMPRequest(csrDER, signerCertDER, signerKeyPKCS8, transactionID, sende
 	}
 	body := choiceRaw(cmpBodyTagP10cr, csrDER)
 
-	alg, err := protectionAlgFor(signerKeyPKCS8)
+	requestKey, err := x509.ParsePKCS8PrivateKey(signerKeyPKCS8)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: parse key: %w", err)
+	}
+	requestSigner, ok := requestKey.(stdcrypto.Signer)
+	if !ok {
+		return nil, errors.New("cmp: key is not a signer")
+	}
+	alg, err := protectionAlgFor(requestSigner)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +196,7 @@ func BuildCMPRequest(csrDER, signerCertDER, signerKeyPKCS8, transactionID, sende
 		SenderNonce:   senderNonce,
 		GeneralInfo:   []cmpInfoTypeAndValue{{InfoType: oidITImplicitConfirm}},
 	}
-	prot, err := signProtectedPart(header, body, signerKeyPKCS8)
+	prot, err := signProtectedPart(header, body, requestSigner)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +368,32 @@ func csrBoundToProtectionIdentity(csrDER []byte, inspectCSR func([]byte) (CSRInf
 // BuildCMPResponse builds a signature-protected CMP cp PKIMessage carrying the issued
 // certificate (cleartext), echoing the request transaction id, signed by the CA.
 func BuildCMPResponse(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *CMPRequest) ([]byte, error) {
+	key, err := x509.ParsePKCS8PrivateKey(caKeyPKCS8)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: parse key: %w", err)
+	}
+	signer, ok := key.(stdcrypto.Signer)
+	if !ok {
+		return nil, errors.New("cmp: key is not a signer")
+	}
+	return buildCMPResponse(issuedCertDER, caCertDER, signer, req)
+}
+
+// BuildCMPResponseWithSigner is BuildCMPResponse for a protection key that is
+// not in this process: signer holds it (in production, the isolated signer)
+// and signerCertDER is its certificate (C0153, C0156).
+func BuildCMPResponseWithSigner(issuedCertDER, signerCertDER []byte, signer DigestSigner, req *CMPRequest) ([]byte, error) {
+	if signer == nil {
+		return nil, errors.New("cmp: a response signer is required")
+	}
+	adapter, err := newX509Signer(signer)
+	if err != nil {
+		return nil, fmt.Errorf("cmp: response signer: %w", err)
+	}
+	return buildCMPResponse(issuedCertDER, signerCertDER, adapter, req)
+}
+
+func buildCMPResponse(issuedCertDER, caCertDER []byte, key stdcrypto.Signer, req *CMPRequest) ([]byte, error) {
 	if req == nil {
 		return nil, errors.New("cmp: request is required")
 	}
@@ -386,7 +420,7 @@ func BuildCMPResponse(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *CMPReque
 	}
 	body := asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: cmpBodyTagCP, IsCompound: true, Bytes: repDER}
 
-	alg, err := protectionAlgFor(caKeyPKCS8)
+	alg, err := protectionAlgFor(key)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +440,7 @@ func BuildCMPResponse(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *CMPReque
 		RecipNonce:    req.SenderNonce,
 		GeneralInfo:   []cmpInfoTypeAndValue{{InfoType: oidITImplicitConfirm}},
 	}
-	prot, err := signProtectedPart(header, body, caKeyPKCS8)
+	prot, err := signProtectedPart(header, body, key)
 	if err != nil {
 		return nil, err
 	}
@@ -487,33 +521,21 @@ func generalNameDirectory(name pkix.Name) (asn1.RawValue, error) {
 	return asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 4, IsCompound: true, Bytes: inner}, nil
 }
 
-func protectionAlgFor(keyPKCS8 []byte) (pkix.AlgorithmIdentifier, error) {
-	key, err := x509.ParsePKCS8PrivateKey(keyPKCS8)
-	if err != nil {
-		return pkix.AlgorithmIdentifier{}, fmt.Errorf("cmp: parse key: %w", err)
-	}
-	switch key.(type) {
-	case *rsa.PrivateKey:
+func protectionAlgFor(key stdcrypto.Signer) (pkix.AlgorithmIdentifier, error) {
+	switch key.Public().(type) {
+	case *rsa.PublicKey:
 		return pkix.AlgorithmIdentifier{Algorithm: oidSigRSASHA256}, nil
-	case *ecdsa.PrivateKey:
+	case *ecdsa.PublicKey:
 		return pkix.AlgorithmIdentifier{Algorithm: oidSigECDSASHA256}, nil
 	default:
 		return pkix.AlgorithmIdentifier{}, errors.New("cmp: unsupported protection key type")
 	}
 }
 
-func signProtectedPart(header cmpHeader, body asn1.RawValue, keyPKCS8 []byte) (asn1.BitString, error) {
+func signProtectedPart(header cmpHeader, body asn1.RawValue, signer stdcrypto.Signer) (asn1.BitString, error) {
 	ppDER, err := asn1.Marshal(cmpProtectedPart{Header: header, Body: body})
 	if err != nil {
 		return asn1.BitString{}, fmt.Errorf("cmp: marshal ProtectedPart: %w", err)
-	}
-	key, err := x509.ParsePKCS8PrivateKey(keyPKCS8)
-	if err != nil {
-		return asn1.BitString{}, fmt.Errorf("cmp: parse key: %w", err)
-	}
-	signer, ok := key.(stdcrypto.Signer)
-	if !ok {
-		return asn1.BitString{}, errors.New("cmp: key is not a signer")
 	}
 	h := sha256.Sum256(ppDER)
 	sig, err := signer.Sign(rand.Reader, h[:], stdcrypto.SHA256)

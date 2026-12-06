@@ -23,7 +23,9 @@ func TestServedSlackInstallAdmissionAndTenantReplay(t *testing.T) {
 	if err := h.srv.orch.RegisterTenant(ctx, secondTenant, "Second operating tenant", "slack-install-second-tenant"); err != nil {
 		t.Fatal(err)
 	}
-	teamID := "T0N8TEAM"
+	// Its own workspace: the served tests share one database, and a workspace
+	// left installed here would refuse the next test that installs it.
+	teamID := "T0ADMISSION"
 	tenants := []string{h.tenant, secondTenant}
 	installs := make([]projections.SlackInstalled, 2)
 	for i, tenantID := range tenants {

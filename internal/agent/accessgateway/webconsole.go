@@ -27,6 +27,7 @@ import (
 	xhtml "golang.org/x/net/html"
 
 	"trstctl.com/trstctl/internal/accessweb"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -216,14 +217,80 @@ type webConsoleState struct {
 	// identity provider: never sent to the console or the browser.
 	idpCookies map[string]*secret.Buffer
 	idpOrder   []string
+	// signOut (C0244) calls the console's own sign-out with the given
+	// cookies; the last connection's way to the console.
+	signOut func(cookie string)
+	// standInKey makes the stand-ins the browser receives in place of held
+	// cookie values (C0244); it never leaves the gateway.
+	standInKey []byte
 }
 
 func newWebConsoleState() *webConsoleState {
-	return &webConsoleState{cookies: map[string]*secret.Buffer{}, idpCookies: map[string]*secret.Buffer{}}
+	s := &webConsoleState{cookies: map[string]*secret.Buffer{}, idpCookies: map[string]*secret.Buffer{}}
+	// Without a key a held value is masked with asterisks instead.
+	if key, err := crypto.RandomBytes(32); err == nil {
+		s.standInKey = key
+	}
+	return s
 }
 
-// destroy wipes the session's cookies; nothing signs in afterwards.
+// webMask is one replacement in what the browser receives: find becomes put,
+// which is as long, so the response's framing stands.
+type webMask struct{ find, put []byte }
+
+func wipeMasks(masks []webMask) {
+	for _, m := range masks {
+		secret.Wipe(m.find)
+	}
+}
+
+func starMasks(literals [][]byte) []webMask {
+	out := make([]webMask, 0, len(literals))
+	for _, l := range literals {
+		out = append(out, webMask{find: l, put: bytes.Repeat([]byte("*"), len(l))})
+	}
+	return out
+}
+
+// standInLocked is what the browser receives in place of a held cookie
+// value: as many hex digits, made from the value under the session's key. A
+// console prints its anti-forgery token (a held cookie value) into its
+// pages; the browser sends the stand-in back and the gateway puts the value
+// in its place on the way to the console (restoreHeld), so the console's
+// forms work and the browser never holds the value.
+func (s *webConsoleState) standInLocked(v []byte) []byte {
+	if len(s.standInKey) == 0 {
+		return bytes.Repeat([]byte("*"), len(v))
+	}
+	const digits = "0123456789abcdef"
+	out := make([]byte, 0, len(v)+64)
+	for block := byte(0); len(out) < len(v); block++ {
+		for _, b := range crypto.HMACSHA256(s.standInKey, append([]byte{block}, v...)) {
+			out = append(out, digits[b>>4], digits[b&15])
+		}
+	}
+	return out[:len(v)]
+}
+
+// webSignOutWait bounds the console's answer to the gateway's sign-out.
+const webSignOutWait = 5 * time.Second
+
+// destroy signs out at the console, where the template names its sign-out
+// page, and wipes the session's cookies; nothing signs in afterwards. The
+// sign-out is one bounded request: a console that does not answer keeps its
+// own session until it expires it.
 func (s *webConsoleState) destroy() {
+	s.mu.Lock()
+	signOut, cookie := s.signOut, ""
+	if signOut != nil && s.signedIn && !s.closed {
+		cookie = s.cookieHeaderLocked(nil)
+	}
+	s.signOut, s.closed = nil, true
+	s.refused = errors.New("accessgateway: the console session ended")
+	s.mu.Unlock()
+	if cookie != "" {
+		signOut(cookie)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for name, b := range s.cookies {
@@ -235,6 +302,8 @@ func (s *webConsoleState) destroy() {
 		delete(s.idpCookies, name)
 	}
 	s.order, s.idpOrder = nil, nil
+	secret.Wipe(s.standInKey)
+	s.standInKey = nil
 	s.signedIn, s.closed = false, true
 	s.refused = errors.New("accessgateway: the console session ended")
 }
@@ -677,17 +746,18 @@ func maskWebFields(body []byte, contentType string) []byte {
 // as many asterisks before the browser sees it; the length stays, so the
 // response's framing stands.
 type webMaskBody struct {
-	src      io.ReadCloser
-	literals [][]byte
-	held     []byte
-	out      []byte
-	eof      bool
+	src   io.ReadCloser
+	masks []webMask
+	done  func()
+	held  []byte
+	out   []byte
+	eof   bool
 }
 
 func (b *webMaskBody) Read(p []byte) (int, error) {
 	longest := 0
-	for _, l := range b.literals {
-		longest = max(longest, len(l))
+	for _, m := range b.masks {
+		longest = max(longest, len(m.find))
 	}
 	for len(b.out) == 0 && !b.eof {
 		chunk := make([]byte, 32<<10)
@@ -699,11 +769,10 @@ func (b *webMaskBody) Read(p []byte) (int, error) {
 		case err != nil:
 			return 0, err
 		}
-		for _, l := range b.literals {
+		for _, m := range b.masks {
+			l := m.find
 			for i := bytes.Index(b.held, l); i >= 0; {
-				for j := range l {
-					b.held[i+j] = '*'
-				}
+				copy(b.held[i:i+len(l)], m.put)
 				next := bytes.Index(b.held[i+len(l):], l)
 				if next < 0 {
 					break
@@ -726,7 +795,13 @@ func (b *webMaskBody) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (b *webMaskBody) Close() error { return b.src.Close() }
+func (b *webMaskBody) Close() error {
+	if b.done != nil {
+		b.done()
+		b.done, b.masks = nil, nil
+	}
+	return b.src.Close()
+}
 
 // webDial reaches a console by address: a name that resolves to the
 // gateway's own host, a link-local address (a cloud metadata endpoint) or
@@ -814,6 +889,9 @@ func serveWebConsole(ctx context.Context, client net.Conn, raw []byte, intent Se
 	defer transport.CloseIdleConnections()
 	target.Path, target.RawPath = "", ""
 	c := &webConsoleClient{transport: transport, target: target, home: home, in: *in, account: account, rec: rec}
+	if in.SignOutPath != "" {
+		state.signsOutWith(webSignOut(transport, target, *in, home))
+	}
 	if in.Mode == accessweb.SignInSSO {
 		// A273-O1: the identity provider the console's route names, reached
 		// on its own transport and verified with its own CA.
@@ -916,6 +994,51 @@ func serveWebConsole(ctx context.Context, client net.Conn, raw []byte, intent Se
 	return nil
 }
 
+// signsOutWith keeps the way to the console's sign-out for the session's end.
+func (s *webConsoleState) signsOutWith(signOut func(cookie string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.signOut = signOut
+	}
+}
+
+// webSignOut calls the console's sign-out page once, with the session's
+// cookies and no browser: the console ends its session, so a cookie that
+// leaked is worth nothing after the session here ends.
+func webSignOut(transport http.RoundTripper, target *url.URL, in accessweb.SignIn, home string) func(cookie string) {
+	u := *target
+	u.Path = in.SignOutPath
+	return func(cookie string) {
+		ctx, cancel := context.WithTimeout(context.Background(), webSignOutWait)
+		defer cancel()
+		method, body := http.MethodGet, io.Reader(http.NoBody)
+		if in.SignOutMethod == accessweb.SignOutPost {
+			method = http.MethodPost
+		}
+		req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+		if err != nil {
+			return
+		}
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("Referer", webOrigin(target)+home)
+		if method == http.MethodPost {
+			req.Header.Set("Origin", webOrigin(target))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		resp, err := transport.RoundTrip(req)
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, webPageBytes))
+		_ = resp.Body.Close()
+		if t, ok := transport.(interface{ CloseIdleConnections() }); ok {
+			t.CloseIdleConnections()
+		}
+	}
+}
+
 // webMethodAllowed is the allow-list of request methods a console session
 // relays.
 func webMethodAllowed(method string) bool {
@@ -927,46 +1050,120 @@ func webMethodAllowed(method string) bool {
 }
 
 // cookieMasks are the held console and identity-provider cookie values, in
-// the forms a console would reflect them (raw, HTML-escaped, form-encoded),
-// for masking out of what the browser receives. The caller wipes them.
-func (s *webConsoleState) cookieMasks() [][]byte {
+// the forms a console would reflect them, for keeping out of what the
+// browser receives: the value itself becomes its stand-in, and an
+// HTML-escaped or form-encoded copy (of a value with such characters)
+// becomes asterisks. The caller wipes them.
+func (s *webConsoleState) cookieMasks() []webMask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out [][]byte
+	var out []webMask
 	for _, jar := range []map[string]*secret.Buffer{s.cookies, s.idpCookies} {
 		for _, b := range jar {
 			v := b.Bytes()
 			if len(v) < webMaskMin {
 				continue
 			}
-			out = append(out, append([]byte(nil), v...))
+			out = append(out, webMask{find: append([]byte(nil), v...), put: s.standInLocked(v)})
 			if escaped := appendHTMLEscaped(make([]byte, 0, 6*len(v)), v); !bytes.Equal(escaped, v) {
-				out = append(out, escaped)
+				out = append(out, starMasks([][]byte{escaped})...)
 			}
 			if encoded := appendFormEscaped(make([]byte, 0, 3*len(v)), v); !bytes.Equal(encoded, v) {
-				out = append(out, encoded)
+				out = append(out, starMasks([][]byte{encoded})...)
 			}
 		}
 	}
 	return out
 }
 
-// maskWebHeaders replaces the literals in every response header value except
+// maskWebHeaders applies the masks to every response header value except
 // the cookies the gateway itself sets for the browser.
-func maskWebHeaders(h http.Header, literals [][]byte) {
+func maskWebHeaders(h http.Header, masks []webMask) {
 	for name, values := range h {
 		if name == "Set-Cookie" {
 			continue
 		}
 		for i, v := range values {
-			for _, l := range literals {
-				if strings.Contains(v, string(l)) {
-					v = strings.ReplaceAll(v, string(l), strings.Repeat("*", len(l)))
+			for _, m := range masks {
+				if strings.Contains(v, string(m.find)) {
+					v = strings.ReplaceAll(v, string(m.find), string(m.put))
 				}
 			}
 			values[i] = v
 		}
 	}
+}
+
+// webRestoreBytes bounds the request body the gateway reads to put held
+// values back in place of their stand-ins; a larger body goes as it is.
+const webRestoreBytes = 4 << 20
+
+// restoreHeld puts the held cookie values back where the browser sent their
+// stand-ins: in the query, in a header a console's script sets, and in a
+// form, JSON, text or multipart body. Only a value the console itself
+// printed has a stand-in the browser knows.
+func (s *webConsoleState) restoreHeld(out *http.Request) {
+	masks := s.cookieMasks()
+	defer wipeMasks(masks)
+	type pair struct{ standIn, value, form []byte }
+	var pairs []pair
+	for _, m := range masks {
+		if len(s.standInKey) == 0 || bytes.Equal(m.find, m.put) || bytes.Contains(m.put, []byte("*")) || !printableBytes(m.find) {
+			continue
+		}
+		pairs = append(pairs, pair{standIn: m.put, value: m.find, form: appendFormEscaped(make([]byte, 0, 3*len(m.find)), m.find)})
+	}
+	if len(pairs) == 0 {
+		return
+	}
+	defer func() {
+		for _, p := range pairs {
+			secret.Wipe(p.form)
+		}
+	}()
+	if q := out.URL.RawQuery; q != "" {
+		for _, p := range pairs {
+			q = strings.ReplaceAll(q, string(p.standIn), string(p.form))
+		}
+		out.URL.RawQuery = q
+	}
+	for name, values := range out.Header {
+		if name == "Cookie" {
+			continue
+		}
+		for i, v := range values {
+			for _, p := range pairs {
+				v = strings.ReplaceAll(v, string(p.standIn), string(p.value))
+			}
+			values[i] = v
+		}
+	}
+	if out.Body == nil || out.Body == http.NoBody || out.ContentLength <= 0 || out.ContentLength > webRestoreBytes || out.Header.Get("Upgrade") != "" {
+		return
+	}
+	media, _, _ := mime.ParseMediaType(out.Header.Get("Content-Type"))
+	form := media == "application/x-www-form-urlencoded"
+	isJSON := media == "application/json" || strings.HasSuffix(media, "+json")
+	if !form && !isJSON && media != "multipart/form-data" && !strings.HasPrefix(media, "text/") {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(out.Body, webRestoreBytes+1))
+	_ = out.Body.Close()
+	if err == nil {
+		for _, p := range pairs {
+			with := p.value
+			switch {
+			case form:
+				with = p.form
+			case isJSON && bytes.ContainsAny(p.value, "\"\\"):
+				continue
+			}
+			body = bytes.ReplaceAll(body, p.standIn, with)
+		}
+	}
+	out.Body = io.NopCloser(bytes.NewReader(body))
+	out.ContentLength = int64(len(body))
+	out.Header.Set("Content-Length", strconv.Itoa(len(body)))
 }
 
 // rewrite sends the browser's request to the console: the console's own
@@ -1008,6 +1205,7 @@ func (c *webConsoleClient) rewrite(r *httputil.ProxyRequest, state *webConsoleSt
 	case accessweb.SignInHeader:
 		r.Out.Header.Set(c.in.Header, authorization)
 	}
+	state.restoreHeld(r.Out)
 	// A273-O2: the response's links to the console name the browser's tunnel.
 	r.Out = withWebTunnel(r.Out, r.In.Host)
 }
@@ -1015,7 +1213,7 @@ func (c *webConsoleClient) rewrite(r *httputil.ProxyRequest, state *webConsoleSt
 // response keeps the console's cookies, keeps the browser on the tunnel
 // (redirects, header URLs and the console's origin in a text body), masks
 // the credential out of the body and records the answer.
-func (c *webConsoleClient) response(resp *http.Response, state *webConsoleState, masks [][]byte) error {
+func (c *webConsoleClient) response(resp *http.Response, state *webConsoleState, secrets [][]byte) error {
 	var browser []*http.Cookie
 	dropped := false
 	for _, cookie := range resp.Cookies() {
@@ -1073,19 +1271,22 @@ func (c *webConsoleClient) response(resp *http.Response, state *webConsoleState,
 	}
 	c.rewriteHeaderURLs(resp)
 	// The console's own session cookies are held here and never sent to the
-	// browser: a console that reflects them in a response header is masked.
-	// Bodies are not: a console legitimately prints its anti-forgery token,
-	// which is also a held cookie value, into its forms.
-	own := state.cookieMasks()
-	maskWebHeaders(resp.Header, append(slices.Clone(masks), own...))
-	wipeAll(own)
+	// browser: where a console prints one (its anti-forgery token in a form,
+	// or a page that echoes the request), the browser receives a stand-in.
+	masks := append(starMasks(secrets), state.cookieMasks()...)
+	maskWebHeaders(resp.Header, masks)
 	if resp.StatusCode == http.StatusSwitchingProtocols {
+		wipeMasks(masks[len(secrets):])
 		c.event("result", "response", status+" stream "+strings.ToLower(resp.Header.Get("Upgrade")))
 		return nil
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if len(masks) > 0 && !webBinaryMedia.MatchString(media) {
-		resp.Body = &webMaskBody{src: resp.Body, literals: masks}
+		// The body's own copies of the held values are wiped when it closes.
+		own := masks[len(secrets):]
+		resp.Body = &webMaskBody{src: resp.Body, masks: masks, done: func() { wipeMasks(own) }}
+	} else {
+		wipeMasks(masks[len(secrets):])
 	}
 	c.rewriteBodyOrigin(resp, media)
 	resp.Body = &recordedBody{ReadCloser: resp.Body, done: func(head []byte, size int) {

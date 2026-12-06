@@ -10,6 +10,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/decommission/depstate"
 	"trstctl.com/trstctl/internal/decommission/release"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func (h *caHierarchyService) fillManagedLeafReleasePreview(
@@ -23,7 +24,7 @@ func (h *caHierarchyService) fillManagedLeafReleasePreview(
 	if err != nil || review.Purpose() != purpose {
 		return fmt.Errorf("%w: release source changed during review: %v", api.ErrCAHierarchyConflict, err)
 	}
-	preview.ReleaseReview = caReleaseReview(review)
+	preview.ReleaseReview = caReleaseReview(tenantID, review)
 	preview.RequiredPermission = "issuers:write"
 	if review.Reason == depstate.ReleaseReasonRevokedUnservedHostCustody {
 		preview.Changes = []string{
@@ -60,7 +61,7 @@ func (h *caHierarchyService) enrichManagedLeafReleaseCeremony(
 		}
 		reviewed = revoked.DependencyReleasedV2
 		response.ReleaseReview = &api.CAReleaseCeremonyReview{
-			RevocationEventID: revoked.RevocationEventID, RevocationSequence: revoked.RevocationSequence,
+			RevocationEventID: revoked.RevocationEventID, RevocationSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, revoked.RevocationSequence),
 		}
 	}
 	if reviewed.TenantID != tenantID {
@@ -68,7 +69,8 @@ func (h *caHierarchyService) enrichManagedLeafReleaseCeremony(
 	}
 	review := api.CAReleaseCeremonyReview{
 		KeyID: reviewed.KeyID, CertificateID: reviewed.Dependent.ID,
-		SourceEventID: reviewed.SourceEventID, SourceSequence: reviewed.SourceSequence,
+		// C0543: positions in the shared stream are shown as per-tenant stand-ins.
+		SourceEventID: reviewed.SourceEventID, SourceSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, reviewed.SourceSequence),
 		Serial: reviewed.Serial, CertificateSHA256: reviewed.CertificateSHA256,
 		Reason: reviewed.Reason, RiskAccepted: reviewed.RiskAccepted,
 	}
@@ -84,12 +86,12 @@ func (h *caHierarchyService) enrichManagedLeafReleaseCeremony(
 	return response, nil
 }
 
-func caReleaseReview(review release.Review) *api.CAReleaseCeremonyReview {
+func caReleaseReview(tenantID string, review release.Review) *api.CAReleaseCeremonyReview {
 	notAfter := review.NotAfter
 	return &api.CAReleaseCeremonyReview{
 		KeyID: review.KeyID, CertificateID: review.CertificateID,
-		SourceEventID: review.SourceEventID, SourceSequence: review.SourceSequence,
-		RevocationEventID: review.RevocationEventID, RevocationSequence: review.RevocationSequence,
+		SourceEventID: review.SourceEventID, SourceSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, review.SourceSequence),
+		RevocationEventID: review.RevocationEventID, RevocationSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, review.RevocationSequence),
 		Serial: review.Serial, CertificateSHA256: review.CertificateSHA256,
 		Subject: review.Subject, NotAfter: &notAfter,
 		Reason: review.Reason, RiskAccepted: review.RiskAccepted,

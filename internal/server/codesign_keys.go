@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -99,24 +100,200 @@ func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, ten
 	if !time.Now().Before(leaf.NotAfter) {
 		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: the leaf certificate expired at %s", api.ErrCodeSigningChainInvalid, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
+	if err := checkCodeSigningIssuerPins(chain, s.cfg.KeyIssuerPins[codeSigningKeyIdentity(tenantID, keyID)]); err != nil {
+		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: %v", api.ErrCodeSigningChainInvalid, err)
+	}
+	fingerprint := strings.ToLower(leaf.SHA256Fingerprint)
 	attachment := codeSigningOperationID(tenantID, "certificate:"+keyID+":"+idempotencyKey)
-	if err := s.appendAndProject(ctx, tenantID, projections.EventCodeSigningCertificateAttached, attachment,
-		projections.CodeSigningCertificateAttached{
-			KeyID: keyID, ChainDER: chain, LeafFingerprint: strings.ToLower(leaf.SHA256Fingerprint),
-			NotAfter: leaf.NotAfter.UTC(), AttachedBy: principal,
-		}); err != nil {
-		return api.CodeSigningKeyCertificate{}, fmt.Errorf("codesign: record the attached chain: %w", err)
+	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
+		projections.CodeSigningKeyActionAttach, projections.EventCodeSigningCertificateAttached, attachment,
+		"attach a certificate chain to code-signing key "+keyID,
+		[]string{"leaf-sha256:" + fingerprint, "chain-sha256:" + crypto.SHA256Hex([]byte(chainPEM))})
+	if err != nil {
+		return api.CodeSigningKeyCertificate{}, err
+	}
+	if !done {
+		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCertificateAttached, attachment, approval != nil,
+			projections.CodeSigningCertificateAttached{
+				KeyID: keyID, ChainDER: chain, LeafFingerprint: fingerprint,
+				NotAfter: leaf.NotAfter.UTC(), AttachedBy: principal, Approval: approval,
+			}); err != nil {
+			return api.CodeSigningKeyCertificate{}, fmt.Errorf("codesign: record the attached chain: %w", err)
+		}
 	}
 	return s.KeyCertificate(ctx, tenantID, keyID)
+}
+
+// DetachKeyCertificate removes the chain attached to the key (C0374), so the
+// configured chain, if there is one, is served again. Under dual control it
+// consumes a single-use approval bound to the key and the leaf being removed.
+func (s *servedCodeSigningService) DetachKeyCertificate(ctx context.Context, tenantID, principal, keyID, idempotencyKey string) (api.CodeSigningKeyCertificateDetached, error) {
+	if _, err := s.codeSigningKey(tenantID, keyID); err != nil {
+		return api.CodeSigningKeyCertificateDetached{}, err
+	}
+	if s.store == nil || s.log == nil {
+		return api.CodeSigningKeyCertificateDetached{}, errors.New("codesign: detaching a chain needs the store and the event log")
+	}
+	configured := len(s.cfg.KeyCertificates[codeSigningKeyIdentity(tenantID, keyID)]) != 0
+	detachment := codeSigningOperationID(tenantID, "certificate-detach:"+keyID+":"+idempotencyKey)
+	attached, err := s.store.GetCodeSigningKeyCertificate(ctx, tenantID, keyID)
+	if store.IsNotFound(err) {
+		return api.CodeSigningKeyCertificateDetached{}, api.ErrNoCodeSigningKeyCertificate
+	}
+	if err != nil {
+		return api.CodeSigningKeyCertificateDetached{}, err
+	}
+	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
+		projections.CodeSigningKeyActionDetach, projections.EventCodeSigningCertificateDetached, detachment,
+		"remove the certificate chain attached to code-signing key "+keyID,
+		[]string{"leaf-sha256:" + attached.LeafFingerprint})
+	if err != nil {
+		return api.CodeSigningKeyCertificateDetached{}, err
+	}
+	if !done {
+		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCertificateDetached, detachment, approval != nil,
+			projections.CodeSigningCertificateDetached{
+				KeyID: keyID, LeafFingerprint: attached.LeafFingerprint, DetachedBy: principal, Approval: approval,
+			}); err != nil {
+			return api.CodeSigningKeyCertificateDetached{}, fmt.Errorf("codesign: record the detached chain: %w", err)
+		}
+	}
+	return api.CodeSigningKeyCertificateDetached{KeyID: keyID, LeafFingerprint: attached.LeafFingerprint, ConfiguredChainServed: configured}, nil
+}
+
+// KeyAdminApprovalEnforced reports whether the certificate request, attach
+// and detach of a key consume an exact single-use approval here (C0374).
+func (s *servedCodeSigningService) KeyAdminApprovalEnforced() bool {
+	gate, ok := s.cfg.Gate.(codeSigningExactApprovalGate)
+	return ok && gate.CodeSigningApprovalRequired()
+}
+
+// codeSigningKeyAdminResourceID names one key-administration command for its
+// approval: the key, the action, what it acts on and the caller's idempotency
+// key. A second command needs a second approval.
+func codeSigningKeyAdminResourceID(tenantID, keyID, action, idempotencyKey string, binding []string) string {
+	return "codesign:" + crypto.SHA256Hex([]byte("trstctl:codesign-key-admin:v1\x00"+keyID+"\x00"+action+"\x00"+
+		strings.Join(binding, "\x00")+"\x00"+store.CodeSigningIdempotencyKeyDigest(tenantID, idempotencyKey)))
+}
+
+// authorizeKeyAdmin asks for the single-use approval of one key-administration
+// command when dual control is on (C0374). It returns the approval to embed in
+// the command's event. done reports that this same command already consumed
+// its approval in an earlier attempt, so nothing more is recorded.
+func (s *servedCodeSigningService) authorizeKeyAdmin(ctx context.Context, tenantID, principal, keyID, idempotencyKey, action, eventType, operationID, reason string, binding []string) (*store.OperationApprovalUse, bool, error) {
+	gate, ok := s.cfg.Gate.(codeSigningExactApprovalGate)
+	if !ok || !gate.CodeSigningApprovalRequired() {
+		return nil, false, nil
+	}
+	resourceID := codeSigningKeyAdminResourceID(tenantID, keyID, action, idempotencyKey, binding)
+	intent := api.ApprovalIntent{
+		TenantID: tenantID, ResourceKind: projections.CodeSigningKeyAdminApprovalKind, ResourceID: resourceID,
+		ResourceName: keyID, Action: action, Requester: principal, Reason: reason,
+		EvidenceRefs: append([]string{"key:" + keyID}, binding...),
+	}
+	authority, approved, why := gate.AuthorizeApproval(ctx, intent)
+	if authority.Failure != nil {
+		return nil, false, authority.Failure
+	}
+	if authority.RequestID == "" || authority.IntentDigest == "" ||
+		authority.Requester != principal || authority.ResourceKind != intent.ResourceKind ||
+		authority.ResourceID != resourceID || authority.Action != action ||
+		authority.FromState != "" || authority.ToState != "" || authority.TargetVersion != 0 || authority.RequiredApprovals <= 0 {
+		return nil, false, store.ErrApprovalDrifted
+	}
+	if !approved {
+		if authority.Disposition == api.ApprovalDispositionConsumed {
+			request, err := s.store.GetOperationApproval(ctx, tenantID, authority.RequestID)
+			if err != nil {
+				return nil, false, err
+			}
+			if request.ConsumedEventID == codeSigningApprovedEventID(tenantID, eventType+"\x00"+operationID) {
+				return nil, true, nil
+			}
+		}
+		if why == "" {
+			why = "this exact code-signing key change awaits a second member's approval"
+		}
+		return nil, false, fmt.Errorf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s",
+			resourceID, authority.RequestID, authority.IntentDigest, why)
+	}
+	return &store.OperationApprovalUse{
+		RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
+		Requester: authority.Requester, ResourceKind: authority.ResourceKind,
+		ResourceID: authority.ResourceID, Action: authority.Action,
+		RequiredApprovals: authority.RequiredApprovals,
+		Reason:            authority.Reason, EvidenceRefs: append([]string(nil), authority.EvidenceRefs...),
+	}, false, nil
+}
+
+// appendKeyAdminEvent records one key-administration event. An event that
+// consumes an approval takes a UUID identity, which the approval store keeps
+// beside the consumed approval.
+func (s *servedCodeSigningService) appendKeyAdminEvent(ctx context.Context, tenantID, eventType, operationID string, approved bool, payload any) error {
+	if !approved {
+		return s.appendAndProject(ctx, tenantID, eventType, operationID, payload)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	candidate := events.Event{ID: codeSigningApprovedEventID(tenantID, eventType+"\x00"+operationID), Type: eventType, TenantID: tenantID, Data: data}
+	if actor, ok := events.ActorFromContext(ctx); ok {
+		candidate.Actor = &actor
+	}
+	event, err := s.log.Append(ctx, candidate)
+	if err != nil {
+		return err
+	}
+	return projections.New(s.store).Apply(ctx, event)
+}
+
+// checkCodeSigningIssuerPins holds an attached chain to the key's issuer
+// allow-list (code_signing.keys[].allowed_issuer_sha256): with a list set, a
+// certificate above the leaf must be one of the pinned CA certificates. The
+// chain's links are already verified, so the leaf then descends from it.
+func checkCodeSigningIssuerPins(chain [][]byte, pins []string) error {
+	if len(pins) == 0 {
+		return nil
+	}
+	for _, der := range chain[1:] {
+		fingerprint := crypto.SHA256Hex(der)
+		for _, pin := range pins {
+			if strings.EqualFold(strings.TrimSpace(pin), fingerprint) {
+				return nil
+			}
+		}
+	}
+	return errors.New("the chain holds none of the issuing CA certificates this key allows (allowed_issuer_sha256)")
 }
 
 // KeyCSR returns a PKCS #10 request for the key, signed inside the signer,
 // asking for the codeSigning extended key usage. The use of the key is recorded
 // (codesign.csr_signed) before the request is returned.
-func (s *servedCodeSigningService) KeyCSR(ctx context.Context, tenantID, principal, keyID string, req api.CodeSigningKeyCSRRequest) ([]byte, error) {
+func (s *servedCodeSigningService) KeyCSR(ctx context.Context, tenantID, principal, keyID string, req api.CodeSigningKeyCSRRequest, idempotencyKey string) ([]byte, error) {
 	signer, err := s.codeSigningKey(tenantID, keyID)
 	if err != nil {
 		return nil, err
+	}
+	// C0374: under dual control one approval covers one request for one
+	// subject. It is consumed before the key signs.
+	subject := crypto.SHA256Hex([]byte(strings.TrimSpace(req.CommonName)))
+	request := codeSigningOperationID(tenantID, "csr:"+keyID+":"+idempotencyKey)
+	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
+		projections.CodeSigningKeyActionCSR, projections.EventCodeSigningCSRAuthorized, request,
+		"sign a certificate request with code-signing key "+keyID+" for "+strings.TrimSpace(req.CommonName),
+		[]string{"common-name-sha256:" + subject})
+	if err != nil {
+		return nil, err
+	}
+	if approval != nil && !done {
+		if s.store == nil || s.log == nil {
+			return nil, errors.New("codesign: an approved certificate request needs the store and the event log")
+		}
+		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCSRAuthorized, request, true,
+			projections.CodeSigningCSRAuthorized{KeyID: keyID, SubjectSHA256: subject, RequestedBy: principal, Approval: *approval}); err != nil {
+			return nil, fmt.Errorf("codesign: record the approved certificate request: %w", err)
+		}
 	}
 	csrDER, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{
 		CommonName: strings.TrimSpace(req.CommonName), RequestedEKUs: []string{"codeSigning"},

@@ -158,6 +158,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/attestation-challenges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get a short-lived challenge for a TPM quote, for privileged session requests, without writing state */
+        post: operations["issueAccessAttestationChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/authority": {
         parameters: {
             query?: never;
@@ -4046,7 +4063,8 @@ export interface paths {
         /** Attach or rotate a managed code-signing key's certificate chain (leaf first), checked against the key; signing tools get it at once, without a restart */
         put: operations["attachCodeSigningKeyCertificate"];
         post?: never;
-        delete?: never;
+        /** Remove the certificate chain attached to a managed code-signing key; the chain configured beside the key, if any, is served again */
+        delete: operations["detachCodeSigningKeyCertificate"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5503,6 +5521,23 @@ export interface paths {
         put?: never;
         /** Review one exact short-TTL API key without minting or storing a bearer */
         post: operations["previewEphemeralAPIKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ephemeral/attestation-challenges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get a short-lived challenge for a TPM quote, for ephemeral credential requests, without writing state */
+        post: operations["issueEphemeralAttestationChallenge"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12330,6 +12365,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workloads/attestation-challenges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state */
+        post: operations["issueAttestationChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workloads/attested-issuance": {
         parameters: {
             query?: never;
@@ -14584,7 +14636,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -14598,7 +14650,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -14872,6 +14924,24 @@ export interface components {
             subject: string;
             /** Format: date-time */
             verified_at: string;
+        };
+        AttestationChallenge: {
+            /**
+             * Format: byte
+             * @description Base64 challenge. Pass SHA-256("trstctl-tpm-quote-v1" || 0x00 || big-endian uint32 length of the challenge || challenge || binding) to TPM2_Quote as qualifyingData, and send the challenge back in the quote envelope's challenge field. The binding is the DER SubjectPublicKeyInfo of the public key the credential is requested for; for an SSH user certificate it is the public key line as sent; for a privileged session, which has no key, it is "trstctl-pam-requester-v1" || 0x00 || the requesting subject.
+             */
+            challenge: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @enum {string} */
+            method: "tpm";
+        };
+        AttestationChallengeRequest: {
+            /**
+             * @description The attestation method the challenge is for. Only tpm has a challenge step.
+             * @enum {string}
+             */
+            method: "tpm";
         };
         AttestedSVID: {
             attestation: components["schemas"]["Attestation"];
@@ -17475,6 +17545,11 @@ export interface components {
         };
         CodeSigningKeyCertificateAttach: {
             chain_pem: string;
+        };
+        CodeSigningKeyCertificateDetached: {
+            configured_chain_served: boolean;
+            key_id: string;
+            leaf_fingerprint: string;
         };
         CodeSigningKeylessRequest: {
             artifact_type: string;
@@ -25785,6 +25860,13 @@ export interface components {
             mode: "form" | "sso" | "header" | "basic";
             /** @description form, sso: the password field's name (sso: on the identity provider's form) */
             password_field?: string;
+            /**
+             * @description how the sign-out page is called; none: get
+             * @enum {string}
+             */
+            sign_out_method?: "get" | "post";
+            /** @description form, sso: the console's sign-out page (a path under the console's own); the gateway calls it with the session's cookies when the session ends */
+            sign_out_path?: string;
             /** @description form, sso: the username field's name (sso: on the identity provider's form) */
             username_field?: string;
         };
@@ -26139,7 +26221,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+            action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
             approval_count: number;
             /** Format: date-time */
             created_at: string;
@@ -30930,6 +31012,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issueAccessAttestationChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttestationChallengeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttestationChallenge"];
+                };
             };
             /** @description client error */
             "4XX": {
@@ -42391,6 +42515,50 @@ export interface operations {
             };
         };
     };
+    detachCodeSigningKeyCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Code-signing key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSigningKeyCertificateDetached"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createCodeSigningKeyCSR: {
         parameters: {
             query?: never;
@@ -46572,6 +46740,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EphemeralAPIKeyPreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issueEphemeralAttestationChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttestationChallengeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttestationChallenge"];
                 };
             };
             /** @description client error */
@@ -66734,6 +66944,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransitVerify"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issueAttestationChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttestationChallengeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttestationChallenge"];
                 };
             };
             /** @description client error */

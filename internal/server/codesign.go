@@ -64,6 +64,10 @@ type CodeSigningConfig struct {
 	// KeyCertificates holds each key's configured certificate chain (DER, leaf
 	// first), keyed by codeSigningKeyIdentity (P9).
 	KeyCertificates map[string][][]byte
+	// KeyIssuerPins holds each key's issuer allow-list: SHA-256 fingerprints of
+	// the CA certificates an attached chain may come from (C0374), keyed by
+	// codeSigningKeyIdentity. No entry allows any issuer.
+	KeyIssuerPins map[string][]string
 }
 
 func (c CodeSigningConfig) enabled() bool {

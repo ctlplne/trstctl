@@ -1167,6 +1167,8 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	563: true, // TestMigrationDataContentBackfills/0563_attester_trust_commands_start_without_tombstone
 	562: true, // TestMigrationDataContentBackfills/0562_provider_breakglass_grants_start_without_recorded_policy
 	569: true, // TestMigrationDataContentBackfills/0569_existing_tenants_keep_unkeyed_privacy_references
+	571: true, // TestMigrationDataContentBackfills/0571_usage_windows_start_without_replica
+	574: true, // TestMigrationDataContentBackfills/0574_federation_peers_start_without_tenant_holds
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
@@ -2617,6 +2619,8 @@ func TestMigrationDataContentBackfills(t *testing.T) {
 	t.Run("0563_attester_trust_commands_start_without_tombstone", testMigration0563AttesterTrustCommandsStartWithoutTombstone)
 	t.Run("0562_provider_breakglass_grants_start_without_recorded_policy", testMigration0562ProviderBreakglassGrantsStartWithoutRecordedPolicy)
 	t.Run("0569_existing_tenants_keep_unkeyed_privacy_references", testMigration0569ExistingTenantsKeepUnkeyedPrivacyReferences)
+	t.Run("0571_usage_windows_start_without_replica", testMigration0571UsageWindowsStartWithoutReplica)
+	t.Run("0574_federation_peers_start_without_tenant_holds", testMigration0574FederationPeersStartWithoutTenantHolds)
 	t.Run("0500_api_token_minter_starts_unattributed", testMigration0500APITokenMinterStartsUnattributed)
 	t.Run("0286_ca_release_schema_preserves_v2", testMigration0286RetainsCACeremonyEffectSchema)
 	t.Run("0283_ca_signer_claims_existing_authorities", testMigration0283ClaimsExistingCASignerHandles)
@@ -4227,6 +4231,115 @@ func testMigration0560BrowserSessionSAMLSessionIndexStartsEmpty(t *testing.T) {
 				t.Fatalf("0560 invented SAML session indexes: rows=%d want=%d empty=%t", rows, want, empty)
 			}
 		})
+}
+
+func testMigration0571UsageWindowsStartWithoutReplica(t *testing.T) {
+	const stable = `SELECT tenant_id::text, kind, credential_id, source, action, window_start::text,
+		max_count::text, event_sequence::text FROM credential_usage_windows ORDER BY 1, 3, 4, 5, 6`
+	runPopulatedDefaultMigrationHarness(t, 571, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO credential_usage_windows
+					(tenant_id, kind, credential_id, source, action, window_start, max_count, event_sequence)
+					VALUES ($1,'api_token',$2,'10.0.0.0/24','secret_read','2026-12-01T00:00:00Z'::timestamptz,8,$3)`,
+					tenantID, fmt.Sprintf("pre-0571-%d", i), i+1); err != nil {
+					t.Fatalf("seed pre-0571 usage window for %s: %v", tenantID, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(replica = '')
+				FROM credential_usage_windows WHERE tenant_id IN ($1,$2)`, tenantA, tenantB).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !empty {
+				t.Fatalf("0571 invented replicas: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+func testMigration0574FederationPeersStartWithoutTenantHolds(t *testing.T) {
+	const stable = `SELECT peer_id, source_seq::text, updated_at::text FROM federation_peer_checkpoints ORDER BY 1`
+	runPopulatedDefaultMigrationHarness(t, 574, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for i, peer := range []string{"pre-0574-east", "pre-0574-west"} {
+				if _, err := pool.Exec(ctx, `INSERT INTO federation_peer_checkpoints (peer_id, source_seq, updated_at)
+					VALUES ($1, $2, '2026-12-01T00:00:00Z'::timestamptz)`, peer, 40+i); err != nil {
+					t.Fatalf("seed pre-0574 peer cursor %s: %v", peer, err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var rows int
+			var empty bool
+			if err := pool.QueryRow(ctx, `SELECT count(*), bool_and(tenant_holds = '{}'::jsonb)
+				FROM federation_peer_checkpoints`).Scan(&rows, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if rows != want || !empty {
+				t.Fatalf("0574 invented tenant holds: rows=%d want=%d empty=%t", rows, want, empty)
+			}
+		})
+}
+
+// TestMigration0573AttachesTheReplicaKeyToPopulatedUsageWindows proves the
+// C0079 upgrade on a populated table: the online index build (0572) and the
+// catalog-only primary-key attach (0573) leave every recorded window as it
+// was, and afterwards a second replica's count for the same hour is a second
+// row while the same replica's is still refused.
+func TestMigration0573AttachesTheReplicaKeyToPopulatedUsageWindows(t *testing.T) {
+	ctx := context.Background()
+	prefix, onlineIndex := splitMigrationsAtVersion(t, 572)
+	if onlineIndex.name != "0572_usage_window_replica_key_index_no_transaction.sql" || !onlineIndex.noTx {
+		t.Fatalf("migration 0572 classification = name:%q no_tx:%t", onlineIndex.name, onlineIndex.noTx)
+	}
+	var attach migrationFile
+	for _, migration := range orderedMigrationFiles(t) {
+		if migration.version == 573 {
+			attach = migration
+			break
+		}
+	}
+	if attach.name != "0573_usage_window_replica_primary_key_attach.sql" || attach.noTx {
+		t.Fatalf("migration 0573 classification = name:%q no_tx:%t", attach.name, attach.noTx)
+	}
+	pool, err := pgxpool.New(ctx, createFreshMigrationDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	applyMigrationFiles(t, ctx, pool, prefix)
+	oldKey := []string{"tenant_id", "kind", "credential_id", "source", "action", "window_start"}
+	assertPrimaryKeyColumns(t, ctx, pool, "credential_usage_windows", oldKey)
+
+	const insert = `INSERT INTO credential_usage_windows
+		(tenant_id, kind, credential_id, source, action, window_start, max_count, event_sequence, replica)
+		VALUES ($1,'api_token',$2,'10.0.0.0/24','secret_read','2026-12-01T00:00:00Z'::timestamptz,8,$3,$4)`
+	for i, tenantID := range []string{tenantA, tenantB} {
+		if _, err := pool.Exec(ctx, insert, tenantID, fmt.Sprintf("pre-0573-%d", i), i+1, ""); err != nil {
+			t.Fatalf("seed pre-0573 usage window for %s: %v", tenantID, err)
+		}
+	}
+	const stable = `SELECT tenant_id::text, kind, credential_id, source, action, window_start::text,
+		max_count::text, event_sequence::text, replica FROM credential_usage_windows ORDER BY 1, 3, 4, 5, 6, 9`
+	beforeCount, beforeChecksum := checksumQuery(t, ctx, pool, stable)
+
+	applyMigrationFiles(t, ctx, pool, []migrationFile{onlineIndex, attach})
+	assertPrimaryKeyColumns(t, ctx, pool, "credential_usage_windows", append(oldKey, "replica"))
+	assertIndexReady(t, ctx, pool, "credential_usage_windows_pkey")
+	afterCount, afterChecksum := checksumQuery(t, ctx, pool, stable)
+	if beforeCount != 2 || beforeCount != afterCount || beforeChecksum != afterChecksum {
+		t.Fatalf("0572/0573 disturbed usage windows: before=%d/%s after=%d/%s",
+			beforeCount, beforeChecksum, afterCount, afterChecksum)
+	}
+	if _, err := pool.Exec(ctx, insert, tenantA, "pre-0573-0", 99, "replica-b"); err != nil {
+		t.Fatalf("a second replica's count for the same hour was refused: %v", err)
+	}
+	if _, err := pool.Exec(ctx, insert, tenantA, "pre-0573-0", 100, "replica-b"); err == nil {
+		t.Fatal("the same replica recorded the same hour twice")
+	}
 }
 
 func testMigration0561WorkloadAttesterMaxAgeStartsUnlimited(t *testing.T) {

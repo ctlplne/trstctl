@@ -33,6 +33,7 @@ import (
 	decstore "trstctl.com/trstctl/internal/decommission/store"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // ChecklistSource answers the retirement checklist from the tenant-scoped VDEC
@@ -515,6 +516,8 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 				opErr = err
 				return 0, nil, err
 			}
+			// The ledger position is a place in the stream every tenant shares.
+			receipt.LedgerPosition = tenantview.Mask(tenantID, tenantview.StreamPosition, receipt.LedgerPosition)
 			return http.StatusAccepted, receipt, nil
 		})
 	}

@@ -466,6 +466,11 @@ func approvalRecordPermission(resourceKind, action string) (authz.Permission, bo
 	case "ephemeral":
 		return authz.CertsIssue, action == "issue"
 	case "code_signing":
+		// C0374: a key's certificate request, chain attach and chain removal
+		// are reviewed by those who may approve key operations.
+		if action == "csr" || action == "attach_certificate" || action == "detach_certificate" {
+			return authz.KeysApprove, true
+		}
 		return authz.CertsIssue, action == "sign"
 	case "ssh_trust_rollout":
 		return authz.CertsIssue, action == "apply"

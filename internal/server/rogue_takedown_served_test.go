@@ -87,7 +87,7 @@ func TestServedRogueTakedownQueuesApplianceObjectRemoval(t *testing.T) {
 	}
 
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindConnectorTakedown}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != receipt.OutboxID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, receipt.OutboxID) {
 		t.Fatalf("relay claim = %+v err=%v", claimed, err)
 	}
 	job := claimed.Jobs[0]
@@ -107,7 +107,7 @@ func TestServedRogueTakedownQueuesApplianceObjectRemoval(t *testing.T) {
 	if err != nil || !res.Accepted {
 		t.Fatalf("report = %+v err=%v", res, err)
 	}
-	final, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, receipt.OutboxID)
+	final, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, rawOutboxID(t, h.tenant, receipt.OutboxID))
 	if err != nil || final.Status != "taken_down" {
 		t.Fatalf("final receipt = %+v err=%v", final, err)
 	}

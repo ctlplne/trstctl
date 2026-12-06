@@ -104,7 +104,7 @@ func TestCR057ServedCMPExternalAnchorNeedsCurrentIssuerCRL(t *testing.T) {
 	sp := &servedProtocols{}
 	cfg := config.Protocols{CMP: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
 		CMPClientTrustAnchorFile: writeCMPAnchorPEM(t, caDER)}
-	if err := h.srv.buildServedCMP(cfg, servedTestTenant, h.srv.newProtocolIssuer(), h.srv.protoRACertDER, h.srv.protoRAKeyPKCS8, nil, sp); err != nil {
+	if err := h.srv.buildServedCMP(cfg, servedTestTenant, h.srv.newProtocolIssuer(), nil, sp); err != nil {
 		t.Fatal(err)
 	}
 	missingCRL := tenantCtxHandler(sp.cmp, func(ctx context.Context) context.Context { return cmp.WithTenant(ctx, sp.cmpTenant) })

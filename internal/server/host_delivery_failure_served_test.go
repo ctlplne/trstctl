@@ -42,7 +42,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 			t.Fatalf("identity failure evidence: HTTP%d body=%s", code, body)
 		}
 		for _, item := range page.Items {
-			if item["outbox_id"] == float64(job.JobID) {
+			if item["outbox_id"] == float64(shownOutboxID(h.tenant, job.JobID)) {
 				return item
 			}
 		}
@@ -51,7 +51,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 	}
 	first := read(1)
 	if first["status"] != "failed" || first["attempts"] != float64(1) || first["identity_id"] != identityID ||
-		first["outbox_id"] != float64(job.JobID) || first["fingerprint"] != "" ||
+		first["outbox_id"] != float64(shownOutboxID(h.tenant, job.JobID)) || first["fingerprint"] != "" ||
 		!strings.Contains(first["detail"].(string), detail) || first["rollback_ref"] != "" {
 		t.Fatalf("failure was hidden or claimed delivery: %+v", first)
 	}

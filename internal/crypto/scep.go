@@ -168,20 +168,38 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 }
 
 // BuildSCEPSuccess builds a SCEP CertRep pkiMessage carrying the issued certificate: a
-// CA-signed CMS SignedData whose encrypted content (enveloped to the original requester)
+// signed CMS SignedData whose encrypted content (enveloped to the original requester)
 // is the issued cert as a degenerate certs-only PKCS#7, echoing the request's transaction
 // id and (as recipientNonce) its sender nonce. caCertDER/caKeyPKCS8 sign the reply.
 func BuildSCEPSuccess(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *SCEPRequest) ([]byte, error) {
-	if req == nil || req.signerCert == nil {
-		return nil, errors.New("scep: cannot build a reply without the requester certificate")
-	}
 	caKey, err := rsaKeyFromPKCS8(caKeyPKCS8)
 	if err != nil {
 		return nil, err
 	}
-	caCert, err := x509.ParseCertificate(caCertDER)
+	return buildSCEPSuccess(issuedCertDER, caCertDER, caKey, req)
+}
+
+// BuildSCEPSuccessWithSigner is BuildSCEPSuccess for a reply-signing key that
+// is not in this process: signer holds it (in production, the isolated signer)
+// and signerCertDER is its certificate (C0153, C0156).
+func BuildSCEPSuccessWithSigner(issuedCertDER, signerCertDER []byte, signer DigestSigner, req *SCEPRequest) ([]byte, error) {
+	if signer == nil {
+		return nil, errors.New("scep: a reply signer is required")
+	}
+	adapter, err := newX509Signer(signer)
 	if err != nil {
-		return nil, fmt.Errorf("scep: parse CA cert: %w", err)
+		return nil, fmt.Errorf("scep: reply signer: %w", err)
+	}
+	return buildSCEPSuccess(issuedCertDER, signerCertDER, adapter, req)
+}
+
+func buildSCEPSuccess(issuedCertDER, signerCertDER []byte, key stdcrypto.Signer, req *SCEPRequest) ([]byte, error) {
+	if req == nil || req.signerCert == nil {
+		return nil, errors.New("scep: cannot build a reply without the requester certificate")
+	}
+	caCert, err := x509.ParseCertificate(signerCertDER)
+	if err != nil {
+		return nil, fmt.Errorf("scep: parse reply signer cert: %w", err)
 	}
 
 	degenerate, err := pkcs7.DegenerateCertificate(issuedCertDER)
@@ -197,6 +215,9 @@ func BuildSCEPSuccess(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *SCEPRequ
 	if err != nil {
 		return nil, fmt.Errorf("scep: new reply SignedData: %w", err)
 	}
+	// The library's default digest is SHA-1; replies are signed with SHA-256,
+	// which GetCACaps advertises.
+	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
 	caNonce, err := RandomBytes(16)
 	if err != nil {
 		return nil, err
@@ -208,7 +229,7 @@ func BuildSCEPSuccess(issuedCertDER, caCertDER, caKeyPKCS8 []byte, req *SCEPRequ
 		{Type: oidSCEPSenderNonce, Value: caNonce},
 		{Type: oidSCEPRecipientNonce, Value: req.SenderNonce},
 	}
-	if err := sd.AddSigner(caCert, caKey, pkcs7.SignerInfoConfig{ExtraSignedAttributes: attrs}); err != nil {
+	if err := sd.AddSigner(caCert, key, pkcs7.SignerInfoConfig{ExtraSignedAttributes: attrs}); err != nil {
 		return nil, fmt.Errorf("scep: sign reply: %w", err)
 	}
 	return sd.Finish()

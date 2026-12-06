@@ -118,6 +118,17 @@ type IssuanceBindingRecorder interface {
 	RecordIssuanceBinding(ctx context.Context, b IssuanceBinding) error
 }
 
+// IssuanceReserver is the optional seam a recorder offers to write an
+// issuance down before the signer mints (C0278, C0279). The precondition
+// refuses to reach the signer when a reservation cannot be written.
+type IssuanceReserver interface {
+	// ReserveIssuance records the issuance and the digest of the request the
+	// signer is about to verify. The same issuance with the same digest is
+	// accepted again (a retry); the same issuance with another digest is
+	// refused.
+	ReserveIssuance(ctx context.Context, tenantID, issuanceID, subjectID string, requestDigest []byte) error
+}
+
 // SubHourCeiling derives the credential lifetime for a chain-bound issuance: the MINIMUM
 // of (a) the tightest remaining validity along the chain relative to now, (b) an
 // explicit requested TTL when positive, and (c) the hard sub-hour ceiling. The result is

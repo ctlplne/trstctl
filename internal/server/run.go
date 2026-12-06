@@ -463,7 +463,40 @@ func (r runSigner) Close() {
 	}
 }
 
-func openRunSigner(ctx context.Context, cfg *config.Config) (runSigner, error) {
+// liveSignerProbe bounds the check for a signer already serving a socket.
+const liveSignerProbe = 2 * time.Second
+
+// liveSignerOnSocket reports whether a signer is already answering on the
+// configured child-signer socket: the running control plane's own child. A
+// socket file nobody listens on (left by a dead child) is not live.
+func liveSignerOnSocket(ctx context.Context, socket string) bool {
+	if socket == "" {
+		return false
+	}
+	if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	client, err := signing.DialReady(ctx, socket, liveSignerProbe)
+	if err != nil {
+		return false
+	}
+	_ = client.Close()
+	return true
+}
+
+// openRunSigner starts or connects to the isolated signer.
+//
+// attachLive is for the admin commands (token create, backup, restore), which
+// an operator runs beside a live control plane. Starting a child signer
+// replaces whatever is at signer.socket: with attachLive false such a command
+// would unlink the running control plane's signer socket, bind its own, and
+// take it away again on exit, leaving the control plane unable to reach its
+// signer on the next connection. With attachLive true the command uses the
+// signer that is already serving (same key store, same account) and starts a
+// child only when none answers. The control plane itself passes false: it
+// owns the socket, and a signer left behind by a crashed predecessor must not
+// stop it from starting.
+func openRunSigner(ctx context.Context, cfg *config.Config, attachLive bool) (runSigner, error) {
 	out := runSigner{}
 	var signerErr error
 	switch cfg.Signer.Mode {
@@ -471,6 +504,11 @@ func openRunSigner(ctx context.Context, cfg *config.Config) (runSigner, error) {
 		out.topology = "external"
 		out.signer, out.close, signerErr = connectExternalSigner(ctx, cfg.Signer)
 	default:
+		if attachLive && liveSignerOnSocket(ctx, cfg.Signer.Socket) {
+			out.topology = "attached"
+			out.signer, out.close, signerErr = connectExternalSigner(ctx, cfg.Signer)
+			break
+		}
 		out.topology = "child"
 		out.signer, out.close, signerErr = startChildSigner(ctx, cfg)
 	}
@@ -497,6 +535,17 @@ func openRunSigner(ctx context.Context, cfg *config.Config) (runSigner, error) {
 // Operators must expose that file to trstctl-signer and use its
 // --legacy-audit-key migration flag (AUD-63 / AN-4).
 func openAuditSigningRuntime(ctx context.Context, cfg *config.Config) (runSigner, *jose.SigningKey, error) {
+	return openAuditSigningRuntimeFor(ctx, cfg, false)
+}
+
+// openAdminAuditSigningRuntime is openAuditSigningRuntime for an admin command:
+// it uses the running control plane's signer when one is serving (see
+// openRunSigner).
+func openAdminAuditSigningRuntime(ctx context.Context, cfg *config.Config) (runSigner, *jose.SigningKey, error) {
+	return openAuditSigningRuntimeFor(ctx, cfg, true)
+}
+
+func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachLive bool) (runSigner, *jose.SigningKey, error) {
 	if cfg.Signer.Mode == config.SignerExternal && cfg.Audit.SigningKeyFile != "" {
 		if _, err := os.Lstat(cfg.Audit.SigningKeyFile); err == nil {
 			return runSigner{}, nil, fmt.Errorf(
@@ -507,7 +556,7 @@ func openAuditSigningRuntime(ctx context.Context, cfg *config.Config) (runSigner
 			return runSigner{}, nil, fmt.Errorf("audit signing key: inspect legacy PEM path: %w", err)
 		}
 	}
-	runtime, err := openRunSigner(ctx, cfg)
+	runtime, err := openRunSigner(ctx, cfg, attachLive)
 	if err != nil {
 		return runSigner{}, nil, err
 	}
@@ -1150,6 +1199,8 @@ func newRunTenantCustodyCore(
 	// rebuild, restore) builds this core first, so the reference keys are
 	// attached here (N0220).
 	attachPrivacyRefKeys(st, keyring)
+	attachTenantViewKey(keyring)
+	attachAttestationChallengeKey(keyring)
 	return &runTenantCustodyCore{protector: protector, migrator: migrator,
 		registry: registry, access: access, keyring: keyring}, nil
 }
@@ -1948,6 +1999,10 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	acmeEmailW := startRuntimeWorker(ctx, srv.RunACMEEmailIntake) // P15: RFC 8823 replies over SMTP
 	// M1: every replica records the API-token uses it served.
 	usageW := startRuntimeWorker(ctx, srv.RunCredentialUsageRecorder)
+	// C0153/C0156: every replica keeps the SCEP/CMP RA identity fresh: it
+	// replaces certificates that are due or revoked, and picks up an identity
+	// another replica issued, without a restart.
+	protocolRAW := startRuntimeWorker(ctx, srv.RunProtocolRARotation)
 	logMountedSurfaces(srv, logger)
 	return func() {
 		stopLeader()
@@ -1961,6 +2016,7 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		kmipW.Stop()
 		acmeEmailW.Stop()
 		usageW.Stop()
+		protocolRAW.Stop()
 	}, runtimeFailure, nil
 }
 

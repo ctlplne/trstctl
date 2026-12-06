@@ -194,6 +194,59 @@ func (r *Recorder) RecordIssuanceBinding(ctx context.Context, b delegation.Issua
 	return nil
 }
 
+// ReserveIssuance appends agent.issuance.reserved under the issuance's one
+// reservation ID before the signer is asked to mint. The append is the durable
+// step: if the worker stops between the signer's mint and the record, the log
+// still names the issuance and what the signer was given, and a later
+// agent.issuance.recorded for the same issuance closes it. A deployment with
+// no event log has nowhere to keep a reservation and proceeds as before.
+func (r *Recorder) ReserveIssuance(ctx context.Context, tenantID, issuanceID, subjectID string, requestDigest []byte) error {
+	if r == nil || r.core == nil {
+		return delegation.ErrNoBindingStore
+	}
+	if tenantID == "" || issuanceID == "" || len(requestDigest) == 0 {
+		return fmt.Errorf("brokerstore: ReserveIssuance requires a tenant, an issuance and a request digest")
+	}
+	if r.log == nil {
+		return nil
+	}
+	id := delegation.IssuanceReservationEventID(tenantID, issuanceID)
+	same := func(prior eventspec.Event) error {
+		decoded, err := delegation.Decode(prior)
+		if err != nil {
+			return fmt.Errorf("brokerstore: read issuance reservation: %w", err)
+		}
+		reserved, ok := decoded.(delegation.IssuanceReservedV1)
+		if !ok || prior.TenantID != tenantID || reserved.IssuanceID != issuanceID || reserved.SubjectID != subjectID ||
+			!bytes.Equal(reserved.RequestDigest, requestDigest) {
+			return fmt.Errorf("brokerstore: issuance is already reserved for a different request")
+		}
+		return nil
+	}
+	if prior, found, err := r.log.EventByID(ctx, id); err != nil {
+		return fmt.Errorf("brokerstore: read issuance reservation: %w", err)
+	} else if found {
+		return same(prior)
+	}
+	ev, err := delegation.Encode(delegation.IssuanceReservedV1{
+		TenantID: tenantID, IssuanceID: issuanceID, SubjectID: subjectID,
+		RequestDigest: append([]byte(nil), requestDigest...), ReservedAt: r.clock().Unix(),
+	})
+	if err != nil {
+		return err
+	}
+	ev.ID = id
+	if _, err := r.log.Append(ctx, ev); err != nil {
+		return fmt.Errorf("brokerstore: append issuance reservation: %w", err)
+	}
+	// Two workers may have raced: whichever reservation the log kept decides.
+	kept, found, err := r.log.EventByID(ctx, id)
+	if err != nil || !found {
+		return fmt.Errorf("brokerstore: issuance reservation was not kept: %v", err)
+	}
+	return same(kept)
+}
+
 // RecordRefusal persists a signed refusal artifact durably and appends the
 // agent.refusal.recorded fact (INV-A1's signed-refusal substrate). Before this
 // existed the gate minted the artifact and the only production consumer threw it

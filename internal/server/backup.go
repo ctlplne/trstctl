@@ -260,7 +260,7 @@ func RunBackup(ctx context.Context, cfg *config.Config, path string) (int, error
 }
 
 func runBackupAdmitted(ctx context.Context, cfg *config.Config, path string, st *store.Store) (int, error) {
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -432,7 +432,7 @@ func runFullBackupAdmitted(ctx context.Context, cfg *config.Config, dir string, 
 		return backup.FullManifest{}, errors.New("full backup requires TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE because the artifact captures signer/audit secrets; set TRSTCTL_BACKUP_ALLOW_UNENCRYPTED=true only for an explicit lab override")
 	}
 
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return backup.FullManifest{}, err
 	}
@@ -751,7 +751,7 @@ func restoreEventLogAdmitted(ctx context.Context, cfg *config.Config, path strin
 		}
 	}
 
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -1093,7 +1093,7 @@ func runFullRestore(
 	defer func() { _ = f.Close() }()
 	if cfg.Privacy.EventProtection.KeyDirectory != "" {
 		manifestIdentity.ProtectionFactory = func(openCtx context.Context, summary backup.PostgresStateSummary) (backup.PostgresStateProtection, func(), error) {
-			signer, key, err := openAuditSigningRuntime(openCtx, cfg)
+			signer, key, err := openAdminAuditSigningRuntime(openCtx, cfg)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1134,7 +1134,7 @@ func runFullRestore(
 	//
 	// Rebuild preserves independent tables, so rows present in the PostgreSQL
 	// artifact remain intact while any missing event-derived receiver is restored.
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return result, fmt.Errorf("audit signing key for final full-restore rebuild: %w", err)
 	}
@@ -1518,7 +1518,7 @@ func runRebuildAdmitted(ctx context.Context, cfg *config.Config, st *store.Store
 		return 0, fmt.Errorf("migrate: %w", err)
 	}
 
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}

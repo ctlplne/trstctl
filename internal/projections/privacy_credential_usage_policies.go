@@ -34,7 +34,7 @@ func credentialUsedPrivacyPolicy() events.PrivacyEventPolicy {
 		privacyRule("/principal", exact), privacyRule("/source_kind", opaque),
 		privacyRule("/source", opaque), privacyRule("/action", opaque),
 		privacyRule("/window_start", opaque), privacyRule("/used_at", opaque),
-		privacyRule("/count", opaque),
+		privacyRule("/count", opaque), privacyRule("/replica", opaque),
 	)
 }
 

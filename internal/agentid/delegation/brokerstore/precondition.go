@@ -4,6 +4,7 @@ package brokerstore
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -126,6 +127,9 @@ type ChainBoundRequest struct {
 	DeclaredTools []string
 	// Envelope carries the encoded task envelope a chain head references (AGID-05).
 	Envelope []byte
+	// HeadKeyProof is the delegate's proof of the key the chain's final record
+	// commits to (C0051), carried to the signer unchanged.
+	HeadKeyProof []byte
 	// ReachabilityVerdict carries the encoded signed reachability verdict (AGID-06).
 	ReachabilityVerdict []byte
 	// TrustAnchorRef is the asserted trust-anchor reference for the request (a subject
@@ -350,6 +354,19 @@ func (p *BrokerPrecondition) evaluate(ctx context.Context, view broker.IssuanceV
 		return evaluationResult{}, err
 	}
 
+	// (2a) Reservation (C0278, C0279): the issuance and a digest of what the
+	// signer is about to verify are written down before the signer can mint,
+	// so a mint whose record step then fails is not missing from the log.
+	if reserver, ok := p.cfg.Recorder.(delegation.IssuanceReserver); ok {
+		digest, err := reservationDigest(req)
+		if err != nil {
+			return evaluationResult{}, err
+		}
+		if err := reserver.ReserveIssuance(ctx, view.TenantID, view.IdempotencyKey, view.AgentID, digest); err != nil {
+			return evaluationResult{}, fmt.Errorf("brokerstore: reserve issuance before the signer: %w", err)
+		}
+	}
+
 	// (3) In-signer verification + signer-held key op (AGID-04, AGID-claim-1 / INV-A1):
 	// re-invoke the AGID-04 gate over the resolved chain + attestation, carrying the exact
 	// sub-hour validity bounds. A non-approving decision refuses. On a renewal this is the
@@ -417,6 +434,31 @@ func (p *BrokerPrecondition) checkPolicy(ctx context.Context, view broker.Issuan
 	return nil
 }
 
+// reservationDigest is a digest of what the signer verifies and binds for a
+// request: its preconditions (chain, class, tools, envelope, verdict), the
+// trust anchor, the agent-stack representation and the attestation, each
+// length-prefixed. The validity window is left out: a retry derives it again.
+func reservationDigest(req ChainBoundRequest) ([]byte, error) {
+	preBytes, err := delegation.EncodePreconditionsBody(delegation.PreconditionsBody{
+		Chain:               req.Chain,
+		DesignatedClass:     req.DesignatedClass,
+		DeclaredTools:       req.DeclaredTools,
+		Envelope:            req.Envelope,
+		ReachabilityVerdict: req.ReachabilityVerdict,
+		HeadKeyProof:        req.HeadKeyProof,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("brokerstore: encode preconditions: %w", err)
+	}
+	var buf []byte
+	for _, part := range [][]byte{[]byte("trstctl.agentid.issuance-reservation.v1"), preBytes, []byte(req.TrustAnchorRef),
+		req.SubjectRepr, req.Attestation, []byte(req.AttestationMethod)} {
+		buf = binary.BigEndian.AppendUint64(buf, uint64(len(part)))
+		buf = append(buf, part...)
+	}
+	return crypto.SHA256Sum(buf), nil
+}
+
 // verifyInSigner re-invokes the AGID-04 in-signer gate over the resolved chain +
 // attestation and returns the approving decision. A non-approving decision (the signer
 // refused) is turned into ErrSignerRefused with no key op (INV-A1). It NEVER performs a
@@ -432,6 +474,7 @@ func (p *BrokerPrecondition) verifyInSigner(ctx context.Context, tenantID string
 		DeclaredTools:       req.DeclaredTools,
 		Envelope:            req.Envelope,
 		ReachabilityVerdict: req.ReachabilityVerdict,
+		HeadKeyProof:        req.HeadKeyProof,
 	})
 	if err != nil {
 		return signing.IssuanceDecision{}, fmt.Errorf("brokerstore: encode preconditions: %w", err)

@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -208,6 +209,52 @@ type Engine struct {
 	log   *events.Log
 	pool  *bulkhead.Pool
 	cfg   Config
+
+	// turns holds one slot per tenant with a query running or waiting (N0224).
+	turnsMu sync.Mutex
+	turns   map[string]*tenantTurn
+}
+
+// tenantTurn is one tenant's place on the shared pool: a one-slot semaphore
+// and how many queries hold or wait for it.
+type tenantTurn struct {
+	slot chan struct{}
+	refs int
+}
+
+// takeTurn lets one query per tenant onto the shared pool at a time. The pool
+// has a handful of workers for every tenant together, and a graph query builds
+// the caller's whole inventory, so without this one tenant's burst holds every
+// worker and other tenants are rejected (N0224). A tenant's further queries
+// wait here, on their own deadline, and never occupy a worker or a queue place
+// meanwhile. The returned function gives the turn back.
+func (e *Engine) takeTurn(ctx context.Context, tenantID string) (func(), error) {
+	e.turnsMu.Lock()
+	if e.turns == nil {
+		e.turns = map[string]*tenantTurn{}
+	}
+	turn := e.turns[tenantID]
+	if turn == nil {
+		turn = &tenantTurn{slot: make(chan struct{}, 1)}
+		e.turns[tenantID] = turn
+	}
+	turn.refs++
+	e.turnsMu.Unlock()
+	leave := func() {
+		e.turnsMu.Lock()
+		turn.refs--
+		if turn.refs == 0 {
+			delete(e.turns, tenantID)
+		}
+		e.turnsMu.Unlock()
+	}
+	select {
+	case turn.slot <- struct{}{}:
+		return func() { <-turn.slot; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ErrDeadline
+	}
 }
 
 // New builds an Engine. A nil pool means run inline (no bulkhead) — tests may pass
@@ -243,13 +290,25 @@ func (e *Engine) Query(ctx context.Context, p authz.Principal, spec Spec) (*Resu
 		res *Result
 		err error
 	}
+	// One query per tenant at a time. The turn is held until the work itself
+	// ends, not until this call returns: a query abandoned at its deadline may
+	// still be reading, and must not be joined by the same tenant's next one.
+	release, err := e.takeTurn(qctx, p.TenantID)
+	if err != nil {
+		return nil, err
+	}
 	done := make(chan outcome, 1)
-	run := func() { res, err := e.run(qctx, p, spec); done <- outcome{res, err} }
+	run := func() {
+		defer release()
+		res, err := e.run(qctx, p, spec)
+		done <- outcome{res, err}
+	}
 
 	// AN-7: run on the bounded pool when wired, so a heavy query can't starve other
 	// subsystems and a saturated pool fails fast.
 	if e.pool != nil {
 		if err := e.pool.Submit(run); err != nil {
+			release()
 			return nil, ErrRejected
 		}
 	} else {

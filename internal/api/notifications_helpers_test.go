@@ -4,9 +4,11 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func TestNotificationResponseRetainsLifecycleEvidence(t *testing.T) {
@@ -38,18 +41,24 @@ func TestNotificationResponseRetainsLifecycleEvidence(t *testing.T) {
 }
 
 func TestNotificationPaginationAndRoutingNormalization(t *testing.T) {
-	cursor := encodeNotificationCursor(42)
-	if got, err := decodeNotificationCursor(cursor); err != nil || got != 42 {
+	cursor := encodeNotificationCursor("tenant-a", 42)
+	if raw, _ := base64.RawURLEncoding.DecodeString(cursor); string(raw) == "42" {
+		t.Fatal("the cursor carries the shared outbox row ID as itself (M0067)")
+	}
+	if cursor == encodeNotificationCursor("tenant-b", 42) {
+		t.Fatal("two tenants see the same cursor for one row ID")
+	}
+	if got, err := decodeNotificationCursor("tenant-a", cursor); err != nil || got != 42 {
 		t.Fatalf("notification cursor round trip = %d, %v", got, err)
 	}
-	for _, invalid := range []string{"%%%", encodeNotificationCursor(-1), "bm90LWEtbnVtYmVy"} {
-		if _, err := decodeNotificationCursor(invalid); err == nil {
+	for _, invalid := range []string{"%%%", base64.RawURLEncoding.EncodeToString([]byte("-1")), "bm90LWEtbnVtYmVy"} {
+		if _, err := decodeNotificationCursor("tenant-a", invalid); err == nil {
 			t.Fatalf("decodeNotificationCursor(%q) succeeded", invalid)
 		}
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/notifications?limit=7&cursor="+cursor+"&status=READ", nil)
-	limit, after, status, err := notificationPageParams(req)
+	limit, after, status, err := notificationPageParams(req, "tenant-a")
 	if err != nil || limit != 7 || after != 42 || status != "read" {
 		t.Fatalf("notificationPageParams = %d, %d, %q, %v", limit, after, status, err)
 	}
@@ -59,7 +68,7 @@ func TestNotificationPaginationAndRoutingNormalization(t *testing.T) {
 		"/api/v1/notifications?status=processing",
 		"/api/v1/notifications?limit=1000000",
 	} {
-		if _, _, _, err := notificationPageParams(httptest.NewRequest(http.MethodGet, target, nil)); err == nil {
+		if _, _, _, err := notificationPageParams(httptest.NewRequest(http.MethodGet, target, nil), "tenant-a"); err == nil {
 			t.Fatalf("notificationPageParams(%q) succeeded", target)
 		}
 	}
@@ -170,13 +179,13 @@ func TestNotificationCatalogAndPathHelpers(t *testing.T) {
 		t.Fatal("invalid routing policy path succeeded")
 	}
 	validNotification := httptest.NewRequest(http.MethodGet, "/", nil)
-	validNotification.SetPathValue("id", "17")
-	if id, err := notificationPathID(validNotification); err != nil || id != 17 {
+	validNotification.SetPathValue("id", strconv.FormatInt(tenantview.MaskID("tenant-a", tenantview.OutboxID, 17), 10))
+	if id, err := notificationPathID(validNotification, "tenant-a"); err != nil || id != 17 {
 		t.Fatalf("valid notification path = %d, %v", id, err)
 	}
 	invalidNotification := httptest.NewRequest(http.MethodGet, "/", nil)
 	invalidNotification.SetPathValue("id", "0")
-	if _, err := notificationPathID(invalidNotification); err == nil {
+	if _, err := notificationPathID(invalidNotification, "tenant-a"); err == nil {
 		t.Fatal("non-positive notification path succeeded")
 	}
 }

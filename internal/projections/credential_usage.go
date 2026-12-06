@@ -44,6 +44,9 @@ type CredentialUsed struct {
 	WindowStart  time.Time `json:"window_start"`
 	UsedAt       time.Time `json:"used_at"`
 	Count        int       `json:"count"`
+	// Replica names the control-plane process that counted (C0079): each
+	// replica counts the requests it served, so an hour's total is their sum.
+	Replica string `json:"replica,omitempty"`
 }
 
 // CredentialUsageGap is the payload of credential.usage_gap.
@@ -81,7 +84,7 @@ func (p *Projector) applyCredentialUsageTx(ctx context.Context, tx pgx.Tx, e eve
 		return true, p.store.ApplyCredentialUseTx(ctx, tx, store.CredentialUse{
 			TenantID: e.TenantID, Kind: pl.Kind, CredentialID: pl.CredentialID, Principal: pl.Principal,
 			SourceKind: pl.SourceKind, Source: pl.Source, UsedAt: pl.UsedAt,
-			Action: pl.Action, WindowStart: pl.WindowStart, Count: pl.Count,
+			Action: pl.Action, WindowStart: pl.WindowStart, Count: pl.Count, Replica: pl.Replica,
 		}, e.Sequence)
 	case EventCredentialUsageGap:
 		var pl CredentialUsageGap

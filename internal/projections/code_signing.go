@@ -30,6 +30,13 @@ const (
 	// EventCodeSigningCertificateAttached records a key's certificate chain
 	// attached through the API (P9-L1).
 	EventCodeSigningCertificateAttached = "codesign.certificate_attached"
+	// EventCodeSigningCertificateDetached removes a key's attached chain, so
+	// the configured one (if any) is served again (C0374).
+	EventCodeSigningCertificateDetached = "codesign.certificate_detached"
+	// EventCodeSigningCSRAuthorized consumes the single-use approval for one
+	// certificate request of a key under dual control (C0374). It is recorded
+	// before the key signs the request.
+	EventCodeSigningCSRAuthorized = "codesign.csr_authorized"
 	// EventCodeSigningTransparencyRecorded records the transparency log's
 	// verified receipt for a signature (P9-L2).
 	EventCodeSigningTransparencyRecorded = "codesign.transparency_recorded"
@@ -69,6 +76,48 @@ type CodeSigningCertificateAttached struct {
 	LeafFingerprint string    `json:"leaf_fingerprint"`
 	NotAfter        time.Time `json:"not_after"`
 	AttachedBy      string    `json:"attached_by"`
+	// Approval is the single-use approval this attachment consumes when dual
+	// control is on (C0374).
+	Approval *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
+// CodeSigningCertificateDetached removes the chain attached to a key. The
+// fingerprint names the leaf that was served when the removal was asked for.
+type CodeSigningCertificateDetached struct {
+	KeyID           string                      `json:"key_id"`
+	LeafFingerprint string                      `json:"leaf_fingerprint"`
+	DetachedBy      string                      `json:"detached_by"`
+	Approval        *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
+// CodeSigningCSRAuthorized records the approval one certificate request of a
+// key consumed. SubjectSHA256 is the digest of the requested common name.
+type CodeSigningCSRAuthorized struct {
+	KeyID         string                     `json:"key_id"`
+	SubjectSHA256 string                     `json:"subject_sha256"`
+	RequestedBy   string                     `json:"requested_by"`
+	Approval      store.OperationApprovalUse `json:"approval"`
+}
+
+// CodeSigningKeyAdminApprovalKind and the actions below name the approvals the
+// key-administration routes consume (C0374).
+const (
+	CodeSigningKeyAdminApprovalKind = "code_signing"
+	CodeSigningKeyActionCSR         = "csr"
+	CodeSigningKeyActionAttach      = "attach_certificate"
+	CodeSigningKeyActionDetach      = "detach_certificate"
+)
+
+// consumeCodeSigningKeyApproval consumes a key-administration approval in the
+// projector's transaction, after checking it is one for the expected action.
+func (p *Projector) consumeCodeSigningKeyApproval(ctx context.Context, tx pgx.Tx, event events.Event, use *store.OperationApprovalUse, action string) error {
+	if use == nil {
+		return nil
+	}
+	if use.ResourceKind != CodeSigningKeyAdminApprovalKind || use.Action != action || use.RequestID == "" || use.IntentDigest == "" {
+		return fmt.Errorf("projections: %s carries an approval for another action", event.Type)
+	}
+	return p.store.ConsumeOperationApprovalTx(ctx, tx, event.TenantID, *use, event.ID, event.Time)
 }
 
 // CodeSigningTransparencyRecorded is the Rekor entry a signature landed in,
@@ -247,6 +296,8 @@ func init() {
 		EventCodeSigningFailed,
 		EventCodeSigningEphemeralDestroyed,
 		EventCodeSigningCertificateAttached,
+		EventCodeSigningCertificateDetached,
+		EventCodeSigningCSRAuthorized,
 		EventCodeSigningTransparencyRecorded,
 	} {
 		knownSchemaVersions[eventType] = map[int]bool{1: true}
@@ -470,11 +521,36 @@ func (p *Projector) applyCodeSigningTx(ctx context.Context, tx pgx.Tx, event eve
 			len(payload.LeafFingerprint) != 64 || payload.NotAfter.IsZero() {
 			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
 		}
+		if err := p.consumeCodeSigningKeyApproval(ctx, tx, event, payload.Approval, CodeSigningKeyActionAttach); err != nil {
+			return true, err
+		}
 		return true, p.store.ApplyCodeSigningKeyCertificateAttachedTx(ctx, tx, store.CodeSigningKeyCertificate{
 			TenantID: event.TenantID, KeyID: payload.KeyID, ChainDER: payload.ChainDER,
 			LeafFingerprint: strings.ToLower(payload.LeafFingerprint), NotAfter: payload.NotAfter,
 			AttachedBy: payload.AttachedBy, AttachedAt: event.Time,
 		}, event.Sequence)
+	case EventCodeSigningCertificateDetached:
+		var payload CodeSigningCertificateDetached
+		if err := decode(event, &payload); err != nil {
+			return true, err
+		}
+		if strings.TrimSpace(payload.KeyID) == "" || len(payload.LeafFingerprint) != 64 {
+			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
+		}
+		if err := p.consumeCodeSigningKeyApproval(ctx, tx, event, payload.Approval, CodeSigningKeyActionDetach); err != nil {
+			return true, err
+		}
+		return true, p.store.ApplyCodeSigningKeyCertificateDetachedTx(ctx, tx, event.TenantID, payload.KeyID,
+			strings.ToLower(payload.LeafFingerprint), payload.DetachedBy, event.Time, event.Sequence)
+	case EventCodeSigningCSRAuthorized:
+		var payload CodeSigningCSRAuthorized
+		if err := decode(event, &payload); err != nil {
+			return true, err
+		}
+		if strings.TrimSpace(payload.KeyID) == "" || len(payload.SubjectSHA256) != 64 {
+			return true, fmt.Errorf("projections: %s payload is incomplete", event.Type)
+		}
+		return true, p.consumeCodeSigningKeyApproval(ctx, tx, event, &payload.Approval, CodeSigningKeyActionCSR)
 	case EventCodeSigningTransparencyRecorded:
 		var payload CodeSigningTransparencyRecorded
 		if err := decode(event, &payload); err != nil {

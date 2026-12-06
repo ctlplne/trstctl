@@ -6948,10 +6948,12 @@ This is a deliberate, documented trust boundary, not an accident.
     base64-PKCS#10 EST enroll, a CMS-enveloped SCEP `PKIOperation`, a CMP
     `p10cr`) that each download a real, signer-issued certificate verifying
     against the served CA and assert a `certificate.recorded` event in the
-    tamper-evident log. SCEP/CMP use a sealed RSA *transport* identity at
-    `protocols.ra_key_file` for CMS (deliberately not the CA key, which stays
-    in the isolated signer); keep that file on shared persistent storage in
-    HA so cached clients survive restarts and rolling deploys.
+    tamper-evident log. SCEP/CMP use CA-issued RA certificates, one job each (the SCEP
+    encryption key sealed at `protocols.ra_key_file`, the reply-signing keys
+    in the isolated signer; never the CA key); keep that file on shared
+    persistent storage in HA so cached clients survive restarts and rolling
+    deploys. RSA-OAEP key transport is accepted, but RFC 8894 has no capability
+    keyword for it, so `GetCACaps` cannot tell a client so.
   - The SPIFFE Workload API is served as a gRPC service on a Unix domain
     socket (`protocols.spiffe.enabled`), so a `spiffe-helper`/go-spiffe/Envoy-SDS
     client dials the socket and fetches X.509-SVIDs, JWT-SVIDs, X.509
@@ -9940,8 +9942,15 @@ Network confinement (`--confine-network`, A257-L2):
   AppArmor unless a profile or `kernel.apparmor_restrict_unprivileged_userns=0` allows them. Where
   the namespaces are not available the launcher refuses to run the command rather than run it
   unconfined, and without the flag the command can reach whatever its host can.
-- It confines the network only: Unix sockets on the filesystem (a container runtime's socket,
-  say) and files stay reachable to the command.
+- It is not a filesystem boundary: the command reads and writes files as the user who started
+  it. It cannot open a Unix socket at all, so a command that needs one of its own (an SSH
+  control socket, a GPG agent, a language server over a socket) does not work under the flag.
+- A container runtime that masks parts of `/proc` (Docker's default) makes the kernel refuse
+  the command a `/proc` of its own. The launcher prints a warning and the command then still
+  sees the host's `/proc` entries for its user, though it cannot signal or trace those
+  processes. Run the container with unmasked system paths to get the private `/proc`.
+- The system-call filter exists for x86-64 and arm64; on another architecture the launcher
+  refuses the flag.
 
 ## Credential health, access templates and emergency access (A258) — served
 
@@ -10797,3 +10806,20 @@ For Slack and Teams channels the incoming-webhook URL is the only credential. tr
 - A server with no tenant seal configured refuses a Slack or Teams channel with `503` rather than store the URL in clear; the other families keep their endpoint in clear there.
 - A channel saved before this change keeps its clear URL in its old event until it is saved again; saving it seals the URL. A change set's rollback carries the earlier endpoint sealed (`endpoint_url_sealed`), which opens only for the same tenant and channel.
 - If the tenant key is destroyed, the sealed URL can no longer be opened and the channel fails its own delivery until it is saved again.
+
+## Shared counters a tenant can still read
+
+Tenants on one deployment share one event stream and one outbox table. A position in that stream, or an outbox row ID, therefore counts every tenant's activity, and a tenant that reads two of them can estimate how busy the others were in between. It learns a count only: no names, contents or keys.
+
+REST responses show each tenant its own keyed scrambling of these numbers, so they carry no count or order. The underlying numbers are still readable in these places:
+
+- Audit event payloads (`/api/v1/audit/events`, exports and archives) record outbox row IDs and stream positions as written. The audit chain hashes those payloads, so they are not rewritten on read.
+- Agent-signed receipt statements name the job by its outbox row ID, and agents receive that ID as the job ID.
+- Signed CA retirement, refusal and dependent-release records name a stream position.
+- A few free-text details ("completed job N") repeat the job ID.
+
+A deployment with one tenant is not affected. Holding `audit:read` or running an enrolled agent is what it takes to read them.
+
+## Memory kept for offboard erasure of secret work
+
+The projection worker remembers, for every secret-sync job and dynamic-secret lease in the retained event history, a small fixed record: its IDs, sequence numbers and a digest. It needs them to refuse a late or repeated event that belongs to a tenant registration that was since offboarded. Secret payloads are not kept. The records are not pruned while the history is retained, so worker memory grows by roughly a few hundred bytes per job or lease, and start-up reads the retained history to rebuild them. Event retention bounds both.

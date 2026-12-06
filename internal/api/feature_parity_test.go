@@ -419,8 +419,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// C0104 adds trimTransitKey and deleteTransitKey (846).
 	// M0084 adds getACMECAAPolicy and putACMECAAPolicy (848).
 	// C0463 adds listSSHKRLAdoptions, getSSHKRLAdoption and resetSSHKRLAdoption (851).
-	if len(out) != 851 {
-		t.Fatalf("OpenAPI operationIds = %d, want 851", len(out))
+	// C0374 adds detachCodeSigningKeyCertificate (852).
+	// C0385 adds the three TPM quote challenge operations (855).
+	if len(out) != 855 {
+		t.Fatalf("OpenAPI operationIds = %d, want 855", len(out))
 	}
 	return out
 }

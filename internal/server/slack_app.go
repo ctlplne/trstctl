@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -325,8 +326,28 @@ func slackConfirmPage(w http.ResponseWriter, tenantID, state, code string) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'")
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprintf(w, `<!doctype html><title>trstctl</title><p>Install trstctl in this Slack workspace for tenant %s? Confirm only if you started this install from your own trstctl console.</p>`+
+		`<p>The install completes only for a member of that tenant who may manage connectors: be signed in to its trstctl console in this browser. Without a browser session, send this page's state and code to this address as a form POST with your API token as a bearer token.</p>`+
 		`<form method="post" action="%s"><input type="hidden" name="state" value="%s"><input type="hidden" name="code" value="%s"><button type="submit">Install</button></form>`,
 		html.EscapeString(tenantID), html.EscapeString(slackCallbackPath), html.EscapeString(state), html.EscapeString(code))
+}
+
+// confirmedByTenantMember reports whether the confirming request is from a
+// member of tenantID who may manage connectors. A browser's own form post
+// carries the console session (its cookie is SameSite=Strict, so another
+// site's post does not); a browser that says the post came from another site
+// is refused outright. A caller without a browser sends an API token.
+func (a *slackAppServer) confirmedByTenantMember(r *http.Request, tenantID string) bool {
+	if a.s.api == nil {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" && r.Header.Get("Authorization") == "" {
+		return false
+	}
+	principal, err := a.s.api.RequestPrincipal(r)
+	if err != nil || principal.TenantID == "" || !strings.EqualFold(principal.TenantID, tenantID) {
+		return false
+	}
+	return principal.Can(authz.ConnectorsWrite, authz.Scope{TenantID: principal.TenantID})
 }
 
 // oauthCallback serves GET /integrations/slack/oauth/callback: it spends the
@@ -347,6 +368,16 @@ func (a *slackAppServer) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		// person completing consent must confirm which tenant gets the install
 		// before the state is spent or the code is exchanged.
 		slackConfirmPage(w, tenantID, state, code)
+		return
+	}
+	// C0458: the confirmation is an act by a member of the tenant the state
+	// names. The consent link can be followed in any browser, so the POST must
+	// come from a console session, or carry an API token, that holds
+	// connectors:write in that tenant; a person tricked into consenting for
+	// someone else's tenant has neither. Nothing is spent or exchanged before
+	// this passes.
+	if !a.confirmedByTenantMember(r, tenantID) {
+		slackPage(w, http.StatusForbidden, "This install was not confirmed by a member of the trstctl tenant it is for. Sign in to that tenant's trstctl console in this browser as a member who may manage connectors, then follow the install link again.")
 		return
 	}
 	ctx := r.Context()

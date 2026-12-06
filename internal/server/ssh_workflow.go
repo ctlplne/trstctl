@@ -646,7 +646,7 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 	}
 	verifier, err := attest.NewVerifier(attest.Config{
 		TenantID:  tenantID,
-		Attestors: plan.attestors,
+		Attestors: withTPMRequest(plan.attestors, s.store, tenantID, plan.publicKey),
 		Audit:     attestedIssuanceAuditor(s.eventLogForSSHWorkflow()),
 	})
 	if err != nil {

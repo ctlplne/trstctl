@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type BreakglassAuthorityReceipt struct {
@@ -33,7 +34,9 @@ func authorityReceiptResponse(rec store.BreakglassAuthorityReceipt) (BreakglassA
 	result := BreakglassAuthorityReceipt{
 		TenantID: rec.TenantID, CeremonyID: rec.CeremonyID, Kind: rec.Kind,
 		Subject: rec.Subject, RequestDigest: rec.RequestDigest,
-		EventSequence: rec.EventSequence, CompletedAt: rec.CompletedAt,
+		// C0543: the stream position is shared by every tenant; show a
+		// per-tenant stand-in that carries no count.
+		EventSequence: tenantview.Mask(rec.TenantID, tenantview.StreamPosition, rec.EventSequence), CompletedAt: rec.CompletedAt,
 	}
 	if len(rec.Result) == 0 {
 		return result, nil
@@ -76,7 +79,12 @@ func (a *API) listBreakglassAuthorityReceipts(w http.ResponseWriter, r *http.Req
 	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 		raw, decodeErr := base64.RawURLEncoding.DecodeString(cursor)
 		if decodeErr == nil {
-			before, decodeErr = strconv.ParseUint(string(raw), 10, 63)
+			before, decodeErr = strconv.ParseUint(string(raw), 10, 64)
+		}
+		if unmasked, known := tenantview.Unmask(tenantID, tenantview.StreamPosition, before); decodeErr == nil && known {
+			before = unmasked
+		} else {
+			before = 0
 		}
 		if decodeErr != nil || before == 0 {
 			a.writeProblem(w, problem.New(http.StatusBadRequest, "invalid emergency authority cursor"))
@@ -99,7 +107,7 @@ func (a *API) listBreakglassAuthorityReceipts(w http.ResponseWriter, r *http.Req
 	}
 	next := ""
 	if len(rows) == limit {
-		next = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatUint(rows[len(rows)-1].EventSequence, 10)))
+		next = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatUint(tenantview.Mask(tenantID, tenantview.StreamPosition, rows[len(rows)-1].EventSequence), 10)))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})

@@ -16,14 +16,23 @@ import (
 
 type c0374Service struct {
 	CodeSigningService
-	csr, attach int
+	csr, attach, detach int
+	// exact reports that the service consumes single-use approvals itself.
+	exact bool
 }
 
 func (s *c0374Service) KeyCertificate(context.Context, string, string) (CodeSigningKeyCertificate, error) {
 	return CodeSigningKeyCertificate{}, nil
 }
 
-func (s *c0374Service) KeyCSR(context.Context, string, string, string, CodeSigningKeyCSRRequest) ([]byte, error) {
+func (s *c0374Service) DetachKeyCertificate(context.Context, string, string, string, string) (CodeSigningKeyCertificateDetached, error) {
+	s.detach++
+	return CodeSigningKeyCertificateDetached{}, nil
+}
+
+func (s *c0374Service) KeyAdminApprovalEnforced() bool { return s.exact }
+
+func (s *c0374Service) KeyCSR(context.Context, string, string, string, CodeSigningKeyCSRRequest, string) ([]byte, error) {
 	s.csr++
 	return []byte("csr"), nil
 }
@@ -101,5 +110,23 @@ func TestC0374CodeSigningKeyAdminHonorsPolicyAndDualControl(t *testing.T) {
 	}
 	if c := do(h2, http.MethodPost, csrPath, "admin", csrBody); c != http.StatusOK || svc2.csr != 1 {
 		t.Fatalf("dual-control csr with approver: status %d calls %d", c, svc2.csr)
+	}
+
+	// A service that consumes an exact single-use approval for each command
+	// takes over dual control: the route no longer asks for keys:approve, and
+	// removal goes through the same policy gate.
+	svc3 := &c0374Service{exact: true}
+	pol3 := &c0374Policy{allow: true}
+	h3 := build(svc3, pol3, true)
+	if c := do(h3, http.MethodPost, csrPath, "keywriter", csrBody); c != http.StatusOK || svc3.csr != 1 {
+		t.Fatalf("csr with service-side approval: status %d calls %d", c, svc3.csr)
+	}
+	if c := do(h3, http.MethodDelete, attachPath, "keywriter", ""); c != http.StatusOK || svc3.detach != 1 ||
+		pol3.inputs[len(pol3.inputs)-1].Attrs["operation"] != "detach_certificate" {
+		t.Fatalf("detach with service-side approval: status %d calls %d", c, svc3.detach)
+	}
+	pol3.allow = false
+	if c := do(h3, http.MethodDelete, attachPath, "operator", ""); c != http.StatusForbidden || svc3.detach != 1 {
+		t.Fatalf("policy-denied detach: status %d calls %d", c, svc3.detach)
 	}
 }

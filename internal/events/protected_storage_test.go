@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -305,6 +306,47 @@ func TestProtectedSourceNeedsCustodyButLegacySourceDoesNot(t *testing.T) {
 	}
 	if e, found, err := log.EventAtSequence(t.Context(), legacy.Sequence); err != nil || !found || !bytes.Equal(e.Data, legacy.Data) {
 		t.Fatalf("legacy read acquired a new key dependency: %v", err)
+	}
+}
+
+// C0428: a reader with no keys still replays the events it can read, and is
+// told the envelope of each one it cannot.
+func TestC0428ReplayPassesSealedEventsToTheirHandler(t *testing.T) {
+	log, _, _ := protectedStorageFixture(t)
+	const open, closed = "2c14fe81-1956-4e9d-a174-e27a38e8e979", "d59b4292-1adc-4d43-a405-781f95b1779c"
+	var appended []Event
+	for i, tenant := range []string{open, closed, open} {
+		e, err := log.Append(t.Context(), Event{ID: fmt.Sprintf("c0428-%d", i), Type: protectedStorageTestType, TenantID: tenant,
+			Data: []byte(`{"email":"reader@example.invalid"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		appended = append(appended, e)
+	}
+	log.eventProtection = nil
+	if err := log.Replay(t.Context(), 1, func(Event) error { return nil }); !errors.Is(err, ErrEventProtectionUnavailable) {
+		t.Fatalf("plain replay passed a sealed event: %v", err)
+	}
+	var read []uint64
+	var sealed []SealedEvent
+	err := log.ReplayPassingSealed(t.Context(), 1, 0,
+		func(e Event) error { read = append(read, e.Sequence); return nil },
+		func(e SealedEvent) error { sealed = append(sealed, e); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 2 || read[0] != appended[0].Sequence || read[1] != appended[2].Sequence {
+		t.Fatalf("readable events = %v, want the two open-tenant events", read)
+	}
+	if len(sealed) != 1 || sealed[0].Sequence != appended[1].Sequence || sealed[0].TenantID != closed || sealed[0].ID != "c0428-1" {
+		t.Fatalf("sealed events = %+v, want the closed tenant's envelope", sealed)
+	}
+	// The range is inclusive and bounded.
+	read = nil
+	if err := log.ReplayPassingSealed(t.Context(), appended[0].Sequence, appended[0].Sequence,
+		func(e Event) error { read = append(read, e.Sequence); return nil },
+		func(SealedEvent) error { return errors.New("out of range") }); err != nil || len(read) != 1 {
+		t.Fatalf("bounded replay read %v: %v", read, err)
 	}
 }
 

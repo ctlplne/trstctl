@@ -79,7 +79,7 @@ func TestServedTicketLocalRefusalDoesNotInventRemoteWork(t *testing.T) {
 			var outboxStatus, detail string
 			if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
 				return tx.QueryRow(t.Context(), `SELECT cardinality(receiver_pending_ids), attempts, status, COALESCE(last_error,'')
-					FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, queued.OutboxID).Scan(&pending, &attempts, &outboxStatus, &detail)
+					FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, rawOutboxID(t, h.tenant, queued.OutboxID)).Scan(&pending, &attempts, &outboxStatus, &detail)
 			}); err != nil {
 				t.Fatal(err)
 			}

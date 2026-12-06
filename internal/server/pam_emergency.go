@@ -217,7 +217,7 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 		// sign-in page under the console's path.
 		if target, err := s.databaseTarget(ctx, tenantID, req.TargetType, req.TargetID); err == nil && target.cfg.Web != nil {
 			if !target.cfg.Web.SignsInWithin(signIn) {
-				return req, 0, nil, fmt.Errorf("%w: the template's sign-in page %s is outside the console's path %s", api.ErrPAMInvalid, signIn.LoginPath, target.cfg.Web.Prefix())
+				return req, 0, nil, fmt.Errorf("%w: the template's sign-in page %s (or its sign-out page) is outside the console's path %s", api.ErrPAMInvalid, signIn.LoginPath, target.cfg.Web.Prefix())
 			}
 			// A273-O1: a single sign-on follows the console's identity
 			// provider, which only it uses.
@@ -383,7 +383,7 @@ func (s *pamService) OpenPAMEmergencySession(ctx context.Context, tenantID, idem
 	} else if !store.IsNotFound(err) {
 		return api.PAMSession{}, err
 	}
-	verifier, att, err := s.verifyAttestation(ctx, tenantID, req)
+	verifier, att, err := s.verifyAttestation(ctx, tenantID, responder, req)
 	if err != nil {
 		return api.PAMSession{}, err
 	}

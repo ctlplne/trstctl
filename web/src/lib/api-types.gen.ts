@@ -1501,7 +1501,7 @@ export interface AlertRecipient {
 }
 
 export interface Approval {
-  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1513,7 +1513,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1740,6 +1740,16 @@ export interface Attestation {
   selectors: string[];
   subject: string;
   verified_at: string;
+}
+
+export interface AttestationChallenge {
+  challenge: string;
+  expires_at: string;
+  method: "tpm";
+}
+
+export interface AttestationChallengeRequest {
+  method: "tpm";
 }
 
 export interface AttestedSVID {
@@ -3603,6 +3613,12 @@ export interface CodeSigningKeyCertificate {
 
 export interface CodeSigningKeyCertificateAttach {
   chain_pem: string;
+}
+
+export interface CodeSigningKeyCertificateDetached {
+  configured_chain_served: boolean;
+  key_id: string;
+  leaf_fingerprint: string;
 }
 
 export interface CodeSigningKeylessRequest {
@@ -10141,6 +10157,8 @@ export interface PAMWebSignIn {
   login_path?: string;
   mode: "form" | "sso" | "header" | "basic";
   password_field?: string;
+  sign_out_method?: "get" | "post";
+  sign_out_path?: string;
   username_field?: string;
 }
 
@@ -10469,7 +10487,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile";
+  action: "issue" | "create" | "rotate" | "revoke" | "sign" | "recover" | "delete" | "undelete" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "csr" | "attach_certificate" | "detach_certificate";
   approval_count: number;
   created_at: string;
   evidence_refs: string[];

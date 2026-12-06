@@ -35,10 +35,11 @@ type CredentialRisk struct {
 // certificate in the inventory, returning them ranked by score descending. Reads
 // are tenant-scoped through the store (AN-1).
 func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]CredentialRisk, error) {
-	g, err := graph.Build(ctx, st, tenantID)
+	built, err := graph.Build(ctx, st, tenantID)
 	if err != nil {
 		return nil, err
 	}
+	g := &reachOnce{g: built}
 	now := time.Now()
 
 	var out []CredentialRisk
@@ -49,6 +50,9 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 			return nil, err
 		}
 		for _, c := range page {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			out = append(out, scoreCertificate(g, c, now))
 		}
 		if len(page) < pageSize {
@@ -63,7 +67,7 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 
 // scoreCertificate derives a certificate's signals (exposure from the graph, the
 // rest from the inventory row) and scores it.
-func scoreCertificate(g *graph.Graph, c store.Certificate, now time.Time) CredentialRisk {
+func scoreCertificate(g reacher, c store.Certificate, now time.Time) CredentialRisk {
 	exposure := credentialExposure(g, "cert:"+c.ID)
 	priv := inferPrivilege(c, exposure)
 	sens := inferSensitivity(c)
@@ -105,8 +109,31 @@ func managedIssuanceSource(source string) bool {
 
 // credentialExposure counts the resources reachable from a credential node in
 // the graph — its deployment-and-access footprint.
-func credentialExposure(g *graph.Graph, nodeID string) int {
-	return len(g.BlastRadius(nodeID).ByKind[graph.KindResource])
+func credentialExposure(g reacher, nodeID string) int {
+	return len(g.Reach(nodeID).ByKind[graph.KindResource])
+}
+
+// reacher answers "what does this node reach" for scoring.
+type reacher interface {
+	Reach(id string) graph.Impact
+}
+
+// reachOnce remembers the last node's answer. Scoring asks about a credential
+// twice in a row (its exposure, then its full impact), and the walk is the
+// costly part of a risk report (N0237). One entry is enough and keeps memory
+// flat; it is used by one goroutine for one request.
+type reachOnce struct {
+	g    reacher
+	id   string
+	last graph.Impact
+	set  bool
+}
+
+func (r *reachOnce) Reach(id string) graph.Impact {
+	if !r.set || r.id != id {
+		r.id, r.last, r.set = id, r.g.Reach(id), true
+	}
+	return r.last
 }
 
 // inferPrivilege derives a privilege class: a wildcard certificate or one that

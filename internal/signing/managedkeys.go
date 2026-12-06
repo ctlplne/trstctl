@@ -207,6 +207,9 @@ func (s *Server) ManageKey(ctx context.Context, req *signerpb.ManageKeyRequest) 
 	if s.managedKeys == nil {
 		return nil, status.Error(codes.FailedPrecondition, "no managed-key provider is configured in the signer")
 	}
+	if err := s.authorizeManagedLifecycle(ctx, req); err != nil {
+		return nil, err
+	}
 	result, replayed, err := s.managedKeys.execute(ctx, req)
 	if err != nil {
 		return nil, err

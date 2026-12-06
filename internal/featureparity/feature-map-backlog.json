@@ -9397,12 +9397,14 @@
             "api_surface": [
                 "previewEphemeralCredential",
                 "issueEphemeralCredential",
+                "issueEphemeralAttestationChallenge",
                 "approveEphemeralCredential"
             ],
             "api_na": "",
             "cli_surface": [
                 "ephemeral preview",
                 "ephemeral issue",
+                "ephemeral attestation-challenge",
                 "ephemeral approve"
             ],
             "cli_na": "",
@@ -9699,6 +9701,7 @@
                 "deleteWorkloadAttesterTrustSource",
                 "previewAttestedSVID",
                 "issueAttestedSVID",
+                "issueAttestationChallenge",
                 "getOIDCIssuer",
                 "introspectWorkloadToken",
                 "listWorkloadJWTKeys",
@@ -9715,6 +9718,7 @@
                 "workloads attester-trust-sources delete",
                 "workloads attested-issuance preview",
                 "workloads attested-issuance",
+                "workloads attestation-challenge",
                 "workloads oidc-issuer",
                 "workloads tokens introspect",
                 "workloads jwt-keys list",
@@ -13295,6 +13299,7 @@
                 "signCodeArtifactKeyless",
                 "getCodeSigningKeyCertificate",
                 "attachCodeSigningKeyCertificate",
+                "detachCodeSigningKeyCertificate",
                 "createCodeSigningKeyCSR",
                 "getCodeSigningRekorBundle"
             ],
@@ -13307,6 +13312,7 @@
                 "code-signing sign",
                 "code-signing keys certificate",
                 "code-signing keys attach-certificate",
+                "code-signing keys detach-certificate",
                 "code-signing keys csr",
                 "code-signing rekor-bundle"
             ],
@@ -14614,6 +14620,7 @@
                 "issueEphemeralCredential",
                 "approveEphemeralCredential",
                 "requestPAMSession",
+                "issueAccessAttestationChallenge",
                 "getPAMRequestProgress",
                 "openPAMSession",
                 "listPAMSessions",
@@ -14745,6 +14752,7 @@
                 "identities transition",
                 "ephemeral issue",
                 "ephemeral approve",
+                "access attestation-challenge",
                 "access sessions request",
                 "access sessions request-status",
                 "access sessions open",

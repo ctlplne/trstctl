@@ -6,7 +6,20 @@
 // copy unless the catalog is intentionally regenerated.
 
 export const extractedMessages: Array<{ key: string; defaultMessage: string; sources: string[] }> = [
-
+  {
+    key: "source.get.14e30cd163",
+    defaultMessage: "GET",
+    sources: [
+      "src/pages/PAMFoldersPanel.tsx:451",
+    ],
+  },
+  {
+    key: "source.post.9aee6b1bcd",
+    defaultMessage: "POST",
+    sources: [
+      "src/pages/PAMFoldersPanel.tsx:452",
+    ],
+  },
 ] as const;
 
 export type ExtractedMessageKey = (typeof extractedMessages)[number]["key"];

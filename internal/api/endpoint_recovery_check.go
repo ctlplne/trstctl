@@ -56,7 +56,7 @@ func toEndpointRecoveryCheckResponse(c store.EndpointRecoveryCheck) endpointReco
 		CheckID: c.CheckID, TargetID: c.TargetID, TargetRevision: c.TargetRevision, AgentID: c.AgentID,
 		RequestedBy: c.RequestedBy, RequestedAt: c.RequestedAt, Status: c.Status, Recovery: c.Recovery,
 		RecoveryAction: c.RecoveryAction, ExecutableSHA256: c.ExecutableSHA256, ArgvSHA256: c.ArgvSHA256,
-		Listener: c.Listener, ServingFingerprint: c.ServingFingerprint, Failure: c.Failure, JobID: c.JobID,
+		Listener: c.Listener, ServingFingerprint: c.ServingFingerprint, Failure: c.Failure, JobID: maskOutboxIDPtr(c.TenantID, c.JobID),
 		EvidenceDigest: c.EvidenceDigest, CheckedAt: c.CheckedAt,
 	}
 }

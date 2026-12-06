@@ -201,6 +201,7 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
 		{EventType: delegation.TypeDelegationRecorded, SchemaVersion: delegation.DelegationRecordedSchemaV1},
 		{EventType: delegation.TypeIssuanceRecorded, SchemaVersion: delegation.IssuanceRecordedSchemaV1},
+		{EventType: delegation.TypeIssuanceReserved, SchemaVersion: delegation.IssuanceReservedSchemaV1},
 		{EventType: delegation.TypeRefusalRecorded, SchemaVersion: delegation.RefusalRecordedSchemaV1},
 		{EventType: delegation.TypeRevocationDirective, SchemaVersion: delegation.RevocationDirectiveSchemaV1},
 		// PCAS succession events register their policies in internal/succession/orchestrator.

@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type aud97SideEffect struct {
@@ -209,7 +210,7 @@ func TestBuildQuarantinesHistoricalOutboxConflictAndServesRecoveryIncidentAUD97(
 		t.Fatalf("tenant-A conflicts = %d, want 1: %s", len(got.Items), body)
 	}
 	item := got.Items[0]
-	if item.SourceEventID != conflictingEvent.ID || item.SourceEventSequence != conflictingEvent.Sequence ||
+	if item.SourceEventID != conflictingEvent.ID || item.SourceEventSequence != tenantview.Mask(tenantA, tenantview.StreamPosition, conflictingEvent.Sequence) ||
 		item.IdempotencyKey != outboxKey || item.ExistingOutboxID <= 0 ||
 		item.ExistingEffectLane != "connector.deploy:identity:"+oldID ||
 		item.CandidateEffectLane != "connector.deploy:identity:"+newID ||

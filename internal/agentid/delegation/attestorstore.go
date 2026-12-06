@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -49,11 +51,18 @@ func SignAttestation(signer crypto.Signer, keyID, method, subject string, claims
 	if signer == nil {
 		return nil, fmt.Errorf("delegation: attestation signer is required")
 	}
+	stamped := cloneClaims(claims)
+	if stamped == nil {
+		stamped = map[string]string{}
+	}
+	if stamped[AttestationIssuedAtClaim] == "" {
+		stamped[AttestationIssuedAtClaim] = strconv.FormatInt(time.Now().Unix(), 10)
+	}
 	a := SignedAttestation{
 		KeyID:    keyID,
 		Method:   method,
 		Subject:  subject,
-		Claims:   cloneClaims(claims),
+		Claims:   stamped,
 		Evidence: append([]byte(nil), evidence...),
 	}
 	body := a.signingBytes()
@@ -73,6 +82,46 @@ func SignAttestation(signer crypto.Signer, keyID, method, subject string, claims
 type DurableAttestationTrustStore struct {
 	dir string
 	mu  sync.Mutex
+	// now is the clock evidence age is measured against; nil means time.Now.
+	now func() time.Time
+}
+
+// AttestationIssuedAtClaim is the claim every signed attestation carries: the
+// Unix second its attestor signed it (C0278). The signer refuses evidence
+// without it, older than AttestationMaxAge, or dated ahead of its own clock by
+// more than AttestationClockSkew. It makes each piece of evidence distinct, so
+// a fresh attestation of the same workload is never mistaken for a replay, and
+// it bounds how long signed evidence can be held before it is used.
+const AttestationIssuedAtClaim = "issued_at"
+
+// Bounds on a signed attestation's age.
+const (
+	AttestationMaxAge    = 10 * time.Minute
+	AttestationClockSkew = time.Minute
+)
+
+// checkIssuedAt applies the age bounds to a verified attestation's claims.
+func (s *DurableAttestationTrustStore) checkIssuedAt(claims map[string]string) error {
+	raw := claims[AttestationIssuedAtClaim]
+	if raw == "" {
+		return fmt.Errorf("%w: the attestation has no %s claim", ErrAttestationInvalid, AttestationIssuedAtClaim)
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds <= 0 {
+		return fmt.Errorf("%w: the %s claim is not a Unix second", ErrAttestationInvalid, AttestationIssuedAtClaim)
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	issued := time.Unix(seconds, 0)
+	if issued.After(now.Add(AttestationClockSkew)) {
+		return fmt.Errorf("%w: the attestation is dated ahead of the signer's clock", ErrAttestationInvalid)
+	}
+	if now.Sub(issued) > AttestationMaxAge {
+		return fmt.Errorf("%w: the attestation is older than %s", ErrAttestationInvalid, AttestationMaxAge)
+	}
+	return nil
 }
 
 // NewDurableAttestationTrustStore returns a trust floor rooted at floorDir.
@@ -145,6 +194,9 @@ func (s *DurableAttestationTrustStore) verify(tenantID, method string, payload [
 	}
 	if err := crypto.VerifyMessage(pub, att.signingBytes(), att.Signature); err != nil {
 		return VerifiedAttestation{}, fmt.Errorf("%w: bad signature", ErrAttestationInvalid)
+	}
+	if err := s.checkIssuedAt(att.Claims); err != nil {
+		return VerifiedAttestation{}, err
 	}
 	// C0280: evidence verified by a tenant-bound attestor is spent in that
 	// tenant's own scope (domain tag, tenant, verifier key), so another tenant

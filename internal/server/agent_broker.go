@@ -241,6 +241,7 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	if err != nil {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: resolve tenant attestation trust: %v", api.ErrBrokerInvalid, err)
 	}
+	attestors = withTPMRequest(attestors, s.store, tenantID, req.PublicKeyDER)
 	if len(attestors) == 0 {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: attestation method %q is not configured for this tenant", api.ErrBrokerInvalid, req.Method)
 	}
@@ -489,6 +490,7 @@ func (s *agentBrokerService) verifyAndAuthorize(ctx context.Context, tenantID st
 	if err != nil {
 		return attest.Attestation{}, fmt.Errorf("%w: resolve tenant trust: %v", api.ErrBrokerInvalid, err)
 	}
+	attestors = withTPMRequest(attestors, s.store, tenantID, req.PublicKeyDER)
 	if len(attestors) == 0 {
 		return attest.Attestation{}, fmt.Errorf("%w: no enabled attestation trust for this tenant", api.ErrBrokerInvalid)
 	}

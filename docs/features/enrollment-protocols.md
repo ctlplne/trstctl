@@ -163,21 +163,33 @@ management, wrapping requests in CMS (signed, encrypted ASN.1 envelopes). trstct
 advertises capabilities at `GetCACaps`, returns the chain at `GetCACert`, and on
 `PKIOperation` decrypts the envelope and extracts the CSR — all through the isolated
 cryptography path, with the SCEP transaction ID as the idempotency key. The SCEP
-**RA transport key** is deliberately separate from the platform CA signing key and
-never enters the isolated signing service: it's sealed at rest under
-`protocols.ra_key_file` and shared across replicas, so a device that cached `GetCACert`
-material can still enroll after a restart or rolling deploy. The RA certificate is an
-end-entity certificate: it can receive key transport and sign protocol replies, and it
-cannot issue. It is replaced at start when it is within 30 days of expiry, and an RA
-identity from an earlier build that could issue is replaced at the first start after
-upgrade; clients fetch the new one from `GetCACert`.
+**RA identity** is separate from the platform CA signing key, which only issues. It is
+two certificates, each issued by the issuing CA and each good for one job:
 
-When that RA is separate, `GetCACert` is an `application/x-x509-ca-ra-cert` bundle,
-not one misleadingly named certificate. The required stock `sscep` gate accepts its
-numbered output files in either order, identifies the exact public issuing CA by
-certificate fingerprint and constraints, uses the remaining signing certificate as
-the protocol RA for `PKIOperation`, and archives both public certificates beside the
-request and response transcript.
+- an **encryption certificate** (`keyEncipherment` only). A client encrypts its request
+  to this RSA key. The key has to open envelopes in the control plane, so it is sealed
+  at rest in `protocols.ra_key_file`.
+- a **reply-signing certificate** (`digitalSignature` only). Its key is held by the
+  isolated signing service and never enters the control plane.
+
+No key both decrypts and signs, neither certificate can issue, and a client can check
+every reply against the CA it already trusts. Replies are signed with SHA-256. The
+certificates are valid for 90 days and are replaced 30 days before they expire, at
+start and while the server runs; the encryption key is new each time. They are listed
+in the certificate inventory (source `protocol-ra`). Revoke one there and the server
+issues a whole new identity, with new keys, at its next hourly check. Every replica
+reads the same sealed file, so a device that cached `GetCACert` material can still
+enroll after a restart or rolling deploy; after a replacement, clients fetch the new
+certificates from `GetCACert`. An identity from an earlier build (one self-signed
+certificate for both jobs) is replaced at the first start after upgrade.
+
+`GetCACert` is an `application/x-x509-ca-ra-cert` bundle of three certificates: the
+encryption certificate, the reply-signing certificate and the issuing CA. Clients tell
+the two RA certificates apart by key usage. The required stock `sscep` gate accepts its
+numbered output files in any order, identifies the exact public issuing CA by
+certificate fingerprint and constraints, encrypts to the encryption certificate (`-e`),
+verifies replies with the signing certificate (`-c`), and
+archives the public certificates beside the request and response transcript.
 
 `PKIOperation` accepts one CMS signer whose RSA key is 2048–8192 bits and at
 most eight included certificates. The signer certificate must support RSA
@@ -223,9 +235,10 @@ then sends a CMS-wrapped CSR with an approved, short-lived MDM challenge.
 CMP (RFC 4210, over HTTP per RFC 6712) is common in 5G and industrial systems. trstctl
 serves the `p10cr` flow at `POST /cmp`: it reads the DER PKIMessage, extracts the
 transaction ID and CSR through the isolated cryptography path, and returns a signed
-`pkixcmp` response. As with SCEP, the CMP protection key is the sealed
-`protocols.ra_key_file` transport identity, distinct from the CA key in the isolated
-signing service. The certificate that protects a client PKIMessage must chain to
+`pkixcmp` response. The response is protected by a certificate of its own
+(`digitalSignature` only), issued by the issuing CA, whose key is held by the isolated
+signing service; a client verifies it against the CA with no pinned RA certificate. It
+is renewed, listed and revocable the same way as the SCEP RA certificates. The certificate that protects a client PKIMessage must chain to
 `protocols.cmp_client_trust_anchor_file`. A certificate issued by trstctl's own
 CA must still be in good standing in the tenant's issuance and revocation ledger;
 a revoked or pending certificate cannot renew through CMP. It must also have been
@@ -620,7 +633,7 @@ when an issuing CA is provisioned. EST and SCEP both rely on the device trusting
 `/cacerts`/`GetCACert` chain first; SCEP's security depends on the challenge gate (F56)
 since the protocol itself is weakly authenticated. For SCEP/CMP, keep
 `protocols.ra_key_file` on shared persistent storage in HA so all replicas use the same
-transport identity. Disabled `/.well-known/est/`, `/scep`, and `/cmp` namespaces are
+RA identity; both protocols need the signer and the issuing CA to start. Disabled `/.well-known/est/`, `/scep`, and `/cmp` namespaces are
 still reserved by the control-plane mux and return `404 application/problem+json`;
 they never fall through to the browser SPA as HTTP 200. Unknown protocol children fail
 the same machine-route boundary rather than becoming console routes.

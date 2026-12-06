@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func TestRenewalFailureRetainsExactExecutionAcrossSQLRecovery(t *testing.T) {
@@ -160,7 +161,7 @@ func TestRenewalFailureRetainsExactExecutionAcrossSQLRecovery(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if got.HostJob.ID != jobID || got.HostJob.Attempts != next[0].ClaimAttempts {
+			if got.HostJob.ID != tenantview.MaskID(tenantA, tenantview.OutboxID, jobID) || got.HostJob.Attempts != next[0].ClaimAttempts {
 				t.Fatalf("run did not expose current exact child: %+v", got)
 			}
 			if strings.Contains(response.Body.String(), "predecessor_certificate_id") || strings.Contains(response.Body.String(), "payload") {

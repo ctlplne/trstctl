@@ -323,7 +323,7 @@ func servedAttestedIssuanceFixtures(t *testing.T) servedAttestedFixtures {
 				&gcpmeta.Attestor{JWKS: crypto.JWKS{Keys: []crypto.JWK{gcpJWK}}, Issuer: "https://accounts.google.com", Audience: "trstctl"},
 				&githuboidc.Attestor{JWKS: crypto.JWKS{Keys: []crypto.JWK{ghJWK}}, Audience: "trstctl"},
 				&k8ssat.Attestor{JWKS: crypto.JWKS{Keys: []crypto.JWK{k8sJWK}}, Issuer: "https://kubernetes.default.svc", Audience: "trstctl"},
-				&tpmquote.Attestor{ManufacturerRoots: [][]byte{tpmManufacturerCert}, ExpectedNonce: []byte("nhi-02-nonce")},
+				&tpmquote.Attestor{ManufacturerRoots: [][]byte{tpmManufacturerCert}},
 			},
 		},
 		K8sSAT:        []byte(k8sSAT),

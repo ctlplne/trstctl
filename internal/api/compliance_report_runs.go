@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type complianceReportRunResponse struct {
@@ -86,7 +87,7 @@ func toComplianceReportRunResponse(run store.ComplianceReportRun) complianceRepo
 		DueAt: run.DueAt, Framework: run.Framework, ReportType: run.ReportType,
 		Status: run.Status, RetryGeneration: run.RetryGeneration, Attempt: run.Attempt,
 		ErrorCode: run.ErrorCode, ArtifactRef: run.ArtifactRef, ArtifactDigest: run.ArtifactDigest,
-		Dispatch: run.Dispatch, EventSequence: run.EventSequence, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt,
+		Dispatch: run.Dispatch, EventSequence: tenantview.Mask(run.TenantID, tenantview.StreamPosition, run.EventSequence), CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt,
 	}
 	if !run.NextAttemptAt.IsZero() {
 		next := run.NextAttemptAt

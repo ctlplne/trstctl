@@ -152,7 +152,7 @@ func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
 	}
 	var rows int
 	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND id = ANY($2::bigint[])
-		AND convert_from(payload, 'UTF8')::jsonb->>'identity_id' = $3`, tenant, a244l3OutboxIDs(t, seen), id).Scan(&rows); err != nil || rows != 13 {
+		AND convert_from(payload, 'UTF8')::jsonb->>'identity_id' = $3`, tenant, a244l3OutboxIDs(t, tenant, seen), id).Scan(&rows); err != nil || rows != 13 {
 		t.Fatalf("%d of the listed alerts are the identity's (%v)", rows, err)
 	}
 
@@ -171,7 +171,8 @@ func TestServedApplicationViewPagesEveryApprovalAndAlertA244L3(t *testing.T) {
 }
 
 // a244l3OutboxIDs are the listed alerts' outbox row IDs.
-func a244l3OutboxIDs(t *testing.T, m map[string]bool) []int64 {
+// a244l3OutboxIDs turns the alert IDs the API showed into outbox row IDs.
+func a244l3OutboxIDs(t *testing.T, tenantID string, m map[string]bool) []int64 {
 	t.Helper()
 	out := make([]int64, 0, len(m))
 	for k := range m {
@@ -179,7 +180,7 @@ func a244l3OutboxIDs(t *testing.T, m map[string]bool) []int64 {
 		if err != nil {
 			t.Fatalf("alert id %q: %v", k, err)
 		}
-		out = append(out, id)
+		out = append(out, rawOutboxID(t, tenantID, id))
 	}
 	return out
 }

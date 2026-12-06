@@ -171,7 +171,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// is built by a projection of the log, never written directly (AN-2). The fixed
 	// idempotency key makes re-running the bootstrap for the same tenant a no-op
 	// rather than a second registration (AN-5).
-	signerRuntime, auditKey, err := openAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
 	}

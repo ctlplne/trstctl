@@ -201,3 +201,35 @@ func TestSingleSignOnRouteA273O1(t *testing.T) {
 		t.Fatalf("a lab console and provider: %v", err)
 	}
 }
+
+// C0244: a template may name the console's sign-out page, which the gateway
+// calls when the session ends; it lies under the console's path.
+func TestC0244SignOutPage(t *testing.T) {
+	form := SignIn{Mode: SignInForm, LoginPath: "/ui/login", UsernameField: "u", PasswordField: "p"}
+	for name, tc := range map[string]struct {
+		path, method string
+		ok           bool
+	}{
+		"none": {"", "", true}, "get by default": {"/ui/logout", "", true}, "post": {"/ui/logout", SignOutPost, true}, "get": {"/ui/logout", SignOutGet, true},
+		"method without a page": {"", SignOutPost, false}, "another method": {"/ui/logout", "delete", false},
+		"the sign-in page": {"/ui/login", "", false}, "a query": {"/ui/logout?next=/", "", false}, "not a path": {"https://other/logout", "", false},
+	} {
+		s := form
+		s.SignOutPath, s.SignOutMethod = tc.path, tc.method
+		if err := s.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: Validate() = %v, want ok=%v", name, err, tc.ok)
+		}
+	}
+	for _, mode := range []SignIn{{Mode: SignInBasic}, {Mode: SignInHeader, Header: "X-Token"}} {
+		mode.SignOutPath = "/logout"
+		if mode.Validate() == nil {
+			t.Errorf("a %s sign-in took a sign-out page", mode.Mode)
+		}
+	}
+	under := Route{URL: "https://console.internal/ui/"}
+	inside, outside := form, form
+	inside.SignOutPath, outside.SignOutPath = "/ui/logout", "/admin/logout"
+	if !under.SignsInWithin(inside) || under.SignsInWithin(outside) {
+		t.Fatal("a sign-out page outside the console's path was accepted, or one inside refused")
+	}
+}

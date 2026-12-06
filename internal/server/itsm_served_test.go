@@ -93,7 +93,7 @@ func TestServedServiceNowITSMTicketCAPDEP04EndToEnd(t *testing.T) {
 		  WHERE tenant_id = $1
 		    AND id = $2
 		    AND destination = $3`,
-		h.tenant, queued.OutboxID, orchestrator.DestinationITSMServiceNow).Scan(&outboxStatus); err != nil {
+		h.tenant, rawOutboxID(t, h.tenant, queued.OutboxID), orchestrator.DestinationITSMServiceNow).Scan(&outboxStatus); err != nil {
 		t.Fatalf("load ServiceNow outbox row: %v", err)
 	}
 	if outboxStatus != "delivered" {

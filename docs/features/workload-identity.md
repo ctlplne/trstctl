@@ -33,9 +33,13 @@ Everything here rests on attestation: before issuing anything, trstctl demands a
 verifies proof of the workload's identity. The framework is pluggable — an `Attestor`
 verifies one kind of proof — and trstctl ships six:
 
-- **TPM quote envelope** — verifies an AK certificate chain and signature over
-  supplied bytes. This implementation does not yet parse `TPMS_ATTEST` or issue
-  a fresh server challenge; a trust source's configured nonce is static.
+- **TPM quote** — the node asks trstctl for a challenge, has its TPM quote it together
+  with the public key it wants certified, and sends the quote. trstctl checks the AK
+  certificate (issued by a trusted root, inside its validity period, not a CA, and not
+  restricted to another purpose such as TLS), the AK's signature, that the signed bytes
+  are a `TPMS_ATTEST` quote a TPM made, that the quote covers exactly that challenge and
+  that key, and that the challenge is its own, was first used within five minutes and
+  has not been used with another key. See "TPM quote challenge" below.
 - **AWS IMDSv2** — verifies the PKCS#7-signed EC2 instance identity document against the
   AWS root.
 - **GCP metadata** — verifies the Google-signed instance-identity JWT against Google's
@@ -74,15 +78,48 @@ closed if no enabled trust source matches the method.
 For direct SVID issuance, each signed JWT proof can mint one certificate. Reusing
 the same proof with another HTTP idempotency key and public key returns a conflict;
 the same proof and public key recovers the original certificate after a lost
-response. AWS and Azure instance identity documents have no expiry or fresh
-nonce, so the current fence allows one SVID per verified instance. TPM quote
-envelopes are similarly limited to one SVID per verified AK. Obtain a new JWT
-proof for a later issuance. These limits apply to direct SVID issuance; brokered
-and SSH issuance still need their own proof/key binding. A caller who captures an unused
-bearer proof can race its first use, because this route does not yet prove
-possession of the submitted private key. Keep proofs and `certs:issue` tokens
-inside the workload boundary. Do not treat the TPM envelope as a production TPM
-challenge or use it to grant privileged identity until that protocol is built.
+response. AWS and Azure instance identity documents have no fresh nonce, so the
+fence allows one SVID per verified instance. A TPM quote is made over a single-use
+challenge and the requested key, so each quote is its own proof: a device attests
+again, with a new challenge, whenever it needs a certificate for a new key. Obtain a
+new JWT proof for a later issuance. A caller who captures an unused bearer proof (a
+token or an instance document) can race its first use, because those methods do not
+prove possession of the submitted private key. Keep proofs and `certs:issue` tokens
+inside the workload boundary.
+
+#### TPM quote challenge
+
+```bash
+# 1. Ask for a challenge (valid five minutes). The same request works at
+#    /api/v1/ephemeral/attestation-challenges (certs:request) and
+#    /api/v1/access/attestation-challenges (access:sessions.open).
+curl -sS -X POST "$TRSTCTL/api/v1/workloads/attestation-challenges" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"method":"tpm"}'
+# {"method":"tpm","challenge":"<base64>","expires_at":"..."}
+```
+
+2. Compute the qualifying data: SHA-256 over the ASCII label `trstctl-tpm-quote-v1`,
+   one zero byte, the challenge's length as a big-endian 32-bit number, the challenge,
+   and the binding. The binding is the DER SubjectPublicKeyInfo of the public key the
+   credential is requested for. For an SSH user certificate it is the public key line
+   as sent. A privileged session has no key, so it is `trstctl-pam-requester-v1`, one
+   zero byte, and the requesting subject.
+3. Run `TPM2_Quote` under the attestation key with that value as `qualifyingData`.
+4. Send the envelope as the request's proof:
+   `{"ak_cert": <AK certificate DER>, "message": <the TPMS_ATTEST bytes>, "signature":
+   <the AK signature over message>, "challenge": <the challenge>}` (byte fields are
+   base64 in JSON).
+
+A copied envelope is worth nothing to anyone else: it names a used challenge and one
+key. The same envelope with the same key is accepted again for seven days, which is
+what lets a client retry and lets a request that waited for approval be completed. A
+challenge that was not used within five minutes is refused. `expected_nonce_base64`
+on a `tpm` trust source is no longer read; a source needs only its root certificates.
+An AK certificate that lists an extended key usage must list the TCG attestation-key
+usage (`2.23.133.8.3`); one that lists none is accepted, because private attestation
+CAs commonly issue AK certificates that way. trstctl does not check PCR values or
+certificate revocation for AK certificates.
 
 #### GitHub Actions attempts
 
@@ -881,12 +918,16 @@ evaluates policy before signing, mints a short-lived X.509-SVID through the isol
 signer, records `certificate.recorded`, and projects the agent-to-credential edge into
 the graph. Denies emit `agent.identity.refused` and return no credential.
 
-An AWS or Azure instance document and the current TPM quote envelope carry no expiry
-and no fresh challenge, so anyone who copied one could present it again. For these
-three methods (`aws_iid`, `azure_imds`, `tpm`) the broker binds each attested workload
-to the first public key its proof is used with: the workload keeps minting with that
-key, and the same proof with any other key is refused and mints nothing. Keep one
-key per instance for these methods. Rotating the method's trust source
+An AWS or Azure instance document carries no fresh challenge, so anyone who copied one
+could present it again while its age is accepted. For these two methods (`aws_iid`,
+`azure_imds`) the broker binds each attested workload to the first public key its
+proof is used with: the workload keeps minting with that key, and the same proof with
+any other key is refused and mints nothing. Keep one key per instance for these
+methods. The same binding applies to SSH user certificates, to ephemeral credential
+requests (bound at the request, before any approval) and to privileged session
+requests (bound to the first requesting subject, since a session has no key). A TPM
+quote needs no such binding: it is made over a single-use challenge and the requested
+key. Rotating the method's trust source
 (`POST /api/v1/workloads/attester-trust-sources/{id}/rotate`) clears its bindings, and
 each workload binds again on its next request. Token methods (`k8s_sat`, `gcp_iit`,
 OIDC) expire on their own and are not bound. The first presenter wins, so issue to a
@@ -1274,4 +1315,4 @@ A workload JWT key rotation is refused within a minute of the previous one and o
 
 The key IDs spiffe-jwt and spiffe-jwt-g<N> belong to trstctl's own JWT authority; publishing a SPIRE key under one is refused, and trstctl's key wins any collision in the served set.
 
-A `tpm` workload-attester trust source must carry `expected_nonce_base64` when it is saved, and attested issuance answers a closed reason (never parser or verifier text) when a request is invalid or rejected.
+A `tpm` workload-attester trust source needs only its root certificates (a quote is made over a per-request challenge), and attested issuance answers a closed reason (never parser or verifier text) when a request is invalid or rejected.

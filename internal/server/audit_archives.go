@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/auditarchive"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // auditArchiveService serves a tenant its own archived audit segments (A234)
@@ -44,7 +45,9 @@ func (s *auditArchiveService) ListSegments(ctx context.Context, tenantID string)
 	out := make([]api.AuditArchiveSegment, 0, len(segments))
 	for _, segment := range segments {
 		out = append(out, api.AuditArchiveSegment{ID: segment.ID, FirstRecord: segment.FirstRecord, LastRecord: segment.LastRecord,
-			BoundarySequence: segment.BoundarySequence, ChainHead: segment.ChainHead, ArchivedAt: segment.ArchivedAt})
+			// C0543: the boundary is a position in the stream every tenant
+			// shares; the list shows a per-tenant stand-in.
+			BoundarySequence: tenantview.Mask(tenantID, tenantview.StreamPosition, segment.BoundarySequence), ChainHead: segment.ChainHead, ArchivedAt: segment.ArchivedAt})
 	}
 	return out, nil
 }

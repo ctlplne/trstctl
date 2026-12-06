@@ -413,6 +413,7 @@ func TestServedSCEPSSCEPClientEnrollment(t *testing.T) {
 	enroll := exec.Command(sscep, "enroll", // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 		"-u", scepURL,
 		"-c", caFiles.RAPath,
+		"-e", caFiles.EncPath,
 		"-k", clientKeyFile,
 		"-r", csrFile,
 		"-l", issuedFile,
@@ -468,7 +469,7 @@ func TestServedCMPOpenSSLClientP10CREnrollment(t *testing.T) {
 	if err := os.WriteFile(caFile, h.caPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	raFile := servedWritePEMFile(t, dir, "served-cmp-ra.pem", "CERTIFICATE", h.srv.protoRACertDER)
+	raFile := servedWritePEMFile(t, dir, "served-cmp-ra.pem", "CERTIFICATE", h.srv.protoRA.Identity().CMPSignCertDER)
 	clientCertFile := servedWritePEMFile(t, dir, "client.pem", "CERTIFICATE", clientCert)
 	clientKeyFile := servedWritePEMFile(t, dir, "client.key", "PRIVATE KEY", clientKey)
 	csrFile := servedWritePEMFile(t, dir, "client.csr", "CERTIFICATE REQUEST", csrDER)
@@ -486,8 +487,9 @@ func TestServedCMPOpenSSLClientP10CREnrollment(t *testing.T) {
 		"-cert", clientCertFile,
 		"-key", clientKeyFile,
 		"-extracerts", clientCertFile,
-		"-srvcert", raFile,
-		"-ignore_keyusage",
+		// C0153/C0156: the response is protected by a CA-issued certificate, so
+		// the stock client checks it against the CA it trusts, key usage included.
+		"-trusted", caFile,
 		"-disable_confirm",
 		"-certout", certOut,
 		"-reqout", reqOut,

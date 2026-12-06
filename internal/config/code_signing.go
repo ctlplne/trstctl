@@ -41,6 +41,11 @@ type CodeSigningKey struct {
 	// for stock signing tools (P9): its leaf must carry the key's public key
 	// and the codeSigning extended key usage, which startup checks.
 	CertificateChainFile string `json:"certificate_chain_file,omitempty"`
+	// AllowedIssuerSHA256 pins the CAs a chain attached through the API may
+	// come from (C0374): SHA-256 fingerprints (hex) of issuing CA certificates.
+	// With a list set, an attached chain must hold one of them above its leaf.
+	// Empty allows any issuer.
+	AllowedIssuerSHA256 []string `json:"allowed_issuer_sha256,omitempty"`
 	// ManagedKeyProvider and ManagedKeyID name a key held in an HSM or cloud
 	// KMS — an Enterprise managed key, created through the managed-keys API —
 	// to sign with instead of a signer handle (P9). Startup checks the key is

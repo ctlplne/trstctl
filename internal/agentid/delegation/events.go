@@ -34,6 +34,11 @@ const (
 	// binding a digest of the verified delegation chain. (Issuance itself, and the
 	// in-signer verification that precedes it, is AGID-04; this is the ledger fact.)
 	TypeIssuanceRecorded = "agent.issuance.recorded"
+	// TypeIssuanceReserved is written before the signer is asked to mint
+	// (C0278, C0279): the issuance and a digest of what the signer is given.
+	// A reservation with no agent.issuance.recorded after it is a mint that
+	// may have happened and was not recorded.
+	TypeIssuanceReserved = "agent.issuance.reserved"
 	// TypeRefusalRecorded records a signer's signed refusal of an issuance, naming the
 	// failed check (INV-A1's signed refusal artifact is produced in AGID-04; this is
 	// its ledger event type).
@@ -54,6 +59,7 @@ const (
 	AttestorRegisteredSchemaV1      = 1
 	DelegationRecordedSchemaV1      = 1
 	IssuanceRecordedSchemaV1        = 1
+	IssuanceReservedSchemaV1        = 1
 	RefusalRecordedSchemaV1         = 1
 	RevocationDirectiveSchemaV1     = 1
 )
@@ -149,6 +155,25 @@ func IssuanceReceiptEventID(tenantID, issuanceID string) string {
 
 func (IssuanceRecordedV1) isDelegationPayload() {}
 
+// IssuanceReservedV1 names an issuance the signer is about to be asked for.
+// RequestDigest covers everything the signer verifies and binds (the chain
+// and its preconditions, the agent-stack representation and the attestation),
+// not the validity window, which a retry derives again.
+type IssuanceReservedV1 struct {
+	TenantID      string `json:"tenant_id"`
+	IssuanceID    string `json:"issuance_id"`
+	SubjectID     string `json:"subject_id"`
+	RequestDigest []byte `json:"request_digest"`
+	ReservedAt    int64  `json:"reserved_at"`
+}
+
+func (IssuanceReservedV1) isDelegationPayload() {}
+
+// IssuanceReservationEventID is the one event ID of an issuance's reservation.
+func IssuanceReservationEventID(tenantID, issuanceID string) string {
+	return fmt.Sprintf("agentid:issuance-reserved:%d:%s:%d:%s", len(tenantID), tenantID, len(issuanceID), issuanceID)
+}
+
 // RefusalRecordedV1 records a signer's signed refusal naming the failed check.
 type RefusalRecordedV1 struct {
 	TenantID      string `json:"tenant_id"`
@@ -198,6 +223,8 @@ func Encode(p Payload) (eventspec.Event, error) {
 		return marshalEvent(TypeDelegationRecorded, DelegationRecordedSchemaV1, v.TenantID, v)
 	case IssuanceRecordedV1:
 		return marshalEvent(TypeIssuanceRecorded, IssuanceRecordedSchemaV1, v.TenantID, v)
+	case IssuanceReservedV1:
+		return marshalEvent(TypeIssuanceReserved, IssuanceReservedSchemaV1, v.TenantID, v)
 	case RefusalRecordedV1:
 		return marshalEvent(TypeRefusalRecorded, RefusalRecordedSchemaV1, v.TenantID, v)
 	case RevocationDirectiveV1:
@@ -266,6 +293,15 @@ func Decode(e eventspec.Event) (Payload, error) {
 			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
 		}
 		var p IssuanceRecordedV1
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
+		}
+		return p, nil
+	case TypeIssuanceReserved:
+		if ver > IssuanceReservedSchemaV1 {
+			return Unknown{Type: e.Type, Version: ver, Raw: e.Data}, nil
+		}
+		var p IssuanceReservedV1
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return nil, fmt.Errorf("delegation: decode %s v%d: %w", e.Type, ver, err)
 		}

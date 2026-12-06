@@ -75,10 +75,19 @@ type Query struct {
 	AsOfSequence        uint64    `json:"as_of_sequence,omitempty"`        // point-in-time over tenant-local Sequence
 	AfterSequence       uint64    `json:"after_sequence,omitempty"`        // exclusive tenant-local cursor for durable stream consumers
 	Contains            string    `json:"contains,omitempty"`              // case-insensitive substring match on type, redacted actor, or data
-	Limit               int       `json:"limit,omitempty"`                 // cap on records returned (0 = all)
-	Latest              bool      `json:"latest,omitempty"`                // choose the newest matching records after all tenant and query filters
-	MaxRecords          int       `json:"-"`                               // optional caller budget; exceeding it fails the query
-	MaxBytes            int       `json:"-"`                               // optional selected JSON budget; exceeding it fails the query
+	// ContainsAny matches a record that Contains would match for at least one of
+	// the terms. It lets one pass over the history answer for many subjects
+	// (N0112) where a search per subject replays the history each time.
+	ContainsAny []string `json:"-"`
+	// FullChainHashes gives each record of a content-filtered result the hash
+	// it has in the tenant's full chain, instead of a hash in a chain made of
+	// the selected records only. A reference to one record then matches an
+	// unfiltered export of the same history.
+	FullChainHashes bool `json:"-"`
+	Limit           int  `json:"limit,omitempty"`  // cap on records returned (0 = all)
+	Latest          bool `json:"latest,omitempty"` // choose the newest matching records after all tenant and query filters
+	MaxRecords      int  `json:"-"`                // optional caller budget; exceeding it fails the query
+	MaxBytes        int  `json:"-"`                // optional selected JSON budget; exceeding it fails the query
 }
 
 // featureActionTypes resolves the query's feature_id/action selector to the event
@@ -292,6 +301,10 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 		// through every record while replaying; a selection by content is a
 		// chain of its own from the archived prefix.
 		follow := !q.ContentFiltered()
+		// keepHashes: a content-filtered result whose records still carry their
+		// full-chain hashes. The chain is followed through every record, as for
+		// an unfiltered read, and each selected record is stamped as it passes.
+		keepHashes := q.FullChainHashes && q.ContentFiltered()
 		tenantHead := chainSeed
 		var before []string
 		var sizes []int
@@ -307,12 +320,15 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 				return err
 			}
 			prior := tenantHead
-			if follow {
+			if follow || keepHashes {
 				next, err := link(prior, record)
 				if err != nil {
 					return err
 				}
 				tenantHead = next
+				if keepHashes {
+					record.Hash = next
+				}
 			}
 			if !toolScope.matches(redacted) || !q.matches(redacted, tenantOrdinal) {
 				return nil
@@ -393,8 +409,11 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 		return nil, "", ArchivedPrefix{}, err
 	}
 	// Hash-link the returned records (R2.1) from the seed chosen above, so a later
-	// tampering of any record is detectable by VerifyChain.
-	SealFrom(seed, out)
+	// tampering of any record is detectable by VerifyChain. Records that were
+	// asked for with their full-chain hashes already carry them.
+	if !q.FullChainHashes || !q.ContentFiltered() {
+		SealFrom(seed, out)
+	}
 	return out, seed, prefix, nil
 }
 
@@ -402,7 +421,7 @@ func (s *Service) searchWithCapturedViews(ctx context.Context, q Query, views ma
 // rather than only by when or where they fall in the tenant's sequence.
 func (q Query) ContentFiltered() bool {
 	return q.Tool != "" || len(q.Types) > 0 || len(q.ExcludeTypePrefixes) > 0 ||
-		q.FeatureID != "" || q.Action != "" || q.Contains != ""
+		q.FeatureID != "" || q.Action != "" || q.Contains != "" || len(q.ContainsAny) > 0
 }
 
 // Contiguous reports whether records are one unbroken run of tenant sequence
@@ -571,20 +590,71 @@ func (q Query) matches(e events.Event, tenantSequence uint64) bool {
 	if ftypes, set := q.featureActionTypes(); set && !contains(ftypes, e.Type) {
 		return false
 	}
-	if q.Contains != "" {
-		needle := strings.ToLower(q.Contains)
-		matches := strings.Contains(strings.ToLower(e.Type), needle) || strings.Contains(strings.ToLower(string(e.Data)), needle)
-		if e.Actor != nil {
-			matches = matches || strings.Contains(strings.ToLower(e.Actor.Subject), needle)
-			for _, role := range e.Actor.Roles {
-				matches = matches || strings.Contains(strings.ToLower(role), needle)
-			}
-		}
-		if !matches {
+	if q.Contains != "" || len(q.ContainsAny) > 0 {
+		text := newMentionText(e.Type, e.Data, e.Actor)
+		if q.Contains != "" && !text.mentions(q.Contains) {
 			return false
+		}
+		if len(q.ContainsAny) > 0 {
+			any := false
+			for _, term := range q.ContainsAny {
+				if text.mentions(term) {
+					any = true
+					break
+				}
+			}
+			if !any {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// mentionText is the lower-cased text of one record that Contains searches:
+// its type, its data and its actor. It is lower-cased once, however many terms
+// are tried against it.
+type mentionText struct {
+	typ, data string
+	actor     []string
+}
+
+func newMentionText(typ string, data []byte, actor *events.Actor) mentionText {
+	text := mentionText{typ: strings.ToLower(typ), data: strings.ToLower(string(data))}
+	if actor != nil {
+		text.actor = append(text.actor, strings.ToLower(actor.Subject))
+		for _, role := range actor.Roles {
+			text.actor = append(text.actor, strings.ToLower(role))
+		}
+	}
+	return text
+}
+
+func (t mentionText) mentions(term string) bool {
+	needle := strings.ToLower(term)
+	if strings.Contains(t.typ, needle) || strings.Contains(t.data, needle) {
+		return true
+	}
+	for _, field := range t.actor {
+		if strings.Contains(field, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordMentions reports which of terms a returned record matches, by the rule
+// Contains uses. A caller that searched with ContainsAny uses it to sort the
+// result by subject.
+func RecordMentions(r Record, terms []string) []string {
+	text := newMentionText(r.Type, r.Data, r.Actor)
+	var out []string
+	for _, term := range terms {
+		if term != "" && text.mentions(term) {
+			out = append(out, term)
+		}
+	}
+	return out
 }
 
 func contains(set []string, v string) bool {

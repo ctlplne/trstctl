@@ -892,7 +892,7 @@ export interface UsageEvidenceSignature {
 // route: a server without it answers 404, a lapsed license 402).
 export interface MisuseFinding {
   id: string;
-  rule: "new_source_lease" | "secret_read_burst";
+  rule: "new_source_lease" | "secret_read_burst" | "new_source_secret_read";
   credential_id: string;
   principal: string;
   source: string;

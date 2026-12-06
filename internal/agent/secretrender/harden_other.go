@@ -47,38 +47,79 @@ func readPIDFile(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 64))
 }
 
-// checkDestinationPath refuses, for a root renderer, a destination whose
+// checkedDestinationDir refuses, for a root renderer, a destination whose
 // directory sits below an ancestor another user owns or can change (C0267).
 // Create, chown, rename and unlink resolve the directory by name, so a user who
 // controls an ancestor could redirect them with a symlink. The directory is
 // resolved once; every ancestor above the destination's own directory must be
 // owned by root (or a trusted owner) and not writable by group or others, unless
 // sticky. The destination's own directory may belong to the application.
-func checkDestinationPath(destination string) error {
+// It returns the directory it walked, with every symlink resolved; that is
+// empty when nothing was checked.
+func checkedDestinationDir(destination string) (string, error) {
 	if !rootAgent() {
-		return nil
+		return "", nil
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(filepath.Clean(destination)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	for anc := filepath.Dir(dir); ; anc = filepath.Dir(anc) {
 		fi, err := os.Lstat(anc)
 		if err != nil {
-			return err
+			return "", err
 		}
 		st, ok := fi.Sys().(*syscall.Stat_t)
 		if !ok || !fi.IsDir() {
-			return fmt.Errorf("secretrender: %s is not a directory", anc)
+			return "", fmt.Errorf("secretrender: %s is not a directory", anc)
 		}
 		if !trustedOwner(st.Uid) {
-			return fmt.Errorf("secretrender: %s, above the destination %s, is owned by user %d; a root renderer needs every ancestor directory owned by root", anc, destination, st.Uid)
+			return "", fmt.Errorf("secretrender: %s, above the destination %s, is owned by user %d; a root renderer needs every ancestor directory owned by root", anc, destination, st.Uid)
 		}
 		if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
-			return fmt.Errorf("secretrender: %s, above the destination %s, is writable by its group or others", anc, destination)
+			return "", fmt.Errorf("secretrender: %s, above the destination %s, is writable by its group or others", anc, destination)
 		}
 		if anc == filepath.Dir(anc) {
-			return nil
+			return dir, nil
 		}
 	}
+}
+
+// openDestinationDir opens the destination's directory once, so the create,
+// chown, rename and unlink that follow act inside that directory whatever
+// happens to the names that led to it (C0267).
+//
+// For a root renderer the order matters. The directory is opened first, the
+// ancestors are checked second, and the checked directory must then be the one
+// already open. Trusted ancestors cannot be changed by another user, so a
+// directory that passes was not swapped in between the check and the use: it
+// was open before the check began.
+func openDestinationDir(destination string) (*os.Root, error) {
+	root, err := os.OpenRoot(filepath.Dir(filepath.Clean(destination)))
+	if err != nil {
+		return nil, err
+	}
+	walked, err := checkedDestinationDir(destination)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if walked == "" {
+		return root, nil
+	}
+	checked, err := os.Lstat(walked)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(checked, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("secretrender: the directory of %s changed while it was being checked", destination)
+	}
+	return root, nil
 }

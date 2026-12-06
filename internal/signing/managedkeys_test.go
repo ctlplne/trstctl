@@ -393,11 +393,21 @@ func TestManagedKeyDigestSignBindsTenantProviderRefAndState(t *testing.T) {
 	if _, err := server.SignManagedKey(context.Background(), crossTenant); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("cross-tenant sign status = %v, want PermissionDenied", status.Code(err))
 	}
-	if _, err := server.ManageKey(context.Background(), &signerpb.ManageKeyRequest{
+	revoke := &signerpb.ManageKeyRequest{
 		TenantId: "tenant-a", Provider: "aws-kms", OperationId: "revoke-signing-key",
 		Action: signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_REVOKE, KeyId: created.GetKeyId(),
 		Algorithm: signerpb.Algorithm_ALGORITHM_RSA_2048,
-	}); err != nil {
+	}
+	// C0518: a bare revoke, and one authorized for another operation id, are
+	// refused before the provider is asked.
+	if _, err := server.ManageKey(context.Background(), revoke); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("revoke without a lifecycle authorization = %v, want PermissionDenied", status.Code(err))
+	}
+	other := &signerpb.ManageKeyRequest{TenantId: revoke.TenantId, Provider: revoke.Provider, OperationId: "another-operation", Action: revoke.Action, KeyId: revoke.KeyId}
+	if _, err := server.ManageKey(managedLifecycleCtx(t, authorizer, other), revoke); status.Code(err) != codes.PermissionDenied || provider.revoke != 0 {
+		t.Fatalf("revoke under another operation's authorization = %v (provider revokes %d), want PermissionDenied and none", status.Code(err), provider.revoke)
+	}
+	if _, err := server.ManageKey(managedLifecycleCtx(t, authorizer, revoke), revoke); err != nil {
 		t.Fatal(err)
 	}
 	revokedRequest := managedKeyAuthorizedSignRequest(t, authorizer, created.GetKeyId(), digest, 3, time.Now().Add(time.Minute), signing.PurposeCASign)
@@ -622,8 +632,9 @@ func TestManagedKeyJournalReplaysAcrossSignerRestartAndBindsTenant(t *testing.T)
 	provider := newJournalProvider()
 	t.Cleanup(provider.cleanup)
 	dir := t.TempDir()
+	authorizer := managedKeyTestAuthorizer(t)
 	newServer := func() *signing.Server {
-		return signing.NewServer(signing.WithManagedKeyProviders(dir, map[string]crypto.RemoteKeyLifecycle{
+		return signing.NewServer(signing.WithAuthorizer(authorizer), signing.WithManagedKeyProviders(dir, map[string]crypto.RemoteKeyLifecycle{
 			"aws-kms": provider,
 		}))
 	}
@@ -653,11 +664,12 @@ func TestManagedKeyJournalReplaysAcrossSignerRestartAndBindsTenant(t *testing.T)
 		t.Fatalf("restart replay = %+v provider_generates=%d", replayed, provider.generate)
 	}
 
-	_, err = second.ManageKey(context.Background(), &signerpb.ManageKeyRequest{
+	crossTenant := &signerpb.ManageKeyRequest{
 		TenantId: "tenant-b", Provider: "aws-kms", OperationId: "outbox-op-tenant-b",
 		Action: signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_REVOKE,
 		KeyId:  created.GetKeyId(), Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
-	})
+	}
+	_, err = second.ManageKey(managedLifecycleCtx(t, authorizer, crossTenant), crossTenant)
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("cross-tenant provider ref status = %v, want Unavailable fail-closed", status.Code(err))
 	}
@@ -671,8 +683,9 @@ func TestManagedKeyExecutingJournalReconcilesCommittedProviderEffectAfterSignerR
 	provider.failAfterEffect = true
 	t.Cleanup(provider.delegate.cleanup)
 	dir := t.TempDir()
+	authorizer := managedKeyTestAuthorizer(t)
 	newServer := func() *signing.Server {
-		return signing.NewServer(signing.WithManagedKeyProviders(dir, map[string]crypto.RemoteKeyLifecycle{
+		return signing.NewServer(signing.WithAuthorizer(authorizer), signing.WithManagedKeyProviders(dir, map[string]crypto.RemoteKeyLifecycle{
 			"aws-kms": provider,
 		}))
 	}
@@ -709,10 +722,10 @@ func TestManagedKeyExecutingJournalReconcilesCommittedProviderEffectAfterSignerR
 		Action: signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_REVOKE, KeyId: reconciled.GetKeyId(),
 		Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
 	}
-	if _, err := newServer().ManageKey(context.Background(), revoke); status.Code(err) != codes.Unavailable {
+	if _, err := newServer().ManageKey(managedLifecycleCtx(t, authorizer, revoke), revoke); status.Code(err) != codes.Unavailable {
 		t.Fatalf("lost revoke response status=%v, want retryable Unavailable", status.Code(err))
 	}
-	revoked, err := newServer().ManageKey(context.Background(), revoke)
+	revoked, err := newServer().ManageKey(managedLifecycleCtx(t, authorizer, revoke), revoke)
 	if err != nil || !revoked.GetReplayed() || revoked.GetState() != "revoked" || provider.delegate.revoke != 1 {
 		t.Fatalf("reconciled revoke=%+v err=%v provider effects=%d", revoked, err, provider.delegate.revoke)
 	}
@@ -723,10 +736,10 @@ func TestManagedKeyExecutingJournalReconcilesCommittedProviderEffectAfterSignerR
 		Action: signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE, KeyId: reconciled.GetKeyId(),
 		Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
 	}
-	if _, err := newServer().ManageKey(context.Background(), zeroize); status.Code(err) != codes.Unavailable {
+	if _, err := newServer().ManageKey(managedLifecycleCtx(t, authorizer, zeroize), zeroize); status.Code(err) != codes.Unavailable {
 		t.Fatalf("lost zeroize response status=%v, want retryable Unavailable", status.Code(err))
 	}
-	zeroized, err := newServer().ManageKey(context.Background(), zeroize)
+	zeroized, err := newServer().ManageKey(managedLifecycleCtx(t, authorizer, zeroize), zeroize)
 	if err != nil || !zeroized.GetReplayed() || zeroized.GetState() != "deletion_pending" || provider.delegate.zeroize != 1 {
 		t.Fatalf("reconciled zeroize=%+v err=%v provider effects=%d", zeroized, err, provider.delegate.zeroize)
 	}
@@ -768,4 +781,15 @@ func TestManagedKeyOperationsAreScopedToTheCommandsTenantA168L2(t *testing.T) {
 	if len(provider.scopedTo) != 2 || provider.scopedTo[0] != "tenant-a" || provider.scopedTo[1] != "tenant-a" {
 		t.Fatalf("the signer scoped its operations to %v, want tenant-a for the generate and the rotate", provider.scopedTo)
 	}
+}
+
+// managedLifecycleCtx is the context a control plane's client would send with
+// a ManageKey revoke or zeroize: it carries the bound authorization (C0518).
+func managedLifecycleCtx(t *testing.T, authorizer *crypto.SignAuthorizer, req *signerpb.ManageKeyRequest) context.Context {
+	t.Helper()
+	ctx, err := signing.ManagedLifecycleContextForTest(context.Background(), authorizer, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx
 }

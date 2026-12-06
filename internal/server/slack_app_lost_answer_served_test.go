@@ -71,7 +71,9 @@ func TestServedSlackApprovalPostedOnceAfterALostAnswerN8L1(t *testing.T) {
 		if !strings.Contains(consent.Query().Get("scope"), "channels:history") {
 			t.Errorf("the consent URL asks for %q, want the channel history too", consent.Query().Get("scope"))
 		}
-		resp, err := h.ts.Client().Post(h.ts.URL+"/integrations/slack/oauth/callback?code=n8-code&state="+url.QueryEscape(consent.Query().Get("state")), "application/x-www-form-urlencoded", nil)
+		confirm, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/integrations/slack/oauth/callback?code=n8-code&state="+url.QueryEscape(consent.Query().Get("state")), nil)
+		confirm.Header.Set("Authorization", "Bearer "+admin)
+		resp, err := h.ts.Client().Do(confirm)
 		if err != nil {
 			t.Fatal(err)
 		}

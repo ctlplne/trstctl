@@ -3485,7 +3485,7 @@ func TestSCEPStockClientCAAndRAEvidenceStaysRequiredAUD74(t *testing.T) {
 	}
 
 	doc := read(t, "features/enrollment-protocols.md")
-	for _, want := range []string{"application/x-x509-ca-ra-cert", "numbered output files", "archives both public certificates"} {
+	for _, want := range []string{"application/x-x509-ca-ra-cert", "numbered output files", "archives the public certificates"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("AUD-74: enrollment docs no longer explain %q", want)
 		}

@@ -43,7 +43,9 @@ const MaxBrowserCookies = 8
 // and bound into the reviewed request. The browser never receives the
 // credential or the console's cookies; BrowserCookies names the few a
 // console's own scripts must read (a double-submit CSRF token), which pass
-// to the browser — never a session cookie.
+// to the browser — never a session cookie. SignOutPath (C0244) is the
+// console's own sign-out, which the gateway calls with the session's cookies
+// when the session ends, so a console session does not outlive it.
 type SignIn struct {
 	Mode           string   `json:"mode"`
 	LoginPath      string   `json:"login_path,omitempty"`
@@ -52,7 +54,15 @@ type SignIn struct {
 	Header         string   `json:"header,omitempty"`
 	HeaderPrefix   string   `json:"header_prefix,omitempty"`
 	BrowserCookies []string `json:"browser_cookies,omitempty"`
+	SignOutPath    string   `json:"sign_out_path,omitempty"`
+	SignOutMethod  string   `json:"sign_out_method,omitempty"`
 }
+
+// The methods a sign-out is sent with; none means get.
+const (
+	SignOutGet  = "get"
+	SignOutPost = "post"
+)
 
 var (
 	// formField is an HTML form field name a sign-in may fill.
@@ -84,6 +94,12 @@ func (s SignIn) Validate() error {
 		if !formField.MatchString(s.UsernameField) || !formField.MatchString(s.PasswordField) || s.UsernameField == s.PasswordField {
 			return errors.New("a form or single sign-on sign-in names its distinct username and password fields")
 		}
+		if s.SignOutPath != "" && (validPath(s.SignOutPath) != nil || s.SignOutPath == s.LoginPath) {
+			return errors.New("a sign-out page is a path (/logout) other than the sign-in page, without query or fragment")
+		}
+		if s.SignOutMethod != "" && (s.SignOutPath == "" || s.SignOutMethod != SignOutGet && s.SignOutMethod != SignOutPost) {
+			return errors.New("a sign-out method is get or post, and needs a sign-out page")
+		}
 	case SignInHeader:
 		if s.LoginPath != "" || s.UsernameField != "" || s.PasswordField != "" {
 			return errors.New("a header sign-in fills no form")
@@ -100,6 +116,9 @@ func (s SignIn) Validate() error {
 		}
 	default:
 		return errors.New("a web sign-in mode is form, sso, header or basic")
+	}
+	if s.Mode != SignInForm && s.Mode != SignInSSO && (s.SignOutPath != "" || s.SignOutMethod != "") {
+		return errors.New("only a form or single sign-on sign-in has a session to sign out of")
 	}
 	if len(s.BrowserCookies) > MaxBrowserCookies {
 		return errors.New("a template lets the browser hold at most 8 cookies")
@@ -261,9 +280,10 @@ func (r Route) WithinURL(u *url.URL) bool {
 
 // SignsInWithin reports whether a sign-in stays under the console's path: a
 // form sign-in's page must lie under it, since the gateway posts the
-// account's password there, and a single sign-on starts there.
+// account's password there, and a single sign-on starts there; so must its
+// sign-out page, where the gateway sends the session's cookies.
 func (r Route) SignsInWithin(s SignIn) bool {
-	return s.Mode != SignInForm && s.Mode != SignInSSO || r.Within(s.LoginPath)
+	return s.Mode != SignInForm && s.Mode != SignInSSO || r.Within(s.LoginPath) && (s.SignOutPath == "" || r.Within(s.SignOutPath))
 }
 
 // SignsInThrough reports whether a route can carry a sign-in: a single

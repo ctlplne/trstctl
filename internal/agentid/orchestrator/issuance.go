@@ -231,6 +231,7 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		DeclaredTools:       append([]string(nil), s.DeclaredTools...),
 		Envelope:            s.TaskEnvelope,
 		ReachabilityVerdict: verdict,
+		HeadKeyProof:        preBody.HeadKeyProof,
 		TrustAnchorRef:      s.TrustAnchorRef,
 		RequestedTTL:        time.Duration(s.TTLSeconds) * time.Second,
 		PolicyAttrs:         map[string]any{"designated_class": s.DesignatedClass},

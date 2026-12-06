@@ -4,6 +4,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +30,13 @@ type BrowserSession struct {
 	// SAMLSessionIndexHash is the tenant-scoped digest of the SAML SessionIndex
 	// the session was signed in under (M0042); empty when there is none.
 	SAMLSessionIndexHash string
+	// SAMLProviderHash, SAMLNameHash and SAMLLocatorIndexHash are digests of
+	// the IdP, its NameID for the person and the SessionIndex (C0216). They
+	// go on the cross-tenant locator, so an IdP-initiated logout, which names
+	// no tenant, finds the session. Empty when the sign-in was not SAML.
+	SAMLProviderHash     string
+	SAMLNameHash         string
+	SAMLLocatorIndexHash string
 }
 
 // CreateBrowserSession records a newly issued session and removes already-expired
@@ -84,8 +93,97 @@ func (s *Store) CreateBrowserSession(ctx context.Context, session BrowserSession
 		if session.AuthMethod == "oidc" {
 			return insertOIDCBrowserLocatorTx(ctx, tx, session)
 		}
+		if session.SAMLProviderHash != "" && session.SAMLNameHash != "" {
+			return insertSAMLBrowserLocatorTx(ctx, tx, session)
+		}
 		return nil
 	})
+}
+
+// insertSAMLBrowserLocatorTx records where a SAML-born session is, keyed by
+// digests of its IdP and NameID. It shares the OIDC locator table: the
+// provider digest is made from a SAML-only prefix, so neither logout path
+// finds the other's rows, and the rows end with the session, the member and
+// the tenant exactly as an OIDC locator does.
+func insertSAMLBrowserLocatorTx(ctx context.Context, tx pgx.Tx, session BrowserSession) error {
+	if err := setOIDCAuthScopeTx(ctx, tx); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO oidc_session_locators
+	    (tenant_id, browser_tenant_id, session_hash, provider_hash,
+	     global_subject_hash, browser_subject_hash, sid_hash, id_token_iat, expires_at)
+	    VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9)`,
+		oidcAuthPartition, session.TenantID, session.SessionHash,
+		session.SAMLProviderHash, session.SAMLNameHash, session.SubjectHash,
+		session.SAMLLocatorIndexHash, max(session.CreatedAt.Unix(), 1), session.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("store: insert SAML browser locator: %w", err)
+	}
+	return nil
+}
+
+// RevokeSAMLLocatedSessions ends the SAML-born sessions of one IdP and NameID
+// created at or before createdBefore, in every tenant that holds one (C0216).
+// A non-empty indexHash narrows it to the session signed in under that
+// SessionIndex and to sessions with none recorded. It reports how many
+// sessions are on record for the IdP and NameID, ended or not, and their
+// tenants in order.
+func (s *Store) RevokeSAMLLocatedSessions(ctx context.Context, providerHash, nameHash, indexHash string, createdBefore, revokedAt time.Time) (int, []string, error) {
+	if providerHash == "" || nameHash == "" {
+		return 0, nil, errors.New("store: SAML provider and name are required")
+	}
+	known := 0
+	var tenants []string
+	err := s.WithTenant(ctx, oidcAuthPartition, func(tx pgx.Tx) error {
+		known, tenants = 0, nil
+		if err := setOIDCAuthScopeTx(ctx, tx); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT browser_tenant_id::text, session_hash,
+		        (id_token_iat <= $4 AND ($5 = '' OR sid_hash IS NULL OR sid_hash = $5)) AS named
+		   FROM oidc_session_locators
+		  WHERE tenant_id = $1 AND provider_hash = $2 AND global_subject_hash = $3
+		  ORDER BY browser_tenant_id, session_hash`,
+			oidcAuthPartition, providerHash, nameHash, createdBefore.Unix(), indexHash)
+		if err != nil {
+			return fmt.Errorf("store: locate SAML browser sessions: %w", err)
+		}
+		type located struct{ tenantID, sessionHash string }
+		var named []located
+		for rows.Next() {
+			var rec located
+			var isNamed bool
+			if err := rows.Scan(&rec.tenantID, &rec.sessionHash, &isNamed); err != nil {
+				rows.Close()
+				return err
+			}
+			known++
+			if len(tenants) == 0 || tenants[len(tenants)-1] != rec.tenantID {
+				tenants = append(tenants, rec.tenantID)
+			}
+			if isNamed {
+				named = append(named, rec)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("store: iterate SAML browser locators: %w", err)
+		}
+		for _, rec := range named {
+			if err := setOIDCCustomerScopeTx(ctx, tx, rec.tenantID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE browser_sessions
+			    SET revoked_at = coalesce(revoked_at, $3)
+			  WHERE tenant_id = $1 AND session_hash = $2 AND auth_method <> 'oidc'
+			    AND created_at <= $4 AND revoked_at IS NULL`,
+				rec.tenantID, rec.sessionHash, revokedAt, createdBefore); err != nil {
+				return fmt.Errorf("store: revoke located SAML browser session: %w", err)
+			}
+		}
+		return nil
+	})
+	return known, tenants, err
 }
 
 // GetBrowserSession returns one exact tenant-scoped session record.

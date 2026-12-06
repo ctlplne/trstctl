@@ -12,6 +12,6 @@ func readPIDFile(path string) ([]byte, error) {
 	return os.ReadFile(path) // #nosec G304 -- operator-configured pid file (CWE-22)
 }
 
-// checkDestinationPath has nothing to add on Windows: the destination's DACL
-// is set from its mode (C0420 covers the parent directories).
-func checkDestinationPath(string) error { return nil }
+// openDestinationDir pins nothing on Windows: the write path there restricts
+// and replaces the file by its path, under the DACLs C0420 sets.
+func openDestinationDir(string) (*os.Root, error) { return nil, nil }

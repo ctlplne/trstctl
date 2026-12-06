@@ -12,6 +12,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // One operation's causal chain (A245): the request, the authority that let it
@@ -205,7 +206,7 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 		}
 	}
 	if row.OutboxID != nil {
-		link := operationLink{Step: "external_action", Detail: fmt.Sprintf("command %d: %s after %d attempts", *row.OutboxID, firstNonEmpty(row.OutboxStatus, "retired"), row.OutboxAttempts)}
+		link := operationLink{Step: "external_action", Detail: fmt.Sprintf("command %d: %s after %d attempts", tenantview.MaskID(tenantID, tenantview.OutboxID, *row.OutboxID), firstNonEmpty(row.OutboxStatus, "retired"), row.OutboxAttempts)}
 		switch {
 		case row.Quarantined || row.OutboxLeaseExpired:
 			link.State = linkUncertain

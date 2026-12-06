@@ -16,14 +16,21 @@ u/Sisf04RaCFXCQUJn7mZsdPkQrElVjs
 -----END CERTIFICATE-----
 `
 
-// TestC0385TPMTrustSourceRequiresNonce proves a tpm source cannot be saved
-// without the nonce the attestor demands.
-func TestC0385TPMTrustSourceRequiresNonce(t *testing.T) {
+// A tpm source needs roots and nothing else: a quote is made over a challenge
+// the control plane issues per request (C0385), so the stored nonce is no
+// longer required. One that is sent must still be well formed.
+func TestC0385TPMTrustSourceNeedsNoStoredNonce(t *testing.T) {
 	roots := []string{c0385RootPEM}
-	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, roots, "bm9uY2U="); err != nil {
-		t.Fatalf("tpm source with a nonce rejected: %v", err)
+	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, roots, ""); err != nil {
+		t.Fatalf("tpm source without a stored nonce rejected: %v", err)
 	}
-	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, roots, ""); err == nil {
-		t.Fatal("tpm source without a nonce was accepted")
+	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, roots, "bm9uY2U="); err != nil {
+		t.Fatalf("tpm source with a stored nonce rejected: %v", err)
+	}
+	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, roots, "not base64!"); err == nil {
+		t.Fatal("a malformed stored nonce was accepted")
+	}
+	if err := validateWorkloadAttesterTrustMaterial("tpm", nil, nil, ""); err == nil {
+		t.Fatal("a tpm source with no roots was accepted")
 	}
 }

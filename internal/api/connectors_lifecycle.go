@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type connectorCatalogItem struct {
@@ -373,7 +374,7 @@ func toOutboxCircuitResponse(s orchestrator.CircuitSnapshot) outboxCircuitRespon
 
 func toConnectorDeliveryResponse(r store.ConnectorDeliveryReceipt) connectorDeliveryResponse {
 	return connectorDeliveryResponse{
-		ID: r.ID, TenantID: r.TenantID, OutboxID: r.OutboxID, IdentityID: r.IdentityID,
+		ID: r.ID, TenantID: r.TenantID, OutboxID: maskOutboxIDPtr(r.TenantID, r.OutboxID), IdentityID: r.IdentityID,
 		Destination: r.Destination, Connector: r.Connector, Target: r.Target,
 		Fingerprint: r.Fingerprint, Status: r.Status, Attempts: r.Attempts,
 		Reason: r.Reason, Detail: r.Detail, RollbackRef: r.RollbackRef,
@@ -449,7 +450,7 @@ func identityDeploymentTargetID(identity store.Identity) string {
 
 func toRotationRunResponse(r store.RotationRun) rotationRunResponse {
 	return rotationRunResponse{
-		ID: r.ID, TenantID: r.TenantID, IdentityID: r.IdentityID, OutboxID: r.OutboxID,
+		ID: r.ID, TenantID: r.TenantID, IdentityID: r.IdentityID, OutboxID: maskOutboxIDPtr(r.TenantID, r.OutboxID),
 		Status: r.Status, Trigger: r.Trigger, Reason: r.Reason,
 		PredecessorFingerprint: r.PredecessorFingerprint, SuccessorFingerprint: r.SuccessorFingerprint,
 		RollbackRef: r.RollbackRef, Error: r.Error, IdempotencyKey: r.IdempotencyKey,
@@ -1996,7 +1997,7 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if job != nil {
-		response.HostJob = &rotationHostJobResponse{ID: job.ID, Status: job.Status, Attempts: job.Attempt, CompletedAt: job.CompletedAt}
+		response.HostJob = &rotationHostJobResponse{ID: tenantview.MaskID(tenantID, tenantview.OutboxID, job.ID), Status: job.Status, Attempts: job.Attempt, CompletedAt: job.CompletedAt}
 	}
 	a.writeJSON(w, http.StatusOK, response)
 }
@@ -2186,4 +2187,22 @@ func (a *API) resumeIdentityRenewal(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, toIdentityResponse(ident), nil
 	})
+}
+
+// maskOutboxIDPtr is the tenant's masked form of an outbox row ID. The row ID
+// counts every tenant's outbound work, so it is never shown as itself (M0067).
+func maskOutboxIDPtr(tenantID string, id *int64) *int64 {
+	if id == nil {
+		return nil
+	}
+	masked := tenantview.MaskID(tenantID, tenantview.OutboxID, *id)
+	return &masked
+}
+
+func maskOutboxIDs(tenantID string, ids []int64) []int64 {
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, tenantview.MaskID(tenantID, tenantview.OutboxID, id))
+	}
+	return out
 }

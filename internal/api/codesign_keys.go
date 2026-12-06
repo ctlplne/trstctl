@@ -30,10 +30,28 @@ var (
 // key certificates; a service without it answers like a disabled service.
 type CodeSigningKeyService interface {
 	KeyCertificate(ctx context.Context, tenantID, keyID string) (CodeSigningKeyCertificate, error)
-	KeyCSR(ctx context.Context, tenantID, principal, keyID string, req CodeSigningKeyCSRRequest) ([]byte, error)
+	// KeyCSR signs a certificate request for the key. The idempotency key
+	// names the request: under dual control it is what the single-use approval
+	// is bound to (C0374).
+	KeyCSR(ctx context.Context, tenantID, principal, keyID string, req CodeSigningKeyCSRRequest, idempotencyKey string) ([]byte, error)
 	// AttachKeyCertificate records a chain for the key (P9-L1), checked
 	// against the key, and returns the key's certificate as it now reads.
 	AttachKeyCertificate(ctx context.Context, tenantID, principal, keyID, chainPEM, idempotencyKey string) (CodeSigningKeyCertificate, error)
+	// DetachKeyCertificate removes the chain attached to the key (C0374).
+	DetachKeyCertificate(ctx context.Context, tenantID, principal, keyID, idempotencyKey string) (CodeSigningKeyCertificateDetached, error)
+	// KeyAdminApprovalEnforced reports whether the three key-administration
+	// commands consume an exact single-use approval in the service.
+	KeyAdminApprovalEnforced() bool
+}
+
+// CodeSigningKeyCertificateDetached reports a removed attached chain.
+type CodeSigningKeyCertificateDetached struct {
+	KeyID string `json:"key_id"`
+	// LeafFingerprint is the SHA-256 fingerprint of the removed chain's leaf.
+	LeafFingerprint string `json:"leaf_fingerprint"`
+	// ConfiguredChainServed is true when a chain configured beside the key is
+	// served from now on; false means the key has no certificate chain.
+	ConfiguredChainServed bool `json:"configured_chain_served"`
 }
 
 // ErrCodeSigningChainInvalid refuses a chain that does not fit its key.
@@ -138,12 +156,12 @@ func (a *API) createCodeSigningKeyCSR(w http.ResponseWriter, r *http.Request) {
 	// before the request is returned, and a replayed Idempotency-Key returns the
 	// same request without signing again.
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		csrPEM, err := svc.KeyCSR(ctx, tenantID, principal, keyID, req)
+		csrPEM, err := svc.KeyCSR(ctx, tenantID, principal, keyID, req, idempotencyKey)
 		if errors.Is(err, ErrCodeSigningKeyNotFound) {
 			return 0, nil, errStatus(http.StatusNotFound, "no code-signing key with this id")
 		}
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, mapCodeSigningKeyAdminError(err)
 		}
 		return http.StatusOK, CodeSigningKeyCSR{KeyID: keyID, CSRPEM: string(csrPEM)}, nil
 	})
@@ -193,25 +211,74 @@ func (a *API) attachCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Req
 		case errors.Is(err, ErrCodeSigningChainInvalid):
 			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
 		case err != nil:
-			return 0, nil, err
+			return 0, nil, mapCodeSigningKeyAdminError(err)
 		}
 		return http.StatusOK, cert, nil
 	})
 }
 
+// detachCodeSigningKeyCertificate removes the chain attached to a key
+// (C0374), under the same policy gate and dual control as attaching one. The
+// chain configured beside the key, if any, is served again.
+func (a *API) detachCodeSigningKeyCertificate(w http.ResponseWriter, r *http.Request) {
+	svc, ok := a.codeSigningKeys()
+	if !ok {
+		a.writeError(w, codeSigningDisabledProblem())
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
+		return
+	}
+	principal, err := requestPrincipalSubject(r.Context())
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	keyID := strings.TrimSpace(r.PathValue("key_id"))
+	if err := a.gateCodeSigningKeyAdmin(r, keyID, "detach_certificate", nil); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		detached, err := svc.DetachKeyCertificate(ctx, tenantID, principal, keyID, idempotencyKey)
+		switch {
+		case errors.Is(err, ErrCodeSigningKeyNotFound):
+			return 0, nil, errStatus(http.StatusNotFound, "no code-signing key with this id")
+		case errors.Is(err, ErrNoCodeSigningKeyCertificate):
+			return 0, nil, errStatus(http.StatusNotFound, "no certificate chain is attached to this code-signing key")
+		case err != nil:
+			return 0, nil, mapCodeSigningKeyAdminError(err)
+		}
+		return http.StatusOK, detached, nil
+	})
+}
+
+// mapCodeSigningKeyAdminError turns a pending or refused single-use approval
+// into a 403 that names the approval request; other errors pass through.
+func mapCodeSigningKeyAdminError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "approval_required:codesign:") {
+		return errStatusFrom(http.StatusForbidden, err)
+	}
+	return err
+}
+
 // gateCodeSigningKeyAdmin applies the code-signing mutation gate to the two
 // key-administration routes that use the key without signing an artifact:
 // the certificate request and the certificate-chain attach (C0374). The tenant
-// policy sees action code_sign with an "operation" attribute, and where dual
-// control is on, the caller must also hold keys:approve, because these routes
-// have no exact single-use approval of their own.
+// policy sees action code_sign with an "operation" attribute. Where dual
+// control is on, the service consumes an exact single-use approval from a
+// second member for each command; a service that cannot do that leaves the
+// older rule in force, that the caller must also hold keys:approve.
 func (a *API) gateCodeSigningKeyAdmin(r *http.Request, keyID, operation string, attrs map[string]any) error {
 	p, ok := a.principalFor(r)
 	if !ok {
 		return errStatus(http.StatusUnauthorized, "an authenticated principal is required")
 	}
 	tenantID := p.TenantID
-	if a.gate.RequireApproval && !p.Can(authz.KeysApprove, authz.Scope{TenantID: tenantID}) {
+	svc, _ := a.codeSigningKeys()
+	if a.gate.RequireApproval && (svc == nil || !svc.KeyAdminApprovalEnforced()) && !p.Can(authz.KeysApprove, authz.Scope{TenantID: tenantID}) {
 		return errStatus(http.StatusForbidden, "forbidden: with dual control on, code-signing key "+operation+" requires the "+string(authz.KeysApprove)+" authority")
 	}
 	if a.gate.Policy == nil {

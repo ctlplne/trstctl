@@ -689,6 +689,24 @@ groups:
           summary: "trstctl federation peer import is stalled past the RPO"
           description: "At least one federation peer cannot import past a source event and has been stuck longer than the configured recovery point objective, so this cluster is missing that peer's later events. The server log names the peer, the source sequence and the cause (sealed_event means the source stores the event under a tenant event-protection key this cluster cannot open). See docs/observability.md."
 
+      - alert: TrstctlFederationTenantHeld
+        expr: trstctl_federation_tenants_held > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "trstctl federation is passing over a source tenant"
+          description: "At least one source tenant's events cannot be read on this cluster (the tenant uses event-field protection at its source), so nothing of that tenant from its held sequence on is imported here. The peer's other tenants keep importing. The server log names the peer, the tenant and the source sequence its import resumes from. A failover to this cluster would not carry that tenant's later state. See docs/observability.md."
+
+      - alert: TrstctlProtocolRACertificateExpiring
+        expr: trstctl_protocol_ra_certificate_expiry_timestamp_seconds > 0 and (trstctl_protocol_ra_certificate_expiry_timestamp_seconds - time()) < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "trstctl SCEP/CMP RA certificate was not renewed"
+          description: "A SCEP/CMP RA certificate expires in under 14 days. The server replaces these 30 days before expiry, so the replacement is failing: the server log says why (the signer, the issuing CA or the shared protocols.ra_key_file is not usable). When the certificate expires, SCEP and CMP clients stop trusting replies. See docs/observability.md."
+
   - name: trstctl-fleet-health
     rules:
       - alert: TrstctlAgentEnrollmentFailures

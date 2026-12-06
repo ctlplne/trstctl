@@ -956,11 +956,13 @@ but loopback. Each tunnel is a Unix socket in the launcher's private directory, 
 command's network its account's address (`127.0.0.1:30001` for the first, `30002` for the
 second, in `TRSTCTL_ACCESS_<n>_ADDR`, the stock clients' variables and the instructions alike)
 is carried to that socket. Every other address, the host's own included, is unreachable over IP, and the
-command runs with no capability. The confinement covers the network only: Unix sockets and files
-on the host stay reachable to the command, so under the flag `SSH_AUTH_SOCK`, `DBUS_*`,
-`DOCKER_HOST`, `XDG_RUNTIME_DIR` and similar variables are removed from its environment (this
-hides where such sockets are; it is not a filesystem boundary). Without the namespaces the launcher refuses rather than run the
-command unconfined.
+command runs with no capability. The command also gets PID, IPC and mount namespaces of its
+own: it sees and can signal only the processes it started, and all of them end when it does.
+A system-call filter refuses it any Unix socket, so the host's pathname sockets (an SSH or GPG
+agent, a container runtime, the session bus) are out of reach, and `SSH_AUTH_SOCK`, `DBUS_*`,
+`DOCKER_HOST`, `XDG_RUNTIME_DIR` and similar variables are removed from its environment. Files
+on the host stay reachable: this is not a filesystem boundary. Without the namespaces or the
+filter the launcher refuses rather than run the command unconfined.
 
 By default each of those sessions waits for its reviewers. A bundle may hold a standing
 approval for one of its delegated accounts (OD-9), and nothing is approved in advance until
@@ -1972,7 +1974,11 @@ How the gateway signs in is set per access template, in `web_sign_in`: `form` (t
 console's sign-in page and its username and password fields), `header` (the header the
 token goes in, with an optional prefix such as `Bearer `) or `basic`. `browser_cookies`
 names up to eight cookies the console's own scripts must read, such as a double-submit
-CSRF token; every other cookie the console sets stays at the gateway.
+CSRF token; every other cookie the console sets stays at the gateway, and where a page
+prints one of them (an anti-forgery token in a form) the browser receives a stand-in the
+gateway swaps back on the way to the console. `sign_out_path` (with `sign_out_method`
+`get` or `post`) names the console's own sign-out page for a `form` or `sso` sign-in: the
+gateway calls it when the session ends, so the console's session ends with it.
 
 ```json
 {"name": "grafana-maintenance", "reason": "Reviewed console maintenance",

@@ -376,6 +376,8 @@ function WebSignInEditor({
   const [header, setHeader] = useState(current?.header ?? "Authorization");
   const [headerPrefix, setHeaderPrefix] = useState(current?.header_prefix ?? "");
   const [cookies, setCookies] = useState((current?.browser_cookies ?? []).join(", "));
+  const [signOutPath, setSignOutPath] = useState(current?.sign_out_path ?? "");
+  const [signOutMethod, setSignOutMethod] = useState<NonNullable<WebSignIn["sign_out_method"]>>(current?.sign_out_method ?? "get");
   const label = t(WEB_SIGN_IN_LABEL[current?.mode ?? "none"]);
   if (!canManage || !open) {
     return (
@@ -397,7 +399,14 @@ function WebSignInEditor({
     switch (mode) {
       case "form":
       case "sso":
-        return { mode, login_path: loginPath, username_field: usernameField, password_field: passwordField, browser_cookies: browserCookies };
+        return {
+          mode,
+          login_path: loginPath,
+          username_field: usernameField,
+          password_field: passwordField,
+          browser_cookies: browserCookies,
+          ...(signOutPath.trim() ? { sign_out_path: signOutPath.trim(), sign_out_method: signOutMethod } : {}),
+        };
       case "header":
         return { mode, header, ...(headerPrefix ? { header_prefix: headerPrefix } : {}), browser_cookies: browserCookies };
       case "basic":
@@ -432,6 +441,19 @@ function WebSignInEditor({
           <Field label={t("admin.access.folders.webSignIn.passwordField")}>
             {(control) => <Input {...control} value={passwordField} onChange={(e) => setPasswordField(e.target.value)} />}
           </Field>
+          <Field label={t("admin.access.folders.webSignIn.signOutPath")}>
+            {(control) => <Input {...control} value={signOutPath} onChange={(e) => setSignOutPath(e.target.value)} />}
+          </Field>
+          {signOutPath.trim() ? (
+            <Field label={t("admin.access.folders.webSignIn.signOutMethod")}>
+              {(control) => (
+                <Select {...control} value={signOutMethod} onChange={(e) => setSignOutMethod(e.target.value === "post" ? "post" : "get")}>
+                  <option value="get">GET</option>
+                  <option value="post">POST</option>
+                </Select>
+              )}
+            </Field>
+          ) : null}
         </>
       ) : null}
       {mode === "header" ? (

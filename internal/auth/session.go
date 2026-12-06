@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -84,6 +85,18 @@ type SignIn struct {
 type SAMLSessionBinding struct {
 	NameID       string
 	SessionIndex string
+	// Issuer is the IdP's entity ID (C0216): with the NameID it is how an
+	// IdP-initiated logout finds the session, whatever subject and tenant the
+	// sign-in mapped to.
+	Issuer string
+}
+
+// SAMLLogoutOutcome is what an IdP-initiated logout found by the IdP's own
+// handle on the sessions (C0216): Known counts the sessions on record for the
+// IdP and NameID, ended or not, and Tenants names where they are.
+type SAMLLogoutOutcome struct {
+	Known   int
+	Tenants []string
 }
 
 // SAMLLogoutRequest is a verified IdP-initiated LogoutRequest (A78): the
@@ -114,6 +127,10 @@ type SessionRecord struct {
 	// SAMLSessionIndex is the SessionIndex the SAML sign-in carried (M0042);
 	// empty on every other sign-in.
 	SAMLSessionIndex string
+	// SAMLIssuer and SAMLNameID are the IdP and its name for the person
+	// (C0216); empty on every other sign-in.
+	SAMLIssuer string
+	SAMLNameID string
 }
 
 type OIDCSessionBinding struct {
@@ -246,6 +263,30 @@ func (s *MemorySessionStore) RevokeSubjectCreatedBefore(_ context.Context, tenan
 		}
 	}
 	return nil
+}
+
+// RevokeSAMLBinding ends the sessions signed in from issuer for nameID at or
+// before createdBefore, in every tenant.
+func (s *MemorySessionStore) RevokeSAMLBinding(_ context.Context, issuer, nameID, sessionIndex string, createdBefore, revokedAt time.Time) (SAMLLogoutOutcome, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out SAMLLogoutOutcome
+	for id, rec := range s.rows {
+		if rec.SAMLIssuer != issuer || rec.SAMLNameID != nameID {
+			continue
+		}
+		out.Known++
+		if !slices.Contains(out.Tenants, rec.TenantID) {
+			out.Tenants = append(out.Tenants, rec.TenantID)
+		}
+		if rec.RevokedAt == nil && (createdBefore.IsZero() || !rec.CreatedAt.After(createdBefore)) &&
+			(sessionIndex == "" || rec.SAMLSessionIndex == "" || rec.SAMLSessionIndex == sessionIndex) {
+			rec.RevokedAt = &revokedAt
+			s.rows[id] = rec
+		}
+	}
+	slices.Sort(out.Tenants)
+	return out, nil
 }
 
 func (s *MemorySessionStore) RevokeOIDC(_ context.Context, tenantID string, claims LogoutTokenClaims, revokedAt time.Time) error {
@@ -387,6 +428,7 @@ func (s *SessionIssuer) issueContextFull(ctx context.Context, subject, tenantID,
 			ExpiresAt: expiresAt.Unix(),
 		},
 		CreatedAt: now, LastSeenAt: now, OIDC: binding, SAMLSessionIndex: session.SAMLSessionIndex,
+		SAMLIssuer: samlIssuer(saml), SAMLNameID: session.SAMLNameID,
 	}); err != nil {
 		return "", err
 	}
@@ -494,6 +536,33 @@ func (s *SessionIssuer) RevokeSubjectCreatedBeforeContext(ctx context.Context, t
 		return r.RevokeSubjectCreatedBefore(ctx, tenantID, subject, sessionIndex, createdBefore, s.now())
 	}
 	return s.store.RevokeSubject(ctx, tenantID, subject, s.now())
+}
+
+func samlIssuer(saml *SAMLSessionBinding) string {
+	if saml == nil {
+		return ""
+	}
+	return saml.Issuer
+}
+
+// samlBindingRevoker is a session store that can end sessions by the IdP's
+// own handle on them, across tenants.
+type samlBindingRevoker interface {
+	RevokeSAMLBinding(ctx context.Context, issuer, nameID, sessionIndex string, createdBefore, revokedAt time.Time) (SAMLLogoutOutcome, error)
+}
+
+// RevokeSAMLBindingContext ends the sessions a SAML sign-in from issuer for
+// nameID created at or before createdBefore, in whichever tenants they are
+// (C0216). A LogoutRequest carries only the NameID, so the sessions are found
+// by it, not by the subject and tenant the sign-in mapped to. sessionIndex,
+// when set, narrows it to the session signed in under it and to sessions with
+// none recorded. A store without that support reports nothing known.
+func (s *SessionIssuer) RevokeSAMLBindingContext(ctx context.Context, issuer, nameID, sessionIndex string, createdBefore time.Time) (SAMLLogoutOutcome, error) {
+	r, ok := s.store.(samlBindingRevoker)
+	if !ok || issuer == "" || nameID == "" {
+		return SAMLLogoutOutcome{}, nil
+	}
+	return r.RevokeSAMLBinding(ctx, issuer, nameID, sessionIndex, createdBefore, s.now())
 }
 
 func (s *SessionIssuer) RevokeOIDCContext(ctx context.Context, tenantID string, claims LogoutTokenClaims) error {

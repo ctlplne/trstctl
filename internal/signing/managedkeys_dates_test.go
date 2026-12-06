@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
@@ -71,7 +74,8 @@ func TestManagedKeyResultsCarryTheProvidersOwnDatesA168L3(t *testing.T) {
 	provider := newDatedJournalProvider()
 	t.Cleanup(provider.delegate.cleanup)
 	journal := t.TempDir()
-	server := signing.NewServer(signing.WithManagedKeyProviders(journal, map[string]crypto.RemoteKeyLifecycle{"aws-kms": provider}))
+	authorizer := managedKeyTestAuthorizer(t)
+	server := signing.NewServer(signing.WithAuthorizer(authorizer), signing.WithManagedKeyProviders(journal, map[string]crypto.RemoteKeyLifecycle{"aws-kms": provider}))
 	ctx := context.Background()
 	generate := &signerpb.ManageKeyRequest{
 		TenantId: "tenant-a", Provider: "aws-kms", OperationId: "a168l3-generate",
@@ -93,10 +97,16 @@ func TestManagedKeyResultsCarryTheProvidersOwnDatesA168L3(t *testing.T) {
 	if err != nil || !replay.GetReplayed() || replay.GetProviderCreatedUnix() != created.Unix() || provider.reads != reads {
 		t.Fatalf("replay = %+v %v (dates read %d → %d)", replay, err, reads, provider.reads)
 	}
-	zeroized, err := server.ManageKey(ctx, &signerpb.ManageKeyRequest{
+	zeroize := &signerpb.ManageKeyRequest{
 		TenantId: "tenant-a", Provider: "aws-kms", OperationId: "a168l3-zeroize",
 		Action: signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE, KeyId: got.GetKeyId(), Algorithm: got.GetAlgorithm(),
-	})
+	}
+	// C0518: a signer with no authorizer cannot end a provider-held key at all.
+	bare := signing.NewServer(signing.WithManagedKeyProviders(journal, map[string]crypto.RemoteKeyLifecycle{"aws-kms": provider}))
+	if _, err := bare.ManageKey(ctx, zeroize); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("zeroize on a signer with no authorizer = %v, want FailedPrecondition", status.Code(err))
+	}
+	zeroized, err := server.ManageKey(managedLifecycleCtx(t, authorizer, zeroize), zeroize)
 	if err != nil || zeroized.GetProviderCreatedUnix() != created.Unix() || zeroized.GetProviderDeletionUnix() != created.Add(7*24*time.Hour).Unix() {
 		t.Fatalf("zeroize = %+v %v, want the scheduled deletion date", zeroized, err)
 	}

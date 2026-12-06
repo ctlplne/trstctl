@@ -12,6 +12,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type serviceNowTicketRequest struct {
@@ -224,7 +225,7 @@ func (a *API) requirePrivateEgressPermission(ctx context.Context, tenantID strin
 func toITSMTicketResponse(q orchestrator.ITSMTicketQueued) itsmTicketResponse {
 	return itsmTicketResponse{
 		ID: q.ID, TenantID: q.TenantID, Provider: q.Provider, Destination: q.Destination,
-		Table: q.Table, Status: q.Status, OutboxID: q.OutboxID, IdempotencyKey: q.IdempotencyKey,
+		Table: q.Table, Status: q.Status, OutboxID: tenantview.MaskID(q.TenantID, tenantview.OutboxID, q.OutboxID), IdempotencyKey: q.IdempotencyKey,
 		CreatedAt: q.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }

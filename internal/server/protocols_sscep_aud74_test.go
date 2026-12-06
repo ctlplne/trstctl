@@ -19,8 +19,12 @@ import (
 
 type servedSSCEPGetCACertFiles struct {
 	IssuerPath string
-	RAPath     string
-	AllPaths   []string
+	// RAPath is the certificate that verifies reply signatures (sscep -c).
+	RAPath string
+	// EncPath is the certificate requests are encrypted to (sscep -e). It is
+	// RAPath when one RA certificate does both jobs.
+	EncPath  string
+	AllPaths []string
 }
 
 // servedDiscoverSSCEPGetCACertFiles understands both stock sscep output forms:
@@ -54,7 +58,7 @@ func servedDiscoverSSCEPGetCACertFiles(basePath string, servedIssuerDER []byte) 
 		if err := crypto.VerifyLeafSignedByCA(der, servedIssuerDER); err != nil {
 			return servedSSCEPGetCACertFiles{}, fmt.Errorf("single sscep CA file is not bound to the served issuer: %w", err)
 		}
-		return servedSSCEPGetCACertFiles{IssuerPath: basePath, RAPath: basePath, AllPaths: []string{basePath}}, nil
+		return servedSSCEPGetCACertFiles{IssuerPath: basePath, RAPath: basePath, EncPath: basePath, AllPaths: []string{basePath}}, nil
 	} else if !errors.Is(singleErr, os.ErrNotExist) {
 		return servedSSCEPGetCACertFiles{}, singleErr
 	}
@@ -62,8 +66,10 @@ func servedDiscoverSSCEPGetCACertFiles(basePath string, servedIssuerDER []byte) 
 	if len(numbered) == 0 {
 		return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep wrote no CA certificate files for %s", basePath)
 	}
-	if len(numbered) != 2 {
-		return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep wrote %d numbered CA files, want exactly CA plus RA", len(numbered))
+	// CA plus one RA certificate, or CA plus an encryption and a signing RA
+	// certificate (C0153).
+	if len(numbered) != 2 && len(numbered) != 3 {
+		return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep wrote %d numbered CA files, want CA plus one or two RA certificates", len(numbered))
 	}
 	byIndex := make(map[int]string, len(numbered))
 	for _, path := range numbered {
@@ -100,20 +106,34 @@ func servedDiscoverSSCEPGetCACertFiles(basePath string, servedIssuerDER []byte) 
 			roles.IssuerPath = path
 			continue
 		}
+		issuedByCA := crypto.VerifyLeafSignedByCA(der, servedIssuerDER) == nil
+		selfSigned := info.Subject == info.Issuer && crypto.VerifyCertificateSelfSignature(der) == nil
+		if !issuedByCA && !selfSigned {
+			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s is neither served-issuer-bound nor self-signed", path)
+		}
+		if len(paths) == 3 {
+			// Split RA: exactly one job per certificate, told apart by key usage.
+			switch {
+			case !info.KeyUsageSet || info.KeyUsageDigitalSig == info.KeyUsageEncipher:
+				return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s does not have exactly one job", path)
+			case info.KeyUsageEncipher && roles.EncPath == "":
+				roles.EncPath = path
+			case info.KeyUsageDigitalSig && roles.RAPath == "":
+				roles.RAPath = path
+			default:
+				return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep CA family contains two RA certificates for the same job")
+			}
+			continue
+		}
 		if roles.RAPath != "" {
 			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep CA family contains more than one non-issuer certificate")
 		}
 		if info.KeyUsageSet && !info.KeyUsageDigitalSig {
 			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s cannot verify digital signatures", path)
 		}
-		issuedByCA := crypto.VerifyLeafSignedByCA(der, servedIssuerDER) == nil
-		selfSigned := info.Subject == info.Issuer && crypto.VerifyCertificateSelfSignature(der) == nil
-		if !issuedByCA && !selfSigned {
-			return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep RA certificate %s is neither served-issuer-bound nor self-signed", path)
-		}
-		roles.RAPath = path
+		roles.RAPath, roles.EncPath = path, path
 	}
-	if roles.IssuerPath == "" || roles.RAPath == "" {
+	if roles.IssuerPath == "" || roles.RAPath == "" || roles.EncPath == "" {
 		return servedSSCEPGetCACertFiles{}, fmt.Errorf("sscep CA family does not contain one exact issuer and one signing RA")
 	}
 	return roles, nil

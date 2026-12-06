@@ -71,9 +71,9 @@ func (a *API) cancelConnectorTargetWork(w http.ResponseWriter, r *http.Request) 
 			TargetID: target.ID, Withdrawn: []int64{}, Recalled: []int64{}, Executing: []int64{},
 			Receipts: []connectorDeliveryResponse{},
 		}
-		out.Withdrawn = append(out.Withdrawn, cancelled.Withdrawn...)
-		out.Recalled = append(out.Recalled, cancelled.Recalled...)
-		out.Executing = append(out.Executing, cancelled.Executing...)
+		out.Withdrawn = append(out.Withdrawn, maskOutboxIDs(tenantID, cancelled.Withdrawn)...)
+		out.Recalled = append(out.Recalled, maskOutboxIDs(tenantID, cancelled.Recalled)...)
+		out.Executing = append(out.Executing, maskOutboxIDs(tenantID, cancelled.Executing)...)
 		for _, receipt := range cancelled.Receipts {
 			out.Receipts = append(out.Receipts, toConnectorDeliveryResponse(receipt))
 		}

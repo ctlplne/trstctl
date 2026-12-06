@@ -94,7 +94,42 @@ type Server struct {
 	onRefusal        func(string)
 	verifyCSR        func([]byte) error
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
+	identity         func() *Identity
 	mux              *http.ServeMux
+}
+
+// Identity is what a SCEP server answers with at one moment (C0153, C0156):
+// the certificates GetCACert returns, the certificate and key that open request
+// envelopes, and the certificate and signer that sign replies. The served
+// composition uses one key to decrypt and another, held by the signer, to
+// sign, and swaps the whole identity when it is renewed.
+type Identity struct {
+	// ChainDER is GetCACert's answer: the encryption certificate, the
+	// reply-signing certificate, then the issuing CA.
+	ChainDER [][]byte
+	// RecipientCertDER and RecipientKeyPKCS8 open the request envelope.
+	RecipientCertDER  []byte
+	RecipientKeyPKCS8 []byte
+	// SignerCertDER and Signer sign the reply.
+	SignerCertDER []byte
+	Signer        crypto.DigestSigner
+}
+
+// current returns the identity for one request. With no Identity provider it
+// is the fixed pair from Config, one key doing both jobs.
+func (s *Server) current() *Identity {
+	if s.identity != nil {
+		return s.identity()
+	}
+	return &Identity{ChainDER: s.caChain, RecipientCertDER: s.raCertDER, RecipientKeyPKCS8: s.raKeyPKCS8}
+}
+
+// signReply signs a CertRep with the identity that opened the request.
+func (id *Identity) signReply(leaf []byte, req *crypto.SCEPRequest) ([]byte, error) {
+	if id.Signer != nil {
+		return crypto.BuildSCEPSuccessWithSigner(leaf, id.SignerCertDER, id.Signer, req)
+	}
+	return crypto.BuildSCEPSuccess(leaf, id.RecipientCertDER, id.RecipientKeyPKCS8, req)
 }
 
 // Config wires a Server. RACertDER/RAKeyPKCS8 are the RSA key pair SCEP uses for CMS
@@ -134,6 +169,10 @@ type Config struct {
 	// Nil keeps the core parser.
 	CSRVerifier  func([]byte) error
 	CSRInspector func([]byte) (crypto.CSRInfo, error)
+	// Identity, when set, supplies the certificates and keys per request and
+	// replaces CAChainDER, RACertDER and RAKeyPKCS8. A nil result answers
+	// "unavailable".
+	Identity func() *Identity
 }
 
 // New builds the SCEP server.
@@ -145,7 +184,7 @@ func New(cfg Config) *Server {
 		deviceLimit:  cfg.MaxEnrollmentsPerDevice,
 		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
 		onRefusal: cfg.RefusalCount,
-		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector,
+		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, identity: cfg.Identity,
 	}
 	if s.inspectCSR == nil {
 		s.inspectCSR = crypto.InspectCSR
@@ -184,14 +223,18 @@ func (s *Server) getCACaps(w http.ResponseWriter) {
 }
 
 func (s *Server) getCACert(w http.ResponseWriter) {
-	switch len(s.caChain) {
+	var chain [][]byte
+	if id := s.current(); id != nil {
+		chain = id.ChainDER
+	}
+	switch len(chain) {
 	case 0:
 		http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
 	case 1:
 		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
-		_, _ = w.Write(s.caChain[0])
+		_, _ = w.Write(chain[0])
 	default:
-		p7, err := crypto.DegeneratePKCS7(s.caChain)
+		p7, err := crypto.DegeneratePKCS7(chain)
 		if err != nil {
 			http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
 			return
@@ -220,7 +263,14 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "scep: too many failed requests; retry later", http.StatusTooManyRequests)
 		return
 	}
-	req, err := crypto.ParseSCEPRequestWithVerifier(body, s.raCertDER, s.raKeyPKCS8, s.verifyCSR)
+	// One identity serves the whole request: the reply is signed by the
+	// generation that opened it, even if a renewal lands in between.
+	identity := s.current()
+	if identity == nil {
+		http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	req, err := crypto.ParseSCEPRequestWithVerifier(body, identity.RecipientCertDER, identity.RecipientKeyPKCS8, s.verifyCSR)
 	if err != nil {
 		s.messageFailures.record(source)
 		s.countRefusal("message")
@@ -307,7 +357,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		issuedEvidence.CertificateSerial = info.SerialNumber
 		issuedEvidence.CertificateFingerprint = info.SHA256Fingerprint
 		issuedEvidence.CertificateNotAfter = info.NotAfter.UTC()
-		return crypto.BuildSCEPSuccess(leaf, s.raCertDER, s.raKeyPKCS8, req)
+		return identity.signReply(leaf, req)
 	})
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):

@@ -117,3 +117,51 @@ func (s *Server) authorizeLifecycle(ctx context.Context, handle, operation, oper
 	}
 	return nil
 }
+
+// managedLifecycleHandle names a provider-held key in a lifecycle token: the
+// tenant, the provider and the provider's key id, which is what ManageKey
+// addresses in place of a signer handle.
+func managedLifecycleHandle(tenantID, provider, keyID string) string {
+	return "managed-key\x00" + tenantID + "\x00" + normalizeManagedKeyProvider(provider) + "\x00" + keyID
+}
+
+// managedLifecycleOperation maps the two ManageKey actions that end a
+// provider-held key to their lifecycle operation. Every other action returns
+// "": generate, rotate and the custody check end nothing.
+func managedLifecycleOperation(action signerpb.ManagedKeyAction) string {
+	switch action {
+	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_REVOKE:
+		return lifecycleRevoke
+	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE:
+		return lifecycleZeroize
+	}
+	return ""
+}
+
+// authorizeManagedLifecycle refuses a ManageKey revoke or zeroize without a
+// token bound to that key, action and operation id (C0518). A provider-held
+// key signs only with a content authorization, so it ends only with one too:
+// a signer with no authorizer refuses, exactly as SignManagedKey does.
+func (s *Server) authorizeManagedLifecycle(ctx context.Context, req *signerpb.ManageKeyRequest) error {
+	operation := managedLifecycleOperation(req.GetAction())
+	if operation == "" {
+		return nil
+	}
+	if s.authorizer == nil {
+		return status.Errorf(codes.FailedPrecondition,
+			"managed-key %s has no independent authorizer configured in the signer", operation)
+	}
+	var token []byte
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if v := md.Get(mdLifecycleAuth); len(v) > 0 {
+			token = []byte(v[0])
+		}
+	}
+	defer secret.Wipe(token)
+	intent := lifecycleIntent(managedLifecycleHandle(req.GetTenantId(), req.GetProvider(), req.GetKeyId()), operation, req.GetOperationId())
+	if len(token) == 0 || !s.authorizer.Verify(intent, token) {
+		return status.Errorf(codes.PermissionDenied,
+			"managed-key %s requires a lifecycle authorization bound to this key and operation", operation)
+	}
+	return nil
+}

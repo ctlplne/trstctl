@@ -189,8 +189,15 @@ func TestServedSlackSocketModeApprovalStartsTheSessionA277(t *testing.T) {
 	_ = json.Unmarshal(call(admin, http.MethodPost, "/api/v1/integrations/slack/install", "a277-install", map[string]any{}, http.StatusOK), &start)
 	consent, _ := url.Parse(start.AuthorizeURL)
 	cb, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/integrations/slack/oauth/callback?code=n8-code&state="+url.QueryEscape(consent.Query().Get("state")), nil)
-	if resp, err := h.ts.Client().Do(cb); err != nil || resp.StatusCode != http.StatusOK {
+	cb.Header.Set("Authorization", "Bearer "+admin)
+	resp, err := h.ts.Client().Do(cb)
+	if err != nil {
 		t.Fatalf("install callback: %v", err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("install callback = %d: %s", resp.StatusCode, page)
 	}
 	call(admin, http.MethodPut, "/api/v1/integrations/slack/approval-channel", "a277-channel", map[string]any{"channel_id": "C0SECURITY"}, http.StatusOK)
 

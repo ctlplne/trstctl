@@ -451,4 +451,8 @@ glossary: [HSM/KMS](../glossary.md), [attestation](../glossary.md),
 
 Signing requests refuse a `key_id`, `artifact_type` or `fulcio_san` with control characters or more than 512 bytes, and a timestamp-authority certificate cannot be revoked or rotated out with the `removeFromCRL` reason (N0101, C0470).
 
-A managed code-signing key's certificate request and certificate-chain attach now go through the same `code_sign` policy as signing (with an `operation` attribute of `csr` or `attach_certificate`), and with dual control on they also need `keys:approve` (C0374).
+A managed code-signing key's certificate request, certificate-chain attach and chain removal go through the same `code_sign` policy as signing (with an `operation` attribute of `csr`, `attach_certificate` or `detach_certificate`) (C0374). With dual control on, each of these commands consumes one approval from a second member who holds `keys:approve`. The approval names the key, the action, and the requested common name or the leaf's fingerprint, plus the command's `Idempotency-Key`: the first call answers 403 with the approval request's ID, and the same call with the same key succeeds once it is approved. The requester cannot approve their own command, and a used approval covers nothing else.
+
+`DELETE /api/v1/code-signing/keys/{key_id}/certificate` (`keys:write`; `trstctl-cli code-signing keys detach-certificate <key>`) removes the attached chain and records `codesign.certificate_detached`. The chain configured beside the key, if there is one, is served again; otherwise the key has no chain until one is attached.
+
+`code_signing.keys[].allowed_issuer_sha256` pins the CAs an attached chain may come from: a list of SHA-256 fingerprints of issuing CA certificates. With a list set, an attach is refused unless the chain holds one of those certificates above its leaf. An empty list allows any issuer.

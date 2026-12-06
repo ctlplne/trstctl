@@ -54,6 +54,9 @@ func (s postgresBrowserSessionStore) Create(ctx context.Context, rec auth.Sessio
 		OIDCGlobalSubjectHash: oidcGlobalSubjectHash(providerHash, rec.Subject),
 		OIDCSIDHash:           sidHash, OIDCIDTokenIat: issuedAt,
 		SAMLSessionIndexHash: samlSessionIndexHash(rec.TenantID, rec.SAMLSessionIndex),
+		SAMLProviderHash:     samlProviderHash(rec.SAMLIssuer, rec.SAMLNameID),
+		SAMLNameHash:         samlNameHash(rec.SAMLIssuer, rec.SAMLNameID),
+		SAMLLocatorIndexHash: samlLocatorIndexHash(rec.SAMLIssuer, rec.SAMLSessionIndex),
 	})
 	if errors.Is(err, store.ErrOIDCLoginLoggedOut) {
 		return auth.ErrOIDCSessionLoggedOut
@@ -92,6 +95,38 @@ func (s postgresBrowserSessionStore) RevokeSubject(ctx context.Context, tenantID
 func (s postgresBrowserSessionStore) RevokeSubjectCreatedBefore(ctx context.Context, tenantID, subject, sessionIndex string, createdBefore, revokedAt time.Time) error {
 	return s.store.RevokeBrowserSessionsBySubjectCreatedBefore(ctx, tenantID, browserSessionSubjectHash(tenantID, subject),
 		samlSessionIndexHash(tenantID, sessionIndex), createdBefore, revokedAt)
+}
+
+// RevokeSAMLBinding ends the sessions a SAML sign-in from issuer for nameID
+// created, in whichever tenants the sign-ins mapped to (C0216).
+func (s postgresBrowserSessionStore) RevokeSAMLBinding(ctx context.Context, issuer, nameID, sessionIndex string, createdBefore, revokedAt time.Time) (auth.SAMLLogoutOutcome, error) {
+	known, tenants, err := s.store.RevokeSAMLLocatedSessions(ctx, samlProviderHash(issuer, nameID), samlNameHash(issuer, nameID),
+		samlLocatorIndexHash(issuer, sessionIndex), createdBefore, revokedAt)
+	return auth.SAMLLogoutOutcome{Known: known, Tenants: tenants}, err
+}
+
+// The SAML locator digests. The provider digest starts with a prefix no OIDC
+// provider digest is made from, so an OIDC logout never finds a SAML row. A
+// sign-in with no IdP or NameID has none.
+func samlProviderHash(issuer, nameID string) string {
+	if issuer == "" || nameID == "" {
+		return ""
+	}
+	return crypto.SHA256Hex([]byte("saml-idp\x00" + issuer))
+}
+
+func samlNameHash(issuer, nameID string) string {
+	if issuer == "" || nameID == "" {
+		return ""
+	}
+	return crypto.SHA256Hex([]byte("saml-idp\x00" + issuer + "\x00name\x00" + nameID))
+}
+
+func samlLocatorIndexHash(issuer, sessionIndex string) string {
+	if issuer == "" || sessionIndex == "" {
+		return ""
+	}
+	return crypto.SHA256Hex([]byte("saml-idp\x00" + issuer + "\x00index\x00" + sessionIndex))
 }
 
 // samlSessionIndexHash digests a SAML SessionIndex for browser_sessions; the

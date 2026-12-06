@@ -188,6 +188,14 @@ func (c *Client) ManageKey(ctx context.Context, command ManagedKeyCommand) (Mana
 	if err != nil {
 		return ManagedKeyResult{}, err
 	}
+	if operation := managedLifecycleOperation(action); operation != "" {
+		// C0518: ending a provider-held key carries a lifecycle authorization
+		// bound to that key, action and operation id.
+		ctx, err = c.withLifecycleToken(ctx, managedLifecycleHandle(command.TenantID, command.Provider, command.KeyID), operation, command.OperationID)
+		if err != nil {
+			return ManagedKeyResult{}, err
+		}
+	}
 	resp, err := c.svc.ManageKey(ctx, &signerpb.ManageKeyRequest{
 		TenantId: command.TenantID, Provider: command.Provider,
 		OperationId: command.OperationID, Action: action, KeyId: command.KeyID,

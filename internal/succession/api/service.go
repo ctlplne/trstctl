@@ -34,6 +34,7 @@ import (
 	"trstctl.com/trstctl/internal/succession/retirement"
 	pcasstaple "trstctl.com/trstctl/internal/succession/staple"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // SuccessionRequestDestination is the outbox destination for an accepted succession
@@ -1160,7 +1161,7 @@ func (s *service) RewrapStatus(ctx context.Context, tenantID, identityID string,
 		resp.Jobs = append(resp.Jobs, RewrapJobState{
 			JobID: job.JobID, Stage: job.Stage, TotalStages: job.TotalStages,
 			CompletedStages: job.CompletedStages, Status: job.Status, UpdatedAt: job.UpdatedAt,
-			DataKeys: job.DataKeys, DataKeysRewrapped: job.DataKeysRewrapped, DataReceiptSequence: job.DataReceiptSequence,
+			DataKeys: job.DataKeys, DataKeysRewrapped: job.DataKeysRewrapped, DataReceiptSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, job.DataReceiptSequence),
 		})
 	}
 	if predecessorEpoch != 0 {
@@ -1650,7 +1651,7 @@ func (s *service) RegisterKEMDataKey(ctx context.Context, tenantID string, req K
 	if !found {
 		return KEMDataKeyResponse{}, errors.New("pcas KEM data key: registered envelope did not project")
 	}
-	return kemDataKeyResponse(row), nil
+	return kemDataKeyResponse(tenantID, row), nil
 }
 
 func (s *service) ListKEMDataKeys(ctx context.Context, tenantID, identityID string, epoch uint64, stage, after string, limit int) (KEMDataKeyListResponse, error) {
@@ -1671,7 +1672,7 @@ func (s *service) ListKEMDataKeys(ctx context.Context, tenantID, identityID stri
 		resp.NextAfter = rows[limit-1].TargetRef
 	}
 	for _, row := range rows {
-		resp.Items = append(resp.Items, kemDataKeyResponse(row))
+		resp.Items = append(resp.Items, kemDataKeyResponse(tenantID, row))
 	}
 	return resp, nil
 }
@@ -1690,11 +1691,11 @@ func (s *service) KEMPublicKey(ctx context.Context, tenantID, identityID string,
 	}, true, nil
 }
 
-func kemDataKeyResponse(row pcasstore.KEMDataKey) KEMDataKeyResponse {
+func kemDataKeyResponse(tenantID string, row pcasstore.KEMDataKey) KEMDataKeyResponse {
 	return KEMDataKeyResponse{
 		IdentityID: row.IdentityID, Epoch: row.Epoch, TargetRef: row.TargetRef, Stage: row.Stage,
 		KEMCiphertext: row.KEMCiphertext, WrappedDEK: row.WrappedDEK, DEKSHA256: row.DEKSHA256, CiphertextSHA256: row.CiphertextSHA256,
 		RewrappedFromEpoch: row.RewrappedFromEpoch, RewrapRequestID: row.RewrapRequestID, ReadbackVerified: row.ReadbackVerified,
-		SourceSequence: row.SourceSequence, CreatedAt: row.CreatedAt,
+		SourceSequence: tenantview.Mask(tenantID, tenantview.StreamPosition, row.SourceSequence), CreatedAt: row.CreatedAt,
 	}
 }

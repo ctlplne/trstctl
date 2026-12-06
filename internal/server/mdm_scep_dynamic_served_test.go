@@ -243,7 +243,7 @@ func TestServedJamfDynamicChallengeStockSSCEPA155(t *testing.T) {
 		keyFile := servedWritePEMFile(t, dir, name+".key", "PRIVATE KEY", clientKey)
 		csrFile := servedWritePEMFile(t, dir, name+".csr", "CERTIFICATE REQUEST", csrDER)
 		issued := filepath.Join(dir, name+"-issued.crt")
-		cmd := exec.Command(sscep, "enroll", "-u", scepURL, "-c", caFiles.RAPath, "-k", keyFile, "-r", csrFile, // #nosec G204 -- test executes a fixed local tool (CWE-78)
+		cmd := exec.Command(sscep, "enroll", "-u", scepURL, "-c", caFiles.RAPath, "-e", caFiles.EncPath, "-k", keyFile, "-r", csrFile, // #nosec G204 -- test executes a fixed local tool (CWE-78)
 			"-l", issued, "-L", filepath.Join(dir, name+"-selfsigned.crt"), "-E", "aes256", "-S", "sha256", "-t", "1", "-n", "1", "-v")
 		out, err := cmd.CombinedOutput()
 		return out, issued, err

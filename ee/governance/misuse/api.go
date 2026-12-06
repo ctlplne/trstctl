@@ -109,7 +109,7 @@ func Routes(reader FindingReader) []api.LicensedRoute {
 		OperationID: "listMisuseFindings",
 		Summary:     "Misuse findings: a token's lease from a new network, or a burst of its secret reads",
 		Query: []api.RouteParam{
-			{Name: "rule", Type: "string", Description: "new_source_lease or secret_read_burst"},
+			{Name: "rule", Type: "string", Description: "new_source_lease, new_source_secret_read or secret_read_burst"},
 			{Name: "credential_id", Type: "string", Description: "one API token's findings"},
 			{Name: "limit", Type: "integer", Description: "page size, 1-200 (default 50)"},
 			{Name: "cursor", Type: "string", Description: "opaque cursor from the previous page"},
@@ -240,8 +240,8 @@ func serveFindings(a *api.API, w http.ResponseWriter, r *http.Request, reader Fi
 	}
 	q := r.URL.Query()
 	filter := FindingFilter{Rule: strings.TrimSpace(q.Get("rule")), CredentialID: strings.TrimSpace(q.Get("credential_id")), Limit: findingsDefaultLimit}
-	if filter.Rule != "" && filter.Rule != RuleNewSourceLease && filter.Rule != RuleSecretReadBurst {
-		a.WriteError(w, api.ErrStatus(http.StatusBadRequest, "rule must be new_source_lease or secret_read_burst"))
+	if filter.Rule != "" && filter.Rule != RuleNewSourceLease && filter.Rule != RuleSecretReadBurst && filter.Rule != RuleNewSourceSecretRead {
+		a.WriteError(w, api.ErrStatus(http.StatusBadRequest, "rule must be new_source_lease, new_source_secret_read or secret_read_burst"))
 		return
 	}
 	if len(filter.CredentialID) > findingsMaxCredentialB {
@@ -288,10 +288,11 @@ func findingSchemas() map[string]*api.Schema {
 			Type: "object",
 			Description: "M2: one misuse finding, one per API token, rule and day. new_source_lease: the token requested a " +
 				"dynamic-secret lease from a client network it had not used on three days while it has one it has; " +
+				"new_source_secret_read: the same for a secret read; " +
 				"secret_read_burst: an hour of at least 64 secret reads and four times the token's largest earlier hour " +
 				"in 14 days (baseline). alerted is false when the tenant's hourly alert budget was spent.",
 			Properties: map[string]*api.Schema{
-				"id": str(), "rule": {Type: "string", Enum: []string{RuleNewSourceLease, RuleSecretReadBurst}},
+				"id": str(), "rule": {Type: "string", Enum: []string{RuleNewSourceLease, RuleSecretReadBurst, RuleNewSourceSecretRead}},
 				"credential_id": str(), "principal": str(), "source": str(), "window_start": stamp(),
 				"observed_count": {Type: "integer"}, "baseline": {Type: "integer"}, "alerted": {Type: "boolean"},
 				"detected_at": stamp(),

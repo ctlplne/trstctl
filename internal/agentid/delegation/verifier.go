@@ -400,6 +400,23 @@ func (g *Gate) verify(req signing.IssuancePreconditions) verifyResult {
 			return refusal(CheckExpiry, -1, "requested credential expiry is past or exceeds the default credential lifetime")
 		}
 	}
+	// C0051: a chain whose final record commits to its delegate's key is
+	// honored only for a requester who proves it holds that key. The proof is
+	// checked here, before anything one-use is consumed, and spent last.
+	var headProofSpend []byte
+	var headProofExpiry int64
+	if len(body.Chain) > 0 {
+		if committed := body.Chain[len(body.Chain)-1].Record.DelegateKeyThumbprint; len(committed) > 0 {
+			spend, expiresAt, err := checkHeadKeyProof(body.HeadKeyProof, req.TenantID, committed, chainHeadDigest, req.SubjectRepr, now)
+			if err != nil {
+				return refusal(CheckHeadKeyProof, len(body.Chain)-1, err.Error())
+			}
+			if g.cfg.ProofConsumer == nil {
+				return refusal(CheckHeadKeyProof, len(body.Chain)-1, "this signer has nowhere to record a spent head key proof")
+			}
+			headProofSpend, headProofExpiry = spend, expiresAt
+		}
+	}
 	// A missing or replayed online revocation proof must refuse before the
 	// attestor consumes one-use evidence. A direct signer peer cannot burn a
 	// legitimate attestation nonce merely by omitting this authorization.
@@ -482,6 +499,12 @@ func (g *Gate) verify(req signing.IssuancePreconditions) verifyResult {
 	bm, err := NewBindingMaterial(chainHeadDigest, reprBytes, body.DesignatedClass, attestationDigest, rootAuthRef, taskEnvelopeDigest)
 	if err != nil {
 		return verifyResult{refused: true, check: CheckBindingTarget, hopIndex: -1, detail: err.Error()}
+	}
+	// Every check has passed: spend the head key proof, so it mints once.
+	if len(headProofSpend) > 0 {
+		if err := g.cfg.ProofConsumer.ConsumeProofNonce(req.TenantID, headProofSpend, headProofExpiry); err != nil {
+			return refusal(CheckHeadKeyProof, len(body.Chain)-1, "the head key proof was already used or could not be recorded")
+		}
 	}
 	if len(body.Chain) > 0 {
 		head := Normalize(body.Chain[len(body.Chain)-1].Record.Authority, g.cfg.Tools)

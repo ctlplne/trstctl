@@ -128,10 +128,10 @@ the release that adds it; a full read-model rebuild also folds earlier machine l
 Each token's hourly counts per network and action are kept for 30 days.
 
 **Misuse detection (Enterprise governance, M2).** With the `governance` license feature,
-the leader checks the last two hours of that usage every minute and raises two kinds of
+the leader checks the last two hours of that usage every minute and raises three kinds of
 finding: an API token requesting a dynamic-secret lease from a client network it has
 not used on three different days while it has a network it has (`new_source_lease`),
-and an hour in which a token's secret reads reach at least 64 and four times its largest
+the same for a secret read (`new_source_secret_read`), and an hour in which a token's secret reads reach at least 64 and four times its largest
 earlier hour in the last 14 days (`secret_read_burst`). Each finding is recorded as a
 `misuse.finding.detected` event — one per token, rule and day, so repeats fold into it —
 and raises one alert on the `notification.risk` route with its evidence (the token and
@@ -144,7 +144,7 @@ optionally one `rule` or one token (`credential_id`), each with its token and su
 network, hour, counts and whether it alerted; the Risk page's supporting details show
 them as Token misuse findings, including those an alert budget held back.
 
-A token's hour is the sum of the counts recorded from every client network, so reads spread over many networks still add up; a single network's count past 1,024 an hour is not recorded, so a `burst_floor` above that needs reads from more than one network to fire. The recorder holds one tenant to a tenth of its hourly key map and a quarter of its queue, so a noisy tenant cannot leave another tenant's first uses unrecorded.
+A token's hour is the sum of the counts recorded from every client network by every control-plane replica, so reads spread over networks or over replicas behind a balancer still add up. Each replica records a count when it reaches 1, 2, 4 and so on up to 1,048,576, so the sum can be up to half below the true number and is never above it. A restarted replica counts as a new one. The recorder holds one tenant to a tenth of its hourly key map and a quarter of its queue, so a noisy tenant cannot leave another tenant's first uses unrecorded.
 
 The numbers above are the defaults; each tenant can set its own (M2-L2).
 `GET /api/v1/misuse/policy` (policy:read) answers the thresholds detection uses —

@@ -178,17 +178,22 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		sp.names = append(sp.names, "est")
 	}
 
-	// SCEP / CMP need an RSA transport key for CMS transport that is DELIBERATELY NOT
-	// the CA key (AN-4): the CA key stays in the signer and the transport key is used
-	// only for protocol message protection. The RA identity is sealed at rest and
-	// shared by replicas so cached SCEP/CMP clients survive restart/rolling deploys.
+	// SCEP / CMP need keys of their own, DELIBERATELY NOT the CA key (AN-4):
+	// the CA key stays in the signer and only issues. The RA identity is three
+	// CA-issued certificates, one job each (C0153, C0156); see protocol_ra.go.
 	if cfg.SCEP.Enabled || cfg.CMP.Enabled {
-		raCertDER, raKeyPKCS8, err := s.protocolTransportKey(cfg.RAKeyFile, keyWrapper)
-		if err != nil {
-			return nil, fmt.Errorf("server: provision protocol transport key: %w", err)
+		var scepTenant, cmpTenant string
+		if cfg.SCEP.Enabled {
+			scepTenant = firstNonEmpty(cfg.SCEP.TenantID, tenantFallback)
+		}
+		if cfg.CMP.Enabled {
+			cmpTenant = firstNonEmpty(cfg.CMP.TenantID, tenantFallback)
+		}
+		if _, err := s.protocolRA(ctx, cfg.RAKeyFile, keyWrapper, scepTenant, cmpTenant); err != nil {
+			return nil, fmt.Errorf("server: provision protocol RA identity: %w", err)
 		}
 		if cfg.SCEP.Enabled {
-			scepHandler, scepTenant, err := s.buildServedSCEP(cfg, tenantFallback, issuer, raCertDER, raKeyPKCS8, pool, keyWrapper)
+			scepHandler, scepTenant, err := s.buildServedSCEP(cfg, tenantFallback, issuer, pool, keyWrapper)
 			if err != nil {
 				return nil, err
 			}
@@ -198,7 +203,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 			sp.names = append(sp.names, "scep")
 		}
 		if cfg.CMP.Enabled {
-			if err := s.buildServedCMP(cfg, tenantFallback, issuer, raCertDER, raKeyPKCS8, pool, sp); err != nil {
+			if err := s.buildServedCMP(cfg, tenantFallback, issuer, pool, sp); err != nil {
 				return nil, err
 			}
 		}
@@ -426,7 +431,7 @@ func destroyACMEEABKeyCopies(keys []acme.ExternalAccountBindingKey) {
 	}
 }
 
-func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, issuer *protocolIssuer, raCertDER, raKeyPKCS8 []byte, pool *bulkhead.Pool, keyWrapper sealKeyWrapper) (http.Handler, string, error) {
+func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, issuer *protocolIssuer, pool *bulkhead.Pool, keyWrapper sealKeyWrapper) (http.Handler, string, error) {
 	tenantID := firstNonEmpty(cfg.SCEP.TenantID, tenantFallback)
 	challengeValidator, err := s.buildSCEPChallengeProfileValidator(cfg.SCEPIntuneChallenge, tenantID, keyWrapper)
 	if err != nil {
@@ -441,19 +446,27 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 		}
 		countRefusal = func(stage string) { counter.WithLabelValues(stage).Inc() }
 	}
-	// GetCACert returns the RSA RA cert FIRST (the CMS recipient a SCEP client
-	// envelops its request to — the issuing CA key is ECDSA in the signer and
-	// cannot be a CMS recipient, AN-4), followed by the issuing CA cert so the
-	// client can also build the chain. The issued leaf is still signed by the
-	// signer via the Enroller and verifies against the issuing CA.
+	// GetCACert returns the RSA encryption certificate FIRST (the CMS recipient
+	// a SCEP client envelops its request to; the issuing CA key is in the
+	// signer and cannot be one, AN-4), then the reply-signing certificate, then
+	// the issuing CA that issued both and signs the leaf.
+	ra, caCertDER := s.protoRA, s.caCertDER
 	scepSrv := scep.New(scep.Config{
-		Enroller:                  enrollerAdapter{tenantID: tenantID, issuer: issuer},
-		CSRVerifier:               issuer.verifyCSR,
-		CSRInspector:              issuer.inspectCSRInfo,
-		ProfileName:               s.defaultProfile,
-		CAChainDER:                [][]byte{raCertDER, s.caCertDER},
-		RACertDER:                 raCertDER,
-		RAKeyPKCS8:                raKeyPKCS8,
+		Enroller:     enrollerAdapter{tenantID: tenantID, issuer: issuer},
+		CSRVerifier:  issuer.verifyCSR,
+		CSRInspector: issuer.inspectCSRInfo,
+		ProfileName:  s.defaultProfile,
+		Identity: func() *scep.Identity {
+			id := ra.Identity()
+			if id == nil {
+				return nil
+			}
+			return &scep.Identity{
+				ChainDER:         [][]byte{id.EncCertDER, id.SCEPSignCertDER, caCertDER},
+				RecipientCertDER: id.EncCertDER, RecipientKeyPKCS8: id.EncKeyPKCS8,
+				SignerCertDER: id.SCEPSignCertDER, Signer: id.scepSigner,
+			}
+		},
 		Pool:                      pool,
 		Log:                       s.log,
 		ChallengeProfileValidator: challengeValidator,
@@ -916,59 +929,12 @@ const (
 	protocolRAMagic = "TRRA1"
 )
 
-// protocolTransportKey loads or creates the RSA transport key SCEP/CMP use for CMS
-// transport. It is NOT the CA key (AN-4: the CA key stays in the signer). The key is
-// sealed at rest under keyFile and memoized so SCEP and CMP in this process share one.
-func (s *Server) protocolTransportKey(keyFile string, wrapper sealKeyWrapper) (certDER, keyPKCS8 []byte, err error) {
-	if s.protoRACertDER != nil && s.protoRAKeyPKCS8 != nil {
-		return s.protoRACertDER, s.protoRAKeyPKCS8, nil
-	}
-	if keyFile == "" {
-		return nil, nil, errors.New("protocol RA key file is required")
-	}
-	if wrapper == nil {
-		return nil, nil, errors.New("protocol RA key requires a KEK")
-	}
-	if certDER, keyPKCS8, err := loadProtocolTransportKey(keyFile, wrapper); err == nil {
-		if !crypto.TransportCertNeedsRenewal(certDER, time.Now(), protocolRARenewBefore) {
-			s.protoRACertDER = certDER
-			s.protoRAKeyPKCS8 = keyPKCS8
-			return certDER, keyPKCS8, nil
-		}
-		// An identity that can issue (minted before the RA became an
-		// end-entity) or that is about to expire is replaced at start.
-		secret.Wipe(keyPKCS8)
-		certDER, keyPKCS8, err = rotateProtocolTransportKey(keyFile, wrapper)
-		if err != nil {
-			return nil, nil, err
-		}
-		s.protoRACertDER = certDER
-		s.protoRAKeyPKCS8 = keyPKCS8
-		return certDER, keyPKCS8, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, err
-	}
-	der, pkcs8, err := newProtocolTransportIdentity("trstctl Protocol RA")
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := saveProtocolTransportKey(keyFile, wrapper, der, pkcs8); err != nil {
-		secret.Wipe(pkcs8)
-		if errors.Is(err, os.ErrExist) {
-			return s.protocolTransportKey(keyFile, wrapper)
-		}
-		return nil, nil, err
-	}
-	s.protoRACertDER = der
-	s.protoRAKeyPKCS8 = pkcs8
-	return der, pkcs8, nil
-}
-
 // protocolRARenewBefore is how long before expiry the RA identity is replaced.
 const protocolRARenewBefore = 30 * 24 * time.Hour
 
 // newProtocolTransportIdentity mints an RSA-2048 key under a self-signed
-// end-entity certificate: key transport and reply signing, no issuing.
+// end-entity certificate. The SAML service provider uses it for assertion
+// encryption; the SCEP/CMP RA identity is CA-issued (protocol_ra.go).
 func newProtocolTransportIdentity(commonName string) (certDER, keyPKCS8 []byte, err error) {
 	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
 	if err != nil {
@@ -984,54 +950,6 @@ func newProtocolTransportIdentity(commonName string) (certDER, keyPKCS8 []byte, 
 		return nil, nil, err
 	}
 	return der, pkcs8, nil
-}
-
-// rotateProtocolTransportKey replaces the sealed RA identity. Replicas that
-// start together converge on one file: the replacement is first linked to a
-// fixed sibling name, which only one replica can create, and then renamed over
-// the identity; the others wait for that rename and load its result.
-func rotateProtocolTransportKey(keyFile string, wrapper sealKeyWrapper) (certDER, keyPKCS8 []byte, err error) {
-	pending := keyFile + ".rotating"
-	for attempt := 0; attempt < 50; attempt++ {
-		der, pkcs8, err := newProtocolTransportIdentity("trstctl Protocol RA")
-		if err != nil {
-			return nil, nil, err
-		}
-		err = saveProtocolTransportKey(pending, wrapper, der, pkcs8)
-		if err == nil {
-			if err := os.Rename(pending, keyFile); err != nil {
-				secret.Wipe(pkcs8)
-				_ = os.Remove(pending)
-				return nil, nil, err
-			}
-			return der, pkcs8, nil
-		}
-		secret.Wipe(pkcs8)
-		if !errors.Is(err, os.ErrExist) {
-			return nil, nil, err
-		}
-		// Another replica holds the rotation. Its rename may already be done.
-		time.Sleep(100 * time.Millisecond)
-		if der, pkcs8, err := loadProtocolTransportKey(keyFile, wrapper); err == nil {
-			if !crypto.TransportCertNeedsRenewal(der, time.Now(), protocolRARenewBefore) {
-				return der, pkcs8, nil
-			}
-			secret.Wipe(pkcs8)
-		}
-		// A replica that died between link and rename leaves the sibling behind.
-		if info, statErr := os.Lstat(pending); statErr == nil && time.Since(info.ModTime()) > time.Minute {
-			_ = os.Remove(pending)
-		}
-	}
-	return nil, nil, errors.New("protocol RA identity rotation did not settle")
-}
-
-func loadProtocolTransportKey(path string, wrapper sealKeyWrapper) (certDER, keyPKCS8 []byte, err error) {
-	return loadSealedTransportIdentity(path, wrapper, protocolRAAAD)
-}
-
-func saveProtocolTransportKey(path string, wrapper sealKeyWrapper, certDER, keyPKCS8 []byte) error {
-	return saveSealedTransportIdentity(path, wrapper, protocolRAAAD, certDER, keyPKCS8)
 }
 
 // samlSPEncryptionAAD binds a sealed SAML SP encryption identity to its purpose

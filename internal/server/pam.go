@@ -783,7 +783,7 @@ func (s *pamService) RequestPAMSession(ctx context.Context, tenantID, requester 
 	if err := s.validate(ctx, tenantID, req.RequestID, requester, req); err != nil {
 		return api.PAMApprovalRequest{}, err
 	}
-	_, att, err := s.verifyAttestation(ctx, tenantID, req)
+	_, att, err := s.verifyAttestation(ctx, tenantID, requester, req)
 	if err != nil {
 		return api.PAMApprovalRequest{}, err
 	}
@@ -1150,7 +1150,7 @@ func (s *pamService) OpenPAMSession(ctx context.Context, tenantID, idempotencyKe
 	} else if !store.IsNotFound(err) {
 		return api.PAMSession{}, err
 	}
-	verifier, att, err := s.verifyAttestation(ctx, tenantID, req)
+	verifier, att, err := s.verifyAttestation(ctx, tenantID, requester, req)
 	if err != nil {
 		return api.PAMSession{}, err
 	}
@@ -1322,11 +1322,18 @@ func containsExactString(items []string, want string) bool {
 	return false
 }
 
-func (s *pamService) verifyAttestation(ctx context.Context, tenantID string, req api.PAMSessionRequest) (*attest.Verifier, attest.Attestation, error) {
+// verifyAttestation checks the request's proof. A privileged session has no
+// public key of its own, so what a proof is tied to here is the requester: a
+// TPM quote must be made over the requester's name, and a static proof (an
+// instance document) opens sessions only for the first requester who used it
+// on this route (C0093).
+func (s *pamService) verifyAttestation(ctx context.Context, tenantID, requester string, req api.PAMSessionRequest) (*attest.Verifier, attest.Attestation, error) {
 	attestors, err := resolveWorkloadAttestors(ctx, s.store, s.attestors, tenantID, req.Method)
 	if err != nil {
 		return nil, attest.Attestation{}, fmt.Errorf("server: resolve PAM tenant attester trust: %w", err)
 	}
+	requesterBinding := pamRequesterBinding(requester)
+	attestors = withTPMRequest(attestors, s.store, tenantID, requesterBinding)
 	if len(attestors) == 0 {
 		return nil, attest.Attestation{}, fmt.Errorf("%w: tenant has no enabled trust source for method %q", api.ErrPAMRejected, req.Method)
 	}
@@ -1342,7 +1349,16 @@ func (s *pamService) verifyAttestation(ctx context.Context, tenantID string, req
 	if err != nil {
 		return nil, attest.Attestation{}, fmt.Errorf("%w: %v", api.ErrPAMRejected, err)
 	}
+	if err := bindStaticAttestedProof(ctx, s.store, tenantID, "pam", att, requesterBinding); err != nil {
+		return nil, attest.Attestation{}, fmt.Errorf("%w: %v", api.ErrPAMRejected, err)
+	}
 	return verifier, att, nil
+}
+
+// pamRequesterBinding is the value a privileged-session proof is tied to in
+// place of a public key: the requesting principal's name under a label.
+func pamRequesterBinding(requester string) []byte {
+	return []byte("trstctl-pam-requester-v1\x00" + strings.TrimSpace(requester))
 }
 
 func (s *pamService) GetPAMSession(ctx context.Context, tenantID, id string) (api.PAMSession, error) {

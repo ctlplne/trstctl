@@ -1038,6 +1038,12 @@ function actionSummaryKey(action: ApprovalQueueRow["action"]): MessageKey {
       return "approvals.design.action.undelete";
     case "managedkey:zeroize":
       return "caHierarchy.custody.actions.zeroize.label";
+    case "csr":
+      return "approvals.design.action.codeSigningCSR";
+    case "attach_certificate":
+      return "approvals.design.action.codeSigningAttach";
+    case "detach_certificate":
+      return "approvals.design.action.codeSigningDetach";
   }
 }
 
@@ -1070,6 +1076,12 @@ function consequenceKey(action: ApprovalQueueRow["action"]): MessageKey {
       return "approvals.design.consequence.undelete";
     case "managedkey:zeroize":
       return "approvals.design.consequence.managedKeyDelete";
+    case "csr":
+      return "approvals.design.consequence.codeSigningCSR";
+    case "attach_certificate":
+      return "approvals.design.consequence.codeSigningAttach";
+    case "detach_certificate":
+      return "approvals.design.consequence.codeSigningDetach";
   }
 }
 

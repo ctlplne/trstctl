@@ -29,6 +29,8 @@ type usageFixture struct {
 	st   *store.Store
 	log  *events.Log
 	proj *projections.Projector
+	// replica is the control-plane process the next uses are counted by.
+	replica string
 }
 
 // use records one credential.used note exactly as the API's recorder emits
@@ -38,7 +40,7 @@ func (f *usageFixture) use(token, source, action string, window time.Time, count
 	payload, err := json.Marshal(projections.CredentialUsed{
 		Kind: store.CredentialUsageAPIToken, CredentialID: token, Principal: "svc-" + token,
 		SourceKind: store.CredentialUsageSourceNetwork, Source: source, Action: action,
-		WindowStart: window.Truncate(time.Hour), UsedAt: window, Count: count,
+		WindowStart: window.Truncate(time.Hour), UsedAt: window, Count: count, Replica: f.replica,
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -238,6 +240,56 @@ func TestC0079SecretReadBurstSumsEveryNetwork(t *testing.T) {
 	got := f.findings()
 	if len(got) != 1 || !strings.HasPrefix(got[0], "secret_read_burst|spread|") || !strings.Contains(got[0], "|96|2|") {
 		t.Fatalf("findings = %v, want one secret_read_burst of 96 against a baseline of 2", got)
+	}
+}
+
+// C0079: each replica counts the requests it served, so an hour's count is the
+// sum over replicas; and a token that reads secrets from a network it has not
+// used, while it has a normal one, raises new_source_secret_read however few
+// the reads.
+func TestC0079ReplicasAddUpAndANewNetworkSecretReadIsFound(t *testing.T) {
+	ctx := context.Background()
+	st := newMisuseTestStore(t)
+	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	f := &usageFixture{t: t, ctx: ctx, st: st, log: log, proj: projections.New(st)}
+	reg, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: misuseTenant, Data: []byte(`{"name":"misuse tenant"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.proj.Apply(ctx, reg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+	// Three replicas each served 32 reads of one token from one network: no
+	// replica reaches the floor of 64, the hour is 96.
+	for _, replica := range []string{"replica-a", "replica-b", "replica-c"} {
+		f.replica = replica
+		for count := 1; count <= 32; count *= 2 {
+			f.use("balanced", "10.9.1.0/24", projections.CredentialActionSecretRead, hour, count)
+		}
+	}
+	// A token with a normal network (three days) reads twice from another.
+	f.replica = "replica-a"
+	for day := 3; day >= 1; day-- {
+		f.use("moved", "10.9.2.0/24", projections.CredentialActionSecretRead, hour.AddDate(0, 0, -day), 1)
+	}
+	f.use("moved", "198.51.100.0/24", projections.CredentialActionSecretRead, hour, 2)
+	detector, _ := misuse.NewDetector(misuse.Options{Store: st, Log: log, Now: func() time.Time { return now }})
+	if err := detector.DetectOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := f.findings()
+	if len(got) != 2 || !strings.HasPrefix(got[0], "new_source_secret_read|moved|198.51.100.0/24|2|") ||
+		!strings.HasPrefix(got[1], "secret_read_burst|balanced|10.9.1.0/24|96|") {
+		t.Fatalf("findings = %v, want a new-network secret read and a burst of 96 summed over replicas", got)
+	}
+	if alerts := f.alerts(); len(alerts) != 2 || !strings.Contains(strings.Join(alerts, "\n"), "a network it has not used on 3 different days") {
+		t.Fatalf("alerts = %v", alerts)
 	}
 }
 

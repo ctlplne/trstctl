@@ -34,9 +34,10 @@ type attestedProofEvidence struct {
 
 // A token can be refreshed, so one signed token gets one leaf. AWS and Azure
 // instance documents have no expiry or fresh nonce; each instance gets only one
-// leaf for its lifetime. The current TPM envelope also has no server challenge,
-// so one AK gets one leaf until its challenge protocol is replaced. Neither the
-// HTTP retry key nor a changed public key can allocate another slot.
+// leaf for its lifetime. A TPM quote is made over a single-use challenge and
+// the requested key (C0385), so each quote is its own proof and a device can
+// attest again for a new key. Neither the HTTP retry key nor a changed public
+// key can allocate another slot for the same proof.
 func attestedProofKey(tenantID string, att attest.Attestation, proof []byte) (string, error) {
 	if len(proof) == 0 {
 		return "", api.ErrAttestedIssuanceInvalid
@@ -55,7 +56,7 @@ func attestedProofKey(tenantID string, att attest.Attestation, proof []byte) (st
 			return "", api.ErrAttestedIssuanceInvalid
 		}
 		proofIdentity = crypto.SHA256Hex(proof[:separator])
-	case "aws_iid", "azure_imds", "tpm":
+	case "aws_iid", "azure_imds":
 		proofIdentity = att.Subject
 	}
 	return attestedProofKeyForIdentity(tenantID, att, proofIdentity)

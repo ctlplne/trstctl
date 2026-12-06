@@ -246,6 +246,16 @@ JSON config can declare multiple peers under `federation.peers`; the environment
 overlay above configures one common peer. Keep `ha.leader_election` on so one replica
 owns imports while all replicas serve the replicated read state.
 
+A tenant that turns on event-field protection seals its events under a key only its
+own cluster holds. The importing cluster cannot open them. It does not stop: it
+holds that one tenant from its first sealed event, records the hold beside the peer
+cursor, and keeps importing every other tenant. Nothing of a held tenant from that
+event on is on the importing cluster, so a failover does not carry it. A hold is
+retried every 30 seconds and is released, with the tenant's passed-over events
+imported in order, once they can be read. Watch `trstctl_federation_tenants_held`
+and the `federation_import` readiness check; a cluster started with both federation
+and event-field protection configured logs a warning that says the same.
+
 ## Lifecycle
 
 How far ahead of expiry trstctl renews and alerts. Values are Go durations.
@@ -1104,6 +1114,9 @@ and restart all affected control-plane processes during the
 
 `create_if_missing` provisions a `code-sign`-purpose-constrained handle inside the
 separate signer process; the control plane never receives the private key.
+`allowed_issuer_sha256` (optional) lists SHA-256 fingerprints of the CA certificates a
+chain attached through the API may come from; with it set, a chain that holds none of
+them above its leaf is refused.
 `certificate_chain_file` (optional) names a PEM chain, leaf first, that a CA issued
 for the key; startup refuses a chain whose leaf does not carry the key's public key
 or lacks the `codeSigning` extended key usage. trstctl serves it at
@@ -5446,7 +5459,7 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE` | — | PEM trust anchors for client PKIMessage protection. Without anchors, served CMP refuses enrollment. |
 | `TRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE` | — | PEM bundle of complete, current CRLs signed by each external issuer on a CMP protection chain. Required for external CA leaves; reread per request. A trstctl-issued protection leaf instead uses the tenant's live CA ledger. |
 | `TRSTCTL_PROTOCOLS_TSA_ENABLED` / `…_TENANT_ID` | `false` / — | Serve RFC 3161 timestamp evidence for the named tenant through the signer-held timestamping key, instead of minting inventory certificates. |
-| `TRSTCTL_PROTOCOLS_RA_KEY_FILE` | `data/protocols/ra-transport.key` | Sealed SCEP/CMP RSA transport identity. Put this on shared persistent storage in HA so replicas use the same cached-client RA material. |
+| `TRSTCTL_PROTOCOLS_RA_KEY_FILE` | `data/protocols/ra-transport.key` | Sealed SCEP/CMP RA identity: the SCEP encryption key and the three CA-issued RA certificates (the reply-signing keys stay in the signer). Put this on shared persistent storage in HA so replicas use the same cached-client RA material. The server rewrites it when it renews the identity. |
 | `TRSTCTL_PROTOCOLS_TSA_CERT_FILE` | `data/protocols/tsa.crt` | Where the TSA's timestamping certificate is persisted, so it stays stable across restarts and is shared across HA replicas. Required when TSA is enabled. |
 | `TRSTCTL_PROTOCOLS_KMIP_ENABLED` / `…_TENANT_ID` | `false` / — | Serve the KMIP mTLS listener for the named tenant: AES-256 symmetric keys, and RSA/ECDSA key pairs that sign and verify on the server (see [Secrets](features/secrets.md)). |
 | `TRSTCTL_PROTOCOLS_KMIP_ADDR` | `:5696` | TCP listen address for KMIP. |

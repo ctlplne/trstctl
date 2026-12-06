@@ -206,7 +206,14 @@ func (op *IssuanceKeyOp) MintApprovedCredential(_ context.Context, req signing.I
 	// extension carrying the approved binding material. Only digests cross into the crypto
 	// boundary; the leaf is verified against the CA before return (bind.MintCredential fails
 	// closed on an unverifiable signature).
-	subjectCN := issuanceSubjectCN(req)
+	// C0051: the gate has verified this request's chain, so when there is one
+	// the leaf is named after the head record's delegate, the agent the chain
+	// confers authority on, and never after a name the caller asserted.
+	body, err := decodePreconditions(req.Preconditions)
+	if err != nil {
+		return signing.IssuedCredential{}, fmt.Errorf("delegation: read issuance chain: %w", err)
+	}
+	subjectCN := issuanceSubjectCN(req, body.Chain)
 	agentDigestSigner, err := digestSignerOf(agentSigner)
 	if err != nil {
 		return signing.IssuedCredential{}, err
@@ -226,10 +233,6 @@ func (op *IssuanceKeyOp) MintApprovedCredential(_ context.Context, req signing.I
 	// X.509 signing reads the clock again after key generation. Verify the actual
 	// signed expiry against the absolute delegation/request ceiling so slow
 	// signing cannot add lifetime beyond a hop's authority.
-	body, err := decodePreconditions(req.Preconditions)
-	if err != nil {
-		return signing.IssuedCredential{}, fmt.Errorf("delegation: recheck issuance chain: %w", err)
-	}
 	if len(body.Chain) > 0 {
 		requested := time.Duration(0)
 		if req.NotAfter != 0 {
@@ -383,10 +386,17 @@ func issuanceTTLSeconds(req signing.IssuancePreconditions, now time.Time) int64 
 	return seconds
 }
 
-// issuanceSubjectCN derives the leaf subject common name from the request's asserted trust
-// anchor reference (the caller-asserted subject handle), falling back to a stable default so
-// a certificate always has a subject. It is non-secret.
-func issuanceSubjectCN(req signing.IssuancePreconditions) string {
+// issuanceSubjectCN names the leaf. A chain-bound credential is named after
+// the verified chain head's delegate (C0051): the caller's asserted trust
+// anchor reference cannot name it. With no chain the asserted reference is the
+// subject handle, falling back to a stable default so a certificate always has
+// a subject. It is non-secret.
+func issuanceSubjectCN(req signing.IssuancePreconditions, chain []RecordEnvelope) string {
+	if len(chain) > 0 {
+		if delegate := chain[len(chain)-1].Record.DelegateID; delegate != "" {
+			return delegate
+		}
+	}
 	if req.TrustAnchorRef != "" {
 		return req.TrustAnchorRef
 	}

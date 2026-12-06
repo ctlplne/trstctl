@@ -80,7 +80,7 @@ func TestEndpointAlertRetainedReceiptCannotPoisonNewIncident(t *testing.T) {
 		t.Fatal("changed command reused or bypassed the retained receipt")
 	}
 	token := seedScopedToken(t, h.store, h.tenant, "notifications:read")
-	status, body := secretsReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/notifications/%d", changedID), token, nil)
+	status, body := secretsReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(h.tenant, changedID)), token, nil)
 	var detail struct {
 		LastError string `json:"last_error"`
 	}

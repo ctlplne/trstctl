@@ -698,7 +698,7 @@ func (a *API) remediationPlaybookRunResponse(ctx context.Context, tenantID strin
 		ID: r.ID, TenantID: r.TenantID, PlaybookID: r.PlaybookID,
 		TargetIdentityID: r.TargetIdentityID, InventoryID: r.InventoryID,
 		Status: r.Status, Phase: r.Phase, Action: r.Action, Reason: r.Reason,
-		Connector: r.Connector, Target: r.Target, OutboxID: r.OutboxID,
+		Connector: r.Connector, Target: r.Target, OutboxID: maskOutboxIDPtr(r.TenantID, r.OutboxID),
 		ConnectorDeliveryID: r.ConnectorDeliveryID, ScopeDelta: delta,
 		EvidenceRefs: r.EvidenceRefs, RollbackRefs: r.RollbackRefs,
 		IdempotencyKey: r.IdempotencyKey, CreatedBy: r.CreatedBy,

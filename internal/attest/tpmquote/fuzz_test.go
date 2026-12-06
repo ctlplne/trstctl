@@ -6,9 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
-
-	"trstctl.com/trstctl/internal/crypto"
 )
 
 // FuzzTPMQuoteAttest hardens the TPM 2.0 quote attester's untrusted entry point
@@ -21,48 +18,20 @@ import (
 // AK chains to a trusted manufacturer root so the corpus exercises the full
 // verification happy path too.
 func FuzzTPMQuoteAttest(f *testing.F) {
-	manu, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-	defer manu.Destroy()
-	manuCert, err := crypto.SelfSignedCACert(manu, "TPM Manufacturer CA", time.Hour)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-	ak, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-	defer ak.Destroy()
-	akCSR, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: "AK"}, ak)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-	akCert, err := crypto.SignLeafFromCSR(manuCert, manu, akCSR, time.Hour)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-	nonce := []byte("challenge-nonce-123")
-	message := append([]byte("PCR0:abcd|nonce:"), nonce...)
-	sig, err := crypto.SignMessage(ak, message)
-	if err != nil {
-		f.Fatal(err)
-		return
-	}
-
-	if good, err := json.Marshal(Quote{AKCertDER: akCert, Message: message, Signature: sig, Nonce: nonce}); err == nil {
+	manuCert, _, akCert, ak := tpmFixture(f)
+	challenge, key := []byte("challenge-nonce-123"), []byte("public key")
+	quote := signedQuote(f, akCert, ak, challenge, key)
+	if good, err := json.Marshal(quote); err == nil {
 		f.Add(good)
 	}
 	// Valid JSON envelope but a garbage ak_cert — exercises the cert-parse/verify
 	// error path on attacker bytes (the certificate boundary must reject, not panic).
-	if badCert, err := json.Marshal(Quote{AKCertDER: []byte{0x30, 0x82, 0x00, 0x00}, Message: message, Signature: sig, Nonce: nonce}); err == nil {
+	if badCert, err := json.Marshal(Quote{AKCertDER: []byte{0x30, 0x82, 0x00, 0x00}, Message: quote.Message, Signature: quote.Signature, Challenge: challenge}); err == nil {
 		f.Add(badCert)
+	}
+	// A signed message that is not a TPMS_ATTEST structure.
+	if opaque, err := json.Marshal(Quote{AKCertDER: akCert, Message: []byte("not a quote"), Signature: quote.Signature, Challenge: challenge}); err == nil {
+		f.Add(opaque)
 	}
 	// Valid JSON shape, all fields empty (forces the "missing ak_cert/message/sig"
 	// guard).
@@ -74,9 +43,9 @@ func FuzzTPMQuoteAttest(f *testing.F) {
 	f.Add([]byte("not json"))
 	f.Add([]byte("{"))
 	f.Add([]byte(`{"ak_cert":"!!!not base64!!!"}`)) // []byte field fed invalid base64
-	f.Add([]byte(`{"ak_cert":"AAAA","message":"AAAA","signature":"AAAA","nonce":"AAAA"}`))
+	f.Add([]byte(`{"ak_cert":"AAAA","message":"AAAA","signature":"AAAA","challenge":"AAAA"}`))
 
-	a := &Attestor{ManufacturerRoots: [][]byte{manuCert}, ExpectedNonce: nonce}
+	a := &Attestor{ManufacturerRoots: [][]byte{manuCert}, Challenge: newOnceChecker(challenge).check, PublicKey: key}
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		// Only the absence of a panic is asserted; a malformed envelope, an untrusted
 		// AK, or a bad signature legitimately returns an error.

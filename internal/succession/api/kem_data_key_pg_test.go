@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/succession"
 	succapi "trstctl.com/trstctl/internal/succession/api"
 	pcaskem "trstctl.com/trstctl/internal/succession/kem"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // Registering a data-key envelope needs the epoch's recorded KEM public key,
@@ -158,8 +159,12 @@ func TestKEMDataKeyRegistrationFenceAndReadback(t *testing.T) {
 	}
 	if decoded, err := succession.Decode(requestSource); err != nil {
 		t.Fatal(err)
-	} else if p, ok := decoded.(succession.KEMRewrapRequestedV1); !ok || p.InventorySequence != saved.SourceSequence {
-		t.Fatalf("request must snapshot the inventory at acceptance: %+v (want %d)", decoded, saved.SourceSequence)
+	} else if position, shown := tenantview.Unmask(tenantA, tenantview.StreamPosition, saved.SourceSequence); !shown {
+		// The readback shows the tenant's masked form of the shared stream
+		// position (C0543); the event keeps the position itself.
+		t.Fatalf("source_sequence %d is not this tenant's masked position", saved.SourceSequence)
+	} else if p, ok := decoded.(succession.KEMRewrapRequestedV1); !ok || p.InventorySequence != position || position == saved.SourceSequence {
+		t.Fatalf("request must snapshot the inventory at acceptance: %+v (want %d, shown as %d)", decoded, position, saved.SourceSequence)
 	}
 }
 

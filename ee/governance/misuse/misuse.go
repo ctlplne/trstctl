@@ -37,8 +37,12 @@ const EventFindingDetected = "misuse.finding.detected"
 
 // Rules.
 const (
-	RuleNewSourceLease  = "new_source_lease"
-	RuleSecretReadBurst = "secret_read_burst" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	RuleNewSourceLease = "new_source_lease"
+	// RuleNewSourceSecretRead (C0079): a token reads secrets from a client
+	// network it has not used on the policy's normal days, while it has a
+	// network it has. A stolen token read slowly from elsewhere raises it.
+	RuleNewSourceSecretRead = "new_source_secret_read" // #nosec G101 -- a rule name, not a credential (CWE-798)
+	RuleSecretReadBurst     = "secret_read_burst"      // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
 )
 
 const (
@@ -136,7 +140,7 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 	if err := json.Unmarshal(ev.Data, &f); err != nil {
 		return fmt.Errorf("misuse: decode %s: %w", ev.Type, err)
 	}
-	if (f.Rule != RuleNewSourceLease && f.Rule != RuleSecretReadBurst) || f.CredentialID == "" || f.ObservedCount < 1 || ev.Sequence == 0 {
+	if (f.Rule != RuleNewSourceLease && f.Rule != RuleSecretReadBurst && f.Rule != RuleNewSourceSecretRead) || f.CredentialID == "" || f.ObservedCount < 1 || ev.Sequence == 0 {
 		return fmt.Errorf("misuse: %s payload is incomplete", ev.Type)
 	}
 	if err := p.store.SetTenantGUCTx(ctx, tx, ev.TenantID); err != nil {
@@ -343,6 +347,10 @@ func (d *Detector) detectTenant(ctx context.Context, tenantID string, since, now
 	if err != nil {
 		return err
 	}
+	reads, err := d.store.NewSourceUses(ctx, tenantID, projections.CredentialActionSecretRead, since, policy.NormalDays, candidateLimit)
+	if err != nil {
+		return err
+	}
 	bursts, err := d.store.UsageBursts(ctx, tenantID, projections.CredentialActionSecretRead, since, policy.BurstFloor, policy.BurstFactor,
 		time.Duration(policy.BurstLookbackDays)*24*time.Hour, candidateLimit)
 	if err != nil {
@@ -352,6 +360,12 @@ func (d *Detector) detectTenant(ctx context.Context, tenantID string, since, now
 	for _, u := range leases {
 		found = append(found, newCandidate(tenantID, FindingDetected{
 			Rule: RuleNewSourceLease, CredentialID: u.CredentialID, Principal: u.Principal, Source: u.Source,
+			WindowStart: u.WindowStart, ObservedCount: u.Count, NormalSources: u.NormalSources,
+		}))
+	}
+	for _, u := range reads {
+		found = append(found, newCandidate(tenantID, FindingDetected{
+			Rule: RuleNewSourceSecretRead, CredentialID: u.CredentialID, Principal: u.Principal, Source: u.Source,
 			WindowStart: u.WindowStart, ObservedCount: u.Count, NormalSources: u.NormalSources,
 		}))
 	}
@@ -451,6 +465,9 @@ func alertDetail(f FindingDetected, policy Policy) string {
 	switch f.Rule {
 	case RuleNewSourceLease:
 		return fmt.Sprintf("requested a dynamic-secret lease from %s, a network it has not used on %d different days (its normal networks: %v), in the hour from %s",
+			f.Source, policy.NormalDays, f.NormalSources, f.WindowStart.UTC().Format(time.RFC3339))
+	case RuleNewSourceSecretRead:
+		return fmt.Sprintf("read secrets from %s, a network it has not used on %d different days (its normal networks: %v), in the hour from %s",
 			f.Source, policy.NormalDays, f.NormalSources, f.WindowStart.UTC().Format(time.RFC3339))
 	default:
 		return fmt.Sprintf("read secrets %d times from %s in the hour from %s; its largest earlier hour in %d days was %d",

@@ -192,6 +192,7 @@ func (s *ephemeralIssuerService) IssueEphemeralCredential(ctx context.Context, t
 	if len(attestors) == 0 {
 		return api.EphemeralCredential{}, fmt.Errorf("%w: attestation method %q is not configured for this tenant", api.ErrEphemeralInvalid, strings.TrimSpace(req.Method))
 	}
+	attestors = withTPMRequest(attestors, s.store, tenantID, req.PublicKeyDER)
 	verifier, err := attest.NewVerifier(attest.Config{
 		TenantID:  tenantID,
 		Attestors: attestors,
@@ -202,6 +203,11 @@ func (s *ephemeralIssuerService) IssueEphemeralCredential(ctx context.Context, t
 	}
 	att, err := verifier.Verify(ctx, req.Method, req.Payload)
 	if err != nil {
+		return api.EphemeralCredential{}, fmt.Errorf("%w: %v", api.ErrEphemeralRejected, err)
+	}
+	// C0093: a static proof (an instance document) opens requests only for
+	// the key its workload first used on this route, approval or not.
+	if err := bindStaticAttestedProof(ctx, s.store, tenantID, "ephemeral", att, req.PublicKeyDER); err != nil {
 		return api.EphemeralCredential{}, fmt.Errorf("%w: %v", api.ErrEphemeralRejected, err)
 	}
 	requestBinding, err := ephemeralApprovedRequestBinding(requester, req, att)

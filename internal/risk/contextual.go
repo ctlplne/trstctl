@@ -47,14 +47,32 @@ type ContextualPriority struct {
 // credential's graph blast radius reaches resources or weak/quantum crypto
 // assets. Reads stay tenant-scoped through the store and graph builder.
 func ContextualPriorities(ctx context.Context, st *store.Store, tenantID string) ([]ContextualPriority, error) {
-	g, err := graph.Build(ctx, st, tenantID)
+	priorities, _, err := ContextualReport(ctx, st, tenantID)
+	return priorities, err
+}
+
+// ContextualReport is ContextualPriorities together with the certificate risk
+// scores ScoreInventory would return, from one graph build and one walk per
+// credential instead of two builds and three walks (N0237).
+func ContextualReport(ctx context.Context, st *store.Store, tenantID string) ([]ContextualPriority, []CredentialRisk, error) {
+	out, base, err := contextualReport(ctx, st, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	SortByScore(base)
+	return out, base, nil
+}
+
+func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]ContextualPriority, []CredentialRisk, error) {
+	built, err := graph.Build(ctx, st, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	g := &reachOnce{g: built}
 	now := time.Now()
 	assignments, err := st.ListOwnershipAssignments(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	assignmentByInventoryID := make(map[string]store.OwnershipAssignment, len(assignments))
 	for _, assignment := range assignments {
@@ -62,15 +80,20 @@ func ContextualPriorities(ctx context.Context, st *store.Store, tenantID string)
 	}
 
 	var out []ContextualPriority
+	var certificates []CredentialRisk
 	after := store.ZeroUUID
 	for {
 		page, err := st.ListCertificatesPage(ctx, tenantID, after, nil, pageSize, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, c := range page {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
 			base := scoreCertificate(g, c, now)
-			impact := g.BlastRadius(base.GraphNodeID)
+			certificates = append(certificates, base)
+			impact := g.Reach(base.GraphNodeID)
 			out = append(out, contextualPriority(base, impact, now))
 		}
 		if len(page) < pageSize {
@@ -81,19 +104,19 @@ func ContextualPriorities(ctx context.Context, st *store.Store, tenantID string)
 
 	identityPriorities, err := contextualIdentityPriorities(ctx, st, tenantID, g, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out = append(out, identityPriorities...)
 
 	sshKeyPriorities, err := contextualSSHKeyPriorities(ctx, st, tenantID, g, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out = append(out, sshKeyPriorities...)
 
 	discoveryPriorities, err := contextualDiscoveryPriorities(ctx, st, tenantID, g, now, assignmentByInventoryID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out = append(out, discoveryPriorities...)
 
@@ -101,10 +124,10 @@ func ContextualPriorities(ctx context.Context, st *store.Store, tenantID string)
 	for i := range out {
 		out[i].Rank = i + 1
 	}
-	return out, nil
+	return out, certificates, nil
 }
 
-func contextualIdentityPriorities(ctx context.Context, st *store.Store, tenantID string, g *graph.Graph, now time.Time) ([]ContextualPriority, error) {
+func contextualIdentityPriorities(ctx context.Context, st *store.Store, tenantID string, g reacher, now time.Time) ([]ContextualPriority, error) {
 	var out []ContextualPriority
 	after := store.ZeroUUID
 	for {
@@ -113,11 +136,14 @@ func contextualIdentityPriorities(ctx context.Context, st *store.Store, tenantID
 			return nil, err
 		}
 		for _, it := range page {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if it.Kind == store.KindX509Certificate {
 				continue
 			}
 			base := scoreIdentity(g, it, now)
-			out = append(out, contextualPriority(base, g.BlastRadius(base.GraphNodeID), now))
+			out = append(out, contextualPriority(base, g.Reach(base.GraphNodeID), now))
 		}
 		if len(page) < pageSize {
 			return out, nil
@@ -126,7 +152,7 @@ func contextualIdentityPriorities(ctx context.Context, st *store.Store, tenantID
 	}
 }
 
-func contextualSSHKeyPriorities(ctx context.Context, st *store.Store, tenantID string, g *graph.Graph, now time.Time) ([]ContextualPriority, error) {
+func contextualSSHKeyPriorities(ctx context.Context, st *store.Store, tenantID string, g reacher, now time.Time) ([]ContextualPriority, error) {
 	var out []ContextualPriority
 	after := store.ZeroUUID
 	for {
@@ -135,8 +161,11 @@ func contextualSSHKeyPriorities(ctx context.Context, st *store.Store, tenantID s
 			return nil, err
 		}
 		for _, key := range page {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			base := scoreSSHKey(g, key, now)
-			out = append(out, contextualPriority(base, g.BlastRadius(base.GraphNodeID), now))
+			out = append(out, contextualPriority(base, g.Reach(base.GraphNodeID), now))
 		}
 		if len(page) < pageSize {
 			return out, nil
@@ -149,7 +178,7 @@ func contextualDiscoveryPriorities(
 	ctx context.Context,
 	st *store.Store,
 	tenantID string,
-	g *graph.Graph,
+	g reacher,
 	now time.Time,
 	assignmentByInventoryID map[string]store.OwnershipAssignment,
 ) ([]ContextualPriority, error) {
@@ -161,12 +190,15 @@ func contextualDiscoveryPriorities(
 			return nil, err
 		}
 		for _, finding := range page {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			assignment, assigned := assignmentByInventoryID["finding/"+finding.ID]
 			base := scoreDiscoveryFinding(g, finding, now, assigned)
 			if assigned {
 				base.EvidenceRefs = append(base.EvidenceRefs, "ownership.assignment:"+assignment.SourceEventID)
 			}
-			out = append(out, contextualPriority(base, g.BlastRadius(base.GraphNodeID), now))
+			out = append(out, contextualPriority(base, g.Reach(base.GraphNodeID), now))
 		}
 		if len(page) < pageSize {
 			return out, nil
@@ -175,7 +207,7 @@ func contextualDiscoveryPriorities(
 	}
 }
 
-func scoreIdentity(g *graph.Graph, it store.Identity, now time.Time) CredentialRisk {
+func scoreIdentity(g reacher, it store.Identity, now time.Time) CredentialRisk {
 	meta := metadataMap(it.Attributes)
 	nodeID := "id:" + it.ID
 	exposure := credentialExposure(g, nodeID)
@@ -217,7 +249,7 @@ func scoreIdentity(g *graph.Graph, it store.Identity, now time.Time) CredentialR
 	}
 }
 
-func scoreSSHKey(g *graph.Graph, key store.SSHKey, now time.Time) CredentialRisk {
+func scoreSSHKey(g reacher, key store.SSHKey, now time.Time) CredentialRisk {
 	nodeID := "ssh:" + key.ID
 	exposure := credentialExposure(g, nodeID)
 	priv := PrivilegeLow
@@ -257,7 +289,7 @@ func scoreSSHKey(g *graph.Graph, key store.SSHKey, now time.Time) CredentialRisk
 	}
 }
 
-func scoreDiscoveryFinding(g *graph.Graph, finding store.DiscoveryFinding, now time.Time, assetOwnerAssigned bool) CredentialRisk {
+func scoreDiscoveryFinding(g reacher, finding store.DiscoveryFinding, now time.Time, assetOwnerAssigned bool) CredentialRisk {
 	meta := metadataMap(finding.Metadata)
 	nodeID := "disc:" + finding.ID
 	exposure := credentialExposure(g, nodeID)

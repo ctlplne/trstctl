@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 const agentInventoryReportPath = "agent.mtls.ReportInventory"
@@ -626,7 +627,7 @@ func (a *API) attachLiveClaims(ctx context.Context, tenantID string, items []age
 		claims := make([]agentLiveClaimResponse, 0, len(held[items[i].ID]))
 		for _, claim := range held[items[i].ID] {
 			claims = append(claims, agentLiveClaimResponse{
-				JobID: claim.JobID, Kind: claim.Destination, Attempt: claim.Attempt,
+				JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, claim.JobID), Kind: claim.Destination, Attempt: claim.Attempt,
 				LeaseExpiresAt: claim.ClaimExpiresAt.UTC().Format(time.RFC3339),
 			})
 		}

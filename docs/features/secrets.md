@@ -2143,7 +2143,11 @@ application user cannot aim the agent at another process; keep the pid file in a
 directory, or use the `command` reload. A renderer that runs as root also refuses a
 `destination` whose directories above its own are owned by another user or writable by group or
 others (a sticky directory such as `/tmp` is allowed), because a user who controls one could
-redirect the write; the destination's own directory may belong to the application.
+redirect the write; the destination's own directory may belong to the application. On Linux and
+macOS the renderer opens the destination's directory once and creates, hands over, renames and
+deletes the file through that open directory, so a directory moved or replaced afterwards does
+not receive the file, and a symlink left at the destination's name is replaced, never followed.
+On Windows the file is restricted and replaced by path under the DACL the renderer sets.
 
 Instead of `token_file`, a renderer can sign in as its workload (A238-L1):
 `login_method` names the tenant's machine auth method (`kubernetes`, `aws`, `token`, …)

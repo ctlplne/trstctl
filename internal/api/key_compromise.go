@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type keyCompromisePlanRequest struct {
@@ -81,6 +82,15 @@ type keyCompromiseResult struct {
 	Identity    identityResponse          `json:"identity"`
 	Revocation  store.OutboxAttempt       `json:"revocation"`
 	Containment connectorDeliveryResponse `json:"containment"`
+}
+
+// MarshalJSON shows the revocation command under the tenant's masked form of
+// its outbox row ID, which is a counter every tenant shares (M0067).
+func (r keyCompromiseResult) MarshalJSON() ([]byte, error) {
+	type plain keyCompromiseResult
+	out := plain(r)
+	out.Revocation.ID = tenantview.MaskID(r.Identity.TenantID, tenantview.OutboxID, r.Revocation.ID)
+	return json.Marshal(out)
 }
 
 func (a *API) readKeyCompromise(w http.ResponseWriter, r *http.Request) {

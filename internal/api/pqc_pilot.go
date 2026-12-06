@@ -127,7 +127,7 @@ func toPQCPilotResponse(p store.PQCPilot, withWaves bool) pqcPilotResponse {
 		return out
 	}
 	for _, w := range p.Waves {
-		wave := pqcPilotWaveResponse{Index: w.Index, Name: w.Name, Status: w.Status, OutboxID: w.OutboxID,
+		wave := pqcPilotWaveResponse{Index: w.Index, Name: w.Name, Status: w.Status, OutboxID: maskOutboxIDPtr(p.TenantID, w.OutboxID),
 			IdempotencyKey: w.IdempotencyKey, DispatchedAt: w.DispatchedAt, AssessedAt: w.AssessedAt,
 			TrafficCheckedAt: w.TrafficCheckedAt, Targets: []pqcPilotTargetRequest{}}
 		for _, t := range w.Targets {

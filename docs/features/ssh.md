@@ -236,9 +236,12 @@ issue-attested-user`; the request carries an attestation method, base64 payload,
 public key, optional key ID, principals, TTL, source-address allowlist, and
 force-command policy. The response is the certificate plus serial, key ID, expiry,
 constraints, and the attestation record — the private key never crosses the API or UI.
-For the methods whose proof never expires (`aws_iid`, `azure_imds`, `tpm`), an attested
-workload is bound to the first SSH public key its proof is used with; the same proof
-with another key is refused. Rotating the method's trust source clears the bindings.
+For the methods whose proof carries no fresh challenge (`aws_iid`, `azure_imds`), an
+attested workload is bound to the first SSH public key its proof is used with; the same
+proof with another key is refused. Rotating the method's trust source clears the
+bindings. A `tpm` proof is a quote over a per-request challenge and the SSH public key
+line as sent (see "TPM quote challenge" in the workload identity page), so it cannot be
+reused for another key.
 The console retains one request-scoped idempotency key after an uncertain response;
 its **Retry unchanged request** action recovers the original result instead of signing
 again. For CLI recovery, set `TRSTCTL_IDEMPOTENCY_KEY` to a stable value and reuse the

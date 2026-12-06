@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type responseIntegrationDispatchRequest struct {
@@ -248,7 +249,7 @@ func toResponseIntegrationDispatchResponse(q orchestrator.ResponseIntegrationQue
 	for _, dst := range q.Destinations {
 		resp.Destinations = append(resp.Destinations, responseIntegrationQueuedDestinationResponse{
 			ID: dst.ID, Provider: dst.Provider, Destination: dst.Destination, Status: dst.Status,
-			OutboxID: dst.OutboxID, IdempotencyKey: dst.IdempotencyKey,
+			OutboxID: tenantview.MaskID(q.TenantID, tenantview.OutboxID, dst.OutboxID), IdempotencyKey: dst.IdempotencyKey,
 		})
 	}
 	return resp

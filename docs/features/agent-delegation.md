@@ -120,6 +120,19 @@ markers are written before an attested key
 operation completes, so replayed attestation evidence stays refused across a
 signer restart.
 
+Every signed attestation carries an `issued_at` claim, the Unix second its
+attestor signed it. The signer refuses evidence without it, evidence older
+than 10 minutes, and evidence dated more than one minute ahead of its own
+clock. The claim also makes each attestation of the same workload distinct, so
+a fresh one is never refused as a replay of the last.
+
+Before the signer is asked to mint, the control plane appends an
+`agent.issuance.reserved` event that names the issuance, the agent, and a
+digest of the request the signer will verify. If the record step after the
+mint fails, the log still shows that the issuance reached the signer; a retry
+of the same request reuses the reservation, and a different request under the
+same issuance is refused before the signer.
+
 `agid-min-attestation-class.json` is the signer's own minimum-attestation-class
 policy, a JSON object from a designated authority class to `none`, `software`,
 `virtual-tpm`, `hardware-tpm` or `hsm`, for example
@@ -237,6 +250,24 @@ they do not stand in for tool names. The credential carries the verified head's
 scope, tool, and class limits, and the offline verifier intersects those limits
 with local policy. Legacy chain credentials without those bound limits are
 refused by the updated verifier.
+
+`agent_id` must be the signed chain head's delegate. The control plane refuses
+a mismatch before the signer is asked, and the signer names the certificate
+after the head's delegate itself: `trust_anchor_ref` selects the trust anchor
+and never names a chain-bound credential.
+
+A chain's final record may commit to the key its delegate holds
+(`delegate_key_thumbprint`, the SHA-256 of the key's PKIX encoding). When it
+does, the request's preconditions body must carry `head_key_proof`: the
+delegate's signature over the tenant, the chain head's digest, the SHA-256 of
+`agent_stack_repr`, the signing time and a 32-byte nonce of its own. The signer
+refuses a missing proof, a proof under another key, one made for another
+tenant, chain head or agent stack, and one older than 10 minutes, and it spends
+each proof, so a chain someone else read cannot be turned into a credential and
+a captured proof cannot be used twice. A request that is retried after its
+proof was spent needs a fresh proof. A final record that commits to no key
+needs no proof; commit one when the chain will be stored or passed where
+others can read it.
 
 After the worker drains the outbox, read the results; queue a cascaded
 revocation when a subject is compromised:

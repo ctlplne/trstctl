@@ -39,9 +39,28 @@ func (s *Store) ApplyCodeSigningKeyCertificateAttachedTx(ctx context.Context, tx
 		 ON CONFLICT (tenant_id, key_id) DO UPDATE
 		    SET chain_der = EXCLUDED.chain_der, leaf_fingerprint = EXCLUDED.leaf_fingerprint,
 		        not_after = EXCLUDED.not_after, attached_by = EXCLUDED.attached_by,
-		        attached_at = EXCLUDED.attached_at, event_sequence = EXCLUDED.event_sequence
+		        attached_at = EXCLUDED.attached_at, event_sequence = EXCLUDED.event_sequence,
+		        detached_at = NULL, detached_by = NULL
 		  WHERE code_signing_key_certificates.event_sequence < EXCLUDED.event_sequence`,
 		c.TenantID, c.KeyID, c.ChainDER, c.LeafFingerprint, c.NotAfter, c.AttachedBy, c.AttachedAt, int64(eventSequence)) // #nosec G115 -- bounded above (CWE-190)
+	return err
+}
+
+// ApplyCodeSigningKeyCertificateDetachedTx hides the chain attached to a key
+// (C0374), if it is still the one with leafFingerprint and no newer event has
+// changed it. The row stays, so an older attach replayed later changes nothing.
+func (s *Store) ApplyCodeSigningKeyCertificateDetachedTx(ctx context.Context, tx pgx.Tx, tenantID, keyID, leafFingerprint, detachedBy string, at time.Time, eventSequence uint64) error {
+	if tenantID == "" || keyID == "" || leafFingerprint == "" {
+		return errors.New("store: detaching a code-signing chain needs its tenant, key and leaf fingerprint")
+	}
+	if eventSequence == 0 || eventSequence > 1<<62 {
+		return fmt.Errorf("store: code-signing chain event sequence %d is out of range", eventSequence)
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE code_signing_key_certificates
+		    SET detached_at = $4, detached_by = $5, event_sequence = $6
+		  WHERE tenant_id = $1 AND key_id = $2 AND leaf_fingerprint = $3 AND event_sequence < $6`,
+		tenantID, keyID, leafFingerprint, at, detachedBy, int64(eventSequence)) // #nosec G115 -- bounded above (CWE-190)
 	return err
 }
 
@@ -52,7 +71,7 @@ func (s *Store) GetCodeSigningKeyCertificate(ctx context.Context, tenantID, keyI
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT tenant_id::text, key_id, chain_der, leaf_fingerprint, not_after, attached_by, attached_at
-			   FROM code_signing_key_certificates WHERE tenant_id = $1 AND key_id = $2`, tenantID, keyID).Scan(
+			   FROM code_signing_key_certificates WHERE tenant_id = $1 AND key_id = $2 AND detached_at IS NULL`, tenantID, keyID).Scan(
 			&out.TenantID, &out.KeyID, &out.ChainDER, &out.LeafFingerprint, &out.NotAfter, &out.AttachedBy, &out.AttachedAt)
 	})
 	if err != nil {

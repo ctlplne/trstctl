@@ -830,9 +830,11 @@ func validateWorkloadAttesterTrustMaterial(method string, jwks json.RawMessage, 
 		if err := validatePublicCertPEMList(roots); err != nil {
 			return err
 		}
-		// C0385: the attestor refuses every quote without a nonce.
+		// C0385: a quote is made over a challenge the control plane issues
+		// per request. The stored nonce is no longer read; it is still
+		// validated when sent so an old client's request is not half-accepted.
 		if expectedNonce == "" {
-			return errStatus(http.StatusBadRequest, "expected_nonce_base64 is required for tpm")
+			return nil
 		}
 		if raw, err := base64.StdEncoding.DecodeString(expectedNonce); err != nil || len(raw) == 0 {
 			return errStatus(http.StatusBadRequest, "expected_nonce_base64 must be non-empty standard base64")

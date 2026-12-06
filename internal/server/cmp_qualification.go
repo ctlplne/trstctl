@@ -49,7 +49,7 @@ func (s *Server) appendCMPQualificationOption(d Deps, options *[]api.Option) {
 	*options = append(*options, api.WithCMPQualificationPosture(source.read))
 }
 
-func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, issuer *protocolIssuer, raCertDER, raKeyPKCS8 []byte, pool *bulkhead.Pool, sp *servedProtocols) error {
+func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, issuer *protocolIssuer, pool *bulkhead.Pool, sp *servedProtocols) error {
 	sp.cmpTenant = firstNonEmpty(cfg.CMP.TenantID, tenantFallback)
 	// CMP's protection identity travels in the message's own extraCerts, so it
 	// authenticates nothing until it chains to an operator-configured anchor.
@@ -58,10 +58,16 @@ func (s *Server) buildServedCMP(cfg config.Protocols, tenantFallback string, iss
 	if err != nil {
 		return err
 	}
+	ra := s.protoRA
 	sp.cmp = cmp.New(cmp.Config{
-		Enroller:              enrollerAdapter{tenantID: sp.cmpTenant, issuer: issuer},
-		CACertDER:             raCertDER,
-		CAKeyPKCS8:            raKeyPKCS8,
+		Enroller: enrollerAdapter{tenantID: sp.cmpTenant, issuer: issuer},
+		ResponseIdentity: func() ([]byte, crypto.DigestSigner) {
+			id := ra.Identity()
+			if id == nil {
+				return nil, nil
+			}
+			return id.CMPSignCertDER, id.cmpSigner
+		},
 		Pool:                  pool,
 		Log:                   s.log,
 		ClientTrustAnchorsDER: cmpAnchors,
@@ -208,7 +214,7 @@ func (source cmpQualificationSource) read(_ context.Context, tenantID string) ap
 		return posture
 	}
 	posture.Served = true
-	posture.RATransportReady = len(source.server.protoRACertDER) > 0 && len(source.server.protoRAKeyPKCS8) > 0
+	posture.RATransportReady = source.server.protoRA.Identity() != nil
 	posture.ClientTrustAnchorCount = served.cmpClientTrustAnchorCount
 	posture.IssuingPathReady = source.server.caSigner != nil && len(source.server.caCertDER) > 0 && source.server.orch != nil && source.server.idem != nil
 	posture.ProfileReady = posture.IssuingPathReady

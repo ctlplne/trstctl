@@ -25,7 +25,9 @@ export function MisuseFindingsPanel() {
   const what = (finding: MisuseFinding) =>
     finding.rule === "new_source_lease"
       ? t("risk.misuse.newSourceLease", { source: finding.source })
-      : t("risk.misuse.secretReadBurst", { count: finding.observed_count, source: finding.source, baseline: finding.baseline });
+      : finding.rule === "new_source_secret_read"
+        ? t("risk.misuse.newSourceSecretRead", { source: finding.source })
+        : t("risk.misuse.secretReadBurst", { count: finding.observed_count, source: finding.source, baseline: finding.baseline });
 
   return (
     <section aria-labelledby="misuse-findings-heading" className="grid min-w-0 gap-2">

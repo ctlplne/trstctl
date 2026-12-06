@@ -330,7 +330,7 @@ func TestWebMaskBodyAcrossReadsA273(t *testing.T) {
 	secretValue := []byte("Console-Pass-1!x")
 	page := bytes.Repeat([]byte("x"), 32<<10-5)
 	page = append(append(page, secretValue...), []byte(" and again Console-Pass-1!x.")...)
-	body := &webMaskBody{src: io.NopCloser(bytes.NewReader(page)), literals: [][]byte{secretValue}}
+	body := &webMaskBody{src: io.NopCloser(bytes.NewReader(page)), masks: starMasks([][]byte{secretValue})}
 	out, err := io.ReadAll(body)
 	if err != nil {
 		t.Fatal(err)

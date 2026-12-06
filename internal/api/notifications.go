@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 type notificationResponse struct {
@@ -1003,7 +1004,7 @@ func notificationChannelTestOperationResponse(op store.NotificationTestOperation
 		credentialRef = "redacted"
 	}
 	return notificationChannelTestResponse{ // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
-		ChannelID: op.ChannelID, Destination: op.Destination, OutboxID: op.OutboxID,
+		ChannelID: op.ChannelID, Destination: op.Destination, OutboxID: tenantview.MaskID(op.TenantID, tenantview.OutboxID, op.OutboxID),
 		Status: "queued", CredentialRef: credentialRef,
 		SecretHandling: "credential reference redacted; tenant channel endpoint metadata is read only by the delivery worker",
 		IdempotencyKey: rawKey, QueuedAt: op.QueuedAt.UTC(),
@@ -1047,7 +1048,7 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured"))
 		return
 	}
-	limit, after, status, err := notificationPageParams(r)
+	limit, after, status, err := notificationPageParams(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1063,7 +1064,7 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	next := ""
 	if len(rows) == limit {
-		next = encodeNotificationCursor(rows[len(rows)-1].ID)
+		next = encodeNotificationCursor(tenantID, rows[len(rows)-1].ID)
 	}
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
 }
@@ -1078,7 +1079,7 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured"))
 		return
 	}
-	id, err := notificationPathID(r)
+	id, err := notificationPathID(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1108,7 +1109,8 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 //trstctl:mutation
 func (a *API) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
-	id, err := notificationPathID(r)
+	tenantID, _ := a.tenant(r)
+	id, err := notificationPathID(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1147,7 +1149,8 @@ func (a *API) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 //trstctl:mutation
 func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
-	id, err := notificationPathID(r)
+	tenantID, _ := a.tenant(r)
+	id, err := notificationPathID(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1523,7 +1526,7 @@ func redactCredentialRef(raw string) string {
 	return "redacted"
 }
 
-func notificationPageParams(r *http.Request) (limit int, after int64, status string, err error) {
+func notificationPageParams(r *http.Request, tenantID string) (limit int, after int64, status string, err error) {
 	if order := r.URL.Query().Get("order"); order != "" && order != "asc" && order != "desc" {
 		return 0, 0, "", errStatus(http.StatusBadRequest, "order must be asc or desc")
 	}
@@ -1532,7 +1535,7 @@ func notificationPageParams(r *http.Request) (limit int, after int64, status str
 		return 0, 0, "", errStatusFrom(http.StatusBadRequest, err)
 	}
 	if c := r.URL.Query().Get("cursor"); c != "" {
-		after, err = decodeNotificationCursor(c)
+		after, err = decodeNotificationCursor(tenantID, c)
 		if err != nil {
 			return 0, 0, "", errStatus(http.StatusBadRequest, "invalid cursor")
 		}
@@ -1554,25 +1557,36 @@ func parseNotificationStatus(raw string) (string, error) {
 	}
 }
 
-func notificationPathID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
-	if err != nil || id <= 0 {
+// notificationPathID reads the notification ID a tenant was shown and returns
+// the row it stands for. The ID in the API is the tenant's masked form of the
+// outbox row ID, which is a counter every tenant shares (M0067).
+func notificationPathID(r *http.Request, tenantID string) (int64, error) {
+	shown, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || shown <= 0 {
 		return 0, errStatus(http.StatusBadRequest, "notification id must be a positive integer")
+	}
+	id, ok := tenantview.UnmaskID(tenantID, tenantview.OutboxID, shown)
+	if !ok || id <= 0 {
+		return 0, errStatus(http.StatusNotFound, "notification not found")
 	}
 	return id, nil
 }
 
-func encodeNotificationCursor(id int64) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(id, 10)))
+func encodeNotificationCursor(tenantID string, id int64) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(tenantview.MaskID(tenantID, tenantview.OutboxID, id), 10)))
 }
 
-func decodeNotificationCursor(cursor string) (int64, error) {
+func decodeNotificationCursor(tenantID, cursor string) (int64, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return 0, err
 	}
-	id, err := strconv.ParseInt(string(raw), 10, 64)
-	if err != nil || id < 0 {
+	shown, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || shown < 0 {
+		return 0, errors.New("invalid notification cursor")
+	}
+	id, ok := tenantview.UnmaskID(tenantID, tenantview.OutboxID, shown)
+	if !ok {
 		return 0, errors.New("invalid notification cursor")
 	}
 	return id, nil
@@ -1587,7 +1601,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		notAfter = &t
 	}
 	return notificationResponse{
-		ID:                     strconv.FormatInt(row.ID, 10),
+		ID:                     strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, row.ID), 10),
 		TenantID:               row.TenantID,
 		Destination:            row.Destination,
 		Kind:                   alert.Kind,
@@ -1597,7 +1611,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		DeploymentReceiptID:    alert.DeploymentReceiptID,
 		DeploymentRecordedAt:   alert.DeploymentRecordedAt,
 		RotationRunID:          alert.RotationRunID,
-		RenewalJobID:           alert.RenewalJobID,
+		RenewalJobID:           tenantview.MaskID(row.TenantID, tenantview.OutboxID, alert.RenewalJobID),
 		RenewalAttempt:         alert.RenewalAttempt,
 		CertificateID:          alert.CertificateID,
 		Subject:                alert.Subject,

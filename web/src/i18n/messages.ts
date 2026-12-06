@@ -1131,6 +1131,14 @@ export const messages = {
   "admin.access.folders.webSignIn.loginPath": { defaultMessage: "Sign-in page", description: "Web sign-in editor field: a path such as /login (A273)." },
   "admin.access.folders.webSignIn.usernameField": { defaultMessage: "Username field", description: "Web sign-in editor field (A273)." },
   "admin.access.folders.webSignIn.passwordField": { defaultMessage: "Password field", description: "Web sign-in editor field (A273)." },
+  "admin.access.folders.webSignIn.signOutPath": {
+    defaultMessage: "Sign-out page (optional)",
+    description: "Web sign-in editor field: the console's sign-out path, such as /logout, which the gateway calls when the session ends (C0244).",
+  },
+  "admin.access.folders.webSignIn.signOutMethod": {
+    defaultMessage: "Sign-out method",
+    description: "Web sign-in editor field: the HTTP method the sign-out page is called with (C0244).",
+  },
   "admin.access.folders.webSignIn.headerName": { defaultMessage: "Header", description: "Web sign-in editor field (A273)." },
   "admin.access.folders.webSignIn.headerPrefix": {
     defaultMessage: "Header prefix",
@@ -19061,6 +19069,30 @@ export const messages = {
     defaultMessage: "This permits a separate restore of a deleted secret at the version it had, with its version history.",
     description: "A236-L4: restore approval consequence.",
   },
+  "approvals.design.action.codeSigningCSR": {
+    defaultMessage: "Make a certificate request for code-signing key {resource}",
+    description: "C0374: human-readable code-signing key certificate request action.",
+  },
+  "approvals.design.action.codeSigningAttach": {
+    defaultMessage: "Attach a certificate chain to code-signing key {resource}",
+    description: "C0374: human-readable code-signing key attach action.",
+  },
+  "approvals.design.action.codeSigningDetach": {
+    defaultMessage: "Remove the certificate chain from code-signing key {resource}",
+    description: "C0374: human-readable code-signing key detach action.",
+  },
+  "approvals.design.consequence.codeSigningCSR": {
+    defaultMessage: "This permits one certificate request signed by the key. A certificate authority that accepts it can issue a certificate for this key.",
+    description: "C0374: certificate request approval consequence.",
+  },
+  "approvals.design.consequence.codeSigningAttach": {
+    defaultMessage: "This permits attaching one exact certificate chain. Signatures made with the key will then carry that chain.",
+    description: "C0374: attach approval consequence.",
+  },
+  "approvals.design.consequence.codeSigningDetach": {
+    defaultMessage: "This permits removing the attached chain. Signing that needs a certificate stops until a chain is attached again.",
+    description: "C0374: detach approval consequence.",
+  },
   "approvals.design.consequence.managedKeyDelete": {
     defaultMessage: "A later deletion command can stop signing while cloud providers retain the key until their deadline.",
     description: "Managed-key deletion approval consequence; approval itself does not destroy material.",
@@ -20821,6 +20853,10 @@ export const messages = {
   "risk.misuse.newSourceLease": {
     defaultMessage: "Requested a temporary credential from {source}, a network it had not used on three different days.",
     description: "M2-L1: a new_source_lease finding.",
+  },
+  "risk.misuse.newSourceSecretRead": {
+    defaultMessage: "Read secrets from {source}, a network it had not used on the policy's normal days.",
+    description: "C0079: a new_source_secret_read finding.",
   },
   "risk.misuse.secretReadBurst": {
     defaultMessage: "Read secrets {count} times from {source} in one hour; its largest earlier hour in the detection window was {baseline}.",

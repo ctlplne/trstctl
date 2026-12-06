@@ -718,7 +718,7 @@ func (a *API) authSAMLACS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.issueLoginSessionWithBindings(w, r, claims, tenantID, roles, returnTo, nil, &auth.SAMLSessionBinding{NameID: claims.SAMLNameID, SessionIndex: claims.SAMLSessionIndex}, clearCookies...)
+	a.issueLoginSessionWithBindings(w, r, claims, tenantID, roles, returnTo, nil, &auth.SAMLSessionBinding{Issuer: claims.Issuer, NameID: claims.SAMLNameID, SessionIndex: claims.SAMLSessionIndex}, clearCookies...)
 }
 
 // samlReauthStarted is when an SP-initiated fresh sign-in began (A277-O1);
@@ -1213,12 +1213,29 @@ func (a *API) authSAMLSLO(w http.ResponseWriter, r *http.Request) {
 		if resolve == nil {
 			resolve = a.auth.ResolveTenant
 		}
-		tenantID, _, err := a.resolveLoginTenantWith(auth.Claims{Subject: logout.NameID, Issuer: logout.Issuer, SAMLNameID: logout.NameID}, resolve)
-		if err != nil {
-			a.writeProblem(w, problem.New(http.StatusForbidden, "the SAML logout request names a user that maps to no tenant; nothing was signed out"))
+		// C0216: a LogoutRequest carries the NameID and nothing else, so the
+		// sessions are found by the IdP and NameID the sign-in recorded, in
+		// whichever tenant and under whichever subject the sign-in mapped to.
+		var located auth.SAMLLogoutOutcome
+		if a.auth.Sessions != nil {
+			located, err = a.auth.Sessions.RevokeSAMLBindingContext(r.Context(), logout.Issuer, logout.NameID, logout.SessionIndex, logout.IssueInstant)
+			if err != nil {
+				a.writeError(w, errStatus(http.StatusServiceUnavailable, "session revocation is not confirmed; the identity provider may retry"))
+				return
+			}
+		}
+		// Sessions from before that record are found the earlier way: by the
+		// tenant the NameID alone maps to.
+		tenantID, _, mapErr := a.resolveLoginTenantWith(auth.Claims{Subject: logout.NameID, Issuer: logout.Issuer, SAMLNameID: logout.NameID}, resolve)
+		if mapErr != nil && located.Known == 0 {
+			// Nothing here is known by that name: the IdP is not told Success.
+			a.writeProblem(w, problem.New(http.StatusForbidden, "the SAML logout request names a user with no session on record and no tenant; nothing was signed out"))
 			return
 		}
-		if a.auth.Sessions != nil {
+		if mapErr != nil {
+			tenantID = located.Tenants[0]
+		}
+		if a.auth.Sessions != nil && mapErr == nil {
 			// M0042: only sessions that existed when the IdP issued the request
 			// end, so a replay cannot sign out a later sign-in.
 			if err := a.auth.Sessions.RevokeSubjectCreatedBeforeContext(r.Context(), tenantID, logout.NameID, logout.SessionIndex, logout.IssueInstant); err != nil {

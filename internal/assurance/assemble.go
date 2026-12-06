@@ -4,7 +4,7 @@ package assurance
 
 import (
 	"context"
-	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,25 +40,38 @@ const recentConcurrency = 2
 // Record builds one certificate's record. A certificate outside the tenant is
 // a not-found error.
 func (a *Assembler) Record(ctx context.Context, tenantID, certificateID string) (Record, error) {
-	evidence, err := a.Store.CredentialEvidence(ctx, tenantID, certificateID)
+	in, err := a.inputs(ctx, tenantID, certificateID)
 	if err != nil {
 		return Record{}, err
+	}
+	refs, err := a.auditReferences(ctx, tenantID, []store.Certificate{in.Evidence.Certificate})
+	if err != nil {
+		return Record{}, err
+	}
+	found := refs[in.Evidence.Certificate.ID]
+	in.Audit, in.AuditTruncated = found.refs, found.truncated
+	return Build(in), nil
+}
+
+// inputs gathers everything a record is built from except its audit
+// references, which are read for all records of a report in one pass.
+func (a *Assembler) inputs(ctx context.Context, tenantID, certificateID string) (Inputs, error) {
+	evidence, err := a.Store.CredentialEvidence(ctx, tenantID, certificateID)
+	if err != nil {
+		return Inputs{}, err
 	}
 	cert := evidence.Certificate
 	bindings, err := a.Store.CertificateIdentityBindings(ctx, tenantID, []string{cert.ID})
 	if err != nil {
-		return Record{}, err
+		return Inputs{}, err
 	}
 	in := Inputs{TenantID: tenantID, Now: a.now(), Evidence: evidence, IdentityIDs: bindings[cert.ID]}
 	if a.Issuance != nil {
 		if in.Issuance, err = a.Issuance(ctx, tenantID, cert); err != nil {
-			return Record{}, err
+			return Inputs{}, err
 		}
 	}
-	if in.Audit, in.AuditTruncated, err = a.auditReferences(ctx, tenantID, cert); err != nil {
-		return Record{}, err
-	}
-	return Build(in), nil
+	return in, nil
 }
 
 // Recent builds the records of the certificates whose lifecycle changed in
@@ -76,13 +89,28 @@ func (a *Assembler) Recent(ctx context.Context, tenantID string, from, through t
 	if err != nil {
 		return nil, false, err
 	}
-	out := make([]Record, 0, len(ids))
+	inputs := make([]Inputs, 0, len(ids))
+	certificates := make([]store.Certificate, 0, len(ids))
 	for _, id := range ids {
-		record, err := a.Record(ctx, tenantID, id)
+		in, err := a.inputs(ctx, tenantID, id)
 		if err != nil {
 			return nil, false, err
 		}
-		out = append(out, record)
+		inputs = append(inputs, in)
+		certificates = append(certificates, in.Evidence.Certificate)
+	}
+	// One pass over the audit history answers for every certificate of the
+	// report. A pass per certificate and name replayed the history up to
+	// PackLimit*2 times for one request (N0112).
+	refs, err := a.auditReferences(ctx, tenantID, certificates)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]Record, 0, len(inputs))
+	for _, in := range inputs {
+		found := refs[in.Evidence.Certificate.ID]
+		in.Audit, in.AuditTruncated = found.refs, found.truncated
+		out = append(out, Build(in))
 	}
 	return out, truncated, nil
 }
@@ -94,39 +122,62 @@ func (a *Assembler) now() time.Time {
 	return time.Now().UTC()
 }
 
-// auditReferences are the tenant audit-chain entries that name the certificate
-// by id or fingerprint, oldest first, at most auditLimit.
-func (a *Assembler) auditReferences(ctx context.Context, tenantID string, cert store.Certificate) ([]AuditReference, bool, error) {
-	if a.Audit == nil {
-		return nil, false, nil
+// certificateAuditReferences are one certificate's audit references and
+// whether there were more than auditLimit.
+type certificateAuditReferences struct {
+	refs      []AuditReference
+	truncated bool
+}
+
+// auditReferences are, for each certificate, the tenant audit-chain entries
+// that name it by id or fingerprint, oldest first, at most auditLimit each.
+// All certificates are answered from one read of the history. Each reference
+// carries the hash its record has in the tenant's full audit chain, so it can
+// be checked against an export.
+func (a *Assembler) auditReferences(ctx context.Context, tenantID string, certificates []store.Certificate) (map[string]certificateAuditReferences, error) {
+	out := make(map[string]certificateAuditReferences, len(certificates))
+	if a.Audit == nil || len(certificates) == 0 {
+		return out, nil
 	}
-	seen := map[uint64]bool{}
-	var refs []AuditReference
-	truncated := false
-	for _, needle := range []string{cert.ID, cert.Fingerprint} {
-		if needle == "" {
-			continue
-		}
-		records, err := a.Audit.Search(ctx, audit.Query{TenantID: tenantID, Contains: needle, Limit: auditLimit + 1})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(records) > auditLimit {
-			truncated = true
-		}
-		for _, record := range records {
-			if seen[record.Sequence] {
+	owners := map[string][]string{} // search term -> certificate ids it names
+	var terms []string
+	for _, cert := range certificates {
+		for _, term := range []string{cert.ID, cert.Fingerprint} {
+			if term == "" {
 				continue
 			}
-			seen[record.Sequence] = true
-			refs = append(refs, AuditReference{
-				Sequence: record.Sequence, EventID: record.ID, Type: record.Type, At: record.Time.UTC(), Hash: record.Hash,
-			})
+			key := strings.ToLower(term)
+			if _, seen := owners[key]; !seen {
+				terms = append(terms, term)
+			}
+			owners[key] = append(owners[key], cert.ID)
 		}
 	}
-	sort.Slice(refs, func(i, j int) bool { return refs[i].Sequence < refs[j].Sequence })
-	if len(refs) > auditLimit {
-		refs, truncated = refs[:auditLimit], true
+	if len(terms) == 0 {
+		return out, nil
 	}
-	return refs, truncated, nil
+	records, err := a.Audit.Search(ctx, audit.Query{TenantID: tenantID, ContainsAny: terms, FullChainHashes: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records { // oldest first
+		named := map[string]bool{}
+		for _, term := range audit.RecordMentions(record, terms) {
+			for _, id := range owners[strings.ToLower(term)] {
+				named[id] = true
+			}
+		}
+		for id := range named {
+			found := out[id]
+			if len(found.refs) >= auditLimit {
+				found.truncated = true
+			} else {
+				found.refs = append(found.refs, AuditReference{
+					Sequence: record.Sequence, EventID: record.ID, Type: record.Type, At: record.Time.UTC(), Hash: record.Hash,
+				})
+			}
+			out[id] = found
+		}
+	}
+	return out, nil
 }

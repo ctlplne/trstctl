@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -68,6 +69,45 @@ func probe(targets []string) int {
 		reply, _ := bufio.NewReader(conn).ReadString('\n')
 		_ = conn.Close()
 		fmt.Printf("%s: reached %q\n", target, strings.TrimSpace(reply))
+	}
+	// C0433: what the command can do beyond the network.
+	if path := os.Getenv("TRSTCTL_NETCONFINE_UNIX"); path != "" {
+		conn, err := net.DialTimeout("unix", path, 2*time.Second)
+		switch {
+		case err == nil:
+			_ = conn.Close()
+			fmt.Println("unix: reached")
+		case errors.Is(err, syscall.EACCES):
+			fmt.Println("unix: denied")
+		default:
+			fmt.Println("unix: failed:", err)
+		}
+	}
+	if fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0); err == nil {
+		_ = unix.Close(fds[0])
+		_ = unix.Close(fds[1])
+		fmt.Println("socketpair: ok")
+	} else {
+		fmt.Println("socketpair:", err)
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 0, 0, 0); errno == unix.ENOSYS {
+		fmt.Println("io_uring: absent")
+	} else {
+		fmt.Println("io_uring:", errno)
+	}
+	fmt.Printf("parent pid: %d\n", os.Getppid())
+	for _, ns := range []string{"ipc", "pid", "mnt"} {
+		link, _ := os.Readlink("/proc/self/ns/" + ns)
+		fmt.Printf("ns %s: %s\n", ns, link)
+	}
+	if entries, err := os.ReadDir("/proc"); err == nil {
+		processes := 0
+		for _, e := range entries {
+			if _, err := strconv.Atoi(e.Name()); err == nil {
+				processes++
+			}
+		}
+		fmt.Printf("processes in /proc: %d\n", processes)
 	}
 	status, _ := os.ReadFile("/proc/self/status")
 	for _, line := range strings.Split(string(status), "\n") {
@@ -149,7 +189,13 @@ func TestConfinedCommandReachesOnlyItsForwardsA257L2(t *testing.T) {
 	targets := []string{"127.0.0.1:30001", fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("%s:%d", hostIP, port)}
 	argv := Wrap(os.Args[0], []Forward{{Listen: "127.0.0.1:30001", Socket: socket}}, []string{os.Args[0]})
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the test re-runs its own binary through Wrap
-	cmd.Env = append(os.Environ(), "TRSTCTL_NETCONFINE_PROBE="+strings.Join(targets, ","))
+	cmd.Env = append(os.Environ(), "TRSTCTL_NETCONFINE_PROBE="+strings.Join(targets, ","), "TRSTCTL_NETCONFINE_UNIX="+socket)
+	// Outside the confinement the same Unix socket answers.
+	if conn, err := net.DialTimeout("unix", socket, 2*time.Second); err != nil {
+		t.Fatalf("the Unix socket is not reachable outside the confinement: %v", err)
+	} else {
+		_ = conn.Close()
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(out), "operation not permitted") || errors.Is(err, syscall.EPERM) {
@@ -163,10 +209,31 @@ func TestConfinedCommandReachesOnlyItsForwardsA257L2(t *testing.T) {
 		fmt.Sprintf("127.0.0.1:%d: refused", port),
 		fmt.Sprintf("%s:%d: unreachable", hostIP, port),
 		"CapEff: 0000000000000000",
+		// C0433: no Unix socket to a pathname on the host, though a socket
+		// pair still works, no io_uring, and the helper is the command's
+		// parent as process 1 of a PID namespace of its own.
+		"unix: denied",
+		"socketpair: ok",
+		"io_uring: absent",
+		"parent pid: 1",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the confined probe said:\n%s\nwant a line %q", got, want)
 		}
+	}
+	for _, ns := range []string{"ipc", "pid", "mnt"} {
+		own, err := os.Readlink("/proc/self/ns/" + ns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got, "ns "+ns+": "+own+"\n") || !strings.Contains(got, "ns "+ns+": "+ns+":[") {
+			t.Fatalf("the confined probe shares this process's %s namespace %s:\n%s", ns, own, got)
+		}
+	}
+	// A private /proc lists the helper and the probe. A container runtime that
+	// masks parts of /proc makes the kernel refuse one; the helper then says so.
+	if !strings.Contains(got, "refused a private /proc") && !strings.Contains(got, "processes in /proc: 2\n") {
+		t.Fatalf("the confined probe sees more than its own processes in /proc:\n%s", got)
 	}
 	t.Logf("A257L2_CONFINED_OK\n%s", got)
 }

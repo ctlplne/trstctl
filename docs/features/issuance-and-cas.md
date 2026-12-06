@@ -1313,6 +1313,12 @@ the control plane exposes:
   console present their historical projection as `deletion_pending` rather than
   making an unsupported physical-destruction claim.
 
+The signer carries out a revoke or a zeroize of a provider-held key only with an
+authorization bound to that tenant, provider, key and operation, minted by the
+same approval authority that authorizes signing with it. A signer with no
+authorizer configured refuses both, as it refuses to sign with such a key. Being
+the control plane on the signer's transport is not enough to end a key.
+
 On AWS KMS, the signer's credentials need `kms:CreateKey`, `kms:CreateAlias`,
 `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign`, `kms:DisableKey`,
 `kms:ScheduleKeyDeletion` and `kms:ListResourceTags`. A generate or rotate tags the

@@ -709,10 +709,7 @@ func (r *Renderer) stale(ctx context.Context, t Template, st templateState, caus
 		r.logger.Warn("the freshness bound passed; keeping the file as configured", slog.String("template", t.Name))
 		return nil
 	}
-	if err := checkDestinationPath(t.Destination); err != nil {
-		return err
-	}
-	if err := os.Remove(t.Destination); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeDestination(t.Destination); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	// The file is gone: its held lease credentials go with it.
@@ -818,8 +815,13 @@ func (r *Renderer) reportQuietly(ctx context.Context, t Template, state string, 
 // written, flushed and given its mode, then renamed over path, and the
 // directory is flushed.
 func writeAtomic(path string, content []byte, mode os.FileMode, own *fileOwnership) error {
-	if err := checkDestinationPath(path); err != nil {
+	root, err := openDestinationDir(path)
+	if err != nil {
 		return err
+	}
+	if root != nil {
+		defer func() { _ = root.Close() }()
+		return writeAtomicIn(root, path, content, mode, own)
 	}
 	dir := filepath.Dir(path)
 	suffix, err := crypto.RandomBytes(8)
@@ -874,6 +876,71 @@ func writeAtomic(path string, content []byte, mode os.FileMode, own *fileOwnersh
 		_ = d.Close()
 	}
 	return nil
+}
+
+// writeAtomicIn is writeAtomic inside an open directory (C0267): the temporary
+// file is created, given its mode and owner, and renamed over the
+// destination's base name by that directory's handle, never by the path. A
+// directory moved or replaced after it was opened cannot redirect the write.
+func writeAtomicIn(root *os.Root, path string, content []byte, mode os.FileMode, own *fileOwnership) error {
+	base := filepath.Base(path)
+	suffix, err := crypto.RandomBytes(8)
+	if err != nil {
+		return err
+	}
+	tmp := "." + base + ".trstctl-" + hex.EncodeToString(suffix)
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		_ = f.Close()
+		_ = root.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(content); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Chmod(mode); err != nil {
+		return fail(err)
+	}
+	// A238-L2: the private temporary file is given away before the rename,
+	// so the destination is never seen with another owner.
+	if own != nil {
+		if err := f.Chown(own.uid, own.gid); err != nil {
+			return fail(fmt.Errorf("secretrender: give %s to %d:%d: %w", path, own.uid, own.gid, err))
+		}
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	if err := root.Rename(tmp, base); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	if d, err := root.Open("."); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+// removeDestination removes the destination file by its directory's handle
+// where the platform pins one, after the same checks as a write.
+func removeDestination(path string) error {
+	root, err := openDestinationDir(path)
+	if err != nil {
+		return err
+	}
+	if root == nil {
+		return os.Remove(path)
+	}
+	defer func() { _ = root.Close() }()
+	return root.Remove(filepath.Base(path))
 }
 
 // ErrRefused is the control plane refusing a read (403 or 404): the caller may

@@ -439,6 +439,43 @@ func (g *Graph) Reaches(from, to string) bool {
 	return false
 }
 
+// Reach is BlastRadius without the evidence paths: the same affected set and
+// grouping, from one breadth-first walk that builds no path and sorts no edge
+// list. Scoring needs only the counts, and a path per reachable node for every
+// credential is what made a risk report cost credentials times reach in
+// memory (N0237). Paths is nil.
+func (g *Graph) Reach(id string) Impact {
+	imp := Impact{ByKind: map[NodeKind][]Node{}, Affected: []Node{}}
+	start, ok := g.nodes[id]
+	if !ok {
+		return imp
+	}
+	imp.Node = start
+	visited := map[string]bool{id: true}
+	queue := []string{id}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range g.out[cur] {
+			if !allows(nil, e.Type) || visited[e.To] {
+				continue
+			}
+			n, ok := g.nodes[e.To]
+			if !ok {
+				continue
+			}
+			visited[e.To] = true
+			queue = append(queue, e.To)
+			imp.Affected = append(imp.Affected, n)
+		}
+	}
+	sort.Slice(imp.Affected, func(i, j int) bool { return imp.Affected[i].ID < imp.Affected[j].ID })
+	for _, n := range imp.Affected {
+		imp.ByKind[n.Kind] = append(imp.ByKind[n.Kind], n)
+	}
+	return imp
+}
+
 // Impact is the result of a blast-radius query: every node affected if Node is
 // compromised, both as a flat list and grouped by kind.
 type Impact struct {

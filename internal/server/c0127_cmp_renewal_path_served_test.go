@@ -44,7 +44,7 @@ func TestServedCMPRefusesALeafAnotherPathIssuedC0127(t *testing.T) {
 			CMPClientTrustAnchorFile:      writeCMPAnchorPEM(t, caDER),
 			CMPRenewalEnrollmentProtocols: renewal,
 		}
-		if err := h.srv.buildServedCMP(cfg, servedTestTenant, issuer, h.srv.protoRACertDER, h.srv.protoRAKeyPKCS8, nil, sp); err != nil {
+		if err := h.srv.buildServedCMP(cfg, servedTestTenant, issuer, nil, sp); err != nil {
 			t.Fatal(err)
 		}
 		return tenantCtxHandler(sp.cmp, func(ctx context.Context) context.Context { return cmp.WithTenant(ctx, sp.cmpTenant) })

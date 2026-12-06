@@ -3,7 +3,6 @@
 package signing_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -20,17 +19,20 @@ func TestManagedKeyGenerationStopsAtTheTenantsShareC0080(t *testing.T) {
 	provider := newJournalProvider()
 	t.Cleanup(provider.cleanup)
 	dir := t.TempDir()
+	authorizer := managedKeyTestAuthorizer(t)
 	newServer := func() *signing.Server {
 		return signing.NewServer(signing.CombineServerOptions(
+			signing.WithAuthorizer(authorizer),
 			signing.WithManagedKeyProviders(dir, map[string]crypto.RemoteKeyLifecycle{"tpm2": provider}),
 			signing.WithManagedKeyTenantLimits(map[string]int{"tpm": 2})))
 	}
 	server := newServer()
 	manage := func(tenant, operation string, action signerpb.ManagedKeyAction, keyID string) (*signerpb.ManageKeyResponse, error) {
-		return server.ManageKey(context.Background(), &signerpb.ManageKeyRequest{
+		req := &signerpb.ManageKeyRequest{
 			TenantId: tenant, Provider: "tpm2", OperationId: operation, Action: action, KeyId: keyID,
 			Algorithm: signerpb.Algorithm_ALGORITHM_ECDSA_P256,
-		})
+		}
+		return server.ManageKey(managedLifecycleCtx(t, authorizer, req), req)
 	}
 	generate := func(tenant string, n int) (*signerpb.ManageKeyResponse, error) {
 		return manage(tenant, fmt.Sprintf("generate-%s-%d", tenant, n), signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE, "")

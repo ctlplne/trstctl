@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"log/slog"
 	"net"
 	"net/http"
@@ -68,11 +69,15 @@ type credentialUsageSink interface {
 }
 
 type credentialUsageRecorder struct {
-	now    func() time.Time
-	queue  chan credentialUseNote
-	mu     sync.Mutex
-	window time.Time
-	counts map[credentialUseKey]int
+	// replica names this process in what it records: it counts only the
+	// requests it served, so the hour's total is the sum over replicas
+	// (C0079). A restart is a new replica, whose count starts again.
+	replica string
+	now     func() time.Time
+	queue   chan credentialUseNote
+	mu      sync.Mutex
+	window  time.Time
+	counts  map[credentialUseKey]int
 	// tenantKeys and tenantQueued are each tenant's share of counts and queue.
 	tenantKeys   map[string]int
 	tenantQueued map[string]int
@@ -83,8 +88,13 @@ func newCredentialUsageRecorder(now func() time.Time) *credentialUsageRecorder {
 	if now == nil {
 		now = time.Now
 	}
+	replica := ""
+	if id, err := crypto.RandomBytes(8); err == nil {
+		replica = hex.EncodeToString(id)
+	}
 	return &credentialUsageRecorder{
-		now: now, queue: make(chan credentialUseNote, credentialUsageQueueSize),
+		replica: replica,
+		now:     now, queue: make(chan credentialUseNote, credentialUsageQueueSize),
 		counts: map[credentialUseKey]int{}, gaps: map[string]*credentialUsageGapNote{},
 		tenantKeys: map[string]int{}, tenantQueued: map[string]int{},
 	}
@@ -130,7 +140,7 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	n := credentialUseNote{tenant: tenantID, used: projections.CredentialUsed{
 		Kind: kind, CredentialID: credentialID, Principal: principal,
 		SourceKind: store.CredentialUsageSourceNetwork, Source: source, Action: action,
-		WindowStart: window, UsedAt: at, Count: count,
+		WindowStart: window, UsedAt: at, Count: count, Replica: r.replica,
 	}}
 	select {
 	case r.queue <- n:
@@ -212,12 +222,13 @@ func (r *credentialUsageRecorder) drain(ctx context.Context, sink credentialUsag
 	return firstErr
 }
 
-// credentialUseEventID names a note by its token, network, action, window and
-// count, so replicas that note the same use record one event.
+// credentialUseEventID names a note by its token, network, action, window,
+// count and the replica that counted, so one replica's retry records one
+// event and two replicas' counts are two.
 func credentialUseEventID(n credentialUseNote) string {
 	digest := crypto.SHA256Hex([]byte(n.used.CredentialID + "\x00" + n.used.Source + "\x00" + n.used.Action))
 	return googleuuid.NewSHA1(credentialUsageNamespace, []byte(n.tenant+"\x00"+digest+"\x00"+
-		n.used.WindowStart.Format(time.RFC3339)+"\x00"+strconv.Itoa(n.used.Count))).String()
+		n.used.WindowStart.Format(time.RFC3339)+"\x00"+strconv.Itoa(n.used.Count)+"\x00"+n.used.Replica)).String()
 }
 
 // noteAuthorizedUse notes an API-token request that passed authorization and

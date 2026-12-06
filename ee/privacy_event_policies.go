@@ -731,6 +731,8 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 			rejectingTypedLicensedPrivacyPolicy[delegation.DelegationRecordedV1]()),
 		entry(delegation.TypeIssuanceRecorded, delegation.IssuanceRecordedSchemaV1,
 			rejectingTypedLicensedPrivacyPolicy[delegation.IssuanceRecordedV1]()),
+		entry(delegation.TypeIssuanceReserved, delegation.IssuanceReservedSchemaV1,
+			rejectingTypedLicensedPrivacyPolicy[delegation.IssuanceReservedV1]()),
 		entry(delegation.TypeRefusalRecorded, delegation.RefusalRecordedSchemaV1,
 			rejectingTypedLicensedPrivacyPolicy[delegation.RefusalRecordedV1]()),
 		entry(delegation.TypeRevocationDirective, delegation.RevocationDirectiveSchemaV1,

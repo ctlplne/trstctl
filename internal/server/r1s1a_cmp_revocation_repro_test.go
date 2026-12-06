@@ -57,7 +57,7 @@ func TestR1S1aCMPRevokedProtectionIdentityIsRefused(t *testing.T) {
 		CMP:                      config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
 		CMPClientTrustAnchorFile: writeCMPAnchorPEM(t, caDER),
 	}
-	if err := h.srv.buildServedCMP(renewCfg, servedTestTenant, issuer, h.srv.protoRACertDER, h.srv.protoRAKeyPKCS8, nil, sp); err != nil {
+	if err := h.srv.buildServedCMP(renewCfg, servedTestTenant, issuer, nil, sp); err != nil {
 		t.Fatal(err)
 	}
 	handler := tenantCtxHandler(sp.cmp, func(ctx context.Context) context.Context { return cmp.WithTenant(ctx, sp.cmpTenant) })

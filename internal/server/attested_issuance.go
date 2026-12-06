@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -278,6 +277,7 @@ func (s *attestedIssuerService) IssueAttestedSVID(ctx context.Context, tenantID,
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
+	attestors = withTPMRequest(attestors, s.store, tenantID, req.PublicKeyDER)
 	if len(attestors) == 0 {
 		return api.AttestedSVID{}, fmt.Errorf("%w: no enabled trust source for attestation method %q", api.ErrAttestedIssuanceInvalid, method)
 	}
@@ -450,11 +450,9 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 		if err != nil {
 			return nil, err
 		}
-		nonce, err := trustSourceNonce(source)
-		if err != nil {
-			return nil, err
-		}
-		return &tpmquote.Attestor{ManufacturerRoots: roots, ExpectedNonce: nonce}, nil
+		// C0385: the request path adds the challenge check and the requested
+		// public key (withTPMRequest); without them every quote is refused.
+		return &tpmquote.Attestor{ManufacturerRoots: roots}, nil
 	default:
 		return nil, fmt.Errorf("trust source %s has unsupported method %q", source.ID, source.Method)
 	}
@@ -481,17 +479,6 @@ func trustSourceRootCertDER(source store.WorkloadAttesterTrustSource) ([][]byte,
 		return nil, fmt.Errorf("trust source %s has no root certificates", source.ID)
 	}
 	return roots, nil
-}
-
-func trustSourceNonce(source store.WorkloadAttesterTrustSource) ([]byte, error) {
-	if strings.TrimSpace(source.ExpectedNonceBase64) == "" {
-		return nil, nil
-	}
-	nonce, err := base64.StdEncoding.DecodeString(source.ExpectedNonceBase64)
-	if err != nil {
-		return nil, fmt.Errorf("trust source %s expected_nonce_base64: %w", source.ID, err)
-	}
-	return nonce, nil
 }
 
 func supportedAttestedIssuanceMethod(method string) bool {

@@ -130,7 +130,7 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 	approvalWait := fs.Duration("approval-wait", 30*time.Minute, "how long to wait for the approvals")
 	instructionsPath := fs.String("instructions", "", "write the instructions here (default: a private directory removed at exit)")
 	keep := fs.Bool("keep", false, "leave the sessions open when the command exits (they still expire)")
-	confine := fs.Bool("confine-network", false, "run the command in a network of its own that reaches only its tunnels (Linux; confines IP traffic only: Unix sockets and files on the host stay reachable, so host-socket variables are removed from its environment)")
+	confine := fs.Bool("confine-network", false, "run the command in a network of its own that reaches only its tunnels (Linux on x86-64 or arm64; the command also gets its own process and IPC namespaces and cannot open Unix sockets; files on the host stay reachable)")
 	fs.Usage = func() { accessAgentUsage(stderr) }
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -145,7 +145,7 @@ func runAccessAgent(ctx context.Context, args []string, env Env, stdin io.Reader
 		return 2
 	}
 	if *confine && !netconfine.Supported {
-		_, _ = fmt.Fprintln(stderr, "error: --confine-network needs Linux (a user and network namespace); the command was not run")
+		_, _ = fmt.Fprintln(stderr, "error: --confine-network needs Linux on x86-64 or arm64 (user, network and process namespaces); the command was not run")
 		return 2
 	}
 	if *ttl <= 0 || *ttl%time.Second != 0 || *approvalWait <= 0 {

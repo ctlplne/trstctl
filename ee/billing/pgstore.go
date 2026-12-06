@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 	"trstctl.com/trstctl/internal/usage"
@@ -35,6 +36,9 @@ type PGStore struct {
 	// issuedCursor rotates the issuance-counter sweep's starting customer so a
 	// budget overrun does not always skip the same customers (C0208).
 	issuedCursor atomic.Uint64
+	// issuedSeen is, per customer, the issuedMark this replica last wrote
+	// totals for: an unchanged customer is not recounted (C0208).
+	issuedSeen sync.Map
 }
 
 // NewPGStore builds the durable metering store.

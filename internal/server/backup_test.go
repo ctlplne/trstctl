@@ -824,7 +824,7 @@ func TestScheduledRestoreDrillRestoresFullDeliveredSetAndRecoveredRuntime(t *tes
 	// Provision a real issuing key/certificate before the backup. The restored
 	// server must bind this certificate to the recovered signer handle; a dummy
 	// PEM would let file copying pass while runtime assembly correctly failed.
-	signerRuntime, err := openRunSigner(ctx, cfg)
+	signerRuntime, err := openRunSigner(ctx, cfg, false)
 	if err != nil {
 		t.Fatalf("start source signer: %v", err)
 	}

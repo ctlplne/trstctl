@@ -503,14 +503,14 @@ func (a *API) identityAlertsPage(ctx context.Context, tenantID, id string, befor
 			}
 			out = append(out, applicationAlert{ID: n.ID, Kind: n.Kind, Destination: n.Destination, Status: n.Status, CreatedAt: n.CreatedAt})
 			if len(out) == applicationListPage {
-				return out, encodeNotificationCursor(cursor), nil
+				return out, encodeNotificationCursor(tenantID, cursor), nil
 			}
 		}
 		if len(rows) < identityAlertScanBatch {
 			return out, "", nil
 		}
 	}
-	return out, encodeNotificationCursor(cursor), nil
+	return out, encodeNotificationCursor(tenantID, cursor), nil
 }
 
 // identityApplicationRest completes the view: the renewal, the newest
@@ -857,7 +857,7 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 	}
 	var before int64
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		decoded, err := decodeNotificationCursor(raw)
+		decoded, err := decodeNotificationCursor(tenantID, raw)
 		if err != nil || decoded == 0 {
 			a.writeError(w, errStatus(http.StatusBadRequest, "invalid alerts cursor"))
 			return

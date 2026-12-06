@@ -1398,6 +1398,11 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/revoke", opID: "revokeWorkloadAttesterTrustSource", summary: "Revoke a workload attester trust source", handler: a.revokeWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRevokeRequest", resSchema: "WorkloadAttesterTrustSourceRevoked", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "DELETE", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "deleteWorkloadAttesterTrustSource", summary: "Delete a workload attester trust source", handler: a.deleteWorkloadAttesterTrustSource, pathParams: idPath, successCode: "204", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attested-issuance/preview", opID: "previewAttestedSVID", summary: "Preview an exact attested workload certificate request without side effects", handler: a.previewAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVIDPreview", successCode: "200", perm: authz.CertsIssue},
+		// C0385: the same challenge, reachable with the permission each attested
+		// route already needs, so a caller needs nothing extra to quote for it.
+		{method: "POST", path: "/api/v1/workloads/attestation-challenges", opID: "issueAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/ephemeral/attestation-challenges", opID: "issueEphemeralAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for ephemeral credential requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsRequest},
+		{method: "POST", path: "/api/v1/access/attestation-challenges", opID: "issueAccessAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for privileged session requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/workloads/attested-issuance", opID: "issueAttestedSVID", summary: "Issue an X.509-SVID after workload attestation", handler: a.issueAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVID", successCode: "201", mutation: true, perm: authz.CertsIssue},
 		// B-2: discovered key locations and standing access grants that
 		// certificate rotation alone cannot remove.
@@ -2017,6 +2022,17 @@ func tenantHeaderMatchesPrincipal(r *http.Request, principal authz.Principal) bo
 		}
 	}
 	return true
+}
+
+// RequestPrincipal resolves who a request is from by the API's own rules (an
+// API token or a verified browser session), for a served page outside the API
+// routes that must act for a signed-in member, such as the Slack install
+// confirmation (C0458).
+func (a *API) RequestPrincipal(r *http.Request) (authz.Principal, error) {
+	if a == nil || a.principal == nil {
+		return authz.Principal{}, errors.New("api: unauthenticated")
+	}
+	return a.principal(r)
 }
 
 // resolvePrincipal is the default, authenticated resolver: an Authorization:

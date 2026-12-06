@@ -739,7 +739,7 @@ func TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32(t *testi
 		strings.Contains(manualReceipt.RollbackRef, "re-bind") {
 		t.Fatalf("manual host rollback describes the wrong execution model: %q", manualReceipt.RollbackRef)
 	}
-	if manualReceipt.OutboxID == nil || *manualReceipt.OutboxID != rollbackJobID {
+	if manualReceipt.OutboxID == nil || *manualReceipt.OutboxID != shownOutboxID(h.tenant, rollbackJobID) {
 		t.Fatalf("manual host rollback lost its queued job correlation: %+v", manualReceipt)
 	}
 	readStatus, readBody := secretsReqKey(t, h.servedHarness, http.MethodGet,

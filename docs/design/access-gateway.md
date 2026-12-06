@@ -1565,8 +1565,22 @@ whose template sets none is refused, as is a check-out of the account.
 - Unruled, recorded PostgreSQL sessions record the first 64 KiB of a query or
   parse message over 1 MiB with its total size, and a fast-path function call by
   its OID.
-- Web-console sessions relay GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS only,
-  and mask held console and identity-provider cookie values out of response
-  headers. Bodies are not masked for them (a console prints its own anti-forgery
-  token, a held cookie value, into its forms); the console's sessions are not
-  signed out when a session ends.
+- Web-console sessions relay GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS only.
+  A held console or identity-provider cookie value (eight bytes or longer) that
+  the console prints in a response header or a non-media body reaches the browser
+  as a stand-in: as many hex digits, made from the value under a key the session
+  holds. A console prints its anti-forgery token, a held cookie value, into its
+  forms; the browser sends the stand-in back and the gateway puts the value in its
+  place in the query, in request headers and in a form, JSON, text or multipart
+  body of up to 4 MiB. An HTML-escaped or form-encoded copy of a value with such
+  characters becomes asterisks. Limits: a script that checks the token's format
+  sees hex digits; a larger or binary request body, and a WebSocket stream, are
+  relayed as they are; a console that both echoes a session cookie and offers a
+  feature that stores or transforms what it is sent can still be made to disclose
+  it.
+- Where the template names the console's sign-out page (`sign_out_path`, with
+  `sign_out_method` `get` or `post`), ending a session calls it once with the held
+  cookies, waiting at most five seconds, so the console's session ends too. A
+  console whose sign-out needs an anti-forgery token, or that does not answer in
+  time, keeps its session until it expires it; so does one whose template names
+  no sign-out page.

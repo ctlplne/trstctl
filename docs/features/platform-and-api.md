@@ -138,6 +138,15 @@ messages are size bounded before XML signature validation, and each API replica
 limits concurrent logout validation. Logout has a separate public-route budget
 from sign-in. Excess requests receive HTTP 413 or 429.
 
+A LogoutRequest from the IdP names a person only by NameID. Each SAML sign-in
+records digests of the IdP's entity ID, the NameID and the SessionIndex beside
+the session, so the logout ends that person's sessions in every tenant their
+sign-ins mapped to, including when `subject_attribute` makes the subject differ
+from the NameID or the tenant came from a claim or a group mapping. A request
+for a name with no session on record and no tenant mapping is answered 403, not
+as a success. Sessions created before this record are found only the earlier
+way, by the tenant the NameID alone maps to.
+
 Operators can start from the per-IdP OIDC runbooks for
 [Keycloak, Authentik, Okta, Auth0, Microsoft Entra ID, and Google Workspace](../operator/oidc-runbooks/index.md).
 Those pages use the real `TRSTCTL_AUTH_OIDC_*` settings, including PKCE S256,
@@ -474,6 +483,14 @@ inventory, audit facts, and other replayable read state without adding another d
 or copying PostgreSQL tables directly. Imported events keep their original event id,
 timestamp, tenant id, payload, actor, and schema version, so retries are duplicate-safe
 and the target region can rebuild from its own local log after failover.
+
+One tenant the importing region cannot read does not stop the rest. A tenant that
+uses event-field protection seals its events under a key only its own cluster
+holds; the importing region holds that tenant from its first sealed event and keeps
+importing the others. The hold is durable, shows in
+`trstctl_federation_tenants_held` and as a degraded `federation_import` check in
+`/readyz`, and is released once the tenant's events can be read. Until then that
+tenant's later state is not on the importing region.
 
 The worker is off until an operator enables it. It runs under the existing leader
 election, so one control-plane replica imports a peer while every replica can serve the

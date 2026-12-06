@@ -42,6 +42,7 @@ type Server struct {
 	inspectCSR                 func([]byte) (crypto.CSRInfo, error)
 	checkProtectionCertificate func(context.Context, *crypto.CMPRequest) error
 	onFailure                  func(context.Context, enrollmentdiag.Diagnosis)
+	responseIdentity           func() (certDER []byte, signer crypto.DigestSigner)
 	mux                        *http.ServeMux
 
 	// clientAnchors is the PRE-PARSED trust-anchor set a PKIMessage's
@@ -98,6 +99,11 @@ type Config struct {
 	// served assembly's tenant-scoped durable projection. It never receives a
 	// request body, CSR, certificate, key, or raw parser error.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// ResponseIdentity, when set, supplies per response the certificate and
+	// signer that protect it, and replaces CACertDER and CAKeyPKCS8 (C0153,
+	// C0156). The served composition returns a CA-issued certificate whose
+	// key the signer holds. A nil signer answers "unavailable".
+	ResponseIdentity func() (certDER []byte, signer crypto.DigestSigner)
 }
 
 // New builds the CMP server. The trust anchors are parsed ONCE here rather
@@ -113,6 +119,7 @@ func New(cfg Config) *Server {
 		inspectCSR:                 cfg.CSRInspector,
 		checkProtectionCertificate: cfg.CheckProtectionCertificate,
 		onFailure:                  cfg.FailureDiagnosis,
+		responseIdentity:           cfg.ResponseIdentity,
 		clientAnchors:              anchors,
 		anchorsErr:                 anchorsErr,
 		bindPolicy:                 crypto.CMPBindCSRToProtectionIdentity,
@@ -216,6 +223,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, s.profile, "cmp", cmpIdempotencyKey(req, txid))
 		if err != nil {
 			return nil, err
+		}
+		if s.responseIdentity != nil {
+			certDER, signer := s.responseIdentity()
+			if signer == nil {
+				return nil, errors.New("cmp: response identity unavailable")
+			}
+			return crypto.BuildCMPResponseWithSigner(leaf, certDER, signer, req)
 		}
 		return crypto.BuildCMPResponse(leaf, s.caCertDER, s.caKeyPKCS8, req)
 	})

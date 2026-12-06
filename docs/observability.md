@@ -97,6 +97,16 @@ The control plane emits, at minimum:
 - `trstctl_federation_peers_stalled` and `trstctl_federation_peers_rpo_breached` —
   federation peers whose import cannot move past a source event, and those stuck
   longer than the recovery point objective (sampled every 15 seconds on the leader).
+- `trstctl_federation_tenants_held` — source tenants a federation import is passing
+  over because this cluster cannot open their events. The peer's other tenants keep
+  importing. While a peer is stalled or a tenant is held, `/readyz` still answers
+  `200` and reports `federation_import` as degraded with the counts: the importing
+  cluster is the one traffic fails over to, so a peer problem never takes it out of
+  rotation.
+- `trstctl_protocol_ra_certificate_expiry_timestamp_seconds` — when the earliest SCEP/CMP RA
+  certificate in use expires (Unix time; zero when neither protocol is served). The
+  server replaces these certificates 30 days ahead, so a value under 14 days away
+  means the replacement is failing.
 - `trstctl_audit_append_failures_total` — process-wide count of failed or
   unacknowledged audit event appends, with no tenant label. Any increase means
   audit evidence is uncertain; inspect the server warning and event-log health,
@@ -303,6 +313,8 @@ Baseline operator assets ship under
 | CRL freshness fails and revocation data can go stale | `trstctl_crl_regeneration_failures_total`, `trstctl_crl_last_regenerated_timestamp_seconds` | `TrstctlCRLRegenerationFailures`, `TrstctlCRLFreshnessStale` |
 | Audit archive/retention stops | `trstctl_audit_retention_failures_total`, `trstctl_audit_retention_last_success_timestamp_seconds` | `TrstctlAuditRetentionFailing`, `TrstctlAuditRetentionStale` |
 | A federation peer's import is stuck past the RPO | `trstctl_federation_peers_stalled`, `trstctl_federation_peers_rpo_breached` | `TrstctlFederationPeerStalled` |
+| A source tenant is not being imported from a federation peer | `trstctl_federation_tenants_held` | `TrstctlFederationTenantHeld` |
+| A SCEP/CMP RA certificate was not renewed | `trstctl_protocol_ra_certificate_expiry_timestamp_seconds` | `TrstctlProtocolRACertificateExpiring` |
 | A security audit event fails to append | `trstctl_audit_append_failures_total` | `TrstctlAuditAppendFailures` |
 | Agents cannot bootstrap | `trstctl_agent_enrollments_total{result="failed"}` | `TrstctlAgentEnrollmentFailures` |
 | Agents reach the channel but heartbeat fails | `trstctl_agent_heartbeats_total{result="failed"}` | `TrstctlAgentHeartbeatFailures` |

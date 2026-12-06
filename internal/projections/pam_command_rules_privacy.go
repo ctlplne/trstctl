@@ -20,6 +20,8 @@ func pamCommandTemplatePrivacy(base events.PrivacyEventPolicy) events.PrivacyEve
 		privacyRule("/web_sign_in/header", events.PrivacyFieldOpaqueExact),
 		privacyRule("/web_sign_in/header_prefix", events.PrivacyFieldOpaqueExact),
 		privacyRule("/web_sign_in/browser_cookies/*", events.PrivacyFieldOpaqueExact),
+		privacyRule("/web_sign_in/sign_out_path", events.PrivacyFieldOpaqueExact),
+		privacyRule("/web_sign_in/sign_out_method", events.PrivacyFieldOpaqueExact),
 		privacyRule("/command_rules/*/id", events.PrivacyFieldOpaqueExact),
 		privacyRule("/command_rules/*/name", events.PrivacyFieldFreeTextClear),
 		privacyRule("/command_rules/*/enabled", events.PrivacyFieldOpaqueExact),
@@ -55,6 +57,8 @@ func pamCommandSessionPrivacy(base events.PrivacyEventPolicy) events.PrivacyEven
 		privacyRule("/web_sign_in/header", events.PrivacyFieldOpaqueExact),
 		privacyRule("/web_sign_in/header_prefix", events.PrivacyFieldOpaqueExact),
 		privacyRule("/web_sign_in/browser_cookies/*", events.PrivacyFieldOpaqueExact),
+		privacyRule("/web_sign_in/sign_out_path", events.PrivacyFieldOpaqueExact),
+		privacyRule("/web_sign_in/sign_out_method", events.PrivacyFieldOpaqueExact),
 		// A273-O4: the provider the console's account rotates through.
 		privacyRule("/account_rotation_provider", events.PrivacyFieldOpaqueExact),
 	)

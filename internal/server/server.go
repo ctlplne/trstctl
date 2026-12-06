@@ -110,12 +110,23 @@ type FederationStallReporter interface {
 	StallCounts() (stalled, rpoBreached int)
 }
 
+// FederationHoldReporter is implemented by a federation worker that can say
+// how many source tenants its imports are passing over because their events
+// cannot be read here (C0428).
+type FederationHoldReporter interface {
+	HeldTenantCount() int
+}
+
 // FederationCheckpointStore is the core checkpoint seam federation consumes.
 // store.Store implements it, but the worker construction remains outside core.
 type FederationCheckpointStore interface {
 	EnsureFederationCheckpoint(ctx context.Context, peerID string) error
 	FederationCheckpoint(ctx context.Context, peerID string) (uint64, error)
 	AdvanceFederationCheckpoint(ctx context.Context, peerID string, seq uint64) error
+	FederationTenantHolds(ctx context.Context, peerID string) ([]store.FederationTenantHold, error)
+	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
+	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
+	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
 }
 
 // FederationFactory constructs the licensed federation worker from the server
@@ -993,12 +1004,10 @@ type Server struct {
 	// makes the API delegate fail closed with 503.
 	pam              *pamService
 	eventKeyDelivery *eventKeyDelivery
-	// protoRACertDER / protoRAKeyPKCS8 are the RSA transport key+cert SCEP/CMP use
-	// for CMS transport (AN-4: NOT the CA key, which stays in the signer). They are
-	// loaded from a sealed, shared RA identity and memoized so SCEP and CMP share one
-	// transport key per process.
-	protoRACertDER  []byte
-	protoRAKeyPKCS8 []byte
+	// protoRA is the SCEP/CMP RA identity: three CA-issued certificates, one
+	// job each, renewed while the server runs (C0153, C0156; protocol_ra.go).
+	protoRA           *protocolRAState
+	mProtocolRAExpiry *observ.Gauge
 
 	// leafProfile is the served issuing CA's RFC 5280 / BR profile (PKIGOV-001):
 	// CDP/AIA/policy pointers and key/EKU/validity constraints stamped on every leaf
@@ -3093,6 +3102,7 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mAuditAppendFailures.Add(float64(s.mAuditAppendFailuresObserved))
 	s.mIdemPurged = s.registry.CounterVec("trstctl_idempotency_keys_purged_total", "Completed idempotency keys reclaimed by the retention sweep.", nil).WithLabelValues()
 	s.mOutboxPurged = s.registry.CounterVec("trstctl_outbox_delivered_purged_total", "Delivered outbox rows reclaimed by the retention sweep.", nil).WithLabelValues()
+	s.mProtocolRAExpiry = s.registry.Gauge("trstctl_protocol_ra_certificate_expiry_timestamp_seconds", "Unix time at which the earliest SCEP/CMP RA certificate in use expires. Zero when neither protocol is served.")
 	s.mProjLag = s.registry.Gauge("trstctl_projection_lag_events", "Number of events the read model is behind the head of the event log.")
 	s.mReadinessShed = s.registry.GaugeVec("trstctl_readiness_probe_shed", "1 while a datastore-reading readiness probe is being shed by load (readiness answers degraded, still 200); 0 otherwise.", []string{"check"})
 	s.mStorePool = s.registry.GaugeVec("trstctl_store_pool_connections", "PostgreSQL connections per store pool and state (max, total, acquired, idle).", []string{"pool", "state"})
@@ -3174,6 +3184,13 @@ func (s *Server) configureFederation(ctx context.Context, d Deps, proj *projecti
 		return fmt.Errorf("server: configure federation: %w", err)
 	}
 	s.federation = worker
+	if worker != nil && d.eventProtection != nil {
+		// C0428: both features on is allowed, but the operator must know the
+		// consequence before a failover relies on it.
+		s.logger.Warn("federation and tenant event-field protection are both configured",
+			slog.String("meaning", "a tenant that turns on event-field protection seals its events under a key only its own cluster holds; a cluster importing from this one cannot open them, holds that tenant and keeps importing the others, so a protected tenant's state is not on the peer after a failover"),
+			slog.String("signal", "trstctl_federation_tenants_held and the federation_import readiness check on the importing cluster"))
+	}
 	return nil
 }
 
@@ -3225,6 +3242,11 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		// up — the SSH revocation list and audit history reads.
 		{Name: "ssh_krl", Probe: s.probeSSHKRL},
 		{Name: "audit_read", Probe: s.probeAuditRead},
+	}
+	if d.FederationFactory != nil {
+		// The worker is built after these checks, so the probe asks for it
+		// when it runs.
+		checks = append(checks, federationImportCheck(func() FederationWorker { return s.federation }))
 	}
 	if d.eventProtection != nil {
 		checks = append(checks, observ.Check{Name: "event_key_custody", Probe: d.eventProtection.probeCurrentCustody})
@@ -4255,12 +4277,18 @@ func (s *Server) sampleFederationStalls(ctx context.Context, reporter Federation
 		"Federation peers whose import cannot move past a source event right now.")
 	breached := s.registry.Gauge("trstctl_federation_peers_rpo_breached",
 		"Stalled federation peers whose stall has outlasted the configured recovery point objective.")
+	held := s.registry.Gauge("trstctl_federation_tenants_held",
+		"Source tenants a federation import is passing over because their events cannot be read on this cluster.")
+	holds, _ := reporter.(FederationHoldReporter)
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		n, late := reporter.StallCounts()
 		stalled.Set(float64(n))
 		breached.Set(float64(late))
+		if holds != nil {
+			held.Set(float64(holds.HeldTenantCount()))
+		}
 		select {
 		case <-ctx.Done():
 			return

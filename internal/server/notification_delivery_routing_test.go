@@ -56,7 +56,7 @@ func TestServedRenewalDeliveryRetainsSelectedRouteAfterPolicyDeletion(t *testing
 	if selected.deliveries() != 1 || unselected.deliveries() != 0 {
 		t.Fatalf("identity route was displaced by certificate metadata: selected=%d other=%d", selected.deliveries(), unselected.deliveries())
 	}
-	path := fmt.Sprintf("/api/v1/notifications/%d", notificationID)
+	path := fmt.Sprintf("/api/v1/notifications/%d", shownOutboxID(h.tenant, notificationID))
 	readReceipt := func() json.RawMessage {
 		t.Helper()
 		status, body := secretsReq(t, h, http.MethodGet, path, tok, nil)

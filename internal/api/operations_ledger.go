@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // One operations view for rotation, revocation and proof (A245): every
@@ -458,7 +459,7 @@ func (a *API) operationLedgerItem(r *http.Request, tenantID string, row store.Op
 		SourceStatus: row.Status, Fingerprint: row.Fingerprint, ObservedVantage: row.ObservedVantage,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 	if row.OutboxID != nil {
-		item.Outbox = &operationOutbox{ID: *row.OutboxID, Status: row.OutboxStatus, Attempts: row.OutboxAttempts}
+		item.Outbox = &operationOutbox{ID: tenantview.MaskID(tenantID, tenantview.OutboxID, *row.OutboxID), Status: row.OutboxStatus, Attempts: row.OutboxAttempts}
 	}
 	return item, nil
 }

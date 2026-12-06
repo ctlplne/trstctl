@@ -45,6 +45,9 @@ type CredentialUse struct {
 	Action       string
 	WindowStart  time.Time
 	Count        int
+	// Replica is the process that counted; empty on records from before
+	// replicas were told apart (C0079).
+	Replica string
 }
 
 // usageWindowRetention is how far back, before a credential's newest window,
@@ -146,13 +149,13 @@ func (s *Store) ApplyCredentialUseTx(ctx context.Context, tx pgx.Tx, u Credentia
 	}
 	window := u.WindowStart.UTC()
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO credential_usage_windows (tenant_id, kind, credential_id, source, action, window_start, max_count, event_sequence)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (tenant_id, kind, credential_id, source, action, window_start) DO UPDATE SET
+		INSERT INTO credential_usage_windows (tenant_id, kind, credential_id, source, action, window_start, max_count, event_sequence, replica)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (tenant_id, kind, credential_id, source, action, window_start, replica) DO UPDATE SET
 		    max_count = greatest(credential_usage_windows.max_count, EXCLUDED.max_count),
 		    event_sequence = EXCLUDED.event_sequence
 		 WHERE credential_usage_windows.event_sequence < EXCLUDED.event_sequence`,
-		u.TenantID, u.Kind, u.CredentialID, u.Source, u.Action, window, u.Count, seq); err != nil {
+		u.TenantID, u.Kind, u.CredentialID, u.Source, u.Action, window, u.Count, seq, u.Replica); err != nil {
 		return err
 	}
 	// Pruned relative to the event's own window, so a rebuild prunes exactly as

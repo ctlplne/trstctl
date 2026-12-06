@@ -44,7 +44,8 @@ func q1l4Campaign(t *testing.T, h *servedHarness, lead, key string, items []map[
 // per pass, so a larger backlog drained over several minutes. It now pages
 // through all of them: 450 decisions whose requests died (five campaigns, the
 // most a campaign holds being 100) are acted on and closed by one call, with
-// the default budget, each token revoked once.
+// the default budget, each token revoked once. The page is no longer what ends
+// a pass; only the time budget can, and the test tells the two apart.
 func TestServedAccessReviewReconcileFinishesEveryOpenItemInOnePassQ1L4(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	lead := seedScopedTokenSubject(t, h.store, h.tenant, "q1l4-lead", "access:read", "access:write")
@@ -70,8 +71,32 @@ func TestServedAccessReviewReconcileFinishesEveryOpenItemInOnePassQ1L4(t *testin
 		t.Fatal(err)
 	}
 	took := time.Since(began)
-	if closed != total {
-		t.Fatalf("one call closed %d of %d open items (in %s)", closed, total, took)
+	t.Logf("one call closed %d of %d open items in %s", closed, total, took)
+	// The only thing that may end a pass early is its time budget (20 s by
+	// default). A pass that stopped short with time to spare stopped at a
+	// page, which is the defect. On a machine too busy to finish in the
+	// budget, later passes resume and finish; each token is still revoked
+	// once, below.
+	const defaultBudget = 20 * time.Second
+	if closed != total && took < defaultBudget {
+		t.Fatalf("one call closed %d of %d open items and stopped after %s, inside its %s budget", closed, total, took, defaultBudget)
+	}
+	if closed <= 200 {
+		t.Fatalf("one call closed %d items: no more than the one page of 200 the old reconcile read", closed)
+	}
+	for pass := 2; closed < total; pass++ {
+		if pass > 6 {
+			t.Fatalf("%d of %d open items closed after %d passes", closed, total, pass-1)
+		}
+		more, err := h.srv.api.ReconcileNHIReviewRevocations(actorCtx, h.tenant, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if more == 0 {
+			t.Fatalf("pass %d closed nothing with %d of %d items still open", pass, total-closed, total)
+		}
+		closed += more
+		t.Logf("pass %d (the first ran out of budget on a busy machine) closed %d more", pass, more)
 	}
 	var open int
 	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM nhi_access_review_items

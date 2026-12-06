@@ -79,6 +79,10 @@ type PreconditionsBody struct {
 	// (no key op). When reachability is not enabled, this is inert and the gate behaves
 	// exactly as AGID-05 (no regression).
 	ReachabilityVerdict []byte `json:"reachability_verdict,omitempty"`
+	// HeadKeyProof is the delegate's proof that it holds the key the chain's
+	// final record commits to (C0051); see HeadKeyProof. Required when that
+	// record carries a DelegateKeyThumbprint, ignored otherwise.
+	HeadKeyProof []byte `json:"head_key_proof,omitempty"`
 	// RevocationProof is a short-lived, one-use control-plane authorization for
 	// this exact issuance. The isolated signer verifies and spends it before minting.
 	RevocationProof []byte `json:"revocation_proof,omitempty"`
@@ -117,7 +121,8 @@ func DecodePreconditionsBody(b []byte) (PreconditionsBody, error) { return decod
 // matching decodePreconditions' empty-body handling (a nil body decodes to the zero body).
 func EncodePreconditionsBody(body PreconditionsBody) ([]byte, error) {
 	if len(body.Chain) == 0 && body.DesignatedClass == "" && len(body.DeclaredTools) == 0 &&
-		len(body.Envelope) == 0 && len(body.ReachabilityVerdict) == 0 && len(body.RevocationProof) == 0 {
+		len(body.Envelope) == 0 && len(body.ReachabilityVerdict) == 0 && len(body.RevocationProof) == 0 &&
+		len(body.HeadKeyProof) == 0 {
 		return nil, nil
 	}
 	return json.Marshal(body)

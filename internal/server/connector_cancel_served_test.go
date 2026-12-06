@@ -116,9 +116,11 @@ func TestServedOperatorCancelsQueuedAndLeasedTargetWork(t *testing.T) {
 	for _, id := range cancelled.Withdrawn {
 		withdrawn[id] = true
 	}
-	if len(cancelled.Recalled) != 1 || cancelled.Recalled[0] != leased ||
-		len(cancelled.Withdrawn) != 2 || !withdrawn[queued] || !withdrawn[renew] ||
-		len(cancelled.Executing) != 1 || cancelled.Executing[0] != executing {
+	// The response names jobs by the IDs the API shows this tenant.
+	shown := func(raw int64) int64 { return shownOutboxID(h.tenant, raw) }
+	if len(cancelled.Recalled) != 1 || cancelled.Recalled[0] != shown(leased) ||
+		len(cancelled.Withdrawn) != 2 || !withdrawn[shown(queued)] || !withdrawn[shown(renew)] ||
+		len(cancelled.Executing) != 1 || cancelled.Executing[0] != shown(executing) {
 		t.Fatalf("dispositions = %s; want recalled %d, withdrawn %d and %d, executing %d", body, leased, queued, renew, executing)
 	}
 	if len(cancelled.Receipts) != 3 {

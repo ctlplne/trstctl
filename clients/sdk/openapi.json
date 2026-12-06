@@ -8007,7 +8007,10 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "reconcile"
+              "reconcile",
+              "csr",
+              "attach_certificate",
+              "detach_certificate"
             ],
             "type": "string"
           },
@@ -8076,7 +8079,10 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "reconcile"
+              "reconcile",
+              "csr",
+              "attach_certificate",
+              "detach_certificate"
             ],
             "type": "string"
           },
@@ -9043,6 +9049,46 @@
           "subject",
           "selectors",
           "verified_at"
+        ],
+        "type": "object"
+      },
+      "AttestationChallenge": {
+        "properties": {
+          "challenge": {
+            "description": "Base64 challenge. Pass SHA-256(\"trstctl-tpm-quote-v1\" || 0x00 || big-endian uint32 length of the challenge || challenge || binding) to TPM2_Quote as qualifyingData, and send the challenge back in the quote envelope's challenge field. The binding is the DER SubjectPublicKeyInfo of the public key the credential is requested for; for an SSH user certificate it is the public key line as sent; for a privileged session, which has no key, it is \"trstctl-pam-requester-v1\" || 0x00 || the requesting subject.",
+            "format": "byte",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "tpm"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "challenge",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "AttestationChallengeRequest": {
+        "properties": {
+          "method": {
+            "description": "The attestation method the challenge is for. Only tpm has a challenge step.",
+            "enum": [
+              "tpm"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
         ],
         "type": "object"
       },
@@ -18357,6 +18403,25 @@
         },
         "required": [
           "chain_pem"
+        ],
+        "type": "object"
+      },
+      "CodeSigningKeyCertificateDetached": {
+        "properties": {
+          "configured_chain_served": {
+            "type": "boolean"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "leaf_fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "leaf_fingerprint",
+          "configured_chain_served"
         ],
         "type": "object"
       },
@@ -48544,6 +48609,18 @@
             "description": "form, sso: the password field's name (sso: on the identity provider's form)",
             "type": "string"
           },
+          "sign_out_method": {
+            "description": "how the sign-out page is called; none: get",
+            "enum": [
+              "get",
+              "post"
+            ],
+            "type": "string"
+          },
+          "sign_out_path": {
+            "description": "form, sso: the console's sign-out page (a path under the console's own); the gateway calls it with the session's cookies when the session ends",
+            "type": "string"
+          },
           "username_field": {
             "description": "form, sso: the username field's name (sso: on the identity provider's form)",
             "type": "string"
@@ -49835,7 +49912,10 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "reconcile"
+              "reconcile",
+              "csr",
+              "attach_certificate",
+              "detach_certificate"
             ],
             "type": "string"
           },
@@ -66410,6 +66490,63 @@
         ],
         "summary": "Revoke an API token",
         "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/access/attestation-challenges": {
+      "post": {
+        "operationId": "issueAccessAttestationChallenge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttestationChallengeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttestationChallenge"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get a short-lived challenge for a TPM quote, for privileged session requests, without writing state",
+        "x-trstctl-permission": "access:sessions.open"
       }
     },
     "/api/v1/access/authority": {
@@ -83733,6 +83870,71 @@
       }
     },
     "/api/v1/code-signing/keys/{key_id}/certificate": {
+      "delete": {
+        "operationId": "detachCodeSigningKeyCertificate",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Code-signing key id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSigningKeyCertificateDetached"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove the certificate chain attached to a managed code-signing key; the chain configured beside the key, if any, is served again",
+        "x-trstctl-permission": "keys:write"
+      },
       "get": {
         "operationId": "getCodeSigningKeyCertificate",
         "parameters": [
@@ -90177,6 +90379,63 @@
         ],
         "summary": "Review one exact short-TTL API key without minting or storing a bearer",
         "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/ephemeral/attestation-challenges": {
+      "post": {
+        "operationId": "issueEphemeralAttestationChallenge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttestationChallengeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttestationChallenge"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get a short-lived challenge for a TPM quote, for ephemeral credential requests, without writing state",
+        "x-trstctl-permission": "certs:request"
       }
     },
     "/api/v1/ephemeral/preview": {
@@ -119602,6 +119861,63 @@
         ],
         "summary": "Verify a transit signature",
         "x-trstctl-permission": "keys:read"
+      }
+    },
+    "/api/v1/workloads/attestation-challenges": {
+      "post": {
+        "operationId": "issueAttestationChallenge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttestationChallengeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttestationChallenge"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state",
+        "x-trstctl-permission": "certs:issue"
       }
     },
     "/api/v1/workloads/attested-issuance": {

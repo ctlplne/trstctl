@@ -703,8 +703,10 @@ func newDeviceCSR(t *testing.T, cn string) []byte {
 func scepRARecipient(t *testing.T, body []byte) []byte {
 	t.Helper()
 	isRSA := func(der []byte) bool {
+		// The recipient is the RSA certificate that may open envelopes; the
+		// reply-signing certificate is RSA too, but cannot (C0153).
 		info, err := certinfo.Inspect(der)
-		return err == nil && info.KeyAlgorithm == "RSA"
+		return err == nil && info.KeyAlgorithm == "RSA" && (!info.KeyUsageSet || info.KeyUsageEncipher)
 	}
 	// Try PKCS#7 first (the RA + CA chain case).
 	if certs, err := crypto.CertsFromPKCS7(body); err == nil && len(certs) > 0 {

@@ -124,7 +124,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 	// Only the agent that found the root claims it, and the intent carries no
 	// certificate bytes: the host reads its own file.
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindTrustDistribute}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != receipt.OutboxID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, receipt.OutboxID) {
 		t.Fatalf("claim = %+v err=%v", claimed, err)
 	}
 	job := claimed.Jobs[0]
@@ -147,7 +147,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 		transport.JobOutcomeExecuted, string(detail), result.Digest())); err != nil || !res.Accepted {
 		t.Fatalf("report = %+v err=%v", res, err)
 	}
-	final, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, receipt.OutboxID)
+	final, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, rawOutboxID(t, h.tenant, receipt.OutboxID))
 	if err != nil || final.Status != "trust_anchor_removed" || final.Reason != "removed the distrusted root from the host trust store" ||
 		!strings.Contains(final.Detail, `"state":"removed"`) {
 		t.Fatalf("final receipt = %+v err=%v", final, err)
@@ -162,7 +162,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 		t.Fatalf("queue bundle removal = %d %s", status, body)
 	}
 	claimed, err = h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindTrustDistribute}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != queued.OutboxID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, queued.OutboxID) {
 		t.Fatalf("claim bundle = %+v err=%v", claimed, err)
 	}
 	if err := json.Unmarshal(claimed.Jobs[0].Payload, &intent); err != nil {
@@ -177,7 +177,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 		transport.JobOutcomeExecuted, string(detail), result.Digest())); err != nil || !res.Accepted {
 		t.Fatalf("report bundle = %+v err=%v", res, err)
 	}
-	refused, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, queued.OutboxID)
+	refused, err := h.store.GetConnectorDeliveryReceiptForOutbox(ctx, h.tenant, rawOutboxID(t, h.tenant, queued.OutboxID))
 	if err != nil || refused.Status != "trust_anchor_removal_refused" || !strings.Contains(refused.Reason, "trust tool") {
 		t.Fatalf("bundle receipt = %+v err=%v", refused, err)
 	}

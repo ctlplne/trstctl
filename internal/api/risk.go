@@ -161,18 +161,15 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer done()
-	priorities, err := risk.ContextualPriorities(r.Context(), a.store, tenantID)
+	// One graph build and one walk per credential serve both the priorities
+	// and the base scores (N0237).
+	priorities, base, err := risk.ContextualReport(r.Context(), a.store, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	if priorities == nil {
 		priorities = []risk.ContextualPriority{}
-	}
-	base, err := risk.ScoreInventory(r.Context(), a.store, tenantID)
-	if err != nil {
-		a.writeError(w, err)
-		return
 	}
 	if base == nil {
 		base = []risk.CredentialRisk{}

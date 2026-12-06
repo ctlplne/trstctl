@@ -5,6 +5,7 @@ package crypto
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha1" // #nosec G505 -- SHA-1 only for RFC 5280 4.2.1.2 method-1 Subject Key Identifier derivation (CWE-328)
 	"crypto/tls"
 	"crypto/x509"
@@ -94,6 +95,131 @@ func TransportCertNeedsRenewal(der []byte, now time.Time, margin time.Duration) 
 		return true
 	}
 	return cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign != 0 || !now.Add(margin).Before(cert.NotAfter)
+}
+
+// ProtocolRAUse is the single job of one protocol RA certificate (C0153,
+// C0156). SCEP and CMP use three: one key only opens request envelopes, and two
+// others only sign replies, so no key both decrypts and signs.
+type ProtocolRAUse int
+
+const (
+	// ProtocolRAKeyTransport opens SCEP request envelopes: keyEncipherment only.
+	ProtocolRAKeyTransport ProtocolRAUse = iota + 1
+	// ProtocolRAReplySigning signs SCEP replies or protects CMP responses:
+	// digitalSignature only.
+	ProtocolRAReplySigning
+)
+
+func (u ProtocolRAUse) keyUsage() (x509.KeyUsage, error) {
+	switch u {
+	case ProtocolRAKeyTransport:
+		return x509.KeyUsageKeyEncipherment, nil
+	case ProtocolRAReplySigning:
+		return x509.KeyUsageDigitalSignature, nil
+	default:
+		return 0, errors.New("crypto: unknown protocol RA use")
+	}
+}
+
+// SignProtocolRACertFromCSR issues a protocol RA end-entity certificate under
+// the issuing CA, whose key sits behind caSigner (in production the isolated
+// signer, AN-4). The certificate cannot issue and carries exactly the one key
+// usage of its use. Only the CSR's key and subject are taken; anything else it
+// asks for is ignored. The result is verified against the CA before return.
+func SignProtocolRACertFromCSR(caCertDER []byte, caSigner DigestSigner, csrDER []byte, use ProtocolRAUse, ttl time.Duration) ([]byte, error) {
+	usage, err := use.keyUsage()
+	if err != nil {
+		return nil, err
+	}
+	if caSigner == nil {
+		return nil, errors.New("crypto: the issuing CA signer is required")
+	}
+	caCert, err := x509.ParseCertificate(caCertDER)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse CA cert: %w", err)
+	}
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse protocol RA CSR: %w", err)
+	}
+	if err := ValidateUntrustedPublicKey(csr.PublicKey); err != nil {
+		return nil, err
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("crypto: protocol RA CSR signature: %w", err)
+	}
+	if use == ProtocolRAKeyTransport {
+		if _, ok := csr.PublicKey.(*rsa.PublicKey); !ok {
+			return nil, errors.New("crypto: a key-transport RA certificate needs an RSA key")
+		}
+	}
+	adapter, err := newX509Signer(caSigner)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, err
+	}
+	ski, err := subjectKeyID(csr.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	leaf := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: csr.Subject.CommonName},
+		NotBefore:             IssuanceNotBefore(now),
+		NotAfter:              now.Add(ttl),
+		KeyUsage:              usage,
+		BasicConstraintsValid: true,
+		SubjectKeyId:          ski,
+	}
+	if len(caCert.SubjectKeyId) > 0 {
+		leaf.AuthorityKeyId = caCert.SubjectKeyId
+	}
+	if !leaf.NotAfter.Before(caCert.NotAfter) {
+		leaf.NotAfter = caCert.NotAfter
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, caCert, csr.PublicKey, adapter)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: sign protocol RA cert: %w", err)
+	}
+	issued, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse issued protocol RA cert: %w", err)
+	}
+	if err := issued.CheckSignatureFrom(caCert); err != nil {
+		return nil, fmt.Errorf("crypto: issued protocol RA cert failed verification (signer misbehaved): %w", err)
+	}
+	return der, nil
+}
+
+// ProtocolRACertNeedsRenewal reports whether a stored protocol RA certificate
+// must be replaced: it does not parse, the issuing CA did not sign it (a
+// self-signed identity from before C0153, or one from a CA since replaced), it
+// can issue, it carries any key usage but the one of its use, or it expires
+// within margin of now.
+func ProtocolRACertNeedsRenewal(der, caCertDER []byte, use ProtocolRAUse, now time.Time, margin time.Duration) bool {
+	usage, err := use.keyUsage()
+	if err != nil {
+		return true
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return true
+	}
+	caCert, err := x509.ParseCertificate(caCertDER)
+	if err != nil {
+		return true
+	}
+	if cert.CheckSignatureFrom(caCert) != nil {
+		return true
+	}
+	if cert.IsCA || cert.KeyUsage != usage {
+		return true
+	}
+	return !now.Add(margin).Before(cert.NotAfter)
 }
 
 // LeafProfile carries the served issuing CA's RFC 5280 / CA-Browser-Forum profile

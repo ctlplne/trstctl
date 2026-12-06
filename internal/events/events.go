@@ -1211,12 +1211,63 @@ func (l *Log) resolveReplayStream(
 	return name, l.retainedTransport(stream, info), info.State.LastSeq, nil
 }
 
+// SealedEvent names an event a reader could not open because it holds no key
+// for the event's tenant. It carries the envelope only, never the payload.
+type SealedEvent struct {
+	Sequence uint64
+	TenantID string
+	ID       string
+	Type     string
+}
+
+// ReplayPassingSealed is Replay over the inclusive range from..through for a
+// reader that may hold no event-protection keys (C0428). An event it cannot
+// open goes to sealed, as its envelope only, and the replay carries on, so one
+// tenant's sealed events do not hide every other tenant's. through 0, or past
+// the head, means the head. An error from either callback stops the replay.
+func (l *Log) ReplayPassingSealed(
+	ctx context.Context,
+	from, through uint64,
+	fn func(Event) error,
+	sealed func(SealedEvent) error,
+) error {
+	if sealed == nil {
+		return errors.New("events: a sealed-event handler is required")
+	}
+	return l.withHistoryRead(ctx, func(ctx context.Context) error {
+		name, stream, head, err := l.resolveReplayStream(ctx)
+		if err != nil {
+			return err
+		}
+		if through == 0 || through > head {
+			through = head
+		}
+		if l.rejectLegacySchedulerRuns.Load() {
+			if err := l.preflightLegacySchedulerHistory(ctx, stream, through); err != nil {
+				return err
+			}
+		}
+		return l.replayResolvedPassingSealed(ctx, name, stream, from, through, fn, sealed)
+	})
+}
+
 func (l *Log) replayResolved(
 	ctx context.Context,
 	name string,
 	stream jetstream.Stream,
 	from, through uint64,
 	fn func(Event) error,
+) error {
+	return l.replayResolvedPassingSealed(ctx, name, stream, from, through, fn, nil)
+}
+
+func (l *Log) replayResolvedPassingSealed(
+	ctx context.Context,
+	name string,
+	stream jetstream.Stream,
+	from, through uint64,
+	fn func(Event) error,
+	sealed func(SealedEvent) error,
 ) error {
 	if from == 0 {
 		from = 1
@@ -1227,6 +1278,9 @@ func (l *Log) replayResolved(
 		}
 		opened, err := l.openProtectedEvent(ctx, event)
 		if err != nil {
+			if sealed != nil && errors.Is(err, ErrEventProtectionUnavailable) {
+				return sealed(SealedEvent{Sequence: event.Sequence, TenantID: event.TenantID, ID: event.ID, Type: event.Type})
+			}
 			return err
 		}
 		return fn(opened)

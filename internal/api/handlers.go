@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // ---- DTOs -----------------------------------------------------------------
@@ -569,7 +570,7 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if found {
-			response.RenewalFailure = &identityRenewalFailureResponse{Cause: failure.Cause, JobID: failure.JobID, Attempt: failure.Attempt}
+			response.RenewalFailure = &identityRenewalFailureResponse{Cause: failure.Cause, JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, failure.JobID), Attempt: failure.Attempt}
 		}
 	}
 	a.writeJSON(w, http.StatusOK, response)

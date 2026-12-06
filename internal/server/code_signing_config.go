@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -67,6 +68,7 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 	client := signer.Client()
 	resolver := &tenantCodeSigningKeyResolver{keys: make(map[string]crypto.DigestSigner, len(cfg.Keys))}
 	var certificates map[string][][]byte
+	var issuerPins map[string][]string
 	for _, keyCfg := range cfg.Keys {
 		if strings.TrimSpace(keyCfg.TenantID) == "" || strings.TrimSpace(keyCfg.ID) == "" {
 			return CodeSigningConfig{}, fmt.Errorf("code-signing key requires tenant_id and id")
@@ -107,6 +109,16 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 			}
 			certificates[identity] = chain
 		}
+		for _, pin := range keyCfg.AllowedIssuerSHA256 {
+			pin = strings.ToLower(strings.TrimSpace(pin))
+			if raw, err := hex.DecodeString(pin); err != nil || len(raw) != 32 {
+				return CodeSigningConfig{}, fmt.Errorf("code-signing key %s: allowed_issuer_sha256 holds %q, not the SHA-256 fingerprint of a CA certificate (64 hex characters)", keyCfg.ID, pin)
+			}
+			if issuerPins == nil {
+				issuerPins = map[string][]string{}
+			}
+			issuerPins[identity] = append(issuerPins[identity], pin)
+		}
 	}
 
 	attestors, err := codeSigningAttestorsFromConfig(cfg.GitHubOIDCTenants)
@@ -122,7 +134,7 @@ func codeSigningConfigFromConfig(ctx context.Context, cfg config.CodeSigning, si
 		return CodeSigningConfig{}, err
 	}
 	return CodeSigningConfig{
-		Keys: resolver, KeyCertificates: certificates,
+		Keys: resolver, KeyCertificates: certificates, KeyIssuerPins: issuerPins,
 		AttestorsForTenant: func(tenantID string) []attest.Attestor {
 			return append([]attest.Attestor(nil), attestors[strings.TrimSpace(tenantID)]...)
 		},

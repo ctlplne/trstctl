@@ -5,6 +5,8 @@ package signing
 import (
 	"context"
 
+	"google.golang.org/grpc/metadata"
+
 	"trstctl.com/trstctl/internal/crypto"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
@@ -55,4 +57,19 @@ func (r replayProvider) Authorize(crypto.SignIntent) ([]byte, error) {
 // (handle, operation, operation id), whatever the call asks for (C0518).
 func LifecycleReplayForTest(inner SignTokenProvider, handle, operation, operationID string) SignTokenProvider {
 	return replayProvider{inner: inner, tuple: lifecycleIntent(handle, operation, operationID)}
+}
+
+// ManagedLifecycleContextForTest returns a context carrying the lifecycle
+// authorization a client attaches to a ManageKey revoke or zeroize (C0518),
+// for tests that call the server in process.
+func ManagedLifecycleContextForTest(ctx context.Context, authorizer SignTokenProvider, req *signerpb.ManageKeyRequest) (context.Context, error) {
+	operation := managedLifecycleOperation(req.GetAction())
+	if operation == "" {
+		return ctx, nil
+	}
+	token, err := authorizer.Authorize(lifecycleIntent(managedLifecycleHandle(req.GetTenantId(), req.GetProvider(), req.GetKeyId()), operation, req.GetOperationId()))
+	if err != nil {
+		return ctx, err
+	}
+	return metadata.NewIncomingContext(ctx, metadata.Pairs(mdLifecycleAuth, string(token))), nil
 }

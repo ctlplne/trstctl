@@ -2440,6 +2440,24 @@ Attestation = TypedDict(
     total=False,
 )
 
+AttestationChallenge = TypedDict(
+    'AttestationChallenge',
+    {
+        'challenge': str,
+        'expires_at': str,
+        'method': str,
+    },
+    total=False,
+)
+
+AttestationChallengeRequest = TypedDict(
+    'AttestationChallengeRequest',
+    {
+        'method': str,
+    },
+    total=False,
+)
+
 AttestedSVID = TypedDict(
     'AttestedSVID',
     {
@@ -5039,6 +5057,16 @@ CodeSigningKeyCertificateAttach = TypedDict(
     'CodeSigningKeyCertificateAttach',
     {
         'chain_pem': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyCertificateDetached = TypedDict(
+    'CodeSigningKeyCertificateDetached',
+    {
+        'configured_chain_served': bool,
+        'key_id': str,
+        'leaf_fingerprint': str,
     },
     total=False,
 )
@@ -14109,6 +14137,8 @@ PAMWebSignIn = TypedDict(
         'login_path': str,
         'mode': str,
         'password_field': str,
+        'sign_out_method': str,
+        'sign_out_path': str,
         'username_field': str,
     },
     total=False,

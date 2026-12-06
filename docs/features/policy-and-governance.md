@@ -498,7 +498,10 @@ trstctl's Slack app posts approval requests to a channel with **Approve** and
 `connectors:write`) returns Slack's consent URL, valid for ten minutes and once; Slack
 returns to `<public_url>/integrations/slack/oauth/callback`, which asks the person in the
 browser to confirm the install for the named tenant (nothing is spent or installed until they
-do), and trstctl then exchanges the
+do). The confirmation counts only from a member of that tenant who holds `connectors:write`:
+the browser must be signed in to the tenant's console, or, with no browser session, the state
+and code are posted to the same address with an API token as a bearer token. Anyone else who
+follows the consent link is refused and the link stays unspent. trstctl then exchanges the
 code for the workspace's bot token and keeps it sealed under the tenant's key (the
 event carries only the ciphertext). One workspace serves one tenant.
 `GET /api/v1/integrations/slack/channels` lists the channels the app can see and
@@ -1172,7 +1175,8 @@ stage with its evidence ID:
   [External observers](../guides/external-observers.md));
 - **renewals**: the run that produced it or replaced it, and the certificates on
   either side; **revocation**; and the tenant **audit** entries that name it, with
-  their chain hashes.
+  their chain hashes. Each hash is the one the entry has in the tenant's full audit
+  chain, so it matches the same entry in an unfiltered audit export.
 
 Each stage is classified: `independently_observed` when evidence came from outside
 trstctl's own record (a discovery scan, an endpoint seen serving this certificate),
