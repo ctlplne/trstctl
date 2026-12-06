@@ -325,3 +325,5 @@ c484a49d3c12e2c224b9ddc3e548e21eab5c7674:internal/crypto/c0142_opaque_smtputf8_t
 6681df48b6e7c887a0d2dc8fbce13b3d46a29ecd:internal/api/m0021_session_cascade_served_test.go:generic-api-key:30
 # N0220 keyed erasure references: the matched value is the public derivation label "trstctl.privacy.subject-ref-key.v2", not a credential.
 3377bb3ec25e562f0a1f3aa40f9061b982aa87c2:internal/server/privacy_ref_keys.go:generic-api-key:20
+# C0374 served test: the matched value is the literal Idempotency-Key prefix "c0374-approve-", not a credential.
+2db608601e2527577b49585f6514fb306b5396b4:internal/server/c0374_key_admin_approval_served_test.go:generic-api-key:80
