@@ -36,6 +36,38 @@ icacls $stateDirectory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-
 if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed for $stateDirectory" }
 Set-Content -LiteralPath $tokenPath -Value 'qa-bootstrap-token-file-only' -NoNewline
 
+$MsiTimeoutSeconds = 300
+
+# What was running when a step stopped making progress.
+function Write-StuckEvidence {
+    param([Parameter(Mandatory = $true)][string]$ReceiptName)
+
+    $lines = @(
+        (sc.exe queryex $serviceName 2>&1 | Out-String),
+        (Get-CimInstance -ClassName Win32_Process -Filter "Name='msiexec.exe' OR Name='trstctl-agent.exe'" |
+            Select-Object ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Format-List | Out-String)
+    )
+    $lines | Write-Host
+    $lines | Set-Content -LiteralPath (Join-Path $EvidenceDirectory "$ReceiptName.stuck.txt")
+}
+
+# Stop and start through the SCM, each with a deadline.
+function Restart-AgentService {
+    param([Parameter(Mandatory = $true)][string]$ReceiptName, [int]$Seconds = 90)
+
+    sc.exe stop $serviceName | Out-Null
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Service -Name $serviceName -ErrorAction Stop).Status -ne 'Stopped') {
+        if ((Get-Date) -ge $deadline) {
+            Write-StuckEvidence -ReceiptName $ReceiptName
+            throw "Windows service $serviceName did not stop within $Seconds seconds"
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Start-Service -Name $serviceName
+    Wait-AgentRunning
+}
+
 function Invoke-Msi {
     param(
         [Parameter(Mandatory = $true)]
@@ -46,7 +78,17 @@ function Invoke-Msi {
     )
 
     $logPath = Join-Path $EvidenceDirectory "$ReceiptName.log"
-    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /l*v `"$logPath`"" -Wait -PassThru
+    # Bounded: an installer that waits on a service, a lock or a prompt fails
+    # this step with its evidence instead of running out the job's clock.
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "$Arguments /l*v `"$logPath`"" -PassThru
+    $null = $process.Handle
+    if (-not $process.WaitForExit($MsiTimeoutSeconds * 1000)) {
+        Write-StuckEvidence -ReceiptName $ReceiptName
+        if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Tail 60 | Write-Host }
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        throw "$ReceiptName did not finish within $MsiTimeoutSeconds seconds; inspect $logPath"
+    }
+    $process.WaitForExit()
     if ($ExpectFailure) {
         if ($process.ExitCode -eq 0) {
             throw "$ReceiptName unexpectedly succeeded"
@@ -147,9 +189,7 @@ try {
     Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '01-install-prior' | Out-Null
     Assert-ServiceContract -Stage '01-installed-prior'
 
-    Stop-Service -Name $serviceName -Force
-    Start-Service -Name $serviceName
-    Wait-AgentRunning
+    Restart-AgentService -ReceiptName '02-scm-stop-start'
     Assert-ServiceContract -Stage '02-scm-stop-start'
 
     Invoke-Msi -Arguments "/fa `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '03-repair-prior' | Out-Null
@@ -170,9 +210,7 @@ try {
     $downgradeExit = Invoke-Msi -Arguments "/i `"$PriorMsi`" /qn /norestart $properties" -ReceiptName '05-downgrade-refused' -ExpectFailure
     Assert-ServiceContract -Stage '05-current-preserved-after-downgrade'
 
-    Stop-Service -Name $serviceName -Force
-    Start-Service -Name $serviceName
-    Wait-AgentRunning
+    Restart-AgentService -ReceiptName '06-resume-simulation'
     Assert-ServiceContract -Stage '06-resume-simulation'
 
     Invoke-Msi -Arguments "/x `"$CurrentMsi`" /qn /norestart" -ReceiptName '07-uninstall-current' | Out-Null

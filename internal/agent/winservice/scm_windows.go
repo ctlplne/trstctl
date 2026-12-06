@@ -115,6 +115,9 @@ func Uninstall(name string) error {
 	return nil
 }
 
+// stopGrace is how long a stop waits for the run loop to end.
+var stopGrace = 20 * time.Second
+
 // handler adapts the agent's run loop to the svc.Handler contract, translating
 // SCM stop/shutdown requests into context cancellation.
 type handler struct {
@@ -139,8 +142,19 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- 
 				status <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
 				cancel()
-				status <- svc.Status{State: svc.StopPending}
-				<-done
+				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(stopGrace / time.Millisecond)}
+				// The loop ends on the cancelled context. One that is held in
+				// a call that does not watch the context (a connection to a
+				// server that never answers) must not leave the service in
+				// "stop pending", where the SCM, a stop command and an
+				// installer all wait on it: after the grace the service
+				// reports stopped and the process exits.
+				grace := time.NewTimer(stopGrace)
+				defer grace.Stop()
+				select {
+				case <-done:
+				case <-grace.C:
+				}
 				return false, 0
 			default:
 			}

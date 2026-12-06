@@ -74,6 +74,41 @@ func TestHandlerReportsOperatorStopAsCleanExit(t *testing.T) {
 	}
 }
 
+// A run loop held in a call that does not watch its context must not leave
+// the service in "stop pending": after the grace the handler returns.
+func TestHandlerStopsAfterTheGraceWhenTheLoopDoesNotEnd(t *testing.T) {
+	old := stopGrace
+	stopGrace = 50 * time.Millisecond
+	t.Cleanup(func() { stopGrace = old })
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	statuses := make(chan svc.Status, 4)
+	requests := make(chan svc.ChangeRequest, 1)
+	result := make(chan uint32, 1)
+	h := &handler{loop: func(context.Context) error {
+		<-held
+		return nil
+	}}
+	go func() {
+		_, code := h.Execute(nil, requests, statuses)
+		result <- code
+	}()
+	<-statuses // StartPending
+	<-statuses // Running
+	requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	if got := <-statuses; got.State != svc.StopPending || got.WaitHint == 0 {
+		t.Fatalf("stop status = %+v, want StopPending with a wait hint", got)
+	}
+	select {
+	case code := <-result:
+		if code != 0 {
+			t.Fatalf("stop exit code = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a held loop kept the service in stop pending")
+	}
+}
+
 // TestInstallAndServiceStartSetTheRecoveryPolicy registers a throwaway service
 // with the real SCM (an administrator token is needed; hosted Windows CI
 // runners have one) and reads back the policy Install sets. It then clears the
