@@ -276,8 +276,14 @@ func (b *PostgresBackend) retireTwoUser(ctx context.Context, account string) err
 	return terminatePostgresRoleSessions(ctx, conn, account)
 }
 
+// postgresSessionExitWait bounds how long retirement waits for signalled
+// sessions to leave pg_stat_activity. pg_terminate_backend only sends the
+// signal; a busy server can take a moment to end the process.
+const postgresSessionExitWait = 10 * time.Second
+
 func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account string) error {
-	for attempt := 0; attempt < 4; attempt++ {
+	deadline := time.Now().Add(postgresSessionExitWait)
+	for pause := 20 * time.Millisecond; ; pause = min(2*pause, time.Second) {
 		rows, err := conn.Query(ctx, `SELECT pid FROM pg_stat_activity WHERE usename=$1`, account)
 		if err != nil {
 			return fmt.Errorf("dynsecret postgres: inspect retired sessions: %w", err)
@@ -307,15 +313,17 @@ func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account 
 				return fmt.Errorf("dynsecret postgres: terminate retired session: %w", err)
 			}
 		}
+		if !time.Now().Before(deadline) {
+			return errors.New("dynsecret postgres: retired account still has active sessions")
+		}
+		timer := time.NewTimer(pause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("dynsecret postgres: wait for retired sessions to end: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
-	var remaining int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE usename=$1`, account).Scan(&remaining); err != nil {
-		return fmt.Errorf("dynsecret postgres: recheck retired sessions: %w", err)
-	}
-	if remaining > 0 {
-		return errors.New("dynsecret postgres: retired account still has active sessions")
-	}
-	return nil
 }
 
 // Create implements Backend.
