@@ -171,7 +171,7 @@ func TestWitness_AbsenceProofBracketing(t *testing.T) {
 	if bytes.Compare(target, entry.Absence.Upper.RecordKeyBytes) >= 0 {
 		t.Fatalf("upper bracket %q is not above target %q", entry.Absence.Upper.RecordKeyBytes, target)
 	}
-	if len(entry.Absence.Lower.LeafHash) != 32 || len(entry.Absence.Upper.LeafHash) != 32 {
+	if len(entry.Absence.Lower.RecordHash) != 32 || len(entry.Absence.Upper.RecordHash) != 32 {
 		t.Fatal("absence proof must carry bracketing leaf hashes, not bracketing record bodies")
 	}
 }

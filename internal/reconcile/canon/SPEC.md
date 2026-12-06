@@ -53,7 +53,7 @@ Reduction is a pure function of `(observed_state, spec_version)`. The same obser
 
 ## R-11 Leaves
 
-Later digest code hashes each canonical record as `H(0x00 || "xrec/leaf/v1" || len(record_key_bytes) || record_key_bytes || canonical_record_bytes)`, where `H` is SHA-256 through `internal/crypto`. Leaves sort by R-2 record-key order.
+Later digest code hashes each canonical record as `H(0x00 || "xrec/leaf/v2" || len(record_key_bytes) || record_key_bytes || H(canonical_record_bytes))`, where `H` is SHA-256 through `internal/crypto`. Leaves sort by R-2 record-key order.
 
 ## R-12 Tree
 

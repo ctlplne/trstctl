@@ -38,7 +38,7 @@ func TestN0236WitnessAbsenceRequiresAdjacentBrackets(t *testing.T) {
 		p, _ := tree.InclusionProof([]byte(key))
 		return &BracketProof{
 			RecordKeyBytes: p.RecordKeyBytes,
-			LeafHash:       digest.LeafHash(p.RecordKeyBytes, p.CanonicalRecordBytes),
+			RecordHash:     digest.RecordHash(p.CanonicalRecordBytes),
 			Siblings:       proofNodes(p.Siblings),
 		}
 	}
@@ -124,5 +124,38 @@ func TestN0236EntryClaimsBoundToProofs(t *testing.T) {
 	conflict.Inclusions[1] = InclusionProofRef{AuthorityID: "kms", Proof: inclusionFromDigest(incA2)}
 	if err := verifyEntry(conflict, digests); err != nil {
 		t.Fatalf("honest attribute conflict refused: %v", err)
+	}
+}
+
+// N0236, N0050: a bracket's key is part of the leaf the verifier recomputes, so
+// a bracket cannot carry a real leaf under another key, and a node hash cannot
+// stand in for a leaf.
+func TestN0236WitnessBracketKeyIsBoundToItsLeaf(t *testing.T) {
+	tree := n0236Leaves(t, "a", "c", "e")
+	count := uint64(len(tree.Leaves))
+	honest, ok := tree.AbsenceProof([]byte("d"))
+	if !ok {
+		t.Fatal("no absence proof")
+	}
+	proof := absenceFromDigest(honest)
+	if !proof.Verify(tree.Root, count) {
+		t.Fatal("honest absence proof did not verify")
+	}
+	// "c" is present. Relabel the adjacent brackets c and e as b and e so that
+	// c appears to fall between them.
+	relabeled := absenceFromDigest(honest)
+	relabeled.TargetKeyBytes = []byte("c")
+	relabeled.Lower.RecordKeyBytes = []byte("b")
+	if relabeled.Verify(tree.Root, count) {
+		t.Fatal("a bracket relabeled with another key verified")
+	}
+	// The root offered as a record hash, with no siblings, must not verify.
+	single := n0236Leaves(t, "m")
+	rootAsLeaf := &AbsenceProof{TargetKeyBytes: []byte("z"), Lower: &BracketProof{RecordKeyBytes: []byte("a"), RecordHash: single.Root}}
+	if rootAsLeaf.Verify(single.Root, 1) {
+		t.Fatal("the root offered as a bracket verified")
+	}
+	if (&BracketProof{RecordKeyBytes: []byte("a"), RecordHash: []byte("short")}).Verify(tree.Root) {
+		t.Fatal("a bracket with a malformed record hash verified")
 	}
 }

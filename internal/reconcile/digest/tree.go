@@ -17,7 +17,7 @@ import (
 const (
 	HashAlgSHA256 = "sha-256"
 
-	leafDomain  = "xrec/leaf/v1"
+	leafDomain  = "xrec/leaf/v2"
 	nodeDomain  = "xrec/node/v1"
 	emptyDomain = "xrec/empty/v1"
 )
@@ -100,15 +100,33 @@ func LeavesFromSet(set canon.Set) ([]Leaf, error) {
 }
 
 // LeafHash implements R-11:
-// H(0x00 || "xrec/leaf/v1" || len(record_key_bytes) || record_key_bytes ||
-// canonical_record_bytes).
+// H(0x00 || "xrec/leaf/v2" || len(record_key_bytes) || record_key_bytes ||
+// H(canonical_record_bytes)).
+//
+// The record enters through its own hash so that a proof can show a leaf's
+// key without disclosing the record: the verifier recomputes the leaf from the
+// key and the record hash, which binds the key to the leaf (N0236, N0050).
 func LeafHash(recordKeyBytes, canonicalRecordBytes []byte) []byte {
+	return LeafHashFromRecordHash(recordKeyBytes, RecordHash(canonicalRecordBytes))
+}
+
+// RecordHash is H(canonical_record_bytes), the commitment a leaf holds.
+func RecordHash(canonicalRecordBytes []byte) []byte {
+	return crypto.SHA256Sum(canonicalRecordBytes)
+}
+
+// LeafHashFromRecordHash computes a leaf from its key and its record hash. It
+// returns nil when recordHash is not a SHA-256 value.
+func LeafHashFromRecordHash(recordKeyBytes, recordHash []byte) []byte {
+	if len(recordHash) != 32 {
+		return nil
+	}
 	var b bytes.Buffer
 	b.WriteByte(0x00)
 	b.WriteString(leafDomain)
 	writeU64(&b, uint64(len(recordKeyBytes)))
 	b.Write(recordKeyBytes)
-	b.Write(canonicalRecordBytes)
+	b.Write(recordHash)
 	return crypto.SHA256Sum(b.Bytes())
 }
 

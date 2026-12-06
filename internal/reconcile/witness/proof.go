@@ -20,11 +20,12 @@ type InclusionProof struct {
 }
 
 // BracketProof is one bracketing leaf of an absence proof. It carries the
-// leaf hash, not the neighbor record's body, so the key label is not bound to
-// the leaf by this format (N0236 remaining decision); adjacency is enforced.
+// neighbor record's hash, not its body, so the neighbor stays undisclosed. The
+// verifier recomputes the leaf from the key and the record hash, so the key
+// shown is the key the signed tree holds at that position (N0236, N0050).
 type BracketProof struct {
 	RecordKeyBytes []byte      `json:"record_key_bytes"`
-	LeafHash       []byte      `json:"leaf_hash"`
+	RecordHash     []byte      `json:"record_hash"`
 	Siblings       []ProofNode `json:"siblings,omitempty"`
 }
 
@@ -43,10 +44,13 @@ func (p InclusionProof) Verify(root []byte) bool {
 }
 
 func (p BracketProof) Verify(root []byte) bool {
-	if len(p.RecordKeyBytes) == 0 || len(p.LeafHash) != 32 {
+	if len(p.RecordKeyBytes) == 0 {
 		return false
 	}
-	cur := append([]byte(nil), p.LeafHash...)
+	cur := digest.LeafHashFromRecordHash(p.RecordKeyBytes, p.RecordHash)
+	if cur == nil {
+		return false
+	}
 	for _, sib := range p.Siblings {
 		if len(sib.Hash) != 32 {
 			return false
@@ -128,7 +132,7 @@ func absenceFromDigest(p digest.AbsenceProof) *AbsenceProof {
 func bracketFromDigest(p digest.ProofLeaf) *BracketProof {
 	return &BracketProof{
 		RecordKeyBytes: append([]byte(nil), p.RecordKeyBytes...),
-		LeafHash:       digest.LeafHash(p.RecordKeyBytes, p.CanonicalRecordBytes),
+		RecordHash:     digest.RecordHash(p.CanonicalRecordBytes),
 		Siblings:       proofNodes(p.Proof.Siblings),
 	}
 }
