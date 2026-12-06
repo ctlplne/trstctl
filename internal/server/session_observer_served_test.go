@@ -83,6 +83,21 @@ func TestServedSessionObserverReportsOnlyWithTheRoleX5(t *testing.T) {
 		t.Fatalf("session observer report: %+v, %v", inv, err)
 	}
 
+	// C0271: a blackout is one status finding from the same source, under its
+	// fixed reference; a host agent, another source or another reference is refused.
+	blackout := []transport.InventoryFinding{{Kind: "tls_session_observer_status", Ref: "tls-session-observer|status",
+		Provenance: "tls-session-observer:status", Metadata: map[string]string{"observer_drops": "13", "ring_drops": "9"}}}
+	if got, err := h.client.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: "tls-session-observer", Findings: blackout}); err != nil || got.Recorded != 1 {
+		t.Fatalf("observer status report: %+v, %v", got, err)
+	}
+	if _, err := host.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: "filesystem", Findings: blackout}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("observer status under another source: %v, want InvalidArgument", err)
+	}
+	blackout[0].Ref = "tls-session|/usr/bin/curl|made-up"
+	if _, err := h.client.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: "tls-session-observer", Findings: blackout}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("observer status under another reference: %v, want InvalidArgument", err)
+	}
+
 	reader := seedScopedToken(t, h.store, h.tenant, "discovery:read")
 	code, body := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/discovery/findings?run_id="+inv.RunID, reader, nil)
 	if code != http.StatusOK {

@@ -46,7 +46,7 @@ func TestTheRunbooksManualReleaseFreesASignedPendingHostKeyDOCO2(t *testing.T) {
 	if _, err := store.LoadHostRenewPending(connector, target, 9, newBinding); err == nil {
 		t.Fatal("a later renewal adopted the rolled-back job's signed record")
 	}
-	if released, err := store.ReleaseEndedHostRenewPending(connector, target, 8, 9); err != nil || released {
+	if released, err := store.ReleaseEndedHostRenewPending(connector, target, []int64{8, 5}, 9); err != nil || released {
 		t.Fatalf("the ended-through release = (%v, %v), want a signed record left alone", released, err)
 	}
 

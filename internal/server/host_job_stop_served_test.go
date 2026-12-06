@@ -36,7 +36,7 @@ func TestServedTerminalIdentityCancelsIdleHostWork(t *testing.T) {
 
 func assertStoppedHostWork(t *testing.T, ctx context.Context, h *roleHarness, id int64, original []byte) {
 	t.Helper()
-	row, err := h.srv.outbox.Get(ctx, h.tenant, id)
+	row, err := h.srv.outbox.Get(ctx, h.tenant, agentJobRow(h.tenant, id))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +52,12 @@ func TestServedTerminalIdentityPreservesLiveClaimUntilRelease(t *testing.T) {
 	h, token, identityID := servedHostRevocationFixture(t)
 	ctx := t.Context()
 	job := claimOneRenewal(t, ctx, h)
-	before, err := h.srv.outbox.Get(ctx, h.tenant, job.JobID)
+	before, err := h.srv.outbox.Get(ctx, h.tenant, agentJobRow(h.tenant, job.JobID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	servedHostLifecycleTransition(t, h, token, identityID, "revoked", "stop-held-host", http.StatusOK)
-	held, err := h.srv.outbox.Get(ctx, h.tenant, job.JobID)
+	held, err := h.srv.outbox.Get(ctx, h.tenant, agentJobRow(h.tenant, job.JobID))
 	if err != nil || held.Status != "pending" {
 		t.Fatalf("live claim was changed: status=%s err=%v", held.Status, err)
 	}
@@ -69,7 +69,7 @@ func TestServedTerminalIdentityPreservesLiveClaimUntilRelease(t *testing.T) {
 	if err != nil || len(claimed.Jobs) != 0 {
 		t.Fatalf("stopped work was reclaimed: result=%v err=%v", claimed, err)
 	}
-	after, err := h.srv.outbox.Get(ctx, h.tenant, job.JobID)
+	after, err := h.srv.outbox.Get(ctx, h.tenant, agentJobRow(h.tenant, job.JobID))
 	if err != nil || after.Status != "cancelled" || after.Attempts != 1 || string(after.Payload) != string(before.Payload) || after.LastError != store.AgentFailureReported {
 		t.Fatalf("cancelled job lost failure history: status=%s attempts=%d reason=%s err=%v", after.Status, after.Attempts, after.LastError, err)
 	}
@@ -83,7 +83,7 @@ func TestServedTerminalIdentityCancelsExpiredClaimWithRenewalDisabled(t *testing
 	h, token, identityID := servedHostRevocationFixture(t)
 	ctx := t.Context()
 	job := claimOneRenewal(t, ctx, h)
-	before, err := h.srv.outbox.Get(ctx, h.tenant, job.JobID)
+	before, err := h.srv.outbox.Get(ctx, h.tenant, agentJobRow(h.tenant, job.JobID))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // Queueing a rollback that actually executes (epic D4 + AUD32/G1).
@@ -111,7 +112,9 @@ func (o *Orchestrator) applianceKeyObjectFor(ctx context.Context, tenantID, targ
 		return "", nil
 	}
 	jobID, ok := store.AgentCSRJobID(cert.IssuanceIdempotencyKey)
-	object := connector.ApplianceKeyObjectName(targetID, jobID)
+	// The relay named the object after the job ID it was given, which is the
+	// tenant's scrambling of the row (M0067).
+	object := connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantID, tenantview.OutboxID, jobID))
 	if !ok || object == "" {
 		return "", errors.New("orchestrator: the certificate's key was generated on the appliance, but its certificate does not name the renewal job and destination that hold it; nothing was queued")
 	}

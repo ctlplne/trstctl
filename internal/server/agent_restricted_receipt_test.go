@@ -42,7 +42,7 @@ func TestRestrictedTenantAcceptsOnlyOriginalTerminalReceipt(t *testing.T) {
 					t.Helper()
 					var result string
 					if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-						return tx.QueryRow(ctx, `SELECT to_jsonb(o)::text FROM outbox o WHERE tenant_id=$1 AND id=$2`, h.tenant, job.JobID).Scan(&result)
+						return tx.QueryRow(ctx, `SELECT to_jsonb(o)::text FROM outbox o WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&result)
 					}); err != nil {
 						t.Fatal(err)
 					}

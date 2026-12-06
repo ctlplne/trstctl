@@ -683,10 +683,12 @@ granted the **session-observer** role (`agents:relay.grant`; it sees every proce
 connections on its host) and started with `--observe-tls-sessions` attaches probes to the
 host's OpenSSL 3 libraries (`libssl.so.3` and `libcrypto.so.3`, found in the usual library
 directories or named with `--observe-tls-libraries LIBSSL,LIBCRYPTO`). It needs Linux 5.17
-or later on x86-64 or arm64, `CAP_BPF` and `CAP_PERFMON` (or `CAP_SYS_ADMIN`) and the
-host PID namespace; other platforms report an error, never an empty observation set.
-When the probes lose events and no session completes in a reporting interval, the
-agent logs the drop counters on its own output instead of staying silent (C0271).
+or later on x86-64 or arm64 with kernel type information (`/sys/kernel/btf/vmlinux`),
+`CAP_BPF` and `CAP_PERFMON` (or `CAP_SYS_ADMIN`) and the host PID namespace; other
+platforms report an error, never an empty observation set. When the probes lose events
+and no session completes in a reporting interval, the agent logs the counters and sends
+one `tls_session_observer_status` finding with them (ring drops, gaps, probe table drops,
+rate-limited events, refused items), so a blackout shows on the control plane (C0271).
 
 For each TLS handshake a process on the host makes or accepts, the agent reports the
 process and its executable, which side it was on, the negotiated version, cipher suite
@@ -708,9 +710,22 @@ reported to make room, a server name is cut at 253 bytes in an item's reference,
 of unfinished handshakes (4,096) gives up its oldest entry when it or one process's share
 is full (counted as `table_full`) and forgets an entry 60 seconds after its first event
 however many events trickle in, and a session is dropped when its process's executable at
-the end is not the one at its first event. The per-thread probe maps are loaded as LRU maps,
-so a thread that dies inside an SSL call cannot fill them. The process name is the kernel's
-`comm`, which the process itself can set, so the executable path is the identity to trust.
+the end is not the one at its first event. Every probe table a process can fill is an LRU
+map; a thread that exits has its entries removed at once where the kernel offers the
+`sched_process_exit` tracepoint (the agent says so at start when it does not), and an
+entry left by a call that never returned is recognized by its stack position and replaced,
+never mistaken for an outer call. Each process may send about 2 MiB of handshake bytes a
+second into the shared ring (1 MiB burst); beyond that its events are dropped and counted
+as `rate_limited`, so one process cannot crowd out the others, and each event reserves
+only the ring space its size class needs. Release and handshake-return events are sent
+only for an SSL the probes are following. The process name is the kernel's `comm`, which
+the process itself can set, so the executable path is the identity to trust; with it each
+finding carries the user (`uid`) and cgroup (`cgroup`, `cgroup_id`) the kernel recorded
+when the event was made, and both are part of the item, so the same path run by another
+user or in another container is another item. The kernel also stamps each event with the
+process's start time: a PID reused mid-handshake, or a process the agent cannot match to
+the one the probe saw, yields no session (`identity_changed`). `SSL_peek` and the
+early-data calls are probed like reads and writes.
 
 The server accepts that source only from a certificate that carries the session-observer
 role, and `tls_session` findings from no other source. When an operator removes the role,

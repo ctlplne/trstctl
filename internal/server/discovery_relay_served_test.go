@@ -473,13 +473,13 @@ func TestServedDiscoveryCountMismatchFailsClosedAndUnblocksRelay(t *testing.T) {
 	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(t.Context(),
 			`SELECT status, coalesce(last_error, '') FROM outbox WHERE tenant_id = $1 AND id = $2`,
-			h.tenant, job.JobID).Scan(&jobStatus, &jobReason); err != nil {
+			h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&jobStatus, &jobReason); err != nil {
 			return err
 		}
 		return tx.QueryRow(t.Context(),
 			`SELECT count(*) FROM agent_job_receipts WHERE tenant_id = $1 AND job_id = $2
 			  AND attempt = $3 AND state = 'verified' AND signature <> ''`,
-			h.tenant, job.JobID, job.Attempt).Scan(&retainedReceipts)
+			h.tenant, agentJobRow(h.tenant, job.JobID), job.Attempt).Scan(&retainedReceipts)
 	}); err != nil || jobStatus != "failed" || jobReason != "discovery_findings_count_mismatch" || retainedReceipts != 1 {
 		t.Fatalf("job/receipt recovery status=%q reason=%q signed_receipts=%d err=%v",
 			jobStatus, jobReason, retainedReceipts, err)

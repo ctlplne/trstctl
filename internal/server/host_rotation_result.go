@@ -104,7 +104,7 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 	}
 	// This canonical statement was verified before AttestCertificateCustody was
 	// appended. Match its signed authority and outcome to the same retained event.
-	fields := map[string]string{"tenant": tenantID, "job": fmt.Sprint(job.ID), "attempt": fmt.Sprint(job.Attempt),
+	fields := map[string]string{"tenant": tenantID, "job": fmt.Sprint(agentWireJobID(tenantID, job.ID)), "attempt": fmt.Sprint(job.Attempt),
 		"agent": custody.Agent, "credential_fingerprint": delivery.Fingerprint}
 	for key, value := range fields {
 		if !strings.Contains(custody.ReceiptStatement, "\n"+key+"="+value+"\n") {

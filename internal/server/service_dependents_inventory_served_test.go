@@ -175,7 +175,7 @@ func TestServedEnrolledHostDependentInventoryA267(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Exact owned operational-row loss must not lose signed inventory or replay a read.
-	if _, err := h.store.SystemPool().Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, job.JobID); err != nil {
+	if _, err := h.store.SystemPool().Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, job.JobID)); err != nil {
 		t.Fatal(err)
 	}
 	if err := projector.Rebuild(ctx, h.log); err != nil {
@@ -257,12 +257,12 @@ func TestServedEnrolledHostDependentInventoryA267(t *testing.T) {
 		getFailed := func() {
 			t.Helper()
 			value, err := h.store.GetServiceDependentScan(ctx, h.tenant, decoded.RunID)
-			if err != nil || value.Status != "retrying" || value.Failure != "agent_execution_failed" || value.ReceiptJobID == nil || *value.ReceiptJobID != candidate.JobID {
+			if err != nil || value.Status != "retrying" || value.Failure != "agent_execution_failed" || value.ReceiptJobID == nil || *value.ReceiptJobID != agentJobRow(h.tenant, candidate.JobID) {
 				t.Fatalf("signed failed source lost retry state or historical job: status=%s failure=%s receipt=%v err=%v", value.Status, value.Failure, value.ReceiptJobID, err)
 			}
 		}
 		getFailed()
-		if _, err := h.store.SystemPool().Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, candidate.JobID); err != nil {
+		if _, err := h.store.SystemPool().Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, candidate.JobID)); err != nil {
 			t.Fatal(err)
 		}
 		if err := projector.Rebuild(ctx, h.log); err != nil {

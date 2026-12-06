@@ -101,7 +101,7 @@ func (a *API) runPAMServiceDependentInventory(w http.ResponseWriter, r *http.Req
 			return 0, nil, err
 		}
 		result, err := service.RunPAMServiceDependentInventory(ctx, tenantID, principalSubject(ctx), r.PathValue("account_id"), r.PathValue("agent_id"))
-		return http.StatusAccepted, result, serviceDependentError(err)
+		return http.StatusAccepted, shownServiceDependentScan(tenantID, result), serviceDependentError(err)
 	})
 }
 func (a *API) getPAMServiceDependentScan(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +120,7 @@ func (a *API) getPAMServiceDependentScan(w http.ResponseWriter, r *http.Request)
 		a.writeServiceDependentError(w, serviceDependentError(err))
 		return
 	}
-	a.writeJSON(w, http.StatusOK, result)
+	a.writeJSON(w, http.StatusOK, shownServiceDependentScan(tenantID, result))
 }
 
 func (a *API) writeServiceDependentError(w http.ResponseWriter, err error) {

@@ -222,7 +222,7 @@ const (
 // and socket(AF_UNIX, ...) is refused. Everything else is allowed. socketpair
 // stays: a pair is connected to nothing outside the process that made it.
 func unixSocketFilter() []unix.SockFilter {
-	errno := func(e syscall.Errno) uint32 { return seccompErrno | uint32(e) }
+	errno := func(e syscall.Errno) uint32 { return seccompErrno | uint32(e) } // #nosec G115 -- an errno is a small positive number (CWE-190)
 	return []unix.SockFilter{
 		{Code: bpfLoadWord, K: seccompArch},
 		{Code: bpfJumpEq, K: seccompAuditArch, Jt: 1, Jf: 0},

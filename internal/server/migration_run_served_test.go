@@ -308,7 +308,7 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 	var lastError string
 	if err := h.store.SystemPool().QueryRow(ctx,
 		`SELECT agent_recalled_at IS NOT NULL, last_error FROM outbox WHERE tenant_id = $1 AND id = $2`,
-		h.tenant, trustJob.JobID).Scan(&recalled, &lastError); err != nil || !recalled || lastError != "migration_paused" {
+		h.tenant, agentJobRow(h.tenant, trustJob.JobID)).Scan(&recalled, &lastError); err != nil || !recalled || lastError != "migration_paused" {
 		t.Fatalf("recalled row: recalled=%t last_error=%q err=%v", recalled, lastError, err)
 	}
 	statusCode, body = secretsReqKey(t, h.servedHarness, http.MethodPost,
@@ -325,7 +325,7 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 	var claimable bool
 	if err := h.store.SystemPool().QueryRow(ctx,
 		`SELECT agent_recalled_at IS NULL AND claimed_by_agent_id IS NULL AND last_error = '' FROM outbox WHERE tenant_id = $1 AND id = $2`,
-		h.tenant, trustJob.JobID).Scan(&claimable); err != nil || !claimable {
+		h.tenant, agentJobRow(h.tenant, trustJob.JobID)).Scan(&claimable); err != nil || !claimable {
 		t.Fatalf("resume must lift the recall and drop the cut lease: claimable=%t err=%v", claimable, err)
 	}
 

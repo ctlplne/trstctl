@@ -270,7 +270,7 @@ func TestServedDatabaseGatewayRecoversStartAndRedemptionAfterProjectionFailure(t
 	}
 	legacyClaimed := false
 	for _, claimed := range jobs.Jobs {
-		if claimed.JobID == legacyJobID {
+		if claimed.JobID == agentWireJobID(h.tenant, legacyJobID) {
 			legacyClaimed = true
 			if _, err := h.client.RedeemJobCredential(transport.WithGuardedDatabaseRedemption(ctx),
 				&transport.RedeemJobCredentialRequest{JobID: claimed.JobID, Attempt: claimed.Attempt}); err == nil {

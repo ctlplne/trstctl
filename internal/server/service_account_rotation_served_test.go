@@ -813,7 +813,7 @@ func servedDependentRotationScenario(t *testing.T, native *dependentNativeDirect
 			if parent.Direction == servicedependents.Inverse {
 				var status string
 				if e := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-					return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, failedJobID).Scan(&status)
+					return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, failedJobID)).Scan(&status)
 				}); e != nil {
 					t.Fatal(e)
 				}

@@ -132,7 +132,7 @@ func TestServedChainOnlyMismatchPassesNamedUnlessStrict(t *testing.T) {
 				}
 				arg := any(key)
 				if key == "" {
-					arg = job.JobID
+					arg = agentJobRow(h.tenant, job.JobID)
 				}
 				if err := h.store.SystemPool().QueryRow(ctx, query, h.tenant, arg).Scan(&reason, &receiptDetail); err != nil {
 					t.Fatal(err)

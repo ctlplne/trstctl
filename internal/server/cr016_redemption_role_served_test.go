@@ -28,8 +28,9 @@ func TestCR016HostOnlyCloneCannotRedeemRelayCredential(t *testing.T) {
 		t.Fatalf("relay heartbeat: %v", err)
 	}
 	jobID := seedSealedRelayJob(t, ctx, h)
+	wireJobID := agentWireJobID(h.tenant, jobID)
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{"connector.deploy"}, Limit: 5, LeaseSeconds: 300})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != wireJobID {
 		t.Fatalf("relay claim = %+v, %v", claimed, err)
 	}
 	attempt := claimed.Jobs[0].Attempt
@@ -45,7 +46,7 @@ func TestCR016HostOnlyCloneCannotRedeemRelayCredential(t *testing.T) {
 			t.Fatalf("premise: the clone should be host-only, got %v", clone.Roles())
 		}
 		cloneClient := v8Dial(t, h, clone)
-		redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt})
+		redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: wireJobID, Attempt: attempt})
 		if err == nil {
 			var names []string
 			for _, item := range redeemed.Items {
@@ -84,7 +85,7 @@ func TestCR016HostOnlyCloneCannotRedeemRelayCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyClient := v8Dial(t, h, legacy)
-	if _, err := legacyClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt}); status.Code(err) != codes.PermissionDenied {
+	if _, err := legacyClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: wireJobID, Attempt: attempt}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("a signed but unenrolled same-name certificate reached credential handoff: %v", err)
 	}
 	legacyLeaf, err := certinfo.Inspect(legacy.CertificateDER())
@@ -100,10 +101,10 @@ func TestCR016HostOnlyCloneCannotRedeemRelayCredential(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := legacyClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt}); status.Code(err) != codes.PermissionDenied {
+	if _, err := legacyClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: wireJobID, Attempt: attempt}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("bound host-only clone crossed the redemption role gate: %v", err)
 	}
-	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt}); err != nil {
+	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: wireJobID, Attempt: attempt}); err != nil {
 		t.Fatalf("the real relay's own redemption was refused: %v", err)
 	}
 }

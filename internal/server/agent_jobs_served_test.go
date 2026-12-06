@@ -68,7 +68,7 @@ func TestSignedTicketResultStaysRetryableUntilProjectionSucceeds(t *testing.T) {
 	}
 	var completed bool
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT claim_completed_at IS NOT NULL FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, job.JobID).Scan(&completed)
+		return tx.QueryRow(ctx, `SELECT claim_completed_at IS NOT NULL FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&completed)
 	}); err != nil || completed {
 		t.Fatalf("failed result closed the claim: completed=%v err=%v", completed, err)
 	}
@@ -94,7 +94,7 @@ func TestSignedTicketResultStaysRetryableUntilProjectionSucceeds(t *testing.T) {
 	}
 	var rowStatus string
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, job.JobID).Scan(&rowStatus)
+		return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&rowStatus)
 	}); err != nil || rowStatus != "delivered" {
 		t.Fatalf("accepted result did not atomically retire its durable intent: status=%q err=%v", rowStatus, err)
 	}
@@ -431,7 +431,7 @@ func TestServedAgentFailureReturnsTheJob(t *testing.T) {
 	// Move only this fixture's deadline to exercise the due retry without sleep.
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE outbox SET agent_next_attempt_at=$3 WHERE tenant_id=$1 AND id=$2`,
-			h.tenant, claimed.Jobs[0].JobID, time.Now().Add(-time.Second))
+			h.tenant, agentJobRow(h.tenant, claimed.Jobs[0].JobID), time.Now().Add(-time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -475,7 +475,7 @@ func TestServedKeylessReclaimedHostIssuanceFailsTerminally(t *testing.T) {
 	}
 	var status, lastError string
 	if err := h.store.SystemPool().QueryRow(ctx, `SELECT status, COALESCE(last_error, '') FROM outbox WHERE tenant_id = $1 AND id = $2`,
-		h.tenant, claimed.Jobs[0].JobID).Scan(&status, &lastError); err != nil {
+		h.tenant, agentJobRow(h.tenant, claimed.Jobs[0].JobID)).Scan(&status, &lastError); err != nil {
 		t.Fatal(err)
 	}
 	if status != "failed" || lastError != "host_key_not_retained" {
@@ -483,7 +483,7 @@ func TestServedKeylessReclaimedHostIssuanceFailsTerminally(t *testing.T) {
 	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE outbox SET agent_next_attempt_at=$3 WHERE tenant_id=$1 AND id=$2`,
-			h.tenant, claimed.Jobs[0].JobID, time.Now().Add(-time.Second))
+			h.tenant, agentJobRow(h.tenant, claimed.Jobs[0].JobID), time.Now().Add(-time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)

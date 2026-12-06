@@ -61,7 +61,7 @@ func (a *API) runPAMWindowsLocalAccountInventory(w http.ResponseWriter, r *http.
 		// Keep the native run identity stable across that same authenticated request.
 		runID := googleuuid.NewSHA1(googleuuid.NameSpaceURL, []byte("trstctl/windows-local-inventory/request/v1\x00"+t+"\x00"+actor+"\x00"+agentID+"\x00"+r.Header.Get("Idempotency-Key"))).String()
 		v, err := s.RunPAMWindowsLocalAccountInventory(ctx, t, actor, agentID, runID)
-		return http.StatusAccepted, v, windowsLocalAccountError(err)
+		return http.StatusAccepted, shownWindowsLocalAccountScan(t, v), windowsLocalAccountError(err)
 	})
 }
 func (a *API) getPAMWindowsLocalAccountScan(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func (a *API) getPAMWindowsLocalAccountScan(w http.ResponseWriter, r *http.Reque
 		a.writeServiceDependentError(w, windowsLocalAccountError(err))
 		return
 	}
-	a.writeJSON(w, http.StatusOK, v)
+	a.writeJSON(w, http.StatusOK, shownWindowsLocalAccountScan(tenant, v))
 }
 func (a *API) listPAMWindowsLocalAccountScans(w http.ResponseWriter, r *http.Request) {
 	s, err := a.windowsLocalAccountService()
@@ -107,6 +107,11 @@ func (a *API) listPAMWindowsLocalAccountScans(w http.ResponseWriter, r *http.Req
 		a.writeServiceDependentError(w, windowsLocalAccountError(err))
 		return
 	}
+	items := make([]store.WindowsLocalAccountScan, len(v.Items))
+	for i, item := range v.Items {
+		items[i] = shownWindowsLocalAccountScan(tenant, item)
+	}
+	v.Items = items
 	a.writeJSON(w, http.StatusOK, v)
 }
 func (a *API) listPAMWindowsLocalAccountHosts(w http.ResponseWriter, r *http.Request) {

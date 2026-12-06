@@ -58,8 +58,8 @@ func TestServedRelayRedeemsOnceAndTheCredentialNeverLeaks(t *testing.T) {
 		t.Fatalf("relay claimed %d jobs, want 1", len(claimed.Jobs))
 	}
 	job := claimed.Jobs[0]
-	if job.JobID != jobID {
-		t.Fatalf("claimed job %d, want %d", job.JobID, jobID)
+	if agentJobRow(h.tenant, job.JobID) != jobID {
+		t.Fatalf("claimed job %d, want %d", agentJobRow(h.tenant, job.JobID), jobID)
 	}
 
 	// The claim envelope itself must carry no credential: the relay learns what
@@ -143,7 +143,7 @@ func TestServedRedemptionRequiresTheLease(t *testing.T) {
 
 	// No claim at all — straight to redemption.
 	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{
-		JobID: jobID, Attempt: 1,
+		JobID: agentWireJobID(h.tenant, jobID), Attempt: 1,
 	}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unclaimed redemption error = %v (%v), want PermissionDenied", err, status.Code(err))
 	}
@@ -167,11 +167,11 @@ func TestServedMDMUnboundLegacyLeaseCannotRedeemBearer(t *testing.T) {
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{
 		Kinds: []string{agentJobKindMDMSync}, Limit: 1, LeaseSeconds: 120,
 	})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || agentJobRow(h.tenant, claimed.Jobs[0].JobID) != jobID {
 		t.Fatalf("claim legacy MDM lease: jobs=%+v err=%v", claimed.Jobs, err)
 	}
 	result, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{
-		JobID: jobID, Attempt: claimed.Jobs[0].Attempt,
+		JobID: agentWireJobID(h.tenant, jobID), Attempt: claimed.Jobs[0].Attempt,
 	})
 	if status.Code(err) != codes.PermissionDenied || result != nil {
 		t.Fatalf("unbound MDM bearer redemption = %+v, %v; want coarse refusal without material", result, err)
@@ -234,12 +234,12 @@ func TestServedConnectorTestRedeemsTheExactTargetReference(t *testing.T) {
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{
 		Kinds: []string{"connector.test"}, Limit: 1, LeaseSeconds: 120,
 	})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || agentJobRow(h.tenant, claimed.Jobs[0].JobID) != jobID {
 		t.Fatalf("claim connector test: jobs=%+v err=%v", claimed.Jobs, err)
 	}
 	assertNoCanary(t, "connector test claim", claimed.Jobs[0].Payload)
 	redeemed, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{
-		JobID: jobID, Attempt: claimed.Jobs[0].Attempt,
+		JobID: agentWireJobID(h.tenant, jobID), Attempt: claimed.Jobs[0].Attempt,
 	})
 	if err != nil {
 		t.Fatalf("redeem connector test target credential: %v", err)
@@ -249,7 +249,7 @@ func TestServedConnectorTestRedeemsTheExactTargetReference(t *testing.T) {
 		t.Fatalf("redeemed items = %+v, want only exact target reference", redeemed.Items)
 	}
 	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{
-		JobID: jobID, Attempt: claimed.Jobs[0].Attempt,
+		JobID: agentWireJobID(h.tenant, jobID), Attempt: claimed.Jobs[0].Attempt,
 	}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("replayed preview redemption error = %v (%v), want PermissionDenied", err, status.Code(err))
 	}

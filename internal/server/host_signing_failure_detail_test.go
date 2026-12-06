@@ -49,11 +49,11 @@ func TestServedHostSigningStageSurvivesCredentialRedemption(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{agentJobKindEndpointRenew}, Limit: 1, LeaseSeconds: 120})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != agentWireJobID(h.tenant, jobID) {
 		t.Fatalf("claim: %+v %v", claimed, err)
 	}
 	job := claimed.Jobs[0]
-	material, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: job.Attempt})
+	material, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: job.JobID, Attempt: job.Attempt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestServedHostSigningStageSurvivesCredentialRedemption(t *testing.T) {
 	if got != agentDetailCredentialBearing {
 		t.Fatalf("failed custody/job lookup was not closed: %q", got)
 	}
-	report := h.report(t, jobID, job.Attempt, transport.JobOutcomeFailed, source, "")
+	report := h.report(t, job.JobID, job.Attempt, transport.JobOutcomeFailed, source, "")
 	if _, err := h.client.ReportJobResult(ctx, report); err != nil {
 		t.Fatal(err)
 	}
@@ -155,11 +155,11 @@ func TestServedHostValidityStageSurvivesCredentialRedemption(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{agentJobKindEndpointRenew}, Limit: 1, LeaseSeconds: 120})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != agentWireJobID(h.tenant, jobID) {
 		t.Fatalf("claim: %+v %v", claimed, err)
 	}
 	job := claimed.Jobs[0]
-	material, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: job.Attempt})
+	material, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: job.JobID, Attempt: job.Attempt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestServedHostValidityStageSurvivesCredentialRedemption(t *testing.T) {
 	if got != agentDetailCredentialBearing {
 		t.Fatalf("failed custody/job lookup was not closed: %q", got)
 	}
-	report := h.report(t, jobID, job.Attempt, transport.JobOutcomeFailed, source, "")
+	report := h.report(t, job.JobID, job.Attempt, transport.JobOutcomeFailed, source, "")
 	if _, err := h.client.ReportJobResult(ctx, report); err != nil {
 		t.Fatal(err)
 	}

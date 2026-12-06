@@ -544,7 +544,7 @@ func (a *API) listPAMServiceDependentRotationSteps(w http.ResponseWriter, r *htt
 			return
 		}
 		verified.DeliveryStatus = step.DeliveryStatus
-		result.Items = append(result.Items, verified)
+		result.Items = append(result.Items, shownServiceDependentStep(tenantID, verified))
 	}
 	a.writeJSON(w, http.StatusOK, result)
 }

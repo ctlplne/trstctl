@@ -96,7 +96,7 @@ func TestServedADCSNestedCommandCannotBeAlteredBeforeClaimOrRedemption(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: id, Attempt: attempt}); err == nil {
+	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, id), Attempt: attempt}); err == nil {
 		t.Fatal("altered nested command redeemed a credential")
 	}
 	current, err := h.store.GetDiscoveryRun(ctx, h.tenant, run.ID)

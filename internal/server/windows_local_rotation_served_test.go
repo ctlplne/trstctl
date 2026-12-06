@@ -328,7 +328,7 @@ func TestServedPreparedWindowsLocalRotationA268(t *testing.T) {
 	// The generation's delivery is now its one recovery delivery (A268-O1),
 	// which recreating deliveries recreates, never the original.
 	if e = h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination=$3`, h.tenant, nextJob.JobID, hostaccounts.RotationDestination)
+		_, e := tx.Exec(ctx, `DELETE FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination=$3`, h.tenant, agentJobRow(h.tenant, nextJob.JobID), hostaccounts.RotationDestination)
 		return e
 	}); e != nil {
 		t.Fatal(e)
@@ -345,7 +345,7 @@ func TestServedPreparedWindowsLocalRotationA268(t *testing.T) {
 		t.Fatal("owned delivery recreation failed", e)
 	}
 	var recreatedKey string
-	if e = h.store.SystemPool().QueryRow(ctx, `SELECT idempotency_key FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, recreated.Jobs[0].JobID).Scan(&recreatedKey); e != nil ||
+	if e = h.store.SystemPool().QueryRow(ctx, `SELECT idempotency_key FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, recreated.Jobs[0].JobID)).Scan(&recreatedKey); e != nil ||
 		recreatedKey != store.WindowsLocalRotationRecoveryOutboxKey(still.TenantEpoch, nextCommand.ID) {
 		t.Fatalf("the recreated delivery is %q, not the generation's recovery delivery: %v", recreatedKey, e)
 	}

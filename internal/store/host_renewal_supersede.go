@@ -83,22 +83,29 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	return ended, nil
 }
 
-// HostRenewalJobsEndedThroughTx is the largest host renewal job ID for the
-// target such that every host renewal job for the target up to it has ended
-// (completed, failed or cancelled), or 0. It stops below the oldest job still
-// pending or processing, so a key an open job holds is never released. A new
-// job carries it so its agent may wipe a key an ended job left unsigned,
-// including a target stuck behind an older job before this check existed.
-func (s *Store) HostRenewalJobsEndedThroughTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) (int64, error) {
-	var id int64
-	err := tx.QueryRow(ctx,
+// HostRenewalEndedJobsLimit bounds the ended jobs one renewal job names.
+const HostRenewalEndedJobsLimit = 256
+
+// HostRenewalEndedJobsTx lists the host renewal jobs for the target that have
+// ended (completed, failed or cancelled) and are older than the oldest job
+// still pending or processing, newest first, at most
+// HostRenewalEndedJobsLimit. It stops below the oldest open job, so a key an
+// open job holds is never released. A new job carries the list so its agent
+// may wipe a key one of those jobs left unsigned, including a target stuck
+// behind an older job before this check existed.
+func (s *Store) HostRenewalEndedJobsTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) ([]int64, error) {
+	rows, err := tx.Query(ctx,
 		`WITH target_jobs AS (
 		   SELECT id, status FROM outbox
 		    WHERE tenant_id = $1 AND destination = 'endpoint.renew'
 		      AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $2)
-		 SELECT COALESCE(MAX(id), 0) FROM target_jobs
+		 SELECT id FROM target_jobs
 		  WHERE status IN ('delivered', 'failed', 'cancelled')
-		    AND id < COALESCE((SELECT MIN(id) FROM target_jobs WHERE status IN ('pending', 'processing')), 9223372036854775807)`,
-		tenantID, targetID).Scan(&id)
-	return id, err
+		    AND id < COALESCE((SELECT MIN(id) FROM target_jobs WHERE status IN ('pending', 'processing')), 9223372036854775807)
+		  ORDER BY id DESC LIMIT $3`,
+		tenantID, targetID, HostRenewalEndedJobsLimit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }

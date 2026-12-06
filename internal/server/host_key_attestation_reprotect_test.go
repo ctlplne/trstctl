@@ -61,7 +61,8 @@ func TestCAReprotectionOfATPMHeldKeyIsJudgedByItsIdentityProfileTPMO1L1(t *testi
 		t.Fatal(err)
 	}
 	const jobID = 4242
-	binding, err := deviceattest.HostKeyBinding(jobID, csrDER)
+	// The agent binds to the job ID it was sent, the per-tenant mask (M0067).
+	binding, err := deviceattest.HostKeyBinding(agentWireJobID(h.tenant, jobID), csrDER)
 	if err != nil {
 		t.Fatal(err)
 	}

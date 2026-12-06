@@ -83,7 +83,18 @@ func rawEvent(typ, pid, tid uint32, ssl uint64, ret int64, offset uint64, comm s
 	le.PutUint64(b[24:], uint64(ret)) // #nosec G115 -- the C field is signed (CWE-190)
 	le.PutUint64(b[32:], offset)
 	copy(b[40:56], comm)
-	copy(b[56:], data)
+	copy(b[eventHeaderSize:], data)
+	return b
+}
+
+// rawEventOf is rawEvent with what the probe saw of the process: when it
+// started (nanoseconds since boot), its cgroup and its user.
+func rawEventOf(start, cgroup uint64, uid uint32, typ, pid uint32, ssl uint64, ret int64, offset uint64, data []byte) []byte {
+	b := rawEvent(typ, pid, pid, ssl, ret, offset, "openssl", data)
+	le := binary.LittleEndian
+	le.PutUint64(b[56:], start)
+	le.PutUint64(b[64:], cgroup)
+	le.PutUint32(b[72:], uid)
 	return b
 }
 
@@ -282,7 +293,7 @@ func TestAggregateFoldsSessionsByProcessAndFacts(t *testing.T) {
 	if len(items) != 1 || items[0].Sessions != 3 || items[0].Obs.Group != "X25519MLKEM768" || items[0].Peer.SHA256 != peerSHA256 || dropped != 1 {
 		t.Fatalf("items %+v dropped %d", items, dropped)
 	}
-	if !strings.HasPrefix(items[0].Ref, "tls-session|openssl|client|api.x5.test|TLSv1.3|") {
+	if !strings.HasPrefix(items[0].Ref, "tls-session|openssl|uid:0,|client|api.x5.test|TLSv1.3|") {
 		t.Fatalf("item reference %q", items[0].Ref)
 	}
 	if again, _ := agg.Changed(); len(again) != 0 {

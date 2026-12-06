@@ -99,7 +99,7 @@ func TestServedAgentlessSSHTrustSourceIsExplicitReferenceOnlyAndEffectFree(t *te
 	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT id,claim_attempts FROM outbox WHERE tenant_id=$1 AND destination=$2`, h.tenant, sshcollection.Destination).Scan(&jobID, &attempt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.client.RedeemJobCredential(t.Context(), &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt}); err == nil {
+	if _, err := h.client.RedeemJobCredential(t.Context(), &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: attempt}); err == nil {
 		t.Fatal("altered SQL-only command redeemed credentials")
 	}
 	// A failure before any remote readback still tells the operator how to recover.

@@ -15,8 +15,31 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// dynamicSecretRetainedEvent is what the classifier keeps of an event it has
+// accepted: who it was, when, and a digest of its envelope without the event
+// ID. The payload (sealed preparations and credentials) is not kept (N0257).
+type dynamicSecretRetainedEvent struct {
+	ID      string
+	Type    string
+	Time    time.Time
+	content string
+	// attempt is the retry attempt a revocation failure reports, or the
+	// operation a retry request starts.
+	attempt string
+}
+
+func retainDynamicSecretEvent(event events.Event) dynamicSecretRetainedEvent {
+	return dynamicSecretRetainedEvent{ID: event.ID, Type: event.Type, Time: event.Time, content: lifecycleContentDigest(event)}
+}
+
+// sameContent is sameDynamicSecretLifecycleEnvelope with ignoreIdentity for
+// an event the classifier kept: a byte-exact duplicate, whatever its event ID.
+func (r dynamicSecretRetainedEvent) sameContent(event events.Event) bool {
+	return r.content == lifecycleContentDigest(event)
+}
+
 type dynamicSecretLifecycleLease struct {
-	source              events.Event
+	source              dynamicSecretRetainedEvent
 	epoch               string
 	idempotencyKey      string
 	requestBinding      string
@@ -25,24 +48,24 @@ type dynamicSecretLifecycleLease struct {
 	expiresAt           time.Time
 	hardExpiresAt       time.Time
 	backendRef          string
-	prepared            *events.Event
-	issued              *events.Event
-	issuanceFailed      *events.Event
-	revocationRequested *events.Event
-	revocationCompleted *events.Event
-	revocationFailed    *events.Event
-	retryRequested      *events.Event
-	retryOutcome        *events.Event
+	prepared            *dynamicSecretRetainedEvent
+	issued              *dynamicSecretRetainedEvent
+	issuanceFailed      *dynamicSecretRetainedEvent
+	revocationRequested *dynamicSecretRetainedEvent
+	revocationCompleted *dynamicSecretRetainedEvent
+	revocationFailed    *dynamicSecretRetainedEvent
+	retryRequested      *dynamicSecretRetainedEvent
+	retryOutcome        *dynamicSecretRetainedEvent
 	sequences           map[uint64]struct{}
 }
 
 type dynamicSecretLifecycleOperation struct {
-	source         events.Event
+	source         dynamicSecretRetainedEvent
 	epoch          string
 	requestBinding string
 	action         string
 	leaseID        string
-	completed      *events.Event
+	completed      *dynamicSecretRetainedEvent
 	sequences      map[uint64]struct{}
 }
 
@@ -169,6 +192,9 @@ func ValidateRetainedDynamicSecretRevocationSource(ctx context.Context, log *eve
 // rebuild verifies its preceding command and excludes erased registrations.
 func FindLegacyDynamicSecretIssuedSource(ctx context.Context, log *events.Log, tenantID, leaseID string) (events.Event, bool, error) {
 	authority := newDynamicSecretLifecycleAuthority()
+	// The classifier keeps no payloads, so the issued events it accepted are
+	// held here, for this one lease.
+	accepted := map[string]events.Event{}
 	types := []string{EventTenantRegistered, EventTenantOffboarded, EventDynamicSecretLeasePending, EventDynamicSecretLeaseIssued}
 	err := log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := projectionHistoryHead(readCtx, log)
@@ -180,7 +206,10 @@ func FindLegacyDynamicSecretIssuedSource(ctx context.Context, log *events.Log, t
 			if err != nil || !match {
 				return err
 			}
-			_, err = authority.observe(event)
+			skip, err := authority.observe(event)
+			if err == nil && !skip && event.Type == EventDynamicSecretLeaseIssued {
+				accepted[event.ID] = event
+			}
 			return err
 		})
 	})
@@ -189,11 +218,14 @@ func FindLegacyDynamicSecretIssuedSource(ctx context.Context, log *events.Log, t
 	}
 	lifecycle := authority.lifecycles[tenantID]
 	lease := lifecycle.leases[leaseID]
-	if !lifecycle.registered || lifecycle.offboarded || lease == nil || lease.issued == nil ||
-		schemaVersionOf(*lease.issued) != events.DefaultSchemaVersion {
+	if !lifecycle.registered || lifecycle.offboarded || lease == nil || lease.issued == nil {
 		return events.Event{}, false, nil
 	}
-	return *lease.issued, true, nil
+	issued, ok := accepted[lease.issued.ID]
+	if !ok || !lease.issued.sameContent(issued) || schemaVersionOf(issued) != events.DefaultSchemaVersion {
+		return events.Event{}, false, nil
+	}
+	return issued, true, nil
 }
 
 func dynamicSecretLifecycleEventForLease(event events.Event, leaseID string) (bool, error) {
@@ -339,13 +371,13 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			return true, nil
 		}
 		if prior := lifecycle.leases[payload.ID]; prior != nil {
-			if !sameDynamicSecretLifecycleEnvelope(prior.source, event, true) {
+			if !prior.source.sameContent(event) {
 				return false, fmt.Errorf("%w: dynamic-secret lease %s has conflicting pending sources", store.ErrIdempotencyConflict, payload.ID)
 			}
 			return true, nil
 		}
 		lifecycle.leases[payload.ID] = &dynamicSecretLifecycleLease{
-			source: event, epoch: payload.TenantEpoch,
+			source: retainDynamicSecretEvent(event), epoch: payload.TenantEpoch,
 			idempotencyKey: payload.IdempotencyKey, requestBinding: payload.RequestBinding,
 			provider: payload.Provider, role: payload.Role,
 			expiresAt: payload.ExpiresAt, hardExpiresAt: payload.HardExpiresAt,
@@ -495,11 +527,7 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			return false, fmt.Errorf("%w: dynamic-secret retry has no failed provider removal predecessor", store.ErrIdempotencyConflict)
 		}
 		if source.PreviousAttempt != "" {
-			var previous DynamicSecretLeaseFailure
-			if err := decode(*failed, &previous); err != nil {
-				return false, err
-			}
-			attempt := previous.AttemptID
+			attempt := failed.attempt
 			if attempt == "" {
 				attempt = store.DynamicSecretInitialRevokeAttempt
 			}
@@ -507,8 +535,9 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 				return false, fmt.Errorf("%w: dynamic-secret retry names another failed attempt", store.ErrIdempotencyConflict)
 			}
 		}
-		copyEvent := event
-		lease.retryRequested = &copyEvent
+		retry := retainDynamicSecretEvent(event)
+		retry.attempt = source.OperationID
+		lease.retryRequested = &retry
 		lease.retryOutcome = nil
 		lease.sequences[event.Sequence] = struct{}{}
 		return false, nil
@@ -535,7 +564,7 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			if !dynamicSecretRetryOutcomeMatches(lease, payload.AttemptID) || lease.revocationCompleted != nil {
 				return false, fmt.Errorf("%w: dynamic-secret retry completion does not match its pending request", store.ErrIdempotencyConflict)
 			}
-			copyEvent := event
+			copyEvent := retainDynamicSecretEvent(event)
 			lease.retryOutcome = &copyEvent
 			lease.revocationCompleted = &copyEvent
 			lease.sequences[event.Sequence] = struct{}{}
@@ -568,7 +597,8 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			if !dynamicSecretRetryOutcomeMatches(lease, payload.AttemptID) || lease.revocationCompleted != nil {
 				return false, fmt.Errorf("%w: dynamic-secret retry failure does not match its pending request", store.ErrIdempotencyConflict)
 			}
-			copyEvent := event
+			copyEvent := retainDynamicSecretEvent(event)
+			copyEvent.attempt = payload.AttemptID
 			lease.retryOutcome = &copyEvent
 			lease.sequences[event.Sequence] = struct{}{}
 			return false, nil
@@ -597,13 +627,13 @@ func (a *dynamicSecretLifecycleAuthority) observeTransition(
 			return false, fmt.Errorf("%w: dynamic-secret operation has no lease in its tenant lifecycle", store.ErrIdempotencyConflict)
 		}
 		if prior := lifecycle.operations[payload.OperationID]; prior != nil {
-			if !sameDynamicSecretLifecycleEnvelope(prior.source, event, true) {
+			if !prior.source.sameContent(event) {
 				return false, fmt.Errorf("%w: dynamic-secret operation %s has conflicting request sources", store.ErrIdempotencyConflict, payload.OperationID)
 			}
 			return true, nil
 		}
 		lifecycle.operations[payload.OperationID] = &dynamicSecretLifecycleOperation{
-			source: event, epoch: payload.TenantEpoch, requestBinding: payload.RequestBinding,
+			source: retainDynamicSecretEvent(event), epoch: payload.TenantEpoch, requestBinding: payload.RequestBinding,
 			action: payload.Action, leaseID: payload.LeaseID,
 			sequences: map[uint64]struct{}{event.Sequence: {}},
 		}
@@ -686,17 +716,17 @@ func validateDynamicSecretLifecycleIdentity(event events.Event, epoch, purpose, 
 
 func recordDynamicSecretSingleton(
 	event events.Event,
-	current **events.Event,
+	current **dynamicSecretRetainedEvent,
 	sequences map[uint64]struct{},
 	label string,
 ) (bool, error) {
 	if *current != nil {
-		if !sameDynamicSecretLifecycleEnvelope(**current, event, true) {
+		if !(*current).sameContent(event) {
 			return false, fmt.Errorf("%w: dynamic-secret %s has conflicting retained results", store.ErrIdempotencyConflict, label)
 		}
 		return true, nil
 	}
-	copyEvent := event
+	copyEvent := retainDynamicSecretEvent(event)
 	*current = &copyEvent
 	sequences[event.Sequence] = struct{}{}
 	return false, nil
@@ -706,8 +736,7 @@ func dynamicSecretRetryOutcomeMatches(lease *dynamicSecretLifecycleLease, attemp
 	if lease == nil || lease.retryRequested == nil || lease.retryOutcome != nil || attemptID == "" {
 		return false
 	}
-	request, err := DecodeDynamicSecretRevocationSource(*lease.retryRequested)
-	return err == nil && request.OperationID == attemptID
+	return lease.retryRequested.attempt == attemptID
 }
 
 func sameDynamicSecretEpoch(schema int, eventEpoch, sourceEpoch string) bool {
@@ -769,6 +798,14 @@ func isDynamicSecretTransitionEventType(eventType string) bool {
 // sameDynamicSecretLifecycleEnvelope compares for one event ID (all but the
 // sequence). Equal digests mean equal envelopes; the lifecycle authorities
 // keep it in place of the whole event (N0223, N0257).
+// lifecycleContentDigest is lifecycleEnvelopeDigest without the event ID: equal
+// for a byte-exact duplicate that an old writer appended under a second
+// random ID.
+func lifecycleContentDigest(event events.Event) string {
+	event.ID = ""
+	return lifecycleEnvelopeDigest(event)
+}
+
 func lifecycleEnvelopeDigest(event events.Event) string {
 	actor, _ := json.Marshal(event.Actor)
 	var b bytes.Buffer

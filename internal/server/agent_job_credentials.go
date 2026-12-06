@@ -51,6 +51,11 @@ func (a *agentService) RedeemJobCredential(ctx context.Context, req *transport.R
 	if req == nil || req.JobID <= 0 || req.Attempt <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id and attempt are required")
 	}
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.RedeemJobCredentialRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
+	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
 	now := time.Now().UTC()
 

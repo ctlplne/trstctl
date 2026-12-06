@@ -107,7 +107,8 @@ func (d *issuanceDispatcher) verifyHostKeyAttestation(ctx context.Context, tenan
 	for _, root := range policy.AttestationRootsPEM {
 		roots = append(roots, []byte(root))
 	}
-	binding, err := deviceattest.HostKeyBinding(jobID, csrDER)
+	// The agent binds its attestation to the job ID it was given (M0067).
+	binding, err := deviceattest.HostKeyBinding(agentWireJobID(tenantID, jobID), csrDER)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "the renewal CSR cannot be bound for attestation: %v", err)
 	}

@@ -135,6 +135,11 @@ func (a *agentService) UploadSessionRecording(ctx context.Context, req *transpor
 	if req == nil || req.JobID <= 0 || req.Attempt <= 0 || req.Seq < 0 || len(req.Chunk) > recordingMaxChunk {
 		return nil, status.Error(codes.InvalidArgument, "job_id, attempt, seq and a chunk of at most 1 MiB are required")
 	}
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.UploadSessionRecordingRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
+	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
 	job, held, err := a.store.GetGatewayJobForRecording(ctx, info.TenantID, agentID, req.JobID, req.Attempt, relay.KindAccessGatewayADDesktopSession, relay.KindAccessGatewayDesktopSession, relay.KindAccessGatewaySession, relay.KindAccessGatewayRulesSession, relay.KindAccessGatewaySSHRulesSession, relay.KindAccessGatewayMySQLRulesSession, relay.KindAccessGatewayRedisRulesSession, relay.KindAccessGatewayMongoRulesSession, relay.KindAccessGatewayClickHouseRulesSession, relay.KindAccessGatewayNetDeviceSession, relay.KindAccessGatewayNetDeviceRulesSession, relay.KindAccessGatewayWebSession)
 	if err != nil {

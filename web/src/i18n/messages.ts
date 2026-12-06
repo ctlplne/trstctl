@@ -1139,6 +1139,14 @@ export const messages = {
     defaultMessage: "Sign-out method",
     description: "Web sign-in editor field: the HTTP method the sign-out page is called with (C0244).",
   },
+  "admin.access.folders.webSignIn.signOutMethodGet": {
+    defaultMessage: "GET",
+    description: "Web sign-in editor option: call the sign-out page with an HTTP GET request (C0244).",
+  },
+  "admin.access.folders.webSignIn.signOutMethodPost": {
+    defaultMessage: "POST",
+    description: "Web sign-in editor option: call the sign-out page with an HTTP POST request (C0244).",
+  },
   "admin.access.folders.webSignIn.headerName": { defaultMessage: "Header", description: "Web sign-in editor field (A273)." },
   "admin.access.folders.webSignIn.headerPrefix": {
     defaultMessage: "Header prefix",

@@ -41,7 +41,7 @@ func testServedLateAgentReceipt(t *testing.T, outcome string) {
 	}
 	first := claim()
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE outbox SET claim_expires_at=$3 WHERE tenant_id=$1 AND id=$2`, h.tenant, first.JobID, time.Now().Add(-time.Minute))
+		_, err := tx.Exec(ctx, `UPDATE outbox SET claim_expires_at=$3 WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, first.JobID), time.Now().Add(-time.Minute))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func testServedLateAgentReceipt(t *testing.T, outcome string) {
 		t.Helper()
 		var value string
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT to_jsonb(o)::text FROM outbox o WHERE tenant_id=$1 AND id=$2`, h.tenant, first.JobID).Scan(&value)
+			return tx.QueryRow(ctx, `SELECT to_jsonb(o)::text FROM outbox o WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, first.JobID)).Scan(&value)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func testServedLateAgentReceipt(t *testing.T, outcome string) {
 		t.Helper()
 		var value string
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT to_jsonb(r)::text FROM agent_job_receipts r WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified'`, h.tenant, first.JobID, first.Attempt).Scan(&value)
+			return tx.QueryRow(ctx, `SELECT to_jsonb(r)::text FROM agent_job_receipts r WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified'`, h.tenant, agentJobRow(h.tenant, first.JobID), first.Attempt).Scan(&value)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func testServedLateAgentReceipt(t *testing.T, outcome string) {
 		if err := json.Unmarshal(e.Data, &record); err != nil {
 			return err
 		}
-		if record.JobID != first.JobID || record.Attempt != first.Attempt || record.Outcome != outcome || record.CurrentState == nil || *record.CurrentState || record.Statement == "" || record.Signature == "" || record.SignerFingerprint == "" {
+		if record.JobID != agentJobRow(h.tenant, first.JobID) || record.Attempt != first.Attempt || record.Outcome != outcome || record.CurrentState == nil || *record.CurrentState || record.Statement == "" || record.Signature == "" || record.SignerFingerprint == "" {
 			t.Error("late completion audit lost its original binding, signed proof, or observation-only status")
 		}
 		audited++

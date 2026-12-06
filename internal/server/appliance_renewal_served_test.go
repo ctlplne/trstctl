@@ -209,7 +209,7 @@ func TestServedReclaimedApplianceJobGetsItsSignedCertificateBack(t *testing.T) {
 	// The first attempt imported the certificate, then lost its lease.
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE outbox SET claim_expires_at=now()-interval '1 second', agent_next_attempt_at=now()-interval '1 second'
-			WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew'`, h.tenant, first.JobID)
+			WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew'`, h.tenant, agentJobRow(h.tenant, first.JobID))
 		return err
 	}); err != nil {
 		t.Fatal(err)

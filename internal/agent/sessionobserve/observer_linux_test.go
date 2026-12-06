@@ -106,7 +106,8 @@ func TestSessionObserverReadsStockTLSSessionsX5(t *testing.T) {
 	}
 	time.Sleep(3 * time.Second) // the reader drains and handshakes settle
 	stats := asm.Stats()
-	stats.RingDrops = o.RingDrops()
+	o.Fill(&stats)
+	exitCleanup := o.ThreadExitCleanup()
 	if err := o.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestSessionObserverReadsStockTLSSessionsX5(t *testing.T) {
 		}
 	}
 	report, err := json.MarshalIndent(map[string]any{
-		"libraries": libs, "sessions": mine, "stats": stats, "events_tapped": len(taps),
+		"libraries": libs, "sessions": mine, "stats": stats, "events_tapped": len(taps), "thread_exit_cleanup": exitCleanup,
 		"bpf_handles": map[string]int{"before": baseline, "attached": attached, "after_close": detached},
 	}, "", "  ")
 	if err != nil {
@@ -211,7 +212,18 @@ func TestSessionObserverReadsStockTLSSessionsX5(t *testing.T) {
 	if attached <= baseline || detached != baseline {
 		t.Errorf("BPF handles: %d before, %d attached, %d after Close; want the probes gone after Close", baseline, attached, detached)
 	}
-	if stats.RingDrops != 0 || stats.Gaps != 0 {
+	if stats.Lost() != 0 || stats.IdentityChanged != 0 {
 		t.Errorf("the proof lost events: %+v", stats)
+	}
+	// C0272: each session says who ran the process and in which cgroup, read
+	// in the kernel when the event was made.
+	me := uint32(os.Getuid()) // #nosec G115 -- a user ID fits in 32 bits on Linux (CWE-190)
+	for _, s := range mine {
+		if s.Cgroup == 0 || s.UID != me {
+			t.Errorf("session of %s: uid %d (want %d), cgroup %d (want the kernel's cgroup ID)", s.Executable, s.UID, me, s.Cgroup)
+		}
+	}
+	if !exitCleanup {
+		t.Log("this kernel has no sched_process_exit tracepoint to attach: a thread's probe state leaves by eviction")
 	}
 }

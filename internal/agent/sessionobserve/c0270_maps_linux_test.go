@@ -17,7 +17,7 @@ func TestC0270PerThreadMapsAreLRU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"windows", "reads", "writes"} {
+	for _, name := range []string{"windows", "reads", "writes", "budgets"} {
 		if got := spec.Maps[name].Type; got != ebpf.LRUHash {
 			t.Errorf("%s map type = %v, want LRUHash", name, got)
 		}

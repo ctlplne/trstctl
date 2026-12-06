@@ -129,14 +129,16 @@ func TestServedGatewayAWSConsoleHandoffA263(t *testing.T) {
 		t.Fatalf("full-recording console refusal = %d %s", status, body)
 	}
 
-	command := regexp.MustCompile(`Open http://127\.0\.0\.1:(\d+)/ in your browser`)
-	out, stop := f.connect(session.ID, session.Gateway.Ticket, command.MatchString)
+	// The tunnel is served on its own .localhost name and admits only a
+	// client carrying the tunnel cookie from the printed URL (C0237).
+	out, stop := f.connect(session.ID, session.Gateway.Ticket, a273OpenLine.MatchString)
 	defer stop()
-	local := "127.0.0.1:" + command.FindStringSubmatch(out)[1]
+	opened := a273OpenLine.FindStringSubmatch(out)
+	local, tunnelCookie := opened[1], "Cookie: trstctl_tunnel="+opened[2]
 	home := t.TempDir()
 	curl := func(destination string, input []byte, headers ...string) (int, []byte) {
 		t.Helper()
-		args := []string{"-sS", "--write-out", "\n%{http_code}", destination}
+		args := []string{"-sS", "--write-out", "\n%{http_code}", "-H", tunnelCookie, destination}
 		if input != nil {
 			args = append(args, "--data-binary", "@-", "-H", "Content-Type: application/x-www-form-urlencoded; charset=UTF-8")
 		}
@@ -245,7 +247,7 @@ func TestServedGatewayAWSConsoleHandoffA263(t *testing.T) {
 	}
 	defer func() { _ = peer.Close() }()
 	_ = peer.SetDeadline(time.Now().Add(20 * time.Second))
-	if _, err := io.WriteString(peer, "GET / HTTP/1.1\r\nHost: "+local+"\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(peer, "GET / HTTP/1.1\r\nHost: "+local+"\r\n"+tunnelCookie+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	reply := bufio.NewReader(peer)

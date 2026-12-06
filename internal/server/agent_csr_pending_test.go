@@ -110,13 +110,13 @@ func TestServedAgentCSRPendingKeepsExactRequestRecoverable(t *testing.T) {
 	if response != nil || pendingErr == nil || upstream.calls.Load() != 0 {
 		t.Fatal("unstarted external worker produced a certificate or provider call")
 	}
-	issueKey := fmt.Sprintf("agentcsr:%d:0:%s:external-ca:%s", job.JobID, crypto.SHA256Hex(key.CSRDER)[:16], authority)
+	issueKey := fmt.Sprintf("agentcsr:%d:0:%s:external-ca:%s", agentJobRow(h.tenant, job.JobID), crypto.SHA256Hex(key.CSRDER)[:16], authority)
 	intentID := externalCAIntentOutboxID(t, h.servedHarness, issueKey)
 	queued, err := h.srv.outbox.Get(ctx, h.tenant, intentID)
 	if err != nil || queued.Status != "pending" || queued.Attempts != 0 {
 		t.Fatalf("pending request lost its durable queue intent: status=%s attempts=%d err=%v", queued.Status, queued.Attempts, err)
 	}
-	if _, held, err := h.store.GetAgentJobForRedemption(ctx, h.tenant, agentRowID(h.tenant, h.agent), job.JobID, time.Now().UTC()); err != nil || !held {
+	if _, held, err := h.store.GetAgentJobForRedemption(ctx, h.tenant, agentRowID(h.tenant, h.agent), agentJobRow(h.tenant, job.JobID), time.Now().UTC()); err != nil || !held {
 		t.Fatalf("claim was lost before the pending response: held=%t err=%v", held, err)
 	}
 	startServedExternalCADispatcher(t, h.servedHarness)

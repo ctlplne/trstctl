@@ -10,6 +10,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // A122: a rollback to a predecessor whose key the appliance generated names
@@ -58,8 +59,8 @@ func TestRollbackToAnApplianceGeneratedPredecessorNamesItsKeyObject(t *testing.T
 		}
 		return command.PredecessorKeyObject, nil
 	}
-	if object, err := queuedKeyObject("appliance-leaf"); err != nil || object != connector.ApplianceKeyObjectName(targetID, 41) {
-		t.Fatalf("appliance predecessor key object = %q, %v; want %q", object, err, connector.ApplianceKeyObjectName(targetID, 41))
+	if object, err := queuedKeyObject("appliance-leaf"); err != nil || object != connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantA, tenantview.OutboxID, 41)) {
+		t.Fatalf("appliance predecessor key object = %q, %v; want %q", object, err, connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantA, tenantview.OutboxID, 41)))
 	}
 	if object, err := queuedKeyObject("deployed-leaf"); err != nil || object != "" {
 		t.Fatalf("deploy-installed predecessor key object = %q, %v; want none", object, err)

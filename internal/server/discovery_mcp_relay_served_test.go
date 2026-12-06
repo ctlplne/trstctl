@@ -75,12 +75,12 @@ func TestServedRelayClosesAnInvalidMCPReportWithItsTarget(t *testing.T) {
 	var jobStatus string
 	var retainedReceipts int
 	if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(t.Context(), `SELECT status FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, job.JobID).Scan(&jobStatus); err != nil {
+		if err := tx.QueryRow(t.Context(), `SELECT status FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&jobStatus); err != nil {
 			return err
 		}
 		return tx.QueryRow(t.Context(),
 			`SELECT count(*) FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified' AND signature<>''`,
-			h.tenant, job.JobID, job.Attempt).Scan(&retainedReceipts)
+			h.tenant, agentJobRow(h.tenant, job.JobID), job.Attempt).Scan(&retainedReceipts)
 	}); err != nil || jobStatus != "failed" || retainedReceipts != 1 {
 		t.Fatalf("invalid report claim was not terminal with its signed receipt: status=%q receipts=%d err=%v", jobStatus, retainedReceipts, err)
 	}

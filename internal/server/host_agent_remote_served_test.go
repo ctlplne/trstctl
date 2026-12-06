@@ -789,7 +789,7 @@ func TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32(t *testi
 	for _, field := range []string{
 		"tenant=" + h.tenant,
 		"agent=" + h.agent,
-		fmt.Sprintf("job=%d", rollbackJobID),
+		fmt.Sprintf("job=%d", agentWireJobID(h.tenant, rollbackJobID)),
 		// Automatic and manual rollback intentionally reuse one durable job.
 		// The manual execution is claim generation two, proving a signed
 		// attempt-one receipt cannot be replayed after the row is re-armed.
@@ -862,7 +862,7 @@ func executedReceiptForRoleHarness(t *testing.T, h *roleHarness, jobID int64) (s
 			return nil
 		}
 		storedID, ok := payload["job_id"].(float64)
-		if !ok || int64(storedID) != jobID {
+		if !ok || int64(storedID) != agentJobRow(h.tenant, jobID) {
 			return nil
 		}
 		statement, _ = payload["receipt_statement"].(string)

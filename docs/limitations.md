@@ -1647,7 +1647,8 @@ never live in the API process. What you can do end to end against the running bi
   Track B qualification. It reads OpenSSL 3 linked dynamically: GnuTLS, NSS, BoringSSL,
   Go's crypto/tls and statically linked OpenSSL are what comes next, as is finding a
   container image's own copy of the library without naming its path. It needs Linux
-  5.17 or later, BPF privileges and the host PID namespace; a peer certificate is read
+  5.17 or later with kernel type information (BTF), BPF privileges and the host PID
+  namespace; a peer certificate is read
   only when the handshake runs inside SSL_do_handshake, SSL_connect, SSL_accept or an
   SSL read or write, and a record header split across reads ends that direction's
   reading (counted as a drop).
@@ -10814,12 +10815,23 @@ Tenants on one deployment share one event stream and one outbox table. A positio
 REST responses show each tenant its own keyed scrambling of these numbers, so they carry no count or order. The underlying numbers are still readable in these places:
 
 - Audit event payloads (`/api/v1/audit/events`, exports and archives) record outbox row IDs and stream positions as written. The audit chain hashes those payloads, so they are not rewritten on read.
-- Agent-signed receipt statements name the job by its outbox row ID, and agents receive that ID as the job ID.
 - Signed CA retirement, refusal and dependent-release records name a stream position.
 - A few free-text details ("completed job N") repeat the job ID.
 
-A deployment with one tenant is not affected. Holding `audit:read` or running an enrolled agent is what it takes to read them.
+Agents are given, sign and send back the same scrambled job ID the API shows, never the row ID.
+
+A deployment with one tenant is not affected. Holding `audit:read` is what it takes to read them.
 
 ## Memory kept for offboard erasure of secret work
 
 The projection worker remembers, for every secret-sync job and dynamic-secret lease in the retained event history, a small fixed record: its IDs, sequence numbers and a digest. It needs them to refuse a late or repeated event that belongs to a tenant registration that was since offboarded. Secret payloads are not kept. The records are not pruned while the history is retained, so worker memory grows by roughly a few hundred bytes per job or lease, and start-up reads the retained history to rebuild them. Event retention bounds both.
+
+## Embedded event store: admin commands need the service stopped
+
+With `nats.mode: embedded` the event store has one writer. An admin command
+that opens the event log (`trstctl token create`, backup and restore commands)
+is refused while the control plane runs, with a message that says so. Stop the
+service, run the command, and start it again; or create tokens through the API;
+or use an external event store, where the commands run beside the service.
+There is no path yet for an admin command to write through the running
+service's embedded broker.

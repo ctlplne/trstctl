@@ -50,7 +50,7 @@ func TestHostRotationResultRecordsTheReportedOutcome(t *testing.T) {
 				}
 				var retryAt time.Time
 				if err := f.h.store.WithTenant(t.Context(), f.h.tenant, func(tx pgx.Tx) error {
-					return tx.QueryRow(t.Context(), `SELECT agent_next_attempt_at FROM outbox WHERE tenant_id=$1 AND id=$2`, f.h.tenant, f.job.JobID).Scan(&retryAt)
+					return tx.QueryRow(t.Context(), `SELECT agent_next_attempt_at FROM outbox WHERE tenant_id=$1 AND id=$2`, f.h.tenant, f.jobRow()).Scan(&retryAt)
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -89,7 +89,7 @@ func TestHostRotationResultRecordsTheReportedOutcome(t *testing.T) {
 				t.Fatalf("terminal run=%+v, want %s with exact successor/predecessor", run, want)
 			}
 			// Replaying/recovering cannot append another immutable outcome.
-			if err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.job.JobID); err != nil {
+			if err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.jobRow()); err != nil {
 				t.Fatal(err)
 			}
 			if got := eventCount(t, f.h.log, f.h.tenant, projections.EventLifecycleRotationRecorded); got != before+1 {
@@ -121,7 +121,7 @@ func TestHostRotationRecoversAfterRetirementBeforeProjection(t *testing.T) {
 	if err == nil {
 		t.Fatalf("injected projection failure was hidden: %+v", result)
 	}
-	job, err := f.h.store.GetHostRotationJob(t.Context(), f.h.tenant, f.job.JobID)
+	job, err := f.h.store.GetHostRotationJob(t.Context(), f.h.tenant, f.jobRow())
 	if err != nil || job.Status != "delivered" || job.CompletedAt == nil {
 		t.Fatalf("claim was not retired before result projection: %+v %v", job, err)
 	}
@@ -133,7 +133,7 @@ func TestHostRotationRecoversAfterRetirementBeforeProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.h.store.GetHostRotationJob(t.Context(), f.h.tenant, f.job.JobID); err != nil {
+	if _, err := f.h.store.GetHostRotationJob(t.Context(), f.h.tenant, f.jobRow()); err != nil {
 		t.Fatalf("GC erased pending rotation recovery (swept %d): %v", swept, err)
 	}
 	time.Sleep(150 * time.Millisecond) // Cross the real broker duplicate window without changing the host clock.
@@ -161,7 +161,7 @@ func TestHostRotationRecoversAfterRetirementBeforeProjection(t *testing.T) {
 
 func TestHostRotationDoesNotCompleteWhenClaimRetirementFails(t *testing.T) {
 	f := newHostRotationResultFixture(t)
-	stop := rejectHostRotationUpdate(t, f.h.store, "outbox", fmt.Sprintf("NEW.id = %d AND NEW.status = 'delivered'", f.job.JobID))
+	stop := rejectHostRotationUpdate(t, f.h.store, "outbox", fmt.Sprintf("NEW.id = %d AND NEW.status = 'delivered'", f.jobRow()))
 	req := f.report(t, transport.JobOutcomeVerified)
 	if result, err := f.h.client.ReportJobResult(t.Context(), req); err == nil {
 		t.Fatalf("injected retirement failure hidden: %+v", result)
@@ -182,11 +182,11 @@ func TestHostRotationDoesNotCompleteWhenClaimRetirementFails(t *testing.T) {
 
 func TestHostRotationRejectsUnrelatedTenantAndRetirementGeneration(t *testing.T) {
 	f := newHostRotationResultFixture(t)
-	if err := f.receiver().recordHostRotationResult(t.Context(), "22222222-2222-4222-8222-222222222222", f.job.JobID); err == nil {
+	if err := f.receiver().recordHostRotationResult(t.Context(), "22222222-2222-4222-8222-222222222222", f.jobRow()); err == nil {
 		t.Fatal("cross-tenant job result was read")
 	}
 	id := f.h.identity.Identity()
-	ok, err := f.h.store.FailAgentJobTerminally(t.Context(), f.h.tenant, agentRowID(f.h.tenant, id.CommonName()), f.job.JobID, f.job.Attempt+1, "wrong generation", time.Now())
+	ok, err := f.h.store.FailAgentJobTerminally(t.Context(), f.h.tenant, agentRowID(f.h.tenant, id.CommonName()), f.jobRow(), f.job.Attempt+1, "wrong generation", time.Now())
 	if err != nil || ok {
 		t.Fatalf("wrong attempt retired current claim: %v %v", ok, err)
 	}
@@ -212,7 +212,7 @@ func TestHostRotationReceiptLookupResumesAcrossBoundedPasses(t *testing.T) {
 	if f.run(t).Status != "running" {
 		t.Fatal("bounded lookup falsely claimed completion")
 	}
-	lookup, err := f.h.store.HostRotationLookup(t.Context(), f.h.tenant, f.job.JobID, f.job.Attempt)
+	lookup, err := f.h.store.HostRotationLookup(t.Context(), f.h.tenant, f.jobRow(), f.job.Attempt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +230,11 @@ func TestHostRotationReceiptLookupResumesAcrossBoundedPasses(t *testing.T) {
 	}
 	for pass := 0; pass < 5 && f.run(t).Status == "running"; pass++ {
 		// Recreate the receiver to prove progress lives in PostgreSQL, not memory.
-		err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.job.JobID)
+		err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.jobRow())
 		if err != nil && !errors.Is(err, errHostRotationLookupPending) {
 			t.Fatal(err)
 		}
-		next, err := f.h.store.HostRotationLookup(t.Context(), f.h.tenant, f.job.JobID, f.job.Attempt)
+		next, err := f.h.store.HostRotationLookup(t.Context(), f.h.tenant, f.jobRow(), f.job.Attempt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -251,11 +251,11 @@ func TestHostRotationReceiptLookupResumesAcrossBoundedPasses(t *testing.T) {
 	before := eventCount(t, f.h.log, f.h.tenant, projections.EventLifecycleRotationRecorded)
 	lookup.Generation = "retired-generation"
 	lookup.Next = 1 << 62
-	if err := f.h.store.SaveHostRotationLookup(t.Context(), f.h.tenant, f.job.JobID, f.job.Attempt, lookup); err != nil {
+	if err := f.h.store.SaveHostRotationLookup(t.Context(), f.h.tenant, f.jobRow(), f.job.Attempt, lookup); err != nil {
 		t.Fatal(err)
 	}
 	for pass := 0; pass < 5; pass++ {
-		err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.job.JobID)
+		err := f.receiver().recordHostRotationResult(t.Context(), f.h.tenant, f.jobRow())
 		if err == nil {
 			break
 		}
@@ -447,4 +447,9 @@ func rejectHostRotationUpdate(t *testing.T, s *store.Store, table, condition str
 
 func (f *hostRotationResultFixture) receiver() *agentService {
 	return &agentService{store: f.h.store, log: f.h.log, orch: f.h.srv.orch}
+}
+
+// jobRow is the outbox row behind the claimed job; the agent holds its wire ID.
+func (f *hostRotationResultFixture) jobRow() int64 {
+	return agentJobRow(f.h.tenant, f.job.JobID)
 }

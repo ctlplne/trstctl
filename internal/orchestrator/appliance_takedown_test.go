@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // ISE-O1: a takedown of a certificate whose key the appliance generated
@@ -68,8 +69,8 @@ func TestTakedownOfAnApplianceKeyCertificateNamesItsKeyObjectISEO1(t *testing.T)
 		}
 		return command.KeyObject, nil
 	}
-	if object, err := queuedKeyObject(appliance, "iseo1-appliance"); err != nil || object != connector.ApplianceKeyObjectName(targetID, 61) {
-		t.Fatalf("appliance key object = %q, %v; want %q", object, err, connector.ApplianceKeyObjectName(targetID, 61))
+	if object, err := queuedKeyObject(appliance, "iseo1-appliance"); err != nil || object != connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantA, tenantview.OutboxID, 61)) {
+		t.Fatalf("appliance key object = %q, %v; want %q", object, err, connector.ApplianceKeyObjectName(targetID, tenantview.MaskID(tenantA, tenantview.OutboxID, 61)))
 	}
 	if object, err := queuedKeyObject(deployed, "iseo1-deployed"); err != nil || object != "" {
 		t.Fatalf("deploy-installed certificate key object = %q, %v; want none", object, err)

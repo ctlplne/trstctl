@@ -26,5 +26,11 @@ func Open(Libraries, *Assembler) (*Observer, error) { return nil, errUnsupported
 // RingDrops is zero.
 func (*Observer) RingDrops() uint64 { return 0 }
 
+// Fill adds nothing.
+func (*Observer) Fill(*Stats) {}
+
+// ThreadExitCleanup is false.
+func (*Observer) ThreadExitCleanup() bool { return false }
+
 // Close does nothing.
 func (*Observer) Close() error { return nil }

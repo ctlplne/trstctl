@@ -345,7 +345,7 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 			continue
 		}
 		out.Jobs = append(out.Jobs, transport.ClaimedJob{
-			JobID: job.ID, Kind: job.Destination, Payload: payload,
+			JobID: agentWireJobID(info.TenantID, job.ID), Kind: job.Destination, Payload: payload,
 			IdempotencyKey: job.IdempotencyKey, Attempt: job.ClaimAttempts,
 			LeaseExpiresUnix: job.ClaimExpiresAt.Unix(), LeaseRemainingMillis: leaseRemainingMillis(job.ClaimExpiresAt),
 			ApplianceReference: reference,
@@ -424,6 +424,11 @@ func (a *agentService) ReportJobResult(ctx context.Context, req *transport.Repor
 	}
 	if req.JobID <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id is required")
+	}
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.ReportJobResultRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
 	}
 	if err := checkFailedDetailSize(req); err != nil {
 		return nil, err
@@ -667,7 +672,11 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if err != nil {
 			return nil, status.Errorf(codes.Unavailable, "CA re-protection result could not be bound to its reviewed plan: %v", err)
 		}
-		cutover.ReceiptStatement = string(jobReceiptStatement(info, req).Canonical())
+		// The receipt is named by the job ID the agent signed, so the stored
+		// statement and its ID agree without the control plane's row ID.
+		signed := jobReceiptStatement(info, req)
+		cutover.ReceiptID = fmt.Sprintf("agent-job:%d:%d:verified", signed.JobID, req.Attempt)
+		cutover.ReceiptStatement = string(signed.Canonical())
 		cutover.ReceiptSignature = base64.StdEncoding.EncodeToString(req.Signature)
 		cutover.ReceiptSignerFingerprint = info.FingerprintSHA256
 		if err := a.orch.RecordCertificateReprotectionCutover(ctx, info.TenantID, cutover); err != nil {
@@ -1662,8 +1671,11 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 	if req.Custody != nil {
 		record = *req.Custody
 	}
+	// The agent signed the job ID it was given: the tenant-facing one. The
+	// request here carries the row ID that stands for.
+	signedJobID := agentWireJobID(info.TenantID, req.JobID)
 	return transport.JobReceiptStatement{
-		TenantID: info.TenantID, AgentCommonName: info.CommonName, JobID: req.JobID,
+		TenantID: info.TenantID, AgentCommonName: info.CommonName, JobID: signedJobID,
 		Attempt: req.Attempt, Outcome: strings.TrimSpace(req.Outcome), EvidenceDigest: req.EvidenceDigest,
 		DetailDigest: transport.DetailDigest(req.Detail), CredentialFingerprint: req.CredentialFingerprint,
 		Custody: record, AdoptedPredecessorFingerprint: strings.TrimSpace(req.AdoptedPredecessorFingerprint),

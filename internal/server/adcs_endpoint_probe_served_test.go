@@ -91,7 +91,7 @@ func TestServedADCSEndpointProbePagesAdvanceFromRetainedEvidence(t *testing.T) {
 		}
 		var verified int
 		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified' AND kind=$4 AND signature<>'' AND statement<>'' AND signer_fingerprint<>''`, h.tenant, job.JobID, job.Attempt, adcs.EndpointProbeJobKind).Scan(&verified)
+			return tx.QueryRow(ctx, `SELECT count(*) FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified' AND kind=$4 AND signature<>'' AND statement<>'' AND signer_fingerprint<>''`, h.tenant, agentJobRow(h.tenant, job.JobID), job.Attempt, adcs.EndpointProbeJobKind).Scan(&verified)
 		}); err != nil || verified != 1 {
 			t.Fatalf("durable verified signed receipt count=%d: %v", verified, err)
 		}

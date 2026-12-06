@@ -112,7 +112,7 @@ func TestV8L2CloneOfALiveHostRedeemsItsPinnedDeployKey(t *testing.T) {
 	}
 	attempt := 0
 	for _, job := range claimed.Jobs {
-		if job.JobID == jobID {
+		if job.JobID == agentWireJobID(h.tenant, jobID) {
 			attempt = job.Attempt
 		}
 	}
@@ -121,7 +121,7 @@ func TestV8L2CloneOfALiveHostRedeemsItsPinnedDeployKey(t *testing.T) {
 		return
 	}
 	t.Errorf("V8-L2: the clone claimed the victim's host-pinned deploy (job %d, required_agent_id %s)", jobID, victimID)
-	redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt})
+	redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: attempt})
 	if err != nil {
 		t.Logf("clone redemption refused: %v", err)
 		return

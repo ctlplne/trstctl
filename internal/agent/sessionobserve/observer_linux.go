@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -64,7 +65,16 @@ type Observer struct {
 	done    sync.WaitGroup
 	closeMu sync.Mutex
 	closed  bool
+	// exitCleanup is whether the thread-exit program is attached. Without it
+	// the per-thread tables still turn over (they are LRU maps), only later.
+	exitCleanup bool
 }
+
+// ThreadExitCleanup reports whether the probes forget a thread's open calls
+// the moment it exits. It is false where the kernel's tracepoints are not
+// reachable (no tracefs in the agent's container); the tables then make room
+// by dropping their least recently used entry instead.
+func (o *Observer) ThreadExitCleanup() bool { return o.exitCleanup }
 
 // Open loads the probes, attaches them to libs and starts feeding asm. It
 // needs CAP_BPF and CAP_PERFMON (or CAP_SYS_ADMIN); Close detaches every
@@ -87,6 +97,7 @@ func open(libs Libraries, asm *Assembler, tap func(Event)) (*Observer, error) {
 	}
 	o := &Observer{coll: coll, asm: asm, tap: tap, stop: make(chan struct{})}
 	asm.executable = executable
+	asm.process = process
 	layout, err := libsslLayout(libs.SSL)
 	if err != nil {
 		_ = o.Close()
@@ -128,6 +139,15 @@ func open(libs Libraries, asm *Assembler, tap func(Event)) (*Observer, error) {
 		}
 		o.links = append(o.links, l)
 	}
+	if prog := coll.Programs["thread_exit"]; prog != nil {
+		if l, err := link.Tracepoint("sched", "sched_process_exit", prog, nil); err == nil {
+			o.links = append(o.links, l)
+			o.exitCleanup = true
+		}
+	} else {
+		_ = o.Close()
+		return nil, errors.New("session observer: the probe program has no thread_exit")
+	}
 	if o.reader, err = ringbuf.NewReader(coll.Maps["events"]); err != nil {
 		_ = o.Close()
 		return nil, fmt.Errorf("session observer: open the event ring: %w", err)
@@ -138,23 +158,22 @@ func open(libs Libraries, asm *Assembler, tap func(Event)) (*Observer, error) {
 	return o, nil
 }
 
-// loadProbeSpec reads the probe object and makes its per-thread maps LRU maps.
-// The committed object declares them as plain hash maps, which a thread that
-// dies inside an SSL call leaves filled (its return probe never runs); 16384
-// such leaks would stop host-wide capture. As LRU maps the oldest entry makes
-// room, so a leak is overwritten instead of blocking new threads (C0270).
+// loadProbeSpec reads the probe object and checks that its per-thread maps are
+// LRU maps. A thread that dies inside an SSL call never reaches its return
+// probe; in a plain hash map 16384 such leftovers would stop host-wide capture
+// (C0270).
 func loadProbeSpec() (*ebpf.CollectionSpec, error) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(programObject))
 	if err != nil {
 		return nil, fmt.Errorf("session observer: read the probe program: %w", err)
 	}
-	for _, name := range []string{"windows", "reads", "writes"} {
+	for _, name := range []string{"windows", "reads", "writes", "budgets"} {
 		m := spec.Maps[name]
 		if m == nil {
 			return nil, fmt.Errorf("session observer: the probe program has no %s map", name)
 		}
-		if m.Type == ebpf.Hash {
-			m.Type = ebpf.LRUHash
+		if m.Type != ebpf.LRUHash {
+			return nil, fmt.Errorf("session observer: the probe program's %s map is a %v map, not an LRU map", name, m.Type)
 		}
 	}
 	return spec, nil
@@ -195,14 +214,20 @@ func (o *Observer) sweep() {
 	}
 }
 
-// RingDrops is how many events the probes had no ring-buffer room for.
-func (o *Observer) RingDrops() uint64 {
+// The causes the probes count a loss under (the drops map's keys).
+const (
+	dropRing   = 0
+	dropTable  = 1
+	dropBudget = 2
+)
+
+func (o *Observer) dropCount(why uint32) uint64 {
 	m := o.coll.Maps["drops"]
 	if m == nil {
 		return 0
 	}
 	var perCPU []uint64
-	if err := m.Lookup(uint32(0), &perCPU); err != nil {
+	if err := m.Lookup(why, &perCPU); err != nil {
 		return 0
 	}
 	var total uint64
@@ -210,6 +235,17 @@ func (o *Observer) RingDrops() uint64 {
 		total += n
 	}
 	return total
+}
+
+// RingDrops is how many events the probes had no ring-buffer room for.
+func (o *Observer) RingDrops() uint64 { return o.dropCount(dropRing) }
+
+// Fill adds what the probes lost to stats: events with no ring room, table
+// entries refused, and events a process sent beyond its budget.
+func (o *Observer) Fill(stats *Stats) {
+	stats.RingDrops = o.dropCount(dropRing)
+	stats.ProbeTableDrops = o.dropCount(dropTable)
+	stats.RateLimited = o.dropCount(dropBudget)
 }
 
 // Close detaches every probe and stops the reader. It is safe to call more
@@ -278,4 +314,65 @@ func executable(pid uint32) string {
 		return ""
 	}
 	return path
+}
+
+// process reads what the host says about a PID: its executable, when it
+// started, and its cgroup. The probes report host PIDs.
+func process(pid uint32) Process {
+	dir := "/proc/" + strconv.FormatUint(uint64(pid), 10)
+	p := Process{Executable: executable(pid)}
+	if raw, err := os.ReadFile(dir + "/stat"); err == nil { // #nosec G304 -- /proc/<pid>/stat of a PID the kernel reported (CWE-22)
+		p.StartTicks = statStartTicks(raw)
+	}
+	if raw, err := os.ReadFile(dir + "/cgroup"); err == nil { // #nosec G304 -- /proc/<pid>/cgroup of a PID the kernel reported (CWE-22)
+		p.CgroupPath = unifiedCgroup(raw)
+		if p.CgroupPath != "" {
+			p.CgroupID = cgroupID(filepath.Join("/sys/fs/cgroup", p.CgroupPath))
+		}
+	}
+	return p
+}
+
+// statStartTicks is field 22 of /proc/<pid>/stat: when the process started,
+// in clock ticks since boot. The command name (field 2) is in brackets and may
+// itself hold spaces and brackets, so fields are counted after its last one.
+func statStartTicks(stat []byte) uint64 {
+	i := bytes.LastIndexByte(stat, ')')
+	if i < 0 {
+		return 0
+	}
+	fields := bytes.Fields(stat[i+1:])
+	const startTime = 22 - 3 // fields[0] is field 3, the state
+	if len(fields) <= startTime {
+		return 0
+	}
+	n, err := strconv.ParseUint(string(fields[startTime]), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// unifiedCgroup is the cgroup v2 path in /proc/<pid>/cgroup: the "0::" line.
+func unifiedCgroup(raw []byte) string {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if path, ok := bytes.CutPrefix(line, []byte("0::")); ok {
+			return string(bytes.TrimSpace(path))
+		}
+	}
+	return ""
+}
+
+// cgroupID is a cgroup directory's ID: its inode number, which is what the
+// kernel gives the probes.
+func cgroupID(dir string) uint64 {
+	info, err := os.Stat(dir) // #nosec G703 -- a cgroup directory named by the kernel in /proc, under the cgroup mount (CWE-22)
+	if err != nil {
+		return 0
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	return st.Ino
 }

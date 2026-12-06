@@ -94,6 +94,11 @@ func (a *agentService) SignJobSSHKey(ctx context.Context, req *transport.SignJob
 	if req == nil || req.JobID <= 0 || req.Attempt <= 0 || len(req.PublicKey) == 0 || len(req.PublicKey) > 8<<10 {
 		return nil, status.Error(codes.InvalidArgument, "job_id, attempt and a public key are required")
 	}
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.SignJobSSHKeyRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
+	}
 	agentID := agentRowID(info.TenantID, info.CommonName)
 	job, held, err := a.store.GetAgentJobForRedemption(ctx, info.TenantID, agentID, req.JobID, time.Now().UTC())
 	if err != nil {

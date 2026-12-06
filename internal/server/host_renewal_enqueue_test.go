@@ -806,7 +806,7 @@ func TestARefusedHostReportFailsTheJobInsteadOfReofferingIt(t *testing.T) {
 	var rowStatus, lastError string
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT status, coalesce(last_error, '') FROM outbox WHERE tenant_id = $1 AND id = $2`,
-			h.tenant, job.JobID).Scan(&rowStatus, &lastError)
+			h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&rowStatus, &lastError)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -824,7 +824,7 @@ func TestARefusedHostReportFailsTheJobInsteadOfReofferingIt(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("no delivery receipt records the refused lifecycle transition for identity %s: %v", identityID, err)
 	}
-	if receiptStatus != "failed" || !strings.Contains(receiptDetail, "ownership") || !strings.Contains(receiptDetail, strconv.FormatInt(job.JobID, 10)) {
+	if receiptStatus != "failed" || !strings.Contains(receiptDetail, "ownership") || !strings.Contains(receiptDetail, strconv.FormatInt(agentJobRow(h.tenant, job.JobID), 10)) {
 		t.Fatalf("refusal receipt = %s/%s %q; want failed with the cause and the job id", receiptStatus, receiptReason, receiptDetail)
 	}
 }

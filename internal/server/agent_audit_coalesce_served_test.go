@@ -50,7 +50,7 @@ func TestOversizedRejectedReceiptKeepsBoundedJobEvidence(t *testing.T) {
 		return out, err
 	}
 	_, err := h.client.ReportJobResult(t.Context(), &transport.ReportJobResultRequest{
-		JobID: 1, Attempt: 1, Outcome: strings.Repeat("x", 5000),
+		JobID: agentWireJobID(h.tenant, 1), Attempt: 1, Outcome: strings.Repeat("x", 5000),
 	})
 	if err == nil {
 		t.Fatal("unsigned oversized receipt was accepted")

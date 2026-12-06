@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3903 annotated sites across 35 rules. Each row is
+3910 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1196,7 +1196,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:467` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (620 sites)
+### G115 — CWE-190 Integer overflow or wraparound (622 sites)
 
 | Location | Reason |
 |---|---|
@@ -1314,13 +1314,14 @@ not this file.
 | `internal/agent/relay/adcsscan_wire_test.go:258` | this fixed fixture is below MaxUint16 (CWE-190). |
 | `internal/agent/secretrender/c0266_c0267_harden_test.go:51` | a uid fits uint32 (CWE-190) |
 | `internal/agent/secretrender/c0266_c0267_harden_test.go:170` | a uid fits uint32 (CWE-190) |
-| `internal/agent/sessionobserve/session.go:85` | a signed C field read back as signed (CWE-190) |
+| `internal/agent/sessionobserve/observer_linux_test.go:220` | a user ID fits in 32 bits on Linux (CWE-190) |
+| `internal/agent/sessionobserve/session.go:92` | a signed C field read back as signed (CWE-190) |
 | `internal/agent/sessionobserve/session_test.go:15` | big-endian packing of bounded test lengths (CWE-190) |
 | `internal/agent/sessionobserve/session_test.go:16` | big-endian packing of bounded test lengths (CWE-190) |
 | `internal/agent/sessionobserve/session_test.go:19` | test vectors are under 256 bytes (CWE-190) |
 | `internal/agent/sessionobserve/session_test.go:81` | test payloads are small (CWE-190) |
 | `internal/agent/sessionobserve/session_test.go:83` | the C field is signed (CWE-190) |
-| `internal/agent/sessionobserve/session_test.go:137` | small test offsets (CWE-190) |
+| `internal/agent/sessionobserve/session_test.go:148` | small test offsets (CWE-190) |
 | `internal/agent/sshkrl/revocations_test.go:167` | test fixture strings are a few bytes, far under the uint32 bound |
 | `internal/agent/workloadapi/attest_linux.go:88` | device numbers are opaque identifiers compared for equality (CWE-190) |
 | `internal/api/application_secret_approval.go:425` | ApplicationSecretApprovalBinding just proved the version is positive (CWE-190). |
@@ -1487,6 +1488,7 @@ not this file.
 | `internal/mdm/challenge/challenge.go:90` | unix-epoch seconds round-trip; in int64 range until year 292e9 (CWE-190) |
 | `internal/mdm/challenge/dynamic.go:80` | unix-epoch seconds; in int64 range until year 292e9 (CWE-190) |
 | `internal/mdm/challenge/dynamic.go:119` | unix-epoch seconds round-trip (CWE-190) |
+| `internal/netconfine/netconfine_linux.go:225` | an errno is a small positive number (CWE-190) |
 | `internal/netconfine/netconfine_linux.go:252` | the filter is 14 instructions (CWE-190) |
 | `internal/netsec/relay_egress.go:157` | LookupPort returned 0-65535, checked above (CWE-190) |
 | `internal/objectstore/s3.go:433` | page is at most listPageSize (CWE-190) |
@@ -1891,7 +1893,7 @@ not this file.
 | `internal/server/pam_breakglass.go:182` | the one-time break-glass release the responder asked for; returned as wiped bytes, never stored (CWE-200) |
 | `internal/server/pam_desktop_served_test.go:192` | byte-backed fixture credential goes only to the encrypted secret store and private native pipe (CWE-200) |
 | `internal/server/pam_directory_health_served_test.go:75` | a test's own fixture credential, to the encrypted secret store (CWE-200) |
-| `internal/server/pam_gateway_aws_console_standin_test.go:122` | native federation protocol returns its owned issued sign-in token (CWE-200) |
+| `internal/server/pam_gateway_aws_console_standin_test.go:123` | native federation protocol returns its owned issued sign-in token (CWE-200) |
 | `internal/server/pam_gateway_azure_standin_test.go:110` | owned Graph addPassword protocol fixture; secret response bytes are wiped and held locked (CWE-200) |
 | `internal/server/pam_gateway_azure_standin_test.go:182` | owned OAuth endpoint returns issued tokens; locked storage and wipeable JSON bytes (CWE-200) |
 | `internal/server/pam_gateway_gcp_standin_test.go:186` | the owned OAuth endpoint must return its issued token; locked storage and wipeable JSON bytes (CWE-200) |
@@ -2334,7 +2336,7 @@ not this file.
 | `internal/server/pam_discovery_import_served_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_discovery_served_test.go:72` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_gateway_aws_console_served_test.go:35` | fixed local tool and already-approved fixture image (CWE-78) |
-| `internal/server/pam_gateway_aws_console_served_test.go:166` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
+| `internal/server/pam_gateway_aws_console_served_test.go:168` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:67` | pinned local fixture image, fixed script, host-owned credentials file (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:73` | fixed docker tool, test-owned container and CLI-written credentials file (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:126` | fixed local Docker tool and approved fixture image (CWE-78) |
@@ -2663,7 +2665,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (925 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (928 sites)
 
 | Location | Reason |
 |---|---|
@@ -2907,7 +2909,7 @@ not this file.
 | `internal/agent/relay/host_key_tpm.go:117` | the operator's host profile names it (CWE-22) |
 | `internal/agent/relay/host_key_tpm.go:151` | the operator's host profile names it (CWE-22) |
 | `internal/agent/relay/host_pqc_predecessor_test.go:47` | test-owned directory (CWE-22) |
-| `internal/agent/relay/host_renew_pending.go:144` | validated agent-local state directory |
+| `internal/agent/relay/host_renew_pending.go:145` | validated agent-local state directory |
 | `internal/agent/relay/host_renew_pending_replay_test.go:52` | test-owned directory |
 | `internal/agent/relay/hostexec.go:160` | operator-supplied profile path, read at their instruction (CWE-22) |
 | `internal/agent/relay/hostexec.go:183` | operator-supplied profile path, read at their instruction (CWE-22) |
@@ -2994,9 +2996,11 @@ not this file.
 | `internal/agent/secretrender/service_reload_windows_test.go:36` | the owning test's marker file, passed by that test (CWE-22) |
 | `internal/agent/secretrender/service_reload_windows_test.go:134` | the test's own temp file (CWE-22) |
 | `internal/agent/secretrender/service_reload_windows_test.go:138` | the test's own temp file (CWE-22) |
-| `internal/agent/sessionobserve/objects_test.go:46` | the committed probe objects beside the test (CWE-22) |
+| `internal/agent/sessionobserve/objects_test.go:48` | the committed probe objects beside the test (CWE-22) |
+| `internal/agent/sessionobserve/observer_linux.go:324` | /proc/<pid>/stat of a PID the kernel reported (CWE-22) |
+| `internal/agent/sessionobserve/observer_linux.go:327` | /proc/<pid>/cgroup of a PID the kernel reported (CWE-22) |
 | `internal/agent/sessionobserve/observer_linux_test.go:40` | the proof traffic's own output (CWE-22) |
-| `internal/agent/sessionobserve/observer_linux_test.go:175` | the proof traffic's own output (CWE-22) |
+| `internal/agent/sessionobserve/observer_linux_test.go:176` | the proof traffic's own output (CWE-22) |
 | `internal/agent/sshdiscovery/sshdiscovery_bounds_unix_test.go:48` | test-owned FIFO fixture opened only to unblock a failed regression |
 | `internal/agent/sshdiscovery/sshdiscovery_bounds_unix_test.go:59` | test fixture in an owned temp directory |
 | `internal/agent/sshdiscovery/sshdtrust_test.go:21` | committed test fixture |
@@ -3184,6 +3188,7 @@ not this file.
 | `internal/eventprotect/verification_keys_file.go:52` | Operator-pinned absolute public trust path is canonicalized outside managed restore roots; only a bounded regular file is read. |
 | `internal/events/protect_schema005_guard_test.go:138` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/events/protect_schema005_guard_test.go:157` | fixed repository source anchor, not caller input (CWE-22) |
+| `internal/events/store_dir_lock.go:44` | the operator-configured store directory plus a fixed name. |
 | `internal/featureparity/catalog.go:94` | fixed repo-relative catalog path read by tools and tests (CWE-22) |
 | `internal/featureparity/feature_facet_coverage_test.go:110` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/featureparity/feature_facet_coverage_test.go:114` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3274,7 +3279,7 @@ not this file.
 | `internal/server/agent_roles_served_test.go:544` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_roles_served_test.go:548` | path is a t.TempDir fixture (CWE-22). |
 | `internal/server/agent_workload_api_darwin_path_test.go:51` | test reads the binary it just built (CWE-22) |
-| `internal/server/agentchannel.go:156` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
+| `internal/server/agentchannel.go:162` | operator-configured agent CA certificate path from this server's own config (CWE-22) |
 | `internal/server/audit_archive_download_served_test.go:186` | the test's own archive (CWE-22) |
 | `internal/server/audit_feed_index_template_lab_test.go:50` | the repository's own shipped content (CWE-22) |
 | `internal/server/audit_feed_lab_p5_test.go:35` | the runner's lab CA (CWE-22) |
@@ -3845,7 +3850,7 @@ not this file.
 | `internal/crypto/x509_property_test.go:196` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/discovery/adcs/membership_paths_test.go:48` | deterministic property-test permutations, never a cryptographic choice (CWE-330). |
 | `internal/discovery/cloudsecret/generic_entropy_test.go:18` | a seeded fixture generator: reproducible test data, not a secret (CWE-338) |
-| `internal/events/events.go:749` | retry backoff jitter, not a security decision (CWE-338) |
+| `internal/events/events.go:756` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/orchestrator/outbox.go:505` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/protocols/acme/property_test.go:90` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/acme/property_test.go:144` | deterministic property-test stream, not security randomness (CWE-338) |
@@ -3952,7 +3957,7 @@ not this file.
 | `internal/server/pam_command_mongo_served_test.go:71` | stock Mongo shell against this test's owned tunnel (CWE-78) |
 | `internal/server/pam_command_mysql_served_test.go:66` | stock client against this test's owned tunnel (CWE-78) |
 | `internal/server/pam_command_redis_served_test.go:58` | stock Redis client against this test's owned tunnel (CWE-78) |
-| `internal/server/pam_gateway_aws_console_served_test.go:166` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
+| `internal/server/pam_gateway_aws_console_served_test.go:168` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:67` | pinned local fixture image, fixed script, host-owned credentials file (CWE-78) |
 | `internal/server/pam_gateway_azure_served_test.go:89` | stock curl uses only the test-owned credential-free gateway tunnel (CWE-78) |
 | `internal/server/pam_gateway_clickhouse_served_test.go:143` | the stock curl against the test's own tunnel (CWE-78) |
@@ -3986,7 +3991,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1439` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:991` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (192 sites)
+### G703 — CWE-22 Path traversal (taint) (193 sites)
 
 | Location | Reason |
 |---|---|
@@ -4008,13 +4013,14 @@ not this file.
 | `internal/agent/discovery/keystore_multikey_test.go:23` | the test writes its fixture into its own t.TempDir() (CWE-22) |
 | `internal/agent/observe/capture_linux_test.go:65` | the lab runner names the report path in the test environment, never a request (CWE-22) |
 | `internal/agent/observe/capture_linux_test.go:146` | the lab runner names the report path in the test environment, never a request (CWE-22) |
-| `internal/agent/relay/host_renew_pending.go:164` | both paths are agent-owned fixed state paths |
-| `internal/agent/relay/host_renew_pending.go:224` | derived agent-owned state path |
-| `internal/agent/relay/host_renew_pending.go:255` | derived agent-owned state path |
+| `internal/agent/relay/host_renew_pending.go:165` | both paths are agent-owned fixed state paths |
+| `internal/agent/relay/host_renew_pending.go:225` | derived agent-owned state path |
+| `internal/agent/relay/host_renew_pending.go:256` | derived agent-owned state path |
 | `internal/agent/relay/host_renew_pending.go:288` | derived agent-owned state path |
 | `internal/agent/relay/hostrollback.go:939` | both paths are inside the validated agent-local state directory (CWE-22) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
-| `internal/agent/sessionobserve/observer_linux_test.go:132` | the proof names its report path in the environment, never a request (CWE-22) |
+| `internal/agent/sessionobserve/observer_linux.go:369` | a cgroup directory named by the kernel in /proc, under the cgroup mount (CWE-22) |
+| `internal/agent/sessionobserve/observer_linux_test.go:133` | the proof names its report path in the environment, never a request (CWE-22) |
 | `internal/agent/sshkrl/install.go:356` | staged path is created in the bound target directory by CreateTemp |
 | `internal/agent/sshkrl/install.go:357` | target is an absolute operator path bound to sshd's effective RevokedKeys path |
 | `internal/agent/sshkrl/install.go:376` | path is a derived predecessor name inside the checked private rollback directory |
@@ -4183,7 +4189,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/sites_dump_test.go:30` | test-only maintenance dump to an operator-chosen path (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G704 — CWE-918 Server-side request forgery (taint) (57 sites)
+### G704 — CWE-918 Server-side request forgery (taint) (58 sites)
 
 | Location | Reason |
 |---|---|
@@ -4221,6 +4227,7 @@ not this file.
 | `internal/dynsecret/vcenter_sso.go:229` | the operator's configured appliance through the pinned, egress-guarded client (CWE-918) |
 | `internal/dynsecret/vcenter_sso.go:246` | same configured appliance (CWE-918) |
 | `internal/netconfine/netconfine_linux_test.go:62` | the probe dials the test's own listeners to show which the confinement lets through |
+| `internal/netconfine/netconfine_linux_test.go:75` | the test names its own socket path in the environment (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:35` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:43` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |
 | `internal/scanannotate/registry_stock_test.go:66` | the loopback stock registry the operator names in TRSTCTL_A174L2_REGISTRY for this env-gated test (CWE-918) |

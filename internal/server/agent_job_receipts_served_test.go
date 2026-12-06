@@ -190,6 +190,7 @@ func TestAnAcceptedReceiptIsStoredAndIndependentlyVerifiable(t *testing.T) {
 // the running code does not use.
 func jobEvents(t *testing.T, h *agentChannelHarness, eventType string, jobID int64) []map[string]any {
 	t.Helper()
+	jobID = agentJobRow(h.tenant, jobID) // events name the row, a claim the tenant's scrambled ID
 	var out []map[string]any
 	if err := h.log.Replay(context.Background(), 0, func(e events.Event) error {
 		if e.Type != eventType || e.TenantID != h.tenant {
@@ -235,7 +236,7 @@ func assertJobNotCompleted(t *testing.T, ctx context.Context, h *agentChannelHar
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT status = 'delivered' FROM outbox WHERE tenant_id = $1 AND id = $2`,
-			h.tenant, jobID).Scan(&completed)
+			h.tenant, agentJobRow(h.tenant, jobID)).Scan(&completed)
 	}); err != nil {
 		t.Fatalf("read job status: %v", err)
 	}
@@ -353,7 +354,7 @@ func TestARefusalForUnclaimedWorkIsAuditedButNotCounted(t *testing.T) {
 	// A job id this agent has never seen, reported unsigned.
 	const fabricated int64 = 987654321
 	if _, err := h.client.ReportJobResult(ctx, &transport.ReportJobResultRequest{
-		JobID: fabricated, Outcome: transport.JobOutcomeExecuted,
+		JobID: agentWireJobID(h.tenant, fabricated), Outcome: transport.JobOutcomeExecuted,
 	}); err == nil {
 		t.Fatal("an unsigned receipt for unclaimed work was accepted")
 	}

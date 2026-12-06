@@ -207,7 +207,7 @@ func servedWindowsLocalRecovery(t *testing.T, outcome string) {
 		t.Fatal("an uncertain outcome got no recovery delivery")
 	}
 	var key string
-	if err := h.store.SystemPool().QueryRow(ctx, `SELECT idempotency_key FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, recovery.JobID).Scan(&key); err != nil || !strings.Contains(key, ":recover:") {
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT idempotency_key FROM outbox WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, recovery.JobID)).Scan(&key); err != nil || !strings.Contains(key, ":recover:") {
 		t.Fatalf("the recovery delivery's key = %q, %v", key, err)
 	}
 	recovered, e := hostaccounts.DecodeRotationIntent(recovery.Payload)

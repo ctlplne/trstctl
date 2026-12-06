@@ -83,9 +83,14 @@ func TestServedPrivilegedAccountImportA260(t *testing.T) {
 	}
 	scan := func() {
 		t.Helper()
-		if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/discovery/sources/a260i-pg/runs", requester,
-			key("scan"), nil); status != http.StatusCreated {
+		status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/discovery/sources/a260i-pg/runs", requester,
+			key("scan"), nil)
+		var run a260Run
+		if status != http.StatusAccepted || json.Unmarshal(body, &run) != nil {
 			t.Fatalf("scan = %d %s", status, body)
+		}
+		if done := awaitQueuedDiscoveryProofA267(t, h.servedHarness, requester, run.ID); done.Status != "completed" {
+			t.Fatalf("scan did not complete: %+v", done)
 		}
 	}
 	staged := func(status string) map[string]a260Account {

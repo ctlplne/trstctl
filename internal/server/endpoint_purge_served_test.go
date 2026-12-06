@@ -91,7 +91,7 @@ func TestServedPurgeRemovesInstalledMaterialThroughTheEnrolledHost(t *testing.T)
 	// Only the exact host agent claims it; the command carries the target's
 	// own configuration and no secret.
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindEndpointPurge}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, receipt.OutboxID) {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != receipt.OutboxID {
 		t.Fatalf("claim = %+v err=%v", claimed, err)
 	}
 	job := claimed.Jobs[0]

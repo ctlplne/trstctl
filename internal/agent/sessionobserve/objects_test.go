@@ -37,9 +37,11 @@ func TestProbeObjectsMatchTheirSourceX5(t *testing.T) {
 		typ ebpf.MapType
 		max uint32
 	}{
-		"windows": {ebpf.Hash, 16384}, "bios": {ebpf.LRUHash, 65536}, "ssls": {ebpf.LRUHash, 65536},
-		"streams": {ebpf.LRUHash, 65536}, "reads": {ebpf.Hash, 16384}, "writes": {ebpf.Hash, 16384},
-		"events": {ebpf.RingBuf, 1 << 22}, "drops": {ebpf.PerCPUArray, 1},
+		// C0270: every table a process can fill evicts its oldest entry.
+		"windows": {ebpf.LRUHash, 16384}, "bios": {ebpf.LRUHash, 65536}, "ssls": {ebpf.LRUHash, 65536},
+		"streams": {ebpf.LRUHash, 65536}, "reads": {ebpf.LRUHash, 16384}, "writes": {ebpf.LRUHash, 16384},
+		"budgets": {ebpf.LRUHash, 8192},
+		"events":  {ebpf.RingBuf, 1 << 22}, "drops": {ebpf.PerCPUArray, 3},
 		"libssl_layout": {ebpf.Array, 1}, "libssl_text": {ebpf.LRUHash, 16384},
 	}
 	for _, arch := range []string{"x86", "arm64"} {
@@ -66,6 +68,10 @@ func TestProbeObjectsMatchTheirSourceX5(t *testing.T) {
 			}
 			attached[p.program] = true
 		}
+		if exit := spec.Programs["thread_exit"]; exit == nil || exit.Type != ebpf.TracePoint || exit.SectionName != "tracepoint/sched/sched_process_exit" {
+			t.Errorf("%s object: thread_exit = %+v, want a tracepoint on sched_process_exit", arch, exit)
+		}
+		attached["thread_exit"] = true
 		for name := range spec.Programs {
 			if !attached[name] {
 				t.Errorf("%s object has program %s that nothing attaches", arch, name)

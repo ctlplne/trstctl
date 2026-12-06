@@ -415,6 +415,12 @@ host with the same PostgreSQL, signer, event-log, and audit configuration as the
 running service. Do not run an unconfigured local binary: it would bootstrap a
 different datastore.
 
+With the built-in event store (`nats.mode: embedded`, the single-binary
+default), run `trstctl token create` while the service is stopped: that store
+has one writer, and a command started beside the running service is refused
+with a message saying so. With an external event store, as in the Compose
+deployment above, the command runs beside the service.
+
 The token carries bounded bootstrap administration scopes. It excludes certificate
 issuance (`certs:issue`) and separately delegated permissions such as
 `access:role.assign`; it cannot assign a member's roles or grant itself issuance

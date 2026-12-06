@@ -585,7 +585,7 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 	}
 
 	// The retried job generates the key in the cluster, writes and verifies.
-	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, job.JobID); err != nil {
+	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, agentJobRow(h.tenant, job.JobID)); err != nil {
 		t.Fatal(err)
 	}
 	job = claimOneRenewal(t, ctx, h)
@@ -597,7 +597,7 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 	if !strings.Contains(run.Error, validityGuidance) || !strings.Contains(run.TargetResults[0].Error, validityGuidance) {
 		t.Error("the run and target must preserve the admitted signing refusal guidance")
 	}
-	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, job.JobID); err != nil {
+	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, agentJobRow(h.tenant, job.JobID)); err != nil {
 		t.Fatal(err)
 	}
 	job = claimOneRenewal(t, ctx, h)
@@ -616,7 +616,7 @@ func TestServedKubernetesTLSRunReportsTheClusterAgentsSignedOutcome(t *testing.T
 	if !strings.Contains(run.Error, transport.RenewInstallFailed) || !strings.Contains(run.TargetResults[0].Error, transport.RenewInstallFailed) {
 		t.Error("the run and target must identify a failed installation after issuance")
 	}
-	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, job.JobID); err != nil {
+	if _, err := h.store.SystemPool().Exec(ctx, `UPDATE outbox SET agent_next_attempt_at = now() WHERE id = $1`, agentJobRow(h.tenant, job.JobID)); err != nil {
 		t.Fatal(err)
 	}
 	job = claimOneRenewal(t, ctx, h)

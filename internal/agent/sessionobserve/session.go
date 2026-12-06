@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,8 +59,8 @@ const (
 	settleAfter = 2 * time.Second
 )
 
-// eventHeaderSize is the fixed part of struct event; data follows.
-const eventHeaderSize = 56
+// eventHeaderSize is struct event_head; data follows.
+const eventHeaderSize = 80
 
 // Event is one record from the probes' ring buffer.
 type Event struct {
@@ -70,6 +71,12 @@ type Event struct {
 	Ret    int64
 	Offset uint64
 	Comm   string
+	// Start, Cgroup and UID are the process as the kernel knew it when the
+	// probe made the event: when it started (nanoseconds since boot), the
+	// cgroup its thread was in, and its user (C0272).
+	Start  uint64
+	Cgroup uint64
+	UID    uint32
 	Data   []byte
 }
 
@@ -89,6 +96,7 @@ func DecodeEvent(raw []byte) (Event, error) {
 		comm = comm[:i]
 	}
 	e.Comm = string(comm)
+	e.Start, e.Cgroup, e.UID = le.Uint64(raw[56:]), le.Uint64(raw[64:]), le.Uint32(raw[72:])
 	n := int(le.Uint32(raw[12:]))
 	if n > len(raw)-eventHeaderSize {
 		return Event{}, errors.New("session observer event claims more data than it carries")
@@ -102,6 +110,12 @@ type Session struct {
 	PID        uint32
 	Process    string // the command name the kernel records for the thread
 	Executable string // the process's executable, where it could be read
+	// UID is the user the process ran as and Cgroup the cgroup it was in
+	// (CgroupPath its name, where the agent could resolve it), both as the
+	// kernel reported them with the session's first event.
+	UID        uint32
+	Cgroup     uint64
+	CgroupPath string
 	Side       string // client or server
 	Obs        observe.Observation
 	// Peer is the other side's certificate: the server's for a client, the
@@ -122,6 +136,20 @@ type Stats struct {
 	TableFull uint64 `json:"table_full"`
 	Idle      uint64 `json:"idle_dropped"`
 	RingDrops uint64 `json:"ring_drops"`
+	// IdentityChanged counts sessions not reported because the process was
+	// not the same one from first event to finish: another executable, or
+	// another process under the same PID.
+	IdentityChanged uint64 `json:"identity_changed"`
+	// ProbeTableDrops counts entries a probe table would not take, and
+	// RateLimited events a process sent beyond its room in the ring.
+	ProbeTableDrops uint64 `json:"probe_table_drops"`
+	RateLimited     uint64 `json:"rate_limited"`
+}
+
+// Lost is everything the observer did not turn into a session for want of
+// room, order or budget.
+func (s Stats) Lost() uint64 {
+	return s.RingDrops + s.Gaps + s.TableFull + s.OutOfStep + s.ProbeTableDrops + s.RateLimited
 }
 
 type sslKey struct {
@@ -138,9 +166,33 @@ type pendingSSL struct {
 	comm        string
 	lastSeen    time.Time
 	first       time.Time
-	// exe is the process's executable when its first event arrived (C0272).
-	exe string
+	// exe is the process's executable when its first event arrived, and
+	// start, cgroup and uid what the probe saw of the process then (C0272).
+	exe        string
+	start      uint64
+	cgroup     uint64
+	uid        uint32
+	cgroupPath string
+	// stranger is set when the process the agent found under the PID was not
+	// the one that made the event.
+	stranger bool
 }
+
+// Process is what the agent reads about a PID from the host.
+type Process struct {
+	Executable string
+	// StartTicks is when the process started, in the clock ticks
+	// /proc/<pid>/stat counts in; zero when it could not be read.
+	StartTicks uint64
+	CgroupPath string
+	// CgroupID is the ID of CgroupPath, zero when it could not be read.
+	CgroupID uint64
+}
+
+// startTicks turns a probe's start time (nanoseconds since boot) into the
+// clock ticks /proc/<pid>/stat counts in: the kernel reports 100 a second
+// to every program, whatever its own timer rate.
+func startTicks(ns uint64) uint64 { return ns / 10_000_000 }
 
 // Assembler turns probe events into sessions. It is safe for concurrent use.
 type Assembler struct {
@@ -151,7 +203,23 @@ type Assembler struct {
 	maxPerPID  int
 	emit       func(Session)
 	executable func(pid uint32) string
+	process    func(pid uint32) Process
 	stats      Stats
+}
+
+// look reads the process under pid. Tests set executable alone; the observer
+// sets process.
+func (a *Assembler) look(pid uint32) Process {
+	if a.process != nil {
+		return a.process(pid)
+	}
+	return Process{Executable: a.executable(pid)}
+}
+
+// sameProcess reports whether what the agent read under a PID is the process
+// the probe saw. A start time that cannot be compared does not decide it.
+func sameProcess(seen Process, start uint64) bool {
+	return seen.StartTicks == 0 || start == 0 || seen.StartTicks == startTicks(start)
 }
 
 // NewAssembler follows at most maxOpen handshakes at once and calls emit
@@ -174,6 +242,13 @@ func (a *Assembler) Add(e Event, now time.Time) {
 	a.stats.Events++
 	key := sslKey{pid: e.PID, ssl: e.SSL}
 	p := a.open[key]
+	if p != nil && p.start != 0 && e.Start != 0 && p.start != e.Start {
+		// Another process now runs under this PID: what it sends is not the
+		// rest of the first one's handshake.
+		a.stats.IdentityChanged++
+		a.remove(key)
+		p = nil
+	}
 	switch e.Type {
 	case eventRecord, eventCertificate, eventStreamEnd:
 		if p == nil {
@@ -186,7 +261,15 @@ func (a *Assembler) Add(e Event, now time.Time) {
 				a.stats.TableFull++
 				a.evictOldest(func(sslKey) bool { return true })
 			}
-			p = &pendingSSL{comm: e.Comm, first: now, exe: a.executable(e.PID)}
+			seen := a.look(e.PID)
+			p = &pendingSSL{comm: e.Comm, first: now, exe: seen.Executable, start: e.Start, cgroup: e.Cgroup, uid: e.UID}
+			if !sameProcess(seen, e.Start) {
+				// The process that made the event is gone and its PID reused:
+				// the path read belongs to someone else.
+				p.exe, p.stranger = "", true
+			} else if seen.CgroupID == e.Cgroup {
+				p.cgroupPath = seen.CgroupPath
+			}
 			a.open[key] = p
 			a.perPID[e.PID]++
 		}
@@ -302,9 +385,17 @@ func (a *Assembler) finish(key sslKey, p *pendingSSL, now time.Time) {
 	// process that exec'd another binary in between is not the one that made
 	// the session, so the session is not reported under either path.
 	exe := p.exe
-	if now := a.executable(key.pid); exe == "" {
-		exe = now
-	} else if now != "" && now != exe {
+	seen := a.look(key.pid)
+	switch {
+	case p.stranger || !sameProcess(seen, p.start):
+		// Not the same process at one end or the other (C0272).
+		a.stats.IdentityChanged++
+		a.stats.Unparsed++
+		return
+	case exe == "":
+		exe = seen.Executable
+	case seen.Executable != "" && seen.Executable != exe:
+		a.stats.IdentityChanged++
 		a.stats.Unparsed++
 		return
 	}
@@ -335,8 +426,8 @@ func (a *Assembler) finish(key sslKey, p *pendingSSL, now time.Time) {
 	}
 	a.stats.Sessions++
 	if a.emit != nil {
-		a.emit(Session{PID: key.pid, Process: p.comm, Executable: exe, Side: side, Obs: obs,
-			Peer: peer, HelloRetry: retry, At: now})
+		a.emit(Session{PID: key.pid, Process: p.comm, Executable: exe, UID: p.uid, Cgroup: p.cgroup, CgroupPath: p.cgroupPath,
+			Side: side, Obs: obs, Peer: peer, HelloRetry: retry, At: now})
 	}
 }
 
@@ -346,6 +437,9 @@ type Item struct {
 	Ref        string
 	Process    string
 	Executable string
+	UID        uint32
+	Cgroup     uint64
+	CgroupPath string
 	Side       string
 	Obs        observe.Observation
 	Peer       *observe.CertificateFacts
@@ -389,6 +483,16 @@ func sessionWho(s Session) string {
 	return s.Process
 }
 
+// sessionWhere is who ran the process and in which cgroup, so the same path
+// run by another user, or in another container or unit, is another item.
+func sessionWhere(s Session) string {
+	where := s.CgroupPath
+	if where == "" && s.Cgroup != 0 {
+		where = "cgroup:" + strconv.FormatUint(s.Cgroup, 10)
+	}
+	return "uid:" + strconv.FormatUint(uint64(s.UID), 10) + "," + where
+}
+
 func itemRef(s Session) string {
 	who := sessionWho(s)
 	peer := "-"
@@ -399,13 +503,13 @@ func itemRef(s Session) string {
 	if len(name) > sessionServerNameMax {
 		name = name[:sessionServerNameMax]
 	}
-	return strings.Join([]string{"tls-session", who, s.Side, name, s.Obs.TLSVersion, s.Obs.CipherSuite, s.Obs.Group, peer}, "|")
+	return strings.Join([]string{"tls-session", who, sessionWhere(s), s.Side, name, s.Obs.TLSVersion, s.Obs.CipherSuite, s.Obs.Group, peer}, "|")
 }
 
 // Add records one session.
 func (g *Aggregate) Add(s Session) {
 	ref := itemRef(s)
-	group := sessionWho(s) + "|" + s.Side
+	group := sessionWho(s) + "|" + sessionWhere(s) + "|" + s.Side
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	items := g.groups[group]
@@ -422,7 +526,8 @@ func (g *Aggregate) Add(s Session) {
 		if g.groups[group] == nil {
 			g.groups[group] = map[string]*Item{}
 		}
-		item = &Item{Ref: ref, Process: s.Process, Executable: s.Executable, Side: s.Side, Obs: s.Obs, Peer: s.Peer,
+		item = &Item{Ref: ref, Process: s.Process, Executable: s.Executable, UID: s.UID, Cgroup: s.Cgroup, CgroupPath: s.CgroupPath,
+			Side: s.Side, Obs: s.Obs, Peer: s.Peer,
 			HelloRetry: s.HelloRetry, FirstSeen: s.At}
 		g.groups[group][ref] = item
 		g.total++

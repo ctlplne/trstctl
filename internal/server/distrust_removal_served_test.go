@@ -124,7 +124,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 	// Only the agent that found the root claims it, and the intent carries no
 	// certificate bytes: the host reads its own file.
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindTrustDistribute}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, receipt.OutboxID) {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != receipt.OutboxID {
 		t.Fatalf("claim = %+v err=%v", claimed, err)
 	}
 	job := claimed.Jobs[0]
@@ -162,7 +162,7 @@ func TestServedDistrustedRootIsRemovedFromTheHostTrustStore(t *testing.T) {
 		t.Fatalf("queue bundle removal = %d %s", status, body)
 	}
 	claimed, err = h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindTrustDistribute}, Limit: 5, LeaseSeconds: 60})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != rawOutboxID(t, h.tenant, queued.OutboxID) {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != queued.OutboxID {
 		t.Fatalf("claim bundle = %+v err=%v", claimed, err)
 	}
 	if err := json.Unmarshal(claimed.Jobs[0].Payload, &intent); err != nil {

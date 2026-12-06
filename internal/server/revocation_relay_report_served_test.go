@@ -138,7 +138,7 @@ func TestServedRealRelayRevocationReportsAreRecorded(t *testing.T) {
 	}
 	var jobStatus string
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, job.JobID).Scan(&jobStatus)
+		return tx.QueryRow(ctx, `SELECT status FROM outbox WHERE tenant_id = $1 AND id = $2`, h.tenant, agentJobRow(h.tenant, job.JobID)).Scan(&jobStatus)
 	}); err != nil || jobStatus != "dead" && jobStatus != "failed" {
 		t.Fatalf("refused probe job status = %q (%v), want terminally failed", jobStatus, err)
 	}

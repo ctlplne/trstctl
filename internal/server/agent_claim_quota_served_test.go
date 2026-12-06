@@ -93,7 +93,7 @@ func TestServedPerAgentClaimQuotaWithholdsWorkAndAgentsAttributeLiveClaims(t *te
 		byJob[entry["job_id"].(float64)] = entry
 	}
 	for _, job := range first {
-		entry, ok := byJob[float64(shownOutboxID(h.tenant, job.JobID))]
+		entry, ok := byJob[float64(job.JobID)]
 		if !ok || entry["kind"] != "revocation.probe" || entry["attempt"] != float64(job.Attempt) || entry["lease_expires_at"] == nil {
 			t.Fatalf("live claim for job %d = %v", job.JobID, entry)
 		}

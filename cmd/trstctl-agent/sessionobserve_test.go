@@ -22,8 +22,9 @@ type fakeProbes struct {
 	closed atomic.Int32
 }
 
-func (f *fakeProbes) RingDrops() uint64 { return 0 }
-func (f *fakeProbes) Close() error      { f.closed.Add(1); return nil }
+func (f *fakeProbes) Fill(*sessionobserve.Stats) {}
+func (f *fakeProbes) ThreadExitCleanup() bool    { return true }
+func (f *fakeProbes) Close() error               { f.closed.Add(1); return nil }
 
 type syncBuffer struct {
 	mu sync.Mutex

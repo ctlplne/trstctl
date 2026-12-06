@@ -221,14 +221,17 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	// queue a second job for the same identity, or two agents each generate a
 	// key and one of the two certificates becomes an orphan nothing serves.
 	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		// A36 heal: say through which job every renewal for this target has
-		// ended, so its agent can wipe a key an ended job left unsigned
-		// instead of refusing every later renewal as another job's.
-		ended, err := d.store.HostRenewalJobsEndedThroughTx(ctx, tx, tenantID, target.ID)
+		// A36 heal: say which renewals for this target have ended, so its
+		// agent can wipe a key an ended job left unsigned instead of refusing
+		// every later renewal as another job's.
+		ended, err := d.store.HostRenewalEndedJobsTx(ctx, tx, tenantID, target.ID)
 		if err != nil {
 			return err
 		}
-		intent.EndedThroughJobID = ended
+		intent.EndedJobIDs = nil
+		for _, row := range ended {
+			intent.EndedJobIDs = append(intent.EndedJobIDs, agentWireJobID(tenantID, row))
+		}
 		payload, err := json.Marshal(intent)
 		if err != nil {
 			return fmt.Errorf("server: encode host renewal intent: %w", err)

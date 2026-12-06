@@ -113,7 +113,7 @@ func TestServedSignJobCSRIsReachable(t *testing.T) {
 	ctx := context.Background()
 	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, agentJobKindEndpointRenew)
 
-	_, err := h.client.SignJobCSR(ctx, &transport.SignJobCSRRequest{JobID: 1, CSRDER: []byte("x")})
+	_, err := h.client.SignJobCSR(ctx, &transport.SignJobCSRRequest{JobID: agentWireJobID(h.tenant, 1), CSRDER: []byte("x")})
 	if err == nil {
 		t.Fatal("a request for a job this agent does not hold was accepted")
 	}
@@ -137,7 +137,7 @@ func TestServedSignJobCSRRefusesAJobTheAgentDoesNotHold(t *testing.T) {
 	// Never claimed. The job exists and is bound to exactly the name being
 	// requested, so the ONLY thing refusing this is the holding check.
 	if _, err := h.client.SignJobCSR(ctx, &transport.SignJobCSRRequest{
-		JobID: 1, Attempt: 1, CSRDER: key.CSRDER,
+		JobID: agentWireJobID(h.tenant, 1), Attempt: 1, CSRDER: key.CSRDER,
 	}); err == nil {
 		t.Fatal("a CSR for an unclaimed job was signed; holding the job is the whole authorization")
 	}
@@ -625,7 +625,7 @@ func TestReclaimedHostJobReplaysTheSameSignedCSR(t *testing.T) {
 	// terminal report reached the host. The next claim is for the same job.
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE outbox SET claim_expires_at=now()-interval '1 second', agent_next_attempt_at=now()-interval '1 second'
-			WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew'`, h.tenant, firstClaim.JobID)
+			WHERE tenant_id=$1 AND id=$2 AND destination='endpoint.renew'`, h.tenant, agentJobRow(h.tenant, firstClaim.JobID))
 		return err
 	}); err != nil {
 		t.Fatal(err)

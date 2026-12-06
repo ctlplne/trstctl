@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
@@ -262,13 +263,12 @@ func (s *HostRollbackStore) ClearRolledBackHostRenewPending(connectorName, targe
 // once the control plane has ended that job (A36 heal). A job that fails
 // before its certificate is signed keeps its key so the SAME job can resume;
 // when the control plane ends it instead (a retry superseded it, an operator
-// cancelled it, or it failed for good), the next job for the target says every
-// job up to endedThroughJobID has ended, and only then is a slot at or below
-// it released. It reports whether a key was released. The current job's own
+// cancelled it, or it failed for good), the next job for the target names the
+// jobs that have ended, and only then is a slot one of them holds released. It reports whether a key was released. The current job's own
 // slot, an open job's slot, and a key whose certificate was signed are left as
 // they are, so the first-writer fence still refuses a different job.
-func (s *HostRollbackStore) ReleaseEndedHostRenewPending(connectorName, targetID string, endedThroughJobID, currentJobID int64) (bool, error) {
-	if connectorName == "" || targetID == "" || endedThroughJobID <= 0 {
+func (s *HostRollbackStore) ReleaseEndedHostRenewPending(connectorName, targetID string, endedJobIDs []int64, currentJobID int64) (bool, error) {
+	if connectorName == "" || targetID == "" || len(endedJobIDs) == 0 {
 		return false, nil
 	}
 	lock := s.targetLock(connectorName, targetID)
@@ -282,7 +282,7 @@ func (s *HostRollbackStore) ReleaseEndedHostRenewPending(connectorName, targetID
 		return false, err
 	}
 	defer wipeHostRenewPending(p)
-	if p.JobID > endedThroughJobID || p.JobID == currentJobID || p.Fingerprint != "" || len(p.CertPEM) != 0 {
+	if !slices.Contains(endedJobIDs, p.JobID) || p.JobID == currentJobID || p.Fingerprint != "" || len(p.CertPEM) != 0 {
 		return false, nil
 	}
 	if err := os.Remove(s.hostRenewPath(connectorName, targetID)); err != nil { // #nosec G703 -- derived agent-owned state path

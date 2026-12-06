@@ -72,7 +72,7 @@ func probe(targets []string) int {
 	}
 	// C0433: what the command can do beyond the network.
 	if path := os.Getenv("TRSTCTL_NETCONFINE_UNIX"); path != "" {
-		conn, err := net.DialTimeout("unix", path, 2*time.Second)
+		conn, err := net.DialTimeout("unix", path, 2*time.Second) // #nosec G704 -- the test names its own socket path in the environment (CWE-918)
 		switch {
 		case err == nil:
 			_ = conn.Close()

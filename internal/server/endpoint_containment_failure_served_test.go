@@ -55,11 +55,11 @@ func TestServedContainmentMissingHostActionIsVisibleAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindEndpointContain}, Limit: 1})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != agentWireJobID(h.tenant, jobID) {
 		t.Fatalf("claim exact host containment: %+v %v", claimed, err)
 	}
 	job := claimed.Jobs[0]
-	result, err := h.client.ReportJobResult(ctx, h.report(t, jobID, job.Attempt,
+	result, err := h.client.ReportJobResult(ctx, h.report(t, job.JobID, job.Attempt,
 		transport.JobOutcomeFailed, "host profile has no containment binding for this exact target", ""))
 	if err != nil || !result.Accepted {
 		t.Fatalf("report signed host refusal: %+v %v", result, err)
@@ -144,7 +144,7 @@ func TestServedContainmentExecutedFailurePagesOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{relay.KindEndpointContain}, Limit: 1})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != agentWireJobID(h.tenant, jobID) {
 		t.Fatalf("claim exact host containment: %+v %v", claimed, err)
 	}
 	job := claimed.Jobs[0]
@@ -163,7 +163,7 @@ func TestServedContainmentExecutedFailurePagesOperator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := h.client.ReportJobResult(ctx, h.report(t, jobID, job.Attempt,
+	result, err := h.client.ReportJobResult(ctx, h.report(t, job.JobID, job.Attempt,
 		transport.JobOutcomeExecuted, string(detail), report.Digest()))
 	if err != nil || !result.Accepted {
 		t.Fatalf("report signed unsuccessful stop: %+v %v", result, err)

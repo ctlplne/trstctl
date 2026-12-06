@@ -77,11 +77,15 @@ func dodPQCSelection(t *testing.T, allowed ...string) string {
 type dodPQCRuntime struct {
 	baseURL string
 	token   string
-	caFile  string
-	client  *http.Client
-	cfg     *config.Config
-	root    string
-	env     []string
+	// keygenAdmin may turn control-plane key generation on for the tenant.
+	keygenAdmin string
+	// agentAdmin may enroll agents and grant relay roles.
+	agentAdmin string
+	caFile     string
+	client     *http.Client
+	cfg        *config.Config
+	root       string
+	env        []string
 }
 
 func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, string, *proof.ExternalSubstrate)) (*dodPQCRuntime, *proof.ShippedProcess, *proof.ExternalSubstrate) {
@@ -130,6 +134,20 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	configFile := dodRightSizeWriteConfig(t, root, cfg)
 	env := dodRightSizeProcessEnv(configFile)
 	token := dodPQCBootstrapToken(t, control, root, env)
+	// Every admin command runs before the control plane starts: the embedded
+	// event store has one writer, so a command beside the running server is
+	// refused.
+	keygenAdmin := control.CreateToken(root, env, "token", "create",
+		"--tenant", dodPQCTenant, "--subject", "dod-pqc-keygen-admin", "--scopes", "access:write")
+	if keygenAdmin == "" {
+		t.Fatal("key generation authority token was not created")
+	}
+	agentAdmin := control.CreateToken(root, env, "token", "create",
+		"--tenant", dodPQCTenant, "--subject", "dod-pqc-agent-admin",
+		"--scopes", "agents:read,agents:write,agents:relay.grant")
+	if agentAdmin == "" {
+		t.Fatal("agent administration token was not created")
+	}
 	dodProvisionSignerVerdictTrust(t, control, root, env, cfg)
 	control.Start(root, env)
 	t.Cleanup(control.Stop)
@@ -137,7 +155,7 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	client := &http.Client{Timeout: 15 * time.Second}
 	dodRightSizeWaitHealthy(t, client, baseURL, control)
 	return &dodPQCRuntime{
-		baseURL: baseURL, token: token, caFile: cfg.CA.CertFile,
+		baseURL: baseURL, token: token, keygenAdmin: keygenAdmin, agentAdmin: agentAdmin, caFile: cfg.CA.CertFile,
 		client: client, cfg: cfg, root: root, env: env,
 	}, control, external
 }
@@ -202,14 +220,9 @@ func dodRunMultiKeySPIFFEProof(t *testing.T) {
 			SocketPath: dodPQCLocalSocketPath(t),
 		}
 	})
-	keygenAdmin := control.CreateToken(runtime.root, runtime.env, "token", "create",
-		"--tenant", dodPQCTenant, "--subject", "dod-pqc-keygen-admin", "--scopes", "access:write")
-	if keygenAdmin == "" {
-		t.Fatal("key generation authority token was not created")
-	}
 	consentCtx, cancelConsent := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancelConsent()
-	if err := dodPQCEnableKeyGeneration(consentCtx, runtime.client, runtime.baseURL, keygenAdmin, 500*time.Millisecond); err != nil {
+	if err := dodPQCEnableKeyGeneration(consentCtx, runtime.client, runtime.baseURL, runtime.keygenAdmin, 500*time.Millisecond); err != nil {
 		// Say what the control plane was doing: a consent that times out is a
 		// server that was busy, and only its own log names with what.
 		logs := control.Logs()
@@ -626,12 +639,7 @@ func dodRunAutomatedTLSRolloutProof(t *testing.T) {
 func dodStartPQCNetworkRelay(t *testing.T, runtime *dodPQCRuntime, control *proof.ShippedProcess, bridge, verifyAddress string) string {
 	t.Helper()
 	const agentName = "dod-pqc-network-relay"
-	adminToken := control.CreateToken(runtime.root, runtime.env, "token", "create",
-		"--tenant", dodPQCTenant, "--subject", "dod-pqc-agent-admin",
-		"--scopes", "agents:read,agents:write,agents:relay.grant")
-	if adminToken == "" {
-		t.Fatal("agent administration token was not created")
-	}
+	adminToken := runtime.agentAdmin
 	issued := dodRightSizeAPIRequest(t, runtime.client, runtime.baseURL, adminToken,
 		http.MethodPost, "/api/v1/agents/enrollment-tokens", "dod-pqc-network-enrollment",
 		map[string]any{"allowed_identity": agentName, "roles": []string{"network"}}, http.StatusCreated)

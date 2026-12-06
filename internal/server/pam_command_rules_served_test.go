@@ -816,7 +816,7 @@ func TestServedGatewayPreparedCommandNeedsFreshReviewForEveryBindingA262(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, held, err := f.h.store.GetAgentJobForRedemption(f.ctx, f.h.tenant, active.GatewayAgentID, action.JobID, time.Now().UTC())
+	job, held, err := f.h.store.GetAgentJobForRedemption(f.ctx, f.h.tenant, active.GatewayAgentID, agentJobRow(f.h.tenant, action.JobID), time.Now().UTC())
 	if err != nil || !held {
 		t.Fatalf("retain the exact held source job: %v %v", held, err)
 	}

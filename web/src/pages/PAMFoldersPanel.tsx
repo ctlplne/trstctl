@@ -448,8 +448,8 @@ function WebSignInEditor({
             <Field label={t("admin.access.folders.webSignIn.signOutMethod")}>
               {(control) => (
                 <Select {...control} value={signOutMethod} onChange={(e) => setSignOutMethod(e.target.value === "post" ? "post" : "get")}>
-                  <option value="get">GET</option>
-                  <option value="post">POST</option>
+                  <option value="get">{t("admin.access.folders.webSignIn.signOutMethodGet")}</option>
+                  <option value="post">{t("admin.access.folders.webSignIn.signOutMethodPost")}</option>
                 </Select>
               )}
             </Field>

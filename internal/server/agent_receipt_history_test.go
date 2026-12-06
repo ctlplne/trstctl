@@ -41,7 +41,7 @@ func testLateReceiptHistoryRecovery(t *testing.T, requiredPolicies bool) {
 	job := claims.Jobs[0]
 	// End the mutable claim, retaining the original executor binding. Its
 	// observation now enters only the late-receipt path.
-	if ok, err := h.store.ReleaseAgentJob(ctx, h.tenant, agentRowID(h.tenant, h.agent), job.JobID, job.Attempt, "owned released claim", time.Now()); err != nil || !ok {
+	if ok, err := h.store.ReleaseAgentJob(ctx, h.tenant, agentRowID(h.tenant, h.agent), agentJobRow(h.tenant, job.JobID), job.Attempt, "owned released claim", time.Now()); err != nil || !ok {
 		t.Fatalf("release: %v %v", ok, err)
 	}
 	// Model the durable crash cut: NATS append succeeds; the following SQL write
@@ -65,7 +65,7 @@ func testLateReceiptHistoryRecovery(t *testing.T, requiredPolicies bool) {
 	}
 	var ledgerRows int
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3`, h.tenant, job.JobID, job.Attempt).Scan(&ledgerRows)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3`, h.tenant, agentJobRow(h.tenant, job.JobID), job.Attempt).Scan(&ledgerRows)
 	}); err != nil || ledgerRows != 0 {
 		t.Fatalf("expected rolled-back ledger: %d %v", ledgerRows, err)
 	}
@@ -116,7 +116,7 @@ func testLateReceiptHistoryRecovery(t *testing.T, requiredPolicies bool) {
 
 	var statement string
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT statement FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified'`, h.tenant, job.JobID, job.Attempt).Scan(&statement)
+		return tx.QueryRow(ctx, `SELECT statement FROM agent_job_receipts WHERE tenant_id=$1 AND job_id=$2 AND attempt=$3 AND state='verified'`, h.tenant, agentJobRow(h.tenant, job.JobID), job.Attempt).Scan(&statement)
 	}); err != nil {
 		t.Fatal(err)
 	}

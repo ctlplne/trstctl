@@ -126,6 +126,12 @@ var agentObservationKinds = map[string]bool{"tls_handshake": true, "ssh_kex": tr
 const (
 	agentSessionObserverSourceKind = "tls-session-observer"
 	agentSessionObservationKind    = "tls_session"
+	// agentSessionObserverStatusKind is the one other finding that source
+	// sends: its own loss counters for an interval that completed no session,
+	// under a fixed reference, so a blackout shows on the control plane and
+	// not only in the agent's log (C0271).
+	agentSessionObserverStatusKind = "tls_session_observer_status"
+	agentSessionObserverStatusRef  = "tls-session-observer|status"
 )
 
 // agentServiceDependencyFindingKind is a metadata-only network observation:
@@ -1387,7 +1393,11 @@ findingLoop:
 			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: observation kinds come only from the %s source, and that source reports only them", f.Ref, agentObserverSourceKind))
 			continue findingLoop
 		}
-		if (kind == agentSessionObservationKind) != (sourceKind == agentSessionObserverSourceKind) {
+		if kind == agentSessionObserverStatusKind && strings.TrimSpace(f.Ref) != agentSessionObserverStatusRef {
+			refuse(status.Errorf(codes.InvalidArgument, "session observer status finding must use the reference %q", agentSessionObserverStatusRef))
+			continue findingLoop
+		}
+		if (kind == agentSessionObservationKind || kind == agentSessionObserverStatusKind) != (sourceKind == agentSessionObserverSourceKind) {
 			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: TLS sessions come only from the %s source, and that source reports only them", f.Ref, agentSessionObserverSourceKind))
 			continue findingLoop
 		}

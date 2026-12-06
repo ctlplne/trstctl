@@ -4,6 +4,7 @@ package sessionobserve
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,10 +31,10 @@ func TestC0268AggregateEvictsReportedItems(t *testing.T) {
 		t.Fatalf("a later session was not recorded: %+v", items)
 	}
 	agg.mu.Lock()
-	flood := len(agg.groups["/usr/sbin/flood|server"])
+	flood := len(agg.groups["/usr/sbin/flood|uid:0,|server"])
 	agg.mu.Unlock()
 	agg.mu.Lock()
-	_, newest := agg.groups["/usr/sbin/flood|server"][itemRef(sessionAt("/usr/sbin/flood", "n39.test", now))]
+	_, newest := agg.groups["/usr/sbin/flood|uid:0,|server"][itemRef(sessionAt("/usr/sbin/flood", "n39.test", now))]
 	agg.mu.Unlock()
 	if !newest {
 		t.Fatal("the newest session of a process at its share was refused instead of evicting its oldest reported item")
@@ -126,5 +127,56 @@ func TestC0272ExecutableMustNotChangeDuringASession(t *testing.T) {
 	}
 	if len(emitted) != 1 || emitted[0].Executable != "/usr/bin/curl" {
 		t.Fatalf("a normal session: %+v", emitted)
+	}
+}
+
+// C0272: a PID that another process takes over mid-handshake does not finish
+// the first process's session, and a session is not reported when the process
+// the agent finds under the PID started at another time than the probe saw.
+func TestC0272PIDReuseDoesNotFinishAnotherProcessSession(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	var emitted []Session
+	asm := NewAssembler(16, func(s Session) { emitted = append(emitted, s) })
+	first, second := uint64(50_000_000_000), uint64(90_000_000_000) // nanoseconds since boot
+	seen := Process{Executable: "/usr/bin/curl", StartTicks: startTicks(first), CgroupPath: "/system.slice/a.service", CgroupID: 7}
+	asm.process = func(uint32) Process { return seen }
+	add := func(start uint64, typ uint32, ssl uint64, ret int64, data []byte) {
+		t.Helper()
+		ev, err := DecodeEvent(rawEventOf(start, 7, 1000, typ, 100, ssl, ret, 0, data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		asm.Add(ev, now)
+	}
+	// The first process starts a handshake; the PID is reused and the new
+	// process, with the same SSL address, returns from a handshake call.
+	add(first, eventRecord, 1, dirWrite, clientHelloRecord("a.test", 0x001d))
+	add(first, eventRecord, 1, dirRead, serverHelloRecord(0x1301, 0x001d, nil))
+	seen.StartTicks = startTicks(second)
+	add(second, eventHandshake, 1, 1, nil)
+	if len(emitted) != 0 {
+		t.Fatalf("another process under the same PID finished a session: %+v", emitted)
+	}
+	// The probe saw one process, the agent reads another under the PID.
+	seen.StartTicks = startTicks(second)
+	add(first, eventRecord, 2, dirWrite, clientHelloRecord("a.test", 0x001d))
+	add(first, eventRecord, 2, dirRead, serverHelloRecord(0x1301, 0x001d, nil))
+	add(first, eventHandshake, 2, 1, nil)
+	if len(emitted) != 0 || asm.Stats().IdentityChanged == 0 {
+		t.Fatalf("a session whose process the agent could not match was reported: %+v, stats %+v", emitted, asm.Stats())
+	}
+	// The same process from first event to finish is reported with who ran
+	// it and where, and those are part of the item it folds into.
+	seen.StartTicks = startTicks(first)
+	add(first, eventRecord, 3, dirWrite, clientHelloRecord("a.test", 0x001d))
+	add(first, eventRecord, 3, dirRead, serverHelloRecord(0x1301, 0x001d, nil))
+	add(first, eventHandshake, 3, 1, nil)
+	if len(emitted) != 1 || emitted[0].UID != 1000 || emitted[0].Cgroup != 7 || emitted[0].CgroupPath != "/system.slice/a.service" {
+		t.Fatalf("a normal session: %+v", emitted)
+	}
+	other := emitted[0]
+	other.UID = 0
+	if ref := itemRef(emitted[0]); ref == itemRef(other) || !strings.Contains(ref, "|uid:1000,/system.slice/a.service|") {
+		t.Fatalf("an item reference does not say who ran the process and where: %q", ref)
 	}
 }

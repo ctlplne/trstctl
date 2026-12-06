@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -126,7 +127,7 @@ func (s *a263ConsoleStandIn) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		issuer, err := url.Parse(string(fields["Issuer"]))
-		if err != nil || issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" {
+		if err != nil || issuer.Scheme != "http" || (issuer.Hostname() != "127.0.0.1" && !strings.HasSuffix(issuer.Hostname(), ".localhost")) {
 			http.Error(w, "wrong issuer", http.StatusBadRequest)
 			return
 		}

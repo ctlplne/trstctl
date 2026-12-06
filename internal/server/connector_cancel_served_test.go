@@ -89,7 +89,7 @@ func TestServedOperatorCancelsQueuedAndLeasedTargetWork(t *testing.T) {
 	}
 
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{"connector.deploy"}, Limit: 5, LeaseSeconds: 120})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != leased {
+	if err != nil || len(claimed.Jobs) != 1 || agentJobRow(h.tenant, claimed.Jobs[0].JobID) != leased {
 		t.Fatalf("host agent claim = %+v err=%v; want exactly the first lane job %d", claimed, err, leased)
 	}
 	job := claimed.Jobs[0]

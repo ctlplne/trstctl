@@ -23,7 +23,7 @@ func TestV8L2HostOnlyCloneRedeemsTheRelaysClaimedApplianceCredential(t *testing.
 	}
 	jobID := seedSealedRelayJob(t, ctx, h)
 	claimed, err := h.client.ClaimJobs(ctx, &transport.ClaimJobsRequest{Kinds: []string{"connector.deploy"}, Limit: 5, LeaseSeconds: 300})
-	if err != nil || len(claimed.Jobs) != 1 || claimed.Jobs[0].JobID != jobID {
+	if err != nil || len(claimed.Jobs) != 1 || agentJobRow(h.tenant, claimed.Jobs[0].JobID) != jobID {
 		t.Fatalf("relay claim = %+v, %v", claimed, err)
 	}
 	attempt := claimed.Jobs[0].Attempt
@@ -38,7 +38,7 @@ func TestV8L2HostOnlyCloneRedeemsTheRelaysClaimedApplianceCredential(t *testing.
 			t.Fatalf("premise: the clone should be host-only, got %v", clone.Roles())
 		}
 		cloneClient := v8Dial(t, h, clone)
-		redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt})
+		redeemed, err := cloneClient.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: attempt})
 		if err == nil {
 			var names []string
 			for _, item := range redeemed.Items {
@@ -50,7 +50,7 @@ func TestV8L2HostOnlyCloneRedeemsTheRelaysClaimedApplianceCredential(t *testing.
 			t.Errorf("a host-only clone (roles %v) redeemed the relay's claimed appliance credential items %v", clone.Roles(), names)
 		}
 	}
-	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: attempt}); err != nil {
+	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: attempt}); err != nil {
 		t.Fatalf("the real relay's own redemption was refused: %v", err)
 	}
 }

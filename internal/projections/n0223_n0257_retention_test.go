@@ -107,3 +107,56 @@ func TestN0257DynamicSecretOffboardDropsSeenDigests(t *testing.T) {
 		t.Fatalf("old pending after re-registration = (%t, %v), want skipped", skip, err)
 	}
 }
+
+// TestN0257DynamicSecretLeaseKeepsNoPayload proves a lease the classifier is
+// following holds no event payload (sealed preparations and credentials), and
+// that the digest it keeps decides the same things the event did: a byte-exact
+// duplicate under a second random ID is skipped, a different result conflicts.
+func TestN0257DynamicSecretLeaseKeepsNoPayload(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111112570"
+	now := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+	authority := newDynamicSecretLifecycleAuthority()
+	mk := func(seq uint64, id, typ string, payload any) events.Event {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events.Event{Sequence: seq, ID: id, Type: typ, TenantID: tenantID,
+			SchemaVersion: events.DefaultSchemaVersion, Time: now, Data: data}
+	}
+	issued := func(seq uint64, id, sealed string) events.Event {
+		return mk(seq, id, EventDynamicSecretLeaseIssued, DynamicSecretLeaseIssued{
+			ID: "lease-1", IdempotencyKey: "k", Provider: "p", Role: "r", BackendRef: "ref-1",
+			SealedCredential: []byte(sealed), ExpiresAt: now.Add(time.Hour), HardExpiresAt: now.Add(2 * time.Hour),
+		})
+	}
+	for _, e := range []events.Event{
+		mk(1, "reg", EventTenantRegistered, map[string]string{}),
+		mk(2, "pending", EventDynamicSecretLeasePending, DynamicSecretLeasePending{
+			ID: "lease-1", IdempotencyKey: "k", Provider: "p", Role: "r",
+			ExpiresAt: now.Add(time.Hour), HardExpiresAt: now.Add(2 * time.Hour),
+		}),
+		issued(3, "issued-a", "sealed-credential-bytes"),
+	} {
+		if skip, err := authority.observe(e); err != nil || skip {
+			t.Fatalf("%s = (%t, %v)", e.Type, skip, err)
+		}
+	}
+	lease := authority.lifecycles[tenantID].leases["lease-1"]
+	if lease == nil || lease.issued == nil || lease.issued.ID != "issued-a" || len(lease.issued.content) != 64 {
+		t.Fatalf("lease = %+v", lease)
+	}
+	kept, err := json.Marshal(struct{ Source, Issued any }{
+		[]string{lease.source.ID, lease.source.Type, lease.source.content},
+		[]string{lease.issued.ID, lease.issued.Type, lease.issued.content, lease.issued.attempt},
+	})
+	if err != nil || bytes.Contains(kept, []byte("sealed-credential-bytes")) {
+		t.Fatalf("the lease keeps the sealed credential: %s (%v)", kept, err)
+	}
+	if skip, err := authority.observe(issued(4, "issued-b", "sealed-credential-bytes")); err != nil || !skip {
+		t.Fatalf("byte-exact duplicate under another ID = (%t, %v), want skipped", skip, err)
+	}
+	if _, err := authority.observe(issued(5, "issued-c", "another-credential")); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("a second, different issued result = %v, want a conflict", err)
+	}
+}

@@ -40,9 +40,18 @@ const sessionRoleCheck = 5 * time.Second
 
 // sessionObserver is what the agent keeps attached: the probes.
 type sessionObserver interface {
-	RingDrops() uint64
+	// Fill adds what the probes counted in the kernel to the statistics.
+	Fill(*sessionobserve.Stats)
+	// ThreadExitCleanup reports whether a thread that exits has its probe
+	// state removed at once (false: it is evicted when the tables fill).
+	ThreadExitCleanup() bool
 	Close() error
 }
+
+// sessionObserverStatusKind is the finding an agent sends when its probes
+// lost events in an interval that completed no session, so a blackout is
+// visible on the control plane and not only in the agent's log (C0271).
+const sessionObserverStatusKind = "tls_session_observer_status"
 
 // startSessionObserver begins host session observation when it is configured;
 // the returned function stops it.
@@ -103,6 +112,9 @@ func runSessionObserver(ctx context.Context, roles func() []string, open func(*s
 		say("trstctl-agent: session observer:", err)
 		return func() {}
 	}
+	if !obs.ThreadExitCleanup() {
+		say("trstctl-agent: session observer: this kernel does not offer the thread-exit tracepoint; a thread's probe state is removed when the tables fill instead of when it exits")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	var once sync.Once
 	detach := func() {
@@ -135,14 +147,18 @@ func runSessionObserver(ctx context.Context, roles func() []string, open func(*s
 				}
 				items, dropped := agg.Changed()
 				stats := asm.Stats()
-				stats.RingDrops = obs.RingDrops()
+				obs.Fill(&stats)
 				if len(items) == 0 {
 					// C0271: drop counters otherwise ride only on a changed
-					// item, so a blackout would be silent. Say it on the agent.
-					if total := stats.RingDrops + stats.Gaps + stats.TableFull + stats.OutOfStep + dropped; total > loggedDrops {
+					// item, so a blackout would be silent. Say it on the agent
+					// and tell the control plane.
+					if total := stats.Lost() + dropped; total > loggedDrops {
 						loggedDrops = total
-						say(fmt.Sprintf("trstctl-agent: TLS session observer is losing events and reported no sessions this interval (ring drops %d, gaps %d, table full %d, out of step %d, refused items %d)",
-							stats.RingDrops, stats.Gaps, stats.TableFull, stats.OutOfStep, dropped))
+						say(fmt.Sprintf("trstctl-agent: TLS session observer is losing events and reported no sessions this interval (ring drops %d, gaps %d, table full %d, out of step %d, probe table drops %d, rate limited %d, refused items %d)",
+							stats.RingDrops, stats.Gaps, stats.TableFull, stats.OutOfStep, stats.ProbeTableDrops, stats.RateLimited, dropped))
+						if err := report(ctx, []agent.InventoryFinding{sessionObserverStatus(stats, dropped)}); err != nil {
+							say("trstctl-agent: TLS session observer status report failed:", err)
+						}
 					}
 					continue
 				}
@@ -158,16 +174,40 @@ func runSessionObserver(ctx context.Context, roles func() []string, open func(*s
 	}
 }
 
+// sessionObserverStatus is the one finding that says the observer lost events:
+// counters only, under a fixed reference so each report replaces the last.
+func sessionObserverStatus(stats sessionobserve.Stats, dropped uint64) agent.InventoryFinding {
+	n := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	return agent.InventoryFinding{
+		Kind: sessionObserverStatusKind, Ref: "tls-session-observer|status", Provenance: discovery.SourceTLSSessionObserver + ":status", RiskScore: 50,
+		Metadata: map[string]string{
+			"observer_drops":    n(stats.Lost() + dropped),
+			"ring_drops":        n(stats.RingDrops),
+			"gaps":              n(stats.Gaps),
+			"table_full":        n(stats.TableFull),
+			"out_of_step":       n(stats.OutOfStep),
+			"probe_table_drops": n(stats.ProbeTableDrops),
+			"rate_limited":      n(stats.RateLimited),
+			"identity_changed":  n(stats.IdentityChanged),
+			"refused_items":     n(dropped),
+			"sessions":          n(stats.Sessions),
+		},
+	}
+}
+
 // sessionFindings turns aggregated sessions into inventory findings: one per
 // process, side, server name, negotiated facts and peer certificate.
 func sessionFindings(items []sessionobserve.Item, stats sessionobserve.Stats, dropped uint64) []agent.InventoryFinding {
-	drops := stats.RingDrops + stats.Gaps + stats.TableFull + stats.OutOfStep + dropped
+	drops := stats.Lost() + dropped
 	out := make([]agent.InventoryFinding, 0, len(items))
 	for _, item := range items {
 		obs := item.Obs
 		meta := map[string]string{
 			"process":                  item.Process,
 			"executable":               item.Executable,
+			"uid":                      strconv.FormatUint(uint64(item.UID), 10),
+			"cgroup":                   item.CgroupPath,
+			"cgroup_id":                strconv.FormatUint(item.Cgroup, 10),
 			"side":                     item.Side,
 			"protocol":                 "tls",
 			"tls_version":              obs.TLSVersion,

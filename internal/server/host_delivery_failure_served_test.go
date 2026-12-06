@@ -42,7 +42,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 			t.Fatalf("identity failure evidence: HTTP%d body=%s", code, body)
 		}
 		for _, item := range page.Items {
-			if item["outbox_id"] == float64(shownOutboxID(h.tenant, job.JobID)) {
+			if item["outbox_id"] == float64(job.JobID) {
 				return item
 			}
 		}
@@ -51,7 +51,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 	}
 	first := read(1)
 	if first["status"] != "failed" || first["attempts"] != float64(1) || first["identity_id"] != identityID ||
-		first["outbox_id"] != float64(shownOutboxID(h.tenant, job.JobID)) || first["fingerprint"] != "" ||
+		first["outbox_id"] != float64(job.JobID) || first["fingerprint"] != "" ||
 		!strings.Contains(first["detail"].(string), detail) || first["rollback_ref"] != "" {
 		t.Fatalf("failure was hidden or claimed delivery: %+v", first)
 	}
@@ -68,7 +68,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 	}
 	// Advance only the test-owned retry deadline; never change the host clock.
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE outbox SET agent_next_attempt_at=$3 WHERE tenant_id=$1 AND id=$2`, h.tenant, job.JobID, time.Now().Add(-time.Second))
+		_, err := tx.Exec(ctx, `UPDATE outbox SET agent_next_attempt_at=$3 WHERE tenant_id=$1 AND id=$2`, h.tenant, agentJobRow(h.tenant, job.JobID), time.Now().Add(-time.Second))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 		if err := json.Unmarshal(event.Data, &receipt); err != nil {
 			return err
 		}
-		if receipt.OutboxID != nil && *receipt.OutboxID == job.JobID {
+		if receipt.OutboxID != nil && *receipt.OutboxID == agentJobRow(h.tenant, job.JobID) {
 			switch receipt.Status {
 			case "failed":
 				failures++

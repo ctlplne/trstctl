@@ -36,6 +36,15 @@ func (a *agentService) EvaluateGatewayAction(ctx context.Context, req *transport
 	if req == nil || req.JobID < 1 || req.Attempt < 1 || req.IdempotencyKey == "" {
 		return nil, status.Error(codes.InvalidArgument, "a held job, attempt and action idempotency key are required")
 	}
+	// A command decision names the job as the gateway knows it: the action ID
+	// both sides derive, and the decision the gateway checks, carry the job ID
+	// it was given (M0067). Only the held-job lookup uses the row.
+	gatewayJobID := req.JobID
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.EvaluateGatewayActionRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
+	}
 	if accessrules.ValidateObservation(req.Observation) != nil {
 		return nil, status.Error(codes.InvalidArgument, "the public action metadata is invalid or exceeds its bounds")
 	}
@@ -47,7 +56,7 @@ func (a *agentService) EvaluateGatewayAction(ctx context.Context, req *transport
 	if !held || job.ClaimAttempts != req.Attempt || job.RequiredAgentID != agentID || !relay.IsCommandRulesSession(job.Destination) {
 		return nil, status.Error(codes.PermissionDenied, "this agent does not hold that policy-bearing session at that attempt")
 	}
-	decision, err := a.evaluatePAMCommand(ctx, info.TenantID, agentID, job.Payload, req.JobID, req.Attempt, req.IdempotencyKey, req.Observation, req.Cancel)
+	decision, err := a.evaluatePAMCommand(ctx, info.TenantID, agentID, job.Payload, gatewayJobID, req.Attempt, req.IdempotencyKey, req.Observation, req.Cancel)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrDatastoreBusy):

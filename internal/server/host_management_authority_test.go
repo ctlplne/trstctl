@@ -133,7 +133,7 @@ func TestServedHostManagementResolutionFailureDoesNotConsumeAttempt(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: 1}
+	req := &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: 1}
 	if _, err := h.client.RedeemJobCredential(ctx, req); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unclaimed request: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestServedHostManagementResolutionFailureDoesNotConsumeAttempt(t *testing.T
 		t.Fatalf("claim: %v", err)
 	}
 	req.Attempt = claimed.Jobs[0].Attempt
-	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: jobID, Attempt: req.Attempt + 1}); status.Code(err) != codes.PermissionDenied {
+	if _, err := h.client.RedeemJobCredential(ctx, &transport.RedeemJobCredentialRequest{JobID: agentWireJobID(h.tenant, jobID), Attempt: req.Attempt + 1}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("wrong attempt: %v", err)
 	}
 	if result, err := h.client.RedeemJobCredential(ctx, req); status.Code(err) != codes.Unavailable || result != nil {

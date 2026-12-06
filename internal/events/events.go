@@ -559,6 +559,11 @@ func openEmbedded(cfg config.NATS) (*natsserver.Server, *nats.Conn, error) {
 	if syncInterval <= 0 {
 		syncInterval = config.DefaultEmbeddedSyncInterval
 	}
+	// One process writes this directory at a time (see ErrEmbeddedStoreInUse).
+	storeLock, err := lockEmbeddedStore(cfg.StoreDir)
+	if err != nil {
+		return nil, nil, err
+	}
 	srv, err := natsserver.NewServer(&natsserver.Options{
 		ServerName:   "trstctl-events",
 		JetStream:    true,
@@ -568,16 +573,18 @@ func openEmbedded(cfg config.NATS) (*natsserver.Server, *nats.Conn, error) {
 		SyncAlways:   cfg.SyncAlways,
 	})
 	if err != nil {
+		releaseStoreDirLockFile(storeLock)
 		return nil, nil, fmt.Errorf("events: embedded server: %w", err)
 	}
+	holdEmbeddedStoreLock(srv, storeLock)
 	go srv.Start()
 	if !srv.ReadyForConnections(readyTimeout) {
-		srv.Shutdown()
+		shutdown(srv, nil)
 		return nil, nil, errors.New("events: embedded server not ready")
 	}
 	nc, err := nats.Connect("", nats.InProcessServer(srv))
 	if err != nil {
-		srv.Shutdown()
+		shutdown(srv, nil)
 		return nil, nil, fmt.Errorf("events: connect embedded: %w", err)
 	}
 	return srv, nc, nil
@@ -2010,5 +2017,6 @@ func shutdown(srv *natsserver.Server, nc *nats.Conn) {
 	if srv != nil {
 		srv.Shutdown()
 		srv.WaitForShutdown()
+		releaseEmbeddedStoreLock(srv)
 	}
 }

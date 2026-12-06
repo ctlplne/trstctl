@@ -22,7 +22,22 @@
 // The kernel requires a GPL-compatible license for bpf_probe_read_user. The
 // file is self-contained (no kernel or libbpf headers) and compiles for
 // x86-64 (-D__TARGET_ARCH_x86) and arm64 (-D__TARGET_ARCH_arm64); see
-// scripts/gen-sessionobserve-bpf.sh. It needs Linux 5.17 or later (bpf_loop).
+// scripts/gen-sessionobserve-bpf.sh. It needs Linux 5.17 or later (bpf_loop)
+// and the kernel's own type information (/sys/kernel/btf/vmlinux), which it
+// uses to find a process's start time in the kernel's task record.
+//
+// What a local process can and cannot do to it:
+//
+//   - Per-thread state (windows, reads, writes) lives in LRU maps and is
+//     deleted when the thread exits, so threads that die inside a call cannot
+//     fill the tables (C0270).
+//   - An event takes ring room for its own bytes, not for the largest event,
+//     and each process has a byte budget, so one process cannot crowd the
+//     others out of the ring. Everything that is lost is counted (C0271).
+//   - Each event carries the process's start time, user and cgroup as the
+//     kernel knows them when the event is made, and BIO traffic is followed
+//     only while the SSL that owns the BIO is inside one of its own calls
+//     (C0272).
 
 typedef unsigned char __u8;
 typedef unsigned short __u16;
@@ -46,6 +61,11 @@ enum {
 enum { BPF_ANY = 0, BPF_NOEXIST = 1 };
 
 static void *(*bpf_map_lookup_elem)(void *map, const void *key) = (void *)1;
+static __u64 (*bpf_ktime_get_ns)(void) = (void *)5;
+static __u64 (*bpf_get_current_uid_gid)(void) = (void *)15;
+static __u64 (*bpf_get_current_task)(void) = (void *)35;
+static __u64 (*bpf_get_current_cgroup_id)(void) = (void *)80;
+static long (*bpf_probe_read_kernel)(void *dst, __u32 size, const void *unsafe_ptr) = (void *)113;
 static long (*bpf_map_update_elem)(void *map, const void *key, const void *value, __u64 flags) = (void *)2;
 static long (*bpf_map_delete_elem)(void *map, const void *key) = (void *)3;
 static __u64 (*bpf_get_current_pid_tgid)(void) = (void *)14;
@@ -66,6 +86,7 @@ struct pt_regs {
 #define ARG4(x) ((x)->cx)
 #define RET(x) ((x)->ax)
 #define IP(x) ((x)->ip)
+#define SP(x) ((x)->sp)
 #elif defined(__TARGET_ARCH_arm64)
 struct pt_regs {
 	__u64 regs[31];
@@ -79,6 +100,7 @@ struct pt_regs {
 #define ARG4(x) ((x)->regs[3])
 #define RET(x) ((x)->regs[0])
 #define IP(x) ((x)->pc)
+#define SP(x) ((x)->sp)
 #else
 #error "build with -D__TARGET_ARCH_x86 or -D__TARGET_ARCH_arm64"
 #endif
@@ -100,7 +122,10 @@ enum event_type {
 	EVENT_RELEASE = 5,     // the SSL was freed or cleared
 };
 
-struct event {
+// event_head is every event; a RECORD or CERTIFICATE event is followed by len
+// bytes of data. start, cgroup and uid are the process as the kernel knows it
+// when the event is made: comm is whatever the process calls itself.
+struct event_head {
 	__u32 type;
 	__u32 pid;
 	__u32 tid;
@@ -109,11 +134,22 @@ struct event {
 	__s64 ret;
 	__u64 offset;
 	char comm[16];
-	__u8 data[CHUNK_MAX + 1];
+	__u64 start;  // when the process started, in nanoseconds since boot
+	__u64 cgroup; // the cgroup (v2) the thread is in
+	__u32 uid;
+	__u32 pad;
 };
+
+// The kernel's task record, as far as this program reads it. The loader moves
+// the two fields to where the running kernel keeps them.
+struct task_struct {
+	struct task_struct *group_leader;
+	__u64 start_boottime;
+} __attribute__((preserve_access_index));
 
 struct window {
 	__u64 ssl;
+	__u64 sp; // the stack pointer at the call that opened it
 	__u32 depth;
 	__u32 certs;
 	__u32 io; // opened by a read or write that runs the handshake itself
@@ -154,12 +190,25 @@ struct io {
 	__u64 ssl;
 	__u64 buf;
 	__u64 out; // BIO_write_ex's size_t *written
+	__u64 sp;  // the stack pointer at the call that opened it
 	__u32 depth;
 	__u32 ex;
 };
 
+// bucket is one process's room in the ring: bytes it may still send, and
+// when that was last topped up.
+struct bucket {
+	__u64 tokens;
+	__u64 at;
+};
+
+#define BUDGET_BURST (1ULL << 20)  // bytes a process may send at once
+#define BUDGET_NS_PER_BYTE 477ULL  // and 2 MiB a second after that
+
+// The per-thread maps are LRU maps and thread_exit empties them, so a thread
+// that never reaches its return probe cannot hold an entry for good.
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 16384);
 	__type(key, __u32);
 	__type(value, struct window);
@@ -187,18 +236,25 @@ struct {
 } streams SEC(".maps");
 
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 16384);
 	__type(key, __u32);
 	__type(value, struct io);
 } reads SEC(".maps");
 
 struct {
-	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 16384);
 	__type(key, __u32);
 	__type(value, struct io);
 } writes SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 8192);
+	__type(key, __u32);
+	__type(value, struct bucket);
+} budgets SEC(".maps");
 
 // libssl_layout is where SSL_set0_rbio and libssl's executable segment sit in
 // the library file (link-time addresses), written before the probes attach;
@@ -234,64 +290,151 @@ struct {
 	__uint(max_entries, 1 << 22);
 } events SEC(".maps");
 
-// drops counts events the ring buffer had no room for.
+// drops counts what the probes lost, by cause.
+enum {
+	DROP_RING = 0,   // the ring buffer had no room
+	DROP_TABLE = 1,  // a table would not take an entry
+	DROP_BUDGET = 2, // the process had used up its room in the ring
+	DROP_KINDS = 3,
+};
+
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-	__uint(max_entries, 1);
+	__uint(max_entries, DROP_KINDS);
 	__type(key, __u32);
 	__type(value, __u64);
 } drops SEC(".maps");
 
-static __always_inline void dropped(void)
+static __always_inline void dropped(__u32 why)
 {
-	__u32 zero = 0;
-	__u64 *n = bpf_map_lookup_elem(&drops, &zero);
+	__u64 *n = bpf_map_lookup_elem(&drops, &why);
 	if (n)
 		__sync_fetch_and_add(n, 1);
 }
 
-static __always_inline struct event *start(__u32 type, __u64 ssl, __s64 ret, __u64 offset)
+// put stores an entry and counts a table that would not take it.
+static __always_inline void put(void *map, const void *key, const void *value, __u64 flags)
 {
-	struct event *e = bpf_ringbuf_reserve(&events, sizeof(struct event), 0);
-	if (!e) {
-		dropped();
-		return 0;
-	}
-	__u64 id = bpf_get_current_pid_tgid();
-	e->type = type;
-	e->pid = id >> 32;
-	e->tid = (__u32)id;
-	e->len = 0;
-	e->ssl = ssl;
-	e->ret = ret;
-	e->offset = offset;
-	bpf_get_current_comm(e->comm, sizeof(e->comm));
-	return e;
-}
-
-static __always_inline void notice(__u32 type, __u64 ssl, __s64 ret, __u64 offset)
-{
-	struct event *e = start(type, ssl, ret, offset);
-	if (e)
-		bpf_ringbuf_submit(e, 0);
-}
-
-// copy sends n user bytes at src; a failed read sends none.
-static __always_inline void copy(__u32 type, __u64 ssl, __s64 ret, __u64 offset, __u64 src, __u64 n)
-{
-	struct event *e = start(type, ssl, ret, offset);
-	if (!e)
-		return;
-	if (n > CHUNK_MAX)
-		n = CHUNK_MAX;
-	n &= CHUNK_MAX;
-	if (bpf_probe_read_user(e->data, n, (const void *)src) == 0)
-		e->len = n;
-	bpf_ringbuf_submit(e, 0);
+	if (bpf_map_update_elem(map, key, value, flags) != 0)
+		dropped(DROP_TABLE);
 }
 
 static __always_inline __u32 self_pid(void) { return bpf_get_current_pid_tgid() >> 32; }
 static __always_inline __u32 self_tid(void) { return (__u32)bpf_get_current_pid_tgid(); }
+
+// admit takes size bytes from the process's room in the ring, or refuses.
+static __always_inline int admit(__u64 size)
+{
+	__u32 pid = self_pid();
+	__u64 now = bpf_ktime_get_ns();
+	struct bucket *b = bpf_map_lookup_elem(&budgets, &pid);
+	if (!b) {
+		struct bucket fresh = {.tokens = BUDGET_BURST - size, .at = now};
+		put(&budgets, &pid, &fresh, BPF_ANY);
+		return 1;
+	}
+	__u64 gained = (now - b->at) / BUDGET_NS_PER_BYTE;
+	__u64 tokens = b->tokens + gained;
+	if (tokens >= BUDGET_BURST) {
+		tokens = BUDGET_BURST;
+		b->at = now;
+	} else {
+		b->at += gained * BUDGET_NS_PER_BYTE; // keep the part of a byte not yet earned
+	}
+	if (tokens < size) {
+		b->tokens = tokens;
+		dropped(DROP_BUDGET);
+		return 0;
+	}
+	b->tokens = tokens - size;
+	return 1;
+}
+
+// process_start is when the process (its first thread) started.
+static __always_inline __u64 process_start(void)
+{
+	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+	struct task_struct *leader = 0;
+	__u64 at = 0;
+	if (!task || bpf_probe_read_kernel(&leader, sizeof(leader), &task->group_leader) != 0 || !leader)
+		return 0;
+	if (bpf_probe_read_kernel(&at, sizeof(at), &leader->start_boottime) != 0)
+		return 0;
+	return at;
+}
+
+static __always_inline void fill(struct event_head *h, __u32 type, __u64 ssl, __s64 ret, __u64 offset)
+{
+	__u64 id = bpf_get_current_pid_tgid();
+	h->type = type;
+	h->pid = id >> 32;
+	h->tid = (__u32)id;
+	h->len = 0;
+	h->ssl = ssl;
+	h->ret = ret;
+	h->offset = offset;
+	bpf_get_current_comm(h->comm, sizeof(h->comm));
+	h->start = process_start();
+	h->cgroup = bpf_get_current_cgroup_id();
+	h->uid = (__u32)bpf_get_current_uid_gid();
+	h->pad = 0;
+}
+
+// notice sends an event with no data: it takes the header's room only.
+static __always_inline void notice(__u32 type, __u64 ssl, __s64 ret, __u64 offset)
+{
+	if (!admit(sizeof(struct event_head)))
+		return;
+	struct event_head *h = bpf_ringbuf_reserve(&events, sizeof(*h), 0);
+	if (!h) {
+		dropped(DROP_RING);
+		return;
+	}
+	fill(h, type, ssl, ret, offset);
+	bpf_ringbuf_submit(h, 0);
+}
+
+// An event with data takes the smallest of four sizes that holds it. The ring
+// wants each reservation's size fixed, so there is one sender per size.
+#define SENDER(N)                                                                                         \
+	static __always_inline void send_##N(__u32 type, __u64 ssl, __s64 ret, __u64 offset, __u64 src, __u64 n) \
+	{                                                                                                     \
+		struct {                                                                                          \
+			struct event_head h;                                                                          \
+			__u8 data[N];                                                                                 \
+		} *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);                                               \
+		if (!e) {                                                                                         \
+			dropped(DROP_RING);                                                                           \
+			return;                                                                                       \
+		}                                                                                                 \
+		fill(&e->h, type, ssl, ret, offset);                                                              \
+		n &= (N - 1);                                                                                     \
+		if (bpf_probe_read_user(e->data, n, (const void *)src) == 0)                                      \
+			e->h.len = n;                                                                                 \
+		bpf_ringbuf_submit(e, 0);                                                                         \
+	}
+
+SENDER(256)
+SENDER(1024)
+SENDER(4096)
+SENDER(8192)
+
+// copy sends n user bytes at src; a failed read sends none.
+static __always_inline void copy(__u32 type, __u64 ssl, __s64 ret, __u64 offset, __u64 src, __u64 n)
+{
+	if (n > CHUNK_MAX)
+		n = CHUNK_MAX;
+	if (!admit(sizeof(struct event_head) + n))
+		return;
+	if (n < 256)
+		send_256(type, ssl, ret, offset, src, n);
+	else if (n < 1024)
+		send_1024(type, ssl, ret, offset, src, n);
+	else if (n < 4096)
+		send_4096(type, ssl, ret, offset, src, n);
+	else
+		send_8192(type, ssl, ret, offset, src, n);
+}
 
 static __always_inline void end_stream(struct stream *s, __u64 ssl, __u32 dir, __u32 why)
 {
@@ -362,7 +505,7 @@ static __always_inline void walk(__u64 ssl, __u32 dir, __u64 buf, __u64 n)
 	struct stream *s = bpf_map_lookup_elem(&streams, &k);
 	if (!s) {
 		struct stream fresh = {};
-		bpf_map_update_elem(&streams, &k, &fresh, BPF_NOEXIST);
+		put(&streams, &k, &fresh, BPF_NOEXIST);
 		s = bpf_map_lookup_elem(&streams, &k);
 		if (!s)
 			return;
@@ -399,7 +542,7 @@ static __always_inline void own(__u64 ssl, __u64 bio, __u32 dir)
 		now.rbio = bio;
 	else
 		now.wbio = bio;
-	bpf_map_update_elem(&ssls, &sk, &now, BPF_ANY);
+	put(&ssls, &sk, &now, BPF_ANY);
 	if (!bio)
 		return;
 	struct owner_key bk = {.ptr = bio, .pid = pid};
@@ -409,7 +552,7 @@ static __always_inline void own(__u64 ssl, __u64 bio, __u32 dir)
 		return;
 	}
 	struct bio_owner fresh = {.ssl = ssl, .dirs = dir};
-	bpf_map_update_elem(&bios, &bk, &fresh, BPF_ANY);
+	put(&bios, &bk, &fresh, BPF_ANY);
 }
 
 // learn_text records where libssl's code is in this process: the probe's
@@ -423,7 +566,7 @@ static __always_inline void learn_text(struct pt_regs *ctx)
 	__u64 bias = IP(ctx) - l->symbol;
 	struct text t = {.lo = bias + l->start, .hi = bias + l->start + l->size};
 	__u32 pid = self_pid();
-	bpf_map_update_elem(&libssl_text, &pid, &t, BPF_ANY);
+	put(&libssl_text, &pid, &t, BPF_ANY);
 }
 
 // caller is the return address at a function's entry.
@@ -454,12 +597,29 @@ int set_wbio(struct pt_regs *ctx)
 	return 0;
 }
 
+// known reports whether the probes have anything on an SSL: its BIOs, or a
+// direction they followed. Nothing is said about an SSL they know nothing of,
+// so a process cannot fill the ring by freeing or shaking hands on made-up
+// ones.
+static __always_inline int known(__u64 ssl, __u32 pid)
+{
+	struct owner_key sk = {.ptr = ssl, .pid = pid};
+	if (bpf_map_lookup_elem(&ssls, &sk))
+		return 1;
+	struct stream_key k = {.ssl = ssl, .pid = pid, .dir = DIR_READ};
+	if (bpf_map_lookup_elem(&streams, &k))
+		return 1;
+	k.dir = DIR_WRITE;
+	return bpf_map_lookup_elem(&streams, &k) != 0;
+}
+
 // release forgets an SSL that is freed or cleared, so a later SSL at the
 // same address starts afresh.
 static __always_inline void release(__u64 ssl, int freed)
 {
 	__u32 pid = self_pid();
 	struct owner_key sk = {.ptr = ssl, .pid = pid};
+	int seen = known(ssl, pid);
 	if (freed) {
 		struct ssl_bios *b = bpf_map_lookup_elem(&ssls, &sk);
 		if (b) {
@@ -474,7 +634,8 @@ static __always_inline void release(__u64 ssl, int freed)
 	bpf_map_delete_elem(&streams, &k);
 	k.dir = DIR_WRITE;
 	bpf_map_delete_elem(&streams, &k);
-	notice(EVENT_RELEASE, ssl, freed, 0);
+	if (seen)
+		notice(EVENT_RELEASE, ssl, freed, 0);
 }
 
 SEC("uprobe/SSL_free")
@@ -493,16 +654,20 @@ int ssl_clear(struct pt_regs *ctx)
 	return 0;
 }
 
-static __always_inline void window_enter(__u64 ssl, __u32 io)
+// window_enter opens the thread's window, or goes one call deeper in it. A
+// call nested in the one that opened the window runs lower on the stack; a
+// window left by a call that never returned (the thread unwound past it) is at
+// or below this call instead, and is replaced.
+static __always_inline void window_enter(__u64 ssl, __u32 io, __u64 sp)
 {
 	__u32 tid = self_tid();
 	struct window *w = bpf_map_lookup_elem(&windows, &tid);
-	if (w && w->ssl == ssl) {
+	if (w && w->ssl == ssl && sp < w->sp) {
 		w->depth++;
 		return;
 	}
-	struct window fresh = {.ssl = ssl, .depth = 1, .io = io};
-	bpf_map_update_elem(&windows, &tid, &fresh, BPF_ANY);
+	struct window fresh = {.ssl = ssl, .sp = sp, .depth = 1, .io = io};
+	put(&windows, &tid, &fresh, BPF_ANY);
 }
 
 // window_exit closes the thread's window of the given kind; a handshake
@@ -519,7 +684,7 @@ static __always_inline void window_exit(__u32 io, __s64 ret)
 	}
 	__u64 ssl = w->ssl;
 	bpf_map_delete_elem(&windows, &tid);
-	if (!io)
+	if (!io && known(ssl, self_pid()))
 		notice(EVENT_HANDSHAKE, ssl, ret, 0);
 }
 
@@ -529,7 +694,7 @@ static __always_inline void window_exit(__u32 io, __s64 ret)
 SEC("uprobe/SSL_do_handshake")
 int handshake_enter(struct pt_regs *ctx)
 {
-	window_enter(ARG1(ctx), 0);
+	window_enter(ARG1(ctx), 0, SP(ctx));
 	return 0;
 }
 
@@ -551,10 +716,10 @@ static __always_inline int handshake_over(__u64 ssl, __u32 pid)
 	return r && w && r->ended && w->ended;
 }
 
-// SSL_read, SSL_write and their _ex forms run the handshake themselves when
-// the application never called a handshake function (openssl s_client does
-// this). Such a call opens a window too, while an SSL whose BIOs the probes
-// know has not finished its handshake.
+// SSL_read, SSL_write, SSL_peek, their _ex forms and the early-data calls run
+// the handshake themselves when the application never called a handshake
+// function (openssl s_client does this). Such a call opens a window too, while
+// an SSL whose BIOs the probes know has not finished its handshake.
 SEC("uprobe/SSL_read")
 int io_call_enter(struct pt_regs *ctx)
 {
@@ -563,7 +728,7 @@ int io_call_enter(struct pt_regs *ctx)
 	struct owner_key sk = {.ptr = ssl, .pid = pid};
 	if (!ssl || !bpf_map_lookup_elem(&ssls, &sk) || handshake_over(ssl, pid))
 		return 0;
-	window_enter(ssl, 1);
+	window_enter(ssl, 1, SP(ctx));
 	return 0;
 }
 
@@ -602,24 +767,31 @@ int certificate(struct pt_regs *ctx)
 // read; BIO_write(b, data, dlen) the bytes written; BIO_write_ex(b, data,
 // dlen, *written) 1 with the count in *written. Only the outermost call on a
 // BIO an SSL owns is followed: a filter BIO's call to the BIO under it is not.
-static __always_inline void io_enter(void *calls, __u64 bio, __u64 buf, __u64 out, __u32 dir, __u32 ex)
+// And only while that SSL is inside one of its own calls on this thread: bytes
+// a program moves through the BIO itself are not the SSL's handshake.
+static __always_inline void io_enter(void *calls, __u64 bio, __u64 buf, __u64 out, __u32 dir, __u32 ex, __u64 sp)
 {
 	__u32 tid = self_tid();
 	struct io *cur = bpf_map_lookup_elem(calls, &tid);
-	if (cur) {
-		cur->depth++;
+	if (cur && sp < cur->sp) {
+		cur->depth++; // a call nested in the one being followed
 		return;
 	}
+	if (cur)
+		bpf_map_delete_elem(calls, &tid); // left by a call that never returned
 	struct owner_key bk = {.ptr = bio, .pid = self_pid()};
 	struct bio_owner *o = bpf_map_lookup_elem(&bios, &bk);
 	if (!o || !(o->dirs & dir))
+		return;
+	struct window *w = bpf_map_lookup_elem(&windows, &tid);
+	if (!w || w->ssl != o->ssl)
 		return;
 	struct stream_key k = {.ssl = o->ssl, .pid = bk.pid, .dir = dir};
 	struct stream *s = bpf_map_lookup_elem(&streams, &k);
 	if (s && s->ended)
 		return;
-	struct io fresh = {.ssl = o->ssl, .buf = buf, .out = out, .depth = 1, .ex = ex};
-	bpf_map_update_elem(calls, &tid, &fresh, BPF_ANY);
+	struct io fresh = {.ssl = o->ssl, .buf = buf, .out = out, .sp = sp, .depth = 1, .ex = ex};
+	put(calls, &tid, &fresh, BPF_ANY);
 }
 
 static __always_inline void io_exit(void *calls, __s64 rc, __u32 dir)
@@ -650,7 +822,7 @@ static __always_inline void io_exit(void *calls, __s64 rc, __u32 dir)
 SEC("uprobe/BIO_read")
 int bio_read_enter(struct pt_regs *ctx)
 {
-	io_enter(&reads, ARG1(ctx), ARG2(ctx), 0, DIR_READ, 0);
+	io_enter(&reads, ARG1(ctx), ARG2(ctx), 0, DIR_READ, 0, SP(ctx));
 	return 0;
 }
 
@@ -664,7 +836,7 @@ int bio_read_exit(struct pt_regs *ctx)
 SEC("uprobe/BIO_write")
 int bio_write_enter(struct pt_regs *ctx)
 {
-	io_enter(&writes, ARG1(ctx), ARG2(ctx), 0, DIR_WRITE, 0);
+	io_enter(&writes, ARG1(ctx), ARG2(ctx), 0, DIR_WRITE, 0, SP(ctx));
 	return 0;
 }
 
@@ -678,7 +850,7 @@ int bio_write_exit(struct pt_regs *ctx)
 SEC("uprobe/BIO_write_ex")
 int bio_write_ex_enter(struct pt_regs *ctx)
 {
-	io_enter(&writes, ARG1(ctx), ARG2(ctx), ARG4(ctx), DIR_WRITE, 1);
+	io_enter(&writes, ARG1(ctx), ARG2(ctx), ARG4(ctx), DIR_WRITE, 1, SP(ctx));
 	return 0;
 }
 
@@ -686,6 +858,18 @@ SEC("uretprobe/BIO_write_ex")
 int bio_write_ex_exit(struct pt_regs *ctx)
 {
 	io_exit(&writes, (__s32)RET(ctx), DIR_WRITE);
+	return 0;
+}
+
+// thread_exit forgets a thread's open calls when it exits: one that was killed
+// inside a call never reaches the return probe that would.
+SEC("tracepoint/sched/sched_process_exit")
+int thread_exit(void *ctx)
+{
+	__u32 tid = self_tid();
+	bpf_map_delete_elem(&windows, &tid);
+	bpf_map_delete_elem(&reads, &tid);
+	bpf_map_delete_elem(&writes, &tid);
 	return 0;
 }
 

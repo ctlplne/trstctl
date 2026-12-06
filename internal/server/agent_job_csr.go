@@ -56,6 +56,11 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 	if req == nil || req.JobID <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id is required")
 	}
+	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.SignJobCSRRequest) *int64 { return &r.JobID }); ok {
+		req = scoped
+	} else {
+		return nil, status.Error(codes.InvalidArgument, "job_id is not one this control plane handed to an agent of this tenant")
+	}
 	recovering := len(req.InstalledCertificateDER) > 0
 	if len(req.CSRDER) == 0 && !recovering {
 		return nil, status.Error(codes.InvalidArgument, "csr_der is required")
