@@ -103,7 +103,11 @@ func (m *MisissuanceMonitor) scan(ctx context.Context, records []succession.Succ
 		// Equivocation: two distinct records for one identity at one epoch.
 		proof, err := translog.BuildMisissuanceProof(firstRecord[k], rec)
 		if err != nil {
-			return nil, fmt.Errorf("monitor: build misissuance proof: %w", err)
+			// A proof needs two records that each verify on their own. A pair
+			// that cannot make one (a recovery record carries no predecessor
+			// signature) is left for an operator to read in the conflict
+			// store; it must not stop the scan for every other identity.
+			continue
 		}
 		det := Detection{Proof: proof}
 		if sa, sb, nerr := proof.NamesMintingSigners(m.roster); nerr == nil {

@@ -9,16 +9,19 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/signing"
 	corestore "trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/minter"
+	pcasstore "trstctl.com/trstctl/internal/succession/store"
 )
 
 // PublishDestination is the outbox destination for relying-party publication of a
@@ -113,9 +116,50 @@ func (o *Orchestrator) recordSuccession(ctx context.Context, tenantID string, de
 		return nil
 	})
 	if err != nil {
+		if conflict := o.keepConflictingRecord(ctx, tenantID, decoded, encodedRecord, err); conflict != nil {
+			return conflict
+		}
 		return fmt.Errorf("orchestrator: record+outbox transaction: %w", err)
 	}
 	return nil
+}
+
+// ErrEpochOccupied reports a minted record for an identity and epoch that
+// already hold a different record. The minted record was kept as evidence.
+var ErrEpochOccupied = errors.New("orchestrator: a different record already holds this identity and epoch; the minted record was kept for the misissuance monitor")
+
+// keepConflictingRecord handles a record the signer minted for an epoch that
+// is already taken (N0271). One record per identity and epoch is the rule, so
+// the insert fails; but a second, different signed record is the mark of a
+// compromised or rolled-back signer, and dropping it would hide that. It is
+// saved in its own transaction (the failed one rolled back) for the monitor.
+// It returns nil when cause is anything else.
+func (o *Orchestrator) keepConflictingRecord(ctx context.Context, tenantID string, decoded succession.SuccessionRecord, encodedRecord []byte, cause error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(cause, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "succession_records_pkey" {
+		return nil
+	}
+	saved := false
+	err := o.core.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var stored []byte
+		if err := tx.QueryRow(ctx, `SELECT record FROM succession_records
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2`,
+			decoded.Fields.IdentityID, decoded.Fields.Epoch).Scan(&stored); err != nil {
+			return err
+		}
+		if bytes.Equal(stored, encodedRecord) {
+			return nil
+		}
+		saved = true
+		return pcasstore.SaveRecordConflictTx(ctx, tx, decoded.Fields.IdentityID, decoded.Fields.Epoch, encodedRecord, pcasstore.ConflictOriginMint)
+	})
+	if err != nil {
+		return fmt.Errorf("orchestrator: keep conflicting record: %w (after %v)", err, cause)
+	}
+	if !saved {
+		return nil
+	}
+	return ErrEpochOccupied
 }
 
 func (o *Orchestrator) fetchByKey(ctx context.Context, tenantID, key string) (record []byte, epoch uint64, ok bool, err error) {

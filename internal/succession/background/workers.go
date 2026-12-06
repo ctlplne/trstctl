@@ -246,6 +246,20 @@ func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 				records = append(records, paired.Base)
 			}
 		}
+		// A second record for an occupied epoch cannot be a row of the record
+		// table (one row per identity and epoch); it is kept beside it, and
+		// joins the scan here so the two are compared (N0271).
+		conflicts, err := w.repo.ListRecordConflicts(ctx, t.TenantID)
+		if err != nil {
+			return err
+		}
+		for _, conflict := range conflicts {
+			if rec, ok := decodeRecord(conflict.Encoded); ok {
+				records = append(records, rec)
+			} else if paired, ok := decodePaired(conflict.Encoded); ok {
+				records = append(records, paired.Base)
+			}
+		}
 		if len(records) < 2 {
 			continue
 		}

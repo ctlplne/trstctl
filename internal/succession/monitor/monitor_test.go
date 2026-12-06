@@ -154,3 +154,24 @@ func TestN0271ScanAllReportsEveryEquivocation(t *testing.T) {
 		t.Fatal("Scan lost the first equivocation")
 	}
 }
+
+// N0271: a conflicting pair that cannot make a proof (one record does not
+// verify on its own, as a recovery record does not) is skipped, and the scan
+// still reports the provable equivocations after it.
+func TestN0271UnprovablePairDoesNotStopTheScan(t *testing.T) {
+	be := crypto.NewSoftwareBackend()
+	signer, _ := be.GenerateKey(crypto.ECDSAP256)
+	m := monitor.New(map[string][]byte{}, nil)
+	a1 := attested(t, "spiffe://d/a", 1, signer, "s")
+	unsigned := attested(t, "spiffe://d/a", 1, signer, "s")
+	unsigned.PredecessorAtt = nil
+	b1 := attested(t, "spiffe://d/b", 2, signer, "s")
+	b2 := attested(t, "spiffe://d/b", 2, signer, "s")
+	got, err := m.ScanAll(context.Background(), []succession.SuccessionRecord{a1, unsigned, b1, b2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Proof.RecordA.Fields.IdentityID != "spiffe://d/b" {
+		t.Fatalf("ScanAll = %d detections, want the one provable equivocation", len(got))
+	}
+}

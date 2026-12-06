@@ -102,7 +102,11 @@ Mapped to the claim / invariant that carries the mitigation.
   likewise when inclusion is required. All three fail **closed** without a trusted log
   key — there is no injected-closure or empty-key escape hatch (INT-18; the primary-path
   fail-open was closed in INT-22). Equivocation (two records at one epoch) is detectable
-  and attributable by the misissuance monitor (claims 11/28; INT-19).
+  and attributable by the misissuance monitor (claims 11/28; INT-19). The record table
+  holds one record per epoch, so a second, different record minted for a taken epoch is
+  kept in `succession_record_conflicts` and scanned with the stored one (N0271). The
+  monitor sees records that reach this control plane; a conflicting record shown only to
+  a relying party is outside its view.
 - **Hide a revocation by flipping a record's type.** The record type is bound in the v2
   commitment, so base chain verification — not just the exceptional-record verifier —
   rejects a type flip (claims 24/36; INT-08/09).

@@ -286,6 +286,13 @@ func ApplyRecoveryRecordEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Eve
 	err = tx.QueryRow(ctx, `SELECT record, idempotency_key, source_sequence, recovery_leaf, proof_event_sequence FROM succession_records
 		WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2`,
 		p.IdentityID, int64(p.Epoch)).Scan(&stored, &storedRequest, &sourceSequence, &storedLeaf, &proofSequence)
+	if err == nil && !bytes.Equal(storedLeaf, leaf) && (storedRequest != p.RequestID || sourceSequence != int64(ev.Sequence)) {
+		// Another source already filled this epoch with a record that commits to
+		// different fields (the same record under another request is not this). This
+		// one verified under the recovery root, so it is kept as evidence for
+		// the misissuance monitor (N0271); the stored record stays the authority.
+		return SaveRecordConflictTx(ctx, tx, p.IdentityID, p.Epoch, p.RecordJSON, ConflictOriginRecovery)
+	}
 	if err != nil || storedRequest != p.RequestID || sourceSequence != int64(ev.Sequence) || !bytes.Equal(storedLeaf, leaf) {
 		return errors.New("pcas recovery record: conflicting projected record or request")
 	}

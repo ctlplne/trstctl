@@ -78,6 +78,14 @@ func ApplyKEMRewrapRecordEventTx(ctx context.Context, tx pgx.Tx, ev eventspec.Ev
 		WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND identity_id = $1 AND epoch = $2`,
 		p.IdentityID, int64(p.Epoch)).Scan(&stored, &storedRequest, &sourceSequence,
 		&predecessorAlg, &successorAlg, &successorPub)
+	if err == nil && !bytes.Equal(stored, p.RecordJSON) && (storedRequest != p.RequestID || sourceSequence != int64(ev.Sequence)) {
+		// The epoch already holds a different record from another source. The
+		// incoming one verified as signed, so two signed records now exist for
+		// one epoch: keep the second as evidence for the misissuance monitor
+		// instead of dropping it with an error (N0271). The stored record stays
+		// the authority.
+		return SaveRecordConflictTx(ctx, tx, p.IdentityID, p.Epoch, p.RecordJSON, ConflictOriginKEM)
+	}
 	if err != nil || storedRequest != p.RequestID || sourceSequence != int64(ev.Sequence) ||
 		predecessorAlg != string(f.PredecessorAlg) || successorAlg != string(f.SuccessorAlg) ||
 		!bytes.Equal(successorPub, f.SuccessorPub) || !bytes.Equal(stored, p.RecordJSON) {
