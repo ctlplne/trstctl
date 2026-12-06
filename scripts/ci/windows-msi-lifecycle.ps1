@@ -64,8 +64,10 @@ function Restart-AgentService {
         }
         Start-Sleep -Milliseconds 250
     }
-    Start-Service -Name $serviceName
-    Wait-AgentRunning
+    # sc.exe returns at once; Start-Service waits on a pending start with no
+    # deadline of its own.
+    sc.exe start $serviceName | Out-Null
+    Wait-AgentRunning -Seconds 60
 }
 
 function Invoke-Msi {
@@ -235,7 +237,19 @@ try {
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory 'windows-msi-lifecycle-summary.json')
 } finally {
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-        Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+        # Bounded cleanup: Stop-Service waits on a pending stop for as long
+        # as it lasts, which would run out the job's clock and lose the
+        # evidence upload.
+        sc.exe stop $serviceName | Out-Null
+        $cleanupDeadline = (Get-Date).AddSeconds(60)
+        while ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue).Status -notin @('Stopped', $null)) {
+            if ((Get-Date) -ge $cleanupDeadline) {
+                Write-StuckEvidence -ReceiptName '99-cleanup'
+                Get-Process -Name 'trstctl-agent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                break
+            }
+            Start-Sleep -Milliseconds 250
+        }
         sc.exe delete $serviceName | Out-Null
     }
     if ($null -ne $sinkJob) {

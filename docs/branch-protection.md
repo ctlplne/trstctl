@@ -82,7 +82,6 @@ needs it, always runs and fails unless it succeeded.
 | `ee / unit tests + vdec gates` | `ci.yml` | `make ee-test` checks commercial code and its coverage floor; direct integration and conformance commands also check the core decommission implementation. The check name is retained for compatibility with existing branch protection |
 | `restore rehearsal / full DR loop` | `ci.yml` | Backup from a populated instance restores via the shipped binary into a fresh instance that boots, reads data, and issues credentials; a corrupted backup fails closed |
 | `reproducible build (byte-identical rebuild)` | `ci.yml` | Shipped binaries and image layers rebuild byte/layer-identical on every PR |
-| `scheduled gates / nightly freshness` | `ci.yml` | Fails closed unless the latest scheduled run is fresh (≤26h), green, and ran every promoted gate — captured soak, spine burst, live branch-protection drift, perf live — making scheduled-only verifiers required in effect |
 | `windows cross-build` | `ci.yml` | Whole module cross-compiles for Windows |
 | `fips-capable build (GOFIPS140)` | `ci.yml` | All binaries build with the FIPS-capable Go toolchain setting (`GOFIPS140`) and run the FIPS self-test path |
 | `windows / test + MSI` | `ci.yml` | Windows agent surface (real cert store) + MSI |
@@ -92,10 +91,16 @@ needs it, always runs and fails unless it succeeded.
 | `secret scan (gitleaks)` | `security.yml` | No committed secrets |
 | `container image scan (Trivy)` | `security.yml` | Image vulnerability scan |
 
-The release preflight uses the `release` check profile from the same required
-context list. That profile excludes only `scheduled gates / nightly freshness`:
-scheduled evidence remains visible and required for changes to `main`, while a
-release waits for every other listed CI and security check on its exact commit.
+The release preflight uses the `release` check profile, which is the same
+required context list: a release waits for every listed CI and security check
+on its exact commit.
+
+Three gates are too slow or too load-sensitive to run on every change: captured
+soak, spine burst and perf live. They run in two places. The nightly scheduled
+run exercises them on `main` as an alarm; a red nightly does not block a change.
+The release workflow runs them on the tagged commit itself (`release_gates`),
+and nothing is published unless they pass. The live branch-protection drift
+check stays in the nightly run as a report on repository settings.
 
 CodeQL (`codeql.yml`) also runs on every PR. Its check name is a build-matrix
 template (`analyze (<language>)`), so it's recommended as required but set in the

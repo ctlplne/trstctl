@@ -217,31 +217,23 @@ if ! grep -q "govulncheck=status:failure" "$tmp/conflict.out"; then
 	exit 1
 fi
 
-# Release qualification uses the complete main policy except the independent
-# nightly freshness signal. Its actual CI and security checks remain required.
+# Release qualification uses the complete main policy: every required CI and
+# security check must be green on the released commit.
 cat >"$tmp/release-policy.json" <<'JSON'
-{"required_status_checks":{"contexts":["build / test / lint","container image scan (Trivy)","scheduled gates / nightly freshness"]}}
+{"required_status_checks":{"contexts":["build / test / lint","container image scan (Trivy)"]}}
 JSON
 cat >"$tmp/checks-release.json" <<'JSON'
 {"check_runs":[
   {"name":"build / test / lint","status":"completed","conclusion":"success"},
-  {"name":"container image scan (Trivy)","status":"completed","conclusion":"success"},
-  {"name":"scheduled gates / nightly freshness","status":"completed","conclusion":"failure"}
+  {"name":"container image scan (Trivy)","status":"completed","conclusion":"success"}
 ]}
 JSON
-if TRSTCTL_REQUIRED_CHECKS_POLICY="$tmp/release-policy.json" \
-	TRSTCTL_REQUIRED_CHECKS_STATUS_JSON="$tmp/status-success.json" \
-	TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON="$tmp/checks-release.json" \
-	"$script_dir/verify-required-checks.sh" >"$tmp/main-nightly.out" 2>&1; then
-	echo "main policy accepted a failed nightly freshness check" >&2
-	exit 1
-fi
 TRSTCTL_REQUIRED_CHECKS_PROFILE=release \
 	TRSTCTL_REQUIRED_CHECKS_POLICY="$tmp/release-policy.json" \
 	TRSTCTL_REQUIRED_CHECKS_STATUS_JSON="$tmp/status-success.json" \
 	TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON="$tmp/checks-release.json" \
 	"$script_dir/verify-required-checks.sh" >"$tmp/release.out" || {
-	echo "release profile rejected completed CI and security checks because of nightly freshness" >&2
+	echo "release profile rejected completed CI and security checks" >&2
 	exit 1
 }
 for condition in missing failed pending; do

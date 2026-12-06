@@ -29,7 +29,6 @@
       "ee / unit tests + vdec gates",
       "restore rehearsal / full DR loop",
       "reproducible build (byte-identical rebuild)",
-      "scheduled gates / nightly freshness",
       "windows cross-build",
       "fips-capable build (GOFIPS140)",
       "windows / test + MSI",

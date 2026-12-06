@@ -62,12 +62,9 @@ case "$profile" in
 		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
 		;;
 	release)
-		required="$(jq -r '
-			.required_status_checks.contexts
-			| if type == "array" and index("scheduled gates / nightly freshness") != null then
-				.[] | select(. != "scheduled gates / nightly freshness")
-			else error("release policy requires the main nightly freshness context") end
-		' "$policy")"
+		# A release waits for every check main requires, on its exact commit.
+		# Its load-sensitive gates run inside the release workflow itself.
+		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
 		;;
 	*)
 		echo "unknown required-checks profile: ${profile}" >&2

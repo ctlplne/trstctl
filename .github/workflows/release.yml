@@ -33,6 +33,10 @@ jobs:
   test:
     name: re-run test suite (gate the release)
     uses: ./.github/workflows/ci.yml
+    # The load-sensitive gates run here, on the tagged commit itself: captured
+    # soak, spine burst and perf live must pass before anything is published.
+    with:
+      release_gates: true
     permissions:
       contents: read
       actions: read

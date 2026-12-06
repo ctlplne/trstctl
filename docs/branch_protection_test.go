@@ -35,22 +35,40 @@ type branchProtection struct {
 // keys because GitHub reports the `name:` as the status-check context.
 var jobNameRe = regexp.MustCompile(`(?m)^    name:\s*(.+?)\s*$`)
 
-func TestScheduledFreshnessRunsForChangeEvents(t *testing.T) {
+// TestReleaseRunsTheLoadSensitiveGates: captured soak, spine burst and perf
+// live cannot run on every change, so the release workflow runs them on the
+// tagged commit itself. Each of the three jobs must run for a scheduled run, a
+// manual run and a release call, the release workflow must ask for them, and
+// no per-change job may stand in for them by reading another commit's run.
+func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	var workflow struct {
 		Jobs map[string]struct {
 			If string `yaml:"if"`
 		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &workflow); err != nil {
+	ci := read(t, "../.github/workflows/ci.yml")
+	if err := yaml.Unmarshal([]byte(ci), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	job, ok := workflow.Jobs["scheduled-freshness"]
-	if !ok {
-		t.Fatal("scheduled freshness job is missing")
+	const want = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates"
+	for _, id := range []string{"captured-soak", "spine-burst", "perf-live"} {
+		job, ok := workflow.Jobs[id]
+		if !ok {
+			t.Fatalf("ci.yml job %s is missing", id)
+		}
+		if job.If != want {
+			t.Fatalf("ci.yml job %s runs on %q, want %q", id, job.If, want)
+		}
 	}
-	const want = "github.event_name == 'push' || github.event_name == 'pull_request'"
-	if job.If != want {
-		t.Fatalf("scheduled freshness event condition = %q, want %q", job.If, want)
+	if _, ok := workflow.Jobs["scheduled-freshness"]; ok {
+		t.Fatal("a per-change job that reads another commit's nightly result must not gate changes or releases")
+	}
+	if !strings.Contains(ci, "release_gates:\n        type: boolean") {
+		t.Fatal("ci.yml must declare the release_gates workflow_call input")
+	}
+	release := read(t, "../.github/workflows/release.yml")
+	if !strings.Contains(release, "uses: ./.github/workflows/ci.yml") || !strings.Contains(release, "release_gates: true") {
+		t.Fatal("release.yml must call ci.yml with release_gates: true")
 	}
 }
 
@@ -83,7 +101,7 @@ var branchProtectionExemptCIJobs = map[string]string{
 	"branch protection / live policy drift":    "scheduled/manual-only drift verifier; it audits the live GitHub branch-protection settings outside the PR path",
 	"captured soak / leak gate":                "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
 	"spine burst / replay-outbox gate":         "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
-	"perf live / served hot-path load gate":    "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. Promoted to required by the per-PR 'scheduled gates / nightly freshness' check",
+	"perf live / served hot-path load gate":    "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. The release workflow runs it on the tagged commit",
 	"web storybook (workbench build)":          "advisory component-workbench build (S-C8): it verifies the stories compile against real tokens, and stays non-blocking while story coverage matures so a workbench regression cannot hold product merges",
 	"definition of done / arm64 proof profile": "runs the managed-key proof on a native arm64 runner; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
 	"ClusterFuzzLite / coverage (nightly)":     "scheduled/manual-only coverage recorder (CI-L32): it stores the coverage report that lets each push's code-change fuzzing pick the affected targets; it runs no gate of its own and cannot run on pull_request",
@@ -320,12 +338,9 @@ func TestChaosGateExecutesFaultMatrix(t *testing.T) {
 // TestScheduledAndReleaseGatePromotionsAreRequired is the OPS-CI-101..107
 // acceptance: core decommission integration and conformance remain in the
 // required build/test/lint job (OPS-CI-103/104), reproducible-check gates
-// every PR as its own required job (OPS-CI-102), perf-live runs on the nightly
-// schedule (OPS-CI-101), and the scheduled-only verifiers (captured soak, spine
-// burst, live branch-protection drift, perf live) are promoted to REQUIRED via
-// the per-PR "scheduled gates / nightly freshness" check, which fails closed
-// when the latest scheduled run is missing, stale, red, or silently skipped a
-// promoted job (OPS-CI-105/106/107).
+// every PR as its own required job (OPS-CI-102), and perf-live runs on the
+// nightly schedule and in the release workflow (OPS-CI-101). The other
+// load-sensitive verifiers are covered by TestReleaseRunsTheLoadSensitiveGates.
 func TestScheduledAndReleaseGatePromotionsAreRequired(t *testing.T) {
 	ci := read(t, "../.github/workflows/ci.yml")
 	for _, want := range []string{
@@ -335,9 +350,6 @@ func TestScheduledAndReleaseGatePromotionsAreRequired(t *testing.T) {
 		"run: make reproducible-check",
 		"name: perf live / served hot-path load gate",
 		"run: make perf-live",
-		"name: scheduled gates / nightly freshness",
-		"run: scripts/ci/verify-scheduled-gates.sh",
-		"bash scripts/ci/verify-scheduled-gates_selftest.sh",
 	} {
 		if !strings.Contains(ci, want) {
 			t.Fatalf("ci.yml must contain %q (OPS-CI-101..107 gate promotion)", want)
@@ -346,22 +358,9 @@ func TestScheduledAndReleaseGatePromotionsAreRequired(t *testing.T) {
 	policy := read(t, "../.github/branch-protection.json")
 	for _, want := range []string{
 		`"reproducible build (byte-identical rebuild)"`,
-		`"scheduled gates / nightly freshness"`,
 	} {
 		if !strings.Contains(policy, want) {
 			t.Fatalf("branch-protection.json must require %s (OPS-CI-101..107)", want)
-		}
-	}
-	freshness := read(t, "../scripts/ci/verify-scheduled-gates.sh")
-	for _, want := range []string{
-		"captured soak / leak gate",
-		"spine burst / replay-outbox gate",
-		"branch protection / live policy drift",
-		"perf live / served hot-path load gate",
-		"TRSTCTL_SCHEDULED_GATES_MAX_AGE_HOURS",
-	} {
-		if !strings.Contains(freshness, want) {
-			t.Fatalf("verify-scheduled-gates.sh must enforce %q (OPS-CI-105/106/107)", want)
 		}
 	}
 }

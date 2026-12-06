@@ -9,6 +9,13 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      # The release workflow sets this so the load-sensitive gates (captured
+      # soak, spine burst, perf live) run on the exact commit being released.
+      release_gates:
+        type: boolean
+        required: false
+        default: false
     secrets:
       TRSTCTL_BRANCH_PROTECTION_READ_TOKEN:
         required: false
@@ -428,7 +435,6 @@ jobs:
           bash scripts/ci/check-base-pinned_selftest.sh
           bash scripts/ci/verify-branch-protection_selftest.sh
           bash scripts/ci/verify-required-checks_selftest.sh
-          bash scripts/ci/verify-scheduled-gates_selftest.sh
           python3 scripts/ci/verify_web_vitest_blobs_test.py
           bash scripts/ci/profile-zlint_selftest.sh
           bash scripts/ci/check-compose-images-pinned_selftest.sh
@@ -1599,7 +1605,7 @@ jobs:
 
   captured-soak:
     name: captured soak / leak gate
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates
     runs-on: ubuntu-latest
     # Nightly runs the REAL multi-hour sustained-load soak (OPS-SOAK-REAL-001);
     # workflow_dispatch keeps the short profile for on-demand smoke.
@@ -1654,7 +1660,7 @@ jobs:
 
   spine-burst:
     name: spine burst / replay-outbox gate
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1899,10 +1905,11 @@ jobs:
 
   # OPS-CI-101: the served hot-path live load gate (realistic + peak phases).
   # Too load-sensitive for shared per-PR runners, so it runs on the nightly
-  # schedule and is promoted to REQUIRED by the scheduled-gates freshness check.
+  # schedule as an alarm on main, and in the release workflow on the exact
+  # commit being released, where it blocks publishing.
   perf-live:
     name: perf live / served hot-path load gate
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1947,30 +1954,6 @@ jobs:
           path: ${{ runner.temp }}/perf-live.json
           if-no-files-found: error
           retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
-
-  # OPS-CI-105/106/107 (+ perf-live above): scheduled-only verifiers cannot be
-  # per-PR status checks, so this REQUIRED job fails closed unless the latest
-  # scheduled CI run is fresh, green, and actually executed every promoted
-  # nightly gate (captured soak, spine burst, live branch-protection drift,
-  # perf live). A stale, red, missing, or silently-skipped nightly blocks merge.
-  scheduled-freshness:
-    name: scheduled gates / nightly freshness
-    # Change events verify the last completed nightly; the nightly itself
-    # produces the result they inspect.
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Verify the promoted nightly gates are fresh and green
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci/verify-scheduled-gates.sh
 
   # Continuous-fuzzing regression net (FUZZ-003). The mandated "fuzz every parser
   # that touches untrusted input" (TEST-FUZZASSERT-001) is only a safety net if it RUNS:
