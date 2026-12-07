@@ -269,6 +269,7 @@ func TestServedEphemeralJITIssuesAfterAttestationAndApproval(t *testing.T) {
 }
 
 func TestApprovedEphemeralRetryAfterAppendAndSQLRollbackNeverResigns(t *testing.T) {
+	requireUnstagedServedAdmission(t, "appends the certificate event and then rolls back its projection transaction by hand to assert the retained-but-unprojected crash window of an acknowledged append; staged admission projects the event with the append, so the rolled-back state would not exist")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.EphemeralIssuance = EphemeralIssuanceConfig{
 			Enabled: true, TrustDomain: "served.test", DefaultTTL: 5 * time.Second,

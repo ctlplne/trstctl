@@ -920,8 +920,11 @@ func (a *agentService) recordAgentConnectorDelivery(
 	}
 	receiptID := evidenceID("connector-delivery", info.TenantID, claim.IdempotencyKey, req.JobID)
 	eventKey := fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt)
-	eventID := evidenceID("connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
-	_, err := a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID, eventID, store.ConnectorDeliveryReceipt{
+	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
+	if err != nil {
+		return err
+	}
+	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID, eventID, store.ConnectorDeliveryReceipt{
 		ID: receiptID, OutboxID: outboxPtr(req.JobID), IdentityID: identityID,
 		// endpoint.renew is the agent job kind, not an operator-facing delivery
 		// destination. Both first host issuance and later renewal are certificate
@@ -954,8 +957,12 @@ func (a *agentService) recordAgentConnectorDelivery(
 	// separate historical fact, linked by its stable ID and :verified key.
 	verified.Attempts = req.Attempt
 	verified.IdempotencyKey = claim.IdempotencyKey + ":verified"
+	eventID, err = a.retainedEvidenceID(ctx, "connector-verification-event", info.TenantID, eventKey, req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("connector-verification-event", info.TenantID, eventKey, req.JobID), verified)
+		eventID, verified)
 	return err
 }
 
@@ -1886,10 +1893,14 @@ func (a *agentService) recordAgentLifecycleRefusal(ctx context.Context, info mtl
 	}
 	detail := fmt.Sprintf("enrolled agent %s completed job %d (%s) on the host, but the identity lifecycle refused the transition: %s. "+
 		"The job will not run again; repair the cause, then deploy or renew again",
-		info.CommonName, req.JobID, strings.TrimSpace(req.Outcome), why)
+		info.CommonName, agentWireJobID(info.TenantID, req.JobID), strings.TrimSpace(req.Outcome), why)
 	eventKey := fmt.Sprintf("%s:attempt:%d:refused", claim.IdempotencyKey, req.Attempt)
-	_, err := a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("connector-delivery-refusal-event", info.TenantID, eventKey, req.JobID), store.ConnectorDeliveryReceipt{
+	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-refusal-event", info.TenantID, eventKey, req.JobID)
+	if err != nil {
+		return err
+	}
+	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
+		eventID, store.ConnectorDeliveryReceipt{
 			ID:         evidenceID("connector-delivery-refusal", info.TenantID, claim.IdempotencyKey, req.JobID),
 			IdentityID: identityID,
 			// Same operator-facing destination as the delivery it follows, so the
@@ -1951,6 +1962,7 @@ func (a *agentService) recordAgentJobEvent(ctx context.Context, tenantID, eventT
 	if a.log == nil && a.appendAuditEvent == nil {
 		return
 	}
+	data = maskedAgentEventData(tenantID, data)
 	body, err := json.Marshal(data)
 	if err != nil {
 		return

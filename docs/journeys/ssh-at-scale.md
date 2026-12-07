@@ -1,9 +1,9 @@
 # Issue and trust SSH access at scale
 
 <!-- trstctl:journey-census:start -->
-!!! success "Served path — wiring census 81/81"
+!!! success "Served path — wiring census 84/84"
 
-    The Definition-of-Done census reports **81/81 required capabilities served**: **12 of 84 census rows launch the shipped binary** and **72 of 84 are proved through the production-assembled handler**.
+    The Definition-of-Done census reports **84/84 required capabilities served**: **12 of 84 census rows launch the shipped binary** and **72 of 84 are proved through the production-assembled handler**.
     Production-assembled means production `buildRunDeps` output driving the assembled `Server.Handler` in-process, with a hand-built `Deps` rejected; only the process launch differs.
     This journey uses no separately proof-gated capability row; it stays on core served surfaces.
     Core surfaces guarded by route and journey tests: `ssh_ca`, `ssh_krl`, `ssh_trust_rollout`, `ssh_attested_issuance`, `ssh_retirement`.

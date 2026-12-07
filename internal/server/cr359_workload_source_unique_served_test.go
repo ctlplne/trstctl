@@ -75,6 +75,7 @@ func TestCR359SecondWorkloadIdentitySourceForTargetRefusedBeforeAppend(t *testin
 // A duplicate target published by an older version is still immutable. Its
 // tenant must be quarantined while later events for another tenant replay.
 func TestCR359HistoricalDuplicateTargetConfinesTenantDuringCatchUp(t *testing.T) {
+	requireUnstagedServedAdmission(t, "appends a historical duplicate event that predates the unique constraint; staged admission refuses that append when its projection fails, and the test is about catch-up meeting such an event already in the log")
 	fixture := newAWSFederatedSecretSyncFixture(t)
 	trust := servedDynamicK8sTrustFixture(t, "cr359-historical-aws-wif")
 	h := newAWSFederatedServedHarness(t, fixture, nil)

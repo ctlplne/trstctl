@@ -121,7 +121,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	}
 	defer func() {
 		if stopPG != nil {
-			_ = stopPG()
+			if err := stopPG(); err != nil {
+				logger.Error("bundled PostgreSQL did not stop cleanly", slog.Any("error", err))
+			}
 		}
 	}()
 	// The license is bound to this installation's ID, which lives in the
@@ -1200,7 +1202,9 @@ func newRunTenantCustodyCore(
 	// rebuild, restore) builds this core first, so the reference keys are
 	// attached here (N0220).
 	attachPrivacyRefKeys(st, keyring)
-	attachTenantViewKey(keyring)
+	if err := attachTenantViewKey(keyring); err != nil {
+		return nil, err
+	}
 	attachAttestationChallengeKey(keyring)
 	return &runTenantCustodyCore{protector: protector, migrator: migrator,
 		registry: registry, access: access, keyring: keyring}, nil

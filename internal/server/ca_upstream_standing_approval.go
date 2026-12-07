@@ -131,7 +131,8 @@ func (h *caHierarchyService) GrantUpstreamStandingApproval(ctx context.Context, 
 	}
 	approvalID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00upstream-standing-approval\x00"+req.CeremonyID)).String()
 	var granted events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// WithTenantEvent binds the append to this transaction (see RekeyAuthority).
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := h.store.ConsumeKeyCeremonyTx(ctx, tx, tenantID, req.CeremonyID, purpose); err != nil {
 			return err
 		}
@@ -278,7 +279,10 @@ func (h *caHierarchyService) issueIntermediateCSRUnderStandingApproval(ctx conte
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
 	var signed events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// WithTenantEvent binds the appends to this transaction: the signed event's
+	// projection updates the approval row this transaction holds FOR SHARE, and
+	// a staged apply on a second session would wait on that lock forever.
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// C0373: re-read the authority under a row lock and require it to
 		// still be active, so a superseded authority stops signing.
 		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)

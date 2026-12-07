@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -395,7 +396,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						if publishErr != nil {
 							return publishErr
 						}
-						return st.SettleCommandProjectionTx(ingress, tx, event.TenantID, event.ID)
+						return settleAcknowledgedCommandProjection(ingress, st, tx, event)
 					}
 					position, err := events.IngressObserveAppendStream(ingress, event.TenantID)
 					if err != nil {
@@ -428,7 +429,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						return store.RestoreActivityNoEffect(err)
 					}
 					if err != nil {
-						return err
+						return resolveUnacknowledgedStagedPublish(ingress, event, position, err)
 					}
 					if published.ID != candidate.ID || published.Type != candidate.Type ||
 						published.TenantID != candidate.TenantID || published.Sequence != candidate.Sequence ||
@@ -436,7 +437,7 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						!bytes.Equal(published.Data, candidate.Data) || !reflect.DeepEqual(published.Actor, candidate.Actor) {
 						return store.RestoreActivityNoEffect(events.ErrAppendPositionChanged)
 					}
-					return st.SettleCommandProjectionTx(ingress, tx, event.TenantID, event.ID)
+					return settleAcknowledgedCommandProjection(ingress, st, tx, event)
 				})
 		}
 		if found, err := st.UseTenantEventTx(admitted, event.TenantID, run); found || err != nil {
@@ -445,6 +446,84 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 		return st.WithTenantProjection(admitted, event.TenantID, run)
 	})
 	return published, err
+}
+
+// settleAcknowledgedCommandProjection settles the command-apply projection
+// start in the producer's transaction after the broker acknowledged the event.
+// If that fails (a canceled request, a lost connection), the event is already
+// in the canonical log, so the ingress start is complete and is settled as
+// terminal; the projection start stays open for canonical replay, which
+// projects the event and settles it. Leaving the ingress start open instead
+// would block every tenant key-domain and restore operation with nothing
+// left to resolve it.
+func settleAcknowledgedCommandProjection(ctx context.Context, st *store.Store, tx pgx.Tx, event events.Event) error {
+	if err := st.SettleCommandProjectionTx(ctx, tx, event.TenantID, event.ID); err != nil {
+		return store.RestoreActivityTerminal(err)
+	}
+	return nil
+}
+
+// stagedPublishProofTimeout bounds the post-failure proof below. It runs on a
+// context detached from the caller's cancellation, because the usual reason
+// the publish outcome is unknown is that the caller's context ended.
+const stagedPublishProofTimeout = 5 * time.Second
+
+// resolveUnacknowledgedStagedPublish decides what a failed staged publish
+// means for its durable ingress start. The start may be settled as "no effect"
+// only on proof that the event is not in the log and cannot arrive later; an
+// event that is in the log completes the ingress start; anything else leaves
+// the start unresolved (fail closed).
+//
+// Proof of absence: publication carries expect-last-sequence = position, so a
+// late delivery of the same message is refused once the stream head has moved
+// past position, and the head never moves back. The head is observed first,
+// then the event ID is looked up at a head at least that high, so an event
+// stored before the observation is seen by the lookup and none stored after
+// it can match. The order must not be swapped.
+func resolveUnacknowledgedStagedPublish(ingress context.Context, event events.Event,
+	position events.AppendStreamPosition, publishErr error,
+) error {
+	return proveStagedPublishOutcome(ingress, event, position.Sequence(), publishErr,
+		func(ctx context.Context) (uint64, error) {
+			head, err := events.IngressObserveAppendStream(ctx, event.TenantID)
+			return head.Sequence(), err
+		},
+		func(ctx context.Context) (events.Event, bool, error) {
+			return events.IngressEventByID(ctx, event.ID)
+		})
+}
+
+func proveStagedPublishOutcome(ingress context.Context, event events.Event, fence uint64, publishErr error,
+	observeHead func(context.Context) (uint64, error),
+	lookup func(context.Context) (events.Event, bool, error),
+) error {
+	proof, cancel := context.WithTimeout(context.WithoutCancel(ingress), stagedPublishProofTimeout)
+	defer cancel()
+	head, err := observeHead(proof)
+	if err != nil {
+		return publishErr
+	}
+	current, found, err := lookup(proof)
+	if err != nil {
+		return publishErr
+	}
+	if found {
+		if current.ID != event.ID || current.TenantID != event.TenantID || current.Type != event.Type {
+			return publishErr // a conflicting identity is never settled here
+		}
+		// The event is in the canonical log. The ingress start's job is done;
+		// the command-apply projection start stays open until canonical replay
+		// projects the event and settles it, exactly as after a lost SQL commit.
+		return store.RestoreActivityTerminal(publishErr)
+	}
+	if head > fence {
+		return store.RestoreActivityNoEffect(publishErr)
+	}
+	// Not in the log, but the stream has not moved past the publication's fence,
+	// so a delayed delivery is still possible. The start stays unresolved until
+	// internal/events can prove the message was never sent (see the hand-off
+	// request for a never-sent proof); a restore refuses meanwhile.
+	return publishErr
 }
 
 // restoreEventIngressOptionsWithJournal is the store-backed producer, exact

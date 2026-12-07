@@ -16,6 +16,15 @@ on:
         type: boolean
         required: false
         default: false
+      # The release workflow sets this together with release_gates. It skips
+      # every job except the three load gates: the full lanes already ran on
+      # main for the same commit, and the release's `required-checks` job
+      # proves they are green. Unset (push, pull_request, schedule, dispatch)
+      # means every job runs as before.
+      release_gates_only:
+        type: boolean
+        required: false
+        default: false
     secrets:
       TRSTCTL_BRANCH_PROTECTION_READ_TOKEN:
         required: false
@@ -60,6 +69,7 @@ jobs:
   # floor.
   go-test-packages:
     name: go test / packages ${{ matrix.shard }}
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     # Per-job timeout so a hung embedded-PG/NATS/signer integration job fails fast
     # instead of burning the 6-hour GitHub default (TEST-004).
@@ -161,6 +171,7 @@ jobs:
   # every server slice, instead of each slice compiling it (about 4.4 minutes).
   go-test-server-build:
     name: go test / server build
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -192,6 +203,7 @@ jobs:
 
   go-test-server:
     name: go test / server ${{ matrix.slice }}
+    if: ${{ !inputs.release_gates_only }}
     needs: go-test-server-build
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
@@ -282,6 +294,7 @@ jobs:
 
   go-test-extra:
     name: go test / fairness + live perf
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -333,6 +346,7 @@ jobs:
 
   build-lint:
     name: build + lint gates
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -447,6 +461,7 @@ jobs:
 
   sdk-terraform:
     name: SDK contracts + Terraform acceptance
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -532,6 +547,7 @@ jobs:
   # run, reporting the commit it was built from.
   os-package-checks:
     name: release archives / OS package checks (${{ matrix.platform }})
+    if: ${{ !inputs.release_gates_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -572,6 +588,7 @@ jobs:
 
   perf-gates:
     name: perf smoke + capacity calibration
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -628,6 +645,7 @@ jobs:
 
   core-integration-succession:
     name: core integration / succession + decommission
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -675,6 +693,7 @@ jobs:
 
   core-integration-wire:
     name: core integration / delegation + reconciliation
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -731,6 +750,7 @@ jobs:
   # principal left and both rotated logins still enabled members.
   a239-x86-labs:
     name: a239 labs (SQL Server, Azure SQL contained users)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -767,6 +787,7 @@ jobs:
   # the lab test and fails unless it ran and passed with no leased user left.
   a239-x86-hana:
     name: a239 lab (SAP HANA, express edition)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45 # TEST-004
     steps:
@@ -802,6 +823,7 @@ jobs:
   # accounts' passwords over it (scripts/ci/a240-windows-accounts-lab.ps1).
   a240-windows-accounts:
     name: a240 lab (Windows local accounts)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: windows-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -832,6 +854,7 @@ jobs:
   # minutes keeps a hung step from cutting off the steps after it.
   a268-windows-native:
     name: a268 lab (Windows native agent proofs)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: windows-latest
     timeout-minutes: 45 # TEST-004
     steps:
@@ -911,6 +934,7 @@ jobs:
   # stages after it.
   a267-windows-dependents:
     name: a267 lab (Windows dependents)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: windows-latest
     timeout-minutes: 90 # TEST-004
     steps:
@@ -968,6 +992,18 @@ jobs:
           $a267TaskOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Native task lifecycle failed' }
           if (($a267TaskOutput -join "`n") -notmatch 'A267_WINDOWS_TASK_OK') { throw 'Required native task proof marker missing' }
+      - name: Native scheduled-task census authority and bounds (C0423)
+        if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          # Creates never-run tasks under the runner user and SYSTEM (and, where the
+          # Task Scheduler accepts the name, tasks with an unrepresentable path), walks
+          # them through the real COM census and deletes them again.
+          $env:TRSTCTL_C0423_WINDOWS_TASKS = '1'
+          $c0423Output = & go test -count=1 -timeout 5m -run '^TestNativeWindowsTaskCensusC0423$' -v ./internal/crypto/windependents 2>&1
+          $c0423Output | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'Native task census failed' }
+          if (($c0423Output -join "`n") -notmatch 'C0423_WINDOWS_TASK_CENSUS_OK') { throw 'Required native task census proof marker missing' }
       - name: Native IIS application pool lifecycle (A267)
         if: ${{ !cancelled() && steps.prefetch.outcome == 'success' }}
         shell: pwsh
@@ -1034,6 +1070,7 @@ jobs:
   # windows-latest job below installs it and signs through it with signtool.
   p9-ksp-windows-build:
     name: p9 Windows KSP (cross-compile)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # TEST-004
     steps:
@@ -1070,6 +1107,7 @@ jobs:
   # executables through CNG (TestSigntoolSignsThroughTheKSPP9).
   p9-windows-signtool:
     name: p9 lab (signtool through the Windows KSP)
+    if: ${{ !inputs.release_gates_only }}
     needs: [p9-ksp-windows-build]
     runs-on: windows-latest
     timeout-minutes: 30 # TEST-004
@@ -1108,6 +1146,7 @@ jobs:
   # the committed probe objects must rebuild byte-identical from their source.
   x5-session-observer:
     name: x5 lab (host TLS session observer)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -1147,6 +1186,7 @@ jobs:
   # uninstrumented. The grep makes a skipped or unrun test fail the lane.
   a267-large-manifest:
     name: a267 large sealed manifest (uninstrumented)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 50 # TEST-004
     steps:
@@ -1175,6 +1215,7 @@ jobs:
 
   a266-scale-smoke:
     name: a266 scale smoke (inventory and renewal storm)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004
     steps:
@@ -1219,6 +1260,7 @@ jobs:
   # prove the wire as the vendor's and the standards body's own tools write it.
   a271-device-labs:
     name: a271 labs (stock device simulators)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -1285,7 +1327,7 @@ jobs:
     needs: [go-test-packages, go-test-server-build, go-test-server, go-test-extra, build-lint, sdk-terraform, os-package-checks, perf-gates, core-integration-succession, core-integration-wire, a239-x86-labs, a239-x86-hana, a240-windows-accounts, a268-windows-native, a267-windows-dependents, p9-ksp-windows-build, p9-windows-signtool, x5-session-observer, a266-scale-smoke, a267-large-manifest, a271-device-labs]
     # Always run, so a failed or skipped lane fails this required check instead of
     # leaving it skipped (a skipped required check would read as passing).
-    if: always()
+    if: ${{ always() && !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # TEST-004
     steps:
@@ -1349,6 +1391,7 @@ jobs:
   # it, and fails unless every shard and the self-tests succeeded.
   dod-census:
     name: definition of done / census ${{ matrix.shard }}
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -1427,6 +1470,7 @@ jobs:
 
   dod-selftests:
     name: definition of done / census self-tests + canary
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1465,7 +1509,7 @@ jobs:
     needs: [dod-census, dod-selftests]
     # Always run, so a failed or skipped shard fails this required check instead
     # of leaving it skipped (a skipped required check would read as passing).
-    if: always()
+    if: ${{ always() && !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1532,6 +1576,7 @@ jobs:
   # qualify those bytes, and the make target refuses any other Docker host.
   dod-gate-arm64:
     name: definition of done / arm64 proof profile
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -1676,7 +1721,7 @@ jobs:
 
   branch-protection-drift:
     name: branch protection / live policy drift
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.release_gates_only
     runs-on: ubuntu-latest
     timeout-minutes: 10 # TEST-001 (live policy must match the committed gate)
     permissions:
@@ -1705,6 +1750,7 @@ jobs:
   # must fail rather than skip when the client is absent.
   vault-compat:
     name: vault compat (real openbao client)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1749,6 +1795,7 @@ jobs:
   # compatible with the owner's live branch-protection configuration.
   ee:
     name: ee / unit tests + vdec gates
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1810,6 +1857,7 @@ jobs:
   # corrupted backup fails the restore closed.
   restore-rehearsal:
     name: restore rehearsal / full DR loop
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -1851,6 +1899,7 @@ jobs:
   # byte/layer-identical on every PR, not only when someone remembers to run it.
   reproducible:
     name: reproducible build (byte-identical rebuild)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1940,6 +1989,7 @@ jobs:
   # its name and passes only if every lane did.
   fuzz-shards:
     name: fuzz / targets ${{ matrix.shard }}
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     # 281 targets over eight lanes is about 35 per lane; at 120 s each the nightly
     # lane needs about 75 minutes (scheduled run 47265067796 hit the old 60).
@@ -1998,7 +2048,7 @@ jobs:
     needs: [fuzz-shards]
     # Always run, so a failed or skipped lane fails this required check instead of
     # leaving it skipped (a skipped required check would read as passing).
-    if: always()
+    if: ${{ always() && !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5 # TEST-004
     steps:
@@ -2016,6 +2066,7 @@ jobs:
   # fuzzes only the targets that cover the changed files; the nightly runs batch.
   clusterfuzzlite:
     name: ClusterFuzzLite / OSS-Fuzz (address)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2086,7 +2137,7 @@ jobs:
   # instead of every target. Runs on the nightly schedule and on a manual dispatch.
   clusterfuzzlite-coverage:
     name: ClusterFuzzLite / coverage (nightly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.release_gates_only
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -2116,6 +2167,7 @@ jobs:
   # success with corrupt derived state.
   chaos:
     name: chaos (fault injection)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 25 # RESIL-003 (embedded PostgreSQL + race detector)
     steps:
@@ -2151,6 +2203,7 @@ jobs:
 
   web-test-shards:
     name: web coverage / shard ${{ matrix.shard }}
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -2191,7 +2244,7 @@ jobs:
   web:
     name: web ui (typecheck / test / build)
     needs: [web-test-shards]
-    if: always()
+    if: ${{ always() && !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     defaults:
@@ -2325,6 +2378,7 @@ jobs:
 
   docs:
     name: docs site (mkdocs build --strict)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # TEST-004
     steps:
@@ -2347,6 +2401,7 @@ jobs:
 
   actionlint:
     name: actionlint (workflow lint)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # TEST-004
     steps:
@@ -2382,6 +2437,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -2432,6 +2488,7 @@ jobs:
 
   supply-chain:
     name: supply-chain (SBOM + binary SCA)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 25 # TEST-004
     steps:
@@ -2519,6 +2576,7 @@ jobs:
 
   embedded-postgres-scan:
     name: embedded-postgres scan (${{ matrix.embedded-postgres-arch }})
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # downloads Maven Central pins and runs Trivy per arch.
     strategy:
@@ -2549,6 +2607,7 @@ jobs:
 
   embedded-postgres-scan-receipts:
     name: embedded-postgres scan receipts
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [embedded-postgres-scan]
@@ -2558,6 +2617,7 @@ jobs:
 
   helm:
     name: helm (lint + render + schema)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -2631,6 +2691,7 @@ jobs:
 
   proto:
     name: proto (buf lint + breaking-change gate)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -2729,6 +2790,7 @@ jobs:
 
   acme-conformance:
     name: acme conformance (Pebble differential)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 25 # TEST-004 (spins up the Pebble service)
     services:
@@ -2786,6 +2848,7 @@ jobs:
 
   acme-stock-client-conformance:
     name: acme stock-client conformance (certbot transcript)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # INTEROP-004 (stock certbot issue/renew/revoke transcript)
     steps:
@@ -2843,6 +2906,7 @@ jobs:
 
   est-libest-conformance:
     name: est client conformance (libest estclient)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # INTEROP-102 (pinned libest estclient reference differential)
     steps:
@@ -2903,6 +2967,7 @@ jobs:
 
   cmp-client-conformance:
     name: cmp client conformance (OpenSSL transcript)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # INTEROP-003 (stock OpenSSL cmp p10cr transcript)
     steps:
@@ -2958,6 +3023,7 @@ jobs:
 
   tsa-client-conformance:
     name: tsa client conformance (OpenSSL ts transcript)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # INTEROP-005 (stock OpenSSL ts query/verify transcript)
     steps:
@@ -3013,6 +3079,7 @@ jobs:
 
   scep-client-conformance:
     name: scep client conformance (sscep transcript)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # INTEROP-003 (stock sscep enrollment transcript)
     steps:
@@ -3073,6 +3140,7 @@ jobs:
 
   spiffe-workloadapi-conformance:
     name: spiffe workload api conformance (go-spiffe + helper)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # INTEROP-002 (stock go-spiffe and spiffe-helper against served UDS)
     steps:
@@ -3132,6 +3200,7 @@ jobs:
 
   compose-e2e:
     name: compose e2e + PKI conformance (EXC-GATE-01)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30 # TEST-004 (stands up the full eval stack)
     steps:
@@ -3253,6 +3322,7 @@ jobs:
 
   windows-build:
     name: windows cross-build
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -3286,6 +3356,7 @@ jobs:
   # docs/compliance.md and is NOT asserted here.
   fips-build:
     name: fips-capable build (GOFIPS140)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20 # TEST-004
     steps:
@@ -3377,6 +3448,7 @@ jobs:
 
   windows:
     name: windows / test + MSI
+    if: ${{ !inputs.release_gates_only }}
     runs-on: windows-latest
     timeout-minutes: 40 # TEST-004 (native Windows build + WiX MSI is slow)
     steps:
@@ -3485,6 +3557,7 @@ jobs:
 
   kubernetes:
     name: kubernetes / kind e2e
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 40 # TEST-004 (provisions a kind cluster + cert-manager CRDs)
     steps:
@@ -3634,6 +3707,7 @@ jobs:
   # runner drift instead of letting the proof silently vanish (CODE-005).
   pqc-dodproof:
     name: pqc e2e (dodproof)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 40 # TEST-004
     steps:
@@ -3710,6 +3784,7 @@ jobs:
 
   spire-e2e:
     name: spire container e2e
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -3740,6 +3815,7 @@ jobs:
   # advisory in branch protection (not a required check) while it beds in.
   web-storybook:
     name: web storybook (workbench build)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -3769,6 +3845,7 @@ jobs:
   # receipts block every pull request here.
   web-e2e:
     name: web e2e (three-browser live routes)
+    if: ${{ !inputs.release_gates_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:

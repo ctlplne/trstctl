@@ -529,6 +529,9 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 						"only the requester can withdraw this request; an independent reviewer can deny it with a reason")
 				}
 				if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
+					if to == issuancerequest.StateApproved {
+						return 0, nil, a.selfApprovalRefusal(ctx, tenantID, err.Error())
+					}
 					return 0, nil, errStatusFrom(http.StatusForbidden, err)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {

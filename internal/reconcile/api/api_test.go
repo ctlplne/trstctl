@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	reconcileapi "trstctl.com/trstctl/internal/reconcile/api"
 	"trstctl.com/trstctl/internal/reconcile/rounds"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // The agreement surface's job is to never let silence read as agreement (C4).
@@ -175,7 +176,7 @@ func TestTheAgreementRouteIsServedAndReadsTheProjection(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !got.Configured || got.OpenWitnesses != 1 || got.ReplayWatermark != 7 {
+	if !got.Configured || got.OpenWitnesses != 1 || got.ReplayWatermark != tenantview.Mask("tenant-a", tenantview.StreamPosition, 7) {
 		t.Fatalf("served body did not come from the projection: %+v", got)
 	}
 	if len(got.Authorities) != 1 || got.Authorities[0].AuthorityID != "gcp-cas" {

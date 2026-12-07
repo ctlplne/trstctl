@@ -167,11 +167,11 @@ func (s *Server) PreviewEphemeralCredential(ctx context.Context, tenantID, reque
 	return s.ephemeralIssuer.PreviewEphemeralCredential(ctx, tenantID, requester, req)
 }
 
-func (s *Server) ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string) (api.EphemeralApproval, error) {
+func (s *Server) ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string, soleOperator bool) (api.EphemeralApproval, error) {
 	if s.ephemeralIssuer == nil {
 		return api.EphemeralApproval{}, api.ErrEphemeralUnavailable
 	}
-	return s.ephemeralIssuer.ApproveEphemeralCredential(ctx, tenantID, requestID, intentDigest, approver)
+	return s.ephemeralIssuer.ApproveEphemeralCredential(ctx, tenantID, requestID, intentDigest, approver, soleOperator)
 }
 
 func (s *Server) ValidateEphemeralApprovalRequest(ctx context.Context, tenantID, requestID, intentDigest string) error {
@@ -564,7 +564,7 @@ func ephemeralApprovedRequestBinding(requester string, req api.EphemeralCredenti
 	return crypto.SHA256Hex(append([]byte("trstctl:ephemeral-approved-request:v1\x00"), raw...)), nil
 }
 
-func (s *ephemeralIssuerService) ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string) (api.EphemeralApproval, error) {
+func (s *ephemeralIssuerService) ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string, soleOperator bool) (api.EphemeralApproval, error) {
 	requestID = strings.TrimSpace(requestID)
 	intentDigest = strings.TrimSpace(intentDigest)
 	if tenantID == "" {
@@ -578,7 +578,7 @@ func (s *ephemeralIssuerService) ApproveEphemeralCredential(ctx context.Context,
 	}
 	request, err := s.orch.RecordOperationApprovalDecision(ctx, tenantID, orchestrator.OperationApprovalDecision{
 		RequestID: requestID, IntentDigest: intentDigest,
-		Approver: approver, Decision: store.ApprovalDecisionApprove,
+		Approver: approver, Decision: store.ApprovalDecisionApprove, SoleOperator: soleOperator,
 		ExpectedResourceKind: "ephemeral", ExpectedAction: "issue",
 	})
 	if err != nil {

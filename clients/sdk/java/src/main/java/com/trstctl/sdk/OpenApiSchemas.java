@@ -258,6 +258,7 @@ public final class OpenApiSchemas {
       "CAAuthorityRotationIssuer",
       "CAAuthorityRotationPlanPreview",
       "CAAuthorityRotationRequest",
+      "CACeremonyApprovalInput",
       "CACeremonyCancelRequest",
       "CACeremonyPlanAuthority",
       "CACeremonyPlanPreview",

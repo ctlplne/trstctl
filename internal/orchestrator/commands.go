@@ -374,7 +374,9 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 	}
 	if !previous && !events.RequiresExclusiveKeyStateAdmission(next.Type) {
 		if next.ID == "" {
-			next.ID = events.NewID()
+			// Drawn here, appended below with this context: the append may trust
+			// that nothing retains the ID yet (events.MintEventID).
+			ctx, next.ID = events.MintEventID(ctx)
 		}
 		candidate := next
 		if candidate.Time.IsZero() {
@@ -1052,11 +1054,25 @@ func (o *Orchestrator) UpdateOwner(ctx context.Context, tenantID, id, kind, name
 	})
 }
 
-// DeleteOwner records an owner.deleted event (404 if absent, no event emitted).
+// OwnerHasIdentitiesError refuses an owner deletion while identities still name
+// the owner: removing the owner would leave them without one.
+type OwnerHasIdentitiesError struct{ Identities int }
+
+func (e *OwnerHasIdentitiesError) Error() string {
+	return fmt.Sprintf("orchestrator: owner still owns %d identities", e.Identities)
+}
+
+// DeleteOwner records an owner.deleted event (404 if absent, no event emitted;
+// an *OwnerHasIdentitiesError, also with no event, while identities name it).
 func (o *Orchestrator) DeleteOwner(ctx context.Context, tenantID, id string) error {
 	return o.store.WithProjectionLock(ctx, func(lockCtx context.Context) error {
 		if _, err := o.store.GetOwner(lockCtx, tenantID, id); err != nil {
 			return err
+		}
+		if n, err := o.store.CountIdentitiesBound(lockCtx, tenantID, store.IdentitiesByOwner, id); err != nil {
+			return err
+		} else if n > 0 {
+			return &OwnerHasIdentitiesError{Identities: n}
 		}
 		payload, err := json.Marshal(projections.OwnerDeleted{ID: id})
 		if err != nil {
@@ -2911,7 +2927,7 @@ func (o *Orchestrator) recordConnectorDelivery(
 		r.Attempts = 1
 	}
 	payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-		ID: r.ID, OutboxID: r.OutboxID, IdentityID: r.IdentityID, Destination: r.Destination,
+		ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID, Destination: r.Destination,
 		Connector: r.Connector, Target: r.Target, Fingerprint: r.Fingerprint,
 		Status: r.Status, Attempts: r.Attempts, Reason: r.Reason, Detail: r.Detail,
 		RollbackRef: r.RollbackRef, IdempotencyKey: r.IdempotencyKey,
@@ -2922,11 +2938,11 @@ func (o *Orchestrator) recordConnectorDelivery(
 	}
 	var ev events.Event
 	if eventID == "" {
-		ev, err = o.emit(ctx, projections.EventConnectorDeliveryRecorded, tenantID, payload)
+		ev, err = o.emitVersioned(ctx, projections.EventConnectorDeliveryRecorded, tenantID, projections.ConnectorDeliveryRefSchemaVersion, payload)
 	} else {
 		ev, err = o.emitPreparedExact(ctx, events.Event{
 			ID: eventID, Type: projections.EventConnectorDeliveryRecorded,
-			TenantID: tenantID, Data: payload,
+			TenantID: tenantID, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload,
 		})
 	}
 	if err != nil {
@@ -2984,7 +3000,8 @@ func (o *Orchestrator) RecordRemediationPlaybookRun(ctx context.Context, tenantI
 	payload, err := json.Marshal(projections.RemediationPlaybookRunRecorded{
 		ID: r.ID, PlaybookID: r.PlaybookID, TargetIdentityID: r.TargetIdentityID,
 		InventoryID: r.InventoryID, Status: r.Status, Phase: r.Phase, Action: r.Action,
-		Reason: r.Reason, Connector: r.Connector, Target: r.Target, OutboxID: r.OutboxID,
+		Reason: r.Reason, Connector: r.Connector, Target: r.Target,
+		OutboxRef:           projections.EventOutboxRefOf(tenantID, r.OutboxID),
 		ConnectorDeliveryID: r.ConnectorDeliveryID, ScopeDelta: r.ScopeDelta,
 		EvidenceRefs: r.EvidenceRefs, RollbackRefs: r.RollbackRefs,
 		IdempotencyKey: r.IdempotencyKey, RequestBinding: r.RequestBinding,
@@ -2997,7 +3014,7 @@ func (o *Orchestrator) RecordRemediationPlaybookRun(ctx context.Context, tenantI
 	var ev events.Event
 	if err := o.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		ev, err = o.log.Append(ctx, events.Event{Type: projections.EventRemediationPlaybookRunRecorded, TenantID: tenantID, Data: payload})
+		ev, err = o.log.Append(ctx, events.Event{Type: projections.EventRemediationPlaybookRunRecorded, TenantID: tenantID, SchemaVersion: projections.RemediationPlaybookRunRefSchemaVersion, Data: payload})
 		if err != nil {
 			return err
 		}
@@ -3064,7 +3081,7 @@ func (o *Orchestrator) RecordConnectorRightSizeOperation(ctx context.Context, te
 	}
 	ev, err := o.log.Append(ctx, events.Event{
 		ID: identity.RequestedEventID, Type: projections.EventRemediationPlaybookRunRecorded,
-		TenantID: tenantID, Time: r.CreatedAt, Data: payload,
+		TenantID: tenantID, Time: r.CreatedAt, SchemaVersion: projections.RemediationPlaybookRunRefSchemaVersion, Data: payload,
 	})
 	if err != nil {
 		return store.RemediationPlaybookRun{}, err

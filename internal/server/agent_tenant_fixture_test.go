@@ -17,6 +17,15 @@ import (
 func newOperatingServedHarness(t *testing.T, protocols config.Protocols, opts ...func(*Deps)) *servedHarness {
 	t.Helper()
 	h := newServedHarness(t, protocols, opts...)
+	// The evaluation profile registers its configured tenant while the server
+	// builds, as the binary does. A second registration under another name is a
+	// conflict that staged admission refuses, so the fixture only registers a
+	// tenant nothing has registered yet.
+	if _, err := h.store.GetTenant(t.Context(), h.tenant); err == nil {
+		return h
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal(err)
+	}
 	registerServedTenant(t, h, "Operating tenant fixture")
 	return h
 }

@@ -238,8 +238,9 @@ spec:
                     wrapCommand:
                       type: string
                       description: >-
-                        The adapter the signer runs, an absolute path; the shipped
-                        /usr/local/bin/trstctl-kms-wrap by default.
+                        An operator's own adapter, an absolute path. Unset, the
+                        signer runs its built-in KMS wrap adapter (trstctl-signer
+                        kms-wrap) as a separate child process.
                     adapterConfigSecret:
                       type: string
                       maxLength: 253

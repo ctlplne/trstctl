@@ -34,6 +34,7 @@ type gatedDestroyJournalIntent struct {
 	SubjectRef                 string `json:"subject_ref"`
 	AssertedFinalEpoch         uint64 `json:"asserted_final_epoch"`
 	LedgerPosition             uint64 `json:"ledger_position"`
+	TenantPosition             uint64 `json:"tenant_position,omitempty"`
 	RequiredSet                []byte `json:"required_set"`
 	RequiredSetDigest          []byte `json:"required_set_digest"`
 	SatisfiedSet               []byte `json:"satisfied_set,omitempty"`

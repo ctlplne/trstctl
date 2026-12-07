@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package wrapadapter is trstctl-kms-wrap, the signer key store's KMS/HSM wrap
-// adapter. trstctl-signer, started with --kms-provider, --kms-key-ref and
-// --kms-wrap-command, runs it without a shell as
+// Package wrapadapter is the signer key store's KMS/HSM wrap adapter, the
+// `trstctl-signer kms-wrap` mode of the signer binary. trstctl-signer, started
+// with --kms-provider and --kms-key-ref, runs its own executable again as a
+// separate child process, without a shell, as
 //
-//	trstctl-kms-wrap wrap|unwrap <provider> <keyRef>
+//	trstctl-signer kms-wrap wrap|unwrap <provider> <keyRef>
 //
 // with a data key, or a wrapped one, on stdin and reads the result from stdout
 // (internal/crypto/kmswrap). The data key is wrapped under a key that never
@@ -156,7 +157,7 @@ func usagef(format string, args ...any) error {
 func Run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	out, release, err := run(ctx, args, getenv, stdin)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "trstctl-kms-wrap: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "trstctl-signer kms-wrap: %v\n", err)
 		var usage usageError
 		if errors.As(err, &usage) {
 			return ExitUsage
@@ -165,7 +166,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	defer release()
 	if _, err := stdout.Write(out); err != nil {
-		_, _ = fmt.Fprintf(stderr, "trstctl-kms-wrap: write the result: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "trstctl-signer kms-wrap: write the result: %v\n", err)
 		return ExitFailed
 	}
 	return ExitOK
@@ -257,13 +258,13 @@ func parseArgs(args []string) (configPath, operation, providerName, keyRef strin
 		case strings.HasPrefix(arg, "--config="):
 			configPath = strings.TrimPrefix(arg, "--config=")
 		case strings.HasPrefix(arg, "-") && len(positional) == 0:
-			return "", "", "", "", usagef("unknown flag %q; usage: trstctl-kms-wrap [--config FILE] wrap|unwrap PROVIDER KEYREF", arg)
+			return "", "", "", "", usagef("unknown flag %q; usage: trstctl-signer kms-wrap [--config FILE] wrap|unwrap PROVIDER KEYREF", arg)
 		default:
 			positional = append(positional, arg)
 		}
 	}
 	if len(positional) != 3 {
-		return "", "", "", "", usagef("usage: trstctl-kms-wrap [--config FILE] wrap|unwrap PROVIDER KEYREF")
+		return "", "", "", "", usagef("usage: trstctl-signer kms-wrap [--config FILE] wrap|unwrap PROVIDER KEYREF")
 	}
 	operation, providerName, keyRef = positional[0], positional[1], strings.TrimSpace(positional[2])
 	if operation != "wrap" && operation != "unwrap" {

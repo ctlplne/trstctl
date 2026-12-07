@@ -170,6 +170,9 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 			}
+			if errors.Is(err, store.ErrApprovalSelfDecision) {
+				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
+			}
 			if errors.Is(err, store.ErrAccessChangeActorUnauthorized) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
 			}

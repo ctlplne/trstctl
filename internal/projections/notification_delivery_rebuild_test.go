@@ -43,7 +43,7 @@ func TestNotificationOperationAndDeliveryReceiptRebuildFromEvents(t *testing.T) 
 	receiptPayload, err := json.Marshal(projections.NotificationDeliveryRecorded{
 		ID: "notification.delivery:rebuild", Destination: "notification.test",
 		NotificationKeyDigest: "key-digest", PayloadDigest: "payload-digest",
-		Channel: "slack", OutboxID: &outboxID, Attempts: 1,
+		Channel: "slack", OutboxRef: &outboxID, Attempts: 1, // retained raw shape
 		DeliveredAt:   queuedAt.Add(time.Second),
 		RoutingSource: "channel_test",
 	})

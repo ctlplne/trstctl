@@ -1532,6 +1532,7 @@ export interface ApprovalDecision {
 
 export interface ApprovalDecisionInput {
   intent_digest: string;
+  single_operator?: boolean;
 }
 
 export interface ApprovalDenialInput {
@@ -1543,6 +1544,7 @@ export interface ApprovalRequest {
   action: "issue" | "rotate" | "revoke" | "sign";
   intent_digest: string;
   request_id: string;
+  single_operator?: boolean;
 }
 
 export interface ApprovalRequestList {
@@ -1685,10 +1687,10 @@ export interface AssuranceRecord {
   generated_at: string;
   independently_observed: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
   issuance: AssuranceIssuance;
-  owner?: AssuranceOwner;
+  owner?: unknown;
   recorded_only: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
   renewals: AssuranceRenewals;
-  revocation?: AssuranceRevocation;
+  revocation?: unknown;
   tenant_id: string;
   truncated: string[];
   verifications: AssuranceVerification[];
@@ -2446,6 +2448,10 @@ export interface CAAuthorityRotationPlanPreview {
 export interface CAAuthorityRotationRequest {
   reason?: string;
   successor_id: string;
+}
+
+export interface CACeremonyApprovalInput {
+  single_operator?: boolean;
 }
 
 export interface CACeremonyCancelRequest {
@@ -4564,7 +4570,7 @@ export interface DiscoveryMonitoringSource {
   failed_run_count: number;
   finding_count: number;
   findings_path: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
   last_discovery_at?: string;
   last_run_completed_at?: string;
   last_run_error: string;
@@ -4720,7 +4726,7 @@ export interface DiscoverySource {
   config: Record<string, unknown>;
   created_at: string;
   id: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
   name: string;
   preparation_authorized?: boolean;
   tenant_id: string;
@@ -5488,6 +5494,7 @@ export interface EphemeralApprovalRequest {
   action: "issue";
   intent_digest: string;
   request_id: string;
+  single_operator?: boolean;
 }
 
 export interface EphemeralCredential {
@@ -12195,6 +12202,7 @@ export interface SecretApprovalRequest {
   action: "rotate" | "recover" | "delete" | "undelete";
   intent_digest: string;
   request_id: string;
+  single_operator?: boolean;
 }
 
 export interface SecretCreateRequest {

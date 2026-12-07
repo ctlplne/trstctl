@@ -116,7 +116,7 @@ func keys[V any](m map[string]V) []string {
 func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 	kms := map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111111111111:key/abc", "adapterConfigSecret": "kms-config"} // #nosec G101 -- fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798)
 	want := []string{"--kms-provider=awskms", "--kms-key-ref=arn:aws:kms:us-east-1:111111111111:key/abc",
-		"--kms-wrap-command=/usr/local/bin/trstctl-kms-wrap", "--kms-timeout=10s"}
+		"--kms-timeout=10s"}
 	checkSigner := func(t *testing.T, signer map[string]any) {
 		t.Helper()
 		args := containerArgs(signer)
@@ -126,6 +126,9 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 			}
 		}
 		for _, a := range args {
+			if strings.HasPrefix(a, "--kms-wrap-command=") {
+				t.Fatalf("the default adapter is the signer's own kms-wrap mode, but the args name a command: %v", args)
+			}
 			if strings.HasPrefix(a, "--kek=") {
 				t.Fatalf("a KMS-custody signer still names the KEK: %v", args)
 			}

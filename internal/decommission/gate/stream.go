@@ -22,8 +22,8 @@ func (g *Gate) VerifyGatedDestroyStream(ctx context.Context, req signing.GatedDe
 	if err := ctx.Err(); err != nil {
 		return signing.GatedDestroyDecision{}, err
 	}
-	if req.TenantID == "" || req.SubjectRef == "" || req.LedgerPosition == 0 || req.AssertedFinalEpoch == 0 ||
-		len(req.SatisfactionEvidenceDigest) != 32 {
+	if req.TenantID == "" || req.SubjectRef == "" || (req.LedgerPosition == 0) == (req.TenantPosition == 0) ||
+		req.AssertedFinalEpoch == 0 || len(req.SatisfactionEvidenceDigest) != 32 {
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: streamed command metadata or evidence digest missing", ErrInvalidEvidence)
 	}
 	decoder := json.NewDecoder(evidence)
@@ -33,7 +33,11 @@ func (g *Gate) VerifyGatedDestroyStream(ctx context.Context, req signing.GatedDe
 	var version int
 	var finalEpoch uint64
 	var sawVersion, sawEpoch, sawEvents bool
+	tenantFrame := req.TenantPosition != 0
 	head := NewAuditChainHead()
+	if tenantFrame {
+		head = NewAuditChainHeadTenant()
+	}
 	folder := depstate.NewKeyFolder(req.TenantID, req.SubjectRef)
 	var position uint64
 	for decoder.More() {
@@ -75,13 +79,22 @@ func (g *Gate) VerifyGatedDestroyStream(ctx context.Context, req signing.GatedDe
 					return signing.GatedDestroyDecision{}, fmt.Errorf("%w: segment event: %v", ErrInvalidEvidence, err)
 				}
 				position++
-				if ev.Sequence == 0 {
-					ev.Sequence = position
+				if tenantFrame {
+					// The bound counts the tenant's own events; a stream position
+					// never enters the commitment.
+					if position > req.TenantPosition {
+						continue
+					}
+					head = ExtendAuditChainHeadTenant(head, ev, position)
+				} else {
+					if ev.Sequence == 0 {
+						ev.Sequence = position
+					}
+					if ev.Sequence > req.LedgerPosition {
+						continue
+					}
+					head = ExtendAuditChainHead(head, ev)
 				}
-				if ev.Sequence > req.LedgerPosition {
-					continue
-				}
-				head = ExtendAuditChainHead(head, ev)
 				if err := folder.Apply(ev); err != nil {
 					return signing.GatedDestroyDecision{}, fmt.Errorf("%w: fold segment event %d: %v", ErrInvalidEvidence, position, err)
 				}
@@ -102,12 +115,15 @@ func (g *Gate) VerifyGatedDestroyStream(ctx context.Context, req signing.GatedDe
 	}
 	if !sawEvents || (sawVersion && version != 0 && version != SchemaV1) ||
 		(sawEpoch && finalEpoch != 0 && finalEpoch != req.AssertedFinalEpoch) ||
-		!bytes.Equal(head, req.AuditChainHead) {
+		!bytes.Equal(head, req.AuditChainHead) || (tenantFrame && position < req.TenantPosition) {
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: segment epoch or audit head mismatch", ErrInvalidEvidence)
 	}
 	state, found := folder.Snapshot()
 	if !found {
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: subject has no registered dependency evidence", ErrInvalidEvidence)
+	}
+	if tenantFrame {
+		return g.verifyGatedDestroyStateAt(ctx, req, state, folder.Ordinal())
 	}
 	return g.verifyGatedDestroyState(ctx, req, state)
 }

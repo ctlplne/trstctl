@@ -59,9 +59,13 @@ func (a *agentService) recordConnectorTakedownResult(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "connector-takedown-result", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("connector-takedown-result", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, IdentityID: queued.IdentityID,
 			Destination: queued.Destination, Connector: queued.Connector, Target: queued.Target,
@@ -111,14 +115,18 @@ func (a *agentService) recordConnectorTakedownFailure(ctx context.Context,
 		ReceiptSignature  string `json:"receipt_signature_base64"`
 		SignerFingerprint string `json:"signer_fingerprint"`
 		Agent             string `json:"agent"`
-	}{reason, summary, req.JobID, req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
+	}{reason, summary, agentWireJobID(info.TenantID, req.JobID), req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
 		info.FingerprintSHA256, info.CommonName})
 	if err != nil {
 		return err
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "connector-takedown-failure", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("connector-takedown-failure", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, IdentityID: queued.IdentityID,
 			Destination: queued.Destination, Connector: queued.Connector, Target: queued.Target,

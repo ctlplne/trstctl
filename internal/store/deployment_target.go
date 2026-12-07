@@ -105,6 +105,11 @@ func (s *Store) GetDeploymentTarget(ctx context.Context, tenantID, id string) (D
 		d   DeploymentTarget
 		cfg []byte
 	)
+	if !isUUIDText(id) {
+		// Target ids are UUIDs, so any other text names no target. Asking the
+		// database would answer an invalid-input error, not "not found".
+		return d, pgx.ErrNoRows
+	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, name, type, config, revision_id, enabled, configured_by, configured_by_ref, created_at, updated_at

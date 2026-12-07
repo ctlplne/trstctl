@@ -118,9 +118,8 @@ func (r *Reconciler) ensureGeneratedKey(ctx context.Context, namespace string, c
 // as the chart's signerCustodyArgs does. The control plane keeps the KEK for
 // secrets either way.
 const (
-	defaultKMSWrapCommand = "/usr/local/bin/trstctl-kms-wrap"
-	defaultKMSTimeout     = "10s"
-	kmsWrapMountPath      = "/etc/trstctl/kms-wrap"
+	defaultKMSTimeout = "10s"
+	kmsWrapMountPath  = "/etc/trstctl/kms-wrap"
 )
 
 var externalKMSProviders = map[string]bool{"awskms": true, "gcpkms": true, "azurekv": true, "pkcs11": true}
@@ -162,12 +161,16 @@ func signerCustodyArgs(cr controlPlaneObject) []string {
 	if !k.Enabled {
 		return []string{"--kek=/etc/trstctl/kek/" + signerKekSecretKey(cr)}
 	}
-	return []string{
+	args := []string{
 		"--kms-provider=" + strings.TrimSpace(k.Provider),
 		"--kms-key-ref=" + strings.TrimSpace(k.KeyRef),
-		"--kms-wrap-command=" + firstSet(k.WrapCommand, defaultKMSWrapCommand),
-		"--kms-timeout=" + firstSet(k.Timeout, defaultKMSTimeout),
 	}
+	// Without a wrapCommand the signer runs its own KMS wrap adapter as a
+	// separate child process; only an operator's own adapter is named.
+	if c := strings.TrimSpace(k.WrapCommand); c != "" {
+		args = append(args, "--kms-wrap-command="+c)
+	}
+	return append(args, "--kms-timeout="+firstSet(k.Timeout, defaultKMSTimeout))
 }
 
 // signerCustodyMounts mounts the KEK, or the KMS adapter's configuration.

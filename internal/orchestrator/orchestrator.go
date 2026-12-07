@@ -634,9 +634,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	eventID := ""
 	sideEffectKey := ""
 	if hasSideEffect {
-		eventID = events.NewID()
 		if terminal {
+			// A terminal command stores this ID in its own durable row before the
+			// append, where a recovery pass may append it too: it keeps the
+			// lookup, so no mint token.
 			eventID = uuid.NewString()
+		} else {
+			// Minted with ctx, which the Append below receives. Nothing but this
+			// call knows the ID before then (the outbox row carrying it commits
+			// with the event), and a transaction retry that appends the ID again
+			// finds the mint already claimed and looks it up.
+			ctx, eventID = events.MintEventID(ctx)
 		}
 		sideEffectKey = transitionOutboxIdempotencyKey(eventID, idempotencyKey)
 		schemaVersion = projections.LifecycleSideEffectEventSchemaVersion
@@ -676,7 +684,9 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		if !hasSideEffect || sideEffectDest != "revocation.publish" {
 			return errors.New("orchestrator: compound key compromise has no CA publication intent")
 		}
-		schemaVersion = projections.LifecycleKeyCompromiseEventSchemaVersion
+		// The containment names its outbox row by the tenant's reference, which is
+		// its own envelope version (C0543): an older binary stops on it.
+		schemaVersion = projections.LifecycleKeyCompromiseRefEventSchemaVersion
 		if approval == nil {
 			eventID = keyCompromiseEventID(tenantID, identityID, idempotencyKey)
 		}
@@ -984,29 +994,38 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 						return store.ErrIdempotencyConflict
 					}
 					var prior transitionPayload
-					if err := json.Unmarshal(pending.Event.Data, &prior); err != nil || prior.CompromiseContainment == nil || prior.CompromiseContainment.OutboxID <= 0 {
+					if err := json.Unmarshal(pending.Event.Data, &prior); err != nil || prior.CompromiseContainment == nil {
 						return store.ErrIdempotencyConflict
 					}
-					reservedID = prior.CompromiseContainment.OutboxID
+					// The pending event may be in either shape (C0543).
+					pendingRow, rowOK := prior.CompromiseContainment.outboxRow(tenantID)
+					if !rowOK {
+						return store.ErrIdempotencyConflict
+					}
+					reservedID = pendingRow
 				} else if pendingErr != nil && !store.IsNotFound(pendingErr) {
 					return pendingErr
 				}
 				if found {
 					if retained.TenantID != tenantID || retained.Type != evType ||
-						retained.SchemaVersion != schemaVersion {
+						!sameLifecycleSchemaVersion(retained.SchemaVersion, schemaVersion) {
 						return store.ErrIdempotencyConflict
 					}
 					var prior transitionPayload
 					if err := json.Unmarshal(retained.Data, &prior); err != nil {
 						return err
 					}
-					if prior.CompromiseContainment == nil || prior.CompromiseContainment.OutboxID <= 0 {
+					if prior.CompromiseContainment == nil {
 						return store.ErrIdempotencyConflict
 					}
-					if reservedID != 0 && reservedID != prior.CompromiseContainment.OutboxID {
+					retainedRow, rowOK := prior.CompromiseContainment.outboxRow(tenantID)
+					if !rowOK {
 						return store.ErrIdempotencyConflict
 					}
-					reservedID = prior.CompromiseContainment.OutboxID
+					if reservedID != 0 && reservedID != retainedRow {
+						return store.ErrIdempotencyConflict
+					}
+					reservedID = retainedRow
 				}
 				command, err := json.Marshal(compromise)
 				if err != nil {
@@ -1035,7 +1054,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				if reservedID != 0 && outboxID != reservedID {
 					return store.ErrIdempotencyConflict
 				}
-				requested := newEndpointContainmentRequestedV2(*compromise, outboxID,
+				requested := newEndpointContainmentRequestedV2(tenantID, *compromise, outboxID,
 					endpointContainmentReceiptID(tenantID, compromise.TargetID, idempotencyKey))
 				basePayload.CompromiseContainment = &requested
 				payload, err = json.Marshal(basePayload)
@@ -1067,11 +1086,16 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				expectedSchemaVersion = events.DefaultSchemaVersion
 			}
 			payloadMatches := bytes.Equal(ev.Data, payload)
+			if !payloadMatches && compromise != nil {
+				// A retained event an older replica wrote names the containment
+				// outbox row by its raw ID (C0543); same event, other shape.
+				payloadMatches = projections.SameOutboxEventBytes(tenantID, ev.Data, payload, "compromise_containment.outbox_id")
+			}
 			if !payloadMatches && from == StateRenewing && to == StateRenewalFailed {
 				payloadMatches = sameRenewalFailureWithRetainedAlert(payload, ev.Data, tenantID, identityID, eventID)
 			}
 			if (eventID != "" && ev.ID != eventID) || ev.Type != evType || ev.TenantID != tenantID ||
-				ev.SchemaVersion != expectedSchemaVersion || !payloadMatches {
+				!sameLifecycleSchemaVersion(ev.SchemaVersion, expectedSchemaVersion) || !payloadMatches {
 				return fmt.Errorf("%w: canonical lifecycle event differs", store.ErrIdempotencyConflict)
 			}
 			var canonical transitionPayload
@@ -1172,7 +1196,7 @@ func validateRetainedLifecycleApprovalEvent(
 	if !ok || State(approval.ToState) != to || event.ID != approvalExecutionEventID(tenantID, approval) ||
 		event.Type != expectedType || event.TenantID != tenantID ||
 		(event.SchemaVersion != projections.LifecycleApprovalEventSchemaVersion &&
-			event.SchemaVersion != projections.LifecycleKeyCompromiseEventSchemaVersion) || event.Sequence == 0 {
+			!projections.IsKeyCompromiseLifecycleVersion(event.SchemaVersion)) || event.Sequence == 0 {
 		return store.ErrApprovalDrifted
 	}
 	if err := projections.ValidateLifecycleApprovalEvent(event); err != nil {
@@ -1199,7 +1223,7 @@ func validateRetainedLifecycleApprovalEvent(
 		return store.ErrApprovalDrifted
 	}
 	if len(compromise) == 1 && compromise[0] != nil {
-		if event.SchemaVersion != projections.LifecycleKeyCompromiseEventSchemaVersion ||
+		if !projections.IsKeyCompromiseLifecycleVersion(event.SchemaVersion) ||
 			payload.CompromiseContainment == nil || payload.CompromiseContainment.request() != *compromise[0] {
 			return store.ErrApprovalDrifted
 		}
@@ -1311,8 +1335,12 @@ func (o *Orchestrator) rewriteLifecycleOutboxFromCanonicalHistory(ctx context.Co
 				return err
 			}
 			hostKey := keyCompromiseContainmentKey(payload.IdentityID, payload.IdempotencyKey)
+			reservedRow, rowOK := c.outboxRow(tenantID)
+			if !rowOK {
+				return fmt.Errorf("orchestrator: key compromise containment names no outbox row for this tenant")
+			}
 			return addEntry(hostKey, Entry{
-				ReservedID: c.OutboxID, TenantID: tenantID,
+				ReservedID: reservedRow, TenantID: tenantID,
 				Destination: DestinationEndpointContainment, IdempotencyKey: hostKey,
 				Payload: command, EffectLane: ConnectorTargetEffectLane(c.TargetID),
 				RequiredAgentRole: "host", RequiredAgentID: c.RequiredAgentID,
@@ -1400,12 +1428,13 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			healed = healedBefore
 			reconcileErr = o.quarantineOutboxReconciliationConflict(ctx, log, ev, conflict)
 		}()
-		if ev.Type == EventEndpointContainmentRequested && ev.SchemaVersion == endpointContainmentRequestSchemaVersion {
+		if ev.Type == EventEndpointContainmentRequested && requestSchemaVersionOK(ev.SchemaVersion, endpointContainmentRequestSchemaVersion, projections.EndpointContainmentRequestedRefSchemaVersion) {
 			var requested endpointContainmentRequestedV2
 			if err := json.Unmarshal(ev.Data, &requested); err != nil {
 				return fmt.Errorf("orchestrator: reconcile decode containment request (seq %d): %w", ev.Sequence, err)
 			}
-			if requested.OutboxID <= 0 || requested.ReceiptID == "" || requested.IdempotencyKey == "" ||
+			requestedRow, requestedRowOK := requested.outboxRowAt(ev.TenantID, ev.SchemaVersion)
+			if !requestedRowOK || requested.ReceiptID == "" || requested.IdempotencyKey == "" ||
 				requested.TargetID == "" || requested.TargetRevision == "" || requested.IdentityID == "" ||
 				requested.RequiredAgentID == "" || requested.Connector == "" || requested.Target == "" ||
 				endpointContainmentEventID(ev.TenantID, requested.TargetID, requested.IdempotencyKey) != ev.ID ||
@@ -1418,9 +1447,12 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			}
 			key := "endpoint-contain:" + requested.TargetID + ":" + requested.IdempotencyKey
 			var restored bool
-			if err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
+			// WithTenantEvent binds the receipt append (when the retained
+			// receipt is missing) to this transaction, so the served log stages
+			// its projection here instead of on a second session.
+			if err := o.store.WithTenantEvent(ctx, ev.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
-					ReservedID: requested.OutboxID, TenantID: ev.TenantID,
+					ReservedID: requestedRow, TenantID: ev.TenantID,
 					Destination: DestinationEndpointContainment, IdempotencyKey: key,
 					Payload: command, EffectLane: ConnectorTargetEffectLane(requested.TargetID),
 					RequiredAgentRole: "host", RequiredAgentID: requested.RequiredAgentID,
@@ -2266,8 +2298,12 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				if err != nil {
 					return err
 				}
+				reservedRow, rowOK := c.outboxRow(ev.TenantID)
+				if !rowOK {
+					return fmt.Errorf("orchestrator: key compromise containment names no outbox row for this tenant")
+				}
 				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
-					ReservedID: c.OutboxID, TenantID: ev.TenantID,
+					ReservedID: reservedRow, TenantID: ev.TenantID,
 					Destination:    DestinationEndpointContainment,
 					IdempotencyKey: keyCompromiseContainmentKey(pl.IdentityID, pl.IdempotencyKey),
 					Payload:        command, EffectLane: ConnectorTargetEffectLane(c.TargetID),
@@ -2312,7 +2348,7 @@ func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Contex
 	payload, err := json.Marshal(projections.OutboxReconciliationConflictRecorded{
 		SourceEventID: source.ID, SourceEventSequence: source.Sequence, SourceEventType: source.Type,
 		IdempotencyKey:             conflict.IdempotencyKey,
-		ExistingOutboxID:           conflict.ExistingOutboxID,
+		ExistingOutboxRef:          projections.EventOutboxRef(source.TenantID, conflict.ExistingOutboxID),
 		ExistingDestination:        conflict.ExistingDestination,
 		ExistingEffectLane:         conflict.ExistingEffectLane,
 		ExistingPayloadSHA256:      conflict.ExistingPayloadSHA256,
@@ -2332,7 +2368,7 @@ func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Contex
 	recorded, err := log.Append(ctx, events.Event{
 		ID:       "outbox-reconciliation-conflict:" + source.ID,
 		Type:     projections.EventOutboxReconciliationConflictRecorded,
-		TenantID: source.TenantID, Time: source.Time, Data: payload,
+		TenantID: source.TenantID, Time: source.Time, SchemaVersion: projections.OutboxReconciliationConflictRefSchemaVersion, Data: payload,
 	})
 	if err != nil {
 		return fmt.Errorf("orchestrator: append outbox reconciliation conflict: %w", err)
@@ -2404,7 +2440,7 @@ func lifecycleOutboxIntentFromEvent(ev events.Event, pl transitionPayload, dest 
 		}
 		return pl.SideEffect.IdempotencyKey, payload, nil
 	}
-	if ev.SchemaVersion == projections.LifecycleKeyCompromiseEventSchemaVersion {
+	if projections.IsKeyCompromiseLifecycleVersion(ev.SchemaVersion) {
 		if len(pl.SideEffect.Payload) != 0 || pl.CompromiseContainment == nil {
 			return "", nil, fmt.Errorf("orchestrator: reconcile %s (seq %d): key compromise has no exact second intent", ev.Type, ev.Sequence)
 		}
@@ -2523,4 +2559,13 @@ func boundDeploymentTargetID(ident store.Identity) string {
 	}
 	id, _ := attrs["deployment_target_id"].(string)
 	return strings.TrimSpace(id)
+}
+
+// sameLifecycleSchemaVersion compares a retained lifecycle envelope version
+// with the one a command would stamp. The two key-compromise versions differ
+// only in how the containment names its outbox row (C0543), so a retained
+// event of one is the same command as a candidate of the other.
+func sameLifecycleSchemaVersion(retained, candidate int) bool {
+	return retained == candidate ||
+		(projections.IsKeyCompromiseLifecycleVersion(retained) && projections.IsKeyCompromiseLifecycleVersion(candidate))
 }

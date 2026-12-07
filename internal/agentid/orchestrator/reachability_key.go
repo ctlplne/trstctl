@@ -34,7 +34,7 @@ func provisionReachabilityVerdictSigner(floorDir string, wrapper seal.KeyWrapper
 		return nil, reach.VerdictKeyRef{}, err
 	}
 	if err := remote.ProvisionAgentReachabilityKey(context.Background(), key.ID, public.DER); err != nil {
-		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w", ReachabilityPublicKeyPath(floorDir), err)
+		return nil, reach.VerdictKeyRef{}, fmt.Errorf("agentid outbox: confirm signer verdict trust (operator public key: %s): %w; this is the one-time signer-operator step: review that public key, run trstctl-signer --keystore <the signer key store> --agid-provision-trust=<binding.json> once, then start again (see docs/getting-started.md, section \"Bare-binary first boot\")", ReachabilityPublicKeyPath(floorDir), err)
 	}
 	readback, err := remote.ReadAgentReachabilityKey(context.Background(), key.ID)
 	if err != nil || !bytes.Equal(readback, public.DER) {

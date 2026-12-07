@@ -127,27 +127,32 @@ func (c *Coordinator) Request(ctx context.Context, tenantID, keyID string, reque
 			}, nil
 		}
 	}
-	projection, err := depstate.Fold(tenantEvents)
+	// The command freezes the tenant's own event prefix: its position is the
+	// tenant's event ordinal, never the deployment stream head, so nothing the
+	// command (or the signer artifacts derived from it) carries reveals other
+	// tenants' activity (C0543, M0067). The deployment position is recovered
+	// server-side from the retained log when a replay bound is needed.
+	state, ordinal, found, err := gate.FoldKeyTenantFrame(tenantID, keyID, tenantEvents)
 	if err != nil {
 		return Receipt{}, fmt.Errorf("vdec retirement: fold dependency evidence: %w", err)
 	}
-	state, found := projection.Lookup(tenantID, keyID)
-	if !found || len(state.Registered) == 0 {
+	if !found || len(state.Registered) == 0 || ordinal == 0 {
 		return Receipt{}, fmt.Errorf("%w: no dependency evidence exists for this key", ErrInvalidCommand)
 	}
-	requiredSet, err := gate.RequiredSetBytes(state)
+	tenantPosition := uint64(len(tenantEvents))
+	requiredSet, err := gate.RequiredSetBytesTenant(state, ordinal)
 	if err != nil {
 		return Receipt{}, err
 	}
 	requested := RequestedV1{
 		TenantID: tenantID, KeyID: keyID, SignerHandle: authority.SignerHandle,
-		FinalEpoch: request.FinalEpoch, LedgerPosition: eventHead,
+		FinalEpoch: request.FinalEpoch, TenantPosition: tenantPosition,
 		RequiredSet: requiredSet, RequiredSetDigest: gateDigest(requiredSet),
-		AuditChainHead: gate.AuditChainHead(tenantEvents),
-		CompletionEventsDigest: CompletionDigest(tenantEvents,
+		AuditChainHead: gate.AuditChainHeadTenant(tenantEvents),
+		CompletionEventsDigest: CompletionDigestTenant(tenantEvents,
 			depstate.TypeReprotectionCompleted, depstate.TypeDependencyReleased,
 			depstate.TypeDependencyErasureDesignated, depstate.TypeRevocationCompleted),
-		RevocationCompletionDigest: CompletionDigest(tenantEvents, depstate.TypeRevocationCompleted),
+		RevocationCompletionDigest: CompletionDigestTenant(tenantEvents, depstate.TypeRevocationCompleted),
 		KeyClass:                   KeyClass(request.KeyClass), Approvals: normalizedApprovals(request.Approvals),
 		ApprovalSignatures: normalizedApprovalSignatures(request.ApprovalSignatures),
 	}
@@ -191,7 +196,7 @@ func (c *Coordinator) Request(ctx context.Context, tenantID, keyID string, reque
 	}
 	return Receipt{
 		KeyID: keyID, CommandEventID: canonical.ID, Status: active.Status,
-		LedgerPosition: requested.LedgerPosition, FinalEpoch: requested.FinalEpoch,
+		LedgerPosition: active.LedgerPosition, FinalEpoch: requested.FinalEpoch,
 	}, nil
 }
 
@@ -300,7 +305,7 @@ func (c *Coordinator) Retry(ctx context.Context, tenantID, keyID string, request
 			return nil
 		}
 		if activeCommand != request.CommandEventID || retirementStatus != StatusPending ||
-			ledgerPosition != frozen.LedgerPosition {
+			ledgerPosition != frozenBound(command, frozen) {
 			return ErrRetryUnavailable
 		}
 		var outboxStatus, destination, outboxKey string
@@ -321,7 +326,7 @@ func (c *Coordinator) Retry(ctx context.Context, tenantID, keyID string, request
 		if err != nil {
 			return err
 		}
-		changed, err := c.dependencyChangedBetween(ctx, tenantID, keyID, frozen.LedgerPosition+1, head)
+		changed, err := c.dependencyChangedBetween(ctx, tenantID, keyID, frozenBound(command, frozen)+1, head)
 		if err != nil {
 			return err
 		}
@@ -356,6 +361,19 @@ func (c *Coordinator) Retry(ctx context.Context, tenantID, keyID string, request
 		return nil
 	})
 	return receipt, err
+}
+
+// frozenBound is the deployment stream position the server-side guards compare
+// a command against: the frozen head for a schema 1 command, and the command
+// event's own stream position for a schema 2 command (whose payload carries no
+// deployment position). Both are monotone across commands of one key, and the
+// coordinator refuses a command if dependency evidence changed between the
+// frozen prefix and the command event.
+func frozenBound(command eventspec.Event, requested RequestedV1) uint64 {
+	if requested.TenantPosition != 0 {
+		return command.Sequence
+	}
+	return requested.LedgerPosition
 }
 
 func retryReceipt(grant RetryRequestedV1, eventID string) RetryReceipt {

@@ -45,15 +45,16 @@ type appendStreamPositionKey struct{}
 func (l *Log) ObserveAppendStream(ctx context.Context, tenantID string) (AppendStreamPosition, error) {
 	var position AppendStreamPosition
 	err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
-		name, stream, _, err := l.resolveReplayStream(readCtx)
+		// resolveReplayStream opens the stream by name, which is itself a broker
+		// answer about its state: the head it returns was read from the broker
+		// during this call. A second stream-info request straight after would
+		// only read a later head, and any head observed here is fenced by the
+		// publication's expected-last-sequence, so one answer is enough.
+		name, _, head, err := l.resolveReplayStream(readCtx)
 		if err != nil {
 			return err
 		}
-		info, err := stream.Info(readCtx)
-		if err != nil {
-			return err
-		}
-		position = AppendStreamPosition{log: l, stream: name, tenantID: tenantID, sequence: info.State.LastSeq}
+		position = AppendStreamPosition{log: l, stream: name, tenantID: tenantID, sequence: head}
 		return nil
 	})
 	return position, err

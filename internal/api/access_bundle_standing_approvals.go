@@ -200,14 +200,14 @@ func (a *API) grantAccessBundleStandingApproval(w http.ResponseWriter, r *http.R
 					return err
 				}
 				if slices.ContainsFunc(grants, func(g store.AccessBundleGrant) bool { return g.BundleID == bundle.ID }) {
-					return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to")
+					return errStatus(http.StatusForbidden, "this bundle is granted to you: a standing approval for it must come from someone it is not granted to"+a.singleOperatorHint(ctx, tenantID))
 				}
 				issued, err := a.store.HasLiveAccessBundleRunIssuedBy(work, tenantID, bundle.ID, principal.Subject, time.Now().UTC())
 				if err != nil {
 					return err
 				}
 				if issued {
-					return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval")
+					return errStatus(http.StatusForbidden, "you issued a live run for this bundle: revoke it before granting a standing approval"+a.singleOperatorHint(ctx, tenantID))
 				}
 			}
 			return a.orch.GrantAccessBundleStandingApproval(work, tenantID, projections.AccessBundleStandingApprovalGranted{

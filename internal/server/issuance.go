@@ -38,6 +38,7 @@ import (
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantview"
 	"trstctl.com/trstctl/internal/usage"
 )
 
@@ -518,6 +519,13 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			if slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
 				// The Slack app delivered it; no other channel was configured.
 				return nil
+			}
+			if errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
+				// Nothing was sent and no receiver was contacted, so this says nothing
+				// about any receiver's health: it must not count toward opening the
+				// tenant's notification circuit. The notice stays undelivered and
+				// retries until a channel is configured, which clears it.
+				return orchestrator.DefiniteNoEffect(err)
 			}
 			return err
 		}
@@ -1905,17 +1913,18 @@ func (d *issuanceDispatcher) recordConnectorDelivery(ctx context.Context, tenant
 		r.ID = evidenceID("connector-delivery", tenantID, r.IdempotencyKey, 0)
 	}
 	payload := projections.ConnectorDeliveryRecorded{
-		ID: r.ID, OutboxID: r.OutboxID, IdentityID: r.IdentityID, Destination: r.Destination,
+		ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID, Destination: r.Destination,
 		Connector: r.Connector, Target: r.Target, Fingerprint: r.Fingerprint, Status: status,
 		Attempts: r.Attempts, Reason: reason, Detail: r.Detail, RollbackRef: r.RollbackRef,
 		IdempotencyKey: r.IdempotencyKey,
 	}
 	if status == "delivered" && r.ReceiverAttemptID != "" {
 		payload.ReceiverAttemptID = r.ReceiverAttemptID
-		return d.appendProjectedVersion(ctx, tenantID, projections.EventConnectorDeliveryRecorded,
-			projections.ConnectorReceiverCompletionSchemaVersion, payload)
 	}
-	return d.appendProjected(ctx, tenantID, projections.EventConnectorDeliveryRecorded, payload)
+	// Version 3 names the outbox row by reference and allows the receiver
+	// attempt ID that version 2 required (C0543).
+	return d.appendProjectedVersion(ctx, tenantID, projections.EventConnectorDeliveryRecorded,
+		projections.ConnectorDeliveryRefSchemaVersion, payload)
 }
 
 func (d *issuanceDispatcher) recordRotationRun(ctx context.Context, tenantID string, r rotationRunEvidence, status, msg string) error {
@@ -1931,16 +1940,13 @@ func (d *issuanceDispatcher) recordRotationRun(ctx context.Context, tenantID str
 		completedAt = &now
 	}
 	payload := projections.LifecycleRotationRecorded{
-		ID: r.ID, IdentityID: r.IdentityID, OutboxID: r.OutboxID, Status: status,
+		ID: r.ID, IdentityID: r.IdentityID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), Status: status,
 		Trigger: r.Trigger, Reason: r.Reason, PredecessorFingerprint: r.PredecessorFingerprint,
 		SuccessorFingerprint: r.SuccessorFingerprint, RollbackRef: r.RollbackRef, Error: msg,
 		IdempotencyKey: r.IdempotencyKey, CompletedAt: completedAt,
 	}
-	return d.appendProjected(ctx, tenantID, projections.EventLifecycleRotationRecorded, payload)
-}
-
-func (d *issuanceDispatcher) appendProjected(ctx context.Context, tenantID, eventType string, payload any) error {
-	return d.appendProjectedVersion(ctx, tenantID, eventType, events.DefaultSchemaVersion, payload)
+	return d.appendProjectedVersion(ctx, tenantID, projections.EventLifecycleRotationRecorded,
+		projections.LifecycleRotationRefSchemaVersion, payload)
 }
 
 func (d *issuanceDispatcher) appendProjectedVersion(ctx context.Context, tenantID, eventType string, schemaVersion int, payload any) error {
@@ -1955,7 +1961,24 @@ func (d *issuanceDispatcher) appendProjectedVersion(ctx context.Context, tenantI
 	return projections.New(d.store).Apply(ctx, ev)
 }
 
+// evidenceID names one piece of evidence for one outbox row. The row ID counts
+// every tenant's work, and a tenant that can read this ID can hash candidates
+// until one matches, so the hash takes the tenant's keyed reference for the row
+// (C0543, M0067). The reference is unique per row, as the row ID was, and needs
+// the deployment key to compute. A zero ID has nothing to hide.
 func evidenceID(kind, tenantID, idempotencyKey string, outboxID int64) string {
+	if outboxID <= 0 {
+		return legacyEvidenceID(kind, tenantID, idempotencyKey, outboxID)
+	}
+	key := fmt.Sprintf("%s/v2:%s:%s:%d", kind, tenantID, idempotencyKey,
+		tenantview.EncodeRef(tenantID, tenantview.OutboxID, outboxID))
+	return uuid.NewSHA1(evidenceNamespace, []byte(key)).String()
+}
+
+// legacyEvidenceID is the ID evidence written before C0543 carries, derived from
+// the raw row ID. Readers that look an event up by ID accept it beside
+// evidenceID; nothing new is written under it.
+func legacyEvidenceID(kind, tenantID, idempotencyKey string, outboxID int64) string {
 	key := fmt.Sprintf("%s:%s:%s:%d", kind, tenantID, idempotencyKey, outboxID)
 	return uuid.NewSHA1(evidenceNamespace, []byte(key)).String()
 }
@@ -2090,4 +2113,26 @@ func (d *issuanceDispatcher) handleRevocationProbeRequest(ctx context.Context, m
 	}
 	_, err := d.revocationProbeNow(ctx, m.TenantID, request.Bucket)
 	return err
+}
+
+// retainedEvidenceID is evidenceID for an event an agent report appends. An
+// event an older release retained for the same row carries the ID derived from
+// the raw row ID (C0543); a report that arrives again after an upgrade is the
+// same event, so it keeps that ID instead of appending a second one.
+func (a *agentService) retainedEvidenceID(ctx context.Context, kind, tenantID, idempotencyKey string, outboxID int64) (string, error) {
+	id := evidenceID(kind, tenantID, idempotencyKey, outboxID)
+	if a == nil || a.log == nil || outboxID <= 0 {
+		return id, nil
+	}
+	legacy := legacyEvidenceID(kind, tenantID, idempotencyKey, outboxID)
+	// A failed lookup must fail the write: falling back to the new ID here
+	// could append a second event for a report an older release retained.
+	_, found, err := a.log.EventByID(ctx, legacy)
+	if err != nil {
+		return "", fmt.Errorf("server: look up retained evidence %s: %w", kind, err)
+	}
+	if found {
+		return legacy, nil
+	}
+	return id, nil
 }

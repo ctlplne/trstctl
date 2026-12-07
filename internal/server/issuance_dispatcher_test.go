@@ -828,7 +828,7 @@ func TestAtMostOnceConnectorRecoversCrashAfterCommittedDeliveryReceipt(t *testin
 			return err
 		}
 		if recorded.Status == "delivered" {
-			if event.SchemaVersion != projections.ConnectorReceiverCompletionSchemaVersion || recorded.ReceiverAttemptID == "" {
+			if event.SchemaVersion != projections.ConnectorDeliveryRefSchemaVersion || recorded.ReceiverAttemptID == "" {
 				t.Errorf("delivered event lacks versioned invocation evidence: %+v", recorded)
 			}
 			terminalEvents++

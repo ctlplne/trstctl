@@ -33,6 +33,14 @@ import (
 )
 
 func main() {
+	// The KMS/HSM wrap adapter is this same executable started as a separate
+	// child process (see kmswrap.AdapterSubcommand). It runs before any flag,
+	// key store, listener or signer hardening is touched: the adapter holds the
+	// cloud and HSM client code, the signer process holds the keys, and the two
+	// never share a process.
+	if code, ok := runKMSWrapAdapter(os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr); ok {
+		os.Exit(code)
+	}
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
 	showVersion := flag.Bool("version", false, "print version information and exit")
@@ -42,7 +50,7 @@ func main() {
 	kekFile := flag.String("kek", "", "path to the key-encryption key file that seals persisted keys (required with --keystore)")
 	kmsProvider := flag.String("kms-provider", "", "external KMS/HSM provider for signer keystore DEK wrapping (awskms|gcpkms|azurekv|pkcs11)")
 	kmsKeyRef := flag.String("kms-key-ref", "", "external KMS/HSM key identifier used by the signer keystore wrapper")
-	kmsWrapCommand := flag.String("kms-wrap-command", "", "absolute path to signer-local KMS/HSM wrapper command; receives wrap|unwrap provider keyRef and DEK bytes on stdin")
+	kmsWrapCommand := flag.String("kms-wrap-command", "", "optional absolute path to a custom signer-local KMS/HSM wrapper command; receives wrap|unwrap provider keyRef and DEK bytes on stdin. Empty (the default) runs this executable again as 'trstctl-signer kms-wrap', a separate child process. A path to the retired trstctl-kms-wrap helper is honored while it exists, with a warning")
 	kmsTimeout := flag.Duration("kms-timeout", 10*time.Second, "deadline for each external KMS/HSM wrap/unwrap operation")
 	rewrapKeystore := flag.Bool("rewrap-keystore", false, "one-shot: move the --keystore directory from the --kek that sealed it onto the --kms-provider/--kms-key-ref/--kms-wrap-command adapter, or onto another KEK file with --rewrap-to-kek, keeping the original as a rollback copy, then exit (stop the signer first)")
 	rewrapToKEK := flag.String("rewrap-to-kek", "", "with --rewrap-keystore: the KEK file the key store moves to (created 0600 if absent), for giving the signer a KEK the control plane cannot read")
@@ -433,6 +441,6 @@ func signerKeystoreWrapper(kekFile, provider, keyRef, wrapCommand string, timeou
 
 func externalSignerKeystoreWrapper(provider, keyRef, wrapCommand string, timeout time.Duration) (seal.KeyWrapper, error) {
 	return kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
-		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, Timeout: timeout,
+		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, SelfAdapter: true, Timeout: timeout,
 	})
 }

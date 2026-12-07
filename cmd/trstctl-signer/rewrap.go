@@ -49,7 +49,7 @@ func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand s
 	}
 	defer source.Destroy()
 	destination, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
-		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, Timeout: timeout,
+		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, SelfAdapter: true, Timeout: timeout,
 	})
 	if err != nil {
 		return err

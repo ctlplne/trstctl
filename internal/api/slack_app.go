@@ -173,7 +173,7 @@ func slackAppSchemas() map[string]*Schema {
 
 func (a *API) slackService(w http.ResponseWriter) bool {
 	if a.slackApp == nil {
-		a.writeError(w, errStatusFrom(http.StatusNotFound, ErrSlackNotConfigured))
+		a.writeError(w, errStatusFrom(http.StatusServiceUnavailable, ErrSlackNotConfigured))
 		return false
 	}
 	return true
@@ -181,7 +181,10 @@ func (a *API) slackService(w http.ResponseWriter) bool {
 
 func slackAPIError(err error) error {
 	switch {
-	case errors.Is(err, ErrSlackNotConfigured), errors.Is(err, ErrSlackNotInstalled):
+	case errors.Is(err, ErrSlackNotConfigured):
+		// The same answer every other unconfigured integration gives.
+		return errStatusFrom(http.StatusServiceUnavailable, err)
+	case errors.Is(err, ErrSlackNotInstalled):
 		return errStatusFrom(http.StatusConflict, err)
 	case errors.Is(err, ErrSlackLinkNotFound):
 		return errStatusFrom(http.StatusNotFound, err)

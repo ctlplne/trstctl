@@ -17,7 +17,7 @@ export const journeyCensus = {
     "run-in-production": { status: "served" },
     "ssh-at-scale": { status: "served" },
   },
-  summary: { served: 81, total: 81 },
+  summary: { served: 84, total: 84 },
 } as const;
 
 export const journeyCensusProof = {
@@ -241,15 +241,15 @@ export const journeyCensusProof = {
   schema_version: 1,
   source: "wiring-census.json",
   summary: {
-    inventory: 62,
-    inventory_served: 62,
+    inventory: 65,
+    inventory_served: 65,
     library_only: 0,
     pending: 0,
-    required: 81,
+    required: 84,
     required_failed: 0,
-    served: 81,
+    served: 84,
     stub: 0,
-    total: 81,
+    total: 84,
     unknown: 0,
   },
 } as const;

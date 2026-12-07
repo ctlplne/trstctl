@@ -79,6 +79,20 @@ type CASpec struct {
 	SignatureAlgorithm  string   `json:"signature_algorithm"`
 }
 
+// MarshalJSON writes the two list fields as empty arrays when a spec never
+// named any, so a response matches the document's non-nullable array types
+// instead of answering null.
+func (s CASpec) MarshalJSON() ([]byte, error) {
+	type plain CASpec
+	if s.PermittedDNSDomains == nil {
+		s.PermittedDNSDomains = []string{}
+	}
+	if s.ExtendedKeyUsages == nil {
+		s.ExtendedKeyUsages = []string{}
+	}
+	return json.Marshal(plain(s))
+}
+
 type CACeremonyStartRequest struct {
 	Operation                  string `json:"operation"`
 	ParentID                   string `json:"parent_id"`
@@ -597,6 +611,10 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
 			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
+			case strings.Contains(err.Error(), store.ErrSelfApproval.Error()):
+				if hint := a.singleOperatorHint(ctx, tenantID); hint != "" {
+					return 0, nil, errStatus(http.StatusConflict, "the ceremony opener may not approve their own ceremony (separation of duties)"+hint)
+				}
 			}
 			return 0, nil, err
 		}

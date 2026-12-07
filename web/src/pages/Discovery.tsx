@@ -2140,7 +2140,7 @@ function SourceTable({
     {
       id: "kind",
       header: "Kind",
-      cell: (source) => sourceKindLabels[source.kind] ?? source.kind,
+      cell: (source) => sourceKindLabel(source.kind),
     },
     {
       id: "targets",
@@ -3306,7 +3306,12 @@ function findingInventoryID(identityID: string): string {
   return `identity/${identityID}`;
 }
 
+// A listed source can be a built-in kind an operator cannot register, such as
+// the weak key audit, so the lookup takes the served kind, not only SourceKind.
 function sourceKindLabel(kind: string): string {
+  if (kind === "weak_key_audit") {
+    return translateNow("discovery.sourceKind.weakKeyAudit");
+  }
   return sourceKindLabels[kind as SourceKind] ?? kind;
 }
 

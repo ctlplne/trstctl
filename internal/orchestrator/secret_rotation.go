@@ -433,14 +433,23 @@ func (o *Orchestrator) emitPreparedSecretRotationScheduleRun(
 	defer releaseTenant()
 
 	var ev events.Event
-	err := o.store.WithPrivacyTenantProjectionRepeatableRead(
-		ctx, next.TenantID, "secret rotation scheduler terminal append", func(tx pgx.Tx) error {
-			var err error
-			ev, err = o.log.Append(ctx, next)
-			if err != nil {
-				return err
-			}
-			return o.proj.ApplyTx(ctx, tx, ev)
+	// Read Committed, under the same shared privacy barrier. The served log
+	// stages the event's projection in this transaction and settles its restore
+	// activity token there; the token is written by another session, which a
+	// repeatable-read snapshot cannot see, so a repeatable-read append here could
+	// never settle and ended as a 503 on every scheduled rotation.
+	err := o.store.WithPrivacyRecoveryBarrier(
+		ctx, next.TenantID, "secret rotation scheduler terminal append", func(barrierCtx context.Context) error {
+			return o.store.WithTenantProjection(barrierCtx, next.TenantID, func(tx pgx.Tx) error {
+				eventCtx, releaseEvent := o.store.BindTenantEventTx(barrierCtx, next.TenantID, tx)
+				defer releaseEvent()
+				var err error
+				ev, err = o.log.Append(eventCtx, next)
+				if err != nil {
+					return err
+				}
+				return o.proj.ApplyTx(barrierCtx, tx, ev)
+			})
 		})
 	return ev, err
 }

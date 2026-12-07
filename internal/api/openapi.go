@@ -4,6 +4,7 @@ package api
 
 import (
 	"net/http"
+	"sort"
 	"strings"
 
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
@@ -1299,9 +1300,10 @@ func componentSchemas() map[string]*Schema {
 		"csr", "attach_certificate", "detach_certificate",
 	}
 	approvalReq := object(map[string]*Schema{
-		"action":        {Type: "string", Enum: identityApprovalActions},
-		"request_id":    uuid(),
-		"intent_digest": str(),
+		"action":          {Type: "string", Enum: identityApprovalActions},
+		"request_id":      uuid(),
+		"intent_digest":   str(),
+		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
 	}, "action", "request_id", "intent_digest")
 	approval := object(map[string]*Schema{
 		"id": uuid(), "intent_digest": str(), "resource": str(),
@@ -1326,7 +1328,8 @@ func componentSchemas() map[string]*Schema {
 		"next_cursor": str(),
 	}, "items")
 	approvalDecisionInput := object(map[string]*Schema{
-		"intent_digest": str(),
+		"intent_digest":   str(),
+		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
 	}, "intent_digest")
 	approvalDenialInput := object(map[string]*Schema{
 		"intent_digest": str(),
@@ -1342,6 +1345,7 @@ func componentSchemas() map[string]*Schema {
 	secretApprovalReq := object(map[string]*Schema{
 		"action":     {Type: "string", Enum: []string{"rotate", "recover", "delete", "undelete"}},
 		"request_id": uuid(), "intent_digest": str(),
+		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
 	}, "action", "request_id", "intent_digest")
 	secretApproval := object(map[string]*Schema{
 		"id": uuid(), "intent_digest": str(), "resource": str(), "action": {Type: "string", Enum: []string{"rotate", "recover", "delete", "undelete"}},
@@ -2386,8 +2390,13 @@ func componentSchemas() map[string]*Schema {
 	}, "capability", "queued", "logs")
 
 	discoverySourceKinds := sourcecatalog.Kinds()
+	// Responses also list the product-owned inventory weak-key audit source,
+	// which an operator cannot register (so it is not in the request enum or
+	// the capability catalog) but which reads back from the source list.
+	discoverySourceResponseKinds := append(append([]string{}, discoverySourceKinds...), orchestrator.WeakKeyAuditSourceKind)
+	sort.Strings(discoverySourceResponseKinds)
 	discoverySource := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: discoverySourceKinds},
+		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: discoverySourceResponseKinds},
 		"name": str(), "config": {Type: "object"}, "preparation_authorized": {Type: "boolean"},
 		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "id", "tenant_id", "kind", "name", "config", "created_at", "updated_at")
@@ -2514,7 +2523,7 @@ func componentSchemas() map[string]*Schema {
 	}, "source_count", "scheduled_source_count", "active_monitoring_count", "run_count", "completed_run_count", "failed_run_count", "finding_count", "open_finding_count", "certificate_inventory_count")
 	discoveryMonitoringSource := object(map[string]*Schema{
 		"source_id":                   uuid(),
-		"kind":                        {Type: "string", Enum: discoverySourceKinds},
+		"kind":                        {Type: "string", Enum: discoverySourceResponseKinds},
 		"name":                        str(),
 		"execution_ready":             {Type: "boolean"},
 		"connection_origin":           str(),
@@ -4604,13 +4613,13 @@ func componentSchemas() map[string]*Schema {
 		"format": {Type: "string", Enum: []string{"trstctl.credential-assurance-record/v1"}}, "tenant_id": uuid(), "generated_at": timestamp(),
 		"credential":             ref("AssuranceCredential"),
 		"discovery":              {Type: "array", Items: ref("AssuranceDiscovery")},
-		"owner":                  ref("AssuranceOwner"),
+		"owner":                  {OneOf: []*Schema{ref("AssuranceOwner"), {Type: "null"}}, Description: "null when the certificate has no recorded owner"},
 		"issuance":               ref("AssuranceIssuance"),
 		"deployments":            {Type: "array", Items: ref("AssuranceDeployment")},
 		"verifications":          {Type: "array", Items: ref("AssuranceVerification")},
 		"external_observations":  {Type: "array", Items: ref("AssuranceExternalObservation")},
 		"renewals":               ref("AssuranceRenewals"),
-		"revocation":             ref("AssuranceRevocation"),
+		"revocation":             {OneOf: []*Schema{ref("AssuranceRevocation"), {Type: "null"}}, Description: "null while the certificate is not revoked"},
 		"audit":                  {Type: "array", Items: ref("AssuranceAuditReference")},
 		"independently_observed": stageList(), "recorded_only": stageList(), "absent": stageList(),
 		"truncated": {Type: "array", Items: str()},
@@ -6102,6 +6111,7 @@ func componentSchemas() map[string]*Schema {
 	ephemeralApprovalReq := object(map[string]*Schema{
 		"action":     {Type: "string", Enum: []string{"issue"}},
 		"request_id": uuid(), "intent_digest": str(),
+		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
 	}, "action", "request_id", "intent_digest")
 	ephemeralApproval := object(map[string]*Schema{
 		"id": uuid(), "intent_digest": str(), "resource": str(),
@@ -9883,6 +9893,7 @@ func componentSchemas() map[string]*Schema {
 		"CAUpstreamStandingApprovalGrantRequest":  caStandingApprovalGrantReq,
 		"CAUpstreamStandingApprovalRevokeRequest": caStandingApprovalRevokeReq,
 		"CAKeyCeremony":                           caCeremony,
+		"CACeremonyApprovalInput":                 object(map[string]*Schema{"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."}}),
 		"CAReleaseCeremonyReview":                 caReleaseReview,
 		"CACeremonyCancelRequest":                 caCeremonyCancelReq,
 		"CACeremonyPlanAuthority":                 caCeremonyPlanAuthority,

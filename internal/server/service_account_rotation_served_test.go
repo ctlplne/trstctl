@@ -319,8 +319,11 @@ func assertDependentRotationReadDuringApplyProjectionGap(t *testing.T, h *roleHa
 	if err != nil {
 		t.Fatal(err)
 	}
-	event, err := h.log.Append(ctx, events.Event{ID: servicedependents.DirectoryApplyStartedSourceID(parent.ID), TenantID: h.tenant,
-		Type: projections.EventServiceDependentDirectoryApplyStarted, SchemaVersion: 1, Time: at, Data: raw})
+	var event events.Event
+	h.unstagedAdmissionWindow(t, "appends the apply-started event and leaves it unprojected to assert that rotation metadata stays readable and the worker refuses to cross the window between an acknowledged append and its projection; staged admission projects the event with the append", func() {
+		event, err = h.log.Append(ctx, events.Event{ID: servicedependents.DirectoryApplyStartedSourceID(parent.ID), TenantID: h.tenant,
+			Type: projections.EventServiceDependentDirectoryApplyStarted, SchemaVersion: 1, Time: at, Data: raw})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

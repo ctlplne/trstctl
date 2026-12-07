@@ -53,6 +53,7 @@ var linterNonANAnalyzers = map[string]bool{
 	"tlsverify":     true, // SEC-CWE-295
 	"tlsdistrust":   true, // CR-071 HTTP and raw-client distrust enforcement
 	"upsertarbiter": true, // OPP-C01 (DP2-043/DP2-046 upsert-arbiter race class)
+	"txappend":      true, // STAGED-APPEND (an event append under an open SQL transaction uses the context WithTenantEvent bound)
 }
 
 var (

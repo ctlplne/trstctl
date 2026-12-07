@@ -66,8 +66,8 @@ func TestConnectorReceiptProjectionConvergesByOutbox(t *testing.T) {
 	proj := projections.New(s)
 	outboxID := int64(42)
 	for _, candidate := range []projections.ConnectorDeliveryRecorded{
-		{ID: "10000000-0000-4000-8000-000000000096", OutboxID: &outboxID, Destination: "connector.deploy", Connector: "nginx", Target: "edge", Status: "failed", Attempts: 1},
-		{ID: "10000000-0000-4000-8000-000000000097", OutboxID: &outboxID, Destination: "connector.deploy", Connector: "nginx", Target: "edge", Status: "delivered", Attempts: 2},
+		{ID: "10000000-0000-4000-8000-000000000096", OutboxRef: &outboxID, Destination: "connector.deploy", Connector: "nginx", Target: "edge", Status: "failed", Attempts: 1},
+		{ID: "10000000-0000-4000-8000-000000000097", OutboxRef: &outboxID, Destination: "connector.deploy", Connector: "nginx", Target: "edge", Status: "delivered", Attempts: 2},
 	} {
 		if err := proj.Apply(ctx, projectorEvent(t, projections.EventConnectorDeliveryRecorded, candidate)); err != nil {
 			t.Fatalf("apply connector receipt %s: %v", candidate.Status, err)
@@ -105,7 +105,7 @@ func TestRotationRunProjectionConvergesWithInlineTailRace(t *testing.T) {
 	runningAt := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
 	completedAt := runningAt.Add(time.Second)
 	runningEvent := projectorEvent(t, projections.EventLifecycleRotationRecorded, projections.LifecycleRotationRecorded{
-		ID: runningID, IdentityID: identityID, OutboxID: &outboxID, Status: "running",
+		ID: runningID, IdentityID: identityID, OutboxRef: &outboxID, Status: "running",
 		Trigger: "scheduled", Reason: "renewal window", PredecessorFingerprint: "sha256:old",
 		IdempotencyKey: "lifecycle.renew:race",
 	})
@@ -188,7 +188,7 @@ func TestRotationRunProjectionConvergesByOutbox(t *testing.T) {
 	completedAt := baseTime.Add(time.Second)
 	running := projections.LifecycleRotationRecorded{
 		ID:         "10000000-0000-4000-8000-000000000093",
-		IdentityID: "10000000-0000-4000-8000-000000000094", OutboxID: &outboxID,
+		IdentityID: "10000000-0000-4000-8000-000000000094", OutboxRef: &outboxID,
 		Status: "running", Trigger: "scheduled", Reason: "renewal window",
 		PredecessorFingerprint: "sha256:a-old", IdempotencyKey: "lifecycle.renew:a",
 	}
@@ -220,7 +220,7 @@ func TestRotationRunProjectionConvergesByOutbox(t *testing.T) {
 
 	tenantBEvent := projectorEventForTenant(t, tenantB, projections.EventLifecycleRotationRecorded, projections.LifecycleRotationRecorded{
 		ID:         "20000000-0000-4000-8000-000000000093",
-		IdentityID: "20000000-0000-4000-8000-000000000094", OutboxID: &outboxID,
+		IdentityID: "20000000-0000-4000-8000-000000000094", OutboxRef: &outboxID,
 		Status: "running", Trigger: "manual", Reason: "operator request",
 		PredecessorFingerprint: "sha256:b-old", IdempotencyKey: "lifecycle.renew:b",
 	})
@@ -282,7 +282,7 @@ func TestRotationRunProjectionReplaysV05MissingPredecessor(t *testing.T) {
 
 	projector := projections.New(s)
 	running := projections.LifecycleRotationRecorded{
-		ID: runID, IdentityID: identityID, OutboxID: &outboxID, Status: "running",
+		ID: runID, IdentityID: identityID, OutboxRef: &outboxID, Status: "running",
 		Trigger: "scheduled", Reason: "renewal window", IdempotencyKey: "lifecycle.renew:v05",
 	}
 	runningEvent := projectorEvent(t, projections.EventLifecycleRotationRecorded, running)
@@ -334,7 +334,7 @@ func TestRotationRunProjectionRejectsBindingDrift(t *testing.T) {
 	completedAt := time.Date(2026, 8, 10, 12, 10, 1, 0, time.UTC)
 	base := projections.LifecycleRotationRecorded{
 		ID:         "10000000-0000-4000-8000-000000000096",
-		IdentityID: "10000000-0000-4000-8000-000000000097", OutboxID: &outboxID,
+		IdentityID: "10000000-0000-4000-8000-000000000097", OutboxRef: &outboxID,
 		Status: "running", Trigger: "scheduled", Reason: "renewal window",
 		PredecessorFingerprint: "sha256:binding-old", IdempotencyKey: "lifecycle.renew:binding",
 	}
@@ -343,7 +343,7 @@ func TestRotationRunProjectionRejectsBindingDrift(t *testing.T) {
 		mutate func(*projections.LifecycleRotationRecorded)
 	}{
 		{name: "same row id changes outbox", mutate: func(candidate *projections.LifecycleRotationRecorded) {
-			candidate.OutboxID = &otherOutboxID
+			candidate.OutboxRef = &otherOutboxID
 		}},
 		{name: "same outbox changes identity", mutate: func(candidate *projections.LifecycleRotationRecorded) {
 			candidate.ID = "10000000-0000-4000-8000-000000000098"
@@ -417,7 +417,7 @@ func TestRotationRunProjectionDoesNotRegressTerminalState(t *testing.T) {
 			completedAt := runningAt.Add(time.Second)
 			terminal := projections.LifecycleRotationRecorded{
 				ID:         "10000000-0000-4000-8000-000000000100",
-				IdentityID: "10000000-0000-4000-8000-000000000101", OutboxID: &outboxID,
+				IdentityID: "10000000-0000-4000-8000-000000000101", OutboxRef: &outboxID,
 				Status: terminalStatus, Trigger: "scheduled", Reason: "renewal window",
 				PredecessorFingerprint: "sha256:terminal-old", IdempotencyKey: "lifecycle.renew:terminal",
 				CompletedAt: &completedAt,
@@ -497,7 +497,7 @@ func TestRotationRunProjectionReplaysPostgreSQLNormalizedCompletionAUD126(t *tes
 	completedAt := time.Date(2026, 8, 13, 21, 11, 9, 534027882, time.UTC)
 	recorded := projections.LifecycleRotationRecorded{
 		ID:         "10000000-0000-4000-8000-000000000126",
-		IdentityID: "10000000-0000-4000-8000-000000000127", OutboxID: &outboxID,
+		IdentityID: "10000000-0000-4000-8000-000000000127", OutboxRef: &outboxID,
 		Status: "succeeded", Trigger: "scheduled", Reason: "renewal window",
 		PredecessorFingerprint: "sha256:precision-old", SuccessorFingerprint: "sha256:precision-new",
 		RollbackRef: "restore sha256:precision-old", IdempotencyKey: "lifecycle.renew:precision",
@@ -552,7 +552,7 @@ func TestRotationRunProjectionOrdersByLocalStreamSequence(t *testing.T) {
 	earlyClock := lateClock.Add(-time.Hour)
 
 	running := projections.LifecycleRotationRecorded{
-		ID: runID, IdentityID: identityID, OutboxID: &outboxID, Status: "running",
+		ID: runID, IdentityID: identityID, OutboxRef: &outboxID, Status: "running",
 		Trigger: "scheduled", Reason: "renewal window",
 		PredecessorFingerprint: "sha256:sequence-old", IdempotencyKey: "lifecycle.renew:sequence",
 	}
@@ -600,7 +600,7 @@ func TestRotationRunProjectionSucceededCannotReopen(t *testing.T) {
 	completedAt := time.Date(2026, 8, 10, 15, 0, 0, 0, time.UTC)
 	terminal := projections.LifecycleRotationRecorded{
 		ID:         "10000000-0000-4000-8000-000000000104",
-		IdentityID: "10000000-0000-4000-8000-000000000105", OutboxID: &outboxID,
+		IdentityID: "10000000-0000-4000-8000-000000000105", OutboxRef: &outboxID,
 		Status: "succeeded", Trigger: "scheduled", Reason: "renewal window",
 		PredecessorFingerprint: "sha256:final-old", SuccessorFingerprint: "sha256:final-new",
 		RollbackRef: "restore sha256:final-old", IdempotencyKey: "lifecycle.renew:final",

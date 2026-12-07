@@ -23,6 +23,11 @@ import (
 
 const (
 	SchemaV1 = 1
+	// SchemaV2 is the tenant-frame envelope of retirement.requested and
+	// retirement.refused: the frozen position is the tenant's own event ordinal
+	// (tenant_position), never a deployment stream position (C0543, M0067).
+	// Version 1 events keep their deployment position and replay unchanged.
+	SchemaV2 = 2
 
 	TypeRetirementRequested      = "decommission.retirement.requested"
 	TypeRetirementRetryRequested = "decommission.retirement.retry_requested"
@@ -56,7 +61,7 @@ type RequestedV1 struct {
 	KeyID                      string   `json:"key_id"`
 	SignerHandle               string   `json:"signer_handle"`
 	FinalEpoch                 uint64   `json:"final_epoch"`
-	LedgerPosition             uint64   `json:"ledger_position"`
+	LedgerPosition             uint64   `json:"ledger_position,omitempty"`
 	RequiredSet                []byte   `json:"required_set"`
 	RequiredSetDigest          []byte   `json:"required_set_digest"`
 	AuditChainHead             []byte   `json:"audit_chain_head"`
@@ -68,6 +73,10 @@ type RequestedV1 struct {
 	// quorum policy verifies (N0029). Public material; empty on commands
 	// recorded by earlier releases.
 	ApprovalSignatures []gate.QuorumApprovalSignatureV1 `json:"approval_signatures,omitempty"`
+	// TenantPosition is the per-tenant ordinal of the frozen event prefix (the
+	// number of the tenant's own events it covers). Exactly one of LedgerPosition
+	// (schema 1) and TenantPosition (schema 2) is set.
+	TenantPosition uint64 `json:"tenant_position,omitempty"`
 }
 
 // RetryRequestedV1 grants one extra receiver attempt to the original immutable
@@ -94,9 +103,11 @@ type RefusedV1 struct {
 	KeyID          string `json:"key_id"`
 	CommandEventID string `json:"command_event_id"`
 	FinalEpoch     uint64 `json:"final_epoch"`
-	LedgerPosition uint64 `json:"ledger_position"`
+	LedgerPosition uint64 `json:"ledger_position,omitempty"`
 	RefusalRecord  []byte `json:"refusal_record"`
 	SignerEvidence []byte `json:"signer_evidence,omitempty"`
+	// TenantPosition replaces LedgerPosition in schema 2 (see RequestedV1).
+	TenantPosition uint64 `json:"tenant_position,omitempty"`
 }
 
 // RecordedV1 wraps the full offline-verifiable record with the command that
@@ -125,7 +136,7 @@ type State struct {
 
 func (r RequestedV1) Validate() error {
 	if strings.TrimSpace(r.TenantID) == "" || strings.TrimSpace(r.KeyID) == "" ||
-		strings.TrimSpace(r.SignerHandle) == "" || r.FinalEpoch == 0 || r.LedgerPosition == 0 ||
+		strings.TrimSpace(r.SignerHandle) == "" || r.FinalEpoch == 0 || (r.LedgerPosition == 0) == (r.TenantPosition == 0) ||
 		len(r.RequiredSet) == 0 || len(r.RequiredSetDigest) == 0 || len(r.AuditChainHead) == 0 ||
 		len(r.CompletionEventsDigest) == 0 || strings.TrimSpace(r.KeyClass) == "" {
 		return ErrInvalidCommand
@@ -157,7 +168,7 @@ func (r RetryRequestedV1) Validate() error {
 
 func (r RefusedV1) Validate() error {
 	if strings.TrimSpace(r.TenantID) == "" || strings.TrimSpace(r.KeyID) == "" ||
-		strings.TrimSpace(r.CommandEventID) == "" || r.FinalEpoch == 0 || r.LedgerPosition == 0 ||
+		strings.TrimSpace(r.CommandEventID) == "" || r.FinalEpoch == 0 || (r.LedgerPosition == 0) == (r.TenantPosition == 0) ||
 		len(r.RefusalRecord) == 0 {
 		return ErrInvalidCommand
 	}
@@ -185,7 +196,7 @@ func EncodeRequested(v RequestedV1) (eventspec.Event, error) {
 	if err != nil {
 		return eventspec.Event{}, err
 	}
-	return eventspec.Event{Type: TypeRetirementRequested, TenantID: v.TenantID, SchemaVersion: SchemaV1, Data: raw}, nil
+	return eventspec.Event{Type: TypeRetirementRequested, TenantID: v.TenantID, SchemaVersion: positionSchema(v.TenantPosition), Data: raw}, nil
 }
 
 func EncodeRetryRequested(v RetryRequestedV1) (eventspec.Event, error) {
@@ -207,7 +218,7 @@ func EncodeRefused(v RefusedV1) (eventspec.Event, error) {
 	if err != nil {
 		return eventspec.Event{}, err
 	}
-	return eventspec.Event{Type: TypeRetirementRefused, TenantID: v.TenantID, SchemaVersion: SchemaV1, Data: raw}, nil
+	return eventspec.Event{Type: TypeRetirementRefused, TenantID: v.TenantID, SchemaVersion: positionSchema(v.TenantPosition), Data: raw}, nil
 }
 
 func EncodeRecorded(v RecordedV1) (eventspec.Event, error) {
@@ -221,10 +232,34 @@ func EncodeRecorded(v RecordedV1) (eventspec.Event, error) {
 	return eventspec.Event{Type: TypeDestructionRecorded, TenantID: v.TenantID, SchemaVersion: SchemaV1, Data: raw}, nil
 }
 
+// positionSchema is the envelope version of a command whose frozen position is
+// in the tenant frame (tenantPosition != 0) or the legacy deployment frame.
+func positionSchema(tenantPosition uint64) int {
+	if tenantPosition != 0 {
+		return SchemaV2
+	}
+	return SchemaV1
+}
+
+// framedSchemaOK ties the envelope version to the position frame in both
+// directions: an event cannot pick its own interpretation.
+func framedSchemaOK(schema int, ledger, tenant uint64) bool {
+	switch schema {
+	case SchemaV1:
+		return ledger != 0 && tenant == 0
+	case SchemaV2:
+		return ledger == 0 && tenant != 0
+	}
+	return false
+}
+
 func DecodeRequested(ev eventspec.Event) (RequestedV1, error) {
 	var value RequestedV1
-	if err := decodeExact(ev, TypeRetirementRequested, &value); err != nil {
+	if err := decodeExactVersions(ev, TypeRetirementRequested, &value); err != nil {
 		return RequestedV1{}, err
+	}
+	if !framedSchemaOK(ev.SchemaVersion, value.LedgerPosition, value.TenantPosition) {
+		return RequestedV1{}, fmt.Errorf("%w: position frame does not match schema version %d", ErrInvalidCommand, ev.SchemaVersion)
 	}
 	return value, value.Validate()
 }
@@ -244,8 +279,11 @@ func RetryEventID(tenantID, keyID, commandEventID string, attempts int, requestK
 
 func DecodeRefused(ev eventspec.Event) (RefusedV1, error) {
 	var value RefusedV1
-	if err := decodeExact(ev, TypeRetirementRefused, &value); err != nil {
+	if err := decodeExactVersions(ev, TypeRetirementRefused, &value); err != nil {
 		return RefusedV1{}, err
+	}
+	if !framedSchemaOK(ev.SchemaVersion, value.LedgerPosition, value.TenantPosition) {
+		return RefusedV1{}, fmt.Errorf("%w: position frame does not match schema version %d", ErrInvalidCommand, ev.SchemaVersion)
 	}
 	return value, value.Validate()
 }
@@ -302,6 +340,25 @@ func CompletionDigest(events []eventspec.Event, eventTypes ...string) []byte {
 	return crypto.SHA256Sum(raw)
 }
 
+// CompletionDigestTenant is CompletionDigest in the tenant frame: each event
+// is hashed with its 1-based ordinal among the tenant's events in place of its
+// deployment stream position.
+func CompletionDigestTenant(events []eventspec.Event, eventTypes ...string) []byte {
+	wanted := make(map[string]struct{}, len(eventTypes))
+	for _, typ := range eventTypes {
+		wanted[typ] = struct{}{}
+	}
+	selected := make([]eventspec.Event, 0)
+	for i, ev := range events {
+		if _, ok := wanted[ev.Type]; ok {
+			ev.Sequence = uint64(i) + 1
+			selected = append(selected, ev)
+		}
+	}
+	raw, _ := json.Marshal(selected)
+	return crypto.SHA256Sum(raw)
+}
+
 func CommandEventID(v RequestedV1) string {
 	body := struct {
 		Domain  string      `json:"domain"`
@@ -317,6 +374,17 @@ func TerminalEventID(commandEventID, terminal string) string {
 
 func EncodeApprovals(keyClass string, approvals []string, signatures ...gate.QuorumApprovalSignatureV1) ([]byte, error) {
 	return gate.EncodeQuorumApprovals(KeyClass(keyClass), approvals, signatures...)
+}
+
+// decodeExactVersions is decodeExact for the two position-framed event types,
+// which exist at schema 1 and 2.
+func decodeExactVersions(ev eventspec.Event, want string, dst any) error {
+	if ev.SchemaVersion != SchemaV1 && ev.SchemaVersion != SchemaV2 {
+		return ErrInvalidCommand
+	}
+	probe := ev
+	probe.SchemaVersion = SchemaV1
+	return decodeExact(probe, want, dst)
 }
 
 func decodeExact(ev eventspec.Event, want string, dst any) error {

@@ -68,6 +68,9 @@ func (a *agentService) hostRotationEvidence(ctx context.Context, tenantID string
 	eventKey := fmt.Sprintf("%s:attempt:%d", job.IdempotencyKey, job.Attempt)
 	deliveryID := evidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID)
 	terminalID := evidenceID("host-rotation-result", tenantID, eventKey, job.ID)
+	// Evidence an older replica retained carries the ID derived from the row ID.
+	legacyDeliveryID := legacyEvidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID)
+	legacyTerminalID := legacyEvidenceID("host-rotation-result", tenantID, eventKey, job.ID)
 	scanned := 0
 	for lookup.Next <= lookup.Through && scanned < hostRotationLookupPage {
 		event, found, err := a.log.EventAtSequence(ctx, uint64(lookup.Next))
@@ -77,9 +80,9 @@ func (a *agentService) hostRotationEvidence(ctx context.Context, tenantID string
 		if found && event.TenantID == tenantID {
 			var slot *int64
 			switch {
-			case event.ID == deliveryID && event.Type == projections.EventConnectorDeliveryRecorded:
+			case (event.ID == deliveryID || event.ID == legacyDeliveryID) && event.Type == projections.EventConnectorDeliveryRecorded:
 				slot = &lookup.Delivery
-			case event.ID == terminalID && event.Type == projections.EventLifecycleRotationRecorded:
+			case (event.ID == terminalID || event.ID == legacyTerminalID) && event.Type == projections.EventLifecycleRotationRecorded:
 				slot = &lookup.Result
 			case event.Type == projections.EventCertificateCustodyAttested:
 				var receipt projections.CertificateCustodyAttested

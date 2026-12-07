@@ -190,7 +190,8 @@ func TestAnAcceptedReceiptIsStoredAndIndependentlyVerifiable(t *testing.T) {
 // the running code does not use.
 func jobEvents(t *testing.T, h *agentChannelHarness, eventType string, jobID int64) []map[string]any {
 	t.Helper()
-	jobID = agentJobRow(h.tenant, jobID) // events name the row, a claim the tenant's scrambled ID
+	jobID = agentJobRow(h.tenant, jobID) // a claim names the tenant's scrambled ID
+	wireID := agentWireJobID(h.tenant, jobID)
 	var out []map[string]any
 	if err := h.log.Replay(context.Background(), 0, func(e events.Event) error {
 		if e.Type != eventType || e.TenantID != h.tenant {
@@ -200,7 +201,7 @@ func jobEvents(t *testing.T, h *agentChannelHarness, eventType string, jobID int
 		if err := json.Unmarshal(e.Data, &payload); err != nil {
 			return nil
 		}
-		if id, ok := payload["job_id"].(float64); !ok || int64(id) != jobID {
+		if id, ok := payload["job_id"].(float64); !ok || (int64(id) != jobID && int64(id) != wireID) { // events written before the scrambling name the row
 			return nil
 		}
 		out = append(out, payload)

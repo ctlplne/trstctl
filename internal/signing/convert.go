@@ -282,8 +282,15 @@ func gatedDestroyRequestFromProto(req *signerpb.GatedDestroyRequest) (GatedDestr
 	if req.GetSubjectRef() == "" {
 		return GatedDestroyRequest{}, status.Error(codes.InvalidArgument, "missing subject ref")
 	}
-	if req.GetLedgerPosition() == 0 {
+	// Exactly one position frame: the deployment ledger position (legacy) or
+	// the per-tenant ordinal. A request naming neither, or both, is refused; an
+	// older signer that does not know field 14 therefore refuses a tenant-ordinal
+	// request instead of running it.
+	if req.GetLedgerPosition() == 0 && req.GetTenantPosition() == 0 {
 		return GatedDestroyRequest{}, status.Error(codes.InvalidArgument, "missing ledger position")
+	}
+	if req.GetLedgerPosition() != 0 && req.GetTenantPosition() != 0 {
+		return GatedDestroyRequest{}, status.Error(codes.InvalidArgument, "ledger position and tenant position are mutually exclusive")
 	}
 	return GatedDestroyRequest{
 		TenantID:             req.GetTenantId(),
@@ -291,6 +298,7 @@ func gatedDestroyRequestFromProto(req *signerpb.GatedDestroyRequest) (GatedDestr
 		SubjectRef:           req.GetSubjectRef(),
 		AssertedFinalEpoch:   req.GetAssertedFinalEpoch(),
 		LedgerPosition:       req.GetLedgerPosition(),
+		TenantPosition:       req.GetTenantPosition(),
 		RequiredSet:          append([]byte(nil), req.GetRequiredSet()...),
 		RequiredSetDigest:    append([]byte(nil), req.GetRequiredSetDigest()...),
 		SatisfiedSet:         append([]byte(nil), req.GetSatisfiedSet()...),
@@ -318,6 +326,7 @@ func gatedDestroyRequestToProto(req GatedDestroyRequest) *signerpb.GatedDestroyR
 		SubjectRef:           req.SubjectRef,
 		AssertedFinalEpoch:   req.AssertedFinalEpoch,
 		LedgerPosition:       req.LedgerPosition,
+		TenantPosition:       req.TenantPosition,
 		RequiredSet:          append([]byte(nil), req.RequiredSet...),
 		RequiredSetDigest:    append([]byte(nil), req.RequiredSetDigest...),
 		SatisfiedSet:         append([]byte(nil), req.SatisfiedSet...),

@@ -68,8 +68,11 @@ func (a *agentService) recordEndpointContainmentResult(ctx context.Context,
 		Fingerprint: queued.Fingerprint, Status: status, Attempts: req.Attempt,
 		Reason: result.State, Detail: string(detail), IdempotencyKey: queued.IdempotencyKey,
 	}
-	eventID := evidenceID("endpoint-containment-result", info.TenantID,
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-containment-result", info.TenantID,
 		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	if status == servedstatus.ConnectorContainmentStopped {
 		_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID, eventID, receipt)
 	} else {
@@ -127,14 +130,18 @@ func (a *agentService) recordEndpointContainmentFailure(ctx context.Context,
 		ReceiptSignature  string `json:"receipt_signature_base64"`
 		SignerFingerprint string `json:"signer_fingerprint"`
 		Agent             string `json:"agent"`
-	}{reason, req.JobID, req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
+	}{reason, agentWireJobID(info.TenantID, req.JobID), req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
 		info.FingerprintSHA256, info.CommonName})
 	if err != nil {
 		return err
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-containment-failure", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordEndpointContainmentFailure(ctx, info.TenantID,
-		evidenceID("endpoint-containment-failure", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, IdentityID: queued.IdentityID,
 			Destination: queued.Destination, Connector: queued.Connector, Target: queued.Target,

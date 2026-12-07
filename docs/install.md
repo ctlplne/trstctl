@@ -33,6 +33,19 @@ public-key trust ceremony. The signer cannot accept that trust through the
 control-plane RPC; production deployment requires operator review and local
 provisioning of the exported binding.
 
+### Single binary (evaluation)
+
+The bare `trstctl` binary runs single-node with bundled PostgreSQL and embedded
+NATS, supervising `trstctl-signer` beside it. Its first start stops by design
+with `AGID verdict key must be provisioned locally by the signer operator`: run
+`trstctl-signer --keystore data/signer/keys --agid-provision-trust=<binding.json>`
+once on the exported public key, then start again. On a non-Linux host the signer
+also needs `TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true` (and
+`--allow-insecure-dev-nonlinux` for the one-shot), a development-only override
+for evaluation. The exact commands, the first token (`--scopes '*'` for a lone
+operator) and the first certificate are in
+[Getting started](getting-started.md#bare-binary-first-boot).
+
 For a pre-populated click-through environment, use
 `deploy/demo/docker-compose.yml`. Both Compose files are intentionally local
 evaluation profiles, not production templates. Use the Helm path below for a
@@ -492,7 +505,7 @@ OpenSSL must be drive-letter paths to a regular `.exe`: scripts (`.bat`, `.cmd`,
 `.ps1`, `.com`) and UNC or device paths (`\\server\share\…`, `\\?\…`, `\\.\…`) are
 refused, and PowerShell runs only with a pinned argv. What comes next on Windows:
 applying SSH KRLs to Windows OpenSSH hosts (the agent refuses `apply` there today),
-the CSI trust driver on Windows nodes, and running `trstctl-trustbundle` outside
+the CSI trust driver on Windows nodes, and running `trstctl-cli trust-bundle` outside
 Linux image builds.
 
 ### Verify the agent download

@@ -33,6 +33,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	editionseam "trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/reconcile/rounds"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // DriftReader is the projection this surface reads.
@@ -246,7 +247,10 @@ func (s *Service) handleAgreement(a *api.API) http.HandlerFunc {
 			a.WriteProblemUnauthorized(w)
 			return
 		}
-		a.WriteJSON(w, http.StatusOK, s.Report(tenantID))
+		report := s.Report(tenantID)
+		// C0543: the watermark is a position in the stream every tenant shares.
+		report.ReplayWatermark = tenantview.Mask(tenantID, tenantview.StreamPosition, report.ReplayWatermark)
+		a.WriteJSON(w, http.StatusOK, report)
 	}
 }
 

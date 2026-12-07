@@ -641,6 +641,20 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/key_class", events.PrivacyFieldOpaqueExact),
 				licensedPrivacyRule("/approvals/*", events.PrivacyFieldIdentityExact),
 			)),
+		// Schema 2 names the frozen prefix by the tenant's own event ordinal.
+		entry(retirement.TypeRetirementRequested, retirement.SchemaV2,
+			typedLicensedPrivacyPolicy[retirement.RequestedV1](
+				licensedPrivacyRule("/tenant_id", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/key_id", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/signer_handle", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/required_set", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/required_set_digest", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/audit_chain_head", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/completion_events_digest", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/revocation_completion_digest", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/key_class", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/approvals/*", events.PrivacyFieldIdentityExact),
+			)),
 		entry(retirement.TypeRetirementRetryRequested, retirement.SchemaV1,
 			typedLicensedPrivacyPolicy[retirement.RetryRequestedV1](
 				licensedPrivacyRule("/tenant_id", events.PrivacyFieldOpaqueExact),
@@ -652,6 +666,15 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/actor", events.PrivacyFieldIdentityExact),
 			)),
 		entry(retirement.TypeRetirementRefused, retirement.SchemaV1,
+			typedLicensedPrivacyPolicy[retirement.RefusedV1](
+				licensedPrivacyRule("/tenant_id", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/key_id", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/command_event_id", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/refusal_record", events.PrivacyFieldOpaqueExact),
+				licensedPrivacyRule("/signer_evidence", events.PrivacyFieldOpaqueExact),
+			)),
+		// Schema 2 names the frozen prefix by the tenant's own event ordinal.
+		entry(retirement.TypeRetirementRefused, retirement.SchemaV2,
 			typedLicensedPrivacyPolicy[retirement.RefusedV1](
 				licensedPrivacyRule("/tenant_id", events.PrivacyFieldOpaqueExact),
 				licensedPrivacyRule("/key_id", events.PrivacyFieldOpaqueExact),

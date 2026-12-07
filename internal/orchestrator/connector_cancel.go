@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,9 +45,20 @@ type ConnectorWorkCancelled struct {
 	Receipts  []store.ConnectorDeliveryReceipt
 }
 
-func connectorCancelReceiptID(tenantID string, outboxID int64) string {
+// connectorCancelLegacyReceiptID is the receipt ID events written before C0543
+// derived from the raw outbox row ID. It is kept only to recognize those events.
+func connectorCancelLegacyReceiptID(tenantID string, outboxID int64) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID,
 		[]byte(fmt.Sprintf("connector-cancel-receipt\x00%s\x00%d", tenantID, outboxID))).String()
+}
+
+// connectorCancelReceiptID names the cancelled receipt from the tenant's
+// keyed reference for the row, not the raw row ID: the raw ID counts every
+// tenant's work and a tenant can search a hash of it (C0543). The reference is
+// unique per row, as the ID was, and needs the deployment key to compute.
+func connectorCancelReceiptID(tenantID string, outboxID int64) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID,
+		[]byte(fmt.Sprintf("connector-cancel-receipt/v2\x00%s\x00%d", tenantID, projections.EventOutboxRef(tenantID, outboxID)))).String()
 }
 
 // CancelConnectorTargetWork withdraws queued and recalls leased work on one
@@ -119,8 +129,16 @@ func (o *Orchestrator) CancelConnectorTargetWork(ctx context.Context, tenantID s
 func (o *Orchestrator) recordCancelledReceiptTx(ctx context.Context, tx pgx.Tx, tenantID, connectorName, targetName string,
 	req CancelConnectorWorkRequest, c store.ConnectorWorkCancellation, now time.Time) (store.ConnectorDeliveryReceipt, error) {
 	outboxID := c.OutboxID
+	receiptID := connectorCancelReceiptID(tenantID, outboxID)
+	// An older replica may have appended this cancel under the ID it derived
+	// from the row ID; that event is the same cancel.
+	if _, found, err := o.log.EventByID(ctx, "connector-cancelled:"+connectorCancelLegacyReceiptID(tenantID, outboxID)); err != nil {
+		return store.ConnectorDeliveryReceipt{}, err
+	} else if found {
+		receiptID = connectorCancelLegacyReceiptID(tenantID, outboxID)
+	}
 	pl := projections.ConnectorDeliveryRecorded{
-		ID: connectorCancelReceiptID(tenantID, outboxID), OutboxID: &outboxID,
+		ID: receiptID, OutboxRef: projections.EventOutboxRefPtr(tenantID, outboxID),
 		Destination: c.Destination, Connector: connectorName, Target: targetName,
 		Fingerprint: c.Fingerprint, Status: servedstatus.ConnectorCancelled,
 		Reason: "cancelled by operator: " + req.Reason, IdempotencyKey: c.IdempotencyKey,
@@ -154,12 +172,13 @@ func (o *Orchestrator) recordCancelledReceiptTx(ctx context.Context, tx pgx.Tx, 
 	}
 	eventID := "connector-cancelled:" + pl.ID
 	retained, err := o.log.Append(ctx, events.Event{ID: eventID,
-		Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: payload})
+		Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID,
+		SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload})
 	if err != nil {
 		return store.ConnectorDeliveryReceipt{}, err
 	}
 	if retained.ID != eventID || retained.TenantID != tenantID ||
-		retained.Type != projections.EventConnectorDeliveryRecorded || !bytes.Equal(retained.Data, payload) {
+		retained.Type != projections.EventConnectorDeliveryRecorded || !projections.SameOutboxEventBytes(tenantID, retained.Data, payload, "outbox_id") {
 		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: cancelled receipt differs from retained event", store.ErrIdempotencyConflict)
 	}
 	if err := o.proj.ApplyTx(ctx, tx, retained); err != nil {

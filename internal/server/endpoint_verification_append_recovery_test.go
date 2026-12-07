@@ -19,6 +19,7 @@ import (
 )
 
 func TestServedEndpointObservationRecoversAfterAppendBeforeProjection(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	roles := newRoleHarness(t, []string{mtls.AgentRoleNetwork}, relay.KindEndpointVerify)
 	h := &agentChannelHarness{servedHarness: roles.servedHarness, client: roles.client, agent: roles.identity}
 	ctx := t.Context()

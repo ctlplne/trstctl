@@ -63,16 +63,29 @@ type connectorTakedownRequestedV1 struct {
 	Reason         string          `json:"reason"`
 	RequestedBy    string          `json:"requested_by"`
 	IdempotencyKey string          `json:"idempotency_key"`
-	OutboxID       int64           `json:"outbox_id"`
-	ReceiptID      string          `json:"receipt_id"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543),
+	// or the raw row ID in events written before. Resolve with outboxRow.
+	OutboxRef int64  `json:"outbox_id"`
+	ReceiptID string `json:"receipt_id"`
 }
 
-func newConnectorTakedownRequestedV1(req ConnectorTakedownRequest, outboxID int64, receiptID string) connectorTakedownRequestedV1 {
+// outboxRow is the raw outbox row ID the event names, whichever shape it has.
+func (v connectorTakedownRequestedV1) outboxRowAt(tenantID string, schemaVersion int) (int64, bool) {
+	return projections.OutboxRowAt(tenantID, EventConnectorTakedownRequested, schemaVersion, v.OutboxRef)
+}
+
+// outboxRow is the raw outbox row ID the event names under either shape. Use
+// outboxRowAt where the event's envelope version is at hand.
+func (v connectorTakedownRequestedV1) outboxRow(tenantID string) (int64, bool) {
+	return projections.OutboxRowID(tenantID, v.OutboxRef)
+}
+
+func newConnectorTakedownRequestedV1(tenantID string, req ConnectorTakedownRequest, outboxID int64, receiptID string) connectorTakedownRequestedV1 {
 	return connectorTakedownRequestedV1{
 		Connector: req.Connector, Target: req.Target, TargetID: req.TargetID, TargetRevision: req.TargetRevision,
 		IdentityID: req.IdentityID, Fingerprint: req.Fingerprint, TargetConfig: req.TargetConfig,
 		Reason: req.Reason, RequestedBy: req.RequestedBy, IdempotencyKey: req.IdempotencyKey,
-		OutboxID: outboxID, ReceiptID: receiptID,
+		OutboxRef: projections.EventOutboxRef(tenantID, outboxID), ReceiptID: receiptID,
 	}
 }
 
@@ -160,21 +173,23 @@ func (o *Orchestrator) RequestConnectorTakedown(ctx context.Context, tenantID st
 		var reservedID int64
 		if found {
 			if retained.TenantID != tenantID || retained.Type != EventConnectorTakedownRequested ||
-				retained.SchemaVersion != connectorTakedownRequestSchemaVersion {
+				!requestSchemaVersionOK(retained.SchemaVersion, connectorTakedownRequestSchemaVersion, projections.ConnectorTakedownRequestedRefSchemaVersion) {
 				return fmt.Errorf("%w: takedown request event identity differs", store.ErrIdempotencyConflict)
 			}
 			var prior connectorTakedownRequestedV1
 			if err := json.Unmarshal(retained.Data, &prior); err != nil {
 				return err
 			}
-			candidateBody, err := json.Marshal(newConnectorTakedownRequestedV1(req, prior.OutboxID, receiptID))
+			priorRow, rowOK := prior.outboxRowAt(tenantID, retained.SchemaVersion)
+			candidateBody, err := json.Marshal(newConnectorTakedownRequestedV1(tenantID, req, priorRow, receiptID))
 			if err != nil {
 				return err
 			}
-			if prior.OutboxID <= 0 || !bytes.Equal(candidateBody, retained.Data) {
+			// Either shape of the retained event is the same request.
+			if !rowOK || !projections.SameOutboxEventBytes(tenantID, candidateBody, retained.Data, "outbox_id") {
 				return fmt.Errorf("%w: takedown request differs from retained event", store.ErrIdempotencyConflict)
 			}
-			reservedID = prior.OutboxID
+			reservedID = priorRow
 		}
 		inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
 			ReservedID: reservedID,
@@ -199,7 +214,7 @@ func (o *Orchestrator) RequestConnectorTakedown(ctx context.Context, tenantID st
 		if reservedID != 0 && outboxID != reservedID {
 			return fmt.Errorf("%w: takedown outbox id differs from retained event", store.ErrIdempotencyConflict)
 		}
-		requested := newConnectorTakedownRequestedV1(req, outboxID, receiptID)
+		requested := newConnectorTakedownRequestedV1(tenantID, req, outboxID, receiptID)
 		requestBody, err := json.Marshal(requested)
 		if err != nil {
 			return err
@@ -207,7 +222,7 @@ func (o *Orchestrator) RequestConnectorTakedown(ctx context.Context, tenantID st
 		if !found {
 			retained, err = o.log.Append(ctx, events.Event{
 				ID: requestID, Type: EventConnectorTakedownRequested,
-				SchemaVersion: connectorTakedownRequestSchemaVersion,
+				SchemaVersion: projections.ConnectorTakedownRequestedRefSchemaVersion,
 				TenantID:      tenantID, Data: requestBody,
 			})
 			if err != nil {
@@ -215,8 +230,8 @@ func (o *Orchestrator) RequestConnectorTakedown(ctx context.Context, tenantID st
 			}
 			if retained.ID != requestID || retained.TenantID != tenantID ||
 				retained.Type != EventConnectorTakedownRequested ||
-				retained.SchemaVersion != connectorTakedownRequestSchemaVersion ||
-				!bytes.Equal(retained.Data, requestBody) {
+				!requestSchemaVersionOK(retained.SchemaVersion, connectorTakedownRequestSchemaVersion, projections.ConnectorTakedownRequestedRefSchemaVersion) ||
+				!projections.SameOutboxEventBytes(tenantID, retained.Data, requestBody, "outbox_id") {
 				return fmt.Errorf("%w: appended takedown request differs", store.ErrIdempotencyConflict)
 			}
 		}
@@ -231,9 +246,12 @@ func (o *Orchestrator) RequestConnectorTakedown(ctx context.Context, tenantID st
 
 func (o *Orchestrator) recordQueuedTakedownReceiptTx(ctx context.Context, tx pgx.Tx,
 	tenantID string, requested connectorTakedownRequestedV1, retry bool) (store.ConnectorDeliveryReceipt, error) {
-	outboxID := requested.OutboxID
+	outboxID, rowOK := requested.outboxRow(tenantID)
+	if !rowOK {
+		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: takedown request names no outbox row", store.ErrIdempotencyConflict)
+	}
 	pl := projections.ConnectorDeliveryRecorded{
-		ID: requested.ReceiptID, OutboxID: &outboxID,
+		ID: requested.ReceiptID, OutboxRef: projections.EventOutboxRefPtr(tenantID, outboxID),
 		Destination: DestinationConnectorTakedown, Connector: requested.Connector,
 		Target: requested.Target, Fingerprint: requested.Fingerprint,
 		Status: servedstatus.ConnectorTakedownQueued, Attempts: 0,
@@ -263,13 +281,14 @@ func (o *Orchestrator) recordQueuedTakedownReceiptTx(ctx context.Context, tx pgx
 	}
 	if !retry {
 		ev, err = o.log.Append(ctx, events.Event{ID: receiptEventID,
-			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: receiptPayload})
+			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID,
+			SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: receiptPayload})
 		if err != nil {
 			return store.ConnectorDeliveryReceipt{}, err
 		}
 	}
-	if ev.ID != receiptEventID || ev.TenantID != tenantID || ev.SchemaVersion != events.DefaultSchemaVersion ||
-		ev.Type != projections.EventConnectorDeliveryRecorded || !bytes.Equal(ev.Data, receiptPayload) {
+	if ev.ID != receiptEventID || ev.TenantID != tenantID || !deliveryReceiptSchemaVersionOK(ev.SchemaVersion) ||
+		ev.Type != projections.EventConnectorDeliveryRecorded || !projections.SameOutboxEventBytes(tenantID, ev.Data, receiptPayload, "outbox_id") {
 		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: queued takedown receipt differs from retained event", store.ErrIdempotencyConflict)
 	}
 	if err := o.proj.ApplyTx(ctx, tx, ev); err != nil {

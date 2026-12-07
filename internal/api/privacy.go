@@ -732,7 +732,41 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, export)
+	a.writeJSON(w, http.StatusOK, emptyListsInPrivacyExport(export))
+}
+
+// emptyListsInPrivacyExport turns every record list the subject has no rows
+// in into an empty array: the document types them as non-nullable arrays, and
+// a client iterating the export should not meet null.
+func emptyListsInPrivacyExport(e store.PrivacySubjectExport) store.PrivacySubjectExport {
+	if e.Owners == nil {
+		e.Owners = []store.PrivacyOwnerRecord{}
+	}
+	if e.Identities == nil {
+		e.Identities = []store.PrivacyIdentityRecord{}
+	}
+	if e.Certificates == nil {
+		e.Certificates = []store.PrivacyCertificateRecord{}
+	}
+	if e.SSHKeys == nil {
+		e.SSHKeys = []store.PrivacySSHKeyRecord{}
+	}
+	if e.Attestations == nil {
+		e.Attestations = []store.PrivacyAttestationRecord{}
+	}
+	if e.Members == nil {
+		e.Members = []store.PrivacyMemberRecord{}
+	}
+	if e.Tokens == nil {
+		e.Tokens = []store.PrivacyTokenRecord{}
+	}
+	if e.Approvals == nil {
+		e.Approvals = []store.PrivacyApprovalRecord{}
+	}
+	if e.ReadModels == nil {
+		e.ReadModels = []store.PrivacyReadModelRecord{}
+	}
+	return e
 }
 
 // auditPrivacySubjectExport appends privacy.subject.exported for one export.

@@ -118,7 +118,7 @@ func (a *agentService) recordDistrustRemovalFailure(ctx context.Context, info mt
 		ReceiptSignature  string `json:"receipt_signature_base64"`
 		SignerFingerprint string `json:"signer_fingerprint"`
 		Agent             string `json:"agent"`
-	}{reason, req.JobID, req.Attempt, base64.StdEncoding.EncodeToString(req.Signature), info.FingerprintSHA256, info.CommonName})
+	}{reason, agentWireJobID(info.TenantID, req.JobID), req.Attempt, base64.StdEncoding.EncodeToString(req.Signature), info.FingerprintSHA256, info.CommonName})
 	if err != nil {
 		return err
 	}
@@ -145,9 +145,13 @@ func (a *agentService) queuedDistrustRemovalReceipt(ctx context.Context, tenantI
 func (a *agentService) recordDistrustRemovalReceipt(ctx context.Context, tenantID string,
 	claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest, queued store.ConnectorDeliveryReceipt,
 	status, reason, detail string) error {
-	_, err := a.orch.RecordConnectorDeliveryWithEventID(ctx, tenantID,
-		evidenceID("distrust-removal-result", tenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+	eventID, err := a.retainedEvidenceID(ctx, "distrust-removal-result", tenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
+	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, tenantID,
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, Destination: queued.Destination,
 			Connector: queued.Connector, Target: queued.Target, Fingerprint: queued.Fingerprint,

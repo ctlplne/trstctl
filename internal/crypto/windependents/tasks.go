@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -99,7 +100,100 @@ func taskPathAuthority(pathValid bool, accountSID, selectedSID string) (skip boo
 	if selectedSID != "" && accountSID != "" && accountSID != selectedSID {
 		return true, nil
 	}
-	return false, errors.New("windows task: invalid native task path")
+	return false, &taskUnclassifiedError{reason: TaskCensusInvalidPath, message: "windows task: invalid native task path"}
+}
+
+// Census failure reasons (C0423). They are the only words an inventory failure
+// may carry to the operator; they never include a task name, path or account.
+const (
+	TaskCensusLimitExceeded         = "limit_exceeded"
+	TaskCensusInvalidPath           = "invalid_task_path"
+	TaskCensusUnreadablePrincipal   = "unreadable_principal"
+	TaskCensusUnresolvablePrincipal = "unresolvable_principal"
+)
+
+// taskUnclassifiedError marks one task whose owner could not be proven. The walk
+// counts it and continues, so the final error reports every such task at once.
+type taskUnclassifiedError struct{ reason, message string }
+
+func (e *taskUnclassifiedError) Error() string { return e.message }
+
+// TaskCensusError is the specific reason a scheduled-task census is incomplete.
+type TaskCensusError struct {
+	Reason string // limit_exceeded, or the most frequent unclassified reason
+	// Unclassified counts the tasks that could not be attributed, by reason.
+	Unclassified map[string]int
+	// Limit, Observed and Max describe a crossed bound (Reason limit_exceeded).
+	Limit         string
+	Observed, Max int
+}
+
+func (e *TaskCensusError) Error() string {
+	return "windows task: census incomplete (" + e.Detail() + ")"
+}
+
+// Failure is the wire failure class: limit_exceeded or native_read_failed.
+func (e *TaskCensusError) Failure() string {
+	if e.Reason == TaskCensusLimitExceeded {
+		return TaskCensusLimitExceeded
+	}
+	return "native_read_failed"
+}
+
+// Detail renders only fixed words and numbers, for example
+// "limit_tasks=8193 limit_tasks_max=8192 invalid_task_path=2".
+func (e *TaskCensusError) Detail() string {
+	var parts []string
+	if e.Limit != "" {
+		parts = append(parts, "limit_"+e.Limit+"="+strconv.Itoa(e.Observed), "limit_"+e.Limit+"_max="+strconv.Itoa(e.Max))
+	}
+	reasons := make([]string, 0, len(e.Unclassified))
+	for reason := range e.Unclassified {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	for _, reason := range reasons {
+		parts = append(parts, reason+"="+strconv.Itoa(e.Unclassified[reason]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// taskCensus accumulates the unattributable tasks of one walk.
+type taskCensus struct{ unclassified map[string]int }
+
+func (c *taskCensus) note(reason string) {
+	if c.unclassified == nil {
+		c.unclassified = map[string]int{}
+	}
+	c.unclassified[reason]++
+}
+
+// classify returns true when err is a per-task attribution failure that was
+// counted; any other error (COM failure, cancellation) must still abort.
+func (c *taskCensus) classify(err error) bool {
+	var u *taskUnclassifiedError
+	if errors.As(err, &u) {
+		c.note(u.reason)
+		return true
+	}
+	return false
+}
+func (c *taskCensus) limit(name string, observed, max int) *TaskCensusError {
+	return &TaskCensusError{Reason: TaskCensusLimitExceeded, Unclassified: c.unclassified, Limit: name, Observed: observed, Max: max}
+}
+
+// result is nil when every task was attributed.
+func (c *taskCensus) result() error {
+	if len(c.unclassified) == 0 {
+		return nil
+	}
+	reason, best := "", 0
+	for r, n := range c.unclassified {
+		if n > best || (n == best && r < reason) {
+			reason, best = r, n
+		}
+	}
+	return &TaskCensusError{Reason: reason, Unclassified: c.unclassified}
 }
 func validateTask(task Task) error {
 	hash, err := hex.DecodeString(task.ConfigSHA256)

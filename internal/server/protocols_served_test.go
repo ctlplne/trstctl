@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/eventstest"
@@ -82,7 +83,33 @@ type servedHarness struct {
 	caFile string
 	kek    sealKeyWrapper
 
+	// unstagedWindow lets one step of an otherwise staged test open the
+	// retained-but-unprojected crash window; see unstagedAdmissionWindow.
+	unstagedWindow *atomic.Bool
+
 	externalCADispatcherOnce sync.Once
+}
+
+// unstagedAdmissionWindow runs step with the harness log admitting events the way
+// the fixture did before staging: appended and published without the in-tenant
+// projection preview. Use it for the one step whose subject is the window between
+// an acknowledged append and its projection, and keep every other step of the
+// test staged. The window is closed again when step returns.
+func (h *servedHarness) unstagedAdmissionWindow(t *testing.T, reason string, step func()) {
+	t.Helper()
+	defer h.openUnstagedAdmissionWindow(t, reason)()
+	step()
+}
+
+// openUnstagedAdmissionWindow opens the same window for a step that cannot be a
+// closure; call the returned function to close it.
+func (h *servedHarness) openUnstagedAdmissionWindow(t *testing.T, reason string) (closeWindow func()) {
+	t.Helper()
+	if strings.TrimSpace(reason) == "" {
+		t.Fatal("an unstaged admission window needs a stated reason")
+	}
+	h.unstagedWindow.Store(true)
+	return func() { h.unstagedWindow.Store(false) }
 }
 
 func startServedExternalCADispatcher(t *testing.T, h *servedHarness) {
@@ -102,6 +129,42 @@ func startServedExternalCADispatcher(t *testing.T, h *servedHarness) {
 }
 
 const servedTestTenant = "11111111-1111-1111-1111-111111111111"
+
+// servedUnstagedAdmissionTests names the tests that boot the harness without the
+// production staged append admission. The served log projects every ordinary
+// core event in the producer's tenant transaction before it publishes the event,
+// so an event whose projection fails is refused and never retained. A test that
+// must observe the crash window after an acknowledged append (the event retained,
+// the read model still stale) cannot run under staging: it calls
+// requireUnstagedServedAdmission before it builds the harness and says why. Every
+// other served test runs staged, which is what lets this harness see a producer
+// that appends under a lock its own staged projection needs.
+var servedUnstagedAdmissionTests sync.Map
+
+func requireUnstagedServedAdmission(t *testing.T, reason string) {
+	t.Helper()
+	if strings.TrimSpace(reason) == "" {
+		t.Fatal("an unstaged served harness needs a stated reason")
+	}
+	servedUnstagedAdmissionTests.Store(t.Name(), reason)
+	t.Cleanup(func() { servedUnstagedAdmissionTests.Delete(t.Name()) })
+}
+
+// servedUnstagedAdmissionRequested is true for the test that asked and for its
+// subtests, which build their own harnesses under the parent's name.
+func servedUnstagedAdmissionRequested(t *testing.T) bool {
+	name := t.Name()
+	for {
+		if _, ok := servedUnstagedAdmissionTests.Load(name); ok {
+			return true
+		}
+		i := strings.LastIndex(name, "/")
+		if i < 0 {
+			return false
+		}
+		name = name[:i]
+	}
+}
 
 // newServedHarness boots the full server with the given protocol config and a real
 // signer, returning an httptest.Server serving the assembled handler. PostgreSQL is
@@ -140,16 +203,36 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		protocols.RAKeyFile = filepath.Join(dir, "protocol-ra.key")
 	}
 	var admissionAccess tenantseal.Access
-	// Nonsealed fixture events keep their existing path. Sealed-bearing events
-	// use the same store-backed custody validator as the serving source. A
-	// caller's explicit admission option remains authoritative for its own test.
+	// The harness log runs the SAME staged append admission as the served
+	// binary: every ordinary core event is projected in a preview inside the
+	// producer's tenant transaction before it is published. A producer that
+	// holds a lock in a plain transaction and appends with an unbound ctx
+	// therefore self-deadlocks here exactly as it does in production, instead of
+	// passing because the fixture skipped staging. A caller's explicit admission
+	// option remains authoritative for its own test.
+	// The preview runs on the served projector once the server is built, as it
+	// does in production (Build attaches it after catch-up). A bare projector
+	// lacks the server's settings, such as the ownership attestation cadence,
+	// and would refuse events the served projector accepts. Until Build
+	// returns, a core projector stands in, as Build's own early phase does.
+	var servedProjector atomic.Pointer[projections.Projector]
+	bootProjector := projections.New(st)
+	stagedAdmission := restoreEventIngressAdmissionWithCustody(st, func() tenantseal.Access { return admissionAccess },
+		func() *projections.Projector {
+			if proj := servedProjector.Load(); proj != nil {
+				return proj
+			}
+			return bootProjector
+		})
+	unstaged := servedUnstagedAdmissionRequested(t)
+	unstagedWindow := new(atomic.Bool)
 	defaultAdmission := events.WithAppendAdmission(func(admitted context.Context, candidate events.Event,
 		publish func(context.Context) (events.Event, error),
 	) (events.Event, error) {
-		if !events.SealedBearingEvent(candidate) {
+		if (unstaged || unstagedWindow.Load()) && !events.SealedBearingEvent(candidate) {
 			return publish(admitted)
 		}
-		return restoreEventIngressAdmissionWithCustody(st, func() tenantseal.Access { return admissionAccess })(admitted, candidate, publish)
+		return stagedAdmission(admitted, candidate, publish)
 	})
 	fixtureOptions := append([]events.OpenOption{defaultAdmission}, eventOptions...)
 	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(dir, "nats")}, fixtureOptions...)
@@ -269,6 +352,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		t.Fatalf("build server: %v", err)
 	}
 	cleanupServedServer(t, srv)
+	servedProjector.Store(srv.proj)
 	if !srv.OutOfProcessSigning() {
 		t.Fatal("issuing CA is not signer-backed — AN-4 violated in the test rig")
 	}
@@ -279,7 +363,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 	return &servedHarness{
 		srv: srv, ts: ts, tenant: servedTestTenant, caPEM: srv.CACertPEM(),
 		log: log, store: st, signer: signerProvider, authz: authz, caFile: caFile,
-		kek: deps.KEK,
+		kek: deps.KEK, unstagedWindow: unstagedWindow,
 	}
 }
 

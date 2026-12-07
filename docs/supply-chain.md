@@ -10,7 +10,9 @@ A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
 
 - builds a reproducible distroless image (`CGO_ENABLED=0`, `-trimpath`, layer
   timestamps pinned to the commit) under a 300,000,000-byte exported-runtime-filesystem cap;
-- pushes it to GHCR (with an optional Docker Hub mirror);
+- pushes it to GHCR (with an optional Docker Hub mirror) under a per-commit
+  candidate tag, and adds the version tag and `latest` only after the image is
+  signed and its SBOM attested;
 - generates **BuildKit image provenance** (`provenance: true`) and attaches a
   **CycloneDX SBOM**;
 - **cosign-signs** the image and attests the SBOM keylessly via GitHub
@@ -18,6 +20,10 @@ A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
 - uploads **SLSA in-toto provenance** for the container/manifest, the signed
   Windows agent, and the Helm chart.
 
+> Assets are uploaded to a draft GitHub Release; one last job publishes it
+> after every publisher and provenance job succeeds. See
+> [Branch protection](branch-protection.md#release-page-draft-first-published-last).
+>
 > Publishing happens on a real tag push. The pipeline itself (build, size
 > gate, SBOM generation) is exercised in CI on every change; the
 > signing/attestation steps run on the tag, and the signature is verifiable

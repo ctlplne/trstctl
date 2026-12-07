@@ -116,6 +116,9 @@ func (e *EnvelopeDecodeError) Unwrap() error { return e.Err }
 // in external mode it connects to a NATS cluster by URL. Switching between them
 // is config-only.
 type Log struct {
+	// eventIDLookups counts retained-history identity lookups made by the
+	// append path's duplicate check, for tests that pin which appends skip it.
+	eventIDLookups atomic.Uint64
 	// appendAdmission encloses normalized Append and Import payloads before
 	// either reaches the common JetStream publish path.
 	appendAdmission AppendAdmission
@@ -571,6 +574,11 @@ func openEmbedded(cfg config.NATS) (*natsserver.Server, *nats.Conn, error) {
 		DontListen:   true, // in-process only; no network listener
 		SyncInterval: syncInterval,
 		SyncAlways:   cfg.SyncAlways,
+		// The control plane owns its signals. Left on, the embedded server
+		// installs its own SIGINT/SIGTERM handler and calls os.Exit(0), which
+		// ends the process in the middle of the control plane's shutdown,
+		// before it stops the bundled PostgreSQL.
+		NoSigs: true,
 	})
 	if err != nil {
 		releaseStoreDirLockFile(storeLock)
@@ -685,8 +693,12 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC()
 	}
+	freshID := false
 	if e.ID == "" {
 		e.ID = NewID()
+		freshID = true
+	} else {
+		freshID = claimMintedEventID(ctx, e.ID)
 	}
 	// Stamp the payload-shape version (SCHEMA-001). A producer that does not set one
 	// gets DefaultSchemaVersion (v1); a producer evolving an existing type's payload
@@ -719,7 +731,7 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 		return Event{}, err
 	}
 	if l.appendAdmission != nil {
-		return l.admitAppendRetryingIngressFence(ctx, e, explicitTime)
+		return l.admitAppendRetryingIngressFence(ctx, e, explicitTime, freshID)
 	}
 	if l.requiredAppendAdmission || !l.fixtureAppendAdmission {
 		return Event{}, ErrAppendAdmissionUnavailable
@@ -744,11 +756,13 @@ const ingressFenceAttempts = 16
 // caller that conditioned the append on a position it observed
 // (AppendAtSubjectPosition, AppendAtStreamPosition) still gets
 // ErrAppendPositionChanged at once: its observation is stale.
-func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime bool) (Event, error) {
+func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
 	_, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
 	_, streamFenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
 	for attempt := 1; ; attempt++ {
-		out, err := l.admitAppend(ctx, e, explicitTime)
+		// Only the first attempt may trust the ID's provenance: a retry follows
+		// an attempt that may have reached the broker.
+		out, err := l.admitAppend(ctx, e, explicitTime, freshID && attempt == 1)
 		if err == nil || subjectFenced || streamFenced || attempt >= ingressFenceAttempts ||
 			!errors.Is(err, ErrAppendPositionChanged) {
 			return out, err
@@ -764,13 +778,16 @@ func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, expl
 	}
 }
 
-func (l *Log) admitAppend(ctx context.Context, e Event, explicitTime bool) (Event, error) {
+func (l *Log) admitAppend(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
 	producerDigest, err := appendProducerDigest(e, explicitTime)
 	if err != nil {
 		return Event{}, err
 	}
 	producerScope := &ingressProducerScope{digest: producerDigest, explicitTime: explicitTime, history: l}
 	producerScope.active = true
+	if freshID {
+		producerScope.fresh = &freshEventID{id: e.ID}
+	}
 	defer func() {
 		producerScope.mu.Lock()
 		producerScope.active = false
@@ -976,6 +993,7 @@ const eventIDLookupPins = 8
 var errEventIDIndexPastPin = fmt.Errorf("%w: identity projection advanced past the pinned head", ErrGenerationChanged)
 
 func (l *Log) rawEventByID(ctx context.Context, eventID string) (Event, bool, error) {
+	l.eventIDLookups.Add(1)
 	if strings.TrimSpace(eventID) == "" {
 		return Event{}, false, errors.New("events: event id lookup is empty")
 	}

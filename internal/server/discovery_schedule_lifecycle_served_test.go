@@ -317,6 +317,7 @@ func TestServedDiscoverySchedulePauseClosesStaleDueDecision(t *testing.T) {
 }
 
 func TestServedDiscoveryScheduleRetainedPauseBlocksQueueUntilCatchUp(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h := newOperatingServedHarness(t, config.Protocols{})
 	tok := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write")
 	sourceID, scheduleID := createLifecycleSchedule(t, h, tok, "lost-pause")

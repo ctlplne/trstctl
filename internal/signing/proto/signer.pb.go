@@ -1298,8 +1298,15 @@ type GatedDestroyRequest struct {
 	Approvals            []byte `protobuf:"bytes,11,opt,name=approvals,proto3" json:"approvals,omitempty"`
 	AuditChainHead       []byte `protobuf:"bytes,12,opt,name=audit_chain_head,json=auditChainHead,proto3" json:"audit_chain_head,omitempty"`
 	Context              []byte `protobuf:"bytes,13,opt,name=context,proto3" json:"context,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// tenant_position is the per-tenant ordinal of the frozen event prefix (the
+	// number of the tenant's own retained events it covers). It replaces
+	// ledger_position (field 5, a deployment stream position) for new requests:
+	// exactly one of the two is non-zero. A signer that predates this field sees
+	// field 5 = 0 and refuses the request, so a new-format request never runs
+	// against an old signer.
+	TenantPosition uint64 `protobuf:"varint,14,opt,name=tenant_position,json=tenantPosition,proto3" json:"tenant_position,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GatedDestroyRequest) Reset() {
@@ -1421,6 +1428,13 @@ func (x *GatedDestroyRequest) GetContext() []byte {
 		return x.Context
 	}
 	return nil
+}
+
+func (x *GatedDestroyRequest) GetTenantPosition() uint64 {
+	if x != nil {
+		return x.TenantPosition
+	}
+	return 0
 }
 
 type GatedDestroyResponse struct {
@@ -6174,7 +6188,7 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\x12%\n" +
 	"\x0erefusal_record\x18\x02 \x01(\fR\rrefusalRecord\x12$\n" +
 	"\rauthorization\x18\x03 \x01(\fR\rauthorization\x12\x1a\n" +
-	"\bevidence\x18\x04 \x01(\fR\bevidence\"\x9a\x04\n" +
+	"\bevidence\x18\x04 \x01(\fR\bevidence\"\xc3\x04\n" +
 	"\x13GatedDestroyRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x125\n" +
 	"\x06handle\x18\x02 \x01(\v2\x1d.trstctl.signing.v1.KeyHandleR\x06handle\x12\x1f\n" +
@@ -6190,7 +6204,8 @@ const file_internal_signing_proto_signer_proto_rawDesc = "" +
 	" \x01(\fR\rauthorization\x12\x1c\n" +
 	"\tapprovals\x18\v \x01(\fR\tapprovals\x12(\n" +
 	"\x10audit_chain_head\x18\f \x01(\fR\x0eauditChainHead\x12\x18\n" +
-	"\acontext\x18\r \x01(\fR\acontext\"\x9b\x01\n" +
+	"\acontext\x18\r \x01(\fR\acontext\x12'\n" +
+	"\x0ftenant_position\x18\x0e \x01(\x04R\x0etenantPosition\"\x9b\x01\n" +
 	"\x14GatedDestroyResponse\x12\x1a\n" +
 	"\bapproved\x18\x01 \x01(\bR\bapproved\x12%\n" +
 	"\x0erefusal_record\x18\x02 \x01(\fR\rrefusalRecord\x12$\n" +

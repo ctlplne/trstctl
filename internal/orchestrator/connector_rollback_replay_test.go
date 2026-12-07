@@ -45,7 +45,8 @@ func TestRollbackPriorResultProjectionCannotCompleteRearmedReceipt(t *testing.T)
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
 			return err
 		}
-		if p.Status == "rolled_back" && p.OutboxID != nil && *p.OutboxID == q.OutboxID {
+		row, rowErr := projections.OutboxRowIDPtr(tenantA, p.OutboxRef)
+		if p.Status == "rolled_back" && rowErr == nil && row != nil && *row == q.OutboxID {
 			oldResult = ev
 		}
 		return nil

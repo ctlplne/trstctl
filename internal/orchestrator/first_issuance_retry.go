@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,18 +71,18 @@ func (o *Orchestrator) RequestFirstIssuanceRetry(ctx context.Context, tenantID, 
 		}
 		receipt = store.FirstIssuanceRetryReceipt{
 			EventID: eventID, IdentityID: identityID, RequestKey: requestKey,
-			OutboxID: command.OutboxID, OriginalPayloadSHA256: crypto.SHA256Hex(command.Payload),
+			OutboxRef: projections.EventOutboxRef(tenantID, command.OutboxID), OriginalPayloadSHA256: crypto.SHA256Hex(command.Payload),
 			Attempts: command.Attempts, ProofKind: proof, Reason: reason, RequestedAt: time.Now().UTC(),
 		}
 		payload, err := json.Marshal(receipt)
 		if err != nil {
 			return err
 		}
-		event, err := o.log.Append(ctx, events.Event{ID: eventID, Type: projections.EventFirstIssuanceRetryRequested, TenantID: tenantID, SchemaVersion: 1, Data: payload})
+		event, err := o.log.Append(ctx, events.Event{ID: eventID, Type: projections.EventFirstIssuanceRetryRequested, TenantID: tenantID, SchemaVersion: projections.FirstIssuanceRetryRefSchemaVersion, Data: payload})
 		if err != nil {
 			return err
 		}
-		if event.ID != eventID || event.TenantID != tenantID || event.Type != projections.EventFirstIssuanceRetryRequested || !bytes.Equal(event.Data, payload) {
+		if event.ID != eventID || event.TenantID != tenantID || event.Type != projections.EventFirstIssuanceRetryRequested || !projections.SameOutboxEventBytes(tenantID, event.Data, payload, "outbox_id") {
 			return fmt.Errorf("%w: retained first-issuance retry grant differs", store.ErrIdempotencyConflict)
 		}
 		return o.proj.ApplyTx(ctx, tx, event)

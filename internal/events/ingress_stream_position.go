@@ -35,6 +35,11 @@ func IngressEventByID(ctx context.Context, eventID string) (Event, bool, error) 
 		scope.mu.Unlock()
 		return Event{}, false, ErrAppendAdmissionUnavailable
 	}
+	if scope.fresh.claim(freshIngressLookup, eventID) {
+		// A fresh ID cannot be in the retained history: see fresh_event_id.go.
+		scope.mu.Unlock()
+		return Event{}, false, nil
+	}
 	scope.historyCalls.Add(1)
 	log := scope.history
 	scope.mu.Unlock()

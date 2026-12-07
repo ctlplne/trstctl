@@ -115,7 +115,11 @@ func (o *TenantOffboarder) completeUnregistered(ctx context.Context, requested e
 	}
 	return o.withUnregisteredCustomer(ctx, requested.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 		actor := request.Erasure.Actor
-		canonical, err := o.log.Append(ctx, events.Event{ID: id, Type: AuditUnregisteredTenantOffboarded,
+		// The append is bound to this transaction, which holds the tenant
+		// lifecycle fence: the served log stages the event's projection in it.
+		eventCtx, releaseEvent := o.store.BindTenantEventTx(ctx, requested.TenantID, tx)
+		defer releaseEvent()
+		canonical, err := o.log.Append(eventCtx, events.Event{ID: id, Type: AuditUnregisteredTenantOffboarded,
 			TenantID: requested.TenantID, Time: now, SchemaVersion: events.DefaultSchemaVersion, Actor: &actor, Data: data})
 		if err != nil {
 			return err

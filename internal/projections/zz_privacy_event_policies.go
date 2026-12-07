@@ -1463,6 +1463,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	relayEgress := current
 	relayEgress.Rules = append(append([]events.PrivacyFieldRule{}, current.Rules...), privacyRule("/executors/relay_egress/restricted", opaque), privacyRule("/executors/relay_egress/allow/*", opaque), privacyRule("/executors/relay_egress/truncated", opaque))
 	policies[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = relayEgress
+	copyOutboxRefPolicies(policies)
 	return policies
 }
 
@@ -2087,6 +2088,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addSwitchingWavePrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatSSHTrustSchemaVersion}] = privacyPayloadShape[agentHeartbeatBeforeRelayEgress]()
 	shapes[privacyEventPolicyKey{EventAgentHeartbeat, AgentHeartbeatRelayEgressSchemaVersion}] = privacyPayloadShape[AgentHeartbeat]()
+	copyOutboxRefPolicies(shapes)
 	return shapes
 }
 
@@ -2418,6 +2420,7 @@ func projectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.PrivacyPay
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseIssued, DynamicSecretHostedIssuedSchemaVersion}] = privacyPayloadShape[privacyDynamicSecretLeaseIssuedV3]()
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseRevocationRequested, DynamicSecretRevocationReferenceSchemaVersion}] = privacyPayloadShape[DynamicSecretLeaseRevocationRequestedV3]()
 	shapes[privacyEventPolicyKey{EventDynamicSecretLeaseRevocationRetryRequested, DynamicSecretRevocationReferenceSchemaVersion}] = privacyPayloadShape[DynamicSecretLeaseRevocationRetryRequestedV3]()
+	copyOutboxRefPolicies(shapes)
 	return shapes
 }
 

@@ -3065,7 +3065,7 @@ tenant's KEK is itself an HSM object and data-key wraps run inside the HSM.
 A tenant's domain key (and the deployment KEK, below) can instead be kept by the
 isolated signer under a wrapper key that a cloud KMS key wraps (OD-10): AWS KMS,
 Google Cloud KMS or Azure Key Vault, reached through the same KMS wrap adapter
-(`trstctl-kms-wrap`) that seals the signer key store. The signer stores only the
+(`trstctl-signer kms-wrap`) that seals the signer key store. The signer stores only the
 wrapper key's KMS-wrapped form; the domain key never reaches the control plane.
 It needs the BYOK license and no cgo build.
 
@@ -3075,7 +3075,7 @@ It needs the BYOK license and no cgo build.
 
    ```json
    {
-     "kms_wrap_command": "/opt/trstctl/bin/trstctl-kms-wrap",
+     "kms_wrap_command": "/usr/local/bin/trstctl-signer kms-wrap",
      "kms_wrappers": [
        {"id": "kms-a", "provider": "awskms",
         "key_ref": "arn:aws:kms:us-east-1:111122223333:key/0b1c...",
@@ -5114,8 +5114,8 @@ externalKMS:
   enabled: true
   provider: awskms        # awskms | gcpkms | azurekv | pkcs11
   keyRef: arn:aws:kms:us-east-1:111122223333:key/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
-  wrapCommand: /usr/local/bin/trstctl-kms-wrap   # the shipped adapter (the default)
-  adapterConfigSecret: trstctl-kms-wrap           # config.json plus credential files
+  wrapCommand: "/usr/local/bin/trstctl-signer kms-wrap"   # the shipped adapter (the default)
+  adapterConfigSecret: trstctl-kms-wrap                   # config.json plus credential files
   timeout: 10s
 ```
 
@@ -5131,7 +5131,18 @@ adapter, so a missing, disabled or unreachable key stops startup with the
 provider's own reason (for example AWS KMS's `DisabledException`) rather than a
 generic seal error at the first key load.
 
-The images ship that adapter as `/usr/local/bin/trstctl-kms-wrap`. The chart
+The adapter is a mode of the signer binary: `trstctl-signer kms-wrap wrap|unwrap
+<provider> <keyRef>`. The signer starts it by running its own executable again
+(found with the operating system's own path for the running program, never
+through `PATH`) as a separate child process, so the cloud KMS and HSM client code
+never runs in the process that holds signing keys. Leave `--kms-wrap-command`
+unset to use it. Earlier releases shipped a separate `trstctl-kms-wrap` program:
+a `--kms-wrap-command` (or `kms_wrap_command`, or Helm `wrapCommand`) that names
+it still works for one release, with a deprecation warning, while that file
+exists, and falls back to the signer's own mode once it is gone. An operator's
+own adapter is named by absolute path as before. The core-only signer build
+(`trstctl_core`) does not link the provider clients and so has no built-in
+adapter. The chart
 mounts `adapterConfigSecret` at `/etc/trstctl/kms-wrap` and points the adapter at
 its `config.json` through `TRSTCTL_KMS_WRAP_CONFIG` (outside Helm, set that
 variable for the signer, or put `--config <file>` in the wrap command). The file
@@ -5230,8 +5241,7 @@ trstctl-signer --rewrap-keystore \
   --keystore /data/signer/keys \
   --kek /etc/trstctl/kek/kek.bin \
   --kms-provider awskms \
-  --kms-key-ref arn:aws:kms:us-east-1:111122223333:key/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e \
-  --kms-wrap-command /usr/local/bin/trstctl-kms-wrap
+  --kms-key-ref arn:aws:kms:us-east-1:111122223333:key/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
 ```
 
 It probes the adapter first, then copies the key store beside itself with every
@@ -5340,6 +5350,9 @@ single-node deployments are unaffected.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_CA_GOVERNANCE_MODE` | `standard` | `standard` (or unset): the controls are independent. `regulated`: fail startup unless the policy gate, four-eyes dual control, a bound default profile, revocation publication, and any declared FIPS requirement are **all** present together. |
+| `TRSTCTL_CA_POLICY_ENABLED` | `false` | `ca.policy.enabled`: turns on the served OPA/Rego policy gate (default-deny) for issue, deploy and revoke. Required by `regulated` mode. |
+| `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL` | `false` | `ca.policy.require_approval`: turns on served dual control. An issue or revoke is refused with `403` until a distinct approver approves it (`ca.policy.required_approvals`, default 2, JSON file only). The identity-issue approval is bound to the request's `Idempotency-Key`; a retry with a new key opens a new approval. A lone operator uses [single-operator mode](features/policy-and-governance.md#single-operator-mode). Required by `regulated` mode. |
+| `TRSTCTL_CA_DEFAULT_PROFILE` | unset | `ca.default_profile`: the certificate profile name applied to served issuance. Required by `regulated` mode. |
 | `TRSTCTL_CA_REQUIRE_FIPS` | `false` | In `regulated` mode, additionally require the FIPS 140-3 module to be active (build with `GOFIPS140=v1.0.0` or run with `GODEBUG=fips140=on`); otherwise startup fails closed. Ignored outside regulated mode. |
 | `TRSTCTL_CA_CEREMONY_MIN_APPROVALS` | `0` (floor of 1) | Fewest custodian approvals, besides the opener, that a CA key ceremony (root, intermediate, rekey, cross-sign, import) may require. A ceremony request may ask for more but never fewer; preview and start both refuse a lower `threshold` with 422. `regulated` mode raises the floor to at least 2. A re-key ceremony drafted by the CA calendar (`ca.rollover_draft_band_months`) always needs at least 2 approvals, because the calendar is the opener and is not a person. |
 | `TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS` | `0` (off) | `ca.rollover_draft_band_months`: when an active signer-backed authority's remaining life enters this CA calendar band (`36`, `24`, `12`, `6` or `3`), the lifecycle sweep opens a `rekey_ca` ceremony for it with the reviewed plan (the authority's profile and lifetime, a scheduled-rollover reason) at the approval floor, opened by `trstctl:ca-calendar` so every custodian may approve it. Nothing changes until custodians approve and a person executes the re-key; an authority that cannot be re-keyed online records why. Any other value is refused at startup. |

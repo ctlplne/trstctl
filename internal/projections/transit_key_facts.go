@@ -24,6 +24,22 @@ type TransitKeyFact struct {
 	Version int    `json:"version"`
 }
 
+// ReapplyRetainedTransitKeyFactTx projects a fact event that was read back
+// from the event log, whatever receipt its first projection left. The transit
+// reconcile uses it to restore a fact row the read model lost: ApplyTx would
+// see the event's applied receipt and do nothing. The row is derived from the
+// retained event alone and its insert does nothing when the row exists, so
+// applying it again cannot change a recorded fact.
+func (p *Projector) ReapplyRetainedTransitKeyFactTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	if err := ValidateSchemaVersion(e); err != nil {
+		return err
+	}
+	if err := p.store.RequireRestoreProjectionTx(ctx, tx, e.TenantID); err != nil {
+		return err
+	}
+	return p.applyTransitKeyFactTx(ctx, tx, e)
+}
+
 // applyTransitKeyFactTx projects a transit lifecycle fact. A schema-1 event
 // is the earlier audit record, which named only the key and could precede a
 // save that failed, so it projects nothing; reconcile records those versions'

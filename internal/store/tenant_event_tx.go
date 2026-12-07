@@ -74,3 +74,20 @@ func (s *Store) UseTenantEventTx(ctx context.Context, tenantID string,
 	}
 	return true, callbackErr
 }
+
+// BindTenantEventTx lends a tenant transaction that is already open, because a
+// barrier or fence helper opened it, to the event appends made with the returned
+// context, exactly as WithTenantEvent does for a transaction it opens itself. A
+// producer that holds locks in such a transaction must append with the returned
+// context: the served log stages the event's projection in the producer's
+// transaction, and staging it on a second session would wait on the locks this
+// transaction holds. Call release before the transaction ends; a context used
+// after release fails closed before any event is published.
+func (s *Store) BindTenantEventTx(ctx context.Context, tenantID string, tx pgx.Tx) (bound context.Context, release func()) {
+	scope := &tenantEventTxScope{store: s, tenantID: tenantID, tx: tx, active: tx != nil}
+	return context.WithValue(ctx, tenantEventTxContextKey{}, scope), func() {
+		scope.mu.Lock()
+		scope.active = false
+		scope.mu.Unlock()
+	}
+}

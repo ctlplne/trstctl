@@ -104,7 +104,7 @@ func (l *Log) appendWithEventProtection(ctx context.Context, e Event, explicitTi
 			if strings.HasPrefix(name, rewriteStreamPrefix) {
 				// A rewritten generation uses position-bound broker IDs. Resolve the
 				// logical event through retained history before another publication.
-				canonical, found, err := l.rawEventByID(readCtx, e.ID)
+				canonical, found, err := l.rawEventByIDUnlessFresh(readCtx, e.ID)
 				if err != nil {
 					return err
 				}
@@ -153,7 +153,7 @@ func (l *Log) appendWithEventProtection(ctx context.Context, e Event, explicitTi
 					return eventprotect.ErrContext
 				}
 				ref := decision.Ref
-				canonical, found, err := l.rawEventByID(guardCtx, e.ID)
+				canonical, found, err := l.rawEventByIDUnlessFresh(guardCtx, e.ID)
 				if err != nil {
 					return err
 				}

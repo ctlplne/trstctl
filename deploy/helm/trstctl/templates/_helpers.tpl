@@ -332,7 +332,9 @@ to a local KEK.
 {{- with .Values.signer }}{{- with .hsm }}{{- if .enabled }}{{- $signerHSM = true }}{{- end }}{{- end }}{{- end }}
 {{- with .Values.externalKMS -}}
 {{- if .enabled -}}
-{{- if and (eq .provider "pkcs11") (eq .wrapCommand "/usr/local/bin/trstctl-kms-wrap") (not $signerHSM) -}}
+{{- /* The shipped adapter is the signer's own `kms-wrap` mode; the retired /usr/local/bin/trstctl-kms-wrap path still means the same thing (the signer falls back to its own mode when that file is gone). */ -}}
+{{- $shipped := or (eq .wrapCommand "/usr/local/bin/trstctl-signer kms-wrap") (eq .wrapCommand "/usr/local/bin/trstctl-kms-wrap") -}}
+{{- if and (eq .provider "pkcs11") $shipped (not $signerHSM) -}}
 {{- fail "CRYPTO-002: externalKMS.provider=pkcs11 with the shipped adapter needs the HSM signer image: set signer.hsm.enabled=true (the standard image's static adapter cannot load a PKCS#11 module) and mount the module with signer.hsm.volumes/volumeMounts." -}}
 {{- end -}}
 {{- if not .provider -}}
@@ -347,8 +349,8 @@ to a local KEK.
 {{- fail "CRYPTO-002: externalKMS.wrapCommand is required when externalKMS.enabled=true; it must be an absolute signer-container path to the KMS/HSM wrapper adapter." -}}
 {{- else if not (hasPrefix "/" .wrapCommand) -}}
 {{- fail "CRYPTO-002: externalKMS.wrapCommand must be an absolute signer-container path; the signer does not run it through a shell or PATH lookup." -}}
-{{- else if and (eq .wrapCommand "/usr/local/bin/trstctl-kms-wrap") (not .adapterConfigSecret) -}}
-{{- fail "CRYPTO-002: externalKMS.adapterConfigSecret is required with the shipped adapter /usr/local/bin/trstctl-kms-wrap: a Secret holding its config.json and the credential files it names." -}}
+{{- else if and $shipped (not .adapterConfigSecret) -}}
+{{- fail "CRYPTO-002: externalKMS.adapterConfigSecret is required with the shipped adapter (/usr/local/bin/trstctl-signer kms-wrap): a Secret holding its config.json and the credential files it names." -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

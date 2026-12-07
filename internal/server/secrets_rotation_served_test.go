@@ -2659,6 +2659,7 @@ func rotationTestPGLiteral(v string) string {
 }
 
 func TestServedSecretRotationScheduleBoundRetryAfterOppositeControlReturnsOriginalReceipt(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	connector := newRotationCapturePusher()
 	h := newServedHarness(t, config.Protocols{},
 		withSecretsEnabled(t, nil),

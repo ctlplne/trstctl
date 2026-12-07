@@ -295,11 +295,7 @@ func (s *pqcMigrationService) PlanPreview(ctx context.Context, tenantID string, 
 		RollbackOnFailure: req.RollbackOnFailure, TLSBindings: bindings, CertificateBindings: certBindings,
 	})
 	if err != nil {
-		var missing AssetNotFoundError
-		if errors.As(err, &missing) {
-			return PlanPreviewResponse{}, pgx.ErrNoRows
-		}
-		return PlanPreviewResponse{}, api.ErrWithStatus(http.StatusBadRequest, err)
+		return PlanPreviewResponse{}, planBuildError(err)
 	}
 	if _, err := s.preflightPQCReissues(ctx, tenantID, plan); err != nil {
 		return PlanPreviewResponse{}, err
@@ -369,11 +365,7 @@ func (s *pqcMigrationService) start(ctx context.Context, tenantID string, req AP
 		RollbackOnFailure: req.RollbackOnFailure, TLSBindings: bindings, CertificateBindings: certBindings,
 	})
 	if err != nil {
-		var missing AssetNotFoundError
-		if errors.As(err, &missing) {
-			return Response{}, pgx.ErrNoRows
-		}
-		return Response{}, api.ErrWithStatus(http.StatusBadRequest, err)
+		return Response{}, planBuildError(err)
 	}
 	certExec, err := s.preflightPQCReissues(ctx, tenantID, plan)
 	if err != nil {
@@ -1803,4 +1795,15 @@ func pqcMigrationAssets(assets []store.CryptoAsset) []Asset {
 		})
 	}
 	return out
+}
+
+// planBuildError answers a plan the request could not build. An asset the
+// request names that the tenant's CBOM inventory does not hold is a missing
+// prerequisite, and the answer names it; any other refusal is a bad request.
+func planBuildError(err error) error {
+	var missing AssetNotFoundError
+	if errors.As(err, &missing) {
+		return api.ErrStatus(http.StatusNotFound, "crypto asset "+missing.ID+" is not in this tenant's CBOM inventory; list the inventory, then name only assets it contains")
+	}
+	return api.ErrWithStatus(http.StatusBadRequest, err)
 }

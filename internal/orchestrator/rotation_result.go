@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,7 @@ func (o *Orchestrator) RecordRotationResultWithEventID(ctx context.Context, tena
 		return errors.New("orchestrator: rotation result requires an event ID and terminal observation")
 	}
 	data, err := json.Marshal(projections.LifecycleRotationRecorded{
-		ID: r.ID, IdentityID: r.IdentityID, OutboxID: r.OutboxID, Status: r.Status,
+		ID: r.ID, IdentityID: r.IdentityID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), Status: r.Status,
 		Trigger: r.Trigger, Reason: r.Reason, PredecessorFingerprint: r.PredecessorFingerprint,
 		SuccessorFingerprint: r.SuccessorFingerprint, RollbackRef: r.RollbackRef,
 		Error: r.Error, IdempotencyKey: r.IdempotencyKey, CompletedAt: r.CompletedAt,
@@ -34,7 +33,7 @@ func (o *Orchestrator) RecordRotationResultWithEventID(ctx context.Context, tena
 	// The caller has checked a bounded, generation-pinned source index. Reuse
 	// the retained envelope after an interrupted projection, even after dedupe expiry.
 	if retained != nil {
-		if retained.ID != eventID || retained.TenantID != tenantID || retained.Type != projections.EventLifecycleRotationRecorded || !bytes.Equal(retained.Data, data) {
+		if retained.ID != eventID || retained.TenantID != tenantID || retained.Type != projections.EventLifecycleRotationRecorded || !projections.SameOutboxEventBytes(tenantID, retained.Data, data, "outbox_id") {
 			return fmt.Errorf("%w: retained host rotation result differs", store.ErrIdempotencyConflict)
 		}
 		return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -42,7 +41,8 @@ func (o *Orchestrator) RecordRotationResultWithEventID(ctx context.Context, tena
 		})
 	}
 	_, err = o.emitPreparedExact(ctx, events.Event{
-		ID: eventID, TenantID: tenantID, Type: projections.EventLifecycleRotationRecorded, Data: data, Time: *r.CompletedAt,
+		ID: eventID, TenantID: tenantID, Type: projections.EventLifecycleRotationRecorded, SchemaVersion: projections.LifecycleRotationRefSchemaVersion,
+		Data: data, Time: *r.CompletedAt,
 	})
 	return err
 }

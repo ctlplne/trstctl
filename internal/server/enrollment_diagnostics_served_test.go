@@ -482,9 +482,11 @@ func TestServedEnrollmentDiagnosticsAreTenantScopedEvents(t *testing.T) {
 
 	// Delete both derived tables and replay only their immutable source events.
 	// API tokens remain in their independent table, so the same authenticated
-	// callers can verify the rebuilt projection over the same served route.
+	// callers can verify the rebuilt projection over the same served route. A
+	// rebuild empties the applied-event receipts with the read model (both are in
+	// store.ReadModelTables); a receipt left behind makes the replay a no-op.
 	if _, err := h.store.SystemPool().Exec(ctx,
-		"TRUNCATE enrollment_diagnostic_observations, enrollment_diagnostics"); err != nil {
+		"TRUNCATE enrollment_diagnostic_observations, enrollment_diagnostics, projection_applied_event_receipts"); err != nil {
 		t.Fatalf("truncate diagnostic projection: %v", err)
 	}
 	projector := projections.New(h.store)

@@ -1062,7 +1062,7 @@ func TestManifestEnvKeysAreReadByTheBinary(t *testing.T) {
 	root := repoRoot(t)
 	known := loaderEnvKeys(t, root)
 	// The chart's signer container also carries the configuration key of the
-	// signer's wrap adapter (trstctl-kms-wrap), which that binary reads; it is
+	// signer's wrap adapter (trstctl-signer kms-wrap), which that binary reads; it is
 	// taken from the adapter's source, so it stays known only while read there.
 	for k := range wrapAdapterEnvKeys(t, root) {
 		known[k] = true

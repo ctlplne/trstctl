@@ -45,7 +45,7 @@ type EphemeralIssuerService interface {
 	PreviewEphemeralCredential(ctx context.Context, tenantID, requester string, req EphemeralCredentialRequest) (EphemeralCredentialPreview, error)
 	IssueEphemeralCredential(ctx context.Context, tenantID, idempotencyKey, requester string, req EphemeralCredentialRequest) (EphemeralCredential, error)
 	ValidateEphemeralApprovalRequest(ctx context.Context, tenantID, requestID, intentDigest string) error
-	ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string) (EphemeralApproval, error)
+	ApproveEphemeralCredential(ctx context.Context, tenantID, requestID, intentDigest, approver string, soleOperator bool) (EphemeralApproval, error)
 }
 
 // WithEphemeralIssuer wires the served ephemeral/JIT issuer. When unset, the
@@ -138,6 +138,9 @@ type ephemeralApprovalJSON struct {
 	Action       string `json:"action"`
 	RequestID    string `json:"request_id"`
 	IntentDigest string `json:"intent_digest"`
+	// SingleOperator is the requester approving their own request under the
+	// tenant's single-operator mode.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type EphemeralApproval struct {
@@ -401,7 +404,12 @@ func (a *API) approveEphemeralCredential(w http.ResponseWriter, r *http.Request)
 	command := ApprovalDecisionCommand{
 		RequestID: requestID, IntentDigest: strings.TrimSpace(req.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
+		SoleOperator:         req.SingleOperator,
 		ExpectedResourceKind: "ephemeral", ExpectedAction: "issue",
+	}
+	if command.SoleOperator && a.regulatedGovernance {
+		a.writeError(w, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance"))
+		return
 	}
 	binding, err := approvalDecisionBinding(command)
 	if err != nil {
@@ -409,9 +417,9 @@ func (a *API) approveEphemeralCredential(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
-		approval, err := a.ephemeral.ApproveEphemeralCredential(ctx, tenantID, requestID, command.IntentDigest, principal.Subject)
+		approval, err := a.ephemeral.ApproveEphemeralCredential(ctx, tenantID, requestID, command.IntentDigest, principal.Subject, command.SoleOperator)
 		if err != nil {
-			return 0, nil, approvalAPIError(err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
 		}
 		return http.StatusOK, approval, nil
 	})

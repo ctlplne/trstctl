@@ -78,7 +78,7 @@ func (d *secretIntegrationOutboxDispatcher) appendAndProjectSecretSyncSettled(ct
 		return fmt.Errorf("%w: secret-sync settlement needs a delivered command", store.ErrIdempotencyConflict)
 	}
 	payload := projections.SecretSyncReceiverSettled{
-		ID: job.ID, TenantEpoch: job.TenantEpoch, OutboxID: job.OutboxID,
+		ID: job.ID, TenantEpoch: job.TenantEpoch, OutboxRef: projections.EventOutboxRef(tenantID, job.OutboxID),
 		ReceiverIOStarts: authority.ReceiverIOStarts, Method: method, Actor: actor, Detail: detail,
 	}
 	if err := projections.ValidateSecretSyncReceiverSettled(payload); err != nil {
@@ -95,7 +95,7 @@ func (d *secretIntegrationOutboxDispatcher) appendAndProjectSecretSyncSettled(ct
 			return err
 		}
 		if !found {
-			candidate := events.Event{ID: eventID, Type: projections.EventSecretSyncReceiverSettled, TenantID: tenantID, SchemaVersion: 1, Data: data}
+			candidate := events.Event{ID: eventID, Type: projections.EventSecretSyncReceiverSettled, TenantID: tenantID, SchemaVersion: projections.SecretSyncReceiverSettledRefSchemaVersion, Data: data}
 			if ctxActor, ok := events.ActorFromContext(lockCtx); ok {
 				candidate.Actor = &ctxActor
 			}
@@ -106,7 +106,7 @@ func (d *secretIntegrationOutboxDispatcher) appendAndProjectSecretSyncSettled(ct
 		}
 		var retained projections.SecretSyncReceiverSettled
 		if canonical.ID != eventID || canonical.Type != projections.EventSecretSyncReceiverSettled || canonical.TenantID != tenantID ||
-			json.Unmarshal(canonical.Data, &retained) != nil || retained.ID != job.ID || retained.OutboxID != job.OutboxID {
+			json.Unmarshal(canonical.Data, &retained) != nil || retained.ID != job.ID || !sameRetainedOutboxRow(tenantID, retained.OutboxRef, job.OutboxID) {
 			return fmt.Errorf("%w: retained secret-sync settlement differs from this command", store.ErrIdempotencyConflict)
 		}
 		return projections.New(d.store).Apply(lockCtx, canonical)

@@ -341,6 +341,9 @@ func (a *API) dependentRotationView(ctx context.Context, parent store.ServiceDep
 		return dependentRotationView{}, e
 	}
 	view := dependentRotationView{Rotation: parent, Command: toSecretStaticRotationView(child)}
+	// C0543: the cursor's source position counts every tenant's events. The
+	// canonical row read below keeps the stored value; only the view is masked.
+	view.Rotation = shownServiceDependentRotation(parent)
 	if parent.Intent.Mode == servicedependents.Reconcile {
 		if _, err := a.dependentRotationParent(ctx, child); err != nil {
 			return dependentRotationView{}, err

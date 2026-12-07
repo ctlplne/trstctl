@@ -390,6 +390,11 @@ func (a *API) ctMonitoringStatus(ctx context.Context, tenantID string, primary *
 			TriageCounts:            map[string]int{},
 		},
 		Findings: []discoveryFindingResponse{},
+		// The document types the three lists as non-nullable arrays; a
+		// watchlist with no entries answers [], never null.
+		WatchedDomains: []string{},
+		Logs:           []ctMonitoringLogResponse{},
+		RetiredLogs:    []ctMonitoringLogResponse{},
 	}
 
 	sources, err := a.store.ListDiscoverySourcesOfKind(ctx, tenantID, "ct_log")

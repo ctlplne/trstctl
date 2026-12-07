@@ -67,7 +67,7 @@ func TestDODGateIsARequiredEmittingCICheck(t *testing.T) {
 			t.Errorf("CI job %s must run %q, so the merge takes exactly the shards the matrix ran", job, want)
 		}
 	}
-	if gate := wf.Jobs["dod-gate"]; gate.Name != dodUmbrellaCheck || strings.TrimSpace(gate.If) != "always()" ||
+	if gate := wf.Jobs["dod-gate"]; gate.Name != dodUmbrellaCheck || !ciRunsAlways(gate.If) ||
 		!slices.Contains(gate.Needs, "dod-census") || !slices.Contains(gate.Needs, "dod-selftests") || !ciUmbrellaGate(gate) {
 		t.Error("the required DoD check must need every shard and the self-tests, always run, and fail unless each succeeded")
 	}

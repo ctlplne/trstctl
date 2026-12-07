@@ -765,7 +765,7 @@ func TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32(t *testi
 		var candidate map[string]any
 		if json.Unmarshal(event.Data, &candidate) == nil {
 			storedID, ok := candidate["job_id"].(float64)
-			if ok && int64(storedID) == rollbackJobID {
+			if ok && (int64(storedID) == rollbackJobID || int64(storedID) == agentWireJobID(h.tenant, rollbackJobID)) {
 				transcript = candidate
 			}
 		}
@@ -862,7 +862,10 @@ func executedReceiptForRoleHarness(t *testing.T, h *roleHarness, jobID int64) (s
 			return nil
 		}
 		storedID, ok := payload["job_id"].(float64)
-		if !ok || int64(storedID) != agentJobRow(h.tenant, jobID) {
+		// New agent audit events carry the tenant's masked job id (C0543); older
+		// ones keep the outbox row id they were written with.
+		row := agentJobRow(h.tenant, jobID)
+		if !ok || (int64(storedID) != row && int64(storedID) != jobID && int64(storedID) != agentWireJobID(h.tenant, row)) {
 			return nil
 		}
 		statement, _ = payload["receipt_statement"].(string)

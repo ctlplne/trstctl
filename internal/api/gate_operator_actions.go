@@ -35,7 +35,7 @@ func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identity
 // the gate's status; any other error passes through.
 func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State) error {
 	gate := a.gate
-	if (to == orchestrator.StateIssued || to == orchestrator.StateRenewing) && a.orch != nil {
+	if (to == orchestrator.StateIssued || to == orchestrator.StateRenewing || to == orchestrator.StateDeployed) && a.orch != nil {
 		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile)
 		if err != nil {
 			return err

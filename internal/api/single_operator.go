@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -96,4 +97,34 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 		return http.StatusOK, a.singleOperatorFrom(store.SingleOperatorPolicy{TenantID: tenantID, Enabled: set.Enabled,
 			SetBy: set.SetBy, SetAt: set.SetAt}, true), nil
 	})
+}
+
+// singleOperatorHint is the sentence a refusal appends when the caller tried to
+// approve their own request and could do it with the mark: the tenant has
+// single-operator mode on and this deployment allows it. It is empty otherwise,
+// so a two-person tenant never hears about an option it does not have.
+func (a *API) singleOperatorHint(ctx context.Context, tenantID string) string {
+	if a.store == nil || a.regulatedGovernance || a.store.TenantApprovalPinned(tenantID) {
+		return ""
+	}
+	policy, found, err := a.store.SingleOperatorPolicyFor(ctx, tenantID)
+	if err != nil || !found || !policy.Enabled {
+		return ""
+	}
+	return `; single-operator mode is on for this tenant, so if you are its only operator, send "single_operator": true with this approval`
+}
+
+// selfApprovalRefusal is the 403 for a requester deciding their own request,
+// with the single-operator hint when it applies.
+func (a *API) selfApprovalRefusal(ctx context.Context, tenantID, base string) *apiError {
+	return errStatus(http.StatusForbidden, base+a.singleOperatorHint(ctx, tenantID))
+}
+
+// approvalAPIErrorFor is approvalAPIError for a caller whose tenant is known:
+// a self-decision refusal carries the single-operator hint when it applies.
+func (a *API) approvalAPIErrorFor(ctx context.Context, tenantID string, err error) error {
+	if errors.Is(err, store.ErrApprovalSelfDecision) || errors.Is(err, store.ErrSelfIssuanceApproval) {
+		return a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
+	}
+	return approvalAPIError(err)
 }

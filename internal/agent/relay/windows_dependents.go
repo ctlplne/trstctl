@@ -87,6 +87,12 @@ func collectWindowsInventory(ctx context.Context, intent servicedependents.Inven
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				entry.Failure = "cancelled"
 			}
+			// C0423: a census that names its own bound or the tasks it could not
+			// attribute reports that, with counts, instead of the generic failure.
+			var census *windependents.TaskCensusError
+			if errors.As(err, &census) {
+				entry.Failure, entry.Detail = census.Failure(), census.Detail()
+			}
 		}
 		report.Coverage = append(report.Coverage, entry)
 	}

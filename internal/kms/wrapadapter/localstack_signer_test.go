@@ -79,7 +79,8 @@ func TestLocalStackKMSSealsTheSignerCAKeyThroughTheAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(wrapadapter.ConfigEnv, configFile)
-	adapter := buildCommand(t, "./cmd/trstctl-kms-wrap", "trstctl-kms-wrap")
+	signer := buildCommand(t, "./cmd/trstctl-signer", "trstctl-signer")
+	adapter := signer + " " + kmswrap.AdapterSubcommand // the signer's own wrap-adapter mode
 	wrapper, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
 		Provider: "awskms", KeyRef: keyARN, WrapCommand: adapter, Timeout: 30 * time.Second,
 	})
@@ -158,11 +159,11 @@ func TestLocalStackKMSSealsTheSignerCAKeyThroughTheAdapter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	args := []string{"--socket", filepath.Join(socketDir, "s.sock"), "--keystore", keystore,
-		"--kms-provider", "awskms", "--kms-key-ref", keyARN, "--kms-wrap-command", adapter}
+		"--kms-provider", "awskms", "--kms-key-ref", keyARN} // no --kms-wrap-command: the signer re-runs itself as the adapter
 	if runtime.GOOS != "linux" {
 		args = append([]string{"--allow-insecure-dev-nonlinux"}, args...)
 	}
-	start := exec.Command(buildCommand(t, "./cmd/trstctl-signer", "trstctl-signer"), args...) // #nosec G204 -- the repository's own signer (CWE-78)
+	start := exec.Command(signer, args...) // #nosec G204 -- the repository's own signer (CWE-78)
 	refusal, startErr := start.CombinedOutput()
 	if startErr == nil || !strings.Contains(string(refusal), "DisabledException") {
 		t.Fatalf("the signer with its KMS key disabled = %v:\n%s", startErr, refusal)

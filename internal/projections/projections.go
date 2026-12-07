@@ -1723,14 +1723,22 @@ type CertificateRevoked struct {
 // an indexed EventByID read remains possible after outbox retention cleanup.
 type KeyCompromiseCAEffectCompleted struct {
 	SourceEventID string `json:"source_event_id"`
-	OutboxID      int64  `json:"outbox_id"`
-	Destination   string `json:"destination"`
-	Status        string `json:"status"`
-	Attempts      int    `json:"attempts"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRow.
+	OutboxRef   int64  `json:"outbox_id"`
+	Destination string `json:"destination"`
+	Status      string `json:"status"`
+	Attempts    int    `json:"attempts"`
+}
+
+// OutboxRow is the raw outbox row ID the receipt names, under the shape its
+// envelope version requires.
+func (v KeyCompromiseCAEffectCompleted) OutboxRow(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventKeyCompromiseCAEffectCompleted, schemaVersion, v.OutboxRef)
 }
 
 func ValidateKeyCompromiseCAEffectCompleted(value KeyCompromiseCAEffectCompleted) error {
-	if _, err := uuid.Parse(value.SourceEventID); err != nil || value.OutboxID <= 0 ||
+	if _, err := uuid.Parse(value.SourceEventID); err != nil || value.OutboxRef <= 0 ||
 		value.Destination != "revocation.publish" || value.Status != "delivered" || value.Attempts < 1 {
 		return fmt.Errorf("projections: key-compromise CA effect receipt has no exact completed command")
 	}
@@ -1749,9 +1757,17 @@ type KeyCompromiseEffectRetried struct {
 	RequestKey    string `json:"request_key"`
 	Effect        string `json:"effect"`
 	Attempt       int    `json:"attempt"`
-	OutboxID      int64  `json:"outbox_id"`
-	ReceiptID     string `json:"receipt_id,omitempty"`
-	RequestedBy   string `json:"requested_by"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRow.
+	OutboxRef   int64  `json:"outbox_id"`
+	ReceiptID   string `json:"receipt_id,omitempty"`
+	RequestedBy string `json:"requested_by"`
+}
+
+// OutboxRow is the raw outbox row ID the retry names, under the shape its
+// envelope version requires.
+func (v KeyCompromiseEffectRetried) OutboxRow(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventKeyCompromiseEffectRetried, schemaVersion, v.OutboxRef)
 }
 
 // KeyCompromiseEffect names the two independent receivers of one compound command.
@@ -1762,7 +1778,7 @@ const (
 
 func ValidateKeyCompromiseEffectRetried(value KeyCompromiseEffectRetried) error {
 	if _, err := uuid.Parse(value.SourceEventID); err != nil || value.IdentityID == "" ||
-		value.RequestKey == "" || value.Attempt < 1 || value.OutboxID <= 0 || value.RequestedBy == "" {
+		value.RequestKey == "" || value.Attempt < 1 || value.OutboxRef <= 0 || value.RequestedBy == "" {
 		return fmt.Errorf("projections: key-compromise effect retry has no exact source command, attempt, outbox row or requester")
 	}
 	switch value.Effect {
@@ -1943,9 +1959,11 @@ type PQCPilotTarget struct {
 // PQCPilotWaveDispatched retains the exact outbox row a wave's relay probe
 // rides on, so a retry restores the same job rather than a second one.
 type PQCPilotWaveDispatched struct {
-	PilotID        string    `json:"pilot_id"`
-	Wave           int       `json:"wave"`
-	OutboxID       int64     `json:"outbox_id"`
+	PilotID string `json:"pilot_id"`
+	Wave    int    `json:"wave"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRowID.
+	OutboxRef      int64     `json:"outbox_id"`
 	IdempotencyKey string    `json:"idempotency_key"`
 	DispatchedAt   time.Time `json:"dispatched_at"`
 }
@@ -3803,18 +3821,20 @@ type NotificationTestQueued struct {
 // It stores only deterministic routing/payload digests, never the raw
 // Idempotency-Key, alert body, endpoint, or channel credential.
 type NotificationDeliveryRecorded struct {
-	ID                    string    `json:"id"`
-	Destination           string    `json:"destination"`
-	NotificationKeyDigest string    `json:"notification_key_digest"`
-	PayloadDigest         string    `json:"payload_digest"`
-	Channel               string    `json:"channel"`
-	OutboxID              *int64    `json:"outbox_id,omitempty"`
-	Attempts              int       `json:"attempts,omitempty"`
-	DeliveredAt           time.Time `json:"delivered_at,omitempty"`
-	RoutingSource         string    `json:"routing_source,omitempty"`
-	RoutingPolicyID       string    `json:"routing_policy_id,omitempty"`
-	RoutingPolicyScope    string    `json:"routing_policy_scope,omitempty"`
-	RoutingPolicyDigest   string    `json:"routing_policy_digest,omitempty"`
+	ID                    string `json:"id"`
+	Destination           string `json:"destination"`
+	NotificationKeyDigest string `json:"notification_key_digest"`
+	PayloadDigest         string `json:"payload_digest"`
+	Channel               string `json:"channel"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRowIDPtr.
+	OutboxRef           *int64    `json:"outbox_id,omitempty"`
+	Attempts            int       `json:"attempts,omitempty"`
+	DeliveredAt         time.Time `json:"delivered_at,omitempty"`
+	RoutingSource       string    `json:"routing_source,omitempty"`
+	RoutingPolicyID     string    `json:"routing_policy_id,omitempty"`
+	RoutingPolicyScope  string    `json:"routing_policy_scope,omitempty"`
+	RoutingPolicyDigest string    `json:"routing_policy_digest,omitempty"`
 }
 
 // NotificationDeliveryRoutingSchemaVersion adds dispatch-time routing evidence.
@@ -3868,8 +3888,10 @@ type NotificationRoutingPolicyDeleted struct {
 // outbox item as read by an operator. The outbox row remains the delivery source
 // of truth; this projection only records inbox read state.
 type NotificationRead struct {
-	OutboxID int64     `json:"outbox_id"`
-	ReadAt   time.Time `json:"read_at,omitempty"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRowID.
+	OutboxRef int64     `json:"outbox_id"`
+	ReadAt    time.Time `json:"read_at,omitempty"`
 }
 
 // CBOMAssetObserved is the payload of cbom.asset.observed. It contains only
@@ -4134,21 +4156,24 @@ const ConnectorReceiverCompletionSchemaVersion = 2
 type ConnectorDeliveryRecorded struct {
 	// Optional for historical receipts. A terminal result proves only this
 	// exact receiver invocation has stopped, not any other retry's lifetime.
-	ReceiverAttemptID string  `json:"receiver_attempt_id,omitempty"`
-	ID                string  `json:"id"`
-	OutboxID          *int64  `json:"outbox_id,omitempty"`
-	IdentityID        *string `json:"identity_id,omitempty"`
-	RemediationRunID  string  `json:"remediation_run_id,omitempty"`
-	Destination       string  `json:"destination"`
-	Connector         string  `json:"connector"`
-	Target            string  `json:"target"`
-	Fingerprint       string  `json:"fingerprint,omitempty"`
-	Status            string  `json:"status"`
-	Attempts          int     `json:"attempts,omitempty"`
-	Reason            string  `json:"reason,omitempty"`
-	Detail            string  `json:"detail,omitempty"`
-	RollbackRef       string  `json:"rollback_ref,omitempty"`
-	IdempotencyKey    string  `json:"idempotency_key,omitempty"`
+	ReceiverAttemptID string `json:"receiver_attempt_id,omitempty"`
+	ID                string `json:"id"`
+	// OutboxRef is the outbox row this receipt follows: a tenant's keyed
+	// reference in new events, the raw row ID in events written before C0543.
+	// Resolve it with OutboxRowIDPtr before using it as a key.
+	OutboxRef        *int64  `json:"outbox_id,omitempty"`
+	IdentityID       *string `json:"identity_id,omitempty"`
+	RemediationRunID string  `json:"remediation_run_id,omitempty"`
+	Destination      string  `json:"destination"`
+	Connector        string  `json:"connector"`
+	Target           string  `json:"target"`
+	Fingerprint      string  `json:"fingerprint,omitempty"`
+	Status           string  `json:"status"`
+	Attempts         int     `json:"attempts,omitempty"`
+	Reason           string  `json:"reason,omitempty"`
+	Detail           string  `json:"detail,omitempty"`
+	RollbackRef      string  `json:"rollback_ref,omitempty"`
+	IdempotencyKey   string  `json:"idempotency_key,omitempty"`
 	// AdoptedPredecessorFingerprint is the pair a host agent found installed
 	// before its first deploy and retained as the rollback predecessor (A45).
 	AdoptedPredecessorFingerprint string `json:"adopted_predecessor_fingerprint,omitempty"`
@@ -4183,9 +4208,11 @@ type IdentityConnectorTargetBound struct {
 
 // LifecycleRotationRecorded is the payload of lifecycle.rotation.recorded.
 type LifecycleRotationRecorded struct {
-	ID                     string     `json:"id"`
-	IdentityID             string     `json:"identity_id"`
-	OutboxID               *int64     `json:"outbox_id,omitempty"`
+	ID         string `json:"id"`
+	IdentityID string `json:"identity_id"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRowIDPtr.
+	OutboxRef              *int64     `json:"outbox_id,omitempty"`
 	Status                 string     `json:"status"`
 	Trigger                string     `json:"trigger"`
 	Reason                 string     `json:"reason,omitempty"`
@@ -4202,11 +4229,14 @@ type LifecycleRotationRecorded struct {
 // source event; this event binds their identities and digests without creating a
 // second executable command.
 type OutboxReconciliationConflictRecorded struct {
-	SourceEventID              string `json:"source_event_id"`
-	SourceEventSequence        uint64 `json:"source_event_sequence"`
-	SourceEventType            string `json:"source_event_type"`
-	IdempotencyKey             string `json:"idempotency_key"`
-	ExistingOutboxID           int64  `json:"existing_outbox_id"`
+	SourceEventID       string `json:"source_event_id"`
+	SourceEventSequence uint64 `json:"source_event_sequence"`
+	SourceEventType     string `json:"source_event_type"`
+	IdempotencyKey      string `json:"idempotency_key"`
+	// ExistingOutboxRef is the tenant's keyed reference for the outbox row
+	// (C0543), or the raw row ID in events written before. Resolve with
+	// OutboxRowID.
+	ExistingOutboxRef          int64  `json:"existing_outbox_id"`
 	ExistingDestination        string `json:"existing_destination"`
 	ExistingEffectLane         string `json:"existing_effect_lane"`
 	ExistingPayloadSHA256      string `json:"existing_payload_sha256"`
@@ -4301,17 +4331,19 @@ type IncidentFleetReissuanceRecorded struct {
 // action phase, scope delta, outbox/connector evidence ids, rollback references,
 // and the operator/idempotency metadata needed to audit a served remediation run.
 type RemediationPlaybookRunRecorded struct {
-	ID                   string          `json:"id"`
-	PlaybookID           string          `json:"playbook_id"`
-	TargetIdentityID     string          `json:"target_identity_id,omitempty"`
-	InventoryID          string          `json:"inventory_id,omitempty"`
-	Status               string          `json:"status"`
-	Phase                string          `json:"phase"`
-	Action               string          `json:"action"`
-	Reason               string          `json:"reason,omitempty"`
-	Connector            string          `json:"connector,omitempty"`
-	Target               string          `json:"target,omitempty"`
-	OutboxID             *int64          `json:"outbox_id,omitempty"`
+	ID               string `json:"id"`
+	PlaybookID       string `json:"playbook_id"`
+	TargetIdentityID string `json:"target_identity_id,omitempty"`
+	InventoryID      string `json:"inventory_id,omitempty"`
+	Status           string `json:"status"`
+	Phase            string `json:"phase"`
+	Action           string `json:"action"`
+	Reason           string `json:"reason,omitempty"`
+	Connector        string `json:"connector,omitempty"`
+	Target           string `json:"target,omitempty"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRowIDPtr.
+	OutboxRef            *int64          `json:"outbox_id,omitempty"`
 	ConnectorDeliveryID  *string         `json:"connector_delivery_id,omitempty"`
 	ScopeDelta           json.RawMessage `json:"scope_delta"`
 	EvidenceRefs         []string        `json:"evidence_refs,omitempty"`
@@ -4495,8 +4527,22 @@ type identityCompromiseContainment struct {
 	Reason              string `json:"reason"`
 	RequestedBy         string `json:"requested_by"`
 	IdempotencyKey      string `json:"idempotency_key"`
-	OutboxID            int64  `json:"outbox_id"`
-	ReceiptID           string `json:"receipt_id"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Check with outboxRowValidAt.
+	OutboxRef int64  `json:"outbox_id"`
+	ReceiptID string `json:"receipt_id"`
+}
+
+// outboxRowValidAt applies the strict shape rule for the event's version.
+func (c identityCompromiseContainment) outboxRowValidAt(tenantID string, schemaVersion int) bool {
+	_, ok := OutboxRowAt(tenantID, EventIdentityRevoked, schemaVersion, c.OutboxRef)
+	return ok
+}
+
+// IsKeyCompromiseLifecycleVersion reports whether a lifecycle envelope version
+// is a key-compromise revocation: the raw-row version or the reference version.
+func IsKeyCompromiseLifecycleVersion(v int) bool {
+	return v == LifecycleKeyCompromiseEventSchemaVersion || v == LifecycleKeyCompromiseRefEventSchemaVersion
 }
 
 // identityTransitionEffect mirrors the lifecycle event's durable AN-6 intent
@@ -6206,7 +6252,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIssuanceRequestDecided:                   {1: true},
 	EventIssuanceRequestPrepared:                  {1: true},
 	EventIssuanceRequestIssued:                    {1: true},
-	EventFirstIssuanceRetryRequested:              {1: true},
+	EventFirstIssuanceRetryRequested:              {1: true, FirstIssuanceRetryRefSchemaVersion: true},
 	EventApprovalRequested:                        {1: true},
 	EventPAMCommandApprovalRequested:              {1: true},
 	EventApprovalDecisionRecorded:                 {1: true},
@@ -6247,7 +6293,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityIssued:                           {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleIssuanceEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityDeployed:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityUndeployed:                       {LifecycleCompletedSideEffectEventSchemaVersion: true},
-	EventIdentityRevoked:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleKeyCompromiseEventSchemaVersion: true},
+	EventIdentityRevoked:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleKeyCompromiseEventSchemaVersion: true, LifecycleKeyCompromiseRefEventSchemaVersion: true},
 	EventIdentityRenewing:                         {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
 	EventIdentityRenewed:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true, LifecycleCompletedSideEffectEventSchemaVersion: true},
 	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
@@ -6258,8 +6304,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCertificateCustodyDeviceAttested:         {1: true},
 	EventCertificateRevoked:                       {1: true},
 	EventCertificateSubjectKeyCompromised:         {1: true},
-	EventKeyCompromiseCAEffectCompleted:           {1: true},
-	EventKeyCompromiseEffectRetried:               {1: true},
+	EventKeyCompromiseCAEffectCompleted:           {1: true, KeyCompromiseCAEffectCompletedRefSchemaVersion: true},
+	EventKeyCompromiseEffectRetried:               {1: true, KeyCompromiseEffectRetriedRefSchemaVersion: true},
 	EventCertificateRevocationBatchApplied:        {1: true, CertificateExternalRevocationSchemaVersion: true},
 	EventCertificateSuperseded:                    {1: true},
 	EventCertificateReprotectionCutover:           {1: true},
@@ -6349,14 +6395,14 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSecretRotationScheduleRan:                {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true},
 	EventSecretStaticRotationQueued:               {1: true, SecretStaticRotationReferenceQueueSchemaVersion: true, SecretStaticRotationBoundQueueSchemaVersion: true},
 	EventSecretStaticRotationAdvanced:             {1: true, 2: true, SecretStaticRotationHostedStageSchemaVersion: true},
-	EventNotificationRead:                         {1: true},
+	EventNotificationRead:                         {1: true, NotificationReadRefSchemaVersion: true},
 	EventNotificationChannelUpserted:              {1: true},
 	EventNotificationChannelDeleted:               {1: true},
 	EventNotificationRoutingPolicyUpserted:        {1: true},
 	EventNotificationRoutingPolicyDeleted:         {1: true},
 	EventNotificationThresholdDelivered:           {1: true},
 	EventNotificationTestQueued:                   {1: true},
-	EventNotificationDeliveryRecorded:             {1: true, NotificationDeliveryRoutingSchemaVersion: true},
+	EventNotificationDeliveryRecorded:             {1: true, NotificationDeliveryRoutingSchemaVersion: true, NotificationDeliveryRefSchemaVersion: true},
 	EventCBOMAssetObserved:                        {1: true},
 	EventCBOMAssetsObserved:                       {1: true},
 	EventCBOMSourceReconciled:                     {1: true},
@@ -6364,15 +6410,15 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDeploymentTargetUpserted:                 {1: true},
 	EventDeploymentTargetDeleted:                  {1: true},
 	EventIdentityConnectorTargetBound:             {1: true, 2: true},
-	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true},
-	"endpoint.containment.requested":              {1: true, 2: true},
-	"endpoint.purge.requested":                    {1: true},
-	"connector.takedown.requested":                {1: true},
-	EventLifecycleRotationRecorded:                {1: true},
-	EventOutboxReconciliationConflictRecorded:     {1: true},
+	EventConnectorDeliveryRecorded:                {1: true, ConnectorReceiverCompletionSchemaVersion: true, ConnectorDeliveryRefSchemaVersion: true},
+	"endpoint.containment.requested":              {1: true, 2: true, EndpointContainmentRequestedRefSchemaVersion: true},
+	"endpoint.purge.requested":                    {1: true, EndpointPurgeRequestedRefSchemaVersion: true},
+	"connector.takedown.requested":                {1: true, ConnectorTakedownRequestedRefSchemaVersion: true},
+	EventLifecycleRotationRecorded:                {1: true, LifecycleRotationRefSchemaVersion: true},
+	EventOutboxReconciliationConflictRecorded:     {1: true, OutboxReconciliationConflictRefSchemaVersion: true},
 	EventIncidentExecutionRecorded:                {1: true},
 	EventIncidentFleetReissuanceRecorded:          {1: true},
-	EventRemediationPlaybookRunRecorded:           {1: true},
+	EventRemediationPlaybookRunRecorded:           {1: true, RemediationPlaybookRunRefSchemaVersion: true},
 	EventResponseIntegrationDispatched:            {1: true},
 	EventAuditFeedDestinationConfigured:           {1: true},
 	EventAuditFeedScheduleChecked:                 {1: true},
@@ -6486,7 +6532,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPQCMigrationCampaignFindingDispositioned: {1: true},
 	EventPQCMigrationCampaignClosed:               {1: true},
 	EventPQCPilotStarted:                          {1: true},
-	EventPQCPilotWaveDispatched:                   {1: true},
+	EventPQCPilotWaveDispatched:                   {1: true, PQCPilotWaveDispatchedRefSchemaVersion: true},
 	EventPQCPilotWaveAssessed:                     {1: true},
 	EventPQCPilotReportSigned:                     {1: true},
 	EventPQCPilotWaveTrafficChecked:               {1: true},
@@ -6568,13 +6614,19 @@ func schemaVersionOf(e events.Event) int {
 // knows how to decode. Unknown event types stay forward-compatible and are ignored
 // by old projectors; known types at unknown versions fail closed (SCHEMA-001/002).
 func ValidateSchemaVersion(e events.Event) error {
+	return validateSchemaVersionAgainst(knownSchemaVersions, e)
+}
+
+// validateSchemaVersionAgainst is ValidateSchemaVersion over a given table of
+// known versions, so a test can state what an older binary's table rejects.
+func validateSchemaVersionAgainst(known map[string]map[int]bool, e events.Event) error {
 	// The signer derives CA retirement dependencies without linking this
 	// projector. Validate its shared CA contract here as well, including the
 	// intermediate-CSR event that is not a relational projection itself.
 	if err := caevent.ValidateSchemaVersion(e); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSchemaVersion, err)
 	}
-	if versions, gated := knownSchemaVersions[e.Type]; gated {
+	if versions, gated := known[e.Type]; gated {
 		if v := schemaVersionOf(e); !versions[v] {
 			return fmt.Errorf("%w: type %q v%d (seq %d)", ErrUnknownSchemaVersion, e.Type, v, e.Sequence)
 		}
@@ -7332,6 +7384,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if pl.EventID != e.ID {
 			return store.ErrIdempotencyConflict
+		}
+		if _, ok := OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef); !ok {
+			return fmt.Errorf("projections: %s outbox field does not match its schema version", e.Type)
 		}
 		return p.store.ApplyFirstIssuanceRetryRequestedTx(ctx, tx, e.TenantID, pl)
 	case EventIssuanceRequestIssued:
@@ -9316,6 +9371,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
+		// Version 2 requires routing evidence, version 1 forbids it, and version 3
+		// (the outbox reference) allows either.
 		if e.SchemaVersion == NotificationDeliveryRoutingSchemaVersion && pl.RoutingSource == "" {
 			return fmt.Errorf("projections: notification delivery schema 2 requires routing source")
 		}
@@ -9326,10 +9383,14 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if deliveredAt.IsZero() {
 			deliveredAt = e.Time
 		}
+		deliveryRow, err := OutboxRowAtPtr(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if err != nil {
+			return fmt.Errorf("projections: %s: %w", e.Type, err)
+		}
 		return p.store.ApplyNotificationDeliveryRecordedTx(ctx, tx, store.NotificationDeliveryReceipt{
 			TenantID: e.TenantID, ID: pl.ID, Destination: pl.Destination,
 			NotificationKeyDigest: pl.NotificationKeyDigest, PayloadDigest: pl.PayloadDigest,
-			Channel: pl.Channel, OutboxID: pl.OutboxID, Attempts: pl.Attempts,
+			Channel: pl.Channel, OutboxID: deliveryRow, Attempts: pl.Attempts,
 			DeliveredAt: deliveredAt, RoutingSource: pl.RoutingSource,
 			RoutingPolicyID: pl.RoutingPolicyID, RoutingPolicyScope: pl.RoutingPolicyScope,
 			RoutingPolicyDigest: pl.RoutingPolicyDigest,
@@ -9415,8 +9476,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if readAt.IsZero() {
 			readAt = e.Time
 		}
+		readRow, ok := OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if !ok {
+			return fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
 		return p.store.ApplyNotificationReadTx(ctx, tx, store.NotificationReadReceipt{
-			TenantID: e.TenantID, OutboxID: pl.OutboxID, ReadAt: readAt,
+			TenantID: e.TenantID, OutboxID: readRow, ReadAt: readAt,
 		})
 	case EventCBOMAssetObserved:
 		var pl CBOMAssetObserved
@@ -9497,15 +9562,25 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		if (e.SchemaVersion == ConnectorReceiverCompletionSchemaVersion) != (pl.ReceiverAttemptID != "") ||
+		// Version 2 is the receiver-completion shape (attempt ID required);
+		// version 3 adds the outbox reference and allows either.
+		if (e.SchemaVersion < ConnectorDeliveryRefSchemaVersion &&
+			(e.SchemaVersion == ConnectorReceiverCompletionSchemaVersion) != (pl.ReceiverAttemptID != "")) ||
 			(pl.ReceiverAttemptID != "" && pl.Status != "delivered") {
 			return fmt.Errorf("projections: %s receiver completion payload/schema mismatch", e.Type)
 		}
 		if pl.ID == "" || pl.Status == "" {
 			return fmt.Errorf("projections: %s requires id and status", e.Type)
 		}
+		// C0543: the payload names its outbox row by the tenant's reference
+		// (or, in events written earlier, the raw row ID); the read model
+		// keeps the row ID.
+		outboxRow, err := OutboxRowAtPtr(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if err != nil {
+			return fmt.Errorf("projections: %s: %w", e.Type, err)
+		}
 		receipt := store.ConnectorDeliveryReceipt{
-			ID: pl.ID, TenantID: e.TenantID, OutboxID: pl.OutboxID, IdentityID: pl.IdentityID,
+			ID: pl.ID, TenantID: e.TenantID, OutboxID: outboxRow, IdentityID: pl.IdentityID,
 			EventSequence: e.Sequence,
 			Destination:   pl.Destination, Connector: pl.Connector, Target: pl.Target,
 			Fingerprint: pl.Fingerprint, Status: pl.Status, Attempts: pl.Attempts,
@@ -9535,7 +9610,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.RemediationRunID == "" {
 			return nil
 		}
-		if pl.Destination != "connector.right_size" || pl.OutboxID == nil || pl.Reason == "" {
+		if pl.Destination != "connector.right_size" || outboxRow == nil || pl.Reason == "" {
 			return fmt.Errorf("projections: %s right-size terminal event is incomplete", e.Type)
 		}
 		status, phase := "", ""
@@ -9548,7 +9623,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s right-size terminal status %q is invalid", e.Type, pl.Status)
 		}
 		return p.store.ApplyConnectorRightSizeTerminalTx(ctx, tx, e.TenantID,
-			pl.RemediationRunID, pl.ID, *pl.OutboxID, status, phase, pl.Reason, e.Time)
+			pl.RemediationRunID, pl.ID, *outboxRow, status, phase, pl.Reason, e.Time)
 	case EventDeploymentTargetUpserted:
 		var pl DeploymentTargetUpserted
 		if err := decode(e, &pl); err != nil {
@@ -9610,8 +9685,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.IdentityID == "" || pl.Status == "" {
 			return fmt.Errorf("projections: %s requires id, identity_id, and status", e.Type)
 		}
+		rotationRow, err := OutboxRowAtPtr(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if err != nil {
+			return fmt.Errorf("projections: %s: %w", e.Type, err)
+		}
 		if err := p.store.ApplyRotationRunRecordedTx(ctx, tx, store.RotationRun{
-			ID: pl.ID, TenantID: e.TenantID, IdentityID: pl.IdentityID, OutboxID: pl.OutboxID,
+			ID: pl.ID, TenantID: e.TenantID, IdentityID: pl.IdentityID, OutboxID: rotationRow,
 			Status: pl.Status, Trigger: pl.Trigger, Reason: pl.Reason,
 			PredecessorFingerprint: pl.PredecessorFingerprint, SuccessorFingerprint: pl.SuccessorFingerprint,
 			RollbackRef: pl.RollbackRef, Error: pl.Error, IdempotencyKey: pl.IdempotencyKey,
@@ -9635,8 +9714,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
+		existingRow, existingRowOK := OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, pl.ExistingOutboxRef)
 		if pl.SourceEventID == "" || pl.SourceEventSequence == 0 || pl.SourceEventType == "" ||
-			pl.IdempotencyKey == "" || pl.ExistingOutboxID <= 0 || pl.ExistingDestination == "" ||
+			pl.IdempotencyKey == "" || !existingRowOK || pl.ExistingDestination == "" ||
 			pl.ExistingEffectLane == "" || len(pl.ExistingPayloadSHA256) != 64 ||
 			pl.CandidateDestination == "" || pl.CandidateEffectLane == "" ||
 			len(pl.CandidatePayloadSHA256) != 64 || pl.Reason == "" || pl.Status != "quarantined" {
@@ -9645,7 +9725,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyOutboxReconciliationConflictRecordedTx(ctx, tx, store.OutboxReconciliationConflict{
 			ID: e.ID, TenantID: e.TenantID, SourceEventID: pl.SourceEventID,
 			SourceEventSequence: pl.SourceEventSequence, SourceEventType: pl.SourceEventType,
-			IdempotencyKey: pl.IdempotencyKey, ExistingOutboxID: pl.ExistingOutboxID,
+			IdempotencyKey: pl.IdempotencyKey, ExistingOutboxID: existingRow,
 			ExistingDestination: pl.ExistingDestination, ExistingEffectLane: pl.ExistingEffectLane,
 			ExistingPayloadSHA256:     pl.ExistingPayloadSHA256,
 			ExistingRequiredAgentRole: pl.ExistingRequiredAgentRole,
@@ -9715,11 +9795,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.PlaybookID == "" || pl.Status == "" || pl.Action == "" {
 			return fmt.Errorf("projections: %s requires id, playbook_id, status, and action", e.Type)
 		}
+		remediationRow, err := OutboxRowAtPtr(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if err != nil {
+			return fmt.Errorf("projections: %s: %w", e.Type, err)
+		}
 		run := store.RemediationPlaybookRun{
 			ID: pl.ID, TenantID: e.TenantID, PlaybookID: pl.PlaybookID,
 			TargetIdentityID: pl.TargetIdentityID, InventoryID: pl.InventoryID,
 			Status: pl.Status, Phase: pl.Phase, Action: pl.Action, Reason: pl.Reason,
-			Connector: pl.Connector, Target: pl.Target, OutboxID: pl.OutboxID,
+			Connector: pl.Connector, Target: pl.Target, OutboxID: remediationRow,
 			ConnectorDeliveryID: pl.ConnectorDeliveryID, ScopeDelta: pl.ScopeDelta,
 			EvidenceRefs: pl.EvidenceRefs, RollbackRefs: pl.RollbackRefs,
 			IdempotencyKey: pl.IdempotencyKey, RequestBinding: pl.RequestBinding,
@@ -11003,14 +11087,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		if pl.PilotID == "" || pl.Wave <= 0 || pl.OutboxID <= 0 || pl.IdempotencyKey == "" {
+		waveRow, waveRowOK := OutboxRowAt(e.TenantID, e.Type, e.SchemaVersion, pl.OutboxRef)
+		if pl.PilotID == "" || pl.Wave <= 0 || !waveRowOK || pl.IdempotencyKey == "" {
 			return fmt.Errorf("projections: %s requires pilot_id, wave, outbox_id and idempotency_key", e.Type)
 		}
 		at := pl.DispatchedAt
 		if at.IsZero() {
 			at = e.Time
 		}
-		return p.store.ApplyPQCPilotWaveDispatchedTx(ctx, tx, e.TenantID, pl.PilotID, pl.Wave, pl.OutboxID, pl.IdempotencyKey, at)
+		return p.store.ApplyPQCPilotWaveDispatchedTx(ctx, tx, e.TenantID, pl.PilotID, pl.Wave, waveRow, pl.IdempotencyKey, at)
 	case EventPQCPilotWaveAssessed:
 		var pl PQCPilotWaveAssessed
 		if err := decode(e, &pl); err != nil {
@@ -11267,7 +11352,13 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		return ValidateKeyCompromiseCAEffectCompleted(pl)
+		if err := ValidateKeyCompromiseCAEffectCompleted(pl); err != nil {
+			return err
+		}
+		if _, ok := pl.OutboxRow(e.TenantID, e.SchemaVersion); !ok {
+			return fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
+		return nil
 	case EventKeyCompromiseEffectRetried:
 		var pl KeyCompromiseEffectRetried
 		if err := decode(e, &pl); err != nil {
@@ -11280,8 +11371,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			// A CA retry re-arms an outbox command; the outbox is not a projection.
 			return nil
 		}
+		retryRow, ok := pl.OutboxRow(e.TenantID, e.SchemaVersion)
+		if !ok {
+			return fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
 		return p.store.ApplyKeyCompromiseHostRetryTx(ctx, tx, e.TenantID, pl.ReceiptID,
-			pl.IdentityID, pl.OutboxID, pl.Attempt, e.Sequence, e.Time)
+			pl.IdentityID, retryRow, pl.Attempt, e.Sequence, e.Time)
 	default:
 		// An identity lifecycle transition (identity.issued, …) updates the
 		// identity's status AND is recorded in the identity_transitions read model
@@ -11352,7 +11447,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 			if pl.CompromiseContainment != nil {
 				c := pl.CompromiseContainment
-				outboxID, identityID := c.OutboxID, c.IdentityID
+				outboxID, outboxOK := OutboxRowAt(e.TenantID, EventIdentityRevoked, e.SchemaVersion, c.OutboxRef)
+				if !outboxOK {
+					return fmt.Errorf("projections: %s compromise containment names no outbox row for this tenant", e.Type)
+				}
+				identityID := c.IdentityID
 				if err := p.store.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{
 					ID: c.ReceiptID, TenantID: e.TenantID, OutboxID: &outboxID,
 					IdentityID: &identityID, EventSequence: e.Sequence,
@@ -11651,14 +11750,14 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 	hasApproval := pl.Approval != nil
 	hasIssuance := pl.Issuance != nil
 	schemaVersion := schemaVersionOf(e)
-	if schemaVersion != LifecycleKeyCompromiseEventSchemaVersion && pl.CompromiseContainment != nil {
+	if !IsKeyCompromiseLifecycleVersion(schemaVersion) && pl.CompromiseContainment != nil {
 		return fmt.Errorf("projections: %s compromise containment payload/schema mismatch", e.Type)
 	}
 	if pl.SideEffect != nil && pl.SideEffect.Completed && schemaVersion != LifecycleCompletedSideEffectEventSchemaVersion {
 		return fmt.Errorf("projections: %s completed side-effect payload/schema mismatch", e.Type)
 	}
 	switch schemaVersion {
-	case LifecycleKeyCompromiseEventSchemaVersion:
+	case LifecycleKeyCompromiseEventSchemaVersion, LifecycleKeyCompromiseRefEventSchemaVersion:
 		c := pl.CompromiseContainment
 		if hasIssuance || c == nil || e.Type != EventIdentityRevoked ||
 			pl.To != "revoked" || pl.Reason != "keyCompromise" || pl.IdempotencyKey == "" ||
@@ -11669,7 +11768,7 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 			c.IdentityID != pl.IdentityID || c.IdempotencyKey != pl.IdempotencyKey ||
 			c.Reason != pl.Reason || c.TargetID == "" || c.TargetRevision == "" ||
 			c.RequiredAgentID == "" || !connector.CanRollbackOnHost(c.Connector) ||
-			c.Target == "" || c.RequestedBy == "" || c.OutboxID <= 0 ||
+			c.Target == "" || c.RequestedBy == "" || !c.outboxRowValidAt(e.TenantID, schemaVersion) ||
 			c.ReceiptID != uuid.NewSHA1(uuid.NameSpaceOID,
 				[]byte("endpoint-containment-receipt\x00"+e.TenantID+"\x00"+c.TargetID+"\x00"+c.IdempotencyKey)).String() ||
 			(!hasApproval && e.ID != uuid.NewSHA1(uuid.NameSpaceOID,
@@ -11793,7 +11892,7 @@ func ValidateLifecycleApprovalEvent(e events.Event) error {
 		schemaVersionOf(e) != LifecycleIssuanceEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleOwnershipReadinessEventSchemaVersion &&
 		schemaVersionOf(e) != LifecycleCompletedSideEffectEventSchemaVersion &&
-		schemaVersionOf(e) != LifecycleKeyCompromiseEventSchemaVersion {
+		!IsKeyCompromiseLifecycleVersion(schemaVersionOf(e)) {
 		return nil
 	}
 	var payload identityTransition

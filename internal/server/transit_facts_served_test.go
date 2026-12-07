@@ -126,6 +126,13 @@ func TestServedTransitLifecycleFactsAreEventSourced(t *testing.T) {
 		}
 	}
 	dropProjection()
+	// A rebuild empties the applied-event receipts along with the read model
+	// (both are in store.ReadModelTables); with a receipt left behind, a replay
+	// recognizes the event as already applied and does nothing.
+	if _, err := h.store.SystemPool().Exec(ctx,
+		`DELETE FROM projection_applied_event_receipts WHERE tenant_id = $1`, h.tenant); err != nil {
+		t.Fatal(err)
+	}
 	if err := projections.New(h.store).Project(ctx, h.log); err != nil {
 		t.Fatalf("replay the log: %v", err)
 	}

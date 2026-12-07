@@ -1123,14 +1123,15 @@ func (a *API) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		readAt := time.Now().UTC()
-		payload, err := json.Marshal(projections.NotificationRead{OutboxID: id, ReadAt: readAt})
+		payload, err := json.Marshal(projections.NotificationRead{OutboxRef: projections.EventOutboxRef(tenantID, id), ReadAt: readAt})
 		if err != nil {
 			return 0, nil, err
 		}
 		ev, err := a.log.Append(ctx, events.Event{
-			Type:     projections.EventNotificationRead,
-			TenantID: tenantID,
-			Data:     payload,
+			Type:          projections.EventNotificationRead,
+			TenantID:      tenantID,
+			SchemaVersion: projections.NotificationReadRefSchemaVersion,
+			Data:          payload,
 		})
 		if err != nil {
 			return 0, nil, err
@@ -1617,7 +1618,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		Subject:                alert.Subject,
 		Serial:                 alert.Serial,
 		NotAfter:               notAfter,
-		Detail:                 alert.Detail,
+		Detail:                 shownRenewalAlertDetail(row.TenantID, alert),
 		Severity:               alert.Severity,
 		RoutingPolicyID:        alert.RoutingPolicyID,
 		ThresholdDays:          alert.ThresholdDays,

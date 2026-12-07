@@ -124,6 +124,7 @@ func TestServedCACeremonyUnpublishedCancelCommandRecoversOnce(t *testing.T) {
 }
 
 func TestServedCACeremonyRetainedCancelRefusesApprovalAndSigning(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h := newOperatingServedHarness(t, config.Protocols{})
 	opener := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "cancel-gap-opener", []string{"issuers:write", "issuers:read"})
 	custodian := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "cancel-gap-custodian", []string{"issuers:write", "issuers:read"})

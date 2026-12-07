@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/auditsink"
@@ -231,9 +233,15 @@ func (a *API) approveSecretChange(w http.ResponseWriter, r *http.Request) {
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(req.RequestID), IntentDigest: strings.TrimSpace(req.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
+		SoleOperator:         req.SingleOperator,
 		ExpectedResourceKind: "secret", ExpectedResourceID: resource, ExpectedAction: req.Action,
 	}
-	if _, err := a.preflightApprovalDecision(r, command); err != nil {
+	record, err := a.preflightApprovalDecision(r, command)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.checkApprovalSelfDecision(r, record, command); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -245,7 +253,7 @@ func (a *API) approveSecretChange(w http.ResponseWriter, r *http.Request) {
 	a.mutateDurableBound(w, r, r.Header.Get("Idempotency-Key"), binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 		if err != nil {
-			return 0, nil, approvalAPIError(err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
 		}
 		return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 	})
@@ -667,17 +675,19 @@ func (a *API) machineLoginForTenant(w http.ResponseWriter, r *http.Request, tena
 		// The final admission lock is shared with the disable command across
 		// replicas. Verification stays outside it; the session event is appended
 		// while it is held, so its source order precedes a later disable claim.
-		// Project after release: retaining a request connection while acquiring
-		// another for projection could starve the request pool under a burst.
+		// The append is bound to the admission transaction: the served log stages
+		// the session event's projection in this transaction, and that projection
+		// takes the member-subject lock the admission already holds. Staging it on
+		// a second session would wait on that lock for the full deadline.
 		var started events.Event
-		admissionErr := a.secrets.be.Store.WithMachineAuthMethodAdmission(ctx, resolvedTenantID, method, sess.Principal, func() error {
+		admissionErr := a.secrets.be.Store.WithMachineAuthMethodAdmissionEventTx(ctx, resolvedTenantID, method, sess.Principal, func(eventCtx context.Context, _ pgx.Tx) error {
 			var tokenHash string
 			var tokenErr error
 			rawToken, tokenHash, tokenErr = apiauth.GenerateAPIToken()
 			if tokenErr != nil {
 				return tokenErr
 			}
-			started, tokenErr = a.appendMachineSession(ctx, resolvedTenantID, sess, tokenHash)
+			started, tokenErr = a.appendMachineSession(eventCtx, resolvedTenantID, sess, tokenHash)
 			return tokenErr
 		})
 		if admissionErr != nil {

@@ -99,7 +99,9 @@ Three gates are too slow or too load-sensitive to run on every change: captured
 soak, spine burst and perf live. They run in two places. The nightly scheduled
 run exercises them on `main` as an alarm; a red nightly does not block a change.
 The release workflow runs them on the tagged commit itself (`release_gates`),
-and nothing is published unless they pass. The live branch-protection drift
+and nothing is published unless they pass. In that call nothing else from
+`ci.yml` runs (`release_gates_only`): the full lanes already ran on `main` for
+the same commit, and the release's `required-checks` job proves they are green. The live branch-protection drift
 check stays in the nightly run as a report on repository settings.
 
 CodeQL (`codeql.yml`) also runs on every PR. Its check name is a build-matrix
@@ -124,22 +126,53 @@ to `.github/branch-protection.json` is then the repository owner's decision.
 
 ### Release-time gate
 
-A version tag never ships an unverified commit: `release.yml` sets three blockers
-before any image, Windows agent, or Helm chart builds, signs, or publishes:
+A version tag never ships an unverified commit. `release.yml` runs three blockers
+before any image, Windows agent, or Helm chart builds, signs, or publishes, and
+they run **in parallel**:
 
-- `test` re-runs the release-local suite (`make build`, embedded-UI verification,
-  `make test`) against the **exact tagged ref**.
+- `test` calls `ci.yml` on the **exact tagged ref** with `release_gates_only`, so
+  only the three load gates run (captured soak, spine burst, perf live). Every
+  other CI job, fuzz shards included, is skipped: `main`'s CI already ran them on
+  this commit and `required-checks` proves it. The real soak takes about two
+  hours and sets the length of the whole release.
 - `required-checks` runs `scripts/ci/verify-required-checks.sh` and verifies the
-  tag commit has every required CI/security check green.
+  tag commit has every required CI/security check green. This is the proof that
+  the full lanes passed for the tag.
 - `release-evidence` runs `make chaos`, archives the `release-chaos-evidence`
-  artifact, and publishes `trstctl-chaos-evidence.txt` so each GA candidate carries
+  artifact, and uploads `trstctl-chaos-evidence.txt` so each GA candidate carries
   fault-injection output. It also re-runs `make vuln` and the npm audit wrapper,
-  publishing `npm-audit-dependency-surfaces.json` with advisory counts by severity
-  for the web/TypeScript SDK surfaces.
+  uploading `npm-audit-dependency-surfaces.json` with advisory counts by severity
+  for the web/TypeScript SDK surfaces. It starts as soon as the draft release
+  exists and uses no output of `test`.
 
 Every build/sign/publish job `needs: [test, required-checks, release-evidence]`: a
 tag whose CI/security surface was skipped, red, pending, or missing cannot publish
 a signed artifact, nor can a GA candidate publish without the chaos evidence pack.
+
+### Release page: draft first, published last
+
+1. `draft-release` runs first and creates the GitHub release for the tag as a
+   **draft** (or reuses the draft a previous run left). If a published release
+   for the tag already exists it fails: a re-run never edits a published release,
+   so to redo one the owner deletes or reverts it first.
+2. Every publisher only uploads to that draft (`--clobber`, so a re-run replaces
+   its own assets). None of them creates a release.
+3. `publish-release` runs last and `needs` every other job, provenance jobs
+   included. It checks the draft holds the chaos evidence and every SLSA
+   provenance file, then makes the release public. If any job fails, is skipped
+   or is cancelled, the release stays a draft and nothing is announced.
+
+Images are signed before they are tagged. The `image` and `hsm-signer-image`
+jobs push a per-commit `candidate-<commit>` tag, sign the digest and attest its
+SBOM, and only then add the version tag and `latest` with
+`docker buildx imagetools create`; `agent-pkcs11-image` pushes by digest alone.
+A signing failure therefore never leaves an unsigned `latest`.
+
+To re-run a failed release, fix the cause and use **Re-run failed jobs** (or
+re-run all jobs) on the same workflow run. The draft is reused, and a
+`concurrency` group per tag stops two runs for one tag from interleaving. Expect
+a release to take as long as the soak (about two hours) plus the publishers that
+follow it; the evidence, preflight and gates overlap.
 
 ### Drift detection
 

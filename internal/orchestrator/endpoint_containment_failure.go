@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +29,7 @@ func (o *Orchestrator) RecordEndpointContainmentFailure(ctx context.Context,
 		return store.ConnectorDeliveryReceipt{}, errors.New("orchestrator: containment failure needs an exact receipt, job, identity and leaf")
 	}
 	pl := projections.ConnectorDeliveryRecorded{
-		ID: r.ID, OutboxID: r.OutboxID, IdentityID: r.IdentityID,
+		ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID,
 		Destination: r.Destination, Connector: r.Connector, Target: r.Target,
 		Fingerprint: r.Fingerprint, Status: r.Status, Attempts: r.Attempts,
 		Reason: r.Reason, Detail: r.Detail, IdempotencyKey: r.IdempotencyKey,
@@ -46,12 +45,13 @@ func (o *Orchestrator) RecordEndpointContainmentFailure(ctx context.Context,
 		}
 		var err error
 		retained, err = o.log.Append(ctx, events.Event{ID: eventID,
-			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: payload})
+			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID,
+			SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload})
 		if err != nil {
 			return err
 		}
 		if retained.ID != eventID || retained.TenantID != tenantID ||
-			retained.Type != projections.EventConnectorDeliveryRecorded || !bytes.Equal(retained.Data, payload) {
+			retained.Type != projections.EventConnectorDeliveryRecorded || !projections.SameOutboxEventBytes(tenantID, retained.Data, payload, "outbox_id") {
 			return fmt.Errorf("%w: containment failure event differs from retained receipt", store.ErrIdempotencyConflict)
 		}
 		if err := o.proj.ApplyTx(ctx, tx, retained); err != nil {
@@ -73,7 +73,7 @@ func (o *Orchestrator) RecordEndpointContainmentFailure(ctx context.Context,
 }
 
 func endpointContainmentFailureAlertEntry(tenantID string, pl projections.ConnectorDeliveryRecorded) (Entry, error) {
-	if tenantID == "" || pl.ID == "" || pl.OutboxID == nil || pl.IdentityID == nil ||
+	if tenantID == "" || pl.ID == "" || pl.OutboxRef == nil || pl.IdentityID == nil ||
 		pl.Destination != DestinationEndpointContainment || !containmentNeedsAlert(pl.Status) {
 		return Entry{}, errors.New("orchestrator: containment failure alert has no exact failed job")
 	}

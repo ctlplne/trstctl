@@ -2142,7 +2142,8 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		"EventDiscoveryFindingRecorded: {1: true, DiscoveryAttackPathFindingSchemaVersion: true}",
 		"EventDiscoveryFindingTriageChanged: {1: true}",
 		"EventDiscoveryRunCompleted: {1: true, DiscoveryTargetResultsEventSchemaVersion: true, DiscoveryDiagnosticsSchemaVersion: true}",
-		"EventNotificationRead: {1: true}",
+		// C0543: version 2 carries a tenant-scoped outbox reference; version 1 (raw counter) stays for replay.
+		"EventNotificationRead: {1: true, NotificationReadRefSchemaVersion: true}",
 		"EventNotificationThresholdDelivered: {1: true}",
 		"EventIncidentFleetReissuanceRecorded: {1: true}",
 	} {
@@ -4286,7 +4287,7 @@ func TestTestTrackStrengthGuardsStayRequired(t *testing.T) {
 	)
 	check("release.yml release-evidence job", job("release-evidence"),
 		"name: release evidence / chaos",
-		"needs: [test, required-checks]",
+		"needs: [draft-release]",
 		"command=make vuln",
 		"command=bash scripts/ci/npm-audit-dependency-surfaces.sh",
 		"command=make chaos",

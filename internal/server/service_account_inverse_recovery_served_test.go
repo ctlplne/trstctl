@@ -255,6 +255,11 @@ func interruptDependentRecoveryProjection(t *testing.T, h *roleHarness, root, to
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	// The request is held at its projection while the recovery command is already
+	// appended (the retained-but-unprojected window). Staged admission would hold
+	// the append itself behind the same row lock and retain nothing, so only this
+	// request runs unstaged; the recovery that follows is staged.
+	defer h.openUnstagedAdmissionWindow(t, "holds the recovery command's projection after its append to assert the retained-but-unprojected window; staged admission blocks the append behind the same row lock")()
 	requestCtx, cancelRequest := context.WithCancel(ctx)
 	defer cancelRequest()
 	raw, err := json.Marshal(input)

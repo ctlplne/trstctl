@@ -23,6 +23,7 @@ import (
 // Replaying it must recover one exact, revocable inventory row without asking
 // the operator to reissue the certificate or claiming its old key custody.
 func TestLegacyManagedCALeafRebuildsExactInventoryFromRetainedV2Event(t *testing.T) {
+	requireUnstagedServedAdmission(t, "appends a retained event whose issuer signature does not verify, to show a rebuild refuses it; staged admission refuses that append when its projection fails, and the test is about a rebuild meeting such an event already in the log")
 	h := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()})
 	registerServedTenant(t, h, "Legacy managed CA inventory fixture")
 	operator := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "legacy-ca-operator", []string{

@@ -824,7 +824,8 @@ func TestARefusedHostReportFailsTheJobInsteadOfReofferingIt(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("no delivery receipt records the refused lifecycle transition for identity %s: %v", identityID, err)
 	}
-	if receiptStatus != "failed" || !strings.Contains(receiptDetail, "ownership") || !strings.Contains(receiptDetail, strconv.FormatInt(agentJobRow(h.tenant, job.JobID), 10)) {
+	// The detail names the job by the ID the tenant sees everywhere else (C0543).
+	if receiptStatus != "failed" || !strings.Contains(receiptDetail, "ownership") || !strings.Contains(receiptDetail, strconv.FormatInt(agentWireJobID(h.tenant, agentJobRow(h.tenant, job.JobID)), 10)) {
 		t.Fatalf("refusal receipt = %s/%s %q; want failed with the cause and the job id", receiptStatus, receiptReason, receiptDetail)
 	}
 }

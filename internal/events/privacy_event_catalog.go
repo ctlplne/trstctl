@@ -738,6 +738,32 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/severity", opaque), catalogPrivacyRule("/expiry_unknown", opaque),
 			catalogPrivacyRule("/truncated_leaves", opaque)),
 	})
+	// C0543: these types name their outbox row by reference from the version
+	// below; the field set, and so the policy and shape, repeat the base version.
+	for _, derived := range []struct {
+		eventType     string
+		version, base int
+	}{
+		{"endpoint.containment.requested", 3, 2},
+		{"endpoint.purge.requested", 2, DefaultSchemaVersion},
+		{"connector.takedown.requested", 2, DefaultSchemaVersion},
+		{"secret.sync.receiver_settled", 2, DefaultSchemaVersion},
+	} {
+		found := false
+		for _, base := range catalog {
+			if base.EventType == derived.eventType && base.SchemaVersion == derived.base {
+				catalog = append(catalog, productionPrivacyEventPolicy{
+					ProductionPrivacyEventSchema: ProductionPrivacyEventSchema{EventType: derived.eventType, SchemaVersion: derived.version},
+					Policy:                       base.Policy,
+				})
+				found = true
+				break
+			}
+		}
+		if !found {
+			panic(fmt.Sprintf("events: no base policy for %s v%d", derived.eventType, derived.base))
+		}
+	}
 	sort.Slice(catalog, func(i, j int) bool {
 		if catalog[i].EventType == catalog[j].EventType {
 			return catalog[i].SchemaVersion < catalog[j].SchemaVersion

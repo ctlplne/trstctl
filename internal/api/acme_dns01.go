@@ -629,6 +629,19 @@ func (a *API) dns01ProviderCatalog() []ACMEDNS01ProviderCatalogItem {
 	out := make([]ACMEDNS01ProviderCatalogItem, 0, len(servedDNS01ProviderCatalog)+len(a.acmeDNS01Providers))
 	out = append(out, servedDNS01ProviderCatalog...)
 	out = append(out, a.acmeDNS01Providers...)
+	// The document types these lists as non-nullable arrays; a provider that
+	// takes no secret fields answers [], never null.
+	for i := range out {
+		if out[i].CredentialReferenceFields == nil {
+			out[i].CredentialReferenceFields = []string{}
+		}
+		if out[i].SecretFields == nil {
+			out[i].SecretFields = []string{}
+		}
+		if out[i].Capabilities == nil {
+			out[i].Capabilities = []string{}
+		}
+	}
 	return out
 }
 

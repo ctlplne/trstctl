@@ -53,7 +53,7 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 			r.ID = uuid.NewString()
 		}
 		payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-			ID: r.ID, OutboxID: r.OutboxID, IdentityID: r.IdentityID,
+			ID: r.ID, OutboxRef: projections.EventOutboxRefOf(tenantID, r.OutboxID), IdentityID: r.IdentityID,
 			Destination: DestinationConnectorRollback, Connector: r.Connector, Target: r.Target,
 			Fingerprint: r.Fingerprint, Status: r.Status, Attempts: attempt,
 			Reason: r.Reason, Detail: r.Detail, RollbackRef: r.RollbackRef,
@@ -62,7 +62,7 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 		if err != nil {
 			return err
 		}
-		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: payload})
+		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload})
 		if err != nil {
 			return err
 		}

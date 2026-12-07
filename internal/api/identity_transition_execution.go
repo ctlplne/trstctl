@@ -94,6 +94,14 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			}
 		}
 		gate = gateWithProfileApproval(gate, profileReq)
+	} else if state == orchestrator.StateDeployed && a.orch != nil {
+		// A deployment is judged against the profile the identity was issued
+		// under, read where issuance recorded it, not the served-path default.
+		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
+		if err != nil {
+			return 0, nil, err
+		}
+		gate = gateWithProfileApproval(gate, profileReq)
 	}
 	var issuanceBinding *store.OperationApprovalIssuanceBinding
 	if state == orchestrator.StateIssued {

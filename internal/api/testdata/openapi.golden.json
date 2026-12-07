@@ -8174,6 +8174,10 @@
         "properties": {
           "intent_digest": {
             "type": "string"
+          },
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8213,6 +8217,10 @@
           "request_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8801,7 +8809,15 @@
             "$ref": "#/components/schemas/AssuranceIssuance"
           },
           "owner": {
-            "$ref": "#/components/schemas/AssuranceOwner"
+            "description": "null when the certificate has no recorded owner",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssuranceOwner"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recorded_only": {
             "items": {
@@ -8822,7 +8838,15 @@
             "$ref": "#/components/schemas/AssuranceRenewals"
           },
           "revocation": {
-            "$ref": "#/components/schemas/AssuranceRevocation"
+            "description": "null while the certificate is not revoked",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AssuranceRevocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tenant_id": {
             "format": "uuid",
@@ -12046,6 +12070,15 @@
         "required": [
           "successor_id"
         ],
+        "type": "object"
+      },
+      "CACeremonyApprovalInput": {
+        "properties": {
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "CACeremonyCancelRequest": {
@@ -23077,7 +23110,8 @@
               "secret_store",
               "service_account",
               "ssh",
-              "ssh_trust"
+              "ssh_trust",
+              "weak_key_audit"
             ],
             "type": "string"
           },
@@ -23766,7 +23800,8 @@
               "secret_store",
               "service_account",
               "ssh",
-              "ssh_trust"
+              "ssh_trust",
+              "weak_key_audit"
             ],
             "type": "string"
           },
@@ -27155,6 +27190,10 @@
           "request_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -57819,6 +57858,10 @@
           "request_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "single_operator": {
+            "description": "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -81820,6 +81863,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CACeremonyApprovalInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -95602,6 +95654,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuanceDecisionInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

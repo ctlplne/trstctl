@@ -27,7 +27,7 @@ func (o *Orchestrator) RequestConnectorRollbackWithReceipt(
 		identityID = &value
 	}
 	var recorded store.ConnectorDeliveryReceipt
-	queued, err := o.requestConnectorRollback(ctx, tenantID, in, func(tx pgx.Tx, q ConnectorRollbackQueued, fresh bool) error {
+	queued, err := o.requestConnectorRollback(ctx, tenantID, in, func(ctx context.Context, tx pgx.Tx, q ConnectorRollbackQueued, fresh bool) error {
 		if !fresh {
 			// A repeat joins pending work. Do not reset its already-recorded result.
 			existing, err := o.store.GetConnectorDeliveryReceiptForOutboxTx(ctx, tx, tenantID, q.OutboxID)
@@ -40,7 +40,7 @@ func (o *Orchestrator) RequestConnectorRollbackWithReceipt(
 			}
 		}
 		payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-			ID: uuid.NewString(), OutboxID: &q.OutboxID, IdentityID: identityID,
+			ID: uuid.NewString(), OutboxRef: projections.EventOutboxRefPtr(tenantID, q.OutboxID), IdentityID: identityID,
 			Destination: DestinationConnectorRollback, Connector: strings.TrimSpace(in.Connector), Target: receipt.Target,
 			Fingerprint: strings.TrimSpace(in.SuccessorFingerprint), Status: "rollback_queued", Attempts: 1,
 			Reason: receipt.Reason, Detail: receipt.Detail, RollbackRef: receipt.RollbackRef,
@@ -49,7 +49,7 @@ func (o *Orchestrator) RequestConnectorRollbackWithReceipt(
 		if err != nil {
 			return err
 		}
-		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: payload})
+		ev, err := o.log.Append(ctx, events.Event{Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload})
 		if err != nil {
 			return err
 		}

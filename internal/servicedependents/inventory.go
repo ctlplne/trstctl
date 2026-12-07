@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
+	"regexp"
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/crypto"
@@ -43,7 +44,13 @@ type FamilyCoverage struct {
 	Family  string `json:"family"`
 	Status  string `json:"status"`
 	Failure string `json:"failure,omitempty"`
+	// Detail is the bounded specific reason behind Failure: fixed words and
+	// counts only, such as "invalid_task_path=2" (C0423). Never a task name.
+	Detail string `json:"detail,omitempty"`
 }
+
+var coverageDetailPattern = regexp.MustCompile(`^[a-z][a-z_]{0,31}=[0-9]{1,9}( [a-z][a-z_]{0,31}=[0-9]{1,9}){0,7}$`)
+
 type InventoryReport struct {
 	RunID         string                  `json:"run_id"`
 	BindingDigest string                  `json:"binding_digest"`
@@ -132,7 +139,7 @@ func (report InventoryReport) Validate(intent InventoryIntent) error {
 		}
 		switch coverage.Status {
 		case "complete":
-			if coverage.Failure != "" {
+			if coverage.Failure != "" || coverage.Detail != "" {
 				return errors.New("service dependents: completed family reports a failure")
 			}
 		case "unavailable":
@@ -143,6 +150,9 @@ func (report InventoryReport) Validate(intent InventoryIntent) error {
 			case "not_installed", "permission_denied", "unsupported_os", "native_read_failed", "cancelled", "limit_exceeded":
 			default:
 				return errors.New("service dependents: missing bounded coverage failure")
+			}
+			if coverage.Detail != "" && (len(coverage.Detail) > 256 || !coverageDetailPattern.MatchString(coverage.Detail)) {
+				return errors.New("service dependents: coverage detail is not bounded counts")
 			}
 		default:
 			return errors.New("service dependents: missing family completion state")

@@ -862,6 +862,10 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.guardedPatterns = make(map[string]bool)
 	for _, r := range a.routes() {
 		if !a.routeEnabled(r) {
+			// Deliberately hidden until its service is attached: a caller
+			// who is signed in and allowed to use the route is told which
+			// service is missing; everyone else still gets "no such resource".
+			mux.HandleFunc(r.method+" "+r.path, a.routeNotAttached(r))
 			continue
 		}
 		if r.perm != "" {

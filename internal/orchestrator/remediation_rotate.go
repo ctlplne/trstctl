@@ -103,7 +103,8 @@ func (o *Orchestrator) RecordRotatePlaybookRun(ctx context.Context, tenantID str
 		return store.RemediationPlaybookRun{}, err
 	}
 	next := events.Event{ID: rotateRunEventID(tenantID, r.ID, r.Status, r.Phase),
-		Type: projections.EventRemediationPlaybookRunRecorded, TenantID: tenantID, Data: payload}
+		Type: projections.EventRemediationPlaybookRunRecorded, TenantID: tenantID,
+		SchemaVersion: projections.RemediationPlaybookRunRefSchemaVersion, Data: payload}
 	var ev events.Event
 	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error

@@ -247,6 +247,10 @@ var (
 	// credentials, A239): the authorization server fixed the token's lifetime
 	// when it issued it, so only a new lease gets a new token.
 	ErrLeaseNotExtendable = errors.New("dynsecret: an access token can't be extended; issue a new lease for a new token")
+	// ErrNoProviders means the tenant has no dynamic-secret provider
+	// configured, so there is no lease lifecycle to run. It is a missing
+	// configuration, not a server fault.
+	ErrNoProviders = errors.New("dynsecret: no dynamic-secret provider is configured for this tenant")
 )
 
 // Lease is the durable record of a generated credential's lifecycle.

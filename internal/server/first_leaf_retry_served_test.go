@@ -98,6 +98,7 @@ func TestServedFirstLeafCanRequestOneAuditedRetry(t *testing.T) {
 }
 
 func TestServedFirstLeafRetryRefusesUnsafeRequestsAndNeverRefundsAnAttempt(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	// The second tenant below ends the one-tenant evaluation contract, so the
 	// shared platform CA needs an operator-owned namespace for the first (CR-042).
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {

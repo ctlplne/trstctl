@@ -121,6 +121,10 @@ func (a *API) takedownRogueCertificate(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "takedown needs the leaf fingerprint, the target id and a reason"))
 		return
 	}
+	if !validUUIDText(request.TargetID) {
+		a.writeError(w, errStatus(http.StatusBadRequest, "target_id must be the UUID of a deployment target; list them with GET /api/v1/connectors/targets"))
+		return
+	}
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		if a.orch == nil {

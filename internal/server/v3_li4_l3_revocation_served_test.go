@@ -389,6 +389,24 @@ func TestV3PendingOAuthRevocationIsStrandedByTenantKeyDomainMigration(t *testing
 		t.Fatalf("tenant A rotation-lane lease before the rotation: retained=%d err=%v", len(recordR.RevocationSealedCredential), err)
 	}
 	labelBefore, _ := seal.Domain(recordR.RevocationSealedCredential)
+	// Stopping the dispatcher returns when its loop ends, not when the sweeps it
+	// submitted to the bulkhead pools finish. The rotation refuses while any
+	// append of the tenant is in flight (store.ErrRestoreActivityUnresolved), and
+	// an append the stop cut off settles only through canonical replay, so wait
+	// for the tenant's activity to settle as an operator retrying would.
+	for settle := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var inFlight bool
+		if err := h.store.SystemPool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens
+			WHERE tenant_id=$1 AND phase='started')`, h.tenant).Scan(&inFlight); err != nil {
+			t.Fatal(err)
+		}
+		if !inFlight {
+			break
+		}
+		if time.Now().After(settle) {
+			t.Fatal("tenant A's in-flight activity never settled after the dispatcher stopped")
+		}
+	}
 	rotate := servedTenantSealRequest(t, h.srv, tokA, http.MethodPost, "/api/v1/platform/tenant-key-domain/rotate", "v3-li4-l3-rotate", nil)
 	if rotate.Code != http.StatusOK {
 		t.Fatalf("rotate tenant A = %d body=%s", rotate.Code, rotate.Body.String())

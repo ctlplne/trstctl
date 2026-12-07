@@ -4446,6 +4446,11 @@ func applyCAEnv(getenv func(string) string, ca *CA) {
 	setString(getenv, "TRSTCTL_CA_PUBLIC_CERT_FILE", &ca.PublicCertFile)
 	setString(getenv, "TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL", &ca.HierarchyRevocationBaseURL)
 	setString(getenv, "TRSTCTL_CA_GOVERNANCE_MODE", &ca.GovernanceMode)
+	// The regulated-mode startup message names these three variables, so they
+	// must do what it says.
+	setBool(getenv, "TRSTCTL_CA_POLICY_ENABLED", &ca.Policy.Enabled)
+	setBool(getenv, "TRSTCTL_CA_POLICY_REQUIRE_APPROVAL", &ca.Policy.RequireApproval)
+	setString(getenv, "TRSTCTL_CA_DEFAULT_PROFILE", &ca.DefaultProfile)
 	setBool(getenv, "TRSTCTL_CA_REQUIRE_FIPS", &ca.RequireFIPS)
 	setInt(getenv, "TRSTCTL_CA_CEREMONY_MIN_APPROVALS", &ca.CeremonyMinApprovals)
 	setInt(getenv, "TRSTCTL_CA_ROLLOVER_DRAFT_BAND_MONTHS", &ca.RolloverDraftBandMonths)

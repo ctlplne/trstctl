@@ -179,7 +179,10 @@ func TestServedKubernetesTrustRolloutRecoversExactRetainedStarts(t *testing.T) {
 	priorID := appendStart("fixture-prior", prior, 1, true)
 	interrupted := fixture(prior.Name, canary, laterOnly)
 	interrupted.CABundlePEM = strings.TrimSpace(strings.ReplaceAll(interrupted.CABundlePEM, "\n", "\r\n")) + "\n"
-	interruptedID := appendStart("fixture-interrupted", interrupted, 1, false)
+	var interruptedID string
+	h.unstagedAdmissionWindow(t, "retains a legacy v1 start whose projection never ran, the crash window between an acknowledged append and its projection; staged admission would project it with the append", func() {
+		interruptedID = appendStart("fixture-interrupted", interrupted, 1, false)
+	})
 	seedKubernetesPosture(t, h, projections.KubernetesControllerPostureReported{
 		ReportID: uuid.NewString(), AgentID: uuid.NewString(), ClusterID: canary, ReconcileIntervalSeconds: 30,
 		CertificateSigning: projections.KubernetesPostureSection{Complete: true, Resources: []projections.KubernetesPostureResource{}},

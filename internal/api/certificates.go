@@ -37,7 +37,7 @@ type certificateResponse struct {
 	KubernetesProvenance []store.KubernetesCertificateProvenance `json:"kubernetes_provenance,omitempty"`
 
 	TenantID                string     `json:"tenant_id"`
-	OwnerID                 *string    `json:"owner_id"`
+	OwnerID                 *string    `json:"owner_id,omitempty"`
 	Subject                 string     `json:"subject"`
 	SANs                    []string   `json:"sans"`
 	Issuer                  string     `json:"issuer"`

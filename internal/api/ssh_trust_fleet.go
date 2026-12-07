@@ -144,7 +144,7 @@ func (a *API) startSSHTrustFleet(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "SSH trust fleet execution is not configured")
 		}
 		result, err := a.sshTrustFleet.StartSSHTrustFleet(ctx, tenantID, subject, input)
-		return http.StatusAccepted, result, sshTrustFleetAPIError(err)
+		return http.StatusAccepted, shownSSHTrustFleetRollout(tenantID, result), sshTrustFleetAPIError(err)
 	})
 }
 
@@ -168,7 +168,7 @@ func (a *API) getSSHTrustFleetRollout(w http.ResponseWriter, r *http.Request) {
 		a.writeSSHTrustFleetError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, result)
+	a.writeJSON(w, http.StatusOK, shownSSHTrustFleetRollout(tenantID, result))
 }
 
 func (a *API) listSSHTrustFleetRollouts(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +202,11 @@ func (a *API) listSSHTrustFleetRollouts(w http.ResponseWriter, r *http.Request) 
 		a.writeSSHTrustFleetError(w, err)
 		return
 	}
-	out := SSHTrustFleetList{Items: rows}
+	shown := make([]store.SSHTrustFleetRollout, len(rows))
+	for i, row := range rows {
+		shown[i] = shownSSHTrustFleetRollout(tenantID, row)
+	}
+	out := SSHTrustFleetList{Items: shown}
 	if len(rows) == limit {
 		last := rows[len(rows)-1]
 		out.NextCursor = encodeApprovalRequestCursor(ApprovalRequestRecord{ID: last.ID, CreatedAt: last.CreatedAt.UTC().Format(time.RFC3339Nano)})

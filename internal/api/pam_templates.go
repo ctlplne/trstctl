@@ -270,7 +270,7 @@ func (a *API) setPAMEmergencyResponders(w http.ResponseWriter, r *http.Request) 
 		for _, subject := range body.Subjects {
 			if !body.SingleOperator && authz.SameEmergencyPrincipal(principal.Subject, subject) {
 				w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.recordReason(r, principal, authz.AccessApprove, "responder-list author cannot name themselves"))
-				return 0, nil, errStatus(http.StatusForbidden, "you cannot name yourself as an emergency responder")
+				return 0, nil, errStatus(http.StatusForbidden, "you cannot name yourself as an emergency responder"+a.singleOperatorHint(ctx, tenantID))
 			}
 		}
 		var subjects []string
@@ -412,6 +412,9 @@ func (a *API) reviewPAMEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusNotFound, "emergency grant not found")
 		}
 		if err != nil {
+			if !body.SingleOperator && errors.Is(err, ErrPAMRejected) && strings.Contains(err.Error(), "cannot review their own") {
+				return 0, nil, errStatus(http.StatusForbidden, "the responder cannot review their own emergency access"+a.singleOperatorHint(ctx, tenantID))
+			}
 			return 0, nil, err
 		}
 		return http.StatusOK, grant, nil

@@ -122,6 +122,15 @@ type restoreActivityLease struct {
 }
 
 type restoreActivityTokenContextKey struct{}
+
+// projectionPrestartContextKey carries one ingress start's companion: the
+// command-apply projection token of the same event, committed in the same
+// transaction as the ingress start instead of in a second one after it.
+type projectionPrestartContextKey struct{}
+type projectionPrestart struct {
+	eventID, operationID string
+	started, consumed    bool
+}
 type restoreIngressEventTypeContextKey struct{}
 type restoreIngressTenantScopeContextKey struct{}
 type restoreActivityToken struct {
@@ -408,6 +417,15 @@ func (s *Store) WithRestoreEventIngress(ctx context.Context, tenantID, eventID, 
 	// exclusive rewrap must not wait on a token whose writer is waiting on it.
 	return s.withRestoreActivitySession(ctx, func(session context.Context, lease *restoreActivityLease) error {
 		return s.withRewrapEventIngress(session, tenantID, eventType, func(locked context.Context) error {
+			// Both starts must be durable before the publication callback runs.
+			// When this append runs under a bound key-state owner and its event
+			// has no projection token yet, that token is committed together
+			// with the ingress start: one transaction, one liveness probe, one
+			// COMMIT, both rows or neither. Anything else (no owner, a token
+			// already open for this event, an owner this store cannot use)
+			// keeps the separate start the projection wrapper performs.
+			locked = context.WithValue(locked, projectionPrestartContextKey{},
+				s.projectionPrestartFor(locked, lease, activityTenant, eventID))
 			return s.withRestoreActivityOnLease(locked, lease, activityTenant, uuid.NewString(),
 				"ingress", "event-append", eventID, func(ingress context.Context) error {
 					ingress = context.WithValue(ingress, restoreIngressEventTypeContextKey{}, eventType)
@@ -436,7 +454,14 @@ func (s *Store) withOwnerCommandProjectionActivity(ctx context.Context, lease *r
 		owner.projectionActivities = make(map[string]string)
 	}
 	operationID, exists := owner.projectionActivities[eventID]
-	if !exists {
+	if pre, ok := ctx.Value(projectionPrestartContextKey{}).(*projectionPrestart); ok && pre != nil &&
+		pre.started && !pre.consumed && pre.eventID == eventID && !exists {
+		// The ingress start already committed this event's projection token.
+		// It is this call's own token, so a proven no-effect still settles it.
+		pre.consumed = true
+		operationID = pre.operationID
+		owner.projectionActivities[eventID] = operationID
+	} else if !exists {
 		operationID = uuid.NewString()
 		lease.mu.Lock()
 		err := s.withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID,
@@ -459,7 +484,12 @@ func (s *Store) withOwnerCommandProjectionActivity(ctx context.Context, lease *r
 			"projection", "command-apply", eventID, true)
 		lease.mu.Unlock()
 		if settleErr != nil {
-			return fmt.Errorf("store: settle proven no-publication command projection: %w", settleErr)
+			// The callback proved no effect, and that proof belongs to the ingress
+			// start too, so keep the classification; only this projection settle
+			// is outstanding. Retry that exact settle in the background.
+			s.retryTokenSettle(tenantID, operationID, "projection", "command-apply", eventID)
+			return RestoreActivityNoEffect(fmt.Errorf("store: settle proven no-publication command projection: %w: %w",
+				settleErr, noEffect.cause))
 		}
 		owner.mu.Lock()
 		delete(owner.projectionActivities, eventID)
@@ -812,6 +842,24 @@ func (s *Store) withRestoreActivitySession(ctx context.Context,
 	return fn(context.WithValue(ctx, restoreActivityContextKey{}, lease), lease)
 }
 
+// projectionPrestartFor decides whether this ingress start also starts the
+// event's command-apply projection token. It never starts anything itself.
+func (s *Store) projectionPrestartFor(ctx context.Context, lease *restoreActivityLease,
+	tenantID, eventID string,
+) *projectionPrestart {
+	owner, ok := ctx.Value(keyStateOwnerContextKey{}).(*keyStateOwner)
+	if !ok || owner == nil || owner.store != s || owner.tenantID != tenantID ||
+		lease == nil || lease.origin != s || eventID == "" {
+		return nil
+	}
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if _, exists := owner.projectionActivities[eventID]; exists {
+		return nil
+	}
+	return &projectionPrestart{eventID: eventID, operationID: uuid.NewString()}
+}
+
 func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreActivityLease,
 	tenantID, operationID, kind, lane, eventID string,
 	fn func(context.Context) error,
@@ -824,10 +872,19 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		lease.mu.Unlock()
 		return ErrRestoreAdmissionLost
 	}
-	err := s.withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, kind, lane, eventID, false)
+	var companions []restoreTokenRow
+	pre, _ := ctx.Value(projectionPrestartContextKey{}).(*projectionPrestart)
+	if pre != nil && kind == "ingress" && lane == "event-append" && pre.eventID == eventID && !pre.started {
+		companions = append(companions, restoreTokenRow{operationID: pre.operationID,
+			kind: "projection", lane: "command-apply"})
+	}
+	err := s.withRestoreActivityTokenTx(ctx, lease.conn, tenantID, operationID, kind, lane, eventID, false, companions...)
 	lease.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	if len(companions) > 0 {
+		pre.started = true
 	}
 	token := &restoreActivityToken{origin: s, lease: lease, tenantID: tenantID,
 		operationID: operationID, kind: kind, lane: lane, eventID: eventID}
@@ -851,6 +908,9 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 		return ErrRestoreAdmissionLost
 	}
 	if err := s.withRestoreActivityTokenTx(settleCtx, lease.conn, tenantID, operationID, kind, lane, eventID, true); err != nil {
+		// The outcome is proven; only recording it failed. Retry the exact
+		// settle so the start cannot block a restore or key rotation forever.
+		s.retryTokenSettle(tenantID, operationID, kind, lane, eventID)
 		return errors.Join(callbackErr, err)
 	}
 	if noEffect != nil {
@@ -862,8 +922,55 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 	return nil
 }
 
+// settleRetrySlots bounds the background settle retries a process runs at once.
+var settleRetrySlots = make(chan struct{}, 32)
+
+const (
+	settleRetryWindow  = time.Minute
+	settleRetryMaxWait = 4 * time.Second
+)
+
+// retryTokenSettle keeps retrying one exact token's terminal settle after the
+// outcome was proven but recording it failed (a deadline on a busy datastore, a
+// lost pooled connection). Only the operation that owns the token calls it, so
+// it is safe on every replica: the update names the exact operation and only
+// moves 'started' to 'terminal', which never admits anything new. A zero-row
+// answer means an earlier attempt committed after its deadline. If the window
+// ends the token stays started and a restore keeps refusing, as designed.
+func (s *Store) retryTokenSettle(tenantID, operationID, kind, lane, eventID string) {
+	if s == nil || s.restorePool == nil {
+		return
+	}
+	select {
+	case settleRetrySlots <- struct{}{}:
+	default:
+		return // at the bound: the token stays started and fails closed
+	}
+	go func() {
+		defer func() { <-settleRetrySlots }()
+		deadline := time.Now().Add(settleRetryWindow)
+		for wait := 100 * time.Millisecond; time.Now().Before(deadline); wait = min(wait*2, settleRetryMaxWait) {
+			time.Sleep(wait)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			conn, err := s.restorePool.Acquire(ctx)
+			if err == nil {
+				err = s.withRestoreActivityTokenTx(ctx, conn, tenantID, operationID, kind, lane, eventID, true)
+				conn.Release()
+			}
+			cancel()
+			if err == nil || errors.Is(err, ErrRestoreActivityUnresolved) {
+				return
+			}
+		}
+	}()
+}
+
+// restoreTokenRow is a further start committed in the same transaction as a
+// token start: same tenant and event, its own operation, kind and lane.
+type restoreTokenRow struct{ operationID, kind, lane string }
+
 func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
-	tenantID, operationID, kind, lane, eventID string, terminal bool,
+	tenantID, operationID, kind, lane, eventID string, terminal bool, companions ...restoreTokenRow,
 ) error {
 	// BEGIN, the shared commit lock and the statements that follow travel as one
 	// batch on a pooled session, in the order they always ran. COMMIT is sent
@@ -918,6 +1025,11 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 		batch.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
 			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
 			tenantID, operationID, kind, lane, eventID)
+		for _, extra := range companions {
+			batch.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
+			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
+				tenantID, extra.operationID, extra.kind, extra.lane, eventID)
+		}
 		var present bool
 		results := tx.SendBatch(ctx, batch)
 		err := func() error {
@@ -934,6 +1046,9 @@ func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Co
 		}
 		if err == nil {
 			if _, err = results.Exec(); err == nil {
+				_, err = results.Exec()
+			}
+			for i := 0; err == nil && i < len(companions); i++ {
 				_, err = results.Exec()
 			}
 			if err != nil {

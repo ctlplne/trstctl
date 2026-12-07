@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 var ErrIssuanceRetryUnavailable = errors.New("store: first issuance is not eligible for retry")
@@ -45,10 +46,13 @@ type FirstIssuanceRetryCommand struct {
 // consumes it by incrementing the ORIGINAL row's cumulative counter. Rebuilding
 // this event cannot refund that attempt or change the receiver's command key.
 type FirstIssuanceRetryReceipt struct {
-	EventID               string    `json:"event_id"`
-	IdentityID            string    `json:"identity_id"`
-	RequestKey            string    `json:"request_key"`
-	OutboxID              int64     `json:"outbox_id"`
+	EventID    string `json:"event_id"`
+	IdentityID string `json:"identity_id"`
+	RequestKey string `json:"request_key"`
+	// OutboxRef is the tenant's keyed reference for the original outbox row
+	// (C0543), or the raw row ID in events written before. Resolve it with
+	// tenantview.DecodeRef; the read model keeps the row ID.
+	OutboxRef             int64     `json:"outbox_id"`
 	OriginalPayloadSHA256 string    `json:"original_payload_sha256"`
 	Attempts              int       `json:"attempts"`
 	ProofKind             string    `json:"proof_kind"`
@@ -99,7 +103,8 @@ func (s *Store) FirstIssuanceRetryCommandTx(ctx context.Context, tx pgx.Tx, tena
 // retained command. Failed rows that have since consumed the grant, active
 // leases, completed work, and retained-history rows already pruned are untouched.
 func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.Tx, tenantID string, receipt FirstIssuanceRetryReceipt) error {
-	if receipt.EventID == "" || receipt.IdentityID == "" || receipt.RequestKey == "" || receipt.OutboxID <= 0 || receipt.Attempts < 1 || receipt.Attempts >= 2147483647 ||
+	outboxRow, rowOK := tenantview.DecodeRef(tenantID, tenantview.OutboxID, receipt.OutboxRef)
+	if receipt.EventID == "" || receipt.IdentityID == "" || receipt.RequestKey == "" || !rowOK || receipt.Attempts < 1 || receipt.Attempts >= 2147483647 ||
 		len(receipt.OriginalPayloadSHA256) != 64 || receipt.ProofKind == "" || receipt.RequestedAt.IsZero() {
 		return fmt.Errorf("store: invalid first-issuance retry receipt")
 	}
@@ -110,7 +115,7 @@ func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.T
 	}
 	var payload []byte
 	err := tx.QueryRow(ctx, `SELECT payload FROM outbox WHERE tenant_id=$1 AND id=$2
-		AND idempotency_key=$3 AND destination='ca.issue' FOR UPDATE`, tenantID, receipt.OutboxID, "transition:"+receipt.RequestKey).Scan(&payload)
+		AND idempotency_key=$3 AND destination='ca.issue' FOR UPDATE`, tenantID, outboxRow, "transition:"+receipt.RequestKey).Scan(&payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -128,6 +133,6 @@ func (s *Store) ApplyFirstIssuanceRetryRequestedTx(ctx context.Context, tx pgx.T
 		return ErrIdempotencyConflict
 	}
 	_, err = tx.Exec(ctx, `UPDATE outbox SET status='pending',next_attempt_at=$4,worker_id=NULL,lease_until=NULL,retry_attempt_limit=$3+1
-		WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='failed'`, tenantID, receipt.OutboxID, receipt.Attempts, receipt.RequestedAt)
+		WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='failed'`, tenantID, outboxRow, receipt.Attempts, receipt.RequestedAt)
 	return err
 }

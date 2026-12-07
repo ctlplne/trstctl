@@ -63,6 +63,7 @@ func startCARevokeCeremony(t *testing.T, h *servedHarness, token, authorityID, r
 // replay of the log reproduces it, and the authority's certificate is revoked
 // on its managed parent's published CRL.
 func TestServedCAAuthorityRevokeStopsIssuanceAndRevokesItAtItsParent(t *testing.T) {
+	requireUnstagedServedAdmission(t, "ends by hand-resetting the authority row and replaying the log into it; under staged admission the event's applied receipt makes that replay a recognized no-op, so the rebuild being asserted needs the unstaged window")
 	ctx := context.Background()
 	h := newOperatingServedHarness(t, config.Protocols{})
 	operator := seedServedAPIToken(t, ctx, h.store, h.tenant, "ca-revoke-operator", []string{"issuers:write", "issuers:read", "certs:issue", "identities:write"})

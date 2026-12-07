@@ -218,6 +218,12 @@ func proveDependentCursorProjectionGap(t *testing.T, h *roleHarness, step servic
 	case <-time.After(5 * time.Second):
 		t.Fatal("owned cursor row lock unavailable")
 	}
+	// The worker appends the cursor advance and then waits at its projection on
+	// the held row lock: the retained-but-unprojected window. Staged admission
+	// would hold the append itself behind the same lock and retain nothing, so
+	// only this worker call runs unstaged; the recovery after it is staged.
+	closeWindow := h.openUnstagedAdmissionWindow(t, "holds the cursor advance's projection after its append to assert the retained-but-unprojected window; staged admission blocks the append behind the same row lock")
+	defer closeWindow()
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	workerDone := make(chan error, 1)
@@ -247,6 +253,7 @@ func proveDependentCursorProjectionGap(t *testing.T, h *roleHarness, step servic
 	case <-time.After(5 * time.Second):
 		t.Fatal("cursor projection did not honor cancellation")
 	}
+	closeWindow()
 	close(release)
 	released = true
 	<-lockDone

@@ -14,7 +14,7 @@ isolated:
             - --keystore=/data/signer/keys
             - --kms-provider=pkcs11
             - --kms-key-ref=trstctl-signer-keystore
-            - --kms-wrap-command=/usr/local/bin/trstctl-kms-wrap
+            - --kms-wrap-command=/usr/local/bin/trstctl-signer kms-wrap
             - --kms-timeout=10s
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
         command:
@@ -76,7 +76,7 @@ sidecar:
             - --keystore=/data/signer/keys
             - --kms-provider=pkcs11
             - --kms-key-ref=trstctl-signer-keystore
-            - --kms-wrap-command=/usr/local/bin/trstctl-kms-wrap
+            - --kms-wrap-command=/usr/local/bin/trstctl-signer kms-wrap
             - --kms-timeout=10s
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
         command:

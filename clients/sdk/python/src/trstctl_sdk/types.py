@@ -2140,6 +2140,7 @@ ApprovalDecisionInput = TypedDict(
     'ApprovalDecisionInput',
     {
         'intent_digest': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -2159,6 +2160,7 @@ ApprovalRequest = TypedDict(
         'action': str,
         'intent_digest': str,
         'request_id': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -2361,10 +2363,10 @@ AssuranceRecord = TypedDict(
         'generated_at': str,
         'independently_observed': list[str],
         'issuance': dict[str, Any],
-        'owner': dict[str, Any],
+        'owner': Any,
         'recorded_only': list[str],
         'renewals': dict[str, Any],
-        'revocation': dict[str, Any],
+        'revocation': Any,
         'tenant_id': str,
         'truncated': list[str],
         'verifications': list[dict[str, Any]],
@@ -3426,6 +3428,14 @@ CAAuthorityRotationRequest = TypedDict(
     {
         'reason': str,
         'successor_id': str,
+    },
+    total=False,
+)
+
+CACeremonyApprovalInput = TypedDict(
+    'CACeremonyApprovalInput',
+    {
+        'single_operator': bool,
     },
     total=False,
 )
@@ -7600,6 +7610,7 @@ EphemeralApprovalRequest = TypedDict(
         'action': str,
         'intent_digest': str,
         'request_id': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -16943,6 +16954,7 @@ SecretApprovalRequest = TypedDict(
         'action': str,
         'intent_digest': str,
         'request_id': str,
+        'single_operator': bool,
     },
     total=False,
 )

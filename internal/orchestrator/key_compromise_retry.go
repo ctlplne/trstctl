@@ -71,12 +71,20 @@ func decodeKeyCompromiseEffectRetry(ev events.Event, tenantID, sourceEventID str
 	effect KeyCompromiseEffect, attempt int) (projections.KeyCompromiseEffectRetried, error) {
 	var value projections.KeyCompromiseEffectRetried
 	if ev.TenantID != tenantID || ev.Type != projections.EventKeyCompromiseEffectRetried ||
-		ev.SchemaVersion != 1 || json.Unmarshal(ev.Data, &value) != nil ||
+		(ev.SchemaVersion != 1 && ev.SchemaVersion != projections.KeyCompromiseEffectRetriedRefSchemaVersion) ||
+		json.Unmarshal(ev.Data, &value) != nil ||
 		projections.ValidateKeyCompromiseEffectRetried(value) != nil ||
+		!outboxRowOfRetry(tenantID, ev, value) ||
 		value.SourceEventID != sourceEventID || value.Effect != string(effect) || value.Attempt != attempt {
 		return projections.KeyCompromiseEffectRetried{}, fmt.Errorf("%w: retained key-compromise retry does not match its command", store.ErrIdempotencyConflict)
 	}
 	return value, nil
+}
+
+// outboxRowOfRetry applies the strict shape rule for the retry event's version.
+func outboxRowOfRetry(tenantID string, ev events.Event, value projections.KeyCompromiseEffectRetried) bool {
+	_, ok := value.OutboxRow(tenantID, ev.SchemaVersion)
+	return ok
 }
 
 // expectedKeyCompromiseHostOutboxID is the outbox row the retained host receipt
@@ -88,12 +96,20 @@ func (o *Orchestrator) expectedKeyCompromiseHostOutboxID(ctx context.Context, te
 		return 0, err
 	}
 	if n == 0 {
-		return c.OutboxID, nil
+		row, ok := c.outboxRow(tenantID)
+		if !ok {
+			return 0, fmt.Errorf("%w: retained containment names no outbox row", store.ErrIdempotencyConflict)
+		}
+		return row, nil
 	}
 	if latest.ReceiptID != c.ReceiptID || latest.IdentityID != c.IdentityID {
 		return 0, fmt.Errorf("%w: retained host retry names a different receipt", store.ErrIdempotencyConflict)
 	}
-	return latest.OutboxID, nil
+	row, ok := projections.OutboxRowID(tenantID, latest.OutboxRef) // shape checked at decode
+	if !ok {
+		return 0, fmt.Errorf("%w: retained host retry names no outbox row", store.ErrIdempotencyConflict)
+	}
+	return row, nil
 }
 
 // RetryKeyCompromiseEffect re-queues one failed effect of a retained compound
@@ -147,7 +163,8 @@ func (o *Orchestrator) retryKeyCompromiseHost(ctx context.Context, tenantID, ide
 	c := retained.CompromiseContainment
 	// A replay after the retried job was queued returns the same queued state:
 	// the exact agent still owns that job and must report before another retry.
-	if n > 0 && host.OutboxID != nil && *host.OutboxID == latest.OutboxID && host.Status == "containment_queued" {
+	latestRow, _ := projections.OutboxRowID(tenantID, latest.OutboxRef) // shape checked at decode
+	if n > 0 && host.OutboxID != nil && *host.OutboxID == latestRow && host.Status == "containment_queued" {
 		return nil
 	}
 	switch host.Status {
@@ -178,7 +195,10 @@ func (o *Orchestrator) retryKeyCompromiseHost(ctx context.Context, tenantID, ide
 			if err != nil {
 				return err
 			}
-			reservedID = value.OutboxID
+			var ok bool
+			if reservedID, ok = projections.OutboxRowID(tenantID, value.OutboxRef); !ok {
+				return fmt.Errorf("%w: retained retry names no outbox row", store.ErrIdempotencyConflict)
+			}
 		}
 		if _, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
 			ReservedID: reservedID, TenantID: tenantID,
@@ -201,7 +221,7 @@ func (o *Orchestrator) retryKeyCompromiseHost(ctx context.Context, tenantID, ide
 			value := projections.KeyCompromiseEffectRetried{
 				SourceEventID: source.ID, IdentityID: identityID, RequestKey: key,
 				Effect: projections.KeyCompromiseEffectHost, Attempt: attempt,
-				OutboxID: outboxID, ReceiptID: c.ReceiptID, RequestedBy: requestedBy,
+				OutboxRef: projections.EventOutboxRef(tenantID, outboxID), ReceiptID: c.ReceiptID, RequestedBy: requestedBy,
 			}
 			if err := projections.ValidateKeyCompromiseEffectRetried(value); err != nil {
 				return err
@@ -212,7 +232,7 @@ func (o *Orchestrator) retryKeyCompromiseHost(ctx context.Context, tenantID, ide
 			}
 			prior, err = o.log.Append(ctx, events.Event{
 				ID: eventID, TenantID: tenantID, Type: projections.EventKeyCompromiseEffectRetried,
-				SchemaVersion: 1, Data: data,
+				SchemaVersion: projections.KeyCompromiseEffectRetriedRefSchemaVersion, Data: data,
 			})
 			if err != nil {
 				return err
@@ -233,7 +253,8 @@ func (o *Orchestrator) retryKeyCompromiseCA(ctx context.Context, tenantID, ident
 	}
 	// A replay after the row was re-armed returns the same pending state: the
 	// CA dispatcher owns the command until it delivers or dead-letters again.
-	if n > 0 && latest.OutboxID == ca.ID && (ca.Status == "pending" || ca.Status == "processing") {
+	latestRow, _ := projections.OutboxRowID(tenantID, latest.OutboxRef) // shape checked at decode
+	if n > 0 && latestRow == ca.ID && (ca.Status == "pending" || ca.Status == "processing") {
 		return nil
 	}
 	if ca.Status != "failed" || ca.ID <= 0 {
@@ -255,7 +276,7 @@ func (o *Orchestrator) retryKeyCompromiseCA(ctx context.Context, tenantID, ident
 		value := projections.KeyCompromiseEffectRetried{
 			SourceEventID: source.ID, IdentityID: identityID, RequestKey: key,
 			Effect: projections.KeyCompromiseEffectCA, Attempt: attempt,
-			OutboxID: ca.ID, RequestedBy: requestedBy,
+			OutboxRef: projections.EventOutboxRef(tenantID, ca.ID), RequestedBy: requestedBy,
 		}
 		if err := projections.ValidateKeyCompromiseEffectRetried(value); err != nil {
 			return err
@@ -266,7 +287,7 @@ func (o *Orchestrator) retryKeyCompromiseCA(ctx context.Context, tenantID, ident
 		}
 		appended, err := o.log.Append(ctx, events.Event{
 			ID: eventID, TenantID: tenantID, Type: projections.EventKeyCompromiseEffectRetried,
-			SchemaVersion: 1, Data: data,
+			SchemaVersion: projections.KeyCompromiseEffectRetriedRefSchemaVersion, Data: data,
 		})
 		if err != nil {
 			return err

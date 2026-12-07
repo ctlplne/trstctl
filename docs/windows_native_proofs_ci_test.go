@@ -61,6 +61,7 @@ var windowsNativeProofMarkers = []string{
 	"A267_WINDOWS_AUTOMATION_OK",
 	"A267_WINDOWS_NATIVE_BUFFER_OK",
 	"A267_WINDOWS_TASK_OK",
+	"C0423_WINDOWS_TASK_CENSUS_OK",
 	"A267_WINDOWS_IIS_OK",
 	"--- PASS: TestTaskExecutionAbruptProcessExitDoesNotRepeatA267",
 	"A267_WINDOWS_INVENTORY_OK",
@@ -221,7 +222,9 @@ func checkWindowsProofStep(t *testing.T, jobID string, job windowsProofJob, i in
 	if job.Needs != nil {
 		t.Errorf("CR-150: job %s, which runs %s, needs %v; a failed or skipped need would skip the whole native proof job", jobID, proof, job.Needs)
 	}
-	if strings.TrimSpace(job.If) != "" {
+	// The only condition allowed is the release's gates-only call, which skips
+	// every job but the three load gates; the input is unset on every CI run.
+	if cond := strings.TrimSpace(job.If); cond != "" && cond != ciGatesOnlySkip {
 		t.Errorf("CR-150: job %s, which runs %s, has a job-level condition %q; a native proof job must run on every CI run", jobID, proof, job.If)
 	}
 	if job.ContinueOnError != nil || step.ContinueOnError != nil {

@@ -102,6 +102,25 @@ func TestWebCoverageShardRetainsFailureReport(t *testing.T) {
 	t.Fatal("web coverage shard report upload is missing")
 }
 
+// ciGatesOnlyAlways is the one allowed spelling of an always-running umbrella
+// condition besides a bare always(): the release workflow calls ci.yml with
+// release_gates_only, which skips every job except the three load gates, so the
+// umbrellas (whose lanes are all skipped by design in that call) skip too. In
+// every other event the input is unset and the umbrella still runs after a
+// failed or skipped lane.
+const ciGatesOnlyAlways = "${{ always() && !inputs.release_gates_only }}"
+
+// ciGatesOnlySkip is the job-level condition every ordinary ci.yml job carries so
+// the release's gates-only call skips it; it is true whenever the input is unset.
+const ciGatesOnlySkip = "${{ !inputs.release_gates_only }}"
+
+// ciRunsAlways reports whether an umbrella's `if:` keeps it running after a
+// failed lane: bare always(), or always() narrowed only by release_gates_only.
+func ciRunsAlways(ifExpr string) bool {
+	s := strings.TrimSpace(ifExpr)
+	return s == "always()" || s == ciGatesOnlyAlways
+}
+
 // ciUmbrellaGatesOnNeeds reports whether step fails unless every job the umbrella
 // needs succeeded: a failed, cancelled or skipped lane fails the required check.
 func ciUmbrellaGatesOnNeeds(step ciStep) bool {
@@ -249,7 +268,7 @@ func TestCIRunsEveryTestLaneAndGatesOnAll(t *testing.T) {
 	if !ok {
 		t.Fatalf("ci.yml has no %q job", ciUmbrellaCheck)
 	}
-	if strings.TrimSpace(umbrella.If) != "always()" {
+	if !ciRunsAlways(umbrella.If) {
 		t.Errorf("%s must run with if: always(), so a failed or skipped lane fails it instead of skipping it", ciUmbrellaCheck)
 	}
 	for _, lane := range []string{"go-test-packages", "go-test-server-build", "go-test-server", "go-test-extra"} {
@@ -366,7 +385,7 @@ func TestFuzzSmokeRunsInLanesThatCoverEveryTarget(t *testing.T) {
 		t.Errorf("Makefile FUZZ_CI_SHARDS must equal the %d fuzz lanes", shards)
 	}
 	if umbrella.Name != fuzzUmbrellaCheck || !slices.Contains(umbrella.Needs, "fuzz-shards") ||
-		strings.TrimSpace(umbrella.If) != "always()" || len(umbrella.Steps) == 0 || !ciUmbrellaGatesOnNeeds(umbrella.Steps[0]) {
+		!ciRunsAlways(umbrella.If) || len(umbrella.Steps) == 0 || !ciUmbrellaGatesOnNeeds(umbrella.Steps[0]) {
 		t.Errorf("%q must need fuzz-shards, always run, and fail unless every lane succeeded", fuzzUmbrellaCheck)
 	}
 	guards := 0

@@ -1353,6 +1353,10 @@ func (o *Orchestrator) emitDiscoveryDiagnosticEvent(ctx context.Context, next ev
 	var canonical events.Event
 	err = o.store.WithPrivacyHistoryProjection(fenced, next.TenantID, func(privacyCtx context.Context, tx pgx.Tx) error {
 		return o.log.WithHistoryRead(privacyCtx, func(readCtx context.Context) error {
+			// The append is bound to this transaction: the served log stages the
+			// diagnostic's projection here, not on a second session.
+			eventCtx, releaseEvent := o.store.BindTenantEventTx(readCtx, next.TenantID, tx)
+			defer releaseEvent()
 			found := false
 			var err error
 			if next.ID != "" {
@@ -1362,7 +1366,7 @@ func (o *Orchestrator) emitDiscoveryDiagnosticEvent(ctx context.Context, next ev
 				}
 			}
 			if !found {
-				canonical, err = o.log.Append(readCtx, next)
+				canonical, err = o.log.Append(eventCtx, next)
 				if err != nil {
 					return err
 				}
@@ -1530,7 +1534,10 @@ func (o *Orchestrator) emitPreparedExact(ctx context.Context, next events.Event)
 	if err != nil {
 		return events.Event{}, err
 	}
-	if ev.ID != next.ID || ev.Type != next.Type || ev.TenantID != next.TenantID || !bytes.Equal(ev.Data, next.Data) {
+	if ev.ID != next.ID || ev.Type != next.Type || ev.TenantID != next.TenantID ||
+		// A retained event written by an older replica names its outbox row by the
+		// raw ID; this replica names it by the tenant's reference. Same event (C0543).
+		!projections.SameOutboxEventBytes(next.TenantID, ev.Data, next.Data, "outbox_id") {
 		return events.Event{}, fmt.Errorf("%w: canonical discovery receipt event differs", store.ErrIdempotencyConflict)
 	}
 	return ev, nil

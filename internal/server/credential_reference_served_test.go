@@ -460,6 +460,7 @@ func TestServedLegacyScheduleControlCacheKeepsIdentityWithoutReference(t *testin
 }
 
 func TestProjectionRestoresLegacyStaticJobWithoutCopyingReference(t *testing.T) {
+	requireUnstagedServedAdmission(t, "deletes a legacy job's outbox row and applies the same event again to rebuild it; under staged admission the applied receipt makes the second apply a recognized no-op")
 	const oldRef = "unlimited/fixture-predecessor"
 	ctx := t.Context()
 	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil))
@@ -1168,6 +1169,9 @@ func TestServedImportedCredentialNeedsCompletePublicReferenceProof(t *testing.T)
 func TestServedSchedulerChecksLegacySuccessorEvenWithNoPredecessor(t *testing.T) {
 	for _, mode := range []string{"prepared", "queue-replay", "unstarted", "wrong-revision"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "wrong-revision" {
+				requireUnstagedServedAdmission(t, "appends the terminal run event straight to the log and then edits the claimed command's tick revision; staged admission projects that event with the append and completes the command, so the claimed-but-unprojected window being asserted would not exist")
+			}
 			const role = "fixture/hosted"
 			const marker = "unlimited/fixture-unproved-successor"
 			const key = "fixture-resume-scheduler"

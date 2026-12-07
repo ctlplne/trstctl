@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -41,18 +40,31 @@ type endpointContainmentRequestedV2 struct {
 	Reason              string `json:"reason"`
 	RequestedBy         string `json:"requested_by"`
 	IdempotencyKey      string `json:"idempotency_key"`
-	OutboxID            int64  `json:"outbox_id"`
-	ReceiptID           string `json:"receipt_id"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543),
+	// or the raw row ID in events written before. Resolve with outboxRow.
+	OutboxRef int64  `json:"outbox_id"`
+	ReceiptID string `json:"receipt_id"`
 }
 
-func newEndpointContainmentRequestedV2(req EndpointContainmentRequest,
+// outboxRow is the raw outbox row ID the event names, whichever shape it has.
+func (v endpointContainmentRequestedV2) outboxRowAt(tenantID string, schemaVersion int) (int64, bool) {
+	return projections.OutboxRowAt(tenantID, EventEndpointContainmentRequested, schemaVersion, v.OutboxRef)
+}
+
+// outboxRow is the raw outbox row ID the event names under either shape. Use
+// outboxRowAt where the event's envelope version is at hand.
+func (v endpointContainmentRequestedV2) outboxRow(tenantID string) (int64, bool) {
+	return projections.OutboxRowID(tenantID, v.OutboxRef)
+}
+
+func newEndpointContainmentRequestedV2(tenantID string, req EndpointContainmentRequest,
 	outboxID int64, receiptID string) endpointContainmentRequestedV2 {
 	return endpointContainmentRequestedV2{
 		TargetID: req.TargetID, TargetRevision: req.TargetRevision,
 		IdentityID: req.IdentityID, ExpectedFingerprint: req.ExpectedFingerprint,
 		RequiredAgentID: req.RequiredAgentID, Connector: req.Connector, Target: req.Target,
 		Reason: req.Reason, RequestedBy: req.RequestedBy, IdempotencyKey: req.IdempotencyKey,
-		OutboxID: outboxID, ReceiptID: receiptID,
+		OutboxRef: projections.EventOutboxRef(tenantID, outboxID), ReceiptID: receiptID,
 	}
 }
 
@@ -178,22 +190,25 @@ func (o *Orchestrator) RequestEndpointContainment(ctx context.Context, tenantID 
 		var reservedID int64
 		if found {
 			if retained.TenantID != tenantID || retained.Type != EventEndpointContainmentRequested ||
-				retained.SchemaVersion != endpointContainmentRequestSchemaVersion {
+				!requestSchemaVersionOK(retained.SchemaVersion, endpointContainmentRequestSchemaVersion, projections.EndpointContainmentRequestedRefSchemaVersion) {
 				return fmt.Errorf("%w: containment request event identity differs", store.ErrIdempotencyConflict)
 			}
 			var prior endpointContainmentRequestedV2
 			if err := json.Unmarshal(retained.Data, &prior); err != nil {
 				return err
 			}
-			candidate := newEndpointContainmentRequestedV2(req, prior.OutboxID, receiptID)
+			priorRow, rowOK := prior.outboxRowAt(tenantID, retained.SchemaVersion)
+			candidate := newEndpointContainmentRequestedV2(tenantID, req, priorRow, receiptID)
 			candidateBody, err := json.Marshal(candidate)
 			if err != nil {
 				return err
 			}
-			if prior.OutboxID <= 0 || !bytes.Equal(candidateBody, retained.Data) {
+			// The retained event may be in either shape (an older replica
+			// wrote the raw row ID); both are the same request.
+			if !rowOK || !projections.SameOutboxEventBytes(tenantID, candidateBody, retained.Data, "outbox_id") {
 				return fmt.Errorf("%w: containment request differs from retained event", store.ErrIdempotencyConflict)
 			}
-			reservedID = prior.OutboxID
+			reservedID = priorRow
 		}
 		inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
 			ReservedID: reservedID,
@@ -218,7 +233,7 @@ func (o *Orchestrator) RequestEndpointContainment(ctx context.Context, tenantID 
 		if reservedID != 0 && outboxID != reservedID {
 			return fmt.Errorf("%w: containment outbox id differs from retained event", store.ErrIdempotencyConflict)
 		}
-		requested := newEndpointContainmentRequestedV2(req, outboxID, receiptID)
+		requested := newEndpointContainmentRequestedV2(tenantID, req, outboxID, receiptID)
 		requestBody, err := json.Marshal(requested)
 		if err != nil {
 			return err
@@ -226,7 +241,7 @@ func (o *Orchestrator) RequestEndpointContainment(ctx context.Context, tenantID 
 		if !found {
 			retained, err = o.log.Append(ctx, events.Event{
 				ID: requestID, Type: EventEndpointContainmentRequested,
-				SchemaVersion: endpointContainmentRequestSchemaVersion,
+				SchemaVersion: projections.EndpointContainmentRequestedRefSchemaVersion,
 				TenantID:      tenantID, Data: requestBody,
 			})
 			if err != nil {
@@ -234,8 +249,8 @@ func (o *Orchestrator) RequestEndpointContainment(ctx context.Context, tenantID 
 			}
 			if retained.ID != requestID || retained.TenantID != tenantID ||
 				retained.Type != EventEndpointContainmentRequested ||
-				retained.SchemaVersion != endpointContainmentRequestSchemaVersion ||
-				!bytes.Equal(retained.Data, requestBody) {
+				!requestSchemaVersionOK(retained.SchemaVersion, endpointContainmentRequestSchemaVersion, projections.EndpointContainmentRequestedRefSchemaVersion) ||
+				!projections.SameOutboxEventBytes(tenantID, retained.Data, requestBody, "outbox_id") {
 				return fmt.Errorf("%w: appended containment request differs", store.ErrIdempotencyConflict)
 			}
 		}
@@ -250,9 +265,13 @@ func (o *Orchestrator) RequestEndpointContainment(ctx context.Context, tenantID 
 
 func (o *Orchestrator) recordQueuedContainmentReceiptTx(ctx context.Context, tx pgx.Tx,
 	tenantID string, requested endpointContainmentRequestedV2, retry bool) (store.ConnectorDeliveryReceipt, error) {
-	identityID, outboxID := requested.IdentityID, requested.OutboxID
+	identityID := requested.IdentityID
+	outboxID, rowOK := requested.outboxRow(tenantID)
+	if !rowOK {
+		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: containment request names no outbox row", store.ErrIdempotencyConflict)
+	}
 	receiptPayload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-		ID: requested.ReceiptID, OutboxID: &outboxID, IdentityID: &identityID,
+		ID: requested.ReceiptID, OutboxRef: projections.EventOutboxRefPtr(tenantID, outboxID), IdentityID: &identityID,
 		Destination: DestinationEndpointContainment, Connector: requested.Connector,
 		Target: requested.Target, Fingerprint: requested.ExpectedFingerprint,
 		Status: "containment_queued", Attempts: 0,
@@ -276,13 +295,14 @@ func (o *Orchestrator) recordQueuedContainmentReceiptTx(ctx context.Context, tx 
 	}
 	if !retry {
 		ev, err = o.log.Append(ctx, events.Event{ID: receiptEventID,
-			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: receiptPayload})
+			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID,
+			SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: receiptPayload})
 		if err != nil {
 			return store.ConnectorDeliveryReceipt{}, err
 		}
 	}
-	if ev.ID != receiptEventID || ev.TenantID != tenantID || ev.SchemaVersion != events.DefaultSchemaVersion ||
-		ev.Type != projections.EventConnectorDeliveryRecorded || !bytes.Equal(ev.Data, receiptPayload) {
+	if ev.ID != receiptEventID || ev.TenantID != tenantID || !deliveryReceiptSchemaVersionOK(ev.SchemaVersion) ||
+		ev.Type != projections.EventConnectorDeliveryRecorded || !projections.SameOutboxEventBytes(tenantID, ev.Data, receiptPayload, "outbox_id") {
 		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: queued containment receipt differs from retained event", store.ErrIdempotencyConflict)
 	}
 	if err := o.proj.ApplyTx(ctx, tx, ev); err != nil {

@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/editionseam"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 const (
@@ -181,10 +182,37 @@ func progressHandler(a *api.API, svc Service) http.HandlerFunc {
 			writeProgressProblem(w, http.StatusNotFound, "PQC migration run not found")
 			return
 		}
+		resp = shownProgress(tenantID, resp)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// shownProgress returns the progress with each agent-signed readback's job ID
+// in the tenant's own form (C0543, M0067): the row ID counts every tenant's
+// jobs. The readbacks are copied; the projection keeps the row ID. The signed
+// receipt statement already names the same tenant-facing ID.
+func shownProgress(tenantID string, resp RunProgressResponse) RunProgressResponse {
+	if len(resp.Findings) == 0 {
+		return resp
+	}
+	findings := make([]FindingProgress, len(resp.Findings))
+	copy(findings, resp.Findings)
+	for i := range findings {
+		if h := findings[i].HostReadback; h != nil {
+			shown := *h
+			shown.JobID = tenantview.MaskID(tenantID, tenantview.OutboxID, shown.JobID)
+			findings[i].HostReadback = &shown
+		}
+		if c := findings[i].CertificateReadback; c != nil {
+			shown := *c
+			shown.JobID = tenantview.MaskID(tenantID, tenantview.OutboxID, shown.JobID)
+			findings[i].CertificateReadback = &shown
+		}
+	}
+	resp.Findings = findings
+	return resp
 }
 
 func writeProgressProblem(w http.ResponseWriter, status int, detail string) {

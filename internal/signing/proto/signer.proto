@@ -436,6 +436,13 @@ message GatedDestroyRequest {
   bytes approvals = 11;
   bytes audit_chain_head = 12;
   bytes context = 13;
+  // tenant_position is the per-tenant ordinal of the frozen event prefix (the
+  // number of the tenant's own retained events it covers). It replaces
+  // ledger_position (field 5, a deployment stream position) for new requests:
+  // exactly one of the two is non-zero. A signer that predates this field sees
+  // field 5 = 0 and refuses the request, so a new-format request never runs
+  // against an old signer.
+  uint64 tenant_position = 14;
 }
 
 message GatedDestroyResponse {

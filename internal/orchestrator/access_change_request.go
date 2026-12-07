@@ -238,7 +238,7 @@ func normalizeAccessChangeDecision(ctx context.Context, req store.AccessChangeRe
 			return projections.AccessChangeRequestDecided{}, fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
 		}
 	} else if approver == req.RequesterSubject {
-		return projections.AccessChangeRequestDecided{}, store.ErrAccessChangeActorUnauthorized
+		return projections.AccessChangeRequestDecided{}, store.ErrApprovalSelfDecision
 	}
 	reason := trimBounded(in.Reason, 500)
 	if decision == "denied" && reason == "" {

@@ -4,7 +4,7 @@
 // multichecker that makes the architectural non-negotiables un-violable and is
 // wired CI-blocking through `make lint`.
 //
-// It bundles eleven analyzers, each implemented and tested in its own subpackage:
+// It bundles twelve analyzers, each implemented and tested in its own subpackage:
 //
 //   - cryptoboundary (AN-3): crypto/* may be imported only inside internal/crypto.
 //   - tenantfilter   (AN-1): repository SQL queries must filter on tenant_id.
@@ -17,6 +17,7 @@
 //   - tlsverify      (SEC-CWE-295): InsecureSkipVerify may be set only in internal/crypto/tlsprobe (the discovery prober), the mtls loopback liveness probe, and _test.go files.
 //   - tlsdistrust    (CR-071): credentialed raw TLS clients use trust's hardened constructors; HTTP TLS overrides use netsec.AdoptTLSConfig; read-only tlsprobe is excepted.
 //   - upsertarbiter (OPP-C01): an ON CONFLICT upsert into a table with a second unique index must serialize or retry on unique_violation.
+//   - txappend      (STAGED-APPEND): an event append under an open SQL transaction must use the context store.WithTenantEvent bound, so the served log's staged projection runs in that transaction instead of waiting on its locks from a second session.
 //
 // As built by multichecker, the binary runs standalone over the module
 //

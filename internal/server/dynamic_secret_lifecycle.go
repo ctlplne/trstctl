@@ -68,7 +68,7 @@ func newDurableDynamicSecretLifecycle(tenantID string, providers []dynsecret.Pro
 		}
 	}
 	if len(registry) == 0 {
-		return nil, errors.New("server: durable dynamic-secret lifecycle has no tenant providers")
+		return nil, fmt.Errorf("server: durable dynamic-secret lifecycle has no tenant providers: %w", dynsecret.ErrNoProviders)
 	}
 	var access tenantseal.Access
 	if len(tenantCrypto) > 0 {

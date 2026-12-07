@@ -177,7 +177,7 @@ func (a *API) projectCapability(item featureparity.Item, principal authz.Princip
 		ReleaseBlocking: contract.ReleaseBlocking,
 		Edition:         contract.Edition,
 		DependencyState: "none",
-		Dependencies:    append([]string(nil), contract.Dependencies...),
+		Dependencies:    append([]string{}, contract.Dependencies...),
 		Stages:          sanitizedCapabilityStages(contract.Stages),
 		Actions: capabilityViewActions{
 			Allowed:     []string{},

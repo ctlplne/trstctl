@@ -56,7 +56,7 @@ func TestTerminalIdentityWorkCancellationSurvivesReplay(t *testing.T) {
 		t.Fatal("renewal parent missing")
 	}
 	runID := uuid.NewString()
-	body, err := json.Marshal(projections.LifecycleRotationRecorded{ID: runID, IdentityID: id, OutboxID: &parent.ID, Status: "running", Trigger: "scheduler", IdempotencyKey: parent.IdempotencyKey})
+	body, err := json.Marshal(projections.LifecycleRotationRecorded{ID: runID, IdentityID: id, OutboxRef: &parent.ID, Status: "running", Trigger: "scheduler", IdempotencyKey: parent.IdempotencyKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestTerminalIdentityWorkCancellationSurvivesReplay(t *testing.T) {
 	// Reports already in flight can enter the event log after the stop. They
 	// remain audit evidence without reopening a canceled run or its queue.
 	for _, status := range []string{"running", "failed"} {
-		observation := projections.LifecycleRotationRecorded{ID: runID, IdentityID: id, OutboxID: &parent.ID, Status: status, Trigger: "scheduler", IdempotencyKey: parent.IdempotencyKey}
+		observation := projections.LifecycleRotationRecorded{ID: runID, IdentityID: id, OutboxRef: &parent.ID, Status: status, Trigger: "scheduler", IdempotencyKey: parent.IdempotencyKey}
 		if status == "failed" {
 			observation.Error = "late executor failure"
 		}

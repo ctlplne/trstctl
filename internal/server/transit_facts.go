@@ -49,18 +49,23 @@ func (r transitFactRecorder) Record(ctx context.Context, tenantID string, fact t
 		if ev.TenantID != tenantID || ev.Type != fact.EventType() {
 			return fmt.Errorf("event %s is not this tenant's %s fact", fact.ID, fact.EventType())
 		}
-	} else {
-		data, err := json.Marshal(projections.TransitKeyFact{Key: fact.Key, Kind: string(fact.Kind), Version: fact.Version})
-		if err != nil {
-			return err
-		}
-		ev, err = r.log.Append(ctx, events.Event{
-			ID: fact.ID, Type: fact.EventType(), TenantID: tenantID,
-			SchemaVersion: transit.FactSchemaVersion, Data: data,
+		// The log holds the fact and the read model does not (the caller
+		// asked because Recorded did not list it). Its first projection left
+		// an applied receipt, so the ordinary apply would do nothing.
+		return r.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			return r.projector.ReapplyRetainedTransitKeyFactTx(ctx, tx, ev)
 		})
-		if err != nil {
-			return fmt.Errorf("append the fact: %w", err)
-		}
+	}
+	data, err := json.Marshal(projections.TransitKeyFact{Key: fact.Key, Kind: string(fact.Kind), Version: fact.Version})
+	if err != nil {
+		return err
+	}
+	ev, err = r.log.Append(ctx, events.Event{
+		ID: fact.ID, Type: fact.EventType(), TenantID: tenantID,
+		SchemaVersion: transit.FactSchemaVersion, Data: data,
+	})
+	if err != nil {
+		return fmt.Errorf("append the fact: %w", err)
 	}
 	return r.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return r.projector.ApplyTx(ctx, tx, ev)

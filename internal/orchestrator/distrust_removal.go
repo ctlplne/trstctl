@@ -3,7 +3,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -198,7 +197,7 @@ func (o *Orchestrator) RequestDistrustedRootRemoval(ctx context.Context, tenantI
 func (o *Orchestrator) recordQueuedDistrustRemovalReceiptTx(ctx context.Context, tx pgx.Tx, tenantID, receiptID string,
 	outboxID int64, target DistrustedRootTarget, detail, idempotencyKey string, retry bool) (store.ConnectorDeliveryReceipt, error) {
 	payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-		ID: receiptID, OutboxID: &outboxID, Destination: relay.KindTrustDistribute,
+		ID: receiptID, OutboxRef: projections.EventOutboxRefPtr(tenantID, outboxID), Destination: relay.KindTrustDistribute,
 		Connector: DistrustRemovalConnector, Target: target.Host + ":" + target.AnchorPath,
 		Fingerprint: target.Fingerprint, Status: servedstatus.ConnectorTrustAnchorRemovalQueued,
 		Reason:         "distrusted root removal queued for " + target.DistrustEntry,
@@ -218,12 +217,16 @@ func (o *Orchestrator) recordQueuedDistrustRemovalReceiptTx(ctx context.Context,
 	}
 	if !found {
 		if ev, err = o.log.Append(ctx, events.Event{ID: eventID,
-			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID, Data: payload}); err != nil {
+			Type: projections.EventConnectorDeliveryRecorded, TenantID: tenantID,
+			SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload}); err != nil {
 			return store.ConnectorDeliveryReceipt{}, err
 		}
 	}
-	if ev.ID != eventID || ev.TenantID != tenantID || ev.SchemaVersion != events.DefaultSchemaVersion ||
-		ev.Type != projections.EventConnectorDeliveryRecorded || !bytes.Equal(ev.Data, payload) {
+	// A receipt retained before C0543 is version 1 (raw outbox row); a new one
+	// carries the tenant's reference at ConnectorDeliveryRefSchemaVersion.
+	if ev.ID != eventID || ev.TenantID != tenantID ||
+		(ev.SchemaVersion != events.DefaultSchemaVersion && ev.SchemaVersion != projections.ConnectorDeliveryRefSchemaVersion) ||
+		ev.Type != projections.EventConnectorDeliveryRecorded || !projections.SameOutboxEventBytes(tenantID, ev.Data, payload, "outbox_id") {
 		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("%w: queued removal receipt differs from the retained event", store.ErrIdempotencyConflict)
 	}
 	if err := o.proj.ApplyTx(ctx, tx, ev); err != nil {

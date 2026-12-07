@@ -66,7 +66,10 @@ func (h *caHierarchyService) RekeyAuthority(ctx context.Context, tenantID, caID 
 	var rekeySigner *signing.RemoteSigner
 	var signerCreated bool
 	eventAppended := false
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// WithTenantEvent binds the append to this transaction: the served log stages
+	// the event's projection in the producer's tenant transaction, and a staged
+	// apply on a second session would wait on the predecessor row lock held here.
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		predecessor, err = h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
 		if err != nil {

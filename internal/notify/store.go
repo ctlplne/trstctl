@@ -418,7 +418,7 @@ func (l *StoreDeliveryReceiptLedger) RecordNotificationDelivery(ctx context.Cont
 	payload, err := json.Marshal(projections.NotificationDeliveryRecorded{
 		ID: rec.ID, Destination: rec.Destination,
 		NotificationKeyDigest: rec.NotificationKeyDigest, PayloadDigest: rec.PayloadDigest,
-		Channel: rec.Channel, OutboxID: rec.OutboxID, Attempts: rec.Attempts,
+		Channel: rec.Channel, OutboxRef: projections.EventOutboxRefOf(rec.TenantID, rec.OutboxID), Attempts: rec.Attempts,
 		DeliveredAt: rec.DeliveredAt, RoutingSource: rec.RoutingSource,
 		RoutingPolicyID: rec.RoutingPolicyID, RoutingPolicyScope: rec.RoutingPolicyScope,
 		RoutingPolicyDigest: rec.RoutingPolicyDigest,
@@ -426,10 +426,9 @@ func (l *StoreDeliveryReceiptLedger) RecordNotificationDelivery(ctx context.Cont
 	if err != nil {
 		return err
 	}
-	version := 1
-	if rec.RoutingSource != "" {
-		version = projections.NotificationDeliveryRoutingSchemaVersion
-	}
+	// Version 3 names the outbox row by reference and allows, but does not
+	// require, routing evidence (C0543).
+	version := projections.NotificationDeliveryRefSchemaVersion
 	ev, err := l.log.Append(ctx, events.Event{
 		ID:   "notification.delivery.recorded:" + strings.TrimPrefix(rec.ID, "notification.delivery:"),
 		Type: projections.EventNotificationDeliveryRecorded, TenantID: rec.TenantID,

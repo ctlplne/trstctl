@@ -185,8 +185,9 @@ or outbox waves.
   create a container and measure `docker export | wc -c` so retained layers do
   not inflate the result on a particular Docker builder.
 - **Contents:** `trstctl`, `trstctl-signer`, `trstctl-agent`,
-  `trstctl-operator`, and `trstctl-kms-wrap` (the signer's KMS wrap adapter),
-  with the embedded web UI. In single-node mode the
+  and `trstctl-operator`, with the embedded web UI (the signer's KMS wrap adapter
+  is `trstctl-signer kms-wrap`, the signer running its own executable again as a
+  separate child process). In single-node mode the
   control plane supervises the signer as a child process (AN-4); shipping both in
   one image keeps that boundary intact.
 - **Reproducible:** built with `CGO_ENABLED=0`, `-trimpath`, `-buildid=`, and
@@ -227,14 +228,14 @@ cosign verify ghcr.io/ctlplne/trstctl@sha256:<release-image-digest> \
 Every image trusts exactly Mozilla's current websites roots. A build stage
 takes the pinned, checksum-verified Alpine `ca-certificates-bundle-20261020`
 package, removes everything in the shipped distrust list
-(`internal/crypto/trust/distrust.json`) with `trstctl-trustbundle filter`, and
+(`internal/crypto/trust/distrust.json`) with `trustbundle filter` (`internal/trustbundlecmd/trustbundle`, a build-time program that is not shipped), and
 installs the result as `/etc/ssl/certs/ca-certificates.crt`, the only trust file
 in the image (the Debian-based HSM images do not install Debian's
 `ca-certificates`, which would link every root as its own file beside the
 bundle). The list covers roots absent from Mozilla's websites trust list, including
 six removed since the pinned Alpine package was published, plus incident
-exclusions for intermediates and their cross-signs. `trstctl-trustbundle list`
-prints it; `trstctl-trustbundle probe host...` performs handshakes with the
+exclusions for intermediates and their cross-signs. `trstctl-cli trust-bundle list`
+prints it; `trstctl-cli trust-bundle probe host...` performs handshakes with the
 image's roots and reports the chain and any distrusted certificate on it. A
 root Mozilla drops is a distrust-file entry the same day; the pinned bundle
 moves when Alpine ships a new one.
@@ -247,7 +248,7 @@ and the distrust list. A root Mozilla does not trust for websites, anything on
 the distrust list, or an image that redirects the store with `SSL_CERT_FILE`
 (other than the shipped bundle path) or `SSL_CERT_DIR` fails the audit and
 names the image and the root; a Mozilla root an image lacks is a warning.
-`trstctl-trustbundle audit -root <exported fs> -mozilla <list>` is the step
+`trstctl-cli trust-bundle audit -root <exported fs> -mozilla <list>` is the step
 behind it. The audit runs daily (`.github/workflows/trust-audit.yml`), as a
 release gate (a step of the `release-evidence` job in `release.yml`, which every
 publishing job needs), at every batch close that touches `deploy/` or the

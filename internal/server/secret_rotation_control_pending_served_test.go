@@ -18,6 +18,7 @@ import (
 )
 
 func TestServedSecretRotationDueClaimRefusesUnprojectedPauseOrRetire(t *testing.T) {
+	requireUnstagedServedAdmission(t, "appends the control event straight to the log to leave it retained but unprojected; staged admission projects it with the append")
 	for _, tc := range []struct {
 		action    string
 		eventType string

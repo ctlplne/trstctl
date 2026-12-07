@@ -13,6 +13,8 @@
 package tenantview
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"sync"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -121,4 +123,50 @@ func UnmaskID(tenantID, kind string, masked int64) (int64, bool) {
 		return 0, false
 	}
 	return int64(n), true // #nosec G115 -- n is below 2^52 (CWE-190)
+}
+
+// A cursor handed to a tenant is the masked number plus a short keyed tag over
+// the tenant, the endpoint and that number. The mask alone is a permutation, so
+// any value "opens" to some number; the tag is what lets a cursor minted for
+// another tenant or another endpoint be refused instead of read as a guess.
+const cursorTagBytes = 12
+
+func cursorKind(endpoint string) string { return "cursor:" + endpoint }
+
+func cursorTag(tenantID, endpoint string, masked uint64) []byte {
+	var body [8]byte
+	binary.BigEndian.PutUint64(body[:], masked)
+	data := append([]byte("trstctl.tenantview.cursor.v1\x00"+endpoint+"\x00"+tenantID+"\x00"), body[:]...)
+	return crypto.HMACSHA256(key(), data)[:cursorTagBytes]
+}
+
+// SealCursor returns the opaque cursor a tenant is shown for a deployment-wide
+// position n on one endpoint. Zero stays "" (no cursor).
+func SealCursor(tenantID, endpoint string, n uint64) string {
+	if n == 0 {
+		return ""
+	}
+	masked := Mask(tenantID, cursorKind(endpoint), n)
+	raw := make([]byte, 8, 8+cursorTagBytes)
+	binary.BigEndian.PutUint64(raw, masked)
+	raw = append(raw, cursorTag(tenantID, endpoint, masked)...)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// OpenCursor returns the position a cursor stands for. ok is false for a value
+// that was not minted by SealCursor for this tenant and endpoint.
+func OpenCursor(tenantID, endpoint, cursor string) (uint64, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || len(raw) != 8+cursorTagBytes {
+		return 0, false
+	}
+	masked := binary.BigEndian.Uint64(raw[:8])
+	if !crypto.ConstantTimeEqual(raw[8:], cursorTag(tenantID, endpoint, masked)) {
+		return 0, false
+	}
+	n, ok := Unmask(tenantID, cursorKind(endpoint), masked)
+	if !ok || n == 0 {
+		return 0, false
+	}
+	return n, true
 }

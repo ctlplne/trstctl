@@ -11,7 +11,7 @@ SHELL := /usr/bin/env bash
 
 MODULE  := trstctl.com/trstctl
 BIN_DIR := bin
-CMDS    := trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority trstctl-kms-wrap
+CMDS    := trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority
 
 GO          ?= go
 CGO_ENABLED ?= 0
@@ -789,7 +789,7 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 		echo ">> remote Authenticode-sign trstctl-agent.exe"; \
 		scripts/ci/sign-windows-artifact-oidc.sh $(DIST_DIR)/trstctl-agent.exe && \
 		echo ">> verify trstctl-agent.exe signature" && \
-		osslsigncode verify -in $(DIST_DIR)/trstctl-agent.exe; \
+		scripts/ci/verify-windows-signature.sh $(DIST_DIR)/trstctl-agent.exe; \
 	else \
 		echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.exe unsigned"; \
 	fi
@@ -802,7 +802,7 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 			echo ">> remote Authenticode-sign trstctl-agent.msi"; \
 			scripts/ci/sign-windows-artifact-oidc.sh $(DIST_DIR)/trstctl-agent.msi && \
 			echo ">> verify trstctl-agent.msi signature" && \
-			osslsigncode verify -in $(DIST_DIR)/trstctl-agent.msi; \
+			scripts/ci/verify-windows-signature.sh $(DIST_DIR)/trstctl-agent.msi; \
 		else \
 			echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.msi unsigned"; \
 		fi; \
@@ -986,7 +986,7 @@ reproducible-check: ## Build shipped binaries and image layers twice; verify byt
 	@set -euo pipefail; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
-	reproducible_cmds="trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority trstctl-kms-wrap"; \
+	reproducible_cmds="trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority"; \
 	for cmd in $$reproducible_cmds; do \
 		a="$$tmp/$$cmd.a"; b="$$tmp/$$cmd.b"; \
 		echo ">> reproducible binary $$cmd"; \

@@ -23,6 +23,7 @@ import (
 )
 
 func TestServedExactCertificateRevocationReportsIndexCatchupAsRetryable(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h, owner, body := servedPublicBrokerRevocationFixture(t)
 	issued := servedBrokerIssue(t, h, owner, "revocation-index-catchup", body, http.StatusCreated)
 	for i := 0; i < 1030; i++ {
@@ -209,6 +210,7 @@ func TestServedExactCertificateRevocationRequiresScopeEvenWhenNothingMatches(t *
 }
 
 func TestServedExactCertificateRevocationRecoversAppendBeforePublicationTransaction(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h, owner, body := servedPublicBrokerRevocationFixture(t)
 	issued := servedBrokerIssue(t, h, owner, "revocation-transaction-fixture", body, http.StatusCreated)
 	certificate, err := h.store.GetCertificate(t.Context(), h.tenant, issued.CertificateID)

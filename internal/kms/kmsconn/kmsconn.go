@@ -3,8 +3,8 @@
 // Package kmsconn is what a process needs before it talks to a cloud KMS or an
 // HSM: endpoint validation, an egress-guarded HTTP client, and credential files
 // read into locked memory. The isolated signer's managed-key providers and
-// trstctl-kms-wrap, the signer's key-store wrap adapter, build their provider
-// clients with it, so both enforce the same egress and credential rules.
+// the signer's key-store wrap adapter (`trstctl-signer kms-wrap`) build their
+// provider clients with it, so both enforce the same egress and credential rules.
 package kmsconn
 
 import (

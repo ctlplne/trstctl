@@ -25,7 +25,7 @@ if [ -z "$mozilla" ]; then
   curl -fsSL --retry 3 -o "$mozilla" 'https://ccadb.my.salesforce-sites.com/mozilla/IncludedRootsPEMTxt?TrustBitsInclude=Websites'
 fi
 grep -q 'BEGIN CERTIFICATE' "$mozilla" || { echo "trust-audit: the Mozilla list is empty" >&2; exit 1; }
-go build -o "$out/trstctl-trustbundle" ./cmd/trstctl-trustbundle
+go build -o "$out/trustbundle" ./internal/trustbundlecmd/trustbundle
 # The HSM images take their bases as arguments; build them on the digests the release pins.
 go_version="$(awk '/^toolchain / {sub(/^go/, "", $2); print $2}' go.mod)"
 go_key="GOLANG_$(echo "$go_version" | tr '.' '_')_BOOKWORM"
@@ -58,7 +58,7 @@ for spec in "${images[@]}"; do
   envargs=()
   while IFS= read -r kv; do [ -n "$kv" ] && envargs+=(-env "$kv"); done < <(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid" | grep -E '^SSL_CERT_(FILE|DIR)=' || true)
   docker rm -f "$cid" >/dev/null
-  if ! "$out/trstctl-trustbundle" audit -root "$fsdir" -mozilla "$mozilla" -label "$image" -report "$out/$name.json" "${envargs[@]+"${envargs[@]}"}"; then failed=1; fi
+  if ! "$out/trustbundle" audit -root "$fsdir" -mozilla "$mozilla" -label "$image" -report "$out/$name.json" "${envargs[@]+"${envargs[@]}"}"; then failed=1; fi
   rm -rf "$fsdir"
 done
 if [ "$failed" = 0 ]; then

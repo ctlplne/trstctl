@@ -12801,6 +12801,10 @@ export const messages = {
     defaultMessage: "Not in inventory",
     description: "Finding type label for a certificate observed outside inventory.",
   },
+  "discovery.sourceKind.weakKeyAudit": {
+    defaultMessage: "Weak key audit",
+    description: "Discovery source kind label for the built-in weak key audit source.",
+  },
   "certificates.rogue.typeWeakKey": {
     defaultMessage: "Weak key",
     description: "Finding type label for a weak certificate key algorithm.",

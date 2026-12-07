@@ -14717,6 +14717,8 @@ export interface components {
         };
         ApprovalDecisionInput: {
             intent_digest: string;
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         ApprovalDenialInput: {
             intent_digest: string;
@@ -14728,6 +14730,8 @@ export interface components {
             intent_digest: string;
             /** Format: uuid */
             request_id: string;
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         ApprovalRequestList: {
             items: components["schemas"]["PendingApprovalRequest"][];
@@ -14899,10 +14903,12 @@ export interface components {
             generated_at: string;
             independently_observed: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
             issuance: components["schemas"]["AssuranceIssuance"];
-            owner?: components["schemas"]["AssuranceOwner"];
+            /** @description null when the certificate has no recorded owner */
+            owner?: components["schemas"]["AssuranceOwner"] | null;
             recorded_only: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
             renewals: components["schemas"]["AssuranceRenewals"];
-            revocation?: components["schemas"]["AssuranceRevocation"];
+            /** @description null while the certificate is not revoked */
+            revocation?: components["schemas"]["AssuranceRevocation"] | null;
             /** Format: uuid */
             tenant_id: string;
             truncated: string[];
@@ -15799,6 +15805,10 @@ export interface components {
             reason?: string;
             /** Format: uuid */
             successor_id: string;
+        };
+        CACeremonyApprovalInput: {
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         CACeremonyCancelRequest: {
             reason: string;
@@ -18903,7 +18913,7 @@ export interface components {
             finding_count: number;
             findings_path: string;
             /** @enum {string} */
-            kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+            kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
             /** Format: date-time */
             last_discovery_at?: string;
             /** Format: date-time */
@@ -19087,7 +19097,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+            kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
             name: string;
             preparation_authorized?: boolean;
             /** Format: uuid */
@@ -20022,6 +20032,8 @@ export interface components {
             intent_digest: string;
             /** Format: uuid */
             request_id: string;
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         EphemeralCredential: {
             /** Format: uuid */
@@ -28416,6 +28428,8 @@ export interface components {
             intent_digest: string;
             /** Format: uuid */
             request_id: string;
+            /** @description The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance. */
+            single_operator?: boolean;
         };
         SecretCreateRequest: {
             name: string;
@@ -40990,7 +41004,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CACeremonyApprovalInput"];
+            };
+        };
         responses: {
             /** @description success */
             200: {
@@ -50270,7 +50288,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IssuanceDecisionInput"];
+            };
+        };
         responses: {
             /** @description success */
             200: {

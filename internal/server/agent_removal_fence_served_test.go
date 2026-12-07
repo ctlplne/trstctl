@@ -20,6 +20,7 @@ import (
 // A retained removal event must deny an already-open mTLS connection even if
 // the disposable agent's SQL read model cannot project yet.
 func TestServedAgentOffboardRetainedEventDeniesOpenChannel(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged offboard append; staged admission refuses the append when its projection fails")
 	if testing.Short() {
 		t.Skip("served agent fault needs PostgreSQL and embedded JetStream")
 	}
@@ -100,6 +101,7 @@ func TestServedAgentOffboardRetainedEventDeniesOpenChannel(t *testing.T) {
 }
 
 func TestServedAgentCertRevokeRetainedEventDeniesOpenChannel(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged revoke append; staged admission refuses the append when its projection fails")
 	if testing.Short() {
 		t.Skip("served agent fault needs PostgreSQL and embedded JetStream")
 	}

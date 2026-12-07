@@ -63,7 +63,9 @@ case "$profile" in
 		;;
 	release)
 		# A release waits for every check main requires, on its exact commit.
-		# Its load-sensitive gates run inside the release workflow itself.
+		# This is the proof that the full CI lanes are green for the tag: the
+		# release's own ci.yml call runs only the load-sensitive gates
+		# (release_gates_only), inside the release workflow itself.
 		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
 		;;
 	*)

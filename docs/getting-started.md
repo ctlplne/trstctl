@@ -155,6 +155,77 @@ blank stack also enables the agent mTLS gRPC channel for the wizard at
     See [Configuration](configuration.md#datastores) and
     [Supply chain](supply-chain.md).
 
+### Bare-binary first boot
+
+The bare `trstctl` binary cannot finish its very first start on its own. It
+creates the control plane's AGID verdict key, publishes only the public half, and
+stops with `AGID verdict key must be provisioned locally by the signer operator`.
+That is deliberate: the isolated signer accepts a verdict key only from a
+local operator step, never over its RPC. Compose performs that step with
+`scripts/ci/provision-compose-agid-verdict.sh`; on the bare binary you run the
+same one-time step yourself. This path is for **evaluation only**.
+
+```bash
+make build                              # binaries in ./bin; trstctl-signer must stay beside trstctl
+BIN="$PWD/bin"
+mkdir trstctl-eval && cd trstctl-eval   # all state is written under ./data
+
+# macOS and other non-Linux hosts only. The signer refuses to start there without
+# this development override (no process hardening, no locked memory): never use it
+# for anything but evaluation. On Linux, leave it out.
+export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
+
+"$BIN/trstctl"   # first boot: exports the public key, then stops with the message above
+
+# Review data/signer/keys/agid-control-plane/reachability-verdict-v1.pub, then
+# install it as the signer's trust floor (once per keystore).
+printf '{"kind":"reachability_key","key_id":"agentid-reach-verdict","public_key_pem":"%s"}\n' \
+  "$(awk '{printf "%s\\n", $0}' data/signer/keys/agid-control-plane/reachability-verdict-v1.pub)" \
+  > agid-binding.json
+"$BIN/trstctl-signer" --keystore data/signer/keys --agid-provision-trust=agid-binding.json \
+  --allow-insecure-dev-nonlinux   # non-Linux only; omit on Linux
+```
+
+With the built-in event store the first token must be created while the service
+is stopped. A lone evaluator needs `--scopes '*'`: the default scopes exclude
+`certs:issue`, so a default token cannot issue a certificate or approve its own
+request.
+
+```bash
+umask 077
+"$BIN/trstctl" token create --tenant 11111111-1111-4111-8111-111111111111 \
+  --subject first-operator --scopes '*' > api-token
+"$BIN/trstctl"    # serves https://localhost:8443; stop it with Ctrl-C or SIGTERM
+```
+
+In a second terminal, trust the certificate the server published and call it:
+
+```bash
+curl -fsS --cacert data/tls/internal-server.crt https://localhost:8443/healthz   # {"status":"ok"}
+export TRSTCTL_SERVER=https://localhost:8443 TRSTCTL_CA_FILE="$PWD/data/tls/internal-server.crt"
+export TRSTCTL_TOKEN="$(cat api-token)"
+```
+
+Then create the CSR, owner and identity and request issuance with the CLI exactly as
+in [Prefer the command line?](#prefer-the-command-line), using `$BIN/trstctl-cli`
+and this one token for every call. Skip `setup protocols activate`: the eval
+protocol profile exists only in the Compose stack, and the bare binary answers it
+with 404.
+
+If `ca.policy.require_approval` is on (`TRSTCTL_CA_POLICY_ENABLED=true` and
+`TRSTCTL_CA_POLICY_REQUIRE_APPROVAL=true`), the issue request is answered `403`
+with `identity_approval_required`, and an approval request is opened. That
+approval is bound to the request's `Idempotency-Key`: retrying with a **new** key
+opens a **new** approval, so repeat the request with the same key after approving.
+A lone operator approves with
+`POST /api/v1/approval-requests/{id}/approvals` carrying the `intent_digest` and
+`"single_operator": true` once single-operator mode is on (see
+[single-operator mode](features/policy-and-governance.md#single-operator-mode)).
+
+Stopping the server (Ctrl-C or SIGTERM) also stops the bundled PostgreSQL it
+started; a postmaster left behind by a crash is stopped on the next start of the
+same data directory.
+
 ## 2. Trust the certificate, then sign in
 
 Import `trstctl-eval-control-plane.crt` into the trust store used by your

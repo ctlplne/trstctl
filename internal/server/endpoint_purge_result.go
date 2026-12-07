@@ -62,9 +62,13 @@ func (a *agentService) recordEndpointPurgeResult(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-purge-result", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("endpoint-purge-result", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, IdentityID: queued.IdentityID,
 			Destination: queued.Destination, Connector: queued.Connector, Target: queued.Target,
@@ -138,14 +142,18 @@ func (a *agentService) recordEndpointPurgeFailure(ctx context.Context,
 		ReceiptSignature  string `json:"receipt_signature_base64"`
 		SignerFingerprint string `json:"signer_fingerprint"`
 		Agent             string `json:"agent"`
-	}{reason, req.JobID, req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
+	}{reason, agentWireJobID(info.TenantID, req.JobID), req.Attempt, base64.StdEncoding.EncodeToString(req.Signature),
 		info.FingerprintSHA256, info.CommonName})
 	if err != nil {
 		return err
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-purge-failure", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID,
-		evidenceID("endpoint-purge-failure", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		store.ConnectorDeliveryReceipt{
 			ID: queued.ID, OutboxID: queued.OutboxID, IdentityID: queued.IdentityID,
 			Destination: queued.Destination, Connector: queued.Connector, Target: queued.Target,

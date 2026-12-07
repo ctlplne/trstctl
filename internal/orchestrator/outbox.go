@@ -817,7 +817,13 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		if admission != "" {
 			attrs = append(attrs, "admission", admission)
 		}
-		logger.Warn("outbox delivery failed", attrs...)
+		if class == "notification_receiver_not_configured" {
+			// Nothing is broken: the tenant simply has no notification channel yet.
+			// The notice stays pending and delivers once one is configured.
+			logger.Info("outbox delivery waiting: no notification channel is configured", attrs...)
+		} else {
+			logger.Warn("outbox delivery failed", attrs...)
+		}
 		logger.Debug("outbox delivery error", "destination", claim.msg.Destination, "attempt", claim.attempts, "class", class)
 	}
 	destroyDeliveryError(deliverErr)

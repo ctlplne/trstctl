@@ -295,6 +295,22 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	if err != nil {
 		t.Fatalf("decode frozen retirement command: %v", err)
 	}
+	// C0543/M0067: the frozen position is the tenant's own event ordinal, and no
+	// deployment stream position is in the command bytes.
+	tenantEventsBefore := func(through uint64) uint64 {
+		t.Helper()
+		var n uint64
+		if err := h.log.ReplayTenantThrough(h.ctx, h.tenant, 1, through, func(events.Event) error { n++; return nil }); err != nil {
+			t.Fatalf("count tenant events: %v", err)
+		}
+		return n
+	}
+	if commandEvent.SchemaVersion != retirement.SchemaV2 || frozen.LedgerPosition != 0 ||
+		frozen.TenantPosition == 0 || frozen.TenantPosition != tenantEventsBefore(commandEvent.Sequence-1) ||
+		strings.Contains(string(commandEvent.Data), "ledger_position") {
+		t.Fatalf("retirement command is not in the tenant frame: schema=%d ledger=%d tenant=%d data=%s",
+			commandEvent.SchemaVersion, frozen.LedgerPosition, frozen.TenantPosition, commandEvent.Data)
+	}
 	if len(frozen.Approvals) != 1 || frozen.Approvals[0] != principal.Subject || frozen.KeyClass != retirement.KeyClass("") {
 		t.Fatalf("frozen authorization = class %q approvals=%v, want fixed CA class and authenticated caller", frozen.KeyClass, frozen.Approvals)
 	}
@@ -414,6 +430,17 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	if refused.DeliveryStatus != "delivered" || refused.DeliveryAttempts != 11 {
 		t.Fatalf("signer result did not close bounded retry: %+v", refused)
 	}
+	refusalArtifact, err := gate.DecodeRefusalArtifact([]byte(refused.RefusalRecord))
+	if err != nil {
+		t.Fatalf("decode served refusal: %v", err)
+	}
+	if refusalArtifact.Body.TenantPosition != frozen.TenantPosition || refusalArtifact.Body.LedgerPosition != 0 ||
+		strings.Contains(refused.RefusalRecord, "ledger_position") {
+		t.Fatalf("served refusal is not in the tenant frame: %s", refused.RefusalRecord)
+	}
+	if err := refusalArtifact.Verify(map[string]crypto.PublicKey{refusalArtifact.KeyID: {Algorithm: refusalArtifact.Algorithm, DER: refusalArtifact.PublicKeyDER}}); err != nil {
+		t.Fatalf("served tenant-frame refusal does not verify with public material: %v", err)
+	}
 	if _, err := h.signer.SignerForHandle(h.ctx, handle); err != nil {
 		t.Fatalf("signed refusal destroyed key: %v", err)
 	}
@@ -435,9 +462,32 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 		Reason: "late durable release receipt supersedes the frozen command head",
 	})
 	h.rebuildTenant(t)
+	// Another tenant's activity moves the deployment stream but not the
+	// position this tenant's next command freezes.
+	for i := 0; i < 7; i++ {
+		if _, err := h.log.Append(h.ctx, eventspec.Event{
+			ID: fmt.Sprintf("served-other-tenant-%02d", i), Type: "qa.unrelated.history",
+			TenantID: "88888888-8888-8888-8888-888888888888", SchemaVersion: 1, Data: []byte(`{}`),
+		}); err != nil {
+			t.Fatalf("append other tenant event: %v", err)
+		}
+	}
 	freshPending := post("served-retirement-success")
 	if bytes.Equal(stalePending, freshPending) {
 		t.Fatalf("dependency change did not freeze a newer retirement command: stale=%s fresh=%s", stalePending, freshPending)
+	}
+	var freshReceipt retirement.Receipt
+	if err := json.Unmarshal(freshPending, &freshReceipt); err != nil {
+		t.Fatal(err)
+	}
+	freshEvent, found, err := h.log.EventByID(h.ctx, freshReceipt.CommandEventID)
+	if err != nil || !found {
+		t.Fatalf("load fresh command: found=%v err=%v", found, err)
+	}
+	freshFrozen, err := retirement.DecodeRequested(freshEvent)
+	if err != nil || freshFrozen.TenantPosition != tenantEventsBefore(freshEvent.Sequence-1) {
+		t.Fatalf("fresh command position %d != this tenant's own event count %d (err %v)",
+			freshFrozen.TenantPosition, tenantEventsBefore(freshEvent.Sequence-1), err)
 	}
 	dispatch()
 	destroyed := get()
@@ -450,6 +500,11 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	}
 	if err := record.VerifyRecord(rec, crypto.PublicKey{Algorithm: rec.AttestationAlgorithm, DER: rec.AttestationPublicKeyDER}); err != nil {
 		t.Fatalf("offline VerifyRecord: %v", err)
+	}
+	if tp := rec.Commitment.Transparency; tp.CheckpointEpoch != freshFrozen.TenantPosition ||
+		!strings.HasPrefix(tp.LogID, "trstctl/vdec/signer-operation/v2/") {
+		t.Fatalf("destruction record checkpoint = %d log %q, want the tenant ordinal %d in the v2 log",
+			tp.CheckpointEpoch, tp.LogID, freshFrozen.TenantPosition)
 	}
 	if _, err := h.signer.SignerForHandle(h.ctx, handle); status.Code(err) != codes.NotFound {
 		t.Fatalf("destroyed signer handle lookup = %v", err)

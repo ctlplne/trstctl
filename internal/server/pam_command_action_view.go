@@ -11,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessionID string, limit int, cursor string) ([]api.PAMCommandAction, string, error) {
@@ -65,7 +67,8 @@ func (s *pamService) ListPAMCommandActions(ctx context.Context, tenantID, sessio
 		if effective == "pending" && r.ReviewExpiresAt != nil && !s.clock().Before(*r.ReviewExpiresAt) {
 			effective = "review_deadline_elapsed"
 		}
-		items = append(items, api.PAMCommandAction{Decision: r.Decision, SourceEventID: r.SourceEventID, ApprovalRequestID: r.ApprovalRequestID, ApprovalIntentDigest: r.ApprovalIntentDigest, EffectiveStatus: effective})
+		// C0543: the job is shown by the tenant's own form of its row ID.
+		items = append(items, api.PAMCommandAction{Decision: shownPAMDecision(tenantID, r.Decision), SourceEventID: r.SourceEventID, ApprovalRequestID: r.ApprovalRequestID, ApprovalIntentDigest: r.ApprovalIntentDigest, EffectiveStatus: effective})
 	}
 	return items, next, nil
 }
@@ -75,4 +78,11 @@ func (s *Server) ListPAMCommandActions(ctx context.Context, tenantID, sessionID 
 		return nil, "", api.ErrPAMUnavailable
 	}
 	return s.pam.ListPAMCommandActions(ctx, tenantID, sessionID, limit, cursor)
+}
+
+// shownPAMDecision is a stored decision with its agent job shown by the
+// tenant's own form of the outbox row ID.
+func shownPAMDecision(tenantID string, d accessrules.Decision) accessrules.Decision {
+	d.JobID = tenantview.MaskID(tenantID, tenantview.OutboxID, d.JobID)
+	return d
 }

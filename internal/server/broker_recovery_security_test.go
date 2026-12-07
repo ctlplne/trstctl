@@ -150,6 +150,7 @@ func TestServedBrokerIssuanceEventRetainsPublicCommandFactsOnly(t *testing.T) {
 }
 
 func TestServedBrokerRecoversMissingProjectionButNeverRecreatesErasedFacts(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.AgentBroker = AgentBrokerConfig{Enabled: true, TrustDomain: "served.test", PolicyModule: servedBrokerAllowPolicy,
 			Attestors: []attest.Attestor{servedBrokerAttestor{}}}

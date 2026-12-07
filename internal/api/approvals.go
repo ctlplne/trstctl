@@ -94,6 +94,9 @@ type approvalRequest struct {
 	Action       string `json:"action,omitempty"`
 	RequestID    string `json:"request_id,omitempty"`
 	IntentDigest string `json:"intent_digest"`
+	// SingleOperator is the requester approving their own request under the
+	// tenant's single-operator mode, as on the canonical route.
+	SingleOperator bool `json:"single_operator,omitempty"`
 }
 
 type approvalDecisionInput struct {
@@ -214,6 +217,10 @@ func (a *API) approveApprovalRequest(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusUnauthorized, "an authenticated approver is required"))
 		return
 	}
+	if strings.TrimSpace(body.IntentDigest) == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "intent_digest is required: send the digest shown on the approval request"))
+		return
+	}
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(r.PathValue("id")), IntentDigest: strings.TrimSpace(body.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
@@ -237,7 +244,7 @@ func (a *API) approveApprovalRequest(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, approvalAPIError(err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
 			}
 			return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 		})
@@ -266,6 +273,10 @@ func (a *API) denyApprovalRequest(w http.ResponseWriter, r *http.Request) {
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	if principal.Subject == "" {
 		a.writeError(w, errStatus(http.StatusUnauthorized, "an authenticated reviewer is required"))
+		return
+	}
+	if strings.TrimSpace(body.IntentDigest) == "" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "intent_digest is required: send the digest shown on the approval request"))
 		return
 	}
 	command := ApprovalDecisionCommand{
@@ -325,6 +336,7 @@ func (a *API) approveIdentityAction(w http.ResponseWriter, r *http.Request) {
 	command := ApprovalDecisionCommand{
 		RequestID: strings.TrimSpace(body.RequestID), IntentDigest: strings.TrimSpace(body.IntentDigest),
 		Approver: principal.Subject, Decision: store.ApprovalDecisionApprove,
+		SoleOperator:         body.SingleOperator,
 		ExpectedResourceKind: "identity", ExpectedResourceID: r.PathValue("id"),
 		ExpectedAction: body.Action,
 	}
@@ -333,8 +345,8 @@ func (a *API) approveIdentityAction(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	if authz.SameApprovalPrincipal(record.Requester, command.Approver) {
-		a.writeError(w, approvalAPIError(store.ErrApprovalSelfDecision))
+	if err := a.checkApprovalSelfDecision(r, record, command); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	binding, err := approvalDecisionBinding(command)
@@ -346,7 +358,7 @@ func (a *API) approveIdentityAction(w http.ResponseWriter, r *http.Request) {
 		func(ctx context.Context, tenantID string) (int, any, error) {
 			record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 			if err != nil {
-				return 0, nil, approvalAPIError(err)
+				return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
 			}
 			return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 		})
@@ -453,13 +465,8 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 	}
 	// The requester match is visible only after the caller is allowed to review
 	// this domain and target. A self-decision still stops before idempotency.
-	if command.SoleOperator && a.regulatedGovernance {
-		return errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
-	}
-	if same := authz.SameApprovalPrincipal(record.Requester, command.Approver); same && !command.SoleOperator {
-		return approvalAPIError(store.ErrApprovalSelfDecision)
-	} else if !same && command.SoleOperator {
-		return approvalAPIError(store.ErrApprovalSoleOperatorNotRequester)
+	if err := a.checkApprovalSelfDecision(r, record, *command); err != nil {
+		return err
 	}
 	// The preflight supplies the immutable target shown to the reviewer. Copy it
 	// into the command so RecordApproval rechecks the exact kind/resource/action
@@ -467,6 +474,27 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 	command.ExpectedResourceKind = record.ResourceKind
 	command.ExpectedResourceID = record.ResourceID
 	command.ExpectedAction = record.Action
+	return nil
+}
+
+// checkApprovalSelfDecision applies the requester rules every approval route
+// shares: a self-approval is refused unless it carries the single-operator mark,
+// and the mark is for the requester alone and never under regulated governance.
+// The engine repeats the standing check under its row lock at record time.
+func (a *API) checkApprovalSelfDecision(r *http.Request, record ApprovalRequestRecord, command ApprovalDecisionCommand) error {
+	if command.SoleOperator && a.regulatedGovernance {
+		return errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
+	}
+	same := authz.SameApprovalPrincipal(record.Requester, command.Approver)
+	switch {
+	case same && !command.SoleOperator:
+		if tenantID, ok := a.tenant(r); ok {
+			return a.approvalAPIErrorFor(r.Context(), tenantID, store.ErrApprovalSelfDecision)
+		}
+		return approvalAPIError(store.ErrApprovalSelfDecision)
+	case !same && command.SoleOperator:
+		return approvalAPIError(store.ErrApprovalSoleOperatorNotRequester)
+	}
 	return nil
 }
 

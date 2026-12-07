@@ -22,6 +22,9 @@ type ingressProducerScope struct {
 	active       bool
 	history      *Log
 	historyCalls sync.WaitGroup
+	// fresh is set only by append, for the first admission attempt of an ID
+	// the log minted or whose single-use mint token this call claimed.
+	fresh *freshEventID
 }
 
 type ingressHistoryReadContextKey struct{}
@@ -29,6 +32,32 @@ type ingressHistoryReadContextKey struct{}
 type ingressHistoryReadGrant struct {
 	log    *Log
 	active atomic.Bool
+	// routeName is the durable name of the stream that owned events.> when this
+	// grant's read wall opened. See activeStreamName for why it may be reused
+	// until the wall closes, and never past it: the grant ends with the wall.
+	routeMu   sync.Mutex
+	routeName string
+}
+
+func (g *ingressHistoryReadGrant) cachedRouteName() string {
+	g.routeMu.Lock()
+	defer g.routeMu.Unlock()
+	return g.routeName
+}
+
+func (g *ingressHistoryReadGrant) setRouteName(name string) {
+	g.routeMu.Lock()
+	g.routeName = name
+	g.routeMu.Unlock()
+}
+
+// routeGrant returns the live ingress read-wall grant ctx runs inside, if any.
+func (l *Log) routeGrant(ctx context.Context) *ingressHistoryReadGrant {
+	grant, _ := ctx.Value(ingressHistoryReadContextKey{}).(*ingressHistoryReadGrant)
+	if grant == nil || grant.log != l || !grant.active.Load() {
+		return nil
+	}
+	return grant
 }
 
 // IngressHistoryReadPreheld reports whether the caller entered this exact

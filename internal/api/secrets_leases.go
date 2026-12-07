@@ -508,6 +508,11 @@ func (s *secretsService) dynamicLeaseEngine(tenantID string) (dynsecret.Lifecycl
 	}
 	if s.be.DynamicLifecycleForTenant != nil {
 		lifecycle, err := s.be.DynamicLifecycleForTenant(tenantID)
+		if errors.Is(err, dynsecret.ErrNoProviders) {
+			// The tenant has configured no provider: a missing feature, the
+			// same 503 the no-lifecycle case above answers.
+			return nil, errStatus(http.StatusServiceUnavailable, "dynamic secret lease providers are not configured")
+		}
 		if err != nil {
 			return nil, err
 		}

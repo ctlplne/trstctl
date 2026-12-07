@@ -5,13 +5,14 @@
 # Reproducible and minimal: distroless "static" with standard and FIPS image
 # gates that each cap the exported runtime filesystem at 300,000,000 bytes.
 # Both run unprivileged. It carries the control plane, the isolated signing service
-# (AN-4), the in-network agent, the Kubernetes Operator, AND the signer's KMS wrap
-# adapter (trstctl-kms-wrap, which trstctl-signer runs): in single-node mode
+# (AN-4), the in-network agent, and the Kubernetes Operator: in single-node mode
 # trstctl supervises trstctl-signer as a child process; the Kubernetes
 # DaemonSet runs trstctl-agent from this same image (overriding the entrypoint);
 # and the operator Deployment runs trstctl-operator from it the same way. So one
 # image serves every topology and there is no separate per-binary image to build
-# (OPS-002). All five are static Go binaries.
+# (OPS-002). All four are static Go binaries. The signer key store's KMS wrap
+# adapter is the signer's own `kms-wrap` mode, which trstctl-signer runs again as
+# a separate child process.
 #
 # Reproducibility: CGO is disabled, paths are trimmed, the build id is pinned
 # empty, and VCS stamping is turned off (the build context excludes .git — see
@@ -106,13 +107,12 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstc
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer   ./cmd/trstctl-signer
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-kms-wrap ./cmd/trstctl-kms-wrap
 RUN if [ "${GOFIPS140}" != "off" ]; then \
       if [ "${TARGETOS}/${TARGETARCH}" = "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]; then \
         /out/trstctl --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
           || { echo 'FIPS image control plane did not activate the Go module' >&2; exit 1; }; \
       fi; \
-      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-kms-wrap; do \
+      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator; do \
         go version -m "/out/${binary}" | grep -Fq "GOFIPS140=${GOFIPS140}" \
           || { echo "FIPS image ${binary} lacks the selected Go module" >&2; exit 1; }; \
       done; \
@@ -186,8 +186,8 @@ ADD --checksum=sha256:bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696
 FROM build AS trust
 COPY --from=trust-source /ca-certificates-bundle-20261020-r0.apk /tmp/trust/ca-certificates-bundle.apk
 RUN mkdir -p /out/trust \
- && CGO_ENABLED=0 GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/trust/trstctl-trustbundle ./cmd/trstctl-trustbundle \
- && /tmp/trust/trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
+ && CGO_ENABLED=0 GOOS=$(go env GOHOSTOS) GOARCH=$(go env GOHOSTARCH) go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/trust/trustbundle ./internal/trustbundlecmd/trustbundle \
+ && /tmp/trust/trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
 
 FROM ${BASE_IMAGE} AS runtime
 
@@ -206,10 +206,6 @@ COPY --from=build /out/trstctl-agent    /usr/local/bin/trstctl-agent
 # overriding the entrypoint to /usr/local/bin/trstctl-operator
 # (deploy/operator/operator.yaml). One image still serves every topology (OPS-002).
 COPY --from=build /out/trstctl-operator /usr/local/bin/trstctl-operator
-# The signer key store's KMS/HSM wrap adapter (static build: AWS KMS, Cloud KMS,
-# Key Vault). trstctl-signer runs it for --kms-wrap-command; the HSM signer image
-# carries the cgo build that also speaks PKCS#11.
-COPY --from=build /out/trstctl-kms-wrap /usr/local/bin/trstctl-kms-wrap
 
 # The image's only trust file (distroless has no shell and no other store): Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.

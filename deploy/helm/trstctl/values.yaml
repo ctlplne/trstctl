@@ -511,7 +511,10 @@ signer:
 # instead of the local --kek file. The command is invoked without a shell as:
 #   <wrapCommand> wrap|unwrap <provider> <keyRef>
 # DEK bytes move only on stdin/stdout; provider/keyRef are non-secret identifiers.
-# The image ships the adapter, /usr/local/bin/trstctl-kms-wrap; it reads config.json
+# The adapter is the signer's own `kms-wrap` mode: the signer runs its executable
+# again as a separate child process (the default below; earlier releases shipped a
+# separate /usr/local/bin/trstctl-kms-wrap, which still works if you set it and it
+# exists). It reads config.json
 # (one block per provider, credentials as file paths) from adapterConfigSecret,
 # mounted read-only at /etc/trstctl/kms-wrap. A key store the local KEK already
 # sealed moves onto the adapter once with `trstctl-signer --rewrap-keystore`
@@ -520,6 +523,6 @@ externalKMS:
   enabled: false
   provider: ""      # awskms | gcpkms | azurekv | pkcs11 (pkcs11 needs the HSM signer image's cgo adapter)
   keyRef: ""        # symmetric KMS key ARN, Cloud KMS CryptoKey name, Key Vault key identifier, or token AES key label
-  wrapCommand: /usr/local/bin/trstctl-kms-wrap   # the shipped adapter, or an absolute path to your own
+  wrapCommand: "/usr/local/bin/trstctl-signer kms-wrap"   # the shipped adapter, or an absolute path to your own
   adapterConfigSecret: ""   # Secret with config.json and the credential files it names (required with the shipped adapter)
   timeout: 10s

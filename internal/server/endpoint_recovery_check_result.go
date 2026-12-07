@@ -43,9 +43,13 @@ func (a *agentService) recordEndpointRecoveryCheckResult(ctx context.Context, in
 	if result.Probe != nil && result.Probe.Reached {
 		serving = strings.ToLower(result.Probe.ObservedFingerprint)
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-recovery-check-result", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	return a.orch.RecordEndpointRecoveryCheck(ctx, info.TenantID,
-		evidenceID("endpoint-recovery-check-result", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		projections.EndpointRecoveryChecked{
 			CheckID: intent.CheckID, TargetID: intent.TargetID, JobID: req.JobID, Attempt: req.Attempt,
 			Recovery: result.Recovery, RecoveryAction: result.RecoveryAction,
@@ -79,9 +83,13 @@ func (a *agentService) recordEndpointRecoveryCheckFailure(ctx context.Context, i
 	case "recovery check probe could not run":
 		reason = "the host could not probe the listener"
 	}
+	eventID, err := a.retainedEvidenceID(ctx, "endpoint-recovery-check-failure", info.TenantID,
+		fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID)
+	if err != nil {
+		return err
+	}
 	return a.orch.RecordEndpointRecoveryCheckFailure(ctx, info.TenantID,
-		evidenceID("endpoint-recovery-check-failure", info.TenantID,
-			fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt), req.JobID),
+		eventID,
 		projections.EndpointRecoveryCheckFailed{
 			CheckID: intent.CheckID, TargetID: intent.TargetID, JobID: req.JobID, Attempt: req.Attempt,
 			Reason: reason, ReceiptSignature: base64.StdEncoding.EncodeToString(req.Signature),

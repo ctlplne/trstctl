@@ -522,6 +522,23 @@ func tenantKeyDomainRecovery(domain store.TenantKeyDomain) string {
 }
 
 func mapTenantKeyDomainError(err error) error {
+	if errors.Is(err, store.ErrTenantKeyDomainNotFound) {
+		// A tenant that has not been migrated has no domain to seal, unseal or
+		// rotate: a missing precondition the caller can satisfy, not a fault.
+		return errStatus(http.StatusConflict, "this tenant has no cryptographic key domain yet; migrate it with POST /api/v1/platform/tenant-key-domain/migrate before sealing, unsealing or rotating")
+	}
+	if errors.Is(err, store.ErrRestoreActivityUnresolved) {
+		// An earlier append, delivery or restore step for this tenant has not
+		// settled yet. The operation changed nothing and is safe to repeat.
+		ae := errStatus(http.StatusServiceUnavailable, "an earlier operation for this tenant is still being resolved; nothing was changed, retry this request shortly")
+		ae.ext = map[string]any{"code": "tenant_activity_unresolved", "retry_after_seconds": 5}
+		return ae
+	}
+	if errors.Is(err, store.ErrRestoreInProgress) {
+		ae := errStatus(http.StatusServiceUnavailable, "a full restore is in progress on this deployment; nothing was changed, retry after it completes")
+		ae.ext = map[string]any{"code": "restore_in_progress", "retry_after_seconds": 5}
+		return ae
+	}
 	if errors.Is(err, tenantseal.ErrLifecycleConflict) || errors.Is(err, tenantseal.ErrMigrationAlreadyDone) {
 		return errStatus(http.StatusConflict, "tenant key-domain lifecycle state conflicts with this operation")
 	}

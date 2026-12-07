@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/tools/trstctllint/tenantfilter"
 	"trstctl.com/trstctl/tools/trstctllint/tlsdistrust"
 	"trstctl.com/trstctl/tools/trstctllint/tlsverify"
+	"trstctl.com/trstctl/tools/trstctllint/txappend"
 	"trstctl.com/trstctl/tools/trstctllint/upsertarbiter"
 )
 
@@ -31,5 +32,6 @@ func main() {
 		tlsverify.Analyzer,       // SEC-CWE-295
 		tlsdistrust.Analyzer,     // CR-071
 		upsertarbiter.Analyzer,   // OPP-C01
+		txappend.Analyzer,        // STAGED-APPEND: bind the event transaction
 	)
 }

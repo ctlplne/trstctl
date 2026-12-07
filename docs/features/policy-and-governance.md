@@ -751,6 +751,11 @@ Reading the setting needs `access:read`; changing it needs the administrator
 `ca.governance_mode: regulated`; the read then reports `"available": false`.
 API: `GET` and `PUT /api/v1/tenant/single-operator`.
 
+A lone operator also needs a token that can do all of this. The default scopes of
+`trstctl token create` exclude `certs:issue`, so the first token cannot issue a
+certificate or approve one; create it with `--scopes '*'` (the administrator
+permission), which also covers turning single-operator mode on.
+
 #### Approving your own request
 
 Every gate that asks for a second person has the same single-operator path. It
@@ -771,6 +776,7 @@ approvals; approvals already recorded stay valid.
 | Gate | Where the mark goes |
 |---|---|
 | Dual-control operations (certificate lifecycle, secrets, managed keys, access sessions, command rules, discovery imports and the rest of the shared approval list) | `POST /api/v1/approval-requests/{id}/approvals` |
+| The same operations through their own approval routes (identities, secrets, ephemeral credentials) | `POST /api/v1/identities/{id}/approvals` and the matching secrets and ephemeral-credential approval routes |
 | Managed-key approvals | `POST /api/v1/managed-keys/approvals` |
 | CA key ceremonies, including online break-glass | `POST /api/v1/ca/ceremonies/{id}/approvals` |
 | Profile edits | `POST /api/v1/profiles/approvals/{id}/approvals` |
@@ -793,6 +799,13 @@ Two gates are set in configuration, because they are not per tenant:
 - **Offline break-glass:** a policy with `"single_custodian": true` accepts a
   threshold of 1 with one custodian, who may also be the requester. A valid
   custodian signature is still required.
+
+When the mode is on and you are the requester, a refused self-approval says so and
+names `single_operator` in its message. Two gates on the same operation (for
+example an issuance request and the identity's own issue approval) each need
+their own marked approval: they record different facts.
+
+Renewal follows deployment: an identity moves to `renewing` only from `deployed`.
 
 What it does not do:
 

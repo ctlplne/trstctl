@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
@@ -83,6 +84,10 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 			p = p.WithExtension(k, v)
 		}
 		a.writeProblem(w, p)
+	case asProblem(err) != nil:
+		// A seam that returns a ready problem as its error (for example
+		// secretsDisabledProblem) is answered as that problem, not as a 500.
+		a.writeProblem(w, asProblem(err))
 	case errors.Is(err, inputtext.ErrNUL), errors.Is(err, inputtext.ErrInvalidUTF8):
 		// A producer that bypasses the shared request decoder still receives a
 		// client refusal when the final event-log admission rejects unsafe text.
@@ -134,6 +139,16 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, profileNotActive.Error()))
 	case store.IsNotFound(err):
 		a.writeProblem(w, problem.New(http.StatusNotFound, "resource not found"))
+	case notFoundSentinelMatches(err):
+		sentinel, _ := notFoundSentinel(err)
+		a.writeProblem(w, problem.New(http.StatusNotFound, notFoundDetail(sentinel, err)))
+	case invalidInputMatches(err):
+		detail, _ := invalidInputDetail(err)
+		a.writeProblem(w, problem.New(http.StatusBadRequest, detail).WithExtension("code", "invalid_input"))
+	case isForeignKeyViolation(err):
+		a.writeProblem(w, problem.New(http.StatusConflict,
+			"this change conflicts with records that still reference it, or that it must reference; remove or reassign the related records first").
+			WithExtension("code", "referenced_records"))
 	case errors.Is(err, orchestrator.ErrRenewalWorkPending):
 		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()))
 	case errors.Is(err, orchestrator.ErrControlPlaneKeygenOff):
@@ -165,6 +180,15 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.logInternalError(w, err) // the client sees "internal error"; the operator sees why, redacted (DP2-059)
 		a.writeProblem(w, problem.New(http.StatusInternalServerError, "internal error"))
 	}
+}
+
+// asProblem returns the ready problem err is or wraps, if any.
+func asProblem(err error) *problem.Problem {
+	var p *problem.Problem
+	if errors.As(err, &p) {
+		return p
+	}
+	return nil
 }
 
 func writeTenantCryptoError(a *API, w http.ResponseWriter, err error) bool {
@@ -207,6 +231,27 @@ func (a *API) writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (a *API) notFound(w http.ResponseWriter, _ *http.Request) {
 	a.writeProblem(w, problem.New(http.StatusNotFound, "no such resource"))
+}
+
+// routeNotAttached answers a route whose service is not attached in this build
+// or license tier. The route is hidden on purpose, so a deployment without the
+// service does not expose a dormant mutating route: the status stays 404, and a
+// caller who is signed in and holds the route's permission is told which service
+// is missing. Anyone else gets the same bare "no such resource" as any unknown
+// path, so the route's existence is not disclosed.
+func (a *API) routeNotAttached(r route) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		principal, err := a.principal(req)
+		if err != nil || r.perm == "" || !principal.Can(r.perm, authz.Scope{TenantID: principal.TenantID}) {
+			a.notFound(w, req)
+			return
+		}
+		detail := "this operation's service is not attached in this deployment"
+		if ok, why := a.runtimeRouteAvailability(r); !ok && why != "" {
+			detail = why
+		}
+		a.writeProblem(w, problem.New(http.StatusNotFound, detail).WithExtension("code", "service_not_attached"))
+	}
 }
 
 // writeDatastoreBusy answers a bounded-latency datastore failure (pool

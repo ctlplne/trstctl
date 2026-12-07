@@ -16,7 +16,7 @@ import (
 func TestEveryImageShipsTheFilteredTrustBundle(t *testing.T) {
 	const (
 		apk    = "ca-certificates-bundle-20261020-r0.apk"
-		filter = "trstctl-trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112"
+		filter = "trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112"
 		copy   = "COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt"
 	)
 	for _, path := range []string{"Dockerfile", "Dockerfile.signer-hsm", "Dockerfile.agent-pkcs11", "Dockerfile.nats", "Dockerfile.node", "Dockerfile.postgres", "../demo/Dockerfile.seed"} {

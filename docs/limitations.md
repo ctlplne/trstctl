@@ -7678,8 +7678,8 @@ binding; the default static control-plane artifact does not load native
 modules. The conditional managed-key path has required launched-binary
 receipts for all six advertised providers, while the sealed local signer
 key store remains the default when no provider is configured. Helm
-`externalKMS` separately wraps signer key-store DEKs through the shipped
-`trstctl-kms-wrap` adapter (AWS KMS, Cloud KMS, Azure Key Vault or Managed HSM,
+`externalKMS` separately wraps signer key-store DEKs through the signer's own
+`trstctl-signer kms-wrap` adapter mode (a separate child process; AWS KMS, Cloud KMS, Azure Key Vault or Managed HSM,
 and, in the HSM signer image, PKCS#11) or an operator's own adapter instead of
 mounting the local signer KEK. The AWS adapter takes a static key or the
 platform's identity (A200-L1: IRSA web identity, ECS or EKS Pod Identity

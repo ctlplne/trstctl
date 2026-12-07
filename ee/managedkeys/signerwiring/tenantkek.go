@@ -34,8 +34,10 @@ type tenantKEKConfig struct {
 	// locked memory before it is wiped (OD-10). Zero, the default, keeps
 	// nothing: every use unwraps it through the KMS.
 	KMSCacheSeconds int64 `json:"kms_cache_seconds"`
-	// KMSWrapCommand is the absolute path of the KMS wrap adapter
-	// (trstctl-kms-wrap) the KMS wrappers use, and KMSTimeoutSeconds each
+	// KMSWrapCommand is the absolute path of the KMS wrap adapter the KMS
+	// wrappers use: "<path to trstctl-signer> kms-wrap" (a path to the retired
+	// trstctl-kms-wrap helper still works while it exists, and otherwise runs
+	// the signer's own adapter), and KMSTimeoutSeconds each
 	// call's deadline (default 10). They are separate from the signer key
 	// store's own --kms-* flags, which a --kek key store does not take.
 	KMSWrapCommand    string `json:"kms_wrap_command"`
@@ -193,7 +195,7 @@ func openKMSWrapperKeys(wrappers []tenantKEKKMSWrapper, hsm map[string]string, a
 			return nil, fmt.Errorf("tenant KEK KMS wrapper %q needs an absolute wrapped_key_file", w.ID)
 		}
 		kms, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
-			Provider: w.Provider, KeyRef: w.KeyRef, WrapCommand: adapter.Command, Timeout: adapter.Timeout,
+			Provider: w.Provider, KeyRef: w.KeyRef, WrapCommand: adapter.Command, SelfAdapter: true, Timeout: adapter.Timeout,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("tenant KEK KMS wrapper %q: %w", w.ID, err)

@@ -4,6 +4,7 @@ package docs
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,9 +67,128 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	if !strings.Contains(ci, "release_gates:\n        type: boolean") {
 		t.Fatal("ci.yml must declare the release_gates workflow_call input")
 	}
+	if !strings.Contains(ci, "release_gates_only:\n        type: boolean") {
+		t.Fatal("ci.yml must declare the release_gates_only workflow_call input")
+	}
 	release := read(t, "../.github/workflows/release.yml")
-	if !strings.Contains(release, "uses: ./.github/workflows/ci.yml") || !strings.Contains(release, "release_gates: true") {
-		t.Fatal("release.yml must call ci.yml with release_gates: true")
+	if !strings.Contains(release, "uses: ./.github/workflows/ci.yml") || !strings.Contains(release, "release_gates: true") ||
+		!strings.Contains(release, "release_gates_only: true") {
+		t.Fatal("release.yml must call ci.yml with release_gates: true and release_gates_only: true")
+	}
+
+	// The release call runs only the three load gates: the full lanes are proven
+	// by the release's required-checks job on main's run of the same commit. So
+	// every other job must skip when release_gates_only is set, and the three
+	// gates themselves must not depend on it. An unset input (push, pull
+	// request, schedule, dispatch) must leave every job running as before.
+	var all struct {
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(ci), &all); err != nil {
+		t.Fatal(err)
+	}
+	gates := map[string]bool{"captured-soak": true, "spine-burst": true, "perf-live": true}
+	for id, job := range all.Jobs {
+		skips := strings.Contains(job.If, "!inputs.release_gates_only")
+		switch {
+		case gates[id] && strings.Contains(job.If, "release_gates_only"):
+			t.Errorf("load gate %s must not read release_gates_only: it runs in the gates-only call", id)
+		case !gates[id] && !skips:
+			t.Errorf("ci.yml job %s must carry !inputs.release_gates_only in its if:, or the release re-runs it", id)
+		}
+	}
+}
+
+// TestReleasePublishesADraftLast pins the draft-first release page: one early
+// job creates the GitHub release as a draft, publishers only upload to it, and
+// one last job, needing every other job, makes it public. A failed publisher
+// then leaves a draft, never a public release with partial assets.
+func TestReleasePublishesADraftLast(t *testing.T) {
+	raw := read(t, "../.github/workflows/release.yml")
+	var wf struct {
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			If    string   `yaml:"if"`
+			Needs []string `yaml:"needs"`
+			Env   map[string]string
+			Steps []struct {
+				ID   string         `yaml:"id"`
+				Uses string         `yaml:"uses"`
+				Run  string         `yaml:"run"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wf.Concurrency.Group, "github.ref") || wf.Concurrency.CancelInProgress {
+		t.Errorf("release.yml needs a per-ref concurrency group without cancel-in-progress, got %+v", wf.Concurrency)
+	}
+	publish, ok := wf.Jobs["publish-release"]
+	if !ok {
+		t.Fatal("release.yml must end with a publish-release job")
+	}
+	if publish.If != "${{ github.ref_type == 'tag' }}" {
+		t.Errorf("publish-release must run only for a tag, got %q", publish.If)
+	}
+	for id, job := range wf.Jobs {
+		if id != "publish-release" && !slices.Contains(publish.Needs, id) {
+			t.Errorf("publish-release must need %s, or a failure there would still publish the release", id)
+		}
+		for _, step := range job.Steps {
+			if strings.Contains(step.Run, "gh release create") && id != "draft-release" {
+				t.Errorf("job %s creates a release; only draft-release may, and only as a draft", id)
+			}
+			if strings.Contains(step.Run, "gh release create") && !strings.Contains(step.Run, "--draft") {
+				t.Errorf("job %s must create the release as a draft", id)
+			}
+			if strings.Contains(step.Run, "draft=false") && id != "publish-release" {
+				t.Errorf("job %s publishes the release; only publish-release may", id)
+			}
+		}
+	}
+	if _, ok := wf.Jobs["draft-release"]; !ok {
+		t.Fatal("release.yml must create the draft release in a draft-release job")
+	}
+	if !slices.Equal(wf.Jobs["release-evidence"].Needs, []string{"draft-release"}) {
+		t.Errorf("release-evidence must need only draft-release so it runs beside the load gates, got %v", wf.Jobs["release-evidence"].Needs)
+	}
+	// Images are pushed by digest, signed, and only then tagged; no job holds
+	// the Docker Hub token at job level.
+	if len(wf.Jobs["image"].Env) != 0 {
+		t.Errorf("image must not set job-level env (secrets belong to the steps that use them): %v", wf.Jobs["image"].Env)
+	}
+	for _, id := range []string{"image", "hsm-signer-image", "agent-pkcs11-image"} {
+		sign, tag := -1, -1
+		for i, step := range wf.Jobs[id].Steps {
+			// tools/dodcensus pins the build step of image and hsm-signer-image
+			// (outputs and tags), so those two push only a per-commit candidate
+			// tag; agent-pkcs11-image is free to push by digest alone.
+			if strings.HasPrefix(step.Uses, "docker/build-push-action@") && step.With["push"] == true {
+				if id == "agent-pkcs11-image" {
+					if _, ok := step.With["tags"]; ok || !strings.Contains(fmt.Sprint(step.With["outputs"]), "push-by-digest=true") {
+						t.Errorf("job %s must push by digest only, with no tags", id)
+					}
+				} else if !strings.Contains(fmt.Sprint(step.With["tags"]), "steps.") {
+					t.Errorf("job %s must take its build tags from a step that computes only the candidate tag", id)
+				}
+			}
+			if sign < 0 && strings.Contains(step.Run, "cosign sign") {
+				sign = i
+			}
+			if strings.Contains(step.Run, "imagetools create") {
+				tag = i
+			}
+		}
+		if sign < 0 || tag < 0 || tag < sign {
+			t.Errorf("job %s must add its tags (imagetools create) after cosign sign (sign=%d tag=%d)", id, sign, tag)
+		}
 	}
 }
 
@@ -246,7 +366,7 @@ func TestBranchProtectionMatchesCIJobs(t *testing.T) {
 			t.Errorf("lane %q names umbrella %q, which is not a ci.yml job", id, umbrellaName)
 		case !seenRequired[umbrellaName]:
 			t.Errorf("umbrella %q of lane %q must be required in branch-protection.json", umbrellaName, id)
-		case strings.TrimSpace(umbrella.If) != "always()":
+		case !ciRunsAlways(umbrella.If):
 			t.Errorf("umbrella %q must run with if: always(), or a failed lane would skip it and read as passing", umbrellaName)
 		case !slices.Contains(umbrella.Needs, id):
 			t.Errorf("umbrella %q must need lane %q", umbrellaName, id)
@@ -501,7 +621,7 @@ func TestReleasePublishesChaosEvidence(t *testing.T) {
 	for _, want := range []string{
 		"release-evidence:",
 		"name: release evidence / chaos",
-		"needs: [test, required-checks]",
+		"needs: [draft-release]",
 		"command=make vuln",
 		"command=bash scripts/ci/npm-audit-dependency-surfaces.sh",
 		"command=make chaos",

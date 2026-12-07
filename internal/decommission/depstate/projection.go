@@ -242,6 +242,10 @@ type KeyFolder struct {
 	builder  *keyBuilder
 	position uint64
 	touched  bool
+	// ordinal is the 1-based index, among the events applied so far, of the
+	// last event that advanced the key's state. It is the per-tenant-frame
+	// counterpart of the state's stream LedgerPosition.
+	ordinal uint64
 }
 
 func NewKeyFolder(tenantID, keyID string) *KeyFolder {
@@ -249,6 +253,21 @@ func NewKeyFolder(tenantID, keyID string) *KeyFolder {
 }
 
 func (f *KeyFolder) Apply(e eventspec.Event) error {
+	before := f.builder.state.LedgerPosition
+	if err := f.apply(e); err != nil {
+		return err
+	}
+	if f.builder.state.LedgerPosition != before {
+		f.ordinal = f.position
+	}
+	return nil
+}
+
+// Ordinal reports the 1-based index, among the events applied, of the last one
+// that advanced the key's state (0 when none did).
+func (f *KeyFolder) Ordinal() uint64 { return f.ordinal }
+
+func (f *KeyFolder) apply(e eventspec.Event) error {
 	f.position++
 	if err := applyReleaseCeremonyToKey(e, f.keyID, f.builder); err != nil {
 		return err

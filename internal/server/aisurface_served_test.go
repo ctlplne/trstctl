@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -116,9 +118,10 @@ func seedTenantAIData(t *testing.T, st *store.Store, log *events.Log, tenant, ow
 	}
 	// An audit event in the log so the "what happened" (audit) evidence kind has a
 	// row: the product's own renewal-failure transition, under its registered v1
-	// privacy shape, so the seed passes the same gate as the binary.
+	// privacy shape, so the seed passes the same gate as the binary. The harness
+	// stages the event like the binary does, so its identity id is a real UUID.
 	if _, err := log.Append(ctx, events.Event{Type: "identity.renewal_failed", TenantID: tenant,
-		Data: []byte(`{"identity_id":"` + ownerName + `-identity","from":"renewing","to":"renewal_failed","reason":"CA unreachable"}`)}); err != nil {
+		Data: []byte(`{"identity_id":"` + uuid.NewSHA1(uuid.NameSpaceOID, []byte(ownerName+"-identity")).String() + `","from":"renewing","to":"renewal_failed","reason":"CA unreachable"}`)}); err != nil {
 		t.Fatalf("seed event for %s: %v", tenant, err)
 	}
 }

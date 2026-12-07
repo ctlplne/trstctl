@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/connector"
 )
@@ -222,5 +224,20 @@ func TestPQCPlannerPlansAHybridLeafAsAnAcknowledgmentGatedCutover(t *testing.T) 
 		Protocol: ProtocolHostCSR, CertificateBindings: binding(classical.ID)})
 	if err != nil || len(plan.Reissues) != 1 || plan.Reissues[0].Cutover {
 		t.Fatalf("classical leaf plan = %+v, %v; want an ungated reissue", plan.Reissues, err)
+	}
+}
+
+// A plan that names an asset the tenant's inventory does not hold is a missing
+// prerequisite, and the answer names the asset instead of a bare "resource not
+// found".
+func TestPlanBuildErrorNamesTheMissingAsset(t *testing.T) {
+	_, err := BuildPlan(nil, Request{AssetIDs: []string{"missing-asset"}, TargetAlgorithm: TargetMLDSA65, Protocol: ProtocolACME})
+	got := planBuildError(err)
+	if api.ErrorStatus(got) != http.StatusNotFound || !strings.Contains(got.Error(), "missing-asset") || !strings.Contains(got.Error(), "CBOM inventory") {
+		t.Fatalf("missing asset = status %d %v; want a 404 naming the asset and the inventory", api.ErrorStatus(got), got)
+	}
+	bad := planBuildError(errors.New("target algorithm is not a certificate-key target"))
+	if api.ErrorStatus(bad) != http.StatusBadRequest {
+		t.Fatalf("other plan refusal = status %d; want 400", api.ErrorStatus(bad))
 	}
 }

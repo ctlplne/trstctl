@@ -43,9 +43,19 @@ func (o *Orchestrator) RefuseUnsafeConnectorRollbackClaim(ctx context.Context, t
 		if req.IdentityID != "" {
 			identityID = &req.IdentityID
 		}
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("rollback-policy-refusal:%s:%d:%d", tenantID, job.ID, job.ClaimAttempts))).String()
+		// The ID derives from the tenant's keyed reference for the row, not the
+		// raw row ID: the row ID counts every tenant's work and a tenant can
+		// search a hash of it (C0543). An older replica's event under the row-ID derivation is the
+		// same refusal.
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("rollback-policy-refusal/v2:%s:%d:%d", tenantID, projections.EventOutboxRef(tenantID, job.ID), job.ClaimAttempts))).String()
+		legacyID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("rollback-policy-refusal:%s:%d:%d", tenantID, job.ID, job.ClaimAttempts))).String()
+		if _, found, err := o.log.EventByID(ctx, legacyID); err != nil {
+			return err
+		} else if found {
+			id = legacyID
+		}
 		data, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-			ID: id, OutboxID: &job.ID, IdentityID: identityID,
+			ID: id, OutboxRef: projections.EventOutboxRefPtr(tenantID, job.ID), IdentityID: identityID,
 			Destination: DestinationConnectorRollback, Connector: req.Connector, Target: req.Target,
 			Fingerprint: req.PredecessorFingerprint, Status: "rollback_refused", Attempts: job.ClaimAttempts,
 			Reason: "rollback_refused_by_control_plane", Detail: store.ErrUnsafeRollback.Error() + ". The control plane withheld the job before agent execution.",
@@ -54,7 +64,7 @@ func (o *Orchestrator) RefuseUnsafeConnectorRollbackClaim(ctx context.Context, t
 		if err != nil {
 			return err
 		}
-		ev, err := o.log.Append(ctx, events.Event{ID: id, TenantID: tenantID, Type: projections.EventConnectorDeliveryRecorded, Data: data})
+		ev, err := o.log.Append(ctx, events.Event{ID: id, TenantID: tenantID, Type: projections.EventConnectorDeliveryRecorded, SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: data})
 		if err != nil {
 			return err
 		}

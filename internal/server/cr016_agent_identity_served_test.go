@@ -146,6 +146,13 @@ func TestCR016LostEnrollmentProjectionDoesNotAdmitClone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Losing the projection means losing the applied-event receipts with it (both
+	// are in store.ReadModelTables). A receipt left behind would make the retry's
+	// replay of the enrollment event a recognized no-op.
+	if _, err := h.store.SystemPool().Exec(context.Background(),
+		`DELETE FROM projection_applied_event_receipts WHERE tenant_id = $1`, h.tenant); err != nil {
+		t.Fatal(err)
+	}
 	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
 	token := mintServedEnrollmentToken(t, h.servedHarness, writer, "cr016-projection-clone", name)
 	if _, code, body := v8Enroll(t, h.servedHarness, token, name); code != http.StatusConflict {

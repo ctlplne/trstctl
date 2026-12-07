@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +21,21 @@ const (
 	maxExternalKMSOutput      = 1 << 20
 )
 
+const (
+	// AdapterSubcommand is the first argument that runs trstctl-signer as the
+	// KMS/HSM wrap adapter instead of as a signer: `trstctl-signer kms-wrap
+	// wrap|unwrap <provider> <keyRef>`. The signer starts itself this way as a
+	// separate child process, so the cloud KMS and HSM client code never runs in
+	// the process that holds signing keys.
+	AdapterSubcommand = "kms-wrap"
+	// legacyAdapterName is the helper program earlier releases shipped beside
+	// the signer. A configured path to it is honored for one release.
+	legacyAdapterName = "trstctl-kms-wrap"
+)
+
 var (
+	// executable is os.Executable; tests replace it.
+	executable = os.Executable
 	// ErrExternalKMSConfig is returned when the external KMS/HSM wrapper config is
 	// incomplete. It is deliberately generic so callers do not log key identifiers
 	// or command details as secrets.
@@ -35,11 +51,22 @@ var (
 // secrets. This keeps cloud/HSM SDKs out of the sacred signer process while still
 // allowing the shipped signer keystore to custody its wrapping operation in a
 // production KMS/HSM adapter.
+//
+// WrapCommand may be left empty when SelfAdapter is set: the wrapper then runs
+// this executable again as `<this executable> kms-wrap wrap|unwrap ...` (see
+// AdapterSubcommand). A WrapCommand that names the retired trstctl-kms-wrap
+// helper is honored with a deprecation warning while that file exists, and
+// otherwise falls back to the same self re-exec.
 type ExternalKMSConfig struct {
 	Provider    string
 	KeyRef      string
 	WrapCommand string
+	// SelfAdapter allows an empty WrapCommand and lets a missing legacy helper
+	// path fall back to this executable.
+	SelfAdapter bool
 	Timeout     time.Duration
+	// Warn receives deprecation and fallback notices; nil writes them to stderr.
+	Warn func(message string)
 }
 
 // ValidateExternalKMSConfig rejects incomplete or unsafe external KMS/HSM wrapper
@@ -51,7 +78,7 @@ func ValidateExternalKMSConfig(cfg ExternalKMSConfig) error {
 	if strings.TrimSpace(cfg.KeyRef) == "" {
 		return fmt.Errorf("%w: keyRef is required", ErrExternalKMSConfig)
 	}
-	if strings.TrimSpace(cfg.WrapCommand) == "" {
+	if strings.TrimSpace(cfg.WrapCommand) == "" && !cfg.SelfAdapter {
 		return fmt.Errorf("%w: wrapCommand is required", ErrExternalKMSConfig)
 	}
 	if cfg.Timeout < 0 {
@@ -67,6 +94,7 @@ type ExternalKMSWrapper struct {
 	provider string
 	keyRef   string
 	command  []string
+	self     os.FileInfo // set when command re-runs this executable
 	timeout  time.Duration
 }
 
@@ -78,9 +106,9 @@ func NewExternalKMSWrapper(cfg ExternalKMSConfig) (*ExternalKMSWrapper, error) {
 	if err := ValidateExternalKMSConfig(cfg); err != nil {
 		return nil, err
 	}
-	command := strings.Fields(cfg.WrapCommand)
-	if len(command) == 0 {
-		return nil, fmt.Errorf("%w: wrapCommand is required", ErrExternalKMSConfig)
+	command, self, err := resolveCommand(cfg)
+	if err != nil {
+		return nil, err
 	}
 	timeout := cfg.Timeout
 	if timeout == 0 {
@@ -90,8 +118,59 @@ func NewExternalKMSWrapper(cfg ExternalKMSConfig) (*ExternalKMSWrapper, error) {
 		provider: strings.TrimSpace(cfg.Provider),
 		keyRef:   strings.TrimSpace(cfg.KeyRef),
 		command:  command,
+		self:     self,
 		timeout:  timeout,
 	}, nil
+}
+
+// resolveCommand turns the configured command into the argv prefix to run. The
+// second result is the identity of this executable when the prefix re-runs it,
+// so run can refuse a replaced file.
+func resolveCommand(cfg ExternalKMSConfig) ([]string, os.FileInfo, error) {
+	warn := cfg.Warn
+	if warn == nil {
+		warn = func(message string) { _, _ = fmt.Fprintln(os.Stderr, message) }
+	}
+	command := strings.Fields(cfg.WrapCommand)
+	if len(command) > 0 {
+		if filepath.Base(command[0]) != legacyAdapterName {
+			return command, nil, nil
+		}
+		if fi, err := os.Stat(command[0]); err == nil && fi.Mode().IsRegular() {
+			warn("trstctl-signer: WARNING: --kms-wrap-command " + command[0] + " names the retired trstctl-kms-wrap helper; it still works in this release, but the signer now runs the adapter from its own executable, so drop the setting (the next release ignores it)")
+			return command, nil, nil
+		}
+		if !cfg.SelfAdapter {
+			return command, nil, nil
+		}
+		warn("trstctl-signer: WARNING: --kms-wrap-command " + command[0] + " does not exist; using the signer's built-in KMS wrap adapter (drop the setting)")
+	}
+	exe, fi, err := selfExecutable()
+	if err != nil {
+		return nil, nil, err
+	}
+	return append([]string{exe, AdapterSubcommand}, command[min(1, len(command)):]...), fi, nil
+}
+
+// selfExecutable returns the absolute path of this executable and its file
+// identity. The path comes from the operating system, never from PATH, and
+// must be a regular file that other users cannot write.
+func selfExecutable() (string, os.FileInfo, error) {
+	exe, err := executable()
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: cannot find this executable to run the KMS wrap adapter: %v", ErrExternalKMSConfig, err)
+	}
+	if !filepath.IsAbs(exe) {
+		return "", nil, fmt.Errorf("%w: this executable's path %q is not absolute", ErrExternalKMSConfig, exe)
+	}
+	fi, err := os.Stat(exe)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: cannot use this executable for the KMS wrap adapter: %v", ErrExternalKMSConfig, err)
+	}
+	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o002 != 0 {
+		return "", nil, fmt.Errorf("%w: %s is not a regular file closed to other writers", ErrExternalKMSConfig, exe)
+	}
+	return exe, fi, nil
 }
 
 // Provider reports the configured external KMS/HSM provider identifier.
@@ -119,6 +198,11 @@ func (w *ExternalKMSWrapper) UnwrapDEKContext(ctx context.Context, wrapped []byt
 func (w *ExternalKMSWrapper) run(parent context.Context, operation string, input []byte) ([]byte, error) {
 	if w == nil || len(w.command) == 0 {
 		return nil, ErrExternalKMSConfig
+	}
+	if w.self != nil {
+		if now, err := os.Stat(w.command[0]); err != nil || !os.SameFile(now, w.self) {
+			return nil, fmt.Errorf("%w: this executable was replaced since the signer started", ErrExternalKMSConfig)
+		}
 	}
 	ctx, cancel := context.WithTimeout(parent, w.timeout)
 	defer cancel()

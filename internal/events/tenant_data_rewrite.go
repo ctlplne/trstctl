@@ -2718,7 +2718,9 @@ func (l *Log) WithHistoryRead(ctx context.Context, fn func(context.Context) erro
 		return errors.New("events: history read callback is required")
 	}
 	return l.withHistoryRead(ctx, func(readCtx context.Context) error {
-		_, stream, err := l.resolveActiveStream(readCtx)
+		// The first resolution of a wall is always a broker answer: an outer
+		// wall's memo, if any, belongs to an earlier append.
+		name, stream, err := l.resolveActiveStreamVia(readCtx, false)
 		if err != nil {
 			return fmt.Errorf("events: resolve history read restore state: %w", err)
 		}
@@ -2726,6 +2728,7 @@ func (l *Log) WithHistoryRead(ctx context.Context, fn func(context.Context) erro
 			return err
 		}
 		grant := &ingressHistoryReadGrant{log: l}
+		grant.setRouteName(name)
 		grant.active.Store(true)
 		defer grant.active.Store(false)
 		return fn(context.WithValue(readCtx, ingressHistoryReadContextKey{}, grant))
@@ -2842,10 +2845,38 @@ func cachedInfoForResolvedStream(stream jetstream.Stream) (*jetstream.StreamInfo
 }
 
 func (l *Log) activeStreamName(ctx context.Context) (string, error) {
+	return l.activeStreamNameVia(ctx, true)
+}
+
+// activeStreamNameVia asks the broker which stream owns events.>, except that
+// inside one append's ingress read wall it asks once. While that wall is held no
+// generation cutover can commit on any replica (WithCutover waits for every
+// reader), and a restore cannot bind a stream while the append holds its
+// restore lease, so the owner cannot change before the wall closes. The
+// publication still carries WithExpectStream(name): a route that moved anyway
+// makes the broker refuse it, and publishToActive then resolves again without
+// this memo. The memo lives in the wall's grant, so it never reaches another
+// append, and a caller that needs a fresh answer (the first resolution of a
+// wall, a publication retry) passes useMemo=false.
+func (l *Log) activeStreamNameVia(ctx context.Context, useMemo bool) (string, error) {
 	if name, _, ok := l.historyGenerationReadRoute(ctx); ok {
 		return name, nil
 	}
-	return l.js.StreamNameBySubject(ctx, activeStreamProbeSubject)
+	grant := l.routeGrant(ctx)
+	if useMemo && grant != nil {
+		if name := grant.cachedRouteName(); name != "" {
+			return name, nil
+		}
+	}
+	name, err := l.js.StreamNameBySubject(ctx, activeStreamProbeSubject)
+	if grant != nil {
+		if err == nil {
+			grant.setRouteName(name)
+		} else {
+			grant.setRouteName("")
+		}
+	}
+	return name, err
 }
 
 // ActiveGeneration returns the durable identity of the generation that owns
@@ -2872,6 +2903,10 @@ func (l *Log) ActiveGeneration(ctx context.Context) (string, error) {
 }
 
 func (l *Log) resolveActiveStream(ctx context.Context) (string, jetstream.Stream, error) {
+	return l.resolveActiveStreamVia(ctx, true)
+}
+
+func (l *Log) resolveActiveStreamVia(ctx context.Context, useMemo bool) (string, jetstream.Stream, error) {
 	if name, _, ok := l.historyGenerationReadRoute(ctx); ok {
 		// A frozen-generation lease pins the durable name, not a mutable NATS
 		// client object. The history wall prevents deletion while each nested read
@@ -2882,7 +2917,7 @@ func (l *Log) resolveActiveStream(ctx context.Context) (string, jetstream.Stream
 		}
 		return name, stream, nil
 	}
-	name, err := l.activeStreamName(ctx)
+	name, err := l.activeStreamNameVia(ctx, useMemo)
 	if err != nil {
 		if !errors.Is(err, jetstream.ErrStreamNotFound) {
 			return "", nil, err
@@ -2902,6 +2937,9 @@ func (l *Log) resolveActiveStream(ctx context.Context) (string, jetstream.Stream
 	// handle-local cache that GetMsg reads without synchronization.
 	stream, err := l.js.Stream(ctx, name)
 	if err != nil {
+		if grant := l.routeGrant(ctx); grant != nil {
+			grant.setRouteName("")
+		}
 		return "", nil, err
 	}
 	l.setActiveStreamNamed(name, stream)
@@ -2940,7 +2978,7 @@ func (l *Log) publishToActive(
 		if l.publishAttemptTestHook != nil {
 			l.publishAttemptTestHook()
 		}
-		name, stream, err := l.resolveActiveStream(ctx)
+		name, stream, err := l.resolveActiveStreamVia(ctx, attempt == 0)
 		if err == nil {
 			if conditional && (name != position.stream || subject != position.subject) {
 				return nil, ErrAppendPositionChanged
@@ -2966,9 +3004,10 @@ func (l *Log) publishToActive(
 				}
 				ack, publishErr := l.js.Publish(ctx, subject, payload, opts...)
 				if publishErr == nil {
-					if active, streamErr := l.js.Stream(ctx, ack.Stream); streamErr == nil {
-						l.setActiveStreamNamed(ack.Stream, active)
-					}
+					// resolveActiveStream above already cached this exact stream,
+					// and WithExpectStream(name) makes the broker refuse a publish
+					// that would land in another one, so ack.Stream is name. A second
+					// stream lookup here would only re-store an equivalent handle.
 					return ack, nil
 				}
 				if (conditional || streamConditional) && appendPositionConflict(publishErr) {

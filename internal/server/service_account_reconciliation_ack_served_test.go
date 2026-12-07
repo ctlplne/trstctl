@@ -50,6 +50,12 @@ func interruptDependentQueueProjection(t *testing.T, h *roleHarness, root, token
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	// The request is held at its projection while its command is already
+	// appended: the crash window between an acknowledged append and its
+	// projection. Staged admission would hold the append itself at the same lock
+	// and retain nothing, so only this request runs unstaged; the recovery that
+	// follows is staged.
+	defer h.openUnstagedAdmissionWindow(t, "holds the first command's projection after its append to assert the retained-but-unprojected window; staged admission blocks the append behind the same lock")()
 	raw, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)

@@ -212,7 +212,7 @@ func (d *issuanceDispatcher) appendConnectorRightSizeTerminal(
 	}
 	outboxID := message.ID
 	payload, err := json.Marshal(projections.ConnectorDeliveryRecorded{
-		ID: identity.DeliveryID, OutboxID: &outboxID, RemediationRunID: identity.OperationID,
+		ID: identity.DeliveryID, OutboxRef: projections.EventOutboxRefPtr(message.TenantID, outboxID), RemediationRunID: identity.OperationID,
 		Destination: orchestrator.DestinationConnectorRightSize,
 		Connector:   playbook.Connector, Target: playbook.Target, Fingerprint: fingerprint,
 		Status: status, Attempts: message.Attempts, Reason: reason, Detail: detail,
@@ -223,7 +223,8 @@ func (d *issuanceDispatcher) appendConnectorRightSizeTerminal(
 	}
 	ev, err := d.log.Append(ctx, events.Event{
 		ID: identity.TerminalEventID, Type: projections.EventConnectorDeliveryRecorded,
-		TenantID: message.TenantID, Time: time.Now().UTC(), Data: payload,
+		TenantID: message.TenantID, Time: time.Now().UTC(),
+		SchemaVersion: projections.ConnectorDeliveryRefSchemaVersion, Data: payload,
 	})
 	if err != nil {
 		return err

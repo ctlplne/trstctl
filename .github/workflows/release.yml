@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+# One release run per ref at a time. A second push of the same tag, or a manual
+# re-run, queues behind the first instead of interleaving uploads into the same
+# draft release. Never cancel: a half-finished publish must run to its end.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
   DOCKERHUB_IMAGE: docker.io/${{ vars.DOCKERHUB_ORG || 'trstctl' }}/trstctl
@@ -25,23 +32,70 @@ env:
   MAX_IMAGE_BYTES: "300000000"
 
 jobs:
-  # Re-run the complete CI workflow on the exact tagged ref before any release
-  # artifact is built or published (TEST-005). Its Go package and server lanes
-  # run in parallel and merge coverage, so the release does not time out halfway
-  # through a single serial `make test`. The publishing jobs also need
-  # `required-checks`, which verifies the required main checks for this SHA.
+  # The load-sensitive gates run here, on the tagged commit itself: captured
+  # soak, spine burst and perf live must pass before anything is published
+  # (TEST-005). `release_gates_only` skips every other ci.yml job: the full
+  # lanes (package and server tests, lint, conformance, fuzz and the rest) ran
+  # on main for this same commit, and `required-checks` below proves they are
+  # green, so the tag does not pay for them twice. Fuzz is therefore not run in
+  # a release at all. The job id stays `test` because the publishing jobs and
+  # their guard tests name it.
   test:
     name: re-run test suite (gate the release)
     uses: ./.github/workflows/ci.yml
-    # The load-sensitive gates run here, on the tagged commit itself: captured
-    # soak, spine burst and perf live must pass before anything is published.
     with:
       release_gates: true
+      release_gates_only: true
     permissions:
       contents: read
       actions: read
     secrets:
       TRSTCTL_BRANCH_PROTECTION_READ_TOKEN: ${{ secrets.TRSTCTL_BRANCH_PROTECTION_READ_TOKEN }}
+
+  # The one place the GitHub release is created, as a draft. Every publisher
+  # below only uploads to it; `publish-release` (last) is the only job that
+  # makes it public, after every publisher and provenance job succeeded. A
+  # re-run reuses the draft for this tag. It refuses to touch a tag whose
+  # release is already published: a published release is never edited by a
+  # re-run. (To redo one, the owner deletes or reverts that release first.)
+  draft-release:
+    name: release / create draft GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      - name: Create or reuse the draft release for this tag
+        id: draft
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          list_for_tag() {
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+              jq -sc --arg tag "$tag" '[.[][] | select(.tag_name == $tag) | {id, draft}]'
+          }
+          found="$(list_for_tag)"
+          if [ "$(jq 'length' <<<"$found")" -eq 0 ]; then
+            gh release create "$tag" --draft --verify-tag --title "$tag" --notes "trstctl $tag"
+            found="$(list_for_tag)"
+          fi
+          if [ "$(jq 'length' <<<"$found")" -ne 1 ]; then
+            echo "::error::expected exactly one GitHub release for ${tag}, found: ${found}"
+            exit 1
+          fi
+          if [ "$(jq -r '.[0].draft' <<<"$found")" != "true" ]; then
+            echo "::error::a published GitHub release for ${tag} already exists; this workflow only fills a draft. Delete or revert that release first if you mean to redo it."
+            exit 1
+          fi
+          # The publishers address the draft by tag name, so prove gh can.
+          gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx true
+          echo "release_id=$(jq -r '.[0].id' <<<"$found")" >> "$GITHUB_OUTPUT"
 
   required-checks:
     name: required checks / live CI preflight
@@ -71,8 +125,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 65 # RUNOPS-007 (chaos under the race detector) + the eMudhra Part 3 trust audit (eight image builds)
     permissions:
-      contents: write # publish the chaos evidence to the tag's GitHub Release.
-    needs: [test, required-checks]
+      contents: write # upload the chaos evidence to the tag's draft GitHub Release.
+    # Starts as soon as the draft exists, in parallel with the load gates (`test`)
+    # and `required-checks`; it consumes no output of either. Every publisher
+    # still waits for all three, so evidence never lets a release through alone.
+    needs: [draft-release]
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -181,8 +238,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/trstctl-chaos-evidence.txt --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/npm-audit-dependency-surfaces.json --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz --clobber
@@ -247,8 +303,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/cli/* --clobber
           published="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
           for asset in dist/cli/*; do
@@ -327,8 +382,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/agent/* --clobber
           published="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
           for asset in dist/agent/*; do
@@ -389,8 +443,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/github-action/* --clobber
 
   github-action-provenance:
@@ -453,11 +506,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The only tag the build pushes is a per-commit staging tag. The version
+      # tag and `latest` are added by the last step, after the image is signed
+      # and its SBOM attested. (tools/dodcensus pins this build step's
+      # `outputs` and `tags` expression, so the build cannot be tag-free.)
       - name: Compute cgo signer tags
         id: hsm_tags
         run: |
-          version="${GITHUB_REF_NAME:-edge}"
-          echo "tags=${GHCR_IMAGE}-signer-hsm:${version},${GHCR_IMAGE}-signer-hsm:latest" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME:-edge}" >> "$GITHUB_OUTPUT"
+          echo "tags=${GHCR_IMAGE}-signer-hsm:candidate-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push cgo HSM signer
         id: hsm_build
@@ -498,6 +555,18 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           cosign sign --yes "${GHCR_IMAGE}-signer-hsm@${digest}"
           cosign attest --yes --predicate hsm-signer.sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}-signer-hsm@${digest}"
+
+      - name: Tag the signed HSM signer image
+        env:
+          DIGEST: ${{ steps.hsm_build.outputs.digest }}
+          VERSION: ${{ steps.hsm_tags.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create \
+            --tag "${GHCR_IMAGE}-signer-hsm:${VERSION}" \
+            --tag "${GHCR_IMAGE}-signer-hsm:latest" \
+            "${GHCR_IMAGE}-signer-hsm@${DIGEST}"
 
   agent-pkcs11-image:
     name: build / publish cgo PKCS#11 inventory agent
@@ -540,13 +609,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute cgo agent tags
+      - name: Compute cgo agent version tag
         id: agent_tags
         run: |
-          version="${GITHUB_REF_NAME:-edge}"
-          echo "tags=${GHCR_IMAGE}-agent-pkcs11:${version},${GHCR_IMAGE}-agent-pkcs11:latest" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME:-edge}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push cgo PKCS#11 inventory agent
+      # Push by digest only: no tag points at the image until it is signed and
+      # its SBOM is attested (the tagging step below runs last).
+      - name: Build and push cgo PKCS#11 inventory agent (by digest, untagged)
         id: agent_build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -555,8 +625,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: true
-          outputs: type=image,rewrite-timestamp=true
-          tags: ${{ steps.agent_tags.outputs.tags }}
+          outputs: type=image,name=${{ env.GHCR_IMAGE }}-agent-pkcs11,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
           build-args: |
             BUILD_IMAGE=${{ steps.agent_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
@@ -586,6 +655,18 @@ jobs:
           cosign sign --yes "${GHCR_IMAGE}-agent-pkcs11@${digest}"
           cosign attest --yes --predicate agent-pkcs11.sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}-agent-pkcs11@${digest}"
 
+      - name: Tag the signed PKCS#11 agent image
+        env:
+          DIGEST: ${{ steps.agent_build.outputs.digest }}
+          VERSION: ${{ steps.agent_tags.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create \
+            --tag "${GHCR_IMAGE}-agent-pkcs11:${VERSION}" \
+            --tag "${GHCR_IMAGE}-agent-pkcs11:latest" \
+            "${GHCR_IMAGE}-agent-pkcs11@${DIGEST}"
+
   image:
     name: build / sign / publish
     if: ${{ github.ref_type == 'tag' }}
@@ -600,11 +681,6 @@ jobs:
     # Do not build/sign/publish off an untested ref (TEST-005) or a commit whose
     # broader required CI/security surface is red or missing (TEST-003).
     needs: [test, required-checks, release-evidence]
-    env:
-      # Surface the Docker Hub mirror credentials as env vars so they can be used
-      # in an `if:` condition — the `secrets` context is not allowed there.
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -668,13 +744,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The `secrets` context is not allowed in an `if:`, so this step reduces
+      # the token to a yes/no flag and the later steps read the flag. The token
+      # itself is exposed only to this step and to the login step below.
+      - name: Detect the Docker Hub mirror
+        id: mirror
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "${DOCKERHUB_TOKEN}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Log in to Docker Hub (mirror)
-        if: ${{ env.DOCKERHUB_TOKEN != '' }}
+        if: ${{ steps.mirror.outputs.enabled == 'true' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: docker.io
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build amd64 image locally for the size check
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -705,14 +795,21 @@ jobs:
             exit 1
           fi
 
+      # The only tags the build pushes are per-commit staging tags. The version
+      # tag and `latest` are added by the last step, after the image is signed
+      # and its SBOM attested, so a signing failure cannot leave an unsigned
+      # `latest` or version tag behind. (tools/dodcensus pins this build step's
+      # `outputs` and `tags` expression, so the build cannot be tag-free.)
       - name: Compute image tags
         id: tags
+        env:
+          MIRROR: ${{ steps.mirror.outputs.enabled }}
         run: |
           # GHCR is the primary; the Docker Hub mirror is added only when its
           # credentials are configured, so a GHCR-only release still succeeds.
-          tags="${GHCR_IMAGE}:${{ steps.meta.outputs.version }},${GHCR_IMAGE}:latest"
-          if [ -n "${DOCKERHUB_TOKEN}" ]; then
-            tags="${tags},${DOCKERHUB_IMAGE}:${{ steps.meta.outputs.version }},${DOCKERHUB_IMAGE}:latest"
+          tags="${GHCR_IMAGE}:candidate-${GITHUB_SHA::12}"
+          if [ "${MIRROR}" = "true" ]; then
+            tags="${tags},${DOCKERHUB_IMAGE}:candidate-${GITHUB_SHA::12}"
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
 
@@ -768,7 +865,7 @@ jobs:
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
-          image: ${{ env.GHCR_IMAGE }}:${{ steps.meta.outputs.version }}
+          image: ${{ env.GHCR_IMAGE }}@${{ steps.build.outputs.digest }}
           format: cyclonedx-json
           output-file: sbom.cyclonedx.json
 
@@ -784,15 +881,34 @@ jobs:
       - name: Sign image and attest the SBOM (keyless)
         env:
           COSIGN_YES: "true"
+          MIRROR: ${{ steps.mirror.outputs.enabled }}
         run: |
           digest='${{ steps.build.outputs.digest }}'
           # Sign by digest in GHCR, and in the Docker Hub mirror when configured
           # (the digest is identical across registries).
           cosign sign "${GHCR_IMAGE}@${digest}"
-          if [ -n "${DOCKERHUB_TOKEN}" ]; then
+          if [ "${MIRROR}" = "true" ]; then
             cosign sign "${DOCKERHUB_IMAGE}@${digest}"
           fi
           cosign attest --yes --predicate sbom.cyclonedx.json --type cyclonedx "${GHCR_IMAGE}@${digest}"
+
+      # Last: only now do the version and `latest` tags point at the image.
+      - name: Tag the signed image
+        env:
+          MIRROR: ${{ steps.mirror.outputs.enabled }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create \
+            --tag "${GHCR_IMAGE}:${VERSION}" --tag "${GHCR_IMAGE}:latest" \
+            "${GHCR_IMAGE}@${DIGEST}"
+          if [ "${MIRROR}" = "true" ]; then
+            docker buildx imagetools create \
+              --tag "${DOCKERHUB_IMAGE}:${VERSION}" --tag "${DOCKERHUB_IMAGE}:latest" \
+              "${DOCKERHUB_IMAGE}@${DIGEST}"
+          fi
 
   image-provenance:
     if: ${{ github.ref_type == 'tag' }}
@@ -909,8 +1025,7 @@ jobs:
             echo "::error::Windows release assets can only be published from a tag ref, got ${GITHUB_REF_TYPE} ${GITHUB_REF_NAME}."
             exit 1
           fi
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" \
             dist/trstctl-agent.exe \
             dist/trstctl-agent.msi \
@@ -1015,8 +1130,7 @@ jobs:
             echo "::error::SPIRE plugin release assets can only be published from a tag ref, got ${GITHUB_REF_TYPE} ${GITHUB_REF_NAME}."
             exit 1
           fi
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" \
             dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
             dist/spire/trstctl-spire-upstream-authority-linux-arm64 \
@@ -1115,8 +1229,7 @@ jobs:
             echo "::error::Terraform provider release assets can only be published from a tag ref, got ${GITHUB_REF_TYPE} ${GITHUB_REF_NAME}."
             exit 1
           fi
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/terraform/* --clobber
 
       - name: Verify GitHub Release assets
@@ -1212,8 +1325,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" dist/python/* --clobber
 
       - name: Publish to PyPI
@@ -1306,8 +1418,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "trstctl $GITHUB_REF_NAME"
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
           gh release upload "$GITHUB_REF_NAME" "dist/trstctl-sdk-registry_${GITHUB_REF_NAME#v}.tar.gz" --clobber
 
   sdk-packages-provenance:
@@ -1426,3 +1537,93 @@ jobs:
       provenance-name: trstctl-helm-chart.intoto.jsonl
       upload-assets: true
       upload-tag-name: ${{ github.ref_name }}
+
+  # The only job that makes the release public. It runs last, after every
+  # publisher and every provenance job succeeded. If any of them fails, is
+  # skipped or is cancelled, this job does not run and the release stays a
+  # draft that only the repository owner can see. Fixing the cause and
+  # re-running the workflow reuses the same draft (uploads use --clobber).
+  publish-release:
+    name: release / publish the draft GitHub release
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs:
+      - draft-release
+      - test
+      - required-checks
+      - release-evidence
+      - cli-client
+      - cli-client-provenance
+      - agent-unix
+      - agent-unix-provenance
+      - github-action
+      - github-action-provenance
+      - hsm-signer-image
+      - agent-pkcs11-image
+      - image
+      - image-provenance
+      - agent-windows
+      - windows-agent-provenance
+      - spire-upstream-authority
+      - spire-upstream-authority-provenance
+      - terraform-provider
+      - terraform-provider-provenance
+      - python-sdk
+      - python-sdk-provenance
+      - sdk-packages
+      - sdk-packages-provenance
+      - helm-chart
+      - helm-chart-provenance
+    permissions:
+      contents: write # publish the draft release
+    steps:
+      - name: Check the draft holds the evidence and every provenance file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          [ -n "${RELEASE_ID}" ]
+          release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+          [ "$(jq -r '.draft' <<<"$release")" = "true" ]
+          [ "$(jq -r '.tag_name' <<<"$release")" = "${GITHUB_REF_NAME}" ]
+          # Exactly one release may exist for this tag (a stray second release
+          # would mean an uploader created its own instead of using the draft).
+          count="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq -s --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | length')"
+          if [ "$count" != "1" ]; then
+            echo "::error::expected exactly one GitHub release for ${GITHUB_REF_NAME}, found ${count}"
+            exit 1
+          fi
+          assets="$(jq -r '.assets[].name' <<<"$release")"
+          missing=0
+          for name in \
+            trstctl-chaos-evidence.txt \
+            npm-audit-dependency-surfaces.json \
+            trstctl-cli.intoto.jsonl \
+            trstctl-agent-unix.intoto.jsonl \
+            trstctl-github-action.intoto.jsonl \
+            trstctl-container-and-manifest.intoto.jsonl \
+            trstctl-agent-windows.intoto.jsonl \
+            trstctl-spire-upstream-authority.intoto.jsonl \
+            terraform-provider-trstctl.intoto.jsonl \
+            trstctl-python-sdk.intoto.jsonl \
+            trstctl-sdk-packages.intoto.jsonl \
+            trstctl-helm-chart.intoto.jsonl; do
+            if ! grep -qx "$name" <<<"$assets"; then
+              echo "::error::draft release ${GITHUB_REF_NAME} is missing ${name}; not publishing"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false >/dev/null
+          [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.draft')" = "false" ]
+          echo "Published ${GITHUB_REF_NAME}: $(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.html_url')" >> "$GITHUB_STEP_SUMMARY"

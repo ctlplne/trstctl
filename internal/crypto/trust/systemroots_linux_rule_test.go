@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // SystemRootsLike answers which roots Go would load inside a Linux image, and
-// its only caller, trstctl-trustbundle, runs in Linux image builds and refuses
+// its only caller, trustbundlecmd, runs in Linux image builds and refuses
 // on Windows (owner decision 2026-11-02, item 2g i).
 
 //go:build !windows

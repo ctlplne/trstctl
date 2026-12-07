@@ -91,16 +91,21 @@ func TestServedDatabaseGatewayRecoversStartAndRedemptionAfterProjectionFailure(t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = pam.OpenPAMSession(ctx, h.tenant, idempotencyKey, requester, req)
-	if !errors.Is(err, store.ErrIdempotencyConflict) {
-		t.Fatalf("the interrupted projection returned %v", err)
-	}
-	if _, err := h.store.GetPAMSession(ctx, h.tenant, id); !store.IsNotFound(err) {
-		t.Fatalf("a failed outbox insert left a projected session: %v", err)
-	}
-	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/sessions", token, idempotencyKey, body); status == http.StatusCreated {
-		t.Fatal("the HTTP open returned a ticket before SQL could project the start and job")
-	}
+	// The colliding outbox row makes the start event's projection fail. Staged
+	// admission refuses such an append outright, so only these two opens run in
+	// the unstaged window that retains the event; every later step is staged.
+	h.unstagedAdmissionWindow(t, "forces the start event's projection to fail after its append, to retain the event for the recovery being asserted; staged admission refuses that append and retains nothing", func() {
+		_, err = pam.OpenPAMSession(ctx, h.tenant, idempotencyKey, requester, req)
+		if !errors.Is(err, store.ErrIdempotencyConflict) {
+			t.Fatalf("the interrupted projection returned %v", err)
+		}
+		if _, err := h.store.GetPAMSession(ctx, h.tenant, id); !store.IsNotFound(err) {
+			t.Fatalf("a failed outbox insert left a projected session: %v", err)
+		}
+		if status, _ := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/access/sessions", token, idempotencyKey, body); status == http.StatusCreated {
+			t.Fatal("the HTTP open returned a ticket before SQL could project the start and job")
+		}
+	})
 	event, found, err := pam.log.EventByID(ctx, databaseGatewayStartedEventID(h.tenant, id))
 	if err != nil || !found {
 		t.Fatalf("recover retained database start: %t, %v", found, err)

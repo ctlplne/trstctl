@@ -104,6 +104,7 @@ func TestHostRotationResultRecordsTheReportedOutcome(t *testing.T) {
 }
 
 func TestHostRotationRecoversAfterRetirementBeforeProjection(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	f := newHostRotationResultFixture(t, events.WithDuplicateWindowForTesting(100*time.Millisecond))
 	// A real database failure after event append interrupts the terminal run
 	// projection. Exact claim retirement must already have committed.

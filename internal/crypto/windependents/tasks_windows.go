@@ -99,11 +99,11 @@ func snapshotNativeTask(object *automationObject, selectedSID string) (nativeTas
 		return snapshot, nil
 	}
 	if user == "" {
-		return nativeTaskSnapshot{}, errors.New("windows task: native principal is unreadable; inventory is incomplete")
+		return nativeTaskSnapshot{}, &taskUnclassifiedError{reason: TaskCensusUnreadablePrincipal, message: "windows task: native principal is unreadable; inventory is incomplete"}
 	}
 	sid, err := resolveNativeTaskSID(user)
 	if err != nil {
-		return nativeTaskSnapshot{}, err
+		return nativeTaskSnapshot{}, &taskUnclassifiedError{reason: TaskCensusUnresolvablePrincipal, message: err.Error()}
 	}
 	snapshot.AccountSID = sid
 	if skip, err := taskPathAuthority(pathValid, sid, selectedSID); err != nil {
@@ -223,12 +223,17 @@ func (nativeTaskDriver) discover(ctx context.Context, sid string) ([]Task, error
 			return err
 		}
 		defer root.destroy()
+		limits := defaultTaskCensusLimits
+		var census taskCensus
 		folders, total := 0, 0
 		var visit func(*automationObject, int) error
 		visit = func(folder *automationObject, depth int) error {
 			folders++
-			if folders > 512 || depth > 16 {
-				return errors.New("windows task: folder census exceeds bound")
+			if folders > limits.folders {
+				return census.limit("folders", folders, limits.folders)
+			}
+			if depth > limits.depth {
+				return census.limit("depth", depth, limits.depth)
 			}
 			tasks, err := folder.object("GetTasks", 1, automationInteger(1))
 			if err != nil {
@@ -236,8 +241,11 @@ func (nativeTaskDriver) discover(ctx context.Context, sid string) ([]Task, error
 			}
 			defer tasks.destroy()
 			count, err := tasks.integer("Count")
-			if err != nil || count < 0 || count > 8192 || int64(total)+count > 8192 {
-				return errors.New("windows task: native task census exceeds bound")
+			if err != nil || count < 0 {
+				return errors.New("windows task: native task count is unreadable")
+			}
+			if int64(total)+count > int64(limits.tasks) {
+				return census.limit("tasks", int(min(int64(total)+count, 1<<30)), limits.tasks)
 			}
 			total += int(count)
 			for i := uint32(1); i <= uint32(count&0xffffffff); i++ {
@@ -247,14 +255,19 @@ func (nativeTaskDriver) discover(ctx context.Context, sid string) ([]Task, error
 				}
 				snapshot, err := snapshotNativeTask(object, sid)
 				if err != nil {
+					// A task whose owner cannot be proven is counted and the walk
+					// continues; the census ends incomplete with every count.
+					if census.classify(err) {
+						continue
+					}
 					return err
 				}
 				if snapshot.AccountSID == sid {
 					found = append(found, snapshot.Task)
 				}
 				snapshot.destroy()
-				if len(found) > 256 {
-					return errors.New("windows task: selected dependent count exceeds bound")
+				if len(found) > limits.selected {
+					return census.limit("selected", len(found), limits.selected)
 				}
 			}
 			children, err := folder.object("GetFolders", 1, automationInteger(0))
@@ -263,8 +276,11 @@ func (nativeTaskDriver) discover(ctx context.Context, sid string) ([]Task, error
 			}
 			defer children.destroy()
 			count, err = children.integer("Count")
-			if err != nil || count < 0 || count > 512 {
-				return errors.New("windows task: native folder count exceeds bound")
+			if err != nil || count < 0 {
+				return errors.New("windows task: native folder count is unreadable")
+			}
+			if count > int64(limits.folderChildren) {
+				return census.limit("folder_children", int(count), limits.folderChildren)
 			}
 			for i := uint32(1); i <= uint32(count&0xffffffff); i++ {
 				child, err := children.object("Item", 2, automationInteger(i))
@@ -279,7 +295,10 @@ func (nativeTaskDriver) discover(ctx context.Context, sid string) ([]Task, error
 			}
 			return nil
 		}
-		return visit(root, 0)
+		if err := visit(root, 0); err != nil {
+			return err
+		}
+		return census.result()
 	})
 	return found, err
 }
@@ -407,3 +426,10 @@ func (nativeTaskDriver) observe(ctx context.Context, expected Task, instance str
 	}
 	return taskProofFromEvents(expected, instance, events)
 }
+
+// taskCensusLimits bound one host-wide scheduled-task census. They are resource
+// guards, not authority: crossing one makes the census incomplete and says which
+// limit and by how much (TaskCensusError), it never reads as an empty result.
+type taskCensusLimits struct{ tasks, folders, depth, folderChildren, selected int }
+
+var defaultTaskCensusLimits = taskCensusLimits{tasks: 8192, folders: 512, depth: 16, folderChildren: 512, selected: 256}

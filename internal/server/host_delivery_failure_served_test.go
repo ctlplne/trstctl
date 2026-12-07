@@ -110,7 +110,7 @@ func TestServedInitialHostFailureIsVisibleBeforeCertificateAndAfterRecovery(t *t
 		if err := json.Unmarshal(event.Data, &receipt); err != nil {
 			return err
 		}
-		if receipt.OutboxID != nil && *receipt.OutboxID == agentJobRow(h.tenant, job.JobID) {
+		if row, ok := projections.OutboxRowIDPtr(h.tenant, receipt.OutboxRef); ok == nil && row != nil && *row == agentJobRow(h.tenant, job.JobID) {
 			switch receipt.Status {
 			case "failed":
 				failures++

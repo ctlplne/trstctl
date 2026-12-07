@@ -881,7 +881,12 @@ func (a *API) approveManagedKeyAction(w http.ResponseWriter, r *http.Request) {
 		ExpectedResourceKind: "managed_key", ExpectedResourceID: req.KeyID,
 		ExpectedAction: canonicalAction,
 	}
-	if _, err := a.preflightApprovalDecision(r, command); err != nil {
+	record, err := a.preflightApprovalDecision(r, command)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.checkApprovalSelfDecision(r, record, command); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -893,7 +898,7 @@ func (a *API) approveManagedKeyAction(w http.ResponseWriter, r *http.Request) {
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, recordErr := a.approvals.RecordApproval(ctx, tenantID, command)
 		if recordErr != nil {
-			return 0, nil, approvalAPIError(recordErr)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, recordErr)
 		}
 		return http.StatusOK, managedKeyApprovalResponse{
 			Resource: req.KeyID, Action: canonicalAction, Approver: approver, Approvals: record.ApprovalCount,

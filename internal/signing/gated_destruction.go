@@ -39,7 +39,8 @@ type GatedDestroyRequestValidator interface {
 // and by the signer from the received bytes for streamed callers.
 func GatedDestroyIntent(req GatedDestroyRequest) (crypto.SignIntent, error) {
 	if req.TenantID == "" || req.Handle == "" || req.SubjectRef == "" ||
-		req.LedgerPosition == 0 || req.AssertedFinalEpoch == 0 || len(req.Context) == 0 {
+		(req.LedgerPosition == 0) == (req.TenantPosition == 0) ||
+		req.AssertedFinalEpoch == 0 || len(req.Context) == 0 {
 		return crypto.SignIntent{}, errors.New("signing: incomplete gated destruction intent")
 	}
 	evidenceDigest := req.SatisfactionEvidenceDigest
@@ -54,6 +55,9 @@ func GatedDestroyIntent(req GatedDestroyRequest) (crypto.SignIntent, error) {
 		return crypto.SignIntent{}, errors.New("signing: missing gated destruction evidence digest")
 	}
 	const domain = "trstctl/gated-destruction-authorization/v1"
+	if req.TenantPosition != 0 {
+		return gatedDestroyIntentTenantPosition(req, evidenceDigest)
+	}
 	canonical, err := json.Marshal(struct {
 		Domain            string `json:"domain"`
 		TenantID          string `json:"tenant_id"`
@@ -81,6 +85,35 @@ func GatedDestroyIntent(req GatedDestroyRequest) (crypto.SignIntent, error) {
 		Digest: crypto.SHA256Sum(canonical)}.WithMessage(canonical), nil
 }
 
+// gatedDestroyIntentTenantPosition is the v2 intent: it commits the per-tenant
+// ordinal instead of a deployment stream position. The v1 canonical bytes above
+// are unchanged for requests that still carry LedgerPosition.
+func gatedDestroyIntentTenantPosition(req GatedDestroyRequest, evidenceDigest []byte) (crypto.SignIntent, error) {
+	const domain = "trstctl/gated-destruction-authorization/v2"
+	canonical, err := json.Marshal(struct {
+		Domain            string `json:"domain"`
+		TenantID          string `json:"tenant_id"`
+		Handle            string `json:"handle"`
+		SubjectRef        string `json:"subject_ref"`
+		FinalEpoch        uint64 `json:"final_epoch"`
+		TenantPosition    uint64 `json:"tenant_position"`
+		RequiredSet       []byte `json:"required_set"`
+		RequiredSetDigest []byte `json:"required_set_digest"`
+		SatisfiedSet      []byte `json:"satisfied_set"`
+		EvidenceDigest    []byte `json:"evidence_digest"`
+		Approvals         []byte `json:"approvals"`
+		AuditChainHead    []byte `json:"audit_chain_head"`
+		Context           []byte `json:"context"`
+	}{domain, req.TenantID, req.Handle, req.SubjectRef, req.AssertedFinalEpoch,
+		req.TenantPosition, req.RequiredSet, req.RequiredSetDigest, req.SatisfiedSet,
+		evidenceDigest, req.Approvals, req.AuditChainHead, req.Context})
+	if err != nil {
+		return crypto.SignIntent{}, err
+	}
+	return crypto.SignIntent{KeyHandle: req.Handle, Purpose: -12, Hash: crypto.SHA256,
+		Digest: crypto.SHA256Sum(canonical)}.WithMessage(canonical), nil
+}
+
 // GatedDestructionFinalizer is the optional second half of one signer-local
 // destruction operation. It runs only after the custody handle has been
 // destroyed and returns public evidence for that exact irreversible effect.
@@ -103,11 +136,16 @@ type StreamingGatedDestroyer interface {
 // feature. Handle is the signer-local custody handle to destroy only after the
 // attached gate approves.
 type GatedDestroyRequest struct {
-	TenantID             string
-	Handle               string
-	SubjectRef           string
-	AssertedFinalEpoch   uint64
-	LedgerPosition       uint64
+	TenantID           string
+	Handle             string
+	SubjectRef         string
+	AssertedFinalEpoch uint64
+	LedgerPosition     uint64
+	// TenantPosition is the per-tenant ordinal of the frozen event prefix. It
+	// replaces LedgerPosition (a deployment stream position) in requests that
+	// must not disclose a deployment-wide counter: exactly one of the two is
+	// non-zero.
+	TenantPosition       uint64
 	RequiredSet          []byte
 	RequiredSetDigest    []byte
 	SatisfiedSet         []byte

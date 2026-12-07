@@ -207,6 +207,16 @@ func (r *Runtime) FinalizeGatedDestroy(ctx context.Context, req signing.GatedDes
 		AttestationClassID: gate.ClassSoftwareZeroize.ID(), Record: evidenceRecord,
 		Digest: crypto.SHA256Sum(evidenceRecord),
 	}
+	// The checkpoint epoch is the frozen prefix position. A tenant-frame request
+	// carries the tenant's own ordinal, never a deployment stream position; the
+	// log id says which frame the number is in (the record schema is unchanged,
+	// so earlier verifiers keep verifying).
+	checkpointEpoch := req.LedgerPosition
+	transparencyLogID := "trstctl/vdec/signer-operation/" + finalization.CommandEventID
+	if req.TenantPosition != 0 {
+		checkpointEpoch = req.TenantPosition
+		transparencyLogID = "trstctl/vdec/signer-operation/v2/" + finalization.CommandEventID
+	}
 	signed, err := r.RecordMinter.Mint(ctx, record.MintRequest{
 		TenantID: req.TenantID, StableKeyID: req.SubjectRef, FinalEpoch: req.AssertedFinalEpoch,
 		CompletionEventsDigest: finalization.CompletionEventsDigest,
@@ -217,8 +227,8 @@ func (r *Runtime) FinalizeGatedDestroy(ctx context.Context, req signing.GatedDes
 		// Each completed signer journal operation is a durable one-record
 		// publication. Its one-leaf head can be pinned by an offline verifier;
 		// the command ID prevents one operation from impersonating another.
-		TransparencyLogID:    "trstctl/vdec/signer-operation/" + finalization.CommandEventID,
-		TransparencyTreeSize: 1, TransparencyCheckpointEpoch: req.LedgerPosition,
+		TransparencyLogID:    transparencyLogID,
+		TransparencyTreeSize: 1, TransparencyCheckpointEpoch: checkpointEpoch,
 	})
 	if err != nil {
 		return signing.GatedDestroyDecision{}, err

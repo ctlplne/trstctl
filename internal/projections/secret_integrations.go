@@ -517,17 +517,24 @@ type SecretSyncFailed struct {
 // readback) or attested by an operator (method operator) as the receiver's
 // exact value. It releases the per-target FIFO barrier. It carries no value.
 type SecretSyncReceiverSettled struct {
-	ID               string `json:"id"`
-	TenantEpoch      string `json:"tenant_epoch"`
-	OutboxID         int64  `json:"outbox_id"`
+	ID          string `json:"id"`
+	TenantEpoch string `json:"tenant_epoch"`
+	// OutboxRef is the tenant's keyed reference for the outbox row (C0543), or
+	// the raw row ID in events written before. Resolve with OutboxRow.
+	OutboxRef        int64  `json:"outbox_id"`
 	ReceiverIOStarts int64  `json:"receiver_io_starts"`
 	Method           string `json:"method"`
 	Actor            string `json:"actor,omitempty"`
 	Detail           string `json:"detail"`
 }
 
+// OutboxRow is the raw outbox row ID the settlement names, in either shape.
+func (v SecretSyncReceiverSettled) OutboxRow(tenantID string, schemaVersion int) (int64, bool) {
+	return OutboxRowAt(tenantID, EventSecretSyncReceiverSettled, schemaVersion, v.OutboxRef)
+}
+
 func ValidateSecretSyncReceiverSettled(value SecretSyncReceiverSettled) error {
-	if value.ID == "" || value.TenantEpoch == "" || value.OutboxID <= 0 || value.ReceiverIOStarts < 1 || value.Detail == "" {
+	if value.ID == "" || value.TenantEpoch == "" || value.OutboxRef <= 0 || value.ReceiverIOStarts < 1 || value.Detail == "" {
 		return fmt.Errorf("projections: secret-sync settlement has no exact command, outbox row, start count or detail")
 	}
 	switch value.Method {
@@ -601,6 +608,8 @@ func init() {
 	for _, eventType := range []string{EventSecretSyncQueued, EventSecretSyncDelivered, EventSecretSyncFailed} {
 		knownSchemaVersions[eventType][SecretSyncEventSchemaVersion] = true
 	}
+	// C0543: the settlement names its outbox row by reference from this version.
+	knownSchemaVersions[EventSecretSyncReceiverSettled][SecretSyncReceiverSettledRefSchemaVersion] = true
 	for _, eventType := range []string{
 		EventDynamicSecretLeasePending,
 		EventDynamicSecretLeasePrepared,
@@ -1046,6 +1055,10 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		if e.ID != store.SecretSyncReceiverSettledEventID(e.TenantID, payload.ID) {
 			return true, fmt.Errorf("%w: secret-sync settlement event identity is not canonical", store.ErrIdempotencyConflict)
 		}
+		settledRow, rowOK := payload.OutboxRow(e.TenantID, e.SchemaVersion)
+		if !rowOK {
+			return true, fmt.Errorf("projections: %s names no outbox row for this tenant", e.Type)
+		}
 		eventSequence, err := secretSyncTargetOrder(e.Sequence)
 		if err != nil {
 			return true, err
@@ -1057,7 +1070,7 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		if err != nil {
 			return true, err
 		}
-		err = p.store.ApplySecretSyncReceiverSettledTx(ctx, tx, e.TenantID, tenantEpoch, payload.ID, payload.OutboxID)
+		err = p.store.ApplySecretSyncReceiverSettledTx(ctx, tx, e.TenantID, tenantEpoch, payload.ID, settledRow)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return true, nil
 		}

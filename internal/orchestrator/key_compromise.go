@@ -137,6 +137,10 @@ func (o *Orchestrator) replayKeyCompromise(ctx context.Context, tenantID, identi
 		return store.ConnectorDeliveryReceipt{}, err
 	}
 	c := retained.CompromiseContainment
+	reservedHostRow, ok := c.outboxRow(tenantID)
+	if !ok {
+		return store.ConnectorDeliveryReceipt{}, fmt.Errorf("orchestrator: retained containment names no outbox row: %w", store.ErrIdempotencyConflict)
+	}
 	_, hostExistsErr := o.store.GetConnectorDeliveryReceipt(ctx, tenantID, c.ReceiptID)
 	if hostExistsErr != nil && !errors.Is(hostExistsErr, pgx.ErrNoRows) {
 		return store.ConnectorDeliveryReceipt{}, hostExistsErr
@@ -171,7 +175,7 @@ func (o *Orchestrator) replayKeyCompromise(ctx context.Context, tenantID, identi
 			}
 		}
 		_, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
-			ReservedID: c.OutboxID, TenantID: tenantID,
+			ReservedID: reservedHostRow, TenantID: tenantID,
 			Destination:    DestinationEndpointContainment,
 			IdempotencyKey: keyCompromiseContainmentKey(identityID, key),
 			Payload:        hostCommand, EffectLane: ConnectorTargetEffectLane(c.TargetID),
@@ -201,7 +205,7 @@ func (o *Orchestrator) retainedKeyCompromise(ctx context.Context, tenantID, iden
 		return events.Event{}, transitionPayload{}, err
 	}
 	if !found || ev.TenantID != tenantID || ev.Type != projections.EventIdentityRevoked ||
-		ev.SchemaVersion != projections.LifecycleKeyCompromiseEventSchemaVersion {
+		!projections.IsKeyCompromiseLifecycleVersion(ev.SchemaVersion) {
 		return events.Event{}, transitionPayload{}, store.ErrIdempotencyConflict
 	}
 	if err := projections.ValidateLifecycleApprovalEvent(ev); err != nil {
@@ -251,7 +255,7 @@ func (o *Orchestrator) RecordKeyCompromiseCAEffectCompleted(ctx context.Context,
 		attempts = 1
 	}
 	value := projections.KeyCompromiseCAEffectCompleted{
-		SourceEventID: source.ID, OutboxID: outboxID,
+		SourceEventID: source.ID, OutboxRef: projections.EventOutboxRef(tenantID, outboxID),
 		Destination: "revocation.publish", Status: "delivered", Attempts: attempts,
 	}
 	if err := projections.ValidateKeyCompromiseCAEffectCompleted(value); err != nil {
@@ -266,14 +270,15 @@ func (o *Orchestrator) RecordKeyCompromiseCAEffectCompleted(ctx context.Context,
 		return err
 	} else if found {
 		if prior.TenantID != tenantID || prior.Type != projections.EventKeyCompromiseCAEffectCompleted ||
-			prior.SchemaVersion != 1 || !json.Valid(prior.Data) {
+			(prior.SchemaVersion != 1 && prior.SchemaVersion != projections.KeyCompromiseCAEffectCompletedRefSchemaVersion) ||
+			!json.Valid(prior.Data) {
 			return store.ErrIdempotencyConflict
 		}
 		var priorValue projections.KeyCompromiseCAEffectCompleted
 		if json.Unmarshal(prior.Data, &priorValue) != nil ||
 			projections.ValidateKeyCompromiseCAEffectCompleted(priorValue) != nil ||
 			priorValue.SourceEventID != value.SourceEventID ||
-			priorValue.OutboxID != value.OutboxID ||
+			!sameOutboxRow(tenantID, priorValue.OutboxRef, value.OutboxRef) ||
 			priorValue.Destination != value.Destination || priorValue.Status != value.Status {
 			return store.ErrIdempotencyConflict
 		}
@@ -284,7 +289,7 @@ func (o *Orchestrator) RecordKeyCompromiseCAEffectCompleted(ctx context.Context,
 	}
 	appended, err := o.log.Append(ctx, events.Event{
 		ID: receiptID, TenantID: tenantID, Type: projections.EventKeyCompromiseCAEffectCompleted,
-		SchemaVersion: 1, Data: data,
+		SchemaVersion: projections.KeyCompromiseCAEffectCompletedRefSchemaVersion, Data: data,
 	})
 	if err != nil {
 		return err
@@ -293,9 +298,10 @@ func (o *Orchestrator) RecordKeyCompromiseCAEffectCompleted(ctx context.Context,
 	// indexed read and append. JetStream returns that canonical first receipt.
 	var canonical projections.KeyCompromiseCAEffectCompleted
 	if appended.TenantID != tenantID || appended.Type != projections.EventKeyCompromiseCAEffectCompleted ||
-		appended.SchemaVersion != 1 || json.Unmarshal(appended.Data, &canonical) != nil ||
+		(appended.SchemaVersion != 1 && appended.SchemaVersion != projections.KeyCompromiseCAEffectCompletedRefSchemaVersion) ||
+		json.Unmarshal(appended.Data, &canonical) != nil ||
 		projections.ValidateKeyCompromiseCAEffectCompleted(canonical) != nil ||
-		canonical.SourceEventID != value.SourceEventID || canonical.OutboxID != value.OutboxID ||
+		canonical.SourceEventID != value.SourceEventID || !sameOutboxRow(tenantID, canonical.OutboxRef, value.OutboxRef) ||
 		canonical.Destination != value.Destination || canonical.Status != value.Status {
 		return store.ErrIdempotencyConflict
 	}
@@ -309,7 +315,7 @@ func (o *Orchestrator) retainedKeyCompromiseCAEffect(ctx context.Context,
 		return store.OutboxAttempt{}, found, err
 	}
 	if receipt.TenantID != tenantID || receipt.Type != projections.EventKeyCompromiseCAEffectCompleted ||
-		receipt.SchemaVersion != 1 {
+		(receipt.SchemaVersion != 1 && receipt.SchemaVersion != projections.KeyCompromiseCAEffectCompletedRefSchemaVersion) {
 		return store.OutboxAttempt{}, false, store.ErrIdempotencyConflict
 	}
 	var value projections.KeyCompromiseCAEffectCompleted
@@ -319,8 +325,12 @@ func (o *Orchestrator) retainedKeyCompromiseCAEffect(ctx context.Context,
 		return store.OutboxAttempt{}, false, store.ErrIdempotencyConflict
 	}
 	at := receipt.Time
+	row, ok := value.OutboxRow(tenantID, receipt.SchemaVersion)
+	if !ok {
+		return store.OutboxAttempt{}, false, store.ErrIdempotencyConflict
+	}
 	return store.OutboxAttempt{
-		ID: value.OutboxID, Destination: value.Destination, Status: value.Status,
+		ID: row, Destination: value.Destination, Status: value.Status,
 		Attempts: value.Attempts, DeliveredAt: &at,
 	}, true, nil
 }

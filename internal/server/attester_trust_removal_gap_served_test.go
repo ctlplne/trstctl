@@ -23,6 +23,7 @@ import (
 )
 
 func TestAttesterTrustRevokeRetainedEventDeniesNewSVID(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged trust change; staged admission refuses the append when its projection fails")
 	fixture := servedDynamicK8sTrustFixture(t, "ar9-revoke-gap")
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.AttestedIssuance = AttestedIssuanceConfig{
@@ -223,6 +224,7 @@ func TestAttesterTrustPreappendCommandRecoversExactEvent(t *testing.T) {
 }
 
 func TestAttesterTrustNarrowingRouteFamilyRetainedEvents(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged trust change; staged admission refuses the append when its projection fails")
 	for _, tc := range []struct {
 		name, eventType string
 		method          string

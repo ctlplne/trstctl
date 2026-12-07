@@ -708,6 +708,9 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if strings.TrimSpace(req.TargetID) == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "target_id is required")
 		}
+		if !validUUIDText(strings.TrimSpace(req.TargetID)) {
+			return 0, nil, errStatus(http.StatusBadRequest, "target_id must be the UUID of a deployment target; list them with GET /api/v1/connectors/targets")
+		}
 		target, err := a.store.GetDeploymentTarget(ctx, tenantID, strings.TrimSpace(req.TargetID))
 		if err != nil {
 			return 0, nil, err

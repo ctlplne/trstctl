@@ -160,6 +160,13 @@ func startBundledPostgresWith(cfg config.Postgres, extraParams map[string]string
 	if !verified {
 		return "", "", nil, fmt.Errorf("bundled postgres: archive absent after authenticated acquisition")
 	}
+	// A postmaster left running by an earlier run of this same data directory
+	// (a crash, a SIGKILL, a host reboot that kept the volume) would make every
+	// later start fail with "another postmaster running". Stop that one, and
+	// only that one, before starting.
+	if err := stopStalePostmaster(filepath.Join(dataDir, "db"), 60*time.Second); err != nil {
+		return "", "", nil, err
+	}
 	// Start independently hashes its opened bytes and extracts a fresh tree, so
 	// these wrapper checks never grant trust to a later pathname reopen.
 	if err := db.Start(); err != nil {

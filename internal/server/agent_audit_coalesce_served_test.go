@@ -65,7 +65,7 @@ func TestOversizedRejectedReceiptKeepsBoundedJobEvidence(t *testing.T) {
 			return err
 		}
 		reason, ok := body["reason"].(string)
-		if body["job_id"] == float64(1) && ok && reason != "" &&
+		if body["job_id"] == float64(agentWireJobID(h.tenant, 1)) && ok && reason != "" &&
 			body["outcome"] == "[oversized omitted]" && len(event.Data) < 4<<10 {
 			found = true
 		}

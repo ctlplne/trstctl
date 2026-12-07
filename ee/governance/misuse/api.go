@@ -5,6 +5,7 @@ package misuse
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,12 +17,16 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // The served misuse findings (M2-L1). Detection records every finding in the
 // misuse_findings read model, but raises an alert only within the tenant's
 // hourly budget; this route lists the caller's own tenant's findings, newest
 // first, so a finding whose alert was capped is still read where it stands.
+
+// findingsCursorEndpoint names this listing in the cursors it hands out.
+const findingsCursorEndpoint = "misuse-findings"
 
 const (
 	findingsDefaultLimit   = 50
@@ -257,12 +262,14 @@ func serveFindings(a *api.API, w http.ResponseWriter, r *http.Request, reader Fi
 		filter.Limit = n
 	}
 	if raw := strings.TrimSpace(q.Get("cursor")); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 1 {
+		// C0543: the cursor is the event sequence, which counts every tenant's
+		// events, so it is sealed per tenant and endpoint on the way out.
+		n, ok := tenantview.OpenCursor(tenantID, findingsCursorEndpoint, raw)
+		if !ok || n > math.MaxInt64 {
 			a.WriteError(w, api.ErrStatus(http.StatusBadRequest, "cursor is not one this route returned"))
 			return
 		}
-		filter.Before = n
+		filter.Before = int64(n) // #nosec G115 -- bounded by MaxInt64 above (CWE-190)
 	}
 	page := filter
 	page.Limit = filter.Limit + 1
@@ -274,7 +281,7 @@ func serveFindings(a *api.API, w http.ResponseWriter, r *http.Request, reader Fi
 	list := FindingList{Items: []Finding{}}
 	if len(items) > filter.Limit {
 		items = items[:filter.Limit]
-		list.NextCursor = strconv.FormatInt(items[len(items)-1].Sequence, 10)
+		list.NextCursor = tenantview.SealCursor(tenantID, findingsCursorEndpoint, uint64(items[len(items)-1].Sequence)) // #nosec G115 -- a projected event sequence is positive (CWE-190)
 	}
 	list.Items = append(list.Items, items...)
 	a.WriteJSON(w, http.StatusOK, list)

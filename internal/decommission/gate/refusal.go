@@ -19,10 +19,14 @@ import (
 // one dependent for which no completion, release, or erasure designation is
 // recorded, and the artifact is appended to the ledger.
 type RefusalBody struct {
-	TenantID           string               `json:"tenant_id"`
-	SubjectRef         string               `json:"subject_ref"`
-	RequestDigest      string               `json:"request_digest"`
-	LedgerPosition     uint64               `json:"ledger_position"`
+	TenantID      string `json:"tenant_id"`
+	SubjectRef    string `json:"subject_ref"`
+	RequestDigest string `json:"request_digest"`
+	// LedgerPosition is a deployment stream position (artifacts issued before the
+	// tenant frame existed); TenantPosition is the per-tenant ordinal that
+	// replaces it. Exactly one is set.
+	LedgerPosition     uint64               `json:"ledger_position,omitempty"`
+	TenantPosition     uint64               `json:"tenant_position,omitempty"`
 	AssertedFinalEpoch uint64               `json:"asserted_final_epoch"`
 	RegisteredCount    int                  `json:"registered_count"`
 	AccountedCount     int                  `json:"accounted_count"`
@@ -67,7 +71,7 @@ func namedRefusalDependents(all []depstate.Dependent) []depstate.Dependent {
 }
 
 func (b RefusalBody) CanonicalBytes() ([]byte, error) {
-	if strings.TrimSpace(b.TenantID) == "" || strings.TrimSpace(b.SubjectRef) == "" || b.LedgerPosition == 0 || b.AssertedFinalEpoch == 0 {
+	if strings.TrimSpace(b.TenantID) == "" || strings.TrimSpace(b.SubjectRef) == "" || (b.LedgerPosition == 0) == (b.TenantPosition == 0) || b.AssertedFinalEpoch == 0 {
 		return nil, ErrInvalidEvidence
 	}
 	if b.UnaccountedCount == 0 || (len(b.Unaccounted) == 0 && strings.TrimSpace(b.UnaccountedDigest) == "") {
@@ -126,6 +130,7 @@ func (g *Gate) signRefusal(req signing.GatedDestroyRequest, state depstate.KeySt
 		SubjectRef:         req.SubjectRef,
 		RequestDigest:      hex.EncodeToString(requestDigest(req)),
 		LedgerPosition:     req.LedgerPosition,
+		TenantPosition:     req.TenantPosition,
 		AssertedFinalEpoch: req.AssertedFinalEpoch,
 		RegisteredCount:    len(state.Registered),
 		AccountedCount:     accountedCount(state),
@@ -173,6 +178,7 @@ func requestDigest(req signing.GatedDestroyRequest) []byte {
 		SubjectRef                 string `json:"subject_ref"`
 		AssertedFinalEpoch         uint64 `json:"asserted_final_epoch"`
 		LedgerPosition             uint64 `json:"ledger_position"`
+		TenantPosition             uint64 `json:"tenant_position,omitempty"`
 		RequiredSet                []byte `json:"required_set,omitempty"`
 		RequiredSetDigest          []byte `json:"required_set_digest,omitempty"`
 		SatisfiedSet               []byte `json:"satisfied_set,omitempty"`
@@ -188,6 +194,7 @@ func requestDigest(req signing.GatedDestroyRequest) []byte {
 		SubjectRef:                 req.SubjectRef,
 		AssertedFinalEpoch:         req.AssertedFinalEpoch,
 		LedgerPosition:             req.LedgerPosition,
+		TenantPosition:             req.TenantPosition,
 		RequiredSet:                req.RequiredSet,
 		RequiredSetDigest:          req.RequiredSetDigest,
 		SatisfiedSet:               req.SatisfiedSet,

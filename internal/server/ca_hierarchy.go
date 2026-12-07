@@ -357,7 +357,10 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 	if custodian == "" {
 		return api.CAKeyCeremony{}, store.ErrAnonymousApproval
 	}
-	err := h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// WithTenantEvent binds the append to this transaction: the served log stages
+	// the event in the producer's tenant transaction, and a staged apply on a
+	// second session would wait on the ceremony row lock held here.
+	err := h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// Hold the same ceremony row lock as the cancellation claim through the
 		// append. A late approval cannot slip between the fence check and source.
 		if err := h.store.LockPendingKeyCeremonyTx(ctx, tx, tenantID, id); err != nil {
@@ -435,7 +438,7 @@ func (h *caHierarchyService) CreateRoot(ctx context.Context, tenantID string, re
 	var signer *signing.RemoteSigner
 	var signerCreated bool
 	var appended events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := h.store.ConsumeKeyCeremonyTx(ctx, tx, tenantID, req.CeremonyID, purpose); err != nil {
 			return err
 		}
@@ -506,7 +509,7 @@ func (h *caHierarchyService) ImportOfflineRoot(ctx context.Context, tenantID str
 	authorityID := uuid.NewString()
 	var created store.CAAuthority
 	var appended events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := h.store.ConsumeKeyCeremonyTx(ctx, tx, tenantID, req.CeremonyID, purpose); err != nil {
 			return err
 		}
@@ -534,6 +537,18 @@ func (h *caHierarchyService) ImportOfflineRoot(ctx context.Context, tenantID str
 		}
 	}
 	return withPossession(authorityResponse(created), possession), nil
+}
+
+// signerHandleLookupError turns the isolated signer's "no such key" answer for
+// a handle the caller named into the CA hierarchy's conflict problem. The raw
+// gRPC status is the signer's internal vocabulary; the caller's mistake is a
+// handle that no key answers to, and it is told so. Any other error passes
+// through unchanged.
+func signerHandleLookupError(err error) error {
+	if status.Code(err) == codes.NotFound {
+		return fmt.Errorf("%w: the isolated signer holds no key under this signer_handle; create or import the CA key through its ceremony first", api.ErrCAHierarchyConflict)
+	}
+	return err
 }
 
 func (h *caHierarchyService) ImportExisting(ctx context.Context, tenantID string, req api.CAImportExistingRequest) (api.CAAuthority, error) {
@@ -594,7 +609,7 @@ func (h *caHierarchyService) ImportExisting(ctx context.Context, tenantID string
 		if status.Code(err) == codes.PermissionDenied || status.Code(err) == codes.InvalidArgument {
 			return api.CAAuthority{}, fmt.Errorf("%w: signer key is not a tenant-owned importable CA key", api.ErrCAHierarchyConflict)
 		}
-		return api.CAAuthority{}, err
+		return api.CAAuthority{}, signerHandleLookupError(err)
 	}
 	// eMudhra, Part 4: the bound signer proves it holds the key the imported
 	// certificate names before the chain is accepted.
@@ -631,7 +646,7 @@ func (h *caHierarchyService) ImportExisting(ctx context.Context, tenantID string
 	}
 	var created store.CAAuthority
 	var appended events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var parentID *string
 		if req.ParentID != "" {
 			parent, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, req.ParentID)
@@ -709,7 +724,7 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 	var childSigner *signing.RemoteSigner
 	var signerCreated bool
 	var appended events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		lockedParent, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, req.ParentID)
 		if err != nil {
 			return err
@@ -864,7 +879,7 @@ func (h *caHierarchyService) ImportOfflineIntermediate(ctx context.Context, tena
 	authorityID := uuid.NewString()
 	var created store.CAAuthority
 	var appended events.Event
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := h.store.ConsumeKeyCeremonyTx(ctx, tx, tenantID, req.CeremonyID, purpose); err != nil {
 			return err
 		}
@@ -936,7 +951,7 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 	}
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
-	err = h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// C0373: the issuing authority must still be active when it signs.
 		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
 		if err != nil {
@@ -1106,7 +1121,7 @@ func (h *caHierarchyService) RotateAuthority(ctx context.Context, tenantID, caID
 		return api.CAAuthorityRotation{}, fmt.Errorf("%w: successor_id must be a different CA authority", api.ErrCAHierarchyInvalid)
 	}
 	var predecessor, successor store.CAAuthority
-	err := h.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err := h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		predecessor, err = h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
 		if err != nil {
@@ -1967,6 +1982,14 @@ func authorityResponse(c store.CAAuthority) api.CAAuthority {
 		PermittedDNSNames: c.PermittedDNSNames, ExtendedKeyUsages: c.EKUs, ReplacesID: c.ReplacesID, CreatedAt: c.CreatedAt,
 		RevokedAt: c.RevokedAt, RevocationReason: c.RevocationReason,
 	}
+	// The document types both lists as non-nullable arrays: an authority that
+	// names none answers [], never null.
+	if out.PermittedDNSNames == nil {
+		out.PermittedDNSNames = []string{}
+	}
+	if out.ExtendedKeyUsages == nil {
+		out.ExtendedKeyUsages = []string{}
+	}
 	if der, err := firstCertDER(c.CertificatePEM); err == nil {
 		out.KeyAlgorithm = crypto.CertificateKeyAlgorithmLabel(der)
 	}
@@ -2002,7 +2025,7 @@ func caAuthorityIssuePath(id string) string {
 
 func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 	return api.CAKeyCeremony{
-		ID: c.ID, TenantID: c.TenantID, Purpose: c.Purpose, Threshold: c.Threshold,
+		ID: c.ID, TenantID: c.TenantID, Purpose: shownCeremonyPurpose(c.TenantID, c.Purpose), Threshold: c.Threshold,
 		Status: c.Status, Approvals: c.Approvals, Opener: c.Opener, CreatedAt: c.CreatedAt,
 		ClosedAt: c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
 	}

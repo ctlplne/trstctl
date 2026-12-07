@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1286,9 +1285,8 @@ func (a *API) listAccessActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c := r.URL.Query().Get("cursor"); c != "" {
-		raw, decodeErr := base64.RawURLEncoding.DecodeString(c)
-		at, seq, parseErr := store.ParseAccessBundleActivityCursor(string(raw))
-		if decodeErr != nil || parseErr != nil {
+		at, seq, cursorErr := openAccessActivityCursor(tenantID, c)
+		if cursorErr != nil {
 			a.writeError(w, errStatus(http.StatusBadRequest, "invalid cursor"))
 			return
 		}
@@ -1304,7 +1302,7 @@ func (a *API) listAccessActivity(w http.ResponseWriter, r *http.Request) {
 		out.Items = append(out.Items, toAccessActivityRow(row))
 	}
 	if len(rows) == f.Limit {
-		out.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(store.AccessBundleActivityCursor(rows[len(rows)-1])))
+		out.NextCursor = sealAccessActivityCursor(tenantID, rows[len(rows)-1])
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }

@@ -20,6 +20,7 @@ import (
 )
 
 func TestServedRetainedCertificateRevocationNeverSignsGoodOCSP(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged append; staged admission refuses the append when its projection fails")
 	h, owner, body := servedPublicBrokerRevocationFixture(t)
 	issued := servedBrokerIssue(t, h, owner, "terminal-ocsp-gap", body, http.StatusCreated)
 	certificate, err := h.store.GetCertificate(t.Context(), h.tenant, issued.CertificateID)

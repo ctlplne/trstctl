@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/reconcile/quarantine"
 	"trstctl.com/trstctl/internal/reconcile/rounds"
 	"trstctl.com/trstctl/internal/reconcile/witness"
+	"trstctl.com/trstctl/internal/tenantview"
 )
 
 // Replay real projection events through the same runtime and API factory used
@@ -111,7 +112,7 @@ func TestAgreementProjectionKeepsEveryMetricWithinRequestTenant(t *testing.T) {
 			if err := json.Unmarshal(res.Body.Bytes(), &report); err != nil {
 				t.Fatal(err)
 			}
-			if report.OpenWitnesses != tc.open || report.ReplayWatermark != tc.watermark || report.Collecting != tc.collecting {
+			if report.OpenWitnesses != tc.open || report.ReplayWatermark != tenantview.Mask(tc.tenant, tenantview.StreamPosition, uint64(tc.watermark)) || report.Collecting != tc.collecting {
 				t.Errorf("tenant metrics include another tenant: got %+v; want open=%d watermark=%d collecting=%t", report, tc.open, tc.watermark, tc.collecting)
 			}
 			wantResolved, wantAuthorities := 1, 1

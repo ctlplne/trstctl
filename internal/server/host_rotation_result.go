@@ -72,14 +72,21 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", job.IdempotencyKey, job.Attempt)
 	event := evidence.Delivery
-	if event.ID != evidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID) || event.Type != projections.EventConnectorDeliveryRecorded {
+	// Evidence an older replica retained carries the ID derived from the row ID.
+	if (event.ID != evidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID) &&
+		event.ID != legacyEvidenceID("connector-delivery-agent-event", tenantID, eventKey, job.ID)) ||
+		event.Type != projections.EventConnectorDeliveryRecorded {
 		return errors.New("retained delivery event identity differs")
 	}
 	var delivery projections.ConnectorDeliveryRecorded
 	if err := json.Unmarshal(event.Data, &delivery); err != nil {
 		return err
 	}
-	if delivery.OutboxID == nil || *delivery.OutboxID != job.ID || delivery.Attempts != job.Attempt ||
+	deliveryRow, deliveryRowOK := int64(0), false
+	if delivery.OutboxRef != nil {
+		deliveryRow, deliveryRowOK = projections.OutboxRowID(tenantID, *delivery.OutboxRef)
+	}
+	if !deliveryRowOK || deliveryRow != job.ID || delivery.Attempts != job.Attempt ||
 		delivery.IdentityID == nil || *delivery.IdentityID != run.IdentityID || delivery.IdempotencyKey != job.IdempotencyKey ||
 		delivery.Connector != intent.Connector || delivery.Target != intent.Target || delivery.Fingerprint == "" {
 		return errors.New("retained delivery differs from the retired host rotation")
@@ -132,5 +139,10 @@ func (a *agentService) recordHostRotationResultLocked(ctx context.Context, tenan
 	}
 	run.CompletedAt = job.CompletedAt
 	eventID := evidenceID("host-rotation-result", tenantID, eventKey, job.ID)
+	if evidence.Terminal != nil {
+		// A retained result keeps the ID it was written under, which is the
+		// row-ID form when an older replica wrote it.
+		eventID = evidence.Terminal.ID
+	}
 	return a.orch.RecordRotationResultWithEventID(ctx, tenantID, eventID, run, evidence.Terminal)
 }

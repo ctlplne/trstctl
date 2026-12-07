@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/decommission/depstate"
 	"trstctl.com/trstctl/internal/decommission/gate"
@@ -95,8 +97,8 @@ func (h *Handler) DeliverLicensed(ctx context.Context, message orchestrator.Mess
 	request := signing.GatedDestroyRequest{
 		TenantID: payload.Requested.TenantID, Handle: payload.Requested.SignerHandle,
 		SubjectRef: payload.Requested.KeyID, AssertedFinalEpoch: payload.Requested.FinalEpoch,
-		LedgerPosition: payload.Requested.LedgerPosition,
-		RequiredSet:    payload.Requested.RequiredSet, RequiredSetDigest: payload.Requested.RequiredSetDigest,
+		LedgerPosition: payload.Requested.LedgerPosition, TenantPosition: payload.Requested.TenantPosition,
+		RequiredSet: payload.Requested.RequiredSet, RequiredSetDigest: payload.Requested.RequiredSetDigest,
 		SatisfactionEvidence: segment, Approvals: approvals,
 		AuditChainHead: payload.Requested.AuditChainHead, Context: finalization,
 	}
@@ -111,8 +113,8 @@ func (h *Handler) DeliverLicensed(ctx context.Context, message orchestrator.Mess
 		event, err := EncodeRefused(RefusedV1{
 			TenantID: payload.Requested.TenantID, KeyID: payload.Requested.KeyID,
 			CommandEventID: payload.CommandEventID, FinalEpoch: payload.Requested.FinalEpoch,
-			LedgerPosition: payload.Requested.LedgerPosition,
-			RefusalRecord:  decision.RefusalRecord, SignerEvidence: decision.Evidence,
+			LedgerPosition: payload.Requested.LedgerPosition, TenantPosition: payload.Requested.TenantPosition,
+			RefusalRecord: decision.RefusalRecord, SignerEvidence: decision.Evidence,
 		})
 		if err != nil {
 			return true, err
@@ -161,7 +163,74 @@ func (h *Handler) authorizeAndDestroy(ctx context.Context, request signing.Gated
 	return decision, err
 }
 
+var errFrozenPrefixReached = errors.New("vdec retirement: frozen prefix reached")
+
+// replayTenantFrame returns exactly the tenant's first TenantPosition events
+// and whether a registration for the key followed them. The deployment position
+// that bounds the second read is the stream position of the last frozen event,
+// recovered here from the retained log; it appears in no artifact.
+func (h *Handler) replayTenantFrame(ctx context.Context, requested RequestedV1) ([]eventspec.Event, bool, error) {
+	var tenantEvents []eventspec.Event
+	laterRegistration := false
+	err := h.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		head, err := h.log.LastSequence(readCtx)
+		if err != nil {
+			return err
+		}
+		var frozenStream uint64
+		err = h.log.ReplayTenantThrough(readCtx, requested.TenantID, 1, head, func(ev events.Event) error {
+			if ev.TenantID != requested.TenantID {
+				return nil
+			}
+			tenantEvents = append(tenantEvents, ev)
+			if uint64(len(tenantEvents)) == requested.TenantPosition {
+				frozenStream = ev.Sequence
+				return errFrozenPrefixReached
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errFrozenPrefixReached) {
+			return err
+		}
+		if uint64(len(tenantEvents)) != requested.TenantPosition || frozenStream == 0 {
+			return fmt.Errorf("%w: the frozen event prefix is no longer retained", ErrInvalidCommand)
+		}
+		registrationTypes := append([]string{depstate.TypeDependencyRegistered}, depstate.CARegistrationEventTypes()...)
+		return h.log.ReplayTenantTypesThrough(readCtx, requested.TenantID, frozenStream+1, head, registrationTypes,
+			func(ev events.Event) error {
+				found, err := registersKey(ev, requested.KeyID)
+				laterRegistration = laterRegistration || found
+				return err
+			})
+	})
+	return tenantEvents, laterRegistration, err
+}
+
+func registersKey(ev events.Event, keyID string) (bool, error) {
+	caRegistrations, err := depstate.CARegistrations(ev)
+	if err != nil {
+		return false, err
+	}
+	for _, registration := range caRegistrations {
+		if registration.KeyID == keyID {
+			return true, nil
+		}
+	}
+	if ev.Type != depstate.TypeDependencyRegistered {
+		return false, nil
+	}
+	payload, err := depstate.Decode(ev)
+	if err != nil {
+		return false, err
+	}
+	registered, ok := payload.(depstate.DependencyRegisteredV1)
+	return ok && registered.KeyID == keyID, nil
+}
+
 func (h *Handler) replayEvidence(ctx context.Context, requested RequestedV1) ([]eventspec.Event, bool, error) {
+	if requested.TenantPosition != 0 {
+		return h.replayTenantFrame(ctx, requested)
+	}
 	var tenantEvents []eventspec.Event
 	laterRegistration := false
 	// The frozen audit-chain proof still needs every tenant event through the
@@ -211,6 +280,9 @@ func (h *Handler) replayEvidence(ctx context.Context, requested RequestedV1) ([]
 }
 
 func verifyFrozenCommand(requested RequestedV1, tenantEvents []eventspec.Event) error {
+	if requested.TenantPosition != 0 {
+		return verifyFrozenTenantFrame(requested, tenantEvents)
+	}
 	projection, err := depstate.Fold(tenantEvents)
 	if err != nil {
 		return err
@@ -233,6 +305,33 @@ func verifyFrozenCommand(requested RequestedV1, tenantEvents []eventspec.Event) 
 			depstate.TypeReprotectionCompleted, depstate.TypeDependencyReleased,
 			depstate.TypeDependencyErasureDesignated, depstate.TypeRevocationCompleted), requested.CompletionEventsDigest) ||
 		!bytes.Equal(CompletionDigest(tenantEvents, depstate.TypeRevocationCompleted), requested.RevocationCompletionDigest) {
+		return fmt.Errorf("%w: frozen event/audit evidence digest mismatch", ErrInvalidCommand)
+	}
+	return nil
+}
+
+func verifyFrozenTenantFrame(requested RequestedV1, tenantEvents []eventspec.Event) error {
+	if uint64(len(tenantEvents)) != requested.TenantPosition {
+		return fmt.Errorf("%w: frozen event prefix length differs", ErrInvalidCommand)
+	}
+	state, ordinal, found, err := gate.FoldKeyTenantFrame(requested.TenantID, requested.KeyID, tenantEvents)
+	if err != nil {
+		return err
+	}
+	if !found || len(state.Registered) == 0 {
+		return fmt.Errorf("%w: frozen dependency state is absent", ErrInvalidCommand)
+	}
+	required, err := gate.RequiredSetBytesTenant(state, ordinal)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(required, requested.RequiredSet) ||
+		!bytes.Equal(crypto.SHA256Sum(required), requested.RequiredSetDigest) ||
+		!bytes.Equal(gate.AuditChainHeadTenant(tenantEvents), requested.AuditChainHead) ||
+		!bytes.Equal(CompletionDigestTenant(tenantEvents,
+			depstate.TypeReprotectionCompleted, depstate.TypeDependencyReleased,
+			depstate.TypeDependencyErasureDesignated, depstate.TypeRevocationCompleted), requested.CompletionEventsDigest) ||
+		!bytes.Equal(CompletionDigestTenant(tenantEvents, depstate.TypeRevocationCompleted), requested.RevocationCompletionDigest) {
 		return fmt.Errorf("%w: frozen event/audit evidence digest mismatch", ErrInvalidCommand)
 	}
 	return nil

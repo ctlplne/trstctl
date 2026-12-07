@@ -2067,6 +2067,11 @@
 
 ### Fixed
 
+- The repository builds seven programs instead of nine. The KMS wrap adapter is
+  `trstctl-signer kms-wrap` (the signer runs a copy of itself as a separate process); a
+  configured `trstctl-kms-wrap` path still works for one release with a warning. The
+  trust-bundle tool is `trstctl-cli trust-bundle`. The core-only signer has no built-in
+  adapter and needs `--kms-wrap-command`.
 - **A large sealed service-account rotation no longer re-proves a host's inventory for every step (A267).** Each native step decoded the host's whole signed inventory and re-read its queued and observed events, in the API and again in the read model, so a rotation of many dependents on one host could outlast its own 15-minute review window. A step now reuses the inventory proven for an earlier step while a database digest of the whole scan row is unchanged (and, for the event-log proof, for at most one minute). Any change to the row is proven again in full. A 1,536-dependent rotation runs about 1.6 times faster.
 - **An event producer no longer stalls a history cutover (AUD116).** An append made inside a tenant transaction waited for the shared history barrier on a second database session while a cutover that held the barrier waited for that transaction, and both sat until a deadline. The producer now tries the barrier on its own transaction for up to 200 ms and otherwise answers that a history operation is active (retryable), so the cutover proceeds.
 - A rollback queued for an enrolled network relay on a cloud certificate store carries the
@@ -3826,6 +3831,60 @@
 
 ### Security
 
+- Deployment-wide counters are no longer shown to a tenant in new records (C0543, M0067).
+  New events carry a tenant-scoped reference in place of the outbox row ID, under a new
+  schema version per event type; an older replica that meets one quarantines that tenant
+  instead of misreading it, so stop every old replica before a new one serves. New VDEC
+  retirement and destruction records carry the tenant's own event count instead of the
+  stream position (additive signer field; a new control plane with an old signer fails
+  closed for new commands). API job IDs, cursors (now sealed per tenant and endpoint),
+  alert text and the displayed ceremony purpose are masked. Records written before this
+  change keep their bytes, because the audit chain verifies them.
+- A request cut off by its deadline while appending an event no longer leaves the
+  tenant stuck. The server now checks whether the event reached the log: if it did,
+  the request's activity completes; if it provably did not, it settles as no effect;
+  otherwise it stays open and a restore still refuses. Tenant key-domain routes
+  answer `503` with `Retry-After` and code `tenant_activity_unresolved` in that
+  window instead of `500`. Still open: on a quiet stream with no later event,
+  absence cannot be proven and the activity stays open until a restart or restore
+  reconcile.
+- Transit key trim and delete facts are recorded. A migration had replaced a database
+  rule under a name that did not exist, so the old rule rejected every such fact and the
+  error was swallowed. Migration 0585. The reconcile now restores a fact row the read
+  model lost.
+- CA authority rekey, standing-approval signing, machine login for secrets and connector
+  rollback receipts no longer stall for 60 seconds: each appended its event outside the
+  transaction that held its lock. Scheduled secret rotations no longer fail with
+  "unresolved activity blocks full restore" (they ran in a snapshot that could not see a
+  row another session had just written). A lint rule now refuses an event append from a
+  plain transaction without the bound event context.
+- Client mistakes no longer answer 500: a malformed ID is 400, a missing record is 404
+  naming the record, deleting an owner that still owns identities is 409. Unconfigured
+  dynamic-secret providers and the Slack app answer 503. Optional fields the API document
+  does not mark nullable are omitted instead of `null`; list fields are `[]`.
+- Windows: the scheduled-task census reports which limit was crossed or which tasks could
+  not be read, instead of one generic failure (C0423). A Windows artifact is refused
+  unless it matches the payload that was built (N0076); pinning the signer's identity is
+  available in `scripts/ci/windows-signer-pin.env` and off until filled in.
+- CA hierarchy operations no longer stall for 60 seconds and answer "datastore is busy".
+  Ceremony approval, root creation, offline root import, authority import, intermediate
+  creation and authority rotation appended their event outside the transaction that held
+  the ceremony's lock, so the event's projection preview waited on that lock from a
+  second session. Each now appends inside the same tenant event transaction.
+- Stopping the server stops the bundled PostgreSQL. The embedded event broker installed
+  its own SIGTERM handler and ended the process before the control plane's shutdown ran.
+  A postmaster left by an earlier run of the same data directory is stopped cleanly at
+  the next start, after its pid file, data directory and own answer are verified.
+- Single-operator approvals are honored on the identity, secrets, ephemeral-credential
+  and managed-key approval routes, and listed in the OpenAPI document for every route.
+  Deploying an identity issued under a profile reads that profile. An approval sent
+  with no `intent_digest` answers 400, not 404.
+- `TRSTCTL_CA_POLICY_ENABLED`, `TRSTCTL_CA_POLICY_REQUIRE_APPROVAL` and
+  `TRSTCTL_CA_DEFAULT_PROFILE`, which a startup message named, are now read. Approval
+  notices with no notification channel configured no longer open the outbox circuit.
+- Release workflow: a tag runs only the load gates and relies on the tagged commit's own
+  CI for the rest; assets go to a draft release that is published last; images are
+  signed before they receive their version tag or `latest`.
 - JKS keystores: `Decode` now checks every declared length against the file before
   loading it, as the listing readers already did. A 40 byte file could make it
   allocate gigabytes. Found by the nightly fuzz run.

@@ -171,11 +171,15 @@ func normalizePQCPilot(in PQCPilotStartRequest) (projections.PQCPilotStarted, er
 }
 
 func (o *Orchestrator) appendPQCPilotEventTx(ctx context.Context, tx pgx.Tx, tenantID, eventType string, payload any) error {
+	return o.appendPQCPilotEventVersionTx(ctx, tx, tenantID, eventType, 0, payload)
+}
+
+func (o *Orchestrator) appendPQCPilotEventVersionTx(ctx context.Context, tx pgx.Tx, tenantID, eventType string, schemaVersion int, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	ev, err := o.log.Append(ctx, events.Event{Type: eventType, TenantID: tenantID, Data: data})
+	ev, err := o.log.Append(ctx, events.Event{Type: eventType, TenantID: tenantID, SchemaVersion: schemaVersion, Data: data})
 	if err != nil {
 		return err
 	}
@@ -225,8 +229,8 @@ func (o *Orchestrator) dispatchPQCPilotWaveTx(ctx context.Context, tx pgx.Tx, te
 	if err != nil {
 		return err
 	}
-	return o.appendPQCPilotEventTx(ctx, tx, tenantID, projections.EventPQCPilotWaveDispatched, projections.PQCPilotWaveDispatched{
-		PilotID: pilotID, Wave: wave, OutboxID: outboxID, IdempotencyKey: key, DispatchedAt: time.Now().UTC(),
+	return o.appendPQCPilotEventVersionTx(ctx, tx, tenantID, projections.EventPQCPilotWaveDispatched, projections.PQCPilotWaveDispatchedRefSchemaVersion, projections.PQCPilotWaveDispatched{
+		PilotID: pilotID, Wave: wave, OutboxRef: projections.EventOutboxRef(tenantID, outboxID), IdempotencyKey: key, DispatchedAt: time.Now().UTC(),
 	})
 }
 

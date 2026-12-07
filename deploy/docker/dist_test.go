@@ -1074,8 +1074,19 @@ func TestPatchedGoToolchainPinned(t *testing.T) {
 
 	ci := repoFile(t, ".github", "workflows", "ci.yml")
 	rel := repoFile(t, ".github", "workflows", "release.yml")
-	mustContainAll(t, "ci.yml uses go.mod toolchain", ci, "go-version-file: go.mod")
-	mustContainAll(t, "release.yml uses go.mod toolchain", rel, "go-version-file: go.mod")
+	// The workflows name the patched toolchain itself, so each job installs it
+	// once instead of installing the go directive's 1.26.0 and then fetching
+	// the toolchain line. docs/ci_test_lanes_test.go ties every setup-go step
+	// to go.mod's toolchain line and forbids check-latest.
+	mustContainAll(t, "ci.yml installs the patched toolchain", ci, `go-version: "`+patched+`"`)
+	mustContainAll(t, "release.yml installs the patched toolchain", rel, `go-version: "`+patched+`"`)
+	for name, workflow := range map[string]string{"ci.yml": ci, "release.yml": rel} {
+		for _, other := range []string{"go-version-file:", "check-latest:"} {
+			if strings.Contains(workflow, other) {
+				t.Errorf("%s resolves a Go version another way (%q); every setup-go step names the patched toolchain", name, other)
+			}
+		}
+	}
 
 	mustContainAll(t, "README advertises patched Go floor", repoFile(t, "README.md"), "Go-"+patched+"+", "Go "+patched+"+")
 	mustContainAll(t, "getting started advertises patched Go floor", repoFile(t, "docs", "getting-started.md"), "Go\n  "+patched+"+")

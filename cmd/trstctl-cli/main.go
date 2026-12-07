@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/netconfine"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/trustbundlecmd"
 )
 
 func main() {
@@ -24,6 +25,11 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == netconfine.BootstrapArg {
 		os.Exit(netconfine.RunBootstrap(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// trust-bundle builds and checks the shipped CA bundle offline (no server,
+	// no token); image builds use the same code through internal/trustbundlecmd/trustbundle.
+	if len(os.Args) > 1 && os.Args[1] == "trust-bundle" {
+		os.Exit(trustbundlecmd.Main(os.Args[2:], trustbundlecmd.Name, os.Stdout, os.Stderr))
 	}
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()

@@ -125,7 +125,7 @@ func (o *Orchestrator) RequestConnectorRollback(ctx context.Context, tenantID st
 	return o.requestConnectorRollback(ctx, tenantID, in, nil)
 }
 
-func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID string, in ConnectorRollbackRequest, recordQueued func(pgx.Tx, ConnectorRollbackQueued, bool) error) (ConnectorRollbackQueued, error) {
+func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID string, in ConnectorRollbackRequest, recordQueued func(context.Context, pgx.Tx, ConnectorRollbackQueued, bool) error) (ConnectorRollbackQueued, error) {
 	req := ConnectorRollbackRequest{
 		Connector:              strings.TrimSpace(in.Connector),
 		Target:                 strings.TrimSpace(in.Target),
@@ -307,7 +307,9 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 			queuedNow = tag.RowsAffected() > 0
 		}
 		if queuedNow && recordQueued != nil {
-			return recordQueued(tx, ConnectorRollbackQueued{
+			// ctx is the context bound to this transaction: the receipt event the
+			// callback appends is staged here, under the outbox row lock held above.
+			return recordQueued(ctx, tx, ConnectorRollbackQueued{
 				OutboxID: outboxID, IdempotencyKey: idemKey, Destination: DestinationConnectorRollback, Queued: true,
 			}, inserted || status != "pending")
 		}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -130,12 +131,12 @@ type identityResponse struct {
 	Kind                string          `json:"kind"`
 	Name                string          `json:"name"`
 	OwnerID             string          `json:"owner_id"`
-	IssuerID            *string         `json:"issuer_id"`
+	IssuerID            *string         `json:"issuer_id,omitempty"`
 	Status              string          `json:"status"`
 	TerminalPending     bool            `json:"terminal_pending"`
 	TerminalTargetState string          `json:"terminal_target_state,omitempty"`
-	NotBefore           *time.Time      `json:"not_before"`
-	NotAfter            *time.Time      `json:"not_after"`
+	NotBefore           *time.Time      `json:"not_before,omitempty"`
+	NotAfter            *time.Time      `json:"not_after,omitempty"`
 	Attributes          json.RawMessage `json:"attributes"`
 	CreatedAt           time.Time       `json:"created_at"`
 	// RenewalPaused lists the targets on which an operator rollback holds this
@@ -342,10 +343,23 @@ func (a *API) deleteOwner(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		if err := a.orch.DeleteOwner(ctx, tenantID, id); err != nil {
-			return 0, nil, err
+			return 0, nil, deleteOwnerError(err)
 		}
 		return http.StatusNoContent, nil, nil
 	})
+}
+
+// deleteOwnerError answers a refused owner deletion: an owner that still owns
+// identities is a 409 that says how many, not a datastore constraint's 500.
+func deleteOwnerError(err error) error {
+	var owns *orchestrator.OwnerHasIdentitiesError
+	if !errors.As(err, &owns) {
+		return err
+	}
+	conflict := errStatus(http.StatusConflict, fmt.Sprintf(
+		"this owner still owns %d identities; reassign them to another owner, or retire them, before deleting the owner", owns.Identities))
+	conflict.ext = map[string]any{"code": "owner_has_identities", "identities": owns.Identities}
+	return conflict
 }
 
 // ---- issuers --------------------------------------------------------------

@@ -493,7 +493,7 @@ type discoveryRunResponse struct {
 	ID                string     `json:"id"`
 	TenantID          string     `json:"tenant_id"`
 	SourceID          string     `json:"source_id"`
-	ScheduleID        *string    `json:"schedule_id"`
+	ScheduleID        *string    `json:"schedule_id,omitempty"`
 	RetryOfRunID      string     `json:"retry_of_run_id,omitempty"`
 	Status            string     `json:"status"`
 	DryRun            bool       `json:"dry_run"`
@@ -509,8 +509,8 @@ type discoveryRunResponse struct {
 	Rejected          int        `json:"rejected"`
 	Blocked           int        `json:"blocked"`
 	Error             string     `json:"error"`
-	StartedAt         *time.Time `json:"started_at"`
-	CompletedAt       *time.Time `json:"completed_at"`
+	StartedAt         *time.Time `json:"started_at,omitempty"`
+	CompletedAt       *time.Time `json:"completed_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	// TargetResults names every assigned target's outcome for network, SSH and
 	// cloud-provider runs, and each Kubernetes TLS resource a run could not

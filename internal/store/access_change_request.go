@@ -91,8 +91,11 @@ func (s *Store) CheckAccessChangeDecisionAuthoritySoleTx(ctx context.Context, tx
 			return ErrApprovalSoleOperatorUnavailable
 		}
 	} else {
-		if approver == "" || approver == requester {
+		if approver == "" {
 			return ErrAccessChangeActorUnauthorized
+		}
+		if approver == requester {
+			return ErrApprovalSelfDecision
 		}
 		minter, err := s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, requester, []string{approver})
 		if err != nil {

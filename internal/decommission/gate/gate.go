@@ -94,8 +94,9 @@ func (g *Gate) VerifyGatedDestroy(ctx context.Context, req signing.GatedDestroyR
 	if err := ctx.Err(); err != nil {
 		return signing.GatedDestroyDecision{}, err
 	}
-	if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.SubjectRef) == "" || req.LedgerPosition == 0 {
-		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: tenant, subject ref, and ledger position are required", ErrInvalidEvidence)
+	if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.SubjectRef) == "" ||
+		(req.LedgerPosition == 0) == (req.TenantPosition == 0) {
+		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: tenant, subject ref, and exactly one of ledger or tenant position are required", ErrInvalidEvidence)
 	}
 	if req.AssertedFinalEpoch == 0 {
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: asserted final epoch is required", ErrInvalidEvidence)
@@ -106,6 +107,23 @@ func (g *Gate) VerifyGatedDestroy(ctx context.Context, req signing.GatedDestroyR
 	}
 	if segment.FinalEpoch != 0 && segment.FinalEpoch != req.AssertedFinalEpoch {
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: asserted final epoch %d does not match evidence epoch %d", ErrInvalidEvidence, req.AssertedFinalEpoch, segment.FinalEpoch)
+	}
+	if req.TenantPosition != 0 {
+		if uint64(len(segment.Events)) < req.TenantPosition {
+			return signing.GatedDestroyDecision{}, fmt.Errorf("%w: segment holds fewer events than the tenant position", ErrInvalidEvidence)
+		}
+		prefix := segment.Events[:req.TenantPosition]
+		if len(req.AuditChainHead) > 0 && !bytes.Equal(req.AuditChainHead, AuditChainHeadTenant(prefix)) {
+			return signing.GatedDestroyDecision{}, fmt.Errorf("%w: audit chain head mismatch", ErrInvalidEvidence)
+		}
+		state, ordinal, found, err := FoldKeyTenantFrame(req.TenantID, req.SubjectRef, prefix)
+		if err != nil {
+			return signing.GatedDestroyDecision{}, err
+		}
+		if !found {
+			return signing.GatedDestroyDecision{}, fmt.Errorf("%w: subject has no registered dependency evidence", ErrInvalidEvidence)
+		}
+		return g.verifyGatedDestroyStateAt(ctx, req, state, ordinal)
 	}
 	bounded := BoundEvents(segment.Events, req.LedgerPosition)
 	if len(req.AuditChainHead) > 0 && !bytes.Equal(req.AuditChainHead, AuditChainHead(bounded)) {
@@ -124,7 +142,20 @@ func (g *Gate) VerifyGatedDestroy(ctx context.Context, req signing.GatedDestroyR
 }
 
 func (g *Gate) verifyGatedDestroyState(ctx context.Context, req signing.GatedDestroyRequest, state depstate.KeyState) (signing.GatedDestroyDecision, error) {
-	requiredDigest, err := RequiredSetDigest(state)
+	return g.verifyGatedDestroyStateAt(ctx, req, state, 0)
+}
+
+// verifyGatedDestroyStateAt checks the required set in the request's position
+// frame: tenantOrdinal is non-zero exactly when the request carries
+// TenantPosition.
+func (g *Gate) verifyGatedDestroyStateAt(ctx context.Context, req signing.GatedDestroyRequest, state depstate.KeyState, tenantOrdinal uint64) (signing.GatedDestroyDecision, error) {
+	var requiredDigest []byte
+	var err error
+	if req.TenantPosition != 0 {
+		requiredDigest, err = RequiredSetDigestTenant(state, tenantOrdinal)
+	} else {
+		requiredDigest, err = RequiredSetDigest(state)
+	}
 	if err != nil {
 		return signing.GatedDestroyDecision{}, err
 	}
@@ -132,7 +163,11 @@ func (g *Gate) verifyGatedDestroyState(ctx context.Context, req signing.GatedDes
 		return signing.GatedDestroyDecision{}, fmt.Errorf("%w: required set digest mismatch", ErrInvalidEvidence)
 	}
 	if len(req.RequiredSet) > 0 {
-		if err := VerifyRequiredSet(req.RequiredSet, state); err != nil {
+		verify := func() error { return VerifyRequiredSet(req.RequiredSet, state) }
+		if req.TenantPosition != 0 {
+			verify = func() error { return VerifyRequiredSetTenant(req.RequiredSet, state, tenantOrdinal) }
+		}
+		if err := verify(); err != nil {
 			return signing.GatedDestroyDecision{}, err
 		}
 	}

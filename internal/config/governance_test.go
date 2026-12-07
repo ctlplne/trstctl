@@ -203,3 +203,46 @@ func TestCARolloverDraftBandIsOptInAndMustBeACalendarBand(t *testing.T) {
 		t.Fatalf("a band the CA calendar does not use = %v, want a refusal naming ca.rollover_draft_band_months", err)
 	}
 }
+
+// The regulated-mode startup errors tell the operator to set these variables,
+// so each one must reach the field the error names, and setting all three must
+// satisfy the controls the message lists.
+func TestRegulatedGovernanceEnvironmentVariablesNamedByStartupErrorsBind(t *testing.T) {
+	env := map[string]string{
+		"TRSTCTL_CA_GOVERNANCE_MODE":               "regulated",
+		"TRSTCTL_CA_POLICY_ENABLED":                "true",
+		"TRSTCTL_CA_POLICY_REQUIRE_APPROVAL":       "true",
+		"TRSTCTL_CA_DEFAULT_PROFILE":               "regulated-tls",
+		"TRSTCTL_CA_REQUIRE_FIPS":                  "false",
+		"TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL": "",
+	}
+	cfg, err := Load(func(k string) string { return env[k] })
+	if err != nil && !strings.Contains(err.Error(), "revocation publication") {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg == nil {
+		cfg = Default()
+		cfg.applyEnv(func(k string) string { return env[k] })
+	}
+	if !cfg.CA.Policy.Enabled || !cfg.CA.Policy.RequireApproval || cfg.CA.DefaultProfile != "regulated-tls" {
+		t.Fatalf("env not bound: enabled=%v require_approval=%v default_profile=%q",
+			cfg.CA.Policy.Enabled, cfg.CA.Policy.RequireApproval, cfg.CA.DefaultProfile)
+	}
+	// With the three variables set, the only regulated control still missing is
+	// revocation publication; none of the three named controls is reported.
+	err = cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "revocation publication") {
+		t.Fatalf("expected only the revocation publication error, got %v", err)
+	}
+	for _, named := range []string{"ca.policy.enabled", "ca.policy.require_approval", "ca.default_profile"} {
+		if strings.Contains(err.Error(), "set "+named) {
+			t.Errorf("startup still asks for %s although its variable was set: %v", named, err)
+		}
+	}
+	// Unset, they are not bound by accident.
+	bare := Default()
+	bare.applyEnv(func(string) string { return "" })
+	if bare.CA.Policy.Enabled || bare.CA.Policy.RequireApproval || bare.CA.DefaultProfile != "" {
+		t.Fatalf("unset variables changed the defaults: %+v", bare.CA)
+	}
+}

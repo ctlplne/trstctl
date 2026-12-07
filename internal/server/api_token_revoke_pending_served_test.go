@@ -90,6 +90,7 @@ func TestServedAPITokenRevocationClaimBeforeAppendRecovers(t *testing.T) {
 // has not yet caught up. The trigger interrupts only this disposable token's
 // projection after the event log has accepted the command.
 func TestServedAPITokenRevokeRefusesBearerDuringProjectionGap(t *testing.T) {
+	requireUnstagedServedAdmission(t, "asserts the retained-but-unprojected crash window of an acknowledged revoke append; staged admission refuses the append when its projection fails")
 	h := newOperatingServedHarness(t, config.Protocols{})
 	admin := seedScopedToken(t, h.store, h.tenant, "access:read", "access:write")
 	target := seedScopedToken(t, h.store, h.tenant, "access:read")

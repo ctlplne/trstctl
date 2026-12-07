@@ -720,7 +720,8 @@ is back. (The drilled step-by-step procedure is the
    --auth-secret <sign-auth>`. External-KMS deployments restore access to the same
    HSM/KMS key reference and wrapper adapter, then start `trstctl-signer
    --keystore <dir> --kms-provider <provider> --kms-key-ref <keyRef>
-   --kms-wrap-command /usr/local/bin/trstctl-kms-wrap --auth-secret <sign-auth>`
+   --auth-secret <sign-auth>` (no `--kms-wrap-command`: the signer runs its own
+   `kms-wrap` mode; add it only for an operator's own adapter)
    with `TRSTCTL_KMS_WRAP_CONFIG` naming the adapter's restored configuration.
    A key-store backup taken before a `trstctl-signer --rewrap-keystore` run
    (A200-L2) is still sealed by the local KEK: restore it with that KEK, then

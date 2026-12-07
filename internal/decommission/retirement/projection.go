@@ -180,6 +180,17 @@ func (p *Projection) applyRequestedTx(ctx context.Context, tx pgx.Tx, ev eventsp
 	if requested.TenantID != ev.TenantID {
 		return fmt.Errorf("%w: requested tenant mismatch", ErrInvalidCommand)
 	}
+	// The serving row keeps a deployment position (server-side only; the API
+	// masks it). A schema 1 command names it in its payload; a schema 2 command
+	// names none, so the row takes the command event's own stream position,
+	// which is monotone across the commands of one key.
+	rowPosition := requested.LedgerPosition
+	if requested.TenantPosition != 0 {
+		if ev.Sequence == 0 {
+			return fmt.Errorf("%w: tenant-frame command has no stream position to project", ErrInvalidCommand)
+		}
+		rowPosition = ev.Sequence
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO decommission_retirements
 		       (tenant_id, key_id, command_event_id, status, final_epoch, ledger_position,
@@ -194,7 +205,7 @@ func (p *Projection) applyRequestedTx(ctx context.Context, tx pgx.Tx, ev eventsp
 		       updated_at = now()
 		 WHERE decommission_retirements.status IN ('pending', 'refused')
 		   AND EXCLUDED.ledger_position > decommission_retirements.ledger_position`,
-		requested.TenantID, requested.KeyID, ev.ID, requested.FinalEpoch, requested.LedgerPosition)
+		requested.TenantID, requested.KeyID, ev.ID, requested.FinalEpoch, rowPosition)
 	if err != nil {
 		return fmt.Errorf("vdec retirement: project requested command: %w", err)
 	}
