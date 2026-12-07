@@ -38,6 +38,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 		"internal/events/tenant_data_rewrite.go": {"Publish": 4, "SecureDeleteMsg": 3},
 		"internal/events/backup_history.go":      {"Publish": 1, "PublishMsg": 1, "SecureDeleteMsg": 2},
 		"internal/events/tenant_index.go":        {"Publish": 2},
+		"internal/events/ingress_resend.go":      {"Publish": 1},
 		"internal/events/events.go":              {"SecureDeleteMsg": 1},
 	}
 	seenEvents := map[string]map[string]int{}

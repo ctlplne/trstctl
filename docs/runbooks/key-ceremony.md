@@ -16,7 +16,8 @@ unilaterally stand up or rotate a CA.
 > [Configuration -> Signer](../configuration.md#signer-topology-and-ca-custody)
 > and [disaster recovery](../disaster-recovery.md)).
 > `POST /api/v1/breakglass/reconcile` verifies signed emergency bundles into the
-> audit chain after recovery. Helm `externalKMS` wires signer key-store custody;
+> audit chain after recovery. Helm `externalKMS` wires signer key-store custody
+> (Enterprise, BYOK license; a local KEK is free);
 > non-extractable HSM/KMS-resident custody remains future work (see
 > [Current limitations](../limitations.md) and the
 > [incident-response runbook](incident-response.md)).
@@ -497,7 +498,9 @@ once against the existing keystore and the wrapper configured for the signer.
 The keystore directory must already be durable, including its entry in the
 parent directory.
 For an external wrapper, use the configured `--kms-provider`, `--kms-key-ref`
-and `--kms-wrap-command` in place of `--kek`.
+and `--kms-wrap-command` in place of `--kek`, together with the license
+(`--license` and `--license-install-id`): key-store custody under a cloud KMS or
+HSM is Enterprise (BYOK). A local `--kek` needs no license.
 
 ```bash
 trstctl-signer --keystore "$signer_store" --kek "$signer_kek" --init-import-offer-identity

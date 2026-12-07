@@ -723,6 +723,13 @@ is back. (The drilled step-by-step procedure is the
    --auth-secret <sign-auth>` (no `--kms-wrap-command`: the signer runs its own
    `kms-wrap` mode; add it only for an operator's own adapter)
    with `TRSTCTL_KMS_WRAP_CONFIG` naming the adapter's restored configuration.
+   KMS/HSM custody of the key store is Enterprise (the `byok` license feature):
+   also pass `--license` and `--license-install-id`. A license past its expiry
+   still opens a key store that is already KMS-wrapped, so a lapsed license does
+   not block recovery; without any license, restore the store, move it onto a
+   local KEK with `trstctl-signer --rewrap-keystore --kms-provider ...
+   --kms-key-ref ... --rewrap-to-kek <kek>` (no license needed) and start with
+   `--kek`.
    A key-store backup taken before a `trstctl-signer --rewrap-keystore` run
    (A200-L2) is still sealed by the local KEK: restore it with that KEK, then
    re-wrap it again if the deployment now runs external custody. The signer's
@@ -742,7 +749,9 @@ up a new CA, re-issue, and distribute the new bundle — see the
 [incident-response runbook](runbooks/incident-response.md) and the m-of-n
 [key-ceremony runbook](runbooks/key-ceremony.md). Helm `externalKMS` is wired for
 signer key-store envelope custody: the chart renders `--kms-*` signer arguments and
-omits the local KEK mount when `externalKMS.enabled=true`. A separately provisioned
+omits the local KEK mount when `externalKMS.enabled=true`; that custody is
+Enterprise (BYOK), so the chart also needs `license.existingSecret` and
+`license.installID` and refuses to render without them. A separately provisioned
 online break-glass authority can issue and rotate during primary-CA recovery when its
 tenant, persisted dual-control signer handle, authenticated operator roster, and
 threshold are configured. Open an exact ceremony, collect approvals from distinct

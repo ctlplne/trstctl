@@ -17,6 +17,12 @@ data:
   {{- $metricsKey := required "metrics.existingSecretKey is required when metrics.existingSecret is set" .Values.metrics.existingSecretKey }}
   TRSTCTL_METRICS_TOKEN_FILE: "/etc/trstctl/metrics/{{ $metricsKey }}"
   {{- end }}
+  {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+  TRSTCTL_LICENSE_FILE: "/etc/trstctl/license/license.json"
+  {{- if .Values.license.environment }}
+  TRSTCTL_LICENSE_ENVIRONMENT: {{ .Values.license.environment | quote }}
+  {{- end }}
+  {{- end }}
   TRSTCTL_LOG_FORMAT: {{ .Values.server.logFormat | quote }}
   TRSTCTL_SERVER_TLS_MODE: {{ .Values.tls.mode | quote }}
   TRSTCTL_DEV_ALLOW_PLAINTEXT: {{ .Values.tls.allowPlaintextDev | quote }}

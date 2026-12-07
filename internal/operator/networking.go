@@ -514,12 +514,14 @@ func (r *Reconciler) signerDeploymentObject(namespace string, cr controlPlaneObj
 		"--keystore=/data/signer/keys",
 	}
 	args = append(args, signerCustodyArgs(cr)...)
+	args = append(args, signerLicenseArgs(cr)...)
 	args = append(args, "--auth-secret=/etc/trstctl/signer-auth/"+signerAuthSecretKey(cr))
 	mounts := []map[string]any{
 		{"name": "signer-mtls", "mountPath": "/etc/trstctl/signer-mtls", "readOnly": true},
 		{"name": "signer-keys", "mountPath": "/data/signer"},
 	}
 	mounts = append(mounts, signerCustodyMounts(cr)...)
+	mounts = append(mounts, licenseMounts(cr)...)
 	mounts = append(mounts, map[string]any{"name": "signer-auth", "mountPath": "/etc/trstctl/signer-auth", "readOnly": true})
 	volumes := []map[string]any{
 		{"name": "signer-mtls", "secret": map[string]any{"secretName": signerMTLSSecret(cr), "defaultMode": 288}},
@@ -529,6 +531,7 @@ func (r *Reconciler) signerDeploymentObject(namespace string, cr controlPlaneObj
 		volumes = append(volumes, map[string]any{"name": "kek", "secret": map[string]any{"secretName": signerKekSecret(cr), "defaultMode": 288}})
 	}
 	volumes = append(volumes, kmsWrapVolume(cr)...)
+	volumes = append(volumes, licenseVolume(cr)...)
 	volumes = append(volumes, map[string]any{"name": "signer-auth", "secret": map[string]any{"secretName": signerAuthSecret(cr), "defaultMode": 288}})
 	container := map[string]any{
 		"name":    "signer",

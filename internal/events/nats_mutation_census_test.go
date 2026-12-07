@@ -35,6 +35,7 @@ func TestDirectNATSMutationSitesAreReviewed(t *testing.T) {
 		"event_id_index.go:indexEventIDsThrough:Publish":                       1,
 		"events.go:Delete:DeleteMsg":                                           1,
 		"events.go:PruneTenantThroughCheckpoint:SecureDeleteMsg":               1,
+		"ingress_resend.go:IngressResendStagedPublish:Publish":                 1,
 		"tenant_audit_stream.go:DeleteTenantAuditStream:DeleteStream":          1,
 		"tenant_data_rewrite.go:appendRewriteReceipt:Publish":                  1,
 		"tenant_data_rewrite.go:clearRewriteMetadata:UpdateStream":             1,

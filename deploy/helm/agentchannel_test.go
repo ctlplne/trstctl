@@ -367,6 +367,7 @@ func TestC0032ProductionInstallMustChooseTheSignerKEK(t *testing.T) {
 	}
 	delete(signer, "kek")
 	prod["externalKMS"] = map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111122223333:key/signer", "wrapCommand": "/opt/kms/bin/wrap"}
+	prod["license"] = kmsLicenseValues()
 	if err := renderRequiredInputsGuard(t, prod); err != nil {
 		t.Fatalf("external KMS custody needs no signer KEK: %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 	agentapi "trstctl.com/trstctl/internal/agentid/api"
 	agentdelegation "trstctl.com/trstctl/internal/agentid/delegation"
 	agentbrokerstore "trstctl.com/trstctl/internal/agentid/delegation/brokerstore"
+	_ "trstctl.com/trstctl/internal/agentid/delegation/eventpolicy" // registers the AGID delegation privacy policies (kept out of the signer link, AN-4)
 	agentstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
 	agentreach "trstctl.com/trstctl/internal/agentid/reach"
@@ -23,8 +24,10 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	decommission "trstctl.com/trstctl/internal/decommission"
+	_ "trstctl.com/trstctl/internal/decommission/depstate/eventpolicy" // registers the VDEC dependency-state privacy policies (AN-4)
 	decommissionstore "trstctl.com/trstctl/internal/decommission/store"
 	"trstctl.com/trstctl/internal/editionseam"
+	"trstctl.com/trstctl/internal/kmip"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
 	pqc "trstctl.com/trstctl/internal/pqc"
@@ -36,6 +39,7 @@ import (
 	reconcileapi "trstctl.com/trstctl/internal/reconcile/api"
 	reconcileplanremediation "trstctl.com/trstctl/internal/reconcile/plan/remediation"
 	"trstctl.com/trstctl/internal/reconcile/rounds"
+	_ "trstctl.com/trstctl/internal/reconcile/witness/eventpolicy" // registers the XREC witness privacy policies (AN-4)
 	"trstctl.com/trstctl/internal/server"
 	corestore "trstctl.com/trstctl/internal/store"
 	successionapi "trstctl.com/trstctl/internal/succession/api"
@@ -72,6 +76,7 @@ func attachFamilies(cfg *config.Config, log *slog.Logger, deps *server.Deps) err
 		return err
 	}
 	attachPQC(cfg, log, deps)
+	attachKMIP(deps)
 	return nil
 }
 
@@ -756,4 +761,12 @@ func (c chainedOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Context
 		}
 	}
 	return false, nil
+}
+
+// attachKMIP wires the KMIP server in every build. KMIP is part of the free
+// core: no license feature and no build tag gates it, and an expired license
+// never makes it read-only (a nil writable check means always writable). The
+// server only starts when protocols.kmip is enabled in the configuration.
+func attachKMIP(deps *server.Deps) {
+	deps.KMIPFactory = kmip.NewFactory()
 }

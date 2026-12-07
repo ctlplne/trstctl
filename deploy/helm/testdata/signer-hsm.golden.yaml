@@ -16,6 +16,8 @@ isolated:
             - --kms-key-ref=trstctl-signer-keystore
             - --kms-wrap-command=/usr/local/bin/trstctl-signer kms-wrap
             - --kms-timeout=10s
+            - --license=/etc/trstctl/license/license.json
+            - --license-install-id=tci-00000000000000000000000000000001
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
         command:
             - /usr/local/bin/trstctl-signer-hsm
@@ -61,6 +63,9 @@ isolated:
             - mountPath: /etc/trstctl/signer-auth
               name: signer-auth
               readOnly: true
+            - mountPath: /etc/trstctl/license
+              name: license
+              readOnly: true
             - mountPath: /opt/vendor/pkcs11
               name: hsm-client
               readOnly: true
@@ -78,6 +83,8 @@ sidecar:
             - --kms-key-ref=trstctl-signer-keystore
             - --kms-wrap-command=/usr/local/bin/trstctl-signer kms-wrap
             - --kms-timeout=10s
+            - --license=/etc/trstctl/license/license.json
+            - --license-install-id=tci-00000000000000000000000000000001
             - --auth-secret=/etc/trstctl/signer-auth/sign-auth.bin
         command:
             - /usr/local/bin/trstctl-signer-hsm
@@ -113,6 +120,9 @@ sidecar:
               readOnly: true
             - mountPath: /etc/trstctl/signer-auth
               name: signer-auth
+              readOnly: true
+            - mountPath: /etc/trstctl/license
+              name: license
               readOnly: true
             - mountPath: /opt/vendor/pkcs11
               name: hsm-client

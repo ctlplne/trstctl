@@ -227,6 +227,7 @@ spec:
                   description: >-
                     The signer seals its key store through a KMS adapter instead of
                     the deployment KEK, which the control plane keeps for secrets.
+                    Enterprise (BYOK): needs spec.license.
                   properties:
                     enabled:
                       type: boolean
@@ -251,6 +252,30 @@ spec:
                     timeout:
                       type: string
                       description: Each adapter call's limit, as a duration; 10s by default.
+                license:
+                  type: object
+                  description: >-
+                    The signed license. The Secret is mounted read-only in the
+                    control plane and the signer. spec.externalKMS.enabled
+                    (KMS/HSM custody of the signer key store, an Enterprise BYOK
+                    capability) requires secret and installID.
+                  properties:
+                    secret:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                      description: The Secret holding the signed license file.
+                    secretKey:
+                      type: string
+                      description: The key in that Secret; license.json by default.
+                    installID:
+                      type: string
+                      description: >-
+                        This installation's ID, as trstctl license install-id prints
+                        it; the signer has no database, so it is told it.
+                    environment:
+                      type: string
+                      enum: ["", "production", "non_production"]
             status:
               type: object
               properties:

@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-3936 annotated sites across 35 rules. Each row is
+3948 annotated sites across 35 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (975 sites)
+### G101 — CWE-798 Use of hardcoded credentials (980 sites)
 
 | Location | Reason |
 |---|---|
@@ -76,9 +76,9 @@ not this file.
 | `deploy/demo/demo_test.go:280` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/demo/demo_test.go:406` | fixture paths name files; no credential value is embedded. |
 | `deploy/demo/demo_test.go:1977` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
-| `deploy/deploycheck_test.go:1590` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/deploycheck_test.go:1592` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/deploycheck_test.go:1612` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/deploycheck_test.go:1594` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/deploycheck_test.go:1596` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/deploycheck_test.go:1616` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/docker/dist_test.go:463` | names are non-secret evaluation OIDC configuration keys (CWE-798) |
 | `deploy/elastic/content_test.go:94` | a test batch naming an env: reference, not a credential (CWE-798) |
 | `deploy/helm/agentchannel_test.go:319` | Kubernetes Secret object and key names, not credentials (CWE-798) |
@@ -90,17 +90,19 @@ not this file.
 | `deploy/helm/helm_test.go:814` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/helm/helm_test.go:830` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/helm/helm_test.go:894` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:958` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1082` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1162` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1265` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1273` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1617` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1652` | fabricated credential tests URL-secret rejection (CWE-798) |
-| `deploy/helm/helm_test.go:1667` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1668` | fixture names the Secret, never embeds a credential (CWE-798) |
-| `deploy/helm/helm_test.go:1669` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/helm/helm_test.go:1674` | Kubernetes Secret object and key names, not credentials (CWE-798) |
+| `deploy/helm/helm_test.go:934` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
+| `deploy/helm/helm_test.go:968` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:982` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
+| `deploy/helm/helm_test.go:1121` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1201` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1304` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1312` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1660` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1695` | fabricated credential tests URL-secret rejection (CWE-798) |
+| `deploy/helm/helm_test.go:1710` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1711` | fixture names the Secret, never embeds a credential (CWE-798) |
+| `deploy/helm/helm_test.go:1712` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/helm/helm_test.go:1717` | Kubernetes Secret object and key names, not credentials (CWE-798) |
 | `deploy/n0076_signer_binding_test.go:122` | placeholder values for stub tools, no credential (CWE-798) |
 | `ee/enterpriseauth/auth_kerberos_served_test.go:35` | fabricated fixture credential; the keytab is minted in-process (CWE-798) |
 | `ee/enterpriseauth/cr1003_scim_nul_served_test.go:28` | fabricated fixture credential/identifier |
@@ -463,6 +465,9 @@ not this file.
 | `internal/operator/generated_keys_test.go:29` | fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/generated_keys_test.go:89` | fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/generated_keys_test.go:117` | fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798) |
+| `internal/operator/generated_keys_test.go:120` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
+| `internal/operator/generated_keys_test.go:226` | fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798) |
+| `internal/operator/generated_keys_test.go:229` | the value is the name of a Kubernetes Secret object, not a credential (CWE-798) |
 | `internal/operator/networking_test.go:61` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/networking_test.go:192` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/operator/reconcile_test.go:518` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -1209,7 +1214,7 @@ not this file.
 | `cmd/trstctl-agent/main.go:696` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:179` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:265` | i is a slice index bounded by the 4 MiB input (CWE-190). |
-| `deploy/helm/helm_test.go:1847` | bounded fixture/corpus value packing inside a test (CWE-190) |
+| `deploy/helm/helm_test.go:1890` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `ee/auditcompliance/retention.go:302` | event sequence/count fits int64 by construction; bounded by the log (CWE-190) |
 | `ee/billing/issuance_counters.go:69` | the remainder is below n, which is an int (CWE-190) |
 | `ee/billing/tickets.go:227` | the remainder is below len(pairs), which is an int (CWE-190) |
@@ -2034,7 +2039,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:186` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (484 sites)
+### G204 — CWE-78 OS command injection (489 sites)
 
 | Location | Reason |
 |---|---|
@@ -2057,6 +2062,8 @@ not this file.
 | `cmd/trstctl-agent/selfrestart_unix.go:23` | re-exec of this process's OWN executable path with its own args; the staged binary was publisher-signature-verified and digest-verified before replacement (CWE-78) |
 | `cmd/trstctl-agent/sshtrust.go:179` | operator-configured sshd reload command; running it is the feature (CWE-78) |
 | `cmd/trstctl-signer/fips_startup_test.go:53` | current local test executable and bounded QA flags |
+| `cmd/trstctl-signer/kms_gate_test.go:39` | fixed local go tool building this repository's signer (CWE-78) |
+| `cmd/trstctl-signer/kms_gate_test.go:80` | the test's own freshly built signer binary (CWE-78) |
 | `cmd/trstctl/backup_cmd_test.go:40` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `cmd/trstctl/demo.go:151` | binary resolved beside this executable, args are our own config (CWE-78) |
 | `deploy/deploycheck_test.go:119` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2080,8 +2087,8 @@ not this file.
 | `deploy/helm/airgap_image_binding_test.go:131` | fixed repository script under test (CWE-78) |
 | `deploy/helm/helm_docs_commands_test.go:48` | executes the repo's own documented helm command under test (CWE-78) |
 | `deploy/helm/helm_docs_commands_test.go:115` | executes the repo's own documented helm command under test (CWE-78) |
-| `deploy/helm/helm_test.go:1192` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `deploy/helm/signer_hsm_test.go:55` | the chart test's own helm template invocation (CWE-78) |
+| `deploy/helm/helm_test.go:1231` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/helm/signer_hsm_test.go:58` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/helm/signer_serviceaccount_test.go:32` | the chart test's own helm template invocation (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:521` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/kubernetes/manifests_test.go:539` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2167,7 +2174,7 @@ not this file.
 | `internal/cli/cli_test.go:2634` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/connector/localops.go:553` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:44` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
-| `internal/crypto/kmswrap/external_kms.go:212` | operator-configured external KMS helper command (CWE-78) |
+| `internal/crypto/kmswrap/external_kms.go:217` | operator-configured external KMS helper command (CWE-78) |
 | `internal/crypto/pfx/alias_test.go:92` | runs the locally installed JDK tool with fixed arguments (CWE-78). |
 | `internal/crypto/pfx/alias_test.go:136` | stock JDK import uses disposable test paths and a password file, never a shell or secret argv (CWE-78). |
 | `internal/crypto/pfx/certonly_test.go:255` | the test runs the system openssl on its own files (CWE-78) |
@@ -2202,11 +2209,11 @@ not this file.
 | `internal/kms/tpm/swtpm_services_l2_test.go:41` | fixed tool and arguments (CWE-78) |
 | `internal/kms/tpm/swtpm_services_l2_test.go:55` | fixed tool and arguments (CWE-78) |
 | `internal/kms/tpm/swtpm_services_l2_test.go:248` | the lab's own PostgreSQL (CWE-78) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:166` | the repository's own signer (CWE-78) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:182` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:183` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:202` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:216` | builds the repository's own command (CWE-78) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:170` | the repository's own signer (CWE-78) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:186` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:187` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:206` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:224` | builds the repository's own command (CWE-78) |
 | `internal/kms/wrapadapter/softhsm_signer_container_test.go:30` | fixed docker invocation for the acceptance test (CWE-78) |
 | `internal/kms/wrapadapter/softhsm_signer_real_test.go:114` | fixed SoftHSM tool inside the test container (CWE-78) |
 | `internal/netconfine/netconfine_linux.go:62` | re-executes this exact binary with validated helper arguments inside the new namespaces (CWE-78). |
@@ -2485,9 +2492,12 @@ not this file.
 | `internal/server/vault_compat_served_test.go:212` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:84` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/signing/helpers_test.go:29` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/signing/helpers_test.go:50` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/signing/keyimport_multiprocess_test.go:140` | test reexecutes its exact test binary with a fixed selector (CWE-78) |
-| `internal/signing/rewrap_binary_test.go:56` | the test's own freshly built signer binary (CWE-78) |
+| `internal/signing/rewrap_binary_test.go:57` | the test's own freshly built signer binary (CWE-78) |
+| `internal/signing/rewrap_binary_test.go:157` | the test's own freshly built signer binary (CWE-78) |
+| `internal/signing/rewrap_binary_test.go:162` | the test's own freshly built signer binary (CWE-78) |
+| `internal/signing/rewrap_binary_test.go:170` | the test's own freshly built signer binary (CWE-78) |
 | `internal/signing/static_test.go:41` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/signing/supervisor.go:48` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
 | `internal/signing/supervisor.go:247` | spawns the repo's own signer binary; AN-4 child-process mode (CWE-78) |
@@ -2683,7 +2693,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (932 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (933 sites)
 
 | Location | Reason |
 |---|---|
@@ -2778,7 +2788,7 @@ not this file.
 | `cmd/trstctl-signer/offline.go:214` | operator-selected public CSR input file (CWE-22) |
 | `cmd/trstctl-signer/offline_pcas_test.go:45` | path is under t.TempDir from this test's keygen (CWE-22) |
 | `cmd/trstctl-signer/offline_pcas_test.go:330` | test helper reads only t.TempDir fixture paths (CWE-22) |
-| `cmd/trstctl-signer/rewrap.go:119` | operator-configured key store path |
+| `cmd/trstctl-signer/rewrap.go:166` | operator-configured key store path |
 | `cmd/trstctl-signer/rewrap_test.go:217` | test-only path under t.TempDir |
 | `cmd/trstctl-signer/rewrap_test.go:224` | test-only path under t.TempDir |
 | `cmd/trstctl/backup_cmd_test.go:46` | test reads its own fixture/tempdir path (CWE-22) |
@@ -2788,10 +2798,10 @@ not this file.
 | `cmd/trstctl/connector.go:155` | the operator names their reviewed public preview file (CWE-22) |
 | `cmd/trstctl/connector.go:250` | the operator names their reviewed public preview file (CWE-22) |
 | `cmd/trstctl/connector.go:388` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `cmd/trstctl/ee_attach.go:412` | operator-supplied path to their own IdP's JWKS (CWE-22) |
-| `cmd/trstctl/ee_attach.go:442` | operator-supplied path to their own IdP's JWKS (CWE-22) |
-| `cmd/trstctl/ee_attach.go:452` | operator-configured client secret file (CWE-22) |
-| `cmd/trstctl/ee_attach.go:518` | operator-pinned local IdP metadata, validated as configuration. |
+| `cmd/trstctl/ee_attach.go:426` | operator-supplied path to their own IdP's JWKS (CWE-22) |
+| `cmd/trstctl/ee_attach.go:456` | operator-supplied path to their own IdP's JWKS (CWE-22) |
+| `cmd/trstctl/ee_attach.go:466` | operator-configured client secret file (CWE-22) |
+| `cmd/trstctl/ee_attach.go:532` | operator-pinned local IdP metadata, validated as configuration. |
 | `cmd/trstctl/main.go:552` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
@@ -2819,8 +2829,8 @@ not this file.
 | `deploy/deploycheck_test.go:1093` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:1156` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:1246` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/deploycheck_test.go:1429` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/deploycheck_test.go:1676` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/deploycheck_test.go:1433` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/deploycheck_test.go:1680` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/docker/alpine_packages_test.go:189` | the test's own temp directory (CWE-22) |
 | `deploy/docker/context_size_test.go:28` | fixed filename below this test's private t.TempDir (CWE-22). |
 | `deploy/docker/dist_test.go:25` | test reads its own fixture/tempdir path (CWE-22) |
@@ -2839,9 +2849,9 @@ not this file.
 | `deploy/helm/airgap_image_binding_test.go:138` | the call log is inside this test's private temporary directory (CWE-22) |
 | `deploy/helm/airgap_image_binding_test.go:153` | the bundle is inside this test's private temporary directory (CWE-22) |
 | `deploy/helm/helm_docs_commands_test.go:132` | reads the repo's own docs pages from a walked list (CWE-22) |
-| `deploy/helm/helm_test.go:1154` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/helm/helm_test.go:1215` | test reads its own fixture/tempdir path (CWE-22) |
-| `deploy/helm/signer_hsm_test.go:154` | the test's own golden file (CWE-22) |
+| `deploy/helm/helm_test.go:1193` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/helm/helm_test.go:1254` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/helm/signer_hsm_test.go:157` | the test's own golden file (CWE-22) |
 | `deploy/iac/iac_test.go:279` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/iac/iac_test.go:290` | test reads its own shipped example (CWE-22) |
 | `deploy/iac/iac_test.go:345` | test reads its own shipped example (CWE-22) |
@@ -3224,7 +3234,7 @@ not this file.
 | `internal/kms/tpm/swtpm_services_l2_test.go:251` | the test's own temp directory (CWE-22) |
 | `internal/kms/tpm/swtpm_services_l2_test.go:258` | the test's own temp directory (CWE-22) |
 | `internal/kms/wrapadapter/adapter.go:282` | operator-named adapter configuration (CWE-22) |
-| `internal/kms/wrapadapter/localstack_signer_test.go:105` | the test's own key store (CWE-22) |
+| `internal/kms/wrapadapter/localstack_signer_test.go:109` | the test's own key store (CWE-22) |
 | `internal/kms/wrapadapter/softhsm_signer_real_test.go:74` | the test's own key store (CWE-22) |
 | `internal/license/license.go:432` | operator-supplied license file path (CWE-22) |
 | `internal/notify/email/smtp_plain_wipe_test.go:131` | this package's own source files (CWE-22) |
@@ -3478,7 +3488,8 @@ not this file.
 | `internal/signing/offline_breakglass.go:290` | path is the signer-owned offline vault journal or kit (CWE-22) |
 | `internal/signing/offline_lock_unix.go:14` | fixed lock name under dedicated operator-selected offline vault (CWE-22) |
 | `internal/signing/revocation.go:113` | path passed the explicit signer-keystore confinement check above (CWE-22) |
-| `internal/signing/rewrap_binary_test.go:74` | the test's own temp key store (CWE-22) |
+| `internal/signing/rewrap_binary_test.go:75` | the test's own temp key store (CWE-22) |
+| `internal/signing/rewrap_binary_test.go:182` | the test's own temp key store (CWE-22) |
 | `internal/signing/rewrap_test.go:102` | the test's own temp key store (CWE-22) |
 | `internal/signing/tenant_approval.go:72` | operator-configured signer-local directory (CWE-22) |
 | `internal/signing/tenant_receipt.go:113` | tenant is a checked UUID and key is a hex digest (CWE-22) |
@@ -3620,7 +3631,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (165 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (166 sites)
 
 | Location | Reason |
 |---|---|
@@ -3639,6 +3650,7 @@ not this file.
 | `cmd/trstctl-agent/sshtrust_test.go:224` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `cmd/trstctl-license/c0201_genkey_test.go:24` | the wide mode is the fixture (CWE-276) |
 | `cmd/trstctl-license/main.go:69` | writes the license PUBLIC key/inspection output; public material (CWE-276) |
+| `cmd/trstctl-signer/kms_gate_test.go:63` | fixture script in a test tempdir, executable by design (CWE-276) |
 | `cmd/trstctl/backup_cmd_test.go:31` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `cmd/trstctl/c0466_backup_mode_unix_test.go:29` | intentionally loose old file proves the tightening (CWE-276) |
 | `deploy/docker/dist_test.go:1222` | non-secret npm fixture manifest in t.TempDir (CWE-276) |
@@ -3875,7 +3887,7 @@ not this file.
 | `internal/crypto/x509_property_test.go:196` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/discovery/adcs/membership_paths_test.go:48` | deterministic property-test permutations, never a cryptographic choice (CWE-330). |
 | `internal/discovery/cloudsecret/generic_entropy_test.go:18` | a seeded fixture generator: reproducible test data, not a secret (CWE-338) |
-| `internal/events/events.go:770` | retry backoff jitter, not a security decision (CWE-338) |
+| `internal/events/events.go:774` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/orchestrator/outbox.go:505` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/protocols/acme/property_test.go:90` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/acme/property_test.go:144` | deterministic property-test stream, not security randomness (CWE-338) |

@@ -490,12 +490,16 @@ func resolveUnacknowledgedStagedPublish(ingress context.Context, event events.Ev
 		},
 		func(ctx context.Context) (events.Event, bool, error) {
 			return events.IngressEventByID(ctx, event.ID)
+		},
+		func(ctx context.Context) (events.StagedPublishResend, error) {
+			return events.IngressResendStagedPublish(ctx, event.ID, position)
 		})
 }
 
 func proveStagedPublishOutcome(ingress context.Context, event events.Event, fence uint64, publishErr error,
 	observeHead func(context.Context) (uint64, error),
 	lookup func(context.Context) (events.Event, bool, error),
+	resend func(context.Context) (events.StagedPublishResend, error),
 ) error {
 	proof, cancel := context.WithTimeout(context.WithoutCancel(ingress), stagedPublishProofTimeout)
 	defer cancel()
@@ -508,22 +512,49 @@ func proveStagedPublishOutcome(ingress context.Context, event events.Event, fenc
 		return publishErr
 	}
 	if found {
-		if current.ID != event.ID || current.TenantID != event.TenantID || current.Type != event.Type {
-			return publishErr // a conflicting identity is never settled here
-		}
-		// The event is in the canonical log. The ingress start's job is done;
-		// the command-apply projection start stays open until canonical replay
-		// projects the event and settles it, exactly as after a lost SQL commit.
-		return store.RestoreActivityTerminal(publishErr)
+		return settleFoundStagedPublish(event, current, publishErr)
 	}
 	if head > fence {
 		return store.RestoreActivityNoEffect(publishErr)
 	}
-	// Not in the log, but the stream has not moved past the publication's fence,
-	// so a delayed delivery is still possible. The start stays unresolved until
-	// internal/events can prove the message was never sent (see the hand-off
-	// request for a never-sent proof); a restore refuses meanwhile.
+	// Not in the log and the stream has not moved past the publication's fence
+	// (a quiet stream): a delayed or never-sent delivery is still possible, and
+	// the broker may not have ingested a sent message yet, so neither lookup nor
+	// flush proves anything. Re-send the same publish once (same message ID,
+	// same bytes, same expected-last-sequence). Either the broker stores it now
+	// (the event is in the log), or it refuses the fence (the head moved:
+	// look up again; present means stored, absent means never stored and, the
+	// fence being passed, never storable), or we learn nothing and the start
+	// stays unresolved (fail closed).
+	outcome, err := resend(proof)
+	if err != nil {
+		return publishErr
+	}
+	switch outcome {
+	case events.StagedPublishInLog:
+		return store.RestoreActivityTerminal(publishErr)
+	case events.StagedPublishFenceRefused:
+		current, found, err = lookup(proof)
+		if err != nil {
+			return publishErr
+		}
+		if found {
+			return settleFoundStagedPublish(event, current, publishErr)
+		}
+		return store.RestoreActivityNoEffect(publishErr)
+	}
 	return publishErr
+}
+
+// settleFoundStagedPublish completes the ingress start for an event that is in
+// the canonical log. The command-apply projection start stays open until
+// canonical replay projects the event and settles it, exactly as after a lost
+// SQL commit. A conflicting identity is never settled here.
+func settleFoundStagedPublish(event, current events.Event, publishErr error) error {
+	if current.ID != event.ID || current.TenantID != event.TenantID || current.Type != event.Type {
+		return publishErr
+	}
+	return store.RestoreActivityTerminal(publishErr)
 }
 
 // restoreEventIngressOptionsWithJournal is the store-backed producer, exact

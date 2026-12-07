@@ -52,7 +52,7 @@ func main() {
 	kmsKeyRef := flag.String("kms-key-ref", "", "external KMS/HSM key identifier used by the signer keystore wrapper")
 	kmsWrapCommand := flag.String("kms-wrap-command", "", "optional absolute path to a custom signer-local KMS/HSM wrapper command; receives wrap|unwrap provider keyRef and DEK bytes on stdin. Empty (the default) runs this executable again as 'trstctl-signer kms-wrap', a separate child process. A path to the retired trstctl-kms-wrap helper is honored while it exists, with a warning")
 	kmsTimeout := flag.Duration("kms-timeout", 10*time.Second, "deadline for each external KMS/HSM wrap/unwrap operation")
-	rewrapKeystore := flag.Bool("rewrap-keystore", false, "one-shot: move the --keystore directory from the --kek that sealed it onto the --kms-provider/--kms-key-ref/--kms-wrap-command adapter, or onto another KEK file with --rewrap-to-kek, keeping the original as a rollback copy, then exit (stop the signer first)")
+	rewrapKeystore := flag.Bool("rewrap-keystore", false, "one-shot: move the --keystore directory from the --kek that sealed it onto the --kms-provider/--kms-key-ref/--kms-wrap-command adapter, or onto another KEK file with --rewrap-to-kek, or, with --kms-* and --rewrap-to-kek and no --kek, out of KMS/HSM custody onto a local KEK file (needs no license), keeping the original as a rollback copy, then exit (stop the signer first)")
 	rewrapToKEK := flag.String("rewrap-to-kek", "", "with --rewrap-keystore: the KEK file the key store moves to (created 0600 if absent), for giving the signer a KEK the control plane cannot read")
 	createDeploymentKEK := flag.String("create-deployment-kek", "", "create this KEK file (random, 0600) when it does not exist, for a control plane that mounts it read-only as its own credential KEK; the signer never seals with it")
 	kekMigrateFrom := flag.String("kek-migrate-from", "", "the KEK file an older install sealed the key store under (the deployment KEK the control plane also reads); when the key store is not yet under --kek, the signer re-wraps it onto --kek once before serving and keeps the original as a rollback copy")
@@ -127,6 +127,53 @@ func main() {
 	if *showVersion {
 		fmt.Println(buildinfo.String("trstctl-signer"))
 		return
+	}
+
+	// loadLicense verifies the license the flags name; no --license is Community.
+	loadLicense := func() (*license.Manager, error) {
+		if *licenseFile == "" {
+			return nil, nil
+		}
+		installID := *licenseInstallID
+		if installID == "" {
+			installID = license.BuiltinInstallID()
+		}
+		m, err := loadSignerLicense(*licenseFile, license.DeploymentIdentity{
+			ID:          installID,
+			Environment: license.Environment(*licenseEnvironment),
+		}, license.TrustedKeys())
+		if err != nil {
+			return nil, err
+		}
+		if *licenseClockFloor != "" {
+			floor, err := time.Parse(time.RFC3339, *licenseClockFloor)
+			if err != nil {
+				return nil, fmt.Errorf("--license-clock-floor: %w", err)
+			}
+			m.SetClockFloor(floor)
+		}
+		return m, nil
+	}
+	// Keeping the signer's key store under a cloud KMS or HSM key is an
+	// Enterprise capability. Every mode that opens the key store that way
+	// (serving, the one-shot commands, the offline signer, --rewrap-keystore)
+	// is refused here, before any of them runs, unless the license grants it.
+	// The one exception is --rewrap-keystore from the KMS/HSM adapter onto a
+	// local --rewrap-to-kek: it only moves keys out of Enterprise custody, so
+	// it needs no license (an installation that lost or never renewed its
+	// license can always take its keys back).
+	if (*kmsProvider != "" || *kmsKeyRef != "" || *kmsWrapCommand != "") &&
+		!rewrapFromKMSOnly(*rewrapKeystore, *kekFile, *rewrapToKEK, *kmsProvider, *kmsKeyRef) {
+		gateLicense, err := loadLicense()
+		if err == nil {
+			err = requireKeystoreWrapLicense(gateLicense)
+		} else {
+			err = fmt.Errorf("load license: %w", err)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "trstctl-signer: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	offlineMode := *offlineInitPolicy != "" || *offlineIssueRequest != "" || *offlineApproveRequest != "" || *offlineGenerateCustodian != "" || *offlinePrepareKit != "" || *pcasRecoveryMode != ""
@@ -257,29 +304,10 @@ func main() {
 
 	// Verify any supplied license before the Enterprise managed-key attach seam.
 	// An absent license leaves those providers unavailable; core families still attach.
-	var lic *license.Manager
-	if *licenseFile != "" {
-		installID := *licenseInstallID
-		if installID == "" {
-			installID = license.BuiltinInstallID()
-		}
-		m, err := loadSignerLicense(*licenseFile, license.DeploymentIdentity{
-			ID:          installID,
-			Environment: license.Environment(*licenseEnvironment),
-		}, license.TrustedKeys())
-		if err == nil && *licenseClockFloor != "" {
-			floor, parseErr := time.Parse(time.RFC3339, *licenseClockFloor)
-			if parseErr != nil {
-				err = fmt.Errorf("--license-clock-floor: %w", parseErr)
-			} else {
-				m.SetClockFloor(floor)
-			}
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "trstctl-signer: load license: %v\n", err)
-			os.Exit(1)
-		}
-		lic = m
+	lic, err := loadLicense()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "trstctl-signer: load license: %v\n", err)
+		os.Exit(1)
 	}
 
 	var opts []signing.ServerOption

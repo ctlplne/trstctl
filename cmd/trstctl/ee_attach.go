@@ -36,7 +36,6 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/events"
-	eekmip "trstctl.com/trstctl/internal/kmip"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -67,6 +66,22 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return true, fmt.Errorf("configuration: %w", err)
+	}
+	// Provider-tier command: fail closed unless an active license carries
+	// provider_plane. Mode (not Has) so an expired license, which is read-only,
+	// cannot mutate provider authority either.
+	lic, err := localCommandLicense(ctx, cfg)
+	if err != nil {
+		return true, fmt.Errorf("provider-grant requires the %s feature and its license could not be verified: %w",
+			license.FeatureProviderPlane, err)
+	}
+	if lic == nil || lic.Mode(license.FeatureProviderPlane) != license.ModeEnabled {
+		mode := license.ModeOff
+		if lic != nil {
+			mode = lic.Mode(license.FeatureProviderPlane)
+		}
+		return true, fmt.Errorf("provider-grant requires an active license with the %s feature (Provider tier); it is %s here",
+			license.FeatureProviderPlane, mode)
 	}
 	return true, eeprovider.RunGrantCommand(ctx, cfg.Postgres.DSN, cfg.NATS, args[1:], stdout, stderr,
 		eeprovider.GrantCommandOptions{RequireDirectory: cfg.Provider.SCIM.Enabled})
@@ -156,7 +171,6 @@ func attachEEProviderBYOK(cfg *config.Config, log *slog.Logger, lic *license.Man
 		deps.ManagedKeyFactory = eemanagedkeys.NewDurableFactory(eemanagedkeys.SelectionFromConfig(managedKeysConfig))
 		deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, eemanagedkeys.NewDurableOutboxFactoryWithWritable(featureWritable(lic, license.FeatureBYOK)))
 	}
-	deps.KMIPFactory = eekmip.NewFactoryWithWritable(featureWritable(lic, license.FeatureBYOK))
 	if log != nil {
 		log.Info("Enterprise BYOK support attached", slog.String("feature", string(license.FeatureBYOK)))
 	}
@@ -769,11 +783,6 @@ func byokWriteGates(lic *license.Manager) []server.CommercialWriteGate {
 				"/api/v1/managed-keys/verify-custody",
 			},
 			Writable: featureWritable(lic, license.FeatureBYOK),
-		},
-		{
-			Prefixes:     []string{"/api/v1/kmip"},
-			AllowMethods: []string{http.MethodDelete},
-			Writable:     featureWritable(lic, license.FeatureBYOK),
 		},
 	}
 }

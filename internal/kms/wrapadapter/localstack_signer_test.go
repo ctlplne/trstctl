@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/kmswrap"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/kms/wrapadapter"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/signing"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
@@ -79,7 +80,10 @@ func TestLocalStackKMSSealsTheSignerCAKeyThroughTheAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(wrapadapter.ConfigEnv, configFile)
-	signer := buildCommand(t, "./cmd/trstctl-signer", "trstctl-signer")
+	// Key-store custody under KMS is Enterprise: the signer binary trusts a
+	// throwaway license key and the test passes it a license that key signed.
+	licensed := licensetest.ActiveEnterpriseSignerLicense(t, t.TempDir())
+	signer := buildCommand(t, "./cmd/trstctl-signer", "trstctl-signer", licensed.LDFlags)
 	adapter := signer + " " + kmswrap.AdapterSubcommand // the signer's own wrap-adapter mode
 	wrapper, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
 		Provider: "awskms", KeyRef: keyARN, WrapCommand: adapter, Timeout: 30 * time.Second,
@@ -159,7 +163,7 @@ func TestLocalStackKMSSealsTheSignerCAKeyThroughTheAdapter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	args := []string{"--socket", filepath.Join(socketDir, "s.sock"), "--keystore", keystore,
-		"--kms-provider", "awskms", "--kms-key-ref", keyARN} // no --kms-wrap-command: the signer re-runs itself as the adapter
+		"--license", licensed.File, "--kms-provider", "awskms", "--kms-key-ref", keyARN} // no --kms-wrap-command: the signer re-runs itself as the adapter
 	if runtime.GOOS != "linux" {
 		args = append([]string{"--allow-insecure-dev-nonlinux"}, args...)
 	}
@@ -205,7 +209,7 @@ func startLocalStack(t *testing.T) string {
 }
 
 // buildCommand compiles one of the repository's commands and returns its path.
-func buildCommand(t *testing.T, pkg, name string) string {
+func buildCommand(t *testing.T, pkg, name, ldflags string) string {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -213,7 +217,11 @@ func buildCommand(t *testing.T, pkg, name string) string {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 	bin := filepath.Join(t.TempDir(), name)
-	cmd := exec.Command("go", "build", "-o", bin, pkg) // #nosec G204 -- builds the repository's own command (CWE-78)
+	args := []string{"build"}
+	if ldflags != "" {
+		args = append(args, "-ldflags", ldflags)
+	}
+	cmd := exec.Command("go", append(args, "-o", bin, pkg)...) // #nosec G204 -- builds the repository's own command (CWE-78)
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, out)

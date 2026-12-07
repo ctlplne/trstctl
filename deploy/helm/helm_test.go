@@ -927,6 +927,16 @@ func TestEvalSignerCoResidentAuthorizerRequiresEvalShape(t *testing.T) {
 	}
 }
 
+// kmsLicenseValues is the license block KMS/HSM key-store custody needs
+// (Enterprise, BYOK): a Secret with the signed file and the installation ID the
+// signer verifies it against.
+func kmsLicenseValues() map[string]any {
+	return map[string]any{ // #nosec G101 -- the value is the name of a Kubernetes Secret object, not a credential (CWE-798)
+		"existingSecret": "trstctl-license", "existingSecretKey": "license.json",
+		"installID": "tci-00000000000000000000000000000001",
+	}
+}
+
 func TestExternalKMSGuard(t *testing.T) {
 	// enabled=true with incomplete or unsupported values is rejected before any pod
 	// renders, so the chart cannot silently fall back to the local signer KEK.
@@ -941,7 +951,7 @@ func TestExternalKMSGuard(t *testing.T) {
 		{name: "relative command", externals: map[string]any{"enabled": true, "provider": "pkcs11", "keyRef": "pkcs11:token=hsm", "wrapCommand": "trstctl-kms-wrap"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := renderExternalKMSGuard(t, map[string]any{"externalKMS": tc.externals})
+			err := renderExternalKMSGuard(t, map[string]any{"externalKMS": tc.externals, "license": kmsLicenseValues()})
 			if err == nil {
 				t.Fatal("externalKMS.enabled=true with incomplete values must fail the render")
 			}
@@ -964,12 +974,30 @@ func TestExternalKMSGuard(t *testing.T) {
 
 		"adapterConfigSecret": "trstctl-kms-wrap",
 	}
-	if err := renderExternalKMSGuard(t, map[string]any{"externalKMS": enabled}); err != nil {
+	// KMS/HSM custody of the signer key store is Enterprise (BYOK): without the
+	// license Secret and the installation ID the chart refuses to render.
+	for name, licenseValues := range map[string]any{
+		"no license block":       nil,
+		"no Secret":              map[string]any{"installID": "tci-00000000000000000000000000000001"},
+		"no installation ID":     map[string]any{"existingSecret": "trstctl-license"}, // #nosec G101 -- the value is the name of a Kubernetes Secret object, not a credential (CWE-798)
+		"empty license settings": map[string]any{"existingSecret": "", "installID": ""},
+	} {
+		values := map[string]any{"externalKMS": enabled}
+		if licenseValues != nil {
+			values["license"] = licenseValues
+		}
+		err := renderExternalKMSGuard(t, values)
+		if err == nil || !strings.Contains(err.Error(), "CRYPTO-002") || !strings.Contains(err.Error(), "license.existingSecret") || !strings.Contains(err.Error(), "BYOK") {
+			t.Fatalf("externalKMS without a license (%s) = %v, want a CRYPTO-002 refusal naming license.existingSecret and BYOK", name, err)
+		}
+	}
+	if err := renderExternalKMSGuard(t, map[string]any{"externalKMS": enabled, "license": kmsLicenseValues()}); err != nil {
 		t.Fatalf("externalKMS guard rejected valid KMS/HSM custody values: %v", err)
 	}
 
 	v := productionishValues()
 	v["externalKMS"] = enabled
+	v["license"] = kmsLicenseValues()
 	if err := renderRequiredInputsGuard(t, v); err != nil {
 		t.Fatalf("required-inputs guard rejected production values with valid external KMS custody: %v", err)
 	}
@@ -1006,6 +1034,16 @@ func TestExternalKMSGuard(t *testing.T) {
 	if strings.Contains(args, "--kek=") {
 		t.Fatalf("external KMS signer render still passes local --kek:\n%s", args)
 	}
+	// The signer receives the license and the installation ID it verifies it
+	// against, and mounts the license Secret read-only.
+	for _, want := range []string{"--license=/etc/trstctl/license/license.json", "--license-install-id=tci-00000000000000000000000000000001"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("external KMS signer args missing %q in:\n%s", want, args)
+		}
+	}
+	if !hasMountPath(signer, "/etc/trstctl/license") {
+		t.Fatal("the external KMS signer container does not mount the license")
+	}
 	if hasMountPath(signer, "/etc/trstctl/kek") {
 		t.Fatal("external KMS signer container must not mount the local KEK Secret")
 	}
@@ -1028,7 +1066,7 @@ func TestExternalKMSShippedAdapterMountsItsConfiguration(t *testing.T) {
 		"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111122223333:key/trstctl-signer",
 		"wrapCommand": "/usr/local/bin/trstctl-kms-wrap",
 	}
-	err := renderExternalKMSGuard(t, map[string]any{"externalKMS": shipped})
+	err := renderExternalKMSGuard(t, map[string]any{"externalKMS": shipped, "license": kmsLicenseValues()})
 	if err == nil || !strings.Contains(err.Error(), "CRYPTO-002") || !strings.Contains(err.Error(), "adapterConfigSecret") {
 		t.Fatalf("the shipped adapter without its configuration Secret = %v, want a CRYPTO-002 refusal naming adapterConfigSecret", err)
 	}
@@ -1036,13 +1074,14 @@ func TestExternalKMSShippedAdapterMountsItsConfiguration(t *testing.T) {
 		"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111122223333:key/trstctl-signer",
 		"wrapCommand": "/opt/vendor/bin/kms-wrap",
 	}
-	if err := renderExternalKMSGuard(t, map[string]any{"externalKMS": own}); err != nil {
+	if err := renderExternalKMSGuard(t, map[string]any{"externalKMS": own, "license": kmsLicenseValues()}); err != nil {
 		t.Fatalf("an operator's own adapter without a Secret = %v, want accepted", err)
 	}
 
 	shipped["adapterConfigSecret"] = "trstctl-kms-wrap"
 	v := productionishValues()
 	v["externalKMS"] = shipped
+	v["license"] = kmsLicenseValues()
 	objs := decodeAllYAML(t, renderControlPlaneDeployment(t, v))
 	var pod map[string]any
 	for _, o := range objs {
@@ -1321,6 +1360,10 @@ func helmRenderFuncs() template.FuncMap {
 				return renderedImageRef(data)
 			case "trstctl.signerCustodyArgs":
 				return renderSignerCustodyArgs(data)
+			case "trstctl.licenseEnabled":
+				return helmRenderLicenseEnabled(data)
+			case "trstctl.signerLicenseArgs":
+				return helmRenderSignerLicenseArgs(data)
 			case "trstctl.signerKekMode":
 				return signerKekFixture(data).mode
 			case "trstctl.signerKekSecretName":
@@ -1934,4 +1977,33 @@ func requireHardened(t *testing.T, label string, container map[string]any) {
 	if !contains(drop, "ALL") {
 		t.Errorf("%s container does not drop ALL Linux capabilities (drop=%v)", label, drop)
 	}
+}
+
+// helmRenderLicenseEnabled mirrors the chart's trstctl.licenseEnabled helper.
+func helmRenderLicenseEnabled(data any) string {
+	ctx, _ := data.(map[string]any)
+	values, _ := ctx["Values"].(map[string]any)
+	lic, _ := values["license"].(map[string]any)
+	if asString(lic["existingSecret"]) != "" {
+		return "true"
+	}
+	return ""
+}
+
+// helmRenderSignerLicenseArgs mirrors the chart's trstctl.signerLicenseArgs helper.
+func helmRenderSignerLicenseArgs(data any) string {
+	if helmRenderLicenseEnabled(data) == "" {
+		return ""
+	}
+	ctx, _ := data.(map[string]any)
+	values, _ := ctx["Values"].(map[string]any)
+	lic, _ := values["license"].(map[string]any)
+	lines := []string{"- " + strconv.Quote("--license=/etc/trstctl/license/license.json")}
+	if id := asString(lic["installID"]); id != "" {
+		lines = append(lines, "- "+strconv.Quote("--license-install-id="+id))
+	}
+	if env := asString(lic["environment"]); env != "" {
+		lines = append(lines, "- "+strconv.Quote("--license-environment="+env))
+	}
+	return strings.Join(lines, "\n")
 }

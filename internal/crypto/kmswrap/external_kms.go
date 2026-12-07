@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -167,7 +168,11 @@ func selfExecutable() (string, os.FileInfo, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: cannot use this executable for the KMS wrap adapter: %v", ErrExternalKMSConfig, err)
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o002 != 0 {
+	// Windows reports synthetic permission bits (0666 for any writable file)
+	// that say nothing about who may write it; access there is decided by the
+	// file's ACL, which the installer sets. The signer ships for Unix hosts,
+	// where the bits are real and are enforced.
+	if !fi.Mode().IsRegular() || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o002 != 0) {
 		return "", nil, fmt.Errorf("%w: %s is not a regular file closed to other writers", ErrExternalKMSConfig, exe)
 	}
 	return exe, fi, nil

@@ -220,6 +220,10 @@ type Log struct {
 	// observed no pending exact restore. Tests use the pause to bind a restore on
 	// another replica and prove the broker route fence closes that TOCTOU window.
 	publishAfterRestoreCheckTestHook func()
+	// publishAfterSendTestHook runs after the broker acknowledged a publish and
+	// before the caller sees it; an error simulates a cut with the message sent
+	// and its ack unread. Tests only.
+	publishAfterSendTestHook func(context.Context) error
 	// createRewriteTargetTestHook injects a target-create failure after the
 	// source has been durably marked. It proves that this otherwise narrow
 	// failure window restores the exact pre-operation source config.
@@ -844,7 +848,18 @@ func (l *Log) publishPreparedEvent(ctx context.Context, e Event) (Event, error) 
 			return Event{}, err
 		}
 	}
+	if scope, ok := ctx.Value(ingressProducerContextKey{}).(*ingressProducerScope); ok && scope != nil {
+		if position, fenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition); fenced {
+			scope.recordStagedPublish(stagedPublish{
+				subject: subject, payload: append([]byte(nil), payload...), eventID: e.ID,
+				stream: position.stream, tenant: position.tenantID, fence: position.sequence,
+			})
+		}
+	}
 	ack, err := l.publishToActive(ctx, subject, payload, jetstream.WithMsgID(e.ID))
+	if err == nil && l.publishAfterSendTestHook != nil {
+		err = l.publishAfterSendTestHook(ctx)
+	}
 	if err != nil {
 		return Event{}, fmt.Errorf("events: append: %w: %w", ErrPublish, err)
 	}

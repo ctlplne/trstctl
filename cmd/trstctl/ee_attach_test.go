@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func TestAttachEEBYOKRequiresEnterpriseLicense(t *testing.T) {
 		t.Fatalf("community attachEE: %v", err)
 	}
 	if deps.ManagedKeyFactory != nil || deps.KMIPFactory != nil {
-		t.Fatal("community attach must not mount BYOK factories")
+		t.Fatal("attachEE alone must not mount BYOK factories (KMIP is attached by attachFamilies)")
 	}
 
 	deps = &server.Deps{}
@@ -80,8 +81,8 @@ func TestAttachEEBYOKRequiresEnterpriseLicense(t *testing.T) {
 	if deps.ManagedKeyFactory == nil {
 		t.Fatal("enterprise BYOK feature did not mount managed-key factory")
 	}
-	if deps.KMIPFactory == nil {
-		t.Fatal("enterprise BYOK feature did not mount KMIP factory")
+	if deps.KMIPFactory != nil {
+		t.Fatal("KMIP is core and must not be attached by the BYOK seam")
 	}
 }
 
@@ -359,7 +360,6 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	for _, c := range [][2]string{
 		{http.MethodPost, "/api/v1/managed-keys"},
 		{http.MethodPost, "/api/v1/managed-keys/rotate"},
-		{http.MethodPost, "/api/v1/kmip/clients"},
 		{http.MethodPost, "/scim/v2/Users"},
 		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "//api/v1/managed-keys/../managed-keys"},
@@ -382,6 +382,7 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		{http.MethodPost, "/api/v1/managed-keys/zeroize"},
 		{http.MethodPost, "/api/v1/managed-keys/verify-custody"},
 		{http.MethodDelete, "/api/v1/kmip/clients/x"},
+		{http.MethodPost, "/api/v1/kmip/clients"}, // KMIP is free core, never license-gated
 		{http.MethodPost, "/auth/saml/acs"},
 		{http.MethodPost, "/api/v1/certificates"},
 	} {
@@ -413,14 +414,22 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	}
 }
 
-// C0431: the KMIP listener and the managed-key outbox handler are attached with
-// the BYOK read-only check, which an expired license turns off.
+// C0431: the managed-key outbox handler is attached with the BYOK read-only
+// check, which an expired license turns off. KMIP is free core and never
+// follows the BYOK license.
 func TestC0431EEBYOKAttachWiresReadOnlyCheckIntoKMIPAndOutbox(t *testing.T) {
 	lic := commercialLicense(t, license.TierEnterprise) // fixture expired 2026-06
 	deps := &server.Deps{}
 	attachEEProviderBYOK(nil, nil, lic, deps)
-	if deps.KMIPFactory == nil {
-		t.Fatal("BYOK attach left the KMIP factory unset")
+	if deps.KMIPFactory != nil {
+		t.Fatal("BYOK attach must not own the KMIP factory")
+	}
+	for _, gate := range byokWriteGates(lic) {
+		for _, prefix := range gate.Prefixes {
+			if strings.HasPrefix(prefix, "/api/v1/kmip") {
+				t.Fatalf("BYOK write gate %v covers KMIP, which is free core", gate.Prefixes)
+			}
+		}
 	}
 	if featureWritable(lic, license.FeatureBYOK)() {
 		t.Fatal("an expired license must report BYOK as read-only")

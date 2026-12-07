@@ -520,9 +520,27 @@ signer:
 # sealed moves onto the adapter once with `trstctl-signer --rewrap-keystore`
 # while the signer is stopped (docs/configuration.md, A200-L2).
 externalKMS:
+  # ENTERPRISE (BYOK license feature). Keeping the signer's key store under a
+  # cloud KMS or HSM key needs a signed license: set license.existingSecret and
+  # license.installID below, or the chart refuses to render. A local KEK
+  # (signer.kek.existingSecret) is free.
   enabled: false
   provider: ""      # awskms | gcpkms | azurekv | pkcs11 (pkcs11 needs the HSM signer image's cgo adapter)
   keyRef: ""        # symmetric KMS key ARN, Cloud KMS CryptoKey name, Key Vault key identifier, or token AES key label
   wrapCommand: "/usr/local/bin/trstctl-signer kms-wrap"   # the shipped adapter, or an absolute path to your own
   adapterConfigSecret: ""   # Secret with config.json and the credential files it names (required with the shipped adapter)
   timeout: 10s
+
+# The signed license (Enterprise and Provider features). Community needs none.
+# existingSecret names a Secret holding the license file under existingSecretKey;
+# the chart mounts it read-only in the control plane and in the signer, and
+# points both at it. The signer has no database, so installID (as
+# `trstctl license install-id` prints it) is passed to it with --license-install-id.
+# externalKMS.enabled (KMS/HSM custody of the signer key store, BYOK) requires
+# both existingSecret and installID. An expired license still opens a key store
+# that is already KMS-wrapped. Nothing here contacts the vendor.
+license:
+  existingSecret: ""
+  existingSecretKey: license.json
+  installID: ""
+  environment: ""   # optional: production or non_production; the license slot decides

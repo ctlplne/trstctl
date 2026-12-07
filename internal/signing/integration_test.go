@@ -298,7 +298,7 @@ func TestSignerBinaryRequiresContentAuthorizationForCASign(t *testing.T) {
 }
 
 func TestSignerBinaryBootsWithExternalKMSWrapper(t *testing.T) {
-	bin := buildSigner(t)
+	bin, licenseFile := buildLicensedSigner(t)
 	dir, err := os.MkdirTemp("", "kms")
 	if err != nil {
 		t.Fatal(err)
@@ -311,6 +311,7 @@ func TestSignerBinaryBootsWithExternalKMSWrapper(t *testing.T) {
 	ctx := context.Background()
 	client, stop, err := signing.StartChild(ctx, bin, socket, devSignerArgs(
 		"--keystore", keystore,
+		"--license", licenseFile,
 		"--kms-provider", "awskms",
 		"--kms-key-ref", "arn:aws:kms:us-east-1:111122223333:key/signer-ca",
 		"--kms-wrap-command", helper,

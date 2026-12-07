@@ -250,7 +250,7 @@ of runtime licensed features.
 |---|---|---|
 | `fips` | Enterprise | Assurance: FIPS-capable distribution posture and evidence. |
 | `ha_support` | Enterprise | Scale: served enterprise support posture, SLA target catalog, 24x7 production tier, and professional-services packages. |
-| `byok` | Enterprise | Assurance: bring-your-own-key / external custody operations. |
+| `byok` | Enterprise | Assurance: bring-your-own-key / external custody operations: the signer key store wrapped by a cloud KMS or HSM key (`--kms-provider`, `--kms-key-ref`, `--kms-wrap-command`; Helm `externalKMS`), managed keys and tenant KEK custody. A local KEK file (`--kek`) stays core. |
 | `governance` | Enterprise | Governance: advanced approvals, policy, and audit controls, and misuse detection over trstctl's own usage record. |
 | `enterprise_sso` | Enterprise | Tenant SAML and LDAP sign-in, plus tenant SCIM provisioning. OIDC remains core. |
 | `audit_compliance` | Enterprise | Audit timestamp anchoring, retention, and compliance packaging. Plain signed history export stays core. |

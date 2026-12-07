@@ -17,6 +17,30 @@
 {{- end -}}
 {{- end -}}
 
+{{/*
+The license reaches the signer the same way it reaches the control plane: a
+Secret holding the signed file (license.existingSecret), mounted read-only at
+/etc/trstctl/license. The signer has no database, so it is also told the
+installation ID (and, optionally, the environment). Key-store custody under a
+cloud KMS or HSM (externalKMS) is Enterprise (BYOK), so the signer is always
+given the license in that case; without one it refuses to start.
+*/}}
+{{- define "trstctl.licenseEnabled" -}}
+{{- if and .Values.license .Values.license.existingSecret -}}true{{- end -}}
+{{- end -}}
+
+{{- define "trstctl.signerLicenseArgs" -}}
+{{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+- "--license=/etc/trstctl/license/license.json"
+{{- if .Values.license.installID }}
+- {{ printf "--license-install-id=%s" .Values.license.installID | quote }}
+{{- end }}
+{{- if .Values.license.environment }}
+- {{ printf "--license-environment=%s" .Values.license.environment | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "trstctl.signerCustodyArgs" -}}
 {{- if and .Values.externalKMS .Values.externalKMS.enabled }}
 - {{ printf "--kms-provider=%s" .Values.externalKMS.provider | quote }}
@@ -351,6 +375,9 @@ to a local KEK.
 {{- fail "CRYPTO-002: externalKMS.wrapCommand must be an absolute signer-container path; the signer does not run it through a shell or PATH lookup." -}}
 {{- else if and $shipped (not .adapterConfigSecret) -}}
 {{- fail "CRYPTO-002: externalKMS.adapterConfigSecret is required with the shipped adapter (/usr/local/bin/trstctl-signer kms-wrap): a Secret holding its config.json and the credential files it names." -}}
+{{- end -}}
+{{- if not (and $.Values.license $.Values.license.existingSecret $.Values.license.installID) -}}
+{{- fail "CRYPTO-002: externalKMS.enabled=true keeps the signer's key store under a cloud KMS or HSM key, which is an Enterprise (BYOK) capability: set license.existingSecret (a Secret holding the signed license file) and license.installID (as `trstctl license install-id` prints it) so the signer can verify the license, or keep the key store under a local KEK (signer.kek.existingSecret) and leave externalKMS.enabled=false." -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

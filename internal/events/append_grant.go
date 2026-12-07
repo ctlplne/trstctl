@@ -25,6 +25,9 @@ type ingressProducerScope struct {
 	// fresh is set only by append, for the first admission attempt of an ID
 	// the log minted or whose single-use mint token this call claimed.
 	fresh *freshEventID
+	// staged is the fenced publication this attempt put on the wire; see
+	// IngressResendStagedPublish.
+	staged *stagedPublish
 }
 
 type ingressHistoryReadContextKey struct{}

@@ -597,6 +597,9 @@ func TestOperatorRendersKeysBudgetAndKMSCustodyHELMO1(t *testing.T) {
 			"signer": map[string]any{"authTokenCommand": "/usr/local/bin/trstctl-sign-approve", "generateKek": true}, // #nosec G101 -- fabricated fixture identifier; no value is real (CWE-798)
 			"externalKMS": map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111111111111:key/e2e",
 				"adapterConfigSecret": "core-kms-wrap", "timeout": "15s"},
+			// KMS custody of the signer key store is Enterprise (BYOK): the operator
+			// hands the signer the license Secret and the installation ID.
+			"license":             map[string]any{"secret": "core-license", "installID": "tci-00000000000000000000000000000001"},
 			"podDisruptionBudget": map[string]any{"minAvailable": 1},
 		},
 	})
@@ -633,7 +636,8 @@ func TestOperatorRendersKeysBudgetAndKMSCustodyHELMO1(t *testing.T) {
 		}
 	}
 	joined := strings.Join(signerArgs, " ")
-	if !strings.Contains(joined, "--kms-provider=awskms") || !strings.Contains(joined, "--kms-timeout=15s") || strings.Contains(joined, "--kek=") {
+	if !strings.Contains(joined, "--kms-provider=awskms") || !strings.Contains(joined, "--kms-timeout=15s") || strings.Contains(joined, "--kek=") ||
+		!strings.Contains(joined, "--license=/etc/trstctl/license/license.json") || !strings.Contains(joined, "--license-install-id=tci-00000000000000000000000000000001") {
 		t.Fatalf("signer args = %v", signerArgs)
 	}
 	t.Logf("HELM-O1: generated core-kek and core-signer-auth with no owner reference; PDB minAvailable 1; signer %s", joined)

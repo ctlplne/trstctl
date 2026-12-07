@@ -29,3 +29,9 @@ func appendTenantKEKOptions(opts []signing.ServerOption, _ *license.Manager, con
 	}
 	return opts, func() {}, nil
 }
+
+// requireKeystoreWrapLicense refuses in the core-only artifact: key-store
+// custody under a cloud KMS or HSM is an Enterprise capability. Use --kek.
+func requireKeystoreWrapLicense(_ *license.Manager) error {
+	return fmt.Errorf("--kms-provider, --kms-key-ref and --kms-wrap-command are unavailable in the trstctl_core signer; keep the key store under a local --kek")
+}

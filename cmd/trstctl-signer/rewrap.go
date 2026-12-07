@@ -25,7 +25,7 @@ import (
 func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand string, timeout time.Duration, out io.Writer) error {
 	external := provider != "" || keyRef != "" || wrapCommand != ""
 	if toKEK != "" && external {
-		return errors.New("--rewrap-to-kek and --kms-* are mutually exclusive: the key store moves to one destination")
+		return runRewrapKeystoreFromKMS(keystore, kekFile, toKEK, provider, keyRef, wrapCommand, timeout, out)
 	}
 	if toKEK != "" {
 		if keystore == "" || kekFile == "" {
@@ -65,6 +65,53 @@ func runRewrapKeystore(keystore, kekFile, toKEK, provider, keyRef, wrapCommand s
 		report.Rewrapped, provider, keyRef, report.Keys, report.Copied)
 	_, _ = fmt.Fprintf(out, "the local-KEK key store is kept at %s for rollback; start the signer with --kms-provider, --kms-key-ref and --kms-wrap-command and without --kek\n",
 		report.Backup)
+	return nil
+}
+
+// rewrapFromKMSOnly reports whether the flags ask for exactly the one
+// --rewrap-keystore direction that needs no license: out of KMS/HSM custody
+// onto a local KEK file. It names a key store sealed by --kms-*, no --kek that
+// sealed it, and --rewrap-to-kek as the destination. The move only takes keys
+// out of Enterprise custody; it cannot serve or wrap new material under KMS.
+func rewrapFromKMSOnly(rewrapKeystore bool, kekFile, toKEK, provider, keyRef string) bool {
+	return rewrapKeystore && kekFile == "" && toKEK != "" && provider != "" && keyRef != ""
+}
+
+// runRewrapKeystoreFromKMS moves a key store sealed under the KMS/HSM adapter
+// onto the local KEK file toKEK (created 0600 if absent), keeping the original
+// as a rollback copy. The source adapter is probed first, so an unreachable or
+// disabled key stops the run before anything is copied.
+func runRewrapKeystoreFromKMS(keystore, kekFile, toKEK, provider, keyRef, wrapCommand string, timeout time.Duration, out io.Writer) error {
+	if kekFile != "" {
+		return errors.New("--rewrap-to-kek with --kms-* moves a key store out of KMS/HSM custody: drop --kek, the key store is sealed by the --kms-* adapter")
+	}
+	if keystore == "" || provider == "" || keyRef == "" {
+		return errors.New("--rewrap-keystore from KMS needs --keystore, --kms-provider and --kms-key-ref for the adapter that sealed it, and --rewrap-to-kek for the KEK file it moves to")
+	}
+	source, err := kmswrap.NewExternalKMSWrapper(kmswrap.ExternalKMSConfig{
+		Provider: provider, KeyRef: keyRef, WrapCommand: wrapCommand, SelfAdapter: true, Timeout: timeout,
+	})
+	if err != nil {
+		return err
+	}
+	if err := probeKeystoreWrapper(source); err != nil {
+		return err
+	}
+	destination, err := kek.LoadOrCreate(toKEK)
+	if err != nil {
+		return fmt.Errorf("load or create the KEK the key store moves to: %w", err)
+	}
+	defer destination.Destroy()
+	report, err := signing.RewrapKeyStore(keystore, source, destination, time.Now())
+	if err != nil {
+		return err
+	}
+	if err := markKeystoreKEKSettled(keystore); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "re-wrapped %d sealed files from %s %s onto the KEK at %s (%d signer keys open under it); carried %d other files unchanged\n",
+		report.Rewrapped, provider, keyRef, toKEK, report.Keys, report.Copied)
+	_, _ = fmt.Fprintf(out, "the KMS-wrapped key store is kept at %s for rollback; start the signer with --kek=%s and without --kms-*\n", report.Backup, toKEK)
 	return nil
 }
 

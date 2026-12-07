@@ -5107,7 +5107,24 @@ In Helm deployments, the signer key store uses local KEK custody by default:
 `/etc/trstctl/kek/kek.bin` and the chart passes `--kek` to `trstctl-signer`.
 Regulated deployments can instead wrap the key store's data keys under a key
 held by AWS KMS, Google Cloud KMS, Azure Key Vault (or Managed HSM), or a
-PKCS#11 HSM:
+PKCS#11 HSM. This is an Enterprise capability (the `byok` license feature): the
+signer refuses `--kms-provider`, `--kms-key-ref` and `--kms-wrap-command`, in
+every mode, unless it is given a license that carries `byok`, and the
+`trstctl_core` signer refuses them outright. A local KEK (`--kek`) is free and
+never needs a license. A license past its expiry and grace period still opens a
+key store that is already KMS-wrapped (the feature turns read-only, it is not
+withdrawn), so a lapsed installation is never locked out of its keys. Taking the
+keys back out of KMS custody onto a local KEK needs no license (see below).
+
+The signer has no database, so it is given the license file and the installation
+ID that `trstctl license install-id` prints: `--license`, `--license-install-id`
+and optionally `--license-environment`. The Helm chart does this from the
+`license` values (`license.existingSecret`, `license.installID`), which it also
+mounts in the control plane; with `externalKMS.enabled=true` it refuses to render
+unless both are set. The operator does the same from `spec.license.secret` and
+`spec.license.installID`, and refuses `spec.externalKMS.enabled` without them.
+A control plane that starts its own child signer passes the license it already
+loaded.
 
 ```yaml
 externalKMS:
@@ -5258,7 +5275,35 @@ volume's mount point, as the chart's `/data/signer/keys` is. Run it as the
 signer's user with the KEK Secret, the adapter configuration and the signer's
 data volume mounted, then start the signer with `externalKMS.enabled=true` (no
 `--kek`). Keep the rollback copy and the KEK until the signer has served from
-the re-wrapped store.
+the re-wrapped store. The move onto the adapter is KMS custody, so this run needs
+the license (`--license`, `--license-install-id`).
+
+The reverse move, off the adapter and onto a local KEK, needs no license: it only
+takes keys out of Enterprise custody. Stop the signer, then give the adapter that
+sealed the store and `--rewrap-to-kek`, and no `--kek`:
+
+```sh
+trstctl-signer --rewrap-keystore \
+  --keystore /data/signer/keys \
+  --kms-provider awskms \
+  --kms-key-ref arn:aws:kms:us-east-1:111122223333:key/0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e \
+  --rewrap-to-kek /etc/trstctl/kek/kek.bin
+```
+
+It probes the adapter, re-wraps every sealed file onto the KEK file (created with
+mode 0600 when absent), keeps the KMS-wrapped store as
+`<keystore>.pre-rewrap-<UTC time>` and then start the signer with `--kek` and no
+`--kms-*`. The checks are the ones above. Only exactly this shape skips the
+license check (`--rewrap-keystore`, `--kms-provider` and `--kms-key-ref`,
+`--rewrap-to-kek`, no `--kek`); the signer still refuses to serve, or to wrap new
+material, under KMS without the license.
+
+**Upgrade note.** An installation without a license that already keeps its signer
+key store under `--kms-*` (Helm `externalKMS.enabled=true`) cannot start the
+signer after upgrading to a release that has this gate. Before upgrading, either
+add a license that carries `byok` (and `--license-install-id`), or move the keys
+back onto a local KEK with the command above while the old release is still
+running.
 
 ### The signer's own KEK
 
@@ -5268,7 +5313,8 @@ plane cannot read (C0032). The control plane has its own KEK
 compromise plus a stolen copy of the key store does not add up to a CA key.
 
 - **Helm, production:** `signer.kek.existingSecret` names a Secret only the
-  signer mounts. It is required unless `externalKMS.enabled=true`.
+  signer mounts. It is required unless `externalKMS.enabled=true` (Enterprise,
+  BYOK license).
 - **Helm, evaluation (`kek.generate=true`):** the chart creates and keeps a
   signer-only Secret.
 - **Compose:** the signer keeps its KEK in the `signerkek` volume, which no

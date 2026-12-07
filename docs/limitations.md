@@ -6546,7 +6546,7 @@ seen; a removed registration is refused at its next request. A two-tenant
 proof drives this with the listener's own clients. Appliance-specific
 templates (a vendor's key naming and attribute conventions) are not shipped:
 each needs the appliance itself to prove it. Production
-Transit durability remains conditional on the deployment KEK; the KMIP listener additionally remains conditional on its licensed runtime,
+Transit durability remains conditional on the deployment KEK; the KMIP listener (part of the free core) additionally remains conditional on
 a tenant binding or client registrations, and configured mTLS trust.
 
 ## Authorization policy gates and ABAC overlays: served by the binary

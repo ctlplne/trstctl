@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/tools/trstctllint/idempotency"
 	"trstctl.com/trstctl/tools/trstctllint/keymaterial"
 	"trstctl.com/trstctl/tools/trstctllint/licenseboundary"
+	"trstctl.com/trstctl/tools/trstctllint/licensegate"
 	"trstctl.com/trstctl/tools/trstctllint/netexec"
 	"trstctl.com/trstctl/tools/trstctllint/tenantfilter"
 	"trstctl.com/trstctl/tools/trstctllint/tlsdistrust"
@@ -33,5 +34,6 @@ func main() {
 		tlsdistrust.Analyzer,     // CR-071
 		upsertarbiter.Analyzer,   // OPP-C01
 		txappend.Analyzer,        // STAGED-APPEND: bind the event transaction
+		licensegate.Analyzer,     // AN-9: license checks only at the attach seam
 	)
 }

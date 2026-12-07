@@ -22,14 +22,14 @@ import (
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
-// KMIPRuntime is the core-owned lifecycle contract for the licensed KMIP server.
+// KMIPRuntime is the core-owned lifecycle contract for the KMIP server (free core).
 type KMIPRuntime interface {
 	Addr() string
 	Serve(context.Context, net.Listener) error
 	Close()
 }
 
-// KMIPFactory is supplied by the tagged EE attach seam. Nil means the raw KMIP
+// KMIPFactory is supplied by the core attach seam in every build. Nil means the raw KMIP
 // listener is not mounted, even if config carries a protocols.kmip block.
 type KMIPFactory func(KMIPFactoryDeps) (KMIPRuntime, error)
 

@@ -100,33 +100,53 @@ func c0423RegisterTask(t *testing.T, ctx context.Context, name, principal string
 		return "", err
 	}
 	t.Cleanup(func() {
+		if c0423Deleted[path] {
+			return
+		}
 		bounded, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := withAutomation(bounded, func() error {
-			scheduler, err := newLocalTaskScheduler(bounded)
-			if err != nil {
-				return err
-			}
-			defer scheduler.destroy()
-			root, err := taskRoot(scheduler)
-			if err != nil {
-				return err
-			}
-			defer root.destroy()
-			name, err := newAutomationPublicString(path)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = name.destroy() }()
-			value, err := root.call("DeleteTask", 1, name.variant(), automationInteger(0))
-			value.destroy()
-			return err
-		})
-		if err != nil {
+		if err := c0423RemoveTask(bounded, path); err != nil {
 			t.Error("exact owned census task cleanup failed")
 		}
 	})
 	return path, nil
+}
+
+// c0423Deleted names the tasks a test removed itself, so cleanup skips them.
+var c0423Deleted = map[string]bool{}
+
+// c0423RemoveTask deletes one task this test registered, by its exact path.
+func c0423RemoveTask(ctx context.Context, path string) error {
+	return withAutomation(ctx, func() error {
+		scheduler, err := newLocalTaskScheduler(ctx)
+		if err != nil {
+			return err
+		}
+		defer scheduler.destroy()
+		root, err := taskRoot(scheduler)
+		if err != nil {
+			return err
+		}
+		defer root.destroy()
+		name, err := newAutomationPublicString(path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = name.destroy() }()
+		value, err := root.call("DeleteTask", 1, name.variant(), automationInteger(0))
+		value.destroy()
+		return err
+	})
+}
+
+// c0423DeleteTask removes a registered task mid-test and fails the test if it
+// cannot, because a later step depends on the task being gone.
+func c0423DeleteTask(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	if err := c0423RemoveTask(ctx, path); err != nil {
+		t.Fatal("an owned census task could not be removed mid-test")
+	}
+	c0423Deleted[path] = true
 }
 
 // c0423WithLimits runs fn with tighter census bounds and restores them.
@@ -231,14 +251,23 @@ func TestNativeWindowsTaskCensusC0423(t *testing.T) {
 		t.Fatal("census lost the runner's own task")
 	}
 
-	// 2. Selected = SYSTEM, whose own task has an unrepresentable path: fail closed,
-	// with the specific reason and a count, not the generic failure.
-	if unrepresentable {
-		found, err = adapter.Discover(ctx, systemSID)
+	// 2. The selected account's own unrepresentable task: fail closed, with the
+	// specific reason and a count, not the generic failure. The census selects
+	// only ordinary account SIDs (SYSTEM is refused before any walk), so the odd
+	// task is registered under the runner's user, after step 1 has shown the
+	// walk succeeds without it.
+	if runnerOdd := register("r", runnerSID, 3); runnerOdd != "" {
+		found, err = adapter.Discover(ctx, runnerSID)
 		census := c0423Census(t, err)
 		if found != nil || census.Unclassified[TaskCensusInvalidPath] < 1 || census.Failure() != "native_read_failed" || !strings.Contains(census.Detail(), TaskCensusInvalidPath+"=") {
 			t.Fatalf("the selected account's unrepresentable task did not fail closed with its reason: %v", err)
 		}
+		c0423DeleteTask(t, ctx, runnerOdd)
+	} else {
+		t.Log("the Task Scheduler refused every unrepresentable task name for the runner's user; the fail-closed branch is not exercised on this runner")
+	}
+	if _, err := adapter.Discover(ctx, systemSID); err == nil {
+		t.Fatal("the census accepted SYSTEM as a selected account")
 	}
 
 	// 3. Bounds, on the real walk: each bound names its limit and how far over.

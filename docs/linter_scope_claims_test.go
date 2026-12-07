@@ -40,6 +40,7 @@ var linterANByAnalyzer = map[string]string{
 	"idempotency":     "AN-5",
 	"eventsource":     "AN-2",
 	"licenseboundary": "AN-9",
+	"licensegate":     "AN-9", // license checks only at the attach seam
 }
 
 // linterNonANAnalyzers are the registered analyzers that enforce non-AN rules, so

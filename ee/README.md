@@ -26,8 +26,8 @@ and attach in every build through the untagged `cmd/trstctl/attach_families.go`,
 - XREC: `internal/reconcile`.
 - VDEC: `internal/decommission`.
 - PQC: `internal/pqc` (the only package that imports the CIRCL PQC library),
-  `internal/pqcruntime`, and `internal/kmip` (XREC depends on it; the tagged BYOK seam
-  still decides when the KMIP listener runs).
+  `internal/pqcruntime`, and `internal/kmip` (XREC depends on it; the KMIP server is free core and
+  attaches in every build with no license check).
 - `internal/proptest`: the deterministic pseudo-random source their property tests draw from.
 
 PCAS operator and security documents live under `docs/`: succession, key custody,

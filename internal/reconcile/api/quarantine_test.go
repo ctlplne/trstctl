@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,8 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/idem"
+	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	reconcileapi "trstctl.com/trstctl/internal/reconcile/api"
 	"trstctl.com/trstctl/internal/reconcile/canon"
@@ -120,6 +123,56 @@ func TestN0054QuarantineOverrideNeedsAConfiguredKey(t *testing.T) {
 		t.Fatalf("list: %d", res.Code)
 	} else if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil || list.OverrideConfigured || len(list.Quarantines) != 1 {
 		t.Fatalf("list = %+v err=%v", list, err)
+	}
+}
+
+// XREC is free core (AN-9): a commercial license past its renewal grace period
+// puts commercial routes read-only, but must never refuse the signed quarantine
+// release, which an operator needs precisely to unblock issuance.
+func TestQuarantineReleaseIsACoreRouteUnderAnExpiredLicense(t *testing.T) {
+	priv, pub, err := crypto.GenerateEd25519KeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Date(2026, 6, 27, 13, 0, 0, 0, time.UTC) // far past the grace period
+	raw, err := license.Sign(license.Claims{
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_xrec_expired",
+		Customer: "Acme", Tier: license.TierEnterprise, IssuedAt: expires.Add(-2 * time.Hour), ExpiresAt: expires,
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "license.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lic, err := license.Load(path, [][]byte{pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lic.State() != license.StateReadOnly {
+		t.Fatalf("fixture license state = %s, want read_only", lic.State())
+	}
+
+	opsKey := mustGenerate(t)
+	mgr, evidence := quarantinedManager(t, map[string]crypto.PublicKey{"ops-key": opsKey.Public()})
+	opts, err := reconcileapi.NewAPIOptionsFactory(nil, nil, mgr)(editionseam.LicensedAPIOptionsDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator := authz.Role{Name: "operator", Permissions: []authz.Permission{authz.CertsRead, authz.PolicyWrite}}
+	opts = append(opts, coreapi.WithLicense(lic), coreapi.WithRoles(operator),
+		coreapi.WithPrincipalResolver(func(*http.Request) (authz.Principal, error) {
+			return authz.Principal{TenantID: quarantineTenant, Subject: "operator", Grants: []authz.Grant{
+				{Role: operator, Scope: authz.Scope{TenantID: quarantineTenant}},
+			}}, nil
+		}))
+	cs := quarantineStore(t)
+	srv := coreapi.New(cs, orchestrator.NewIdempotency(cs), nil, opts...)
+	res := serve(srv, nil, http.MethodPost, "/api/v1/reconcile/quarantines/release", "expired-release-1",
+		signOverride(t, opsKey, quarantineTenant, evidence.Body.WitnessID))
+	if res.Code != http.StatusOK {
+		t.Fatalf("release under an expired license: %d %s", res.Code, res.Body)
 	}
 }
 

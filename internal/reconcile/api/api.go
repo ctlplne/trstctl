@@ -284,8 +284,10 @@ func NewAPIOptionsFactory(drift DriftReader, roundsScheduled map[string]int, qua
 	return func(editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
 		svc := NewService(drift, roundsScheduled)
 		return []api.Option{
-			api.WithLicensedRoutes(Routes(svc)...),
-			api.WithLicensedRoutes(QuarantineRoutes(quarantines)...),
+			// XREC is free core: its routes are core routes, so an expired
+			// commercial license never makes the quarantine release read-only.
+			api.WithCoreRoutes(Routes(svc)...),
+			api.WithCoreRoutes(QuarantineRoutes(quarantines)...),
 			api.WithLicensedSchemas(schemas()),
 		}, nil
 	}

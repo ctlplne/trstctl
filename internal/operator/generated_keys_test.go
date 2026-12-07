@@ -115,7 +115,11 @@ func keys[V any](m map[string]V) []string {
 // control plane keeps the KEK for secrets. An unusable KMS spec is refused.
 func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 	kms := map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111111111111:key/abc", "adapterConfigSecret": "kms-config"} // #nosec G101 -- fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798)
-	want := []string{"--kms-provider=awskms", "--kms-key-ref=arn:aws:kms:us-east-1:111111111111:key/abc",
+	// KMS custody of the signer's key store is Enterprise (BYOK): the signer is
+	// given the license and the installation ID it verifies it against.
+	kmsLicense := map[string]any{"secret": "trstctl-license", "installID": "tci-00000000000000000000000000000001"} // #nosec G101 -- the value is the name of a Kubernetes Secret object, not a credential (CWE-798)
+	want := []string{"--license=/etc/trstctl/license/license.json", "--license-install-id=tci-00000000000000000000000000000001",
+		"--kms-provider=awskms", "--kms-key-ref=arn:aws:kms:us-east-1:111111111111:key/abc",
 		"--kms-timeout=10s"}
 	checkSigner := func(t *testing.T, signer map[string]any) {
 		t.Helper()
@@ -133,6 +137,9 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 				t.Fatalf("a KMS-custody signer still names the KEK: %v", args)
 			}
 		}
+		if !containerHasMount(signer, "license", "/etc/trstctl/license") {
+			t.Fatal("the signer does not mount the license")
+		}
 		if containerHasMount(signer, "kek", "/etc/trstctl/kek") || !containerHasMount(signer, "kms-wrap", "/etc/trstctl/kms-wrap") {
 			t.Fatal("the signer mounts the KEK, or not the adapter's configuration")
 		}
@@ -146,6 +153,7 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 	f := newFakeCluster()
 	cr := tcpObjectFullConfig("prod")
 	cr["spec"].(map[string]any)["externalKMS"] = kms
+	cr["spec"].(map[string]any)["license"] = kmsLicense
 	f.tcps = []map[string]any{cr}
 	srv := httptest.NewServer(f.handler())
 	defer srv.Close()
@@ -154,6 +162,9 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 	}
 	created := f.created[0]
 	checkSigner(t, containerByName(t, created, "signer"))
+	if !hasVolume(created, "license") || !containerHasMount(containerByName(t, created, "control-plane"), "license", "/etc/trstctl/license") {
+		t.Fatal("the sidecar pod does not mount the license in the control plane")
+	}
 	if !hasVolume(created, "kms-wrap") || !hasVolume(created, "kek") {
 		t.Fatal("the sidecar pod lacks the adapter's configuration volume, or the control plane's KEK")
 	}
@@ -166,6 +177,7 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 	cr = tcpObjectFullConfig("prod")
 	cr["spec"].(map[string]any)["signerMode"] = "isolated"
 	cr["spec"].(map[string]any)["externalKMS"] = kms
+	cr["spec"].(map[string]any)["license"] = kmsLicense
 	iso.tcps = []map[string]any{cr}
 	srv2 := httptest.NewServer(iso.handler())
 	defer srv2.Close()
@@ -177,6 +189,9 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 		t.Fatalf("no isolated signer Deployment (have %v)", keys(iso.deployments))
 	}
 	checkSigner(t, containerByName(t, signerDeployment, "signer"))
+	if !hasVolume(signerDeployment, "license") {
+		t.Fatal("the isolated signer pod lacks the license")
+	}
 	if hasVolume(signerDeployment, "kek") || !hasVolume(signerDeployment, "kms-wrap") {
 		t.Fatal("the isolated signer pod carries the KEK, or lacks the adapter's configuration")
 	}
@@ -192,6 +207,7 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 			refused := newFakeCluster()
 			cr := tcpObjectFullConfig("prod")
 			cr["spec"].(map[string]any)["externalKMS"] = bad
+			cr["spec"].(map[string]any)["license"] = kmsLicense
 			refused.tcps = []map[string]any{cr}
 			srv := httptest.NewServer(refused.handler())
 			defer srv.Close()
@@ -200,6 +216,48 @@ func TestOperatorExternalKMSCustodyHELMO1(t *testing.T) {
 				t.Fatalf("an unusable KMS spec rendered %d Deployments; status %v", len(refused.created), refused.statusSet["prod"])
 			}
 		})
+	}
+}
+
+// External KMS custody without a license (or without the installation ID the
+// signer verifies it against) is refused before anything is rendered, naming
+// the license.
+func TestOperatorExternalKMSCustodyNeedsALicense(t *testing.T) {
+	kms := map[string]any{"enabled": true, "provider": "awskms", "keyRef": "arn:aws:kms:us-east-1:111111111111:key/abc"} // #nosec G101 -- fabricated fixture identifiers; the test needs the shape, no value is real (CWE-798)
+	for name, license := range map[string]map[string]any{
+		"no license":         nil,
+		"no installation ID": {"secret": "trstctl-license"}, // #nosec G101 -- the value is the name of a Kubernetes Secret object, not a credential (CWE-798)
+		"no Secret":          {"installID": "tci-00000000000000000000000000000001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused := newFakeCluster()
+			cr := tcpObjectFullConfig("prod")
+			cr["spec"].(map[string]any)["externalKMS"] = kms
+			if license != nil {
+				cr["spec"].(map[string]any)["license"] = license
+			}
+			refused.tcps = []map[string]any{cr}
+			srv := httptest.NewServer(refused.handler())
+			defer srv.Close()
+			_, _ = reconcilerForCluster(srv).ReconcileNamespace(context.Background(), "trstctl-system")
+			message, _ := refused.statusSet["prod"]["message"].(string)
+			if len(refused.created) != 0 || !strings.Contains(message, "spec.license.secret") || !strings.Contains(message, "BYOK") {
+				t.Fatalf("KMS custody without a license rendered %d Deployments; status %q", len(refused.created), message)
+			}
+		})
+	}
+	// A local KEK needs no license, and no license leaves the signer without the flag.
+	f := newFakeCluster()
+	f.tcps = []map[string]any{tcpObjectFullConfig("prod")}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	if _, err := reconcilerForCluster(srv).ReconcileNamespace(context.Background(), "trstctl-system"); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	for _, a := range containerArgs(containerByName(t, f.created[0], "signer")) {
+		if strings.HasPrefix(a, "--license") {
+			t.Fatalf("a control plane with no license gave the signer %s", a)
+		}
 	}
 }
 

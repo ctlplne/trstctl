@@ -37,6 +37,9 @@ externalKMS:
   provider: pkcs11
   keyRef: trstctl-signer-keystore
   adapterConfigSecret: trstctl-kms-wrap
+license:
+  existingSecret: trstctl-license
+  installID: tci-00000000000000000000000000000001
 `
 
 const signerHSMImage = "ghcr.io/ctlplne/trstctl-signer-hsm@sha256:5a1f0c7e3b9d2a4c6e8f0a1b3c5d7e9f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d"

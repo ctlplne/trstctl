@@ -3845,9 +3845,13 @@
   the request's activity completes; if it provably did not, it settles as no effect;
   otherwise it stays open and a restore still refuses. Tenant key-domain routes
   answer `503` with `Retry-After` and code `tenant_activity_unresolved` in that
-  window instead of `500`. Still open: on a quiet stream with no later event,
-  absence cannot be proven and the activity stays open until a restart or restore
-  reconcile.
+  window instead of `500`. On a quiet stream (the
+  event is absent and no other writer has appended), the same publish is now
+  re-sent once on a detached, bounded context with the same message ID, bytes and
+  expected last sequence. An acknowledgement settles the activity as complete; a
+  refusal by the sequence fence settles it by looking the event up (present:
+  complete; absent: no effect, because a late delivery of the original is refused
+  too); any other error leaves the activity open and restores refusing.
 - Transit key trim and delete facts are recorded. A migration had replaced a database
   rule under a name that did not exist, so the old rule rejected every such fact and the
   error was swallowed. Migration 0585. The reconcile now restores a fact row the read
@@ -5301,6 +5305,37 @@
   remain required; OIDC and authenticated session cookie policies are unchanged.
 
 ### Changed
+- **KMIP is part of the free core.** The KMIP server attaches in every build with
+  no license check, including the `trstctl_core` build, and an expired license no
+  longer affects it.
+- **A core-only build accepts the free families' events.** The privacy policies for
+  PQC migration, AGID, XREC and VDEC event types were registered only by Enterprise
+  code, so a `trstctl_core` build refused every such event. They now register in
+  their own packages.
+- The XREC quarantine release route is a core route; an expired license no longer
+  answers it with `403`.
+- `trstctl provider-grant` requires an enabled `provider_plane` license. It ran
+  without any check before.
+- A lint rule (`licensegate`) refuses license checks outside the attach seams and a
+  short reviewed list.
+- **Keeping the signer's key store under a cloud KMS or HSM key is now Enterprise
+  (the `byok` license feature).** `trstctl-signer` refuses `--kms-provider`,
+  `--kms-key-ref` and `--kms-wrap-command` without a license that carries `byok`,
+  in every mode (serving, `--rewrap-keystore` onto KMS, the CA import offer and
+  PCAS successor-attestation one-shots, the offline signer), naming the feature;
+  the `trstctl_core` signer refuses them always. A local KEK (`--kek`) stays free.
+  A license past its expiry still opens a key store that is already KMS-wrapped.
+  The Helm chart takes `license.existingSecret` and `license.installID` (mounted in
+  the control plane and the signer, which gets `--license`, `--license-install-id`)
+  and refuses `externalKMS.enabled=true` without them; the operator takes
+  `spec.license` the same way. **Upgrade note:** an unlicensed installation that
+  already uses `--kms-*` (Helm `externalKMS.enabled=true`) must get a license or
+  move back to a local KEK before upgrading, or its signer will not start.
+- `trstctl-signer --rewrap-keystore` now also moves a key store off KMS custody:
+  `--kms-provider` and `--kms-key-ref` for the adapter that sealed it, with
+  `--rewrap-to-kek` and no `--kek`. This direction needs no license, because it
+  only takes keys out of Enterprise custody; the original is kept as
+  `<keystore>.pre-rewrap-<UTC time>`.
 
 - License: the core's Additional Use Grant now defines hosted and managed services, lets a provider
   do one-off project work in a customer's own deployment, counts affiliates and staff contractors as

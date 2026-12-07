@@ -249,10 +249,13 @@ describe("journeys hub", () => {
 
     // Engineering proof stays reachable once, without repeating a bright
     // shipped-wiring badge on all twelve outcome choices.
-    expect(screen.getAllByText("Verified path · shipped wiring 81/81")).toHaveLength(1);
+    // The count comes from the generated census, so match its shape (all passed)
+    // instead of pinning a number that goes stale when a journey is added.
+    const allPassed = /Verified path · shipped wiring (\d+)\/\1$/;
+    expect(screen.getAllByText(allPassed)).toHaveLength(1);
     const proof = screen.getByText("How we tested this").closest("details");
     expect(proof).not.toHaveAttribute("open");
-    expect(proof).toHaveTextContent("Verified path · shipped wiring 81/81");
+    expect(proof).toHaveTextContent(/Verified path · shipped wiring (\d+)\/\1/);
     expect(screen.getByRole("button", { name: /First certificate/ }).querySelector("[data-journey-census]")).not.toBeInTheDocument();
 
     // An issuer row alone is not proof that the wizard issued anything. The

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
@@ -22,7 +23,7 @@ import (
 // original public keys verify; the local KEK no longer starts it; and the
 // rollback copy still does.
 func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.T) {
-	bin := buildSigner(t)
+	bin, licenseFile := buildLicensedSigner(t)
 	dir, err := os.MkdirTemp("", "rewrap")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +32,7 @@ func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.
 	keystore, kekFile := filepath.Join(dir, "keys"), filepath.Join(dir, "kek.bin")
 	helper := writeSignerKMSHelper(t)
 	const keyRef = "arn:aws:kms:us-east-1:111122223333:key/signer-ca"
-	kms := []string{"--kms-provider", "awskms", "--kms-key-ref", keyRef, "--kms-wrap-command", helper, "--kms-timeout", "5s"}
+	kms := []string{"--license", licenseFile, "--kms-provider", "awskms", "--kms-key-ref", keyRef, "--kms-wrap-command", helper, "--kms-timeout", "5s"}
 	ctx := context.Background()
 	start := func(socket string, args ...string) (*signing.Client, func(), error) {
 		return signing.StartChild(ctx, bin, filepath.Join(dir, socket), devSignerArgs(args...)...)
@@ -117,5 +118,79 @@ func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.
 	defer func() { _ = client.Close() }()
 	if signer, err := client.SignerForHandle(ctx, handles[0]); err != nil || !bytes.Equal(signer.Public().DER, publics[handles[0]].DER) {
 		t.Fatalf("the rollback copy's %s = %v", handles[0], err)
+	}
+}
+
+// Taking keys back out of KMS custody needs no license: a key store sealed by
+// the KMS adapter moves onto a local KEK with --rewrap-keystore --kms-*
+// --rewrap-to-kek and no --license, and the signer then serves the same keys
+// under --kek. The same binary still refuses to serve or to wrap under KMS
+// without the license.
+func TestSignerBinaryRewrapsAKMSKeyStoreBackOntoALocalKEKWithoutALicense(t *testing.T) {
+	bin, licenseFile := buildLicensedSigner(t)
+	dir, err := os.MkdirTemp("", "unwrap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	keystore, kekFile, backKEK := filepath.Join(dir, "keys"), filepath.Join(dir, "kek.bin"), filepath.Join(dir, "back-kek.bin")
+	helper := writeSignerKMSHelper(t)
+	const keyRef = "arn:aws:kms:us-east-1:111122223333:key/signer-ca"
+	kms := []string{"--kms-provider", "awskms", "--kms-key-ref", keyRef, "--kms-wrap-command", helper, "--kms-timeout", "5s"}
+	ctx := context.Background()
+	start := func(socket string, args ...string) (*signing.Client, func(), error) {
+		return signing.StartChild(ctx, bin, filepath.Join(dir, socket), devSignerArgs(args...)...)
+	}
+
+	client, stop, err := start("a.sock", "--keystore", keystore, "--kek", kekFile)
+	if err != nil {
+		t.Fatalf("local-KEK signer: %v", err)
+	}
+	signer, err := client.GenerateKeyHandle(ctx, crypto.ECDSAP256, "back-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := signer.Public()
+	_ = client.Close()
+	stop()
+	forward := append([]string{"--rewrap-keystore", "--keystore", keystore, "--kek", kekFile, "--license", licenseFile}, kms...)
+	if out, err := exec.Command(bin, devSignerArgs(forward...)...).CombinedOutput(); err != nil { // #nosec G204 -- the test's own freshly built signer binary (CWE-78)
+		t.Fatalf("forward --rewrap-keystore: %v\n%s", err, out)
+	}
+
+	// Unlicensed: serving and wrapping under KMS are refused, naming the feature.
+	if out, err := exec.Command(bin, devSignerArgs(append([]string{"--socket", filepath.Join(dir, "x.sock"), "--keystore", keystore}, kms...)...)...).CombinedOutput(); err == nil || !strings.Contains(string(out), "byok") { // #nosec G204 -- the test's own freshly built signer binary (CWE-78)
+		t.Fatalf("unlicensed KMS signer = %v\n%s", err, out)
+	}
+
+	// Unlicensed: the KMS -> KEK direction works. The rollback copy is named by
+	// the second, so wait out the second the forward move used.
+	time.Sleep(1100 * time.Millisecond)
+	back := append([]string{"--rewrap-keystore", "--keystore", keystore, "--rewrap-to-kek", backKEK}, kms...)
+	out, err := exec.Command(bin, devSignerArgs(back...)...).CombinedOutput() // #nosec G204 -- the test's own freshly built signer binary (CWE-78)
+	if err != nil {
+		t.Fatalf("unlicensed KMS -> KEK --rewrap-keystore: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "onto the KEK at "+backKEK) {
+		t.Fatalf("--rewrap-keystore output = %s", out)
+	}
+	sealedKeys, err := filepath.Glob(filepath.Join(keystore, "*.key"))
+	if err != nil || len(sealedKeys) == 0 {
+		t.Fatalf("re-wrapped key files = %v, %v", sealedKeys, err)
+	}
+	for _, path := range sealedKeys {
+		raw, err := os.ReadFile(path) // #nosec G304 -- the test's own temp key store (CWE-22)
+		if err != nil || bytes.Contains(raw, []byte("kmswrap:")) {
+			t.Fatalf("%s is still wrapped by the adapter (%v)", filepath.Base(path), err)
+		}
+	}
+	client, stop, err = start("b.sock", "--keystore", keystore, "--kek", backKEK)
+	if err != nil {
+		t.Fatalf("signer over the key store moved back to a local KEK: %v", err)
+	}
+	defer stop()
+	defer func() { _ = client.Close() }()
+	if signer, err := client.SignerForHandle(ctx, "back-ca"); err != nil || !bytes.Equal(signer.Public().DER, public.DER) {
+		t.Fatalf("back-ca after the move back = %v", err)
 	}
 }

@@ -14,19 +14,10 @@ import (
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
-	"trstctl.com/trstctl/internal/agentid/delegation"
-	agidrevoke "trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/config"
-	"trstctl.com/trstctl/internal/decommission/depstate"
-	"trstctl.com/trstctl/internal/decommission/reprotect"
 	"trstctl.com/trstctl/internal/decommission/retirement"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/eventspec"
-	"trstctl.com/trstctl/internal/pqcmigration"
 	"trstctl.com/trstctl/internal/privacyref"
-	"trstctl.com/trstctl/internal/reconcile/quarantine"
-	"trstctl.com/trstctl/internal/reconcile/rounds"
-	"trstctl.com/trstctl/internal/reconcile/witness"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -141,73 +132,11 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: provider.AuditBreakGlassWithdrawn, SchemaVersion: 1},
 		{EventType: provider.AuditBreakGlassAccessed, SchemaVersion: 1},
 		{EventType: "provider.isolation.drill", SchemaVersion: 1},
-		{EventType: pqcmigration.EventTLSFindingPrepared, SchemaVersion: 1},
-		{EventType: pqcmigration.EventTLSFindingCompleted, SchemaVersion: 1},
-		{EventType: pqcmigration.EventTLSFindingRollbackCompleted, SchemaVersion: 1},
-		{EventType: pqcmigration.EventTLSFindingFailed, SchemaVersion: 1},
-		{EventType: pqcmigration.EventCertificateFindingApplied, SchemaVersion: 1},
-		{EventType: pqcmigration.EventCertificateFindingRenewed, SchemaVersion: 1},
-		{EventType: pqcmigration.EventCertificateFindingRolledBack, SchemaVersion: 1},
-		{EventType: pqcmigration.EventCertificateRollbackRequested, SchemaVersion: 1},
-		{EventType: "licensed_crypto.migration.tls_posture.rollback_requested", SchemaVersion: 1},
-		{EventType: "licensed_crypto.migration.tls_posture.rollback_requested", SchemaVersion: 2},
-		{EventType: "licensed_crypto.migration.tls_posture.rollback_requested", SchemaVersion: 3},
-		{EventType: agidrevoke.TypeRevocationEffectRecorded, SchemaVersion: agidrevoke.RevocationEffectSchemaV1},
-		{EventType: agidrevoke.TypeRevocationIntervalExceeded, SchemaVersion: agidrevoke.RevocationIntervalExceededSchemaV1},
-		{EventType: agidrevoke.TypeRevocationTerminal, SchemaVersion: agidrevoke.RevocationTerminalSchemaV1},
-		{EventType: rounds.EventTypeRoundInitiated, SchemaVersion: 1},
-		{EventType: rounds.EventTypeRoundAgreement, SchemaVersion: 1},
-		{EventType: rounds.EventTypeRoundStaleness, SchemaVersion: 1},
-		{EventType: rounds.EventTypeRoundWitnessFailed, SchemaVersion: 1},
-		{EventType: rounds.EventTypeRoundPlaneFailed, SchemaVersion: 1},
-		{EventType: witness.EventTypeWitnessRecorded, SchemaVersion: 1},
-		{EventType: witness.EventTypeWitnessCountersigned, SchemaVersion: 1},
-		{EventType: witness.EventTypeWitnessDisputed, SchemaVersion: 1},
-		{EventType: quarantine.EventTypeEntered, SchemaVersion: 1},
-		{EventType: quarantine.EventTypeRefused, SchemaVersion: 1},
-		{EventType: quarantine.EventTypeCompleted, SchemaVersion: 1},
-		{EventType: quarantine.EventTypeReleased, SchemaVersion: 1},
-		{EventType: depstate.TypeDependencyRegistered, SchemaVersion: depstate.SchemaV1},
-		{EventType: depstate.TypeDependencyReleased, SchemaVersion: depstate.SchemaV1},
-		{EventType: depstate.TypeDependencyErasureDesignated, SchemaVersion: depstate.SchemaV1},
-		{EventType: depstate.TypeReprotectionCompleted, SchemaVersion: depstate.SchemaV1},
-		{EventType: depstate.TypeRevocationCompleted, SchemaVersion: depstate.SchemaV1},
-		{EventType: reprotect.TypeCredentialSupersession, SchemaVersion: depstate.SchemaV1},
-		{EventType: reprotect.TypeCredentialPlan, SchemaVersion: depstate.SchemaV1},
-		{EventType: retirement.TypeRetirementRequested, SchemaVersion: retirement.SchemaV1},
-		{EventType: retirement.TypeRetirementRequested, SchemaVersion: retirement.SchemaV2},
-		{EventType: retirement.TypeRetirementRetryRequested, SchemaVersion: retirement.SchemaV1},
-		{EventType: retirement.TypeRetirementRefused, SchemaVersion: retirement.SchemaV1},
-		{EventType: retirement.TypeRetirementRefused, SchemaVersion: retirement.SchemaV2},
-		{EventType: retirement.TypeDestructionRecorded, SchemaVersion: retirement.SchemaV1},
-		{EventType: "kmip.state.object.created", SchemaVersion: 1},
-		{EventType: "kmip.state.object.registered", SchemaVersion: 1},
-		{EventType: "kmip.state.object.rekeyed", SchemaVersion: 1},
-		{EventType: "kmip.state.object.revoked", SchemaVersion: 1},
-		{EventType: "kmip.state.object.destroyed", SchemaVersion: 1},
-		{EventType: "kmip.state.object.activated", SchemaVersion: 1},
-		{EventType: "kmip.state.object.attributes", SchemaVersion: 1},
-		{EventType: "kmip.unauthenticated", SchemaVersion: 1},
-		{EventType: "kmip.object.created", SchemaVersion: 1},
-		{EventType: "kmip.object.registered", SchemaVersion: 1},
-		{EventType: "kmip.object.rekeyed", SchemaVersion: 1},
-		{EventType: "kmip.object.revoke", SchemaVersion: 1},
-		{EventType: "kmip.object.destroyed", SchemaVersion: 1},
-		{EventType: "kmip.object.activated", SchemaVersion: 1},
-		{EventType: "kmip.object.attributes_changed", SchemaVersion: 1},
-		{EventType: "kmip.object.get", SchemaVersion: 1},
-		{EventType: "kmip.object.signed", SchemaVersion: 1},
-		{EventType: "kmip.object.denied", SchemaVersion: 1},
 		{EventType: silo.LaneProbeEventType, SchemaVersion: 1},
 		{EventType: misuse.EventFindingDetected, SchemaVersion: 1},
 		{EventType: misuse.EventPolicySet, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentOpened, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
-		{EventType: delegation.TypeDelegationRecorded, SchemaVersion: delegation.DelegationRecordedSchemaV1},
-		{EventType: delegation.TypeIssuanceRecorded, SchemaVersion: delegation.IssuanceRecordedSchemaV1},
-		{EventType: delegation.TypeIssuanceReserved, SchemaVersion: delegation.IssuanceReservedSchemaV1},
-		{EventType: delegation.TypeRefusalRecorded, SchemaVersion: delegation.RefusalRecordedSchemaV1},
-		{EventType: delegation.TypeRevocationDirective, SchemaVersion: delegation.RevocationDirectiveSchemaV1},
 		// PCAS succession events register their policies in internal/succession/orchestrator.
 	}
 }
@@ -357,32 +286,5 @@ func TestLicensedProviderErasureRewritePreservesRecoveryBinding(t *testing.T) {
 				t.Fatalf("rewrite changed retained recovery authority: %+v", decoded)
 			}
 		})
-	}
-}
-
-func TestLicensedDelegationDirectiveRewriteStillDecodes(t *testing.T) {
-	const subject = "agent@example.test"
-	payload := delegation.RevocationDirectiveV1{
-		TenantID: "tenant-a", SubjectID: subject, Reason: "retire " + subject, Watermark: 42,
-	}
-	event, err := delegation.Encode(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rewritten, changed, err := events.PseudonymizeEventDataForSubject(
-		event.Data, event.TenantID, subject, event.Type, event.SchemaVersion,
-	)
-	if err != nil || !changed || bytes.Contains(rewritten, []byte(subject)) {
-		t.Fatalf("delegation rewrite changed=%t err=%v data=%s", changed, err, rewritten)
-	}
-	decoded, err := delegation.Decode(eventspec.Event{
-		Type: event.Type, TenantID: event.TenantID, SchemaVersion: event.SchemaVersion, Data: rewritten,
-	})
-	if err != nil {
-		t.Fatalf("rewritten delegation directive no longer decodes: %v", err)
-	}
-	directive, ok := decoded.(delegation.RevocationDirectiveV1)
-	if !ok || directive.SubjectID == subject || directive.Reason != "" {
-		t.Fatalf("delegation directive rewrite = %#v", decoded)
 	}
 }

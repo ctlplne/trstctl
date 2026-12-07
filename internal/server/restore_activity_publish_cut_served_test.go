@@ -197,10 +197,21 @@ func TestStagedPublishProofOutcomes(t *testing.T) {
 		found   bool
 		foundID string
 		lookErr error
-		want    []cutTokens
+		// resend and lookups: the quiet-stream branch (absent, head == fence).
+		resend     events.StagedPublishResend
+		resendErr  error
+		foundAfter bool // the lookup after a fence-refused re-send finds the event
+		want       []cutTokens
 	}{
 		{name: "absent and head advanced settles as no effect", head: 11, want: []cutTokens{tokIngressTerminal}},
-		{name: "absent and head unchanged stays open", head: 10, want: []cutTokens{tokIngressStarted}},
+		{name: "quiet stream, re-send acknowledged, completes ingress", head: 10,
+			resend: events.StagedPublishInLog, want: []cutTokens{tokIngressTerminal}},
+		{name: "quiet stream, re-send fence-refused and absent settles as no effect", head: 10,
+			resend: events.StagedPublishFenceRefused, want: []cutTokens{tokIngressTerminal}},
+		{name: "quiet stream, re-send fence-refused and present completes ingress", head: 10,
+			resend: events.StagedPublishFenceRefused, foundAfter: true, want: []cutTokens{tokIngressTerminal}},
+		{name: "quiet stream, re-send error stays open", head: 10, resendErr: boom, want: []cutTokens{tokIngressStarted}},
+		{name: "quiet stream, re-send unusable answer stays open", head: 10, want: []cutTokens{tokIngressStarted}},
 		{name: "head unreadable stays open", headErr: boom, want: []cutTokens{tokIngressStarted}},
 		{name: "lookup failure stays open", head: 11, lookErr: boom, want: []cutTokens{tokIngressStarted}},
 		{name: "present completes ingress only", head: 10, found: true, want: []cutTokens{tokIngressTerminal}},
@@ -211,14 +222,22 @@ func TestStagedPublishProofOutcomes(t *testing.T) {
 			e := c.event(t)
 			err := c.h.store.WithTenantEvent(context.Background(), c.h.tenant, func(ctx context.Context, _ pgx.Tx) error {
 				return c.h.store.WithRestoreEventIngress(ctx, c.h.tenant, e.ID, e.Type, func(ingress context.Context) error {
+					lookups := 0
 					return proveStagedPublishOutcome(ingress, e, 10, boom,
 						func(context.Context) (uint64, error) { return tc.head, tc.headErr },
 						func(context.Context) (events.Event, bool, error) {
+							lookups++
 							found := e
 							if tc.foundID != "" {
 								found.Type = tc.foundID
 							}
+							if lookups > 1 {
+								return found, tc.foundAfter, nil
+							}
 							return found, tc.found, tc.lookErr
+						},
+						func(context.Context) (events.StagedPublishResend, error) {
+							return tc.resend, tc.resendErr
 						})
 				})
 			})
@@ -230,18 +249,56 @@ func TestStagedPublishProofOutcomes(t *testing.T) {
 	}
 }
 
-// With nothing to prove the message was never sent, the starts must stay open
-// and a full restore must refuse while they do.
-func TestStagedAppendCutUnprovableAbsenceKeepsRestoreRefused(t *testing.T) {
+// A publish cut before it was sent, on a quiet stream: nothing else moves the
+// head, so absence alone proves nothing. The same publish is re-sent once on a
+// detached context; the broker stores it, the ingress start completes,
+// canonical replay settles the projection start, and a full restore proceeds.
+func TestStagedAppendCutBeforeSendOnQuietStreamResolvesByResend(t *testing.T) {
 	c := newPublishCutHarness(t, cutBeforeSend)
 	e := c.event(t)
 	if err := c.appendCut(t, e, false); err == nil {
 		t.Fatal("cut append succeeded")
 	}
+	got, found, err := c.log.EventByID(context.Background(), e.ID)
+	if err != nil || !found {
+		t.Fatalf("event in log after re-send = %t, %v; want true", found, err)
+	}
+	wantTokens(t, c.tokens(t, e.ID), tokIngressTerminal, tokProjStarted)
+	if err := c.projector.Apply(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.started(t); n != 0 {
+		t.Fatalf("started tokens after canonical replay = %d; want 0", n)
+	}
+	if err := c.h.store.BeginFullRestore(context.Background(), testRestoreMarker()); err != nil {
+		t.Fatalf("BeginFullRestore after the cut resolved = %v; want nil", err)
+	}
+}
+
+// When the re-send cannot be performed the start stays open and a full
+// restore keeps refusing (fail closed).
+func TestStagedAppendCutResendErrorKeepsRestoreRefused(t *testing.T) {
+	c := newPublishCutHarness(t, cutBeforeSend)
+	e := c.event(t)
+	boom := errors.New("publish not acknowledged")
+	err := c.h.store.WithTenantEvent(context.Background(), c.h.tenant, func(ctx context.Context, _ pgx.Tx) error {
+		return c.h.store.WithRestoreEventIngress(ctx, c.h.tenant, e.ID, e.Type, func(ingress context.Context) error {
+			// No publish was staged in this scope, so the re-send is unavailable.
+			return proveStagedPublishOutcome(ingress, e, 10, boom,
+				func(context.Context) (uint64, error) { return 10, nil },
+				func(context.Context) (events.Event, bool, error) { return events.Event{}, false, nil },
+				func(ctx context.Context) (events.StagedPublishResend, error) {
+					return events.IngressResendStagedPublish(ctx, e.ID, events.AppendStreamPosition{})
+				})
+		})
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("error = %v; want the publish error preserved", err)
+	}
+	wantTokens(t, c.tokens(t, e.ID), tokIngressStarted)
 	if c.inLog(t, e.ID) {
 		t.Fatal("event reached the log")
 	}
-	wantTokens(t, c.tokens(t, e.ID), tokIngressStarted, tokProjStarted)
 	if err := c.h.store.BeginFullRestore(context.Background(), testRestoreMarker()); !errors.Is(err, store.ErrRestoreActivityUnresolved) {
 		t.Fatalf("BeginFullRestore with an unresolved activity = %v; want ErrRestoreActivityUnresolved", err)
 	}

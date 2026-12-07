@@ -66,6 +66,7 @@ spec:
             - "--mtls-peer-pin=$(SIGNER_MTLS_PEER_PIN)"
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
+            {{- include "trstctl.signerLicenseArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
             {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
             - "--legacy-audit-key=/etc/trstctl/legacy-audit/audit-signing.key"
@@ -119,6 +120,11 @@ spec:
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
               readOnly: true
+            {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+            - name: license
+              mountPath: /etc/trstctl/license
+              readOnly: true
+            {{- end }}
             {{- if $signerHSM }}{{- with .Values.signer.hsm.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}{{- end }}
@@ -179,6 +185,15 @@ spec:
           secret:
             secretName: {{ include "trstctl.signerAuthSecretName" . }}
             defaultMode: 0440
+        {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+        - name: license
+          secret:
+            secretName: {{ .Values.license.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.license.existingSecretKey | default "license.json" }}
+                path: license.json
+        {{- end }}
         {{- if $kmsWrapSecret }}
         - name: kms-wrap
           secret:

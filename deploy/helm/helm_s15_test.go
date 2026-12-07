@@ -195,7 +195,7 @@ func renderIsolatedSigner(t *testing.T, body string) map[string]any {
 				return "ghcr.io/example/trstctl:v0.5.0"
 			case "trstctl.signerCustodyArgs":
 				return `- "--kek=/etc/trstctl/kek/kek.bin"`
-			case "trstctl.signer.guardMode":
+			case "trstctl.signer.guardMode", "trstctl.licenseEnabled", "trstctl.signerLicenseArgs":
 				return ""
 			}
 			return "trstctl"

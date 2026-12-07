@@ -38,7 +38,10 @@ type ControlPlaneSpec struct {
 	Postgres    PostgresSpec    `json:"postgres"`
 	NATS        NATSSpec        `json:"nats"`
 	ExternalKMS ExternalKMSSpec `json:"externalKMS"`
-	Signer      SignerSpec      `json:"signer"`
+	// License is the signed license (license.go). External KMS custody of the
+	// signer's key store is Enterprise (BYOK), so externalKMS.enabled needs it.
+	License LicenseSpec `json:"license"`
+	Signer  SignerSpec  `json:"signer"`
 	// The network surface (A133): see networking.go.
 	Service       ServiceSpec       `json:"service"`
 	Ingress       IngressSpec       `json:"ingress"`
@@ -171,6 +174,9 @@ func (s ControlPlaneSpec) desiredConfigHash() string {
 		Signer      SignerSpec
 		PodTemplate int
 		SignerMTLS  string `json:",omitempty"`
+		// License is hashed only when set, so a control plane that names none
+		// does not roll.
+		License *LicenseSpec `json:",omitempty"`
 	}{
 		Image:       s.desiredImage(),
 		SignerMode:  s.desiredSignerMode(),
@@ -180,6 +186,7 @@ func (s ControlPlaneSpec) desiredConfigHash() string {
 		Signer:      s.Signer,
 		PodTemplate: podTemplateRevision,
 		SignerMTLS:  s.signerMTLSFingerprint,
+		License:     s.License.hashed(),
 	})
 	return fmt.Sprintf("%016x", h.Sum64())
 }
@@ -398,7 +405,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, namespace string, cr control
 		_ = r.updateStatus(ctx, namespace, cr.Metadata.Name, surfaces, err)
 		return ActionNone, err
 	}
-	if err := errors.Join(cr.Spec.externalKMSError(), cr.Spec.availabilityError()); err != nil {
+	if err := errors.Join(cr.Spec.externalKMSError(), cr.Spec.licenseError(), cr.Spec.availabilityError()); err != nil {
 		_ = r.updateStatus(ctx, namespace, cr.Metadata.Name, surfaces, err)
 		return ActionNone, err
 	}
@@ -700,6 +707,7 @@ func (r *Reconciler) podSpec(namespace string, cr controlPlaneObject) map[string
 		)
 		volumes = append(volumes, kmsWrapVolume(cr)...)
 	}
+	volumes = append(volumes, licenseVolume(cr)...)
 	if cr.Spec.desiredSignerMode() == "isolated" {
 		// The signer runs as its own pod (networking.go); the control plane holds
 		// only its side of the mutually pinned channel and the deployment KEK.
@@ -767,6 +775,7 @@ func (r *Reconciler) controlPlaneContainer(namespace string, cr controlPlaneObje
 			map[string]any{"name": "kek", "mountPath": "/etc/trstctl/kek", "readOnly": true},
 		)
 	}
+	mounts = append(mounts, licenseMounts(cr)...)
 	return map[string]any{
 		"name":  "control-plane",
 		"image": cr.Spec.desiredImage(),
@@ -785,12 +794,14 @@ func (r *Reconciler) controlPlaneContainer(namespace string, cr controlPlaneObje
 func (r *Reconciler) signerContainer(cr controlPlaneObject) map[string]any {
 	args := []string{"--socket=/run/trstctl/signer.sock", "--keystore=/data/signer/keys"}
 	args = append(args, signerCustodyArgs(cr)...)
+	args = append(args, signerLicenseArgs(cr)...)
 	args = append(args, "--auth-secret=/etc/trstctl/signer-auth/"+signerAuthSecretKey(cr))
 	mounts := []map[string]any{
 		{"name": "signer-sock", "mountPath": "/run/trstctl"},
 		{"name": "signer-keys", "mountPath": "/data/signer"},
 	}
 	mounts = append(mounts, signerCustodyMounts(cr)...)
+	mounts = append(mounts, licenseMounts(cr)...)
 	mounts = append(mounts, map[string]any{"name": "signer-auth", "mountPath": "/etc/trstctl/signer-auth", "readOnly": true})
 	container := map[string]any{
 		"name":    "signer",
@@ -868,6 +879,12 @@ func (r *Reconciler) controlPlaneEnv(namespace string, cr controlPlaneObject) []
 		env = append(env, envValue("TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", fmt.Sprint(cr.Spec.Signer.AllowCoResidentAuthorizer)))
 		if cr.Spec.Signer.AllowCoResidentAuthorizer {
 			env = append(env, envValue("TRSTCTL_SIGNER_AUTH_SECRET_FILE", "/etc/trstctl/signer-auth/"+signerAuthSecretKey(cr)))
+		}
+	}
+	if cr.Spec.License.enabled() {
+		env = append(env, envValue("TRSTCTL_LICENSE_FILE", licenseMountPath+"/license.json"))
+		if e := strings.TrimSpace(cr.Spec.License.Environment); e != "" {
+			env = append(env, envValue("TRSTCTL_LICENSE_ENVIRONMENT", e))
 		}
 	}
 	if cr.Spec.ExternalKMS.Enabled {

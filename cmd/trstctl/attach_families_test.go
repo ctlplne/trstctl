@@ -3,9 +3,11 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/server"
 )
 
@@ -74,4 +76,24 @@ func hasBackgroundWorker(deps *server.Deps, name string) bool {
 		}
 	}
 	return false
+}
+
+// KMIP is free core: attachFamilies mounts the factory in every build (this
+// file runs under -tags trstctl_core too), and attachAll with no license at all
+// still leaves it attached. Neither the BYOK feature nor a build tag gates it.
+func TestKMIPAttachesInEveryBuildWithoutLicense(t *testing.T) {
+	deps := &server.Deps{}
+	if err := attachFamilies(&config.Config{}, nil, deps); err != nil {
+		t.Fatalf("attachFamilies: %v", err)
+	}
+	if deps.KMIPFactory == nil {
+		t.Fatal("attachFamilies left the KMIP factory unset; KMIP must attach in every build")
+	}
+	deps = &server.Deps{}
+	if err := attachAll(context.Background(), &config.Config{}, nil, license.Community(), deps); err != nil {
+		t.Fatalf("attachAll with the community license: %v", err)
+	}
+	if deps.KMIPFactory == nil {
+		t.Fatal("an unlicensed attachAll must still attach the KMIP factory")
+	}
 }

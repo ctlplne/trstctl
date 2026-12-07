@@ -643,7 +643,7 @@ An evaluation stack can instead select `protocols.profile=eval` with one
 them unreachable until an authenticated first-run call to
 `POST /api/v1/setup/protocols/activate` appends a tenant-scoped activation event and
 opens the shared HTTP gate/SPIFFE UDS; event replay restores that state after restart.
-KMIP stays a separately licensed, mTLS-configured listener the eval shortcut never
+KMIP is part of the free core but stays an mTLS-configured listener the eval shortcut never
 enables.
 
 ## Reference

@@ -93,6 +93,7 @@ spec:
             - "--socket=/run/trstctl/signer.sock"
             - "--keystore=/data/signer/keys"
             {{- include "trstctl.signerCustodyArgs" . | nindent 12 }}
+            {{- include "trstctl.signerLicenseArgs" . | nindent 12 }}
             - "--auth-secret=/etc/trstctl/signer-auth/{{ $signerAuthKey }}"
             {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}
             - "--legacy-audit-key=/etc/trstctl/legacy-audit/audit-signing.key"
@@ -134,6 +135,11 @@ spec:
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
               readOnly: true
+            {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+            - name: license
+              mountPath: /etc/trstctl/license
+              readOnly: true
+            {{- end }}
             {{- if $signerHSM }}{{- with .Values.signer.hsm.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}{{- end }}
@@ -255,6 +261,11 @@ spec:
               mountPath: /etc/trstctl/signer-mtls
               readOnly: true
             {{- end }}
+            {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+            - name: license
+              mountPath: /etc/trstctl/license
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if eq .Values.tls.mode "file" }}
@@ -265,6 +276,15 @@ spec:
           resources:
             {{- toYaml .Values.resources.controlPlane | nindent 12 }}
       volumes:
+        {{- if eq (include "trstctl.licenseEnabled" .) "true" }}
+        - name: license
+          secret:
+            secretName: {{ .Values.license.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.license.existingSecretKey | default "license.json" }}
+                path: license.json
+        {{- end }}
         {{- if eq .Values.signer.mode "sidecar" }}
         # Shared in-memory socket between the control plane and the signer — the
         # only channel to the signer, and never written to disk.

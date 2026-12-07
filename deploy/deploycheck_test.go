@@ -1305,6 +1305,10 @@ func helmStubFuncs() template.FuncMap {
 				return "ghcr.io/example/trstctl:v0.5.0"
 			case "trstctl.signerCustodyArgs":
 				return deployRenderSignerCustodyArgs(data)
+			case "trstctl.licenseEnabled":
+				return deployRenderLicenseEnabled(data)
+			case "trstctl.signerLicenseArgs":
+				return deployRenderSignerLicenseArgs(data)
 			case "trstctl.labels", "trstctl.selectorLabels":
 				// A single label line only. The real helpers emit an
 				// `app.kubernetes.io/component:` key, but several templates append their
@@ -1704,4 +1708,33 @@ func TestRenderedManifestsAreStructurallyValid(t *testing.T) {
 			t.Errorf("structuralViolations wrongly flagged a complete Service: %v", v)
 		}
 	})
+}
+
+// deployRenderLicenseEnabled mirrors the chart's trstctl.licenseEnabled helper.
+func deployRenderLicenseEnabled(data any) string {
+	ctx, _ := data.(map[string]any)
+	values, _ := ctx["Values"].(map[string]any)
+	lic, _ := values["license"].(map[string]any)
+	if toStr(lic["existingSecret"]) != "" {
+		return "true"
+	}
+	return ""
+}
+
+// deployRenderSignerLicenseArgs mirrors the chart's trstctl.signerLicenseArgs helper.
+func deployRenderSignerLicenseArgs(data any) string {
+	if deployRenderLicenseEnabled(data) == "" {
+		return ""
+	}
+	ctx, _ := data.(map[string]any)
+	values, _ := ctx["Values"].(map[string]any)
+	lic, _ := values["license"].(map[string]any)
+	lines := []string{"- " + strconv.Quote("--license=/etc/trstctl/license/license.json")}
+	if id := toStr(lic["installID"]); id != "" {
+		lines = append(lines, "- "+strconv.Quote("--license-install-id="+id))
+	}
+	if env := toStr(lic["environment"]); env != "" {
+		lines = append(lines, "- "+strconv.Quote("--license-environment="+env))
+	}
+	return strings.Join(lines, "\n")
 }
