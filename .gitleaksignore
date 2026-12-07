@@ -329,3 +329,5 @@ c484a49d3c12e2c224b9ddc3e548e21eab5c7674:internal/crypto/c0142_opaque_smtputf8_t
 2db608601e2527577b49585f6514fb306b5396b4:internal/server/c0374_key_admin_approval_served_test.go:generic-api-key:80
 # AWS STS stand-in for the wiring census: the matched value is the fixed public prefix every AWS session token begins with ("IQoJb3JpZ2luX2Vj"), followed by random test bytes; not a credential.
 8c3fe28ac06c7a4b41fbd0d4549b7ca9cecd04f8:tools/dodcensus/substrates/secret_integrations.py:generic-api-key:1108
+# C0543 event-reference test: the matched value is the literal idempotency key "c0543-takedown", not a credential.
+edaee0a96a2be7057b1713cbdaa377b5c83909ef:internal/orchestrator/c0543_event_refs_test.go:generic-api-key:66
