@@ -130,7 +130,10 @@ type APITokenRecord struct {
 	MintedBy  string
 	// MintedVia is the token or machine session the caller used to mint this
 	// token (M0021).
-	MintedVia        string
+	MintedVia string
+	// Origin is where the token was minted: APITokenOriginAPI or
+	// APITokenOriginHostCLI. Read it through EffectiveOrigin.
+	Origin           string
 	Scopes           []string
 	ExpiresAt        *time.Time
 	CreatedAt        time.Time
@@ -146,6 +149,30 @@ type APITokenRecord struct {
 	EventSequence uint64
 }
 
+// Where a token was minted.
+const (
+	// APITokenOriginAPI is a token minted through the served API.
+	APITokenOriginAPI = "api"
+	// APITokenOriginHostCLI is a token minted by `trstctl token create` on the
+	// deployment host, or by a credential that was itself minted that way.
+	APITokenOriginHostCLI = "host_cli"
+)
+
+// hostTokenMinter is the fixed system actor `trstctl token create` appends
+// events under (eventspec.LocalTokenCreateActor, repeated here because the
+// store may not import the event layer).
+const hostTokenMinter = "trstctl:local-token-create" // #nosec G101 -- the fixed name of a system actor, not a credential (CWE-798)
+
+// EffectiveOrigin is the token's origin. A row projected before the origin
+// column existed reads as api, so a token whose minter is the host-command
+// actor is host-origin whatever the column says.
+func (r APITokenRecord) EffectiveOrigin() string {
+	if r.Origin == APITokenOriginHostCLI || r.MintedBy == hostTokenMinter {
+		return APITokenOriginHostCLI
+	}
+	return APITokenOriginAPI
+}
+
 // CreateAPIToken inserts a token in its tenant context (RLS-enforced), with a
 // server-generated id. The caller supplies the precomputed token hash.
 func (s *Store) CreateAPIToken(ctx context.Context, r APITokenRecord) (APITokenRecord, error) {
@@ -159,10 +186,10 @@ func (s *Store) CreateAPIToken(ctx context.Context, r APITokenRecord) (APITokenR
 	}
 	err := s.WithTenant(ctx, r.TenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, minted_by, minted_by_ref)
-			 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
+			`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, minted_by, minted_by_ref, origin)
+			 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9)
 			 RETURNING id::text, created_at`,
-			r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.MintedBy, minterRef).Scan(&r.ID, &r.CreatedAt)
+			r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.MintedBy, minterRef, r.EffectiveOrigin()).Scan(&r.ID, &r.CreatedAt)
 	})
 	return r, err
 }
@@ -186,7 +213,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		return err
 	}
 	tag, err := tx.Exec(ctx,
-		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, revoked_at)
+		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $5::char(64))
@@ -194,7 +221,7 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		   $5::char(64), $6, $7, $8::timestamptz, $9,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $12::char(64))
-		        THEN 'erased:' || left($12, 12) ELSE $11 END, $12::char(64), $13,
+		        THEN 'erased:' || left($12, 12) ELSE $11 END, $12::char(64), $13, $14,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref IN ($5::char(64), $12::char(64)))
 		          OR ($13 <> '' AND EXISTS (SELECT 1 FROM api_tokens AS via
@@ -213,9 +240,10 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        minted_by = EXCLUDED.minted_by,
 		        minted_by_ref = EXCLUDED.minted_by_ref,
 		        minted_via = EXCLUDED.minted_via,
+		        origin = EXCLUDED.origin,
 		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
 		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
-		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia)
+		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin())
 	if err != nil {
 		return err
 	}
@@ -311,9 +339,9 @@ func (s *Store) GetAPIToken(ctx context.Context, tenantID, id string) (APITokenR
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via
+			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin
 			   FROM api_tokens WHERE tenant_id = $1 AND id = $2`,
-			tenantID, id).Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia)
+			tenantID, id).Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin)
 	})
 	return r, err
 }
@@ -337,7 +365,7 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by
+			        revoked_at, revoked_by, revocation_reason, minted_by, origin
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND id > $2
@@ -352,7 +380,7 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 		defer rows.Close()
 		for rows.Next() {
 			var r APITokenRecord
-			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy); err != nil {
+			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin); err != nil {
 				return err
 			}
 			out = append(out, r)
@@ -404,7 +432,7 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 	err := s.pool.QueryRow(ctx,
 		//trstctl:system-query — auth runs before any tenant is known; the lookup is keyed by the globally-unique, high-entropy token hash and returns the owning tenant. Cross-tenant by design; runs on the pool, not under RLS (AN-1 exemption).
 		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by
+		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin
 		   FROM api_tokens AS t
 		  WHERE t.token_hash = $1 AND t.revoked_at IS NULL
 		    AND NOT (COALESCE(t.delegated, false) AND btrim(t.minted_by_ref) = '')
@@ -427,6 +455,6 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		      SELECT 1 FROM privacy_subject_erasure_preparations AS p
 		       WHERE p.tenant_id = t.tenant_id AND p.subject_ref IN (t.subject_ref, t.minted_by_ref)
 		    )`, hash).
-		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy)
+		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin)
 	return r, err
 }

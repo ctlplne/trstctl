@@ -2076,6 +2076,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 					return authz.Principal{}, err
 				}
 				principal.TokenID = rec.ID
+				principal.HostOrigin = rec.EffectiveOrigin() == store.APITokenOriginHostCLI
 				return principal, nil
 			}
 			principal, err := a.currentMemberTokenPrincipal(r.Context(), rec)
@@ -2086,6 +2087,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 				principal.TokenExpiresAt = *rec.ExpiresAt
 			}
 			principal.TokenID = rec.ID
+			principal.HostOrigin = rec.EffectiveOrigin() == store.APITokenOriginHostCLI
 			return principal, nil
 		}
 		// A84: a bearer that is not an API token may be a workload's own

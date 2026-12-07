@@ -861,6 +861,7 @@ export interface APIToken {
   expires_at?: string;
   id: string;
   minted_by: string;
+  origin?: "api" | "host_cli";
   revocation_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
@@ -880,6 +881,7 @@ export interface APITokenCreateResponse {
   expires_at?: string;
   id: string;
   minted_by: string;
+  origin?: "api" | "host_cli";
   scopes: string[];
   subject: string;
   tenant_id: string;
@@ -13010,6 +13012,7 @@ export interface SingleOperator {
   guidance: string;
   set_at: string;
   set_by: string;
+  zero_trust_approval?: boolean;
 }
 
 export interface SingleOperatorInput {

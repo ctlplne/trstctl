@@ -1332,6 +1332,7 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	580: true, // TestMigration0580KeepsAccessChangeDecisionsAndMarksNoneSoleOperator
 	582: true, // TestMigration0582KeepsEmergencyRowsAndMarksNoneSoleOperator
 	583: true, // TestMigration0583KeepsRulesAndStandingApprovalsAndMarksNoneSoleOperator
+	584: true, // TestMigration0584KeepsTokensAndMarksThemApiOrigin
 }
 
 func TestMigration0184BackfillsCTWatchlistAuthorityWithoutLosingCheckpointsAUD70(t *testing.T) {

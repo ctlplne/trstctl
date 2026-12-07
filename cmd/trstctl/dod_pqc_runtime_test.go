@@ -151,6 +151,17 @@ func dodStartPQCRuntime(t *testing.T, id string, configure func(*config.Config, 
 	dodProvisionSignerVerdictTrust(t, control, root, env, cfg)
 	control.Start(root, env)
 	t.Cleanup(control.Stop)
+	// The proof reports only what the shipped route answered; the process's own
+	// log says what it was doing. Keep its tail on any failure.
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs := control.Logs()
+			if len(logs) > 16<<10 {
+				logs = logs[len(logs)-16<<10:]
+			}
+			t.Logf("control plane log tail:\n%s", logs)
+		}
+	})
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(serverPort)
 	client := &http.Client{Timeout: 15 * time.Second}
 	dodRightSizeWaitHealthy(t, client, baseURL, control)

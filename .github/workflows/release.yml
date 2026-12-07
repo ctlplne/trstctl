@@ -83,8 +83,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -208,8 +207,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -296,8 +294,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -846,8 +843,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -976,8 +972,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -1084,8 +1079,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules
@@ -1232,7 +1226,7 @@ jobs:
             echo "::error::PYPI_API_TOKEN is required for PyPI publishing. Configure the protected pypi-publishing environment with a project-scoped token."
             exit 1
           fi
-          python3 -m twine upload --non-interactive dist/python/*
+          python3 -m twine upload --non-interactive --skip-existing dist/python/*
 
   python-sdk-provenance:
     if: ${{ github.ref_type == 'tag' }}
@@ -1277,8 +1271,7 @@ jobs:
         env:
           GOTOOLCHAIN: local
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: false
 
       - name: Download and verify Go modules

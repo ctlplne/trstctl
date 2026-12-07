@@ -57,3 +57,23 @@ func TestESTRefusalEmitsTypedDiagnosticWithExactEvidence(t *testing.T) {
 		t.Fatalf("endpoint evidence = %+v, want exact refused EST endpoint without a guessed deployment target", diagnosis)
 	}
 }
+
+type timedOutEnroller struct{}
+
+func (timedOutEnroller) Enroll(context.Context, []byte, string, string, string) ([]byte, error) {
+	return nil, context.DeadlineExceeded
+}
+
+// An enrollment that ran out of time is not a refusal: the client must be told
+// to retry (503), not that the enrollment was refused (403), and the failure
+// must not be classed as a denial.
+func TestESTDeadlineIsRetryableNotRefused(t *testing.T) {
+	csr := deviceCSR(t)
+	srv := est.New(est.Config{Enroller: timedOutEnroller{}, Auth: allowAuth{}, ProfileName: "iot"})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "https://est.example.test/.well-known/est/simpleenroll", b64Body(csr))
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("deadline status=%d retry-after=%q, want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}

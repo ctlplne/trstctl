@@ -29,6 +29,9 @@ func (s *Store) LockProjectionEventTx(ctx context.Context, tx pgx.Tx, tenantID, 
 	return err
 }
 
+const stagedProjectionEventReceiptSQL = `SELECT event_sequence, stage_digest FROM projection_applied_event_receipts
+		 WHERE tenant_id=$1 AND event_id=$2`
+
 // StagedProjectionEventReceiptTx returns a digest only for a projection that
 // committed with this exact event. A legacy receipt has no staged digest.
 func (s *Store) StagedProjectionEventReceiptTx(ctx context.Context, tx pgx.Tx,
@@ -42,9 +45,7 @@ func (s *Store) StagedProjectionEventReceiptTx(ctx context.Context, tx pgx.Tx,
 	}
 	var storedSequence int64
 	var digest []byte
-	err := tx.QueryRow(ctx,
-		`SELECT event_sequence, stage_digest FROM projection_applied_event_receipts
-		 WHERE tenant_id=$1 AND event_id=$2`, tenantID, eventID).Scan(&storedSequence, &digest)
+	err := tx.QueryRow(ctx, stagedProjectionEventReceiptSQL, tenantID, eventID).Scan(&storedSequence, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -73,26 +74,43 @@ func (s *Store) RecordStagedProjectionEventReceiptTx(ctx context.Context, tx pgx
 	}
 	// A core handler may have written the same event's legacy sequence
 	// receipt earlier in this transaction. Replace only that exact empty
-	// receipt, using the table's existing narrow delete/insert grants.
-	if _, err := tx.Exec(ctx,
+	// receipt, using the table's existing narrow delete/insert grants. The
+	// delete, the insert and the read-back keep their order and travel as one
+	// round trip.
+	batch := &pgx.Batch{}
+	batch.Queue(
 		`DELETE FROM projection_applied_event_receipts
 		 WHERE tenant_id=$1 AND event_id=$2 AND event_sequence=$3 AND stage_digest IS NULL`,
-		tenantID, eventID, int64(sequence)); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx,
+		tenantID, eventID, int64(sequence))
+	batch.Queue(
 		`INSERT INTO projection_applied_event_receipts
 		 (tenant_id, event_id, event_sequence, stage_digest) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (tenant_id, event_id) DO NOTHING`,
 		tenantID, eventID, int64(sequence), digest)
+	batch.Queue(stagedProjectionEventReceiptSQL, tenantID, eventID)
+	var storedSequence int64
+	var stored []byte
+	var read bool
+	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		for i := 0; i < 2; i++ {
+			if _, err := r.Exec(); err != nil {
+				return err
+			}
+		}
+		err := r.QueryRow().Scan(&storedSequence, &stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		read = err == nil
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	stored, found, err := s.StagedProjectionEventReceiptTx(ctx, tx, tenantID, eventID, sequence)
-	if err != nil {
-		return err
+	if !read {
+		return ErrProjectionStagedEventMismatch
 	}
-	if !found || !bytes.Equal(stored, digest) {
+	if storedSequence != int64(sequence) || len(stored) != 32 || !bytes.Equal(stored, digest) {
 		return ErrProjectionStagedEventMismatch
 	}
 	return nil

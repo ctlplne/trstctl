@@ -427,6 +427,11 @@ type Principal struct {
 	// TokenID is the API token or machine session the request authenticated
 	// with, empty for browser sessions (M0021).
 	TokenID string
+	// HostOrigin marks an API token minted on the deployment host
+	// (`trstctl token create`) or by a token that was. Such a token is the
+	// host's credential, not the tenant's: once the tenant has a member it
+	// may not change the tenant's own trust switches.
+	HostOrigin bool
 }
 
 // Can reports whether the principal may perform perm on a target scope. It

@@ -13547,6 +13547,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             minted_by: string;
+            /**
+             * @description Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one).
+             * @enum {string}
+             */
+            origin?: "api" | "host_cli";
             revocation_reason?: string;
             /** Format: date-time */
             revoked_at?: string;
@@ -13570,6 +13575,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             minted_by: string;
+            /** @enum {string} */
+            origin?: "api" | "host_cli";
             scopes: string[];
             subject: string;
             /** Format: uuid */
@@ -29468,7 +29475,7 @@ export interface components {
             value: string;
         };
         SingleOperator: {
-            /** @description False when the deployment runs ca.governance_mode regulated; the setting cannot be turned on there. */
+            /** @description False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there. */
             available: boolean;
             /** @description True once an administrator has made the setting; false means it was never made and reads as off. */
             configured: boolean;
@@ -29478,6 +29485,8 @@ export interface components {
             /** Format: date-time */
             set_at: string;
             set_by: string;
+            /** @description True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing. */
+            zero_trust_approval?: boolean;
         };
         SingleOperatorInput: {
             /** @description True to let the only operator of this tenant approve their own requests; false to require another approver. */

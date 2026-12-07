@@ -4847,7 +4847,7 @@ func componentSchemas() map[string]*Schema {
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
 	}, "member", "revoked_token_count", "rotation_evidence")
 	apiToken := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "scopes": {Type: "array", Items: str()},
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"revoked_by": str(), "revocation_reason": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at")
@@ -4855,7 +4855,7 @@ func componentSchemas() map[string]*Schema {
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "scopes": {Type: "array", Items: str()},
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
 		"expires_at": timestamp(), "created_at": timestamp(), "token": str(),
 	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})
@@ -6969,8 +6969,9 @@ func componentSchemas() map[string]*Schema {
 		"configured": {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
 		"enabled":    {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
 		"set_by":     str(), "set_at": timestamp(),
-		"available": {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated; the setting cannot be turned on there."},
-		"guidance":  str(),
+		"available":           {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there."},
+		"zero_trust_approval": {Type: "boolean", Description: "True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing."},
+		"guidance":            str(),
 	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},

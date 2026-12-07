@@ -323,8 +323,10 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 
 // TestScheduledCIRunsHaveTheirOwnConcurrencyGroup keeps the owner decision of
 // 2026-11-02: scheduled (nightly) runs have their own concurrency group, so a
-// nightly and a push run never cancel each other, and a newer push still cancels
-// an older push run.
+// nightly and a push run never cancel each other. Since 2026-12-07 only pull
+// request runs are cancelled by a newer run: a push to main never cancels a run
+// that has started (GitHub keeps only the newest pending run), so the newest
+// commit on main always reaches a verdict.
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	var wf struct {
 		Concurrency struct {
@@ -338,8 +340,8 @@ func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	if want := "ci-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}"; wf.Concurrency.Group != want {
 		t.Errorf("ci.yml concurrency group is %q, want %q: scheduled runs need a group of their own", wf.Concurrency.Group, want)
 	}
-	if want := "${{ github.event_name != 'schedule' }}"; wf.Concurrency.CancelInProgress != want {
-		t.Errorf("ci.yml cancel-in-progress is %q, want %q: pushes cancel older push runs, scheduled runs are never cancelled", wf.Concurrency.CancelInProgress, want)
+	if want := "${{ github.event_name == 'pull_request' }}"; wf.Concurrency.CancelInProgress != want {
+		t.Errorf("ci.yml cancel-in-progress is %q, want %q: only pull request runs are cancelled; a started run on main or the nightly schedule is never cancelled", wf.Concurrency.CancelInProgress, want)
 	}
 }
 
@@ -609,6 +611,43 @@ func TestEverySetupGoStepRestoresItsCacheBeforeAToolchainSwitch(t *testing.T) {
 				steps++
 				if step.Env["GOTOOLCHAIN"] != "local" {
 					t.Errorf("%s job %s: its setup-go step must set GOTOOLCHAIN: local so the cache restores before any toolchain download", name, id)
+				}
+			}
+		}
+		if steps == 0 {
+			t.Errorf("%s has no setup-go step; revisit this guard", name)
+		}
+	}
+}
+
+// TestEverySetupGoStepInstallsTheToolchainGoModPins keeps each setup-go step on
+// the exact Go version go.mod's `toolchain` line names, with no check-latest.
+// go-version-file installed the `go` line (1.26.0) and the go command then
+// fetched the toolchain line's Go on every job; naming the version removes that
+// download. The version is spelled out per step, so this guard fails the moment
+// go.mod's toolchain line moves and a step is left behind.
+func TestEverySetupGoStepInstallsTheToolchainGoModPins(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^toolchain go(\S+)$`).FindStringSubmatch(read(t, "../go.mod"))
+	if m == nil {
+		t.Fatal("go.mod has no toolchain line; revisit this guard")
+	}
+	for _, name := range []string{"ci.yml", "release.yml", "security.yml", "codeql.yml", "trust-audit.yml", "github-action-conformance.yml"} {
+		var wf ciWorkflow
+		if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/"+name)), &wf); err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		steps := 0
+		for id, job := range wf.Jobs {
+			for _, step := range job.Steps {
+				if !strings.HasPrefix(step.Uses, "actions/setup-go@") {
+					continue
+				}
+				steps++
+				if got := step.With["go-version"]; got != m[1] {
+					t.Errorf("%s job %s: setup-go go-version is %q, want go.mod's toolchain %q", name, id, got, m[1])
+				}
+				if _, ok := step.With["check-latest"]; ok {
+					t.Errorf("%s job %s: setup-go must not set check-latest (it can move off the pinned toolchain)", name, id)
 				}
 			}
 		}

@@ -466,6 +466,16 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 // Filtering here rather than in the handler because the handler is not the only
 // caller, and a list built from an unfiltered read is one refactor away from
 // being returned.
+//
+// Listing is governed by the delegation filter alone, with no customer
+// permission class, and that is deliberate. It returns the provider's own
+// registry row (id, slug, name, status): what the provider typed when it
+// provisioned the customer, not anything the customer holds. Putting it under
+// the customer's read class would let a customer that refuses read hide itself
+// from the operator who must still suspend it or answer its support call, and
+// a refused customer would drop out of every operator's list silently. What the
+// customer does hold (snapshots, reports, isolation assurance) stays under
+// read, and every such read is recorded in the customer's history.
 func (s *Service) ListTenants(ctx context.Context, actor Operator) ([]Tenant, error) {
 	if s.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
 		return nil, ErrUnlicensed

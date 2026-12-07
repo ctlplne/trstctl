@@ -234,6 +234,13 @@ func finishFirst(ctx context.Context, conn *pgxpool.Conn, tag pgconn.CommandTag,
 		rollbackSession(conn)
 		return err
 	}
+	return commitSession(ctx, conn)
+}
+
+// commitSession sends COMMIT on a session whose transaction a batch began, as
+// pgx's Tx.Commit does: a session that cannot answer is closed, and a commit
+// PostgreSQL turned into a rollback is an error.
+func commitSession(ctx context.Context, conn *pgxpool.Conn) error {
 	committed, err := conn.Exec(ctx, "commit")
 	if err != nil {
 		if conn.Conn().PgConn().TxStatus() != 'I' {

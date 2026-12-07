@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
 	"trstctl.com/trstctl/internal/accessweb"
@@ -4513,9 +4515,19 @@ type identityTransitionEffect struct {
 // read model is always a projection of the log; nothing writes the served
 // domain read model except through here.
 type Projector struct {
-	eventProtectionErasurePlanner            *eventprivacy.ErasurePlanner
-	store                                    *store.Store
-	eventProjections                         []EventProjection
+	eventProtectionErasurePlanner *eventprivacy.ErasurePlanner
+	store                         *store.Store
+	eventProjections              []EventProjection
+	// extensionRebuildMu serializes a catch-up's reset-and-replay of the
+	// in-memory extension folds against the live tail's apply of the same
+	// events. Without it the tail can fold an event between the reset and the
+	// replay reaching it, and the fold refuses the replay as a regression
+	// ("xrec drift: replay watermark regressed"), failing the catch-up and
+	// whatever waited on it (a first issuance's CRL step, in CI).
+	// extensionsFoldedThrough is the highest sequence the last replay folded;
+	// the tail skips events at or below it, which the replay already holds.
+	extensionRebuildMu                       sync.RWMutex
+	extensionsFoldedThrough                  atomic.Uint64
 	allowSecretSyncRecoveryBootstrap         bool
 	ownershipAttestationCadence              time.Duration
 	restoreDrillVerificationKeys             *jose.JWKSet
@@ -4945,6 +4957,28 @@ type APITokenCreated struct {
 	// MintedVia is the ID of the API token or machine session the caller
 	// authenticated with (M0021). Revoking that credential revokes this token.
 	MintedVia string `json:"minted_via,omitempty"`
+	// Origin is where the token was minted: store.APITokenOriginAPI or
+	// store.APITokenOriginHostCLI. The projection also derives host_cli from the
+	// event's actor, so a payload cannot claim api for a host-minted token.
+	Origin string `json:"origin,omitempty"`
+	// TenantClaimed is set on a host-origin token: whether the tenant already had
+	// an active member when it was minted. False is the bootstrap case (the
+	// provider setting a tenant up); true is a recovery or an intrusion, and the
+	// tenant's history says which.
+	TenantClaimed bool `json:"tenant_claimed,omitempty"`
+}
+
+// apiTokenOrigin resolves a token's origin from its event: the fixed host
+// command actor always means host_cli, otherwise the payload's origin
+// (host_cli is inherited from a host-origin minting credential).
+func apiTokenOrigin(actor *events.Actor, payloadOrigin string) string {
+	if actor != nil && strings.TrimSpace(actor.Subject) == eventspec.LocalTokenCreateActor {
+		return store.APITokenOriginHostCLI
+	}
+	if payloadOrigin == store.APITokenOriginHostCLI {
+		return store.APITokenOriginHostCLI
+	}
+	return store.APITokenOriginAPI
 }
 
 // apiTokenMintedForAnother reports whether an authenticated person minted a
@@ -5846,10 +5880,15 @@ func (p *Projector) applyEventProjections(ctx context.Context, e events.Event) e
 		if proj == nil {
 			continue
 		}
-		if watermarked, ok := proj.(WatermarkedEventProjection); ok && e.Sequence != 0 && e.Sequence <= watermarked.ReplayWatermark() {
-			continue
+		p.extensionRebuildMu.RLock()
+		var err error
+		if watermarked, ok := proj.(WatermarkedEventProjection); !ok || e.Sequence == 0 || e.Sequence > watermarked.ReplayWatermark() {
+			if e.Sequence == 0 || e.Sequence > p.extensionsFoldedThrough.Load() {
+				err = proj.Apply(ctx, e)
+			}
 		}
-		if err := proj.Apply(ctx, e); err != nil {
+		p.extensionRebuildMu.RUnlock()
+		if err != nil {
 			return fmt.Errorf("projections: apply extension %s seq %d: %w", proj.Name(), e.Sequence, err)
 		}
 	}
@@ -5975,6 +6014,7 @@ func (p *Projector) ApplyRetainedTenantLifecycle(ctx context.Context, event even
 }
 
 func (p *Projector) resetEventProjections(ctx context.Context) error {
+	p.extensionsFoldedThrough.Store(0)
 	for _, proj := range p.eventProjections {
 		if proj == nil {
 			continue
@@ -5987,6 +6027,7 @@ func (p *Projector) resetEventProjections(ctx context.Context) error {
 }
 
 func (p *Projector) resetEventProjectionsTx(ctx context.Context, tx pgx.Tx) error {
+	p.extensionsFoldedThrough.Store(0)
 	for _, proj := range p.eventProjections {
 		if proj == nil {
 			continue
@@ -6018,7 +6059,13 @@ func (p *Projector) applyEventProjectionsTx(ctx context.Context, tx pgx.Tx, even
 			}
 			continue
 		}
-		if err := proj.Apply(ctx, event); err != nil {
+		p.extensionRebuildMu.RLock()
+		var err error
+		if event.Sequence == 0 || event.Sequence > p.extensionsFoldedThrough.Load() {
+			err = proj.Apply(ctx, event)
+		}
+		p.extensionRebuildMu.RUnlock()
+		if err != nil {
 			return fmt.Errorf("projections: apply extension %s seq %d: %w", proj.Name(), event.Sequence, err)
 		}
 	}
@@ -6035,13 +6082,15 @@ func (p *Projector) rebuildEventProjectionsThrough(
 	if len(p.eventProjections) == 0 {
 		return nil
 	}
+	p.extensionRebuildMu.Lock()
+	defer p.extensionRebuildMu.Unlock()
 	if err := p.resetEventProjections(ctx); err != nil {
 		return err
 	}
 	if replayHead == 0 {
 		return nil
 	}
-	return replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
+	err := replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
 		for _, plan := range plans {
 			if plan.contains(e) {
 				return nil
@@ -6066,6 +6115,10 @@ func (p *Projector) rebuildEventProjectionsThrough(
 		}
 		return nil
 	})
+	if err == nil {
+		p.extensionsFoldedThrough.Store(replayHead)
+	}
+	return err
 }
 
 // knownSchemaVersions records, per event type the projector decodes, the set of
@@ -9939,7 +9992,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyAPITokenCreatedTx(ctx, tx, store.APITokenRecord{
 			ID: pl.ID, TenantID: e.TenantID, TokenHash: pl.TokenHash, Subject: pl.Subject,
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
-			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, EventSequence: e.Sequence,
+			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, Origin: apiTokenOrigin(e.Actor, pl.Origin), EventSequence: e.Sequence,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked

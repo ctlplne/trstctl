@@ -420,6 +420,20 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			http.Error(w, "est: enrollment refused: "+detail, http.StatusBadRequest)
 			return
 		}
+		if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(rerr, context.Canceled) {
+			// The request ran out of time (a busy datastore, a slow signer, a
+			// restart in progress): that is no verdict on the enrollment. A
+			// 403 here reads as a refusal, is recorded as a denial, and hides the
+			// real cause from the client; 503 tells it to retry.
+			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepIssue, http.StatusServiceUnavailable, rerr),
+				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
+			if !s.recordDecision(w, r, opType, "shed", "enrollment did not finish before its deadline") {
+				return
+			}
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "est: enrollment did not finish before its deadline; retry", http.StatusServiceUnavailable)
+			return
+		}
 		if rerr != nil {
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAuthorize, http.StatusForbidden, rerr),
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))

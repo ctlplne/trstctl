@@ -43,6 +43,23 @@ func tenantTxSetup(tenantID, schema string) (string, bool) {
 	return b.String(), true
 }
 
+// tenantProjectionTxSetup is tenantTxSetup for the owner-role projection
+// transaction: BEGIN, the shared backup write fence and the tenant GUC as one
+// simple-protocol round trip, with no role switch. A tenant routed to a schema
+// of its own, or one outside plainTenantID, keeps the separate statements.
+func tenantProjectionTxSetup(tenantID, schema string) (string, bool) {
+	if schema != "" || !plainTenantID.MatchString(tenantID) {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("BEGIN; SELECT pg_advisory_xact_lock_shared(")
+	b.WriteString(strconv.FormatInt(BackupWriteFenceAdvisoryLockKey, 10))
+	b.WriteString("); SELECT set_config('trstctl.tenant_id', '")
+	b.WriteString(tenantID)
+	b.WriteString("', true)")
+	return b.String(), true
+}
+
 // beginTenantTx acquires a connection inside the store's acquire window, then
 // sends setup as the transaction's begin under the caller's context, so the
 // fence lock waits as long as it always has rather than the acquire window. A

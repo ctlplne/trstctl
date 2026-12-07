@@ -1197,6 +1197,7 @@ APIToken = TypedDict(
         'expires_at': str,
         'id': str,
         'minted_by': str,
+        'origin': str,
         'revocation_reason': str,
         'revoked_at': str,
         'revoked_by': str,
@@ -1224,6 +1225,7 @@ APITokenCreateResponse = TypedDict(
         'expires_at': str,
         'id': str,
         'minted_by': str,
+        'origin': str,
         'scopes': list[str],
         'subject': str,
         'tenant_id': str,
@@ -18074,6 +18076,7 @@ SingleOperator = TypedDict(
         'guidance': str,
         'set_at': str,
         'set_by': str,
+        'zero_trust_approval': bool,
     },
     total=False,
 )

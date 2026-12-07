@@ -736,7 +736,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	apiTokenCreated := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/token_hash", opaque),
 		privacyRule("/subject", exact), privacyRule("/scopes", opaque),
-		privacyRule("/expires_at", opaque),
+		privacyRule("/expires_at", opaque), privacyRule("/origin", opaque),
+		privacyRule("/tenant_claimed", opaque),
 	)
 	apiTokenRevoked := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/reason", clear),

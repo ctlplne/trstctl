@@ -370,6 +370,7 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 		return nil, nil, fmt.Errorf("open store: %w", err)
 	}
 	registerExtraMigrations(st, extraMigrations)
+	st.SetTenantApprovalPinnedProbe(tenantApprovalPinnedProbe(cfg.Signer.TenantApproversDir))
 	if err := st.BootstrapRestoreAdmission(ctx); err != nil {
 		st.Close()
 		if stopPG != nil {

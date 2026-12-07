@@ -47,7 +47,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version-file: go.mod
+          go-version: "1.26.11"
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)

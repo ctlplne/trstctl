@@ -76,6 +76,9 @@ func (a *API) getProviderPermissions(w http.ResponseWriter, r *http.Request) {
 func (a *API) putProviderPermissions(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.refuseHostTokenOnClaimedTenant(ctx, tenantID, "what a provider may do to this tenant"); err != nil {
+			return 0, nil, err
+		}
 		var body providerPermissionsBody
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)

@@ -323,20 +323,30 @@ func dodRightSizeBootstrapToken(t *testing.T, control *proof.ShippedProcess, dir
 	return token
 }
 
+// dodRightSizeWaitHealthy waits for /readyz, the product's own "can take
+// traffic" answer. /healthz answers as soon as the process serves HTTP, before
+// the event log, projection tail and audit history are usable, so a request sent
+// on it can stall behind startup work (CI: a first mutation answered 503 after
+// 5 s, then hung past the client's 15 s) and be reported as a product refusal.
 func dodRightSizeWaitHealthy(t *testing.T, client *http.Client, baseURL string, control *proof.ShippedProcess) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
+	last := ""
 	for time.Now().Before(deadline) {
-		response, err := client.Get(baseURL + "/healthz")
+		response, err := client.Get(baseURL + "/readyz")
 		if err == nil {
+			body, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
 			_ = response.Body.Close()
 			if response.StatusCode/100 == 2 {
 				return
 			}
+			last = fmt.Sprintf("%d %s", response.StatusCode, body)
+		} else {
+			last = err.Error()
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	t.Fatalf("shipped right-size control plane did not become healthy: %s", control.Logs())
+	t.Fatalf("shipped right-size control plane did not become ready (last /readyz: %s): %s", last, control.Logs())
 }
 
 func dodRightSizeAPIRequest(t *testing.T, client *http.Client, baseURL, token, method, path, idempotencyKey string, value any, want int) []byte {

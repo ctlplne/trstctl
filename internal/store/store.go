@@ -58,6 +58,9 @@ type Store struct {
 	// canonicalEventSource lets every production projector built from this
 	// Store read the same retained event generation after a key rewrap.
 	canonicalEventSource atomic.Pointer[events.Log]
+	// tenantApprovalPinned reports whether a tenant runs zero-trust approval
+	// mode (see zero_trust_approval.go). Nil means no tenant does.
+	tenantApprovalPinned atomic.Pointer[func(tenantID string) bool]
 	// probePool is a tiny dedicated pool for readiness/liveness probes, so a
 	// request-pool saturation (AN-7 backpressure: the main pool sheds load with a
 	// 503) can never make /readyz report PostgreSQL unreachable. It carries no
@@ -685,14 +688,24 @@ func (s *Store) withTenantProjectionTxOptions(
 	if ownsExclusiveFence {
 		defer fenceLease.releaseUse()
 	}
-	var (
-		tx  pgx.Tx
-		err error
-	)
-	if ownsExclusiveFence {
+	schema, err := tenancy.PostgresSchema(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("store: resolve tenant projection route: %w", err)
+	}
+	var tx pgx.Tx
+	setUp := false
+	switch {
+	case ownsExclusiveFence:
 		tx, err = fenceLease.conn.BeginTx(ctx, options)
-	} else {
-		tx, err = s.beginTx(ctx, options)
+	default:
+		// BEGIN, the shared backup fence and the tenant GUC, in that order, are
+		// one round trip, as WithTenant's setup is (no role switch here).
+		if setup, ok := tenantProjectionTxSetup(tenantID, schema); ok && options == (pgx.TxOptions{}) {
+			tx, err = s.beginTenantTx(ctx, setup)
+			setUp = true
+		} else {
+			tx, err = s.beginTx(ctx, options)
+		}
 	}
 	if err != nil {
 		return err
@@ -702,22 +715,20 @@ func (s *Store) withTenantProjectionTxOptions(
 		_ = tx.Rollback(rollbackCtx)
 		cancel()
 	}()
-	if !ownsExclusiveFence {
+	if !ownsExclusiveFence && !setUp {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", BackupWriteFenceAdvisoryLockKey); err != nil {
 			return fmt.Errorf("store: acquire backup write fence for projection: %w", err)
 		}
-	}
-	schema, err := tenancy.PostgresSchema(ctx, tenantID)
-	if err != nil {
-		return fmt.Errorf("store: resolve tenant projection route: %w", err)
 	}
 	if schema != "" {
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+pgx.Identifier{schema}.Sanitize()+", public"); err != nil {
 			return fmt.Errorf("store: set tenant projection search_path: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('trstctl.tenant_id', $1, true)", tenantID); err != nil {
-		return fmt.Errorf("store: set tenant projection: %w", err)
+	if !setUp {
+		if _, err := tx.Exec(ctx, "SELECT set_config('trstctl.tenant_id', $1, true)", tenantID); err != nil {
+			return fmt.Errorf("store: set tenant projection: %w", err)
+		}
 	}
 	if err := fn(tx); err != nil {
 		return err

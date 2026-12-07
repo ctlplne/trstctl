@@ -519,12 +519,18 @@ func (s *Store) requireTenantEventGateOpenTx(ctx context.Context, tx pgx.Tx, ten
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return nil // Non-UUID fixture identities cannot own a tenant gate row.
 	}
-	if err := s.SetTenantGUCTx(ctx, tx, tenantID); err != nil {
-		return err
-	}
+	// The tenant partition and the gate read, in that order, in one round trip.
 	var armed bool
-	err := tx.QueryRow(ctx, `SELECT rewrap_in_progress FROM application_secret_rewrap_gates
-		WHERE tenant_id=$1`, tenantID).Scan(&armed)
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+	batch.Queue(`SELECT rewrap_in_progress FROM application_secret_rewrap_gates
+		WHERE tenant_id=$1`, tenantID)
+	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			return err
+		}
+		return r.QueryRow().Scan(&armed)
+	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -630,21 +636,34 @@ func (s *Store) SettleCommandProjectionTx(ctx context.Context, tx pgx.Tx, tenant
 	}
 	// Recovery tokens are owner-write only. Briefly switch this already proven
 	// transaction to its session owner, then restore its exact original role.
-	if _, err := tx.Exec(ctx, `RESET ROLE`); err != nil {
-		return err
-	}
-	tag, updateErr := tx.Exec(ctx, `UPDATE trstctl_recovery.restore_activity_tokens
+	// The three statements keep their order and travel as one round trip; a
+	// failure aborts the transaction, which skips the rest, so the transaction
+	// can never go on running as the session owner.
+	batch := &pgx.Batch{}
+	batch.Queue(`RESET ROLE`)
+	batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
 		SET phase='terminal',terminal_at=now()
 		WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind='projection'
 		AND lane='command-apply' AND event_id=$3 AND phase='started'`, tenantID, operationID, eventID)
-	_, roleErr := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{originalRole}.Sanitize())
-	if roleErr != nil {
-		return fmt.Errorf("store: restore caller role after command projection settlement: %w", roleErr)
+	batch.Queue("SET LOCAL ROLE " + pgx.Identifier{originalRole}.Sanitize())
+	var rows int64
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if _, err := r.Exec(); err != nil {
+			return err
+		}
+		tag, err := r.Exec()
+		if err != nil {
+			return err
+		}
+		rows = tag.RowsAffected()
+		if _, err := r.Exec(); err != nil {
+			return fmt.Errorf("store: restore caller role after command projection settlement: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if updateErr != nil {
-		return updateErr
-	}
-	if tag.RowsAffected() != 1 {
+	if rows != 1 {
 		return ErrRestoreActivityUnresolved
 	}
 	owner.mu.Lock()
@@ -846,79 +865,92 @@ func (s *Store) withRestoreActivityOnLease(ctx context.Context, lease *restoreAc
 func (s *Store) withRestoreActivityTokenTx(ctx context.Context, conn *pgxpool.Conn,
 	tenantID, operationID, kind, lane, eventID string, terminal bool,
 ) error {
-	tx, err := s.begin(ctx)
+	// BEGIN, the shared commit lock and the statements that follow travel as one
+	// batch on a pooled session, in the order they always ran. COMMIT is sent
+	// only after the lease session has answered the liveness probe below, which
+	// is still the last check before it.
+	tx, err := s.acquireTenantConn(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer tx.Release()
+	defer rollbackSession(tx) // a no-op once the transaction has committed
+	batch := &pgx.Batch{}
+	batch.Queue(`begin`)
+	batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
 	if terminal {
 		// Lock, tenant partition and settlement in one round trip.
-		batch := &pgx.Batch{}
-		batch.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
 		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
 		batch.Queue(`UPDATE trstctl_recovery.restore_activity_tokens
 			SET phase='terminal',terminal_at=now()
 			WHERE tenant_id=$1 AND operation_id=$2 AND activity_kind=$3 AND lane=$4 AND event_id=$5 AND phase='started'`,
 			tenantID, operationID, kind, lane, eventID)
 		var rows int64
-		if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
-			for i := 0; i < 2; i++ {
-				if _, err := r.Exec(); err != nil {
+		results := tx.SendBatch(ctx, batch)
+		err := func() error {
+			for i := 0; i < 3; i++ {
+				if _, err := results.Exec(); err != nil {
 					return err
 				}
 			}
-			tag, err := r.Exec()
+			tag, err := results.Exec()
 			rows = tag.RowsAffected()
 			return err
-		}); err != nil {
+		}()
+		if closeErr := results.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return err
 		}
 		if rows != 1 {
 			return ErrRestoreActivityUnresolved
 		}
 	} else {
-		// The marker decision stays before the token insert. The lock, the
-		// restore-control probe, then the tenant partition and the insert each
-		// travel together.
+		// The marker decision stays before the token insert: the restore-control
+		// probe is read before the insert's result, and a marker that is present
+		// ends the transaction without reading it. The insert is only queued
+		// behind the probe in the same round trip; nothing it wrote can commit,
+		// because the transaction is rolled back and never committed.
+		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
+		batch.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
+		batch.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
+		batch.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
+			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
+			tenantID, operationID, kind, lane, eventID)
 		var present bool
-		probe := &pgx.Batch{}
-		probe.Queue(`SELECT pg_advisory_xact_lock_shared($1)`, restoreAdmissionCommitKey)
-		probe.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, RestoreControlTenantID)
-		probe.Queue(restoreMarkerPresentSQL, RestoreControlTenantID)
-		if err := runTxBatch(ctx, tx, probe, func(r pgx.BatchResults) error {
-			for i := 0; i < 2; i++ {
-				if _, err := r.Exec(); err != nil {
+		results := tx.SendBatch(ctx, batch)
+		err := func() error {
+			for i := 0; i < 3; i++ {
+				if _, err := results.Exec(); err != nil {
 					return err
 				}
 			}
-			return r.QueryRow().Scan(&present)
-		}); err != nil {
-			return err
-		}
-		if present {
+			return results.QueryRow().Scan(&present)
+		}()
+		if err == nil && present {
+			_ = results.Close() // the unread insert is rolled back with the transaction
 			return ErrRestoreInProgress
 		}
-		insert := &pgx.Batch{}
-		insert.Queue(`SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID)
-		insert.Queue(`INSERT INTO trstctl_recovery.restore_activity_tokens
-			(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,$3,$4,$5)`,
-			tenantID, operationID, kind, lane, eventID)
-		if err := runTxBatch(ctx, tx, insert, func(r pgx.BatchResults) error {
-			if _, err := r.Exec(); err != nil {
-				return err
+		if err == nil {
+			if _, err = results.Exec(); err == nil {
+				_, err = results.Exec()
 			}
-			if _, err := r.Exec(); err != nil {
-				return fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
+			if err != nil {
+				err = fmt.Errorf("%w: %v", ErrRestoreActivityUnresolved, err)
 			}
-			return nil
-		}); err != nil {
+		}
+		if closeErr := results.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return err
 		}
 	}
 	if _, err := conn.Exec(ctx, `SELECT 1`); err != nil {
 		return fmt.Errorf("%w: %v", ErrRestoreAdmissionLost, err)
 	}
-	return tx.Commit(ctx)
+	return commitSession(ctx, tx)
 }
 
 // BeginFullRestore commits a destination-local marker only after every active

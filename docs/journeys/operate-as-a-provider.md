@@ -735,8 +735,25 @@ What this does not cover, stated plainly:
   records above make its use visible; it is not protection against the host.
 - Emergency access keeps its own consent rule (two provider custodians, and the
   customer's consent when the customer has turned that on).
-- Listing customers and granting or revoking your own operators' delegations to a
-  customer are not governed by a class.
+- Listing your customers is not governed by a class: a customer that refuses
+  `read` must still be visible to the operators who suspend or resume it.
+- Granting or revoking one of your operators' delegations to a customer is not
+  refused by a class, but every grant and revoke is an event in that customer's
+  history naming the operator, the delegated operations and who granted it.
+
+Tokens minted on the host. `trstctl token create` on the deployment host is how a
+tenant gets its first token. Any token minted that way carries `origin: host_cli`
+in the token list and in its `api_token.created` event, together with whether the
+tenant already had a member (`tenant_claimed`). Once a tenant has a member, a
+host-minted token (and any token minted with one) cannot change that tenant's
+provider permissions, its single-operator mode or its emergency-access policy,
+and cannot give the customer's consent to emergency access: those answer 403.
+
+A provider with host access can still, without the product stopping it: read the
+database and the keys that wrap tenant data; set up a tenant that has no member
+yet, including its first member; and mint a marked host token for a tenant that
+has members. The marks make the last one visible; nothing here makes the host
+untrusted.
 
 ### 6. Prove the refusals
 

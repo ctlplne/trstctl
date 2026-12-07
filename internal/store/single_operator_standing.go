@@ -17,10 +17,16 @@ var singleOperatorObserverRoles = []string{"viewer", "auditor"}
 
 // SingleOperatorStandingTx reports whether subject may approve their own
 // request: the tenant has turned single-operator mode on, and no other active
-// member holds a role that can operate the tenant. A second operator ends the
+// member holds a role that can operate the tenant, and the tenant does not
+// run zero-trust approval mode. A second operator ends the
 // standing by existing; nothing has to be switched off.
 func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) (bool, error) {
 	if subject == "" {
+		return false, nil
+	}
+	// A tenant in zero-trust approval mode has no single-operator standing,
+	// whatever its setting says: its approvals come from its own approver.
+	if s.TenantApprovalPinned(tenantID) {
 		return false, nil
 	}
 	var enabled bool

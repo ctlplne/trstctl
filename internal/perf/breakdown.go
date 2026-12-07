@@ -123,8 +123,8 @@ func (r *issuanceRecorder) addStatement(sql string, d time.Duration) {
 		return
 	}
 	key := strings.Join(strings.Fields(sql), " ")
-	if len(key) > 110 {
-		key = key[:110]
+	if len(key) > 200 {
+		key = key[:200]
 	}
 	t := r.stmts[key]
 	if t == nil {
@@ -360,8 +360,15 @@ func (t *breakdownTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data
 	if data.Batch != nil {
 		for _, q := range data.Batch.QueuedQueries {
 			first := strings.Join(strings.Fields(q.SQL), " ")
-			if len(first) > 40 {
-				first = first[:40]
+			lower := strings.ToLower(first)
+			// The per-transaction setup is the same in every batch; name the
+			// statements that differ.
+			if strings.HasPrefix(lower, "set local role") || strings.HasPrefix(lower, "select set_config(") ||
+				strings.HasPrefix(lower, "select pg_advisory_xact_lock_shared($1)") {
+				continue
+			}
+			if len(first) > 70 {
+				first = first[:70]
 			}
 			sql += " | " + first
 		}

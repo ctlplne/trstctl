@@ -69,7 +69,15 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 	mail := &a258l2Mail{}
 	channel := notifyemail.New("smtp.invalid:587", "alerts@trstctl.example", []string{"approvals-a258l2@corp.example"},
 		notifyemail.WithSender(mail), notifyemail.WithNamedRecipients())
-	f := startGatewayFixture(t, gatewayFixtureOptions{notificationChannels: []notify.Notifier{channel}})
+	// The outbox records only a closed error class; keep what the channel itself
+	// returned so a failed run says why (CI: every delivery failed, twice).
+	probe := &a258l2Probe{inner: channel}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("email channel: %d calls, errors: %v", probe.count(), probe.errors())
+		}
+	})
+	f := startGatewayFixture(t, gatewayFixtureOptions{notificationChannels: []notify.Notifier{probe}})
 	h := f.h
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "a258l2-admin", "*")
 	member := func(subject, email string, roles ...string) {
@@ -164,6 +172,48 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 		t.Fatal("the reconciler sent an approver a second notice")
 	}
 	t.Logf("A258L2_OK grant=%s notified=%s", opened.ID, strings.Join(notified, ","))
+}
+
+// a258l2Probe passes every call through to the email channel and keeps the
+// errors it returned.
+type a258l2Probe struct {
+	inner *notifyemail.Channel
+	mu    sync.Mutex
+	calls int
+	errs  []string
+}
+
+func (p *a258l2Probe) Name() string              { return p.inner.Name() }
+func (p *a258l2Probe) AddressesRecipients() bool { return p.inner.AddressesRecipients() }
+
+func (p *a258l2Probe) Notify(ctx context.Context, alert notify.Alert) error {
+	return p.record(p.inner.Notify(ctx, alert))
+}
+
+func (p *a258l2Probe) NotifyDelivery(ctx context.Context, alert notify.Alert, receipt notify.NotificationDeliveryReceipt) error {
+	return p.record(p.inner.NotifyDelivery(ctx, alert, receipt))
+}
+
+func (p *a258l2Probe) record(err error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if err != nil {
+		p.errs = append(p.errs, err.Error())
+	}
+	return err
+}
+
+func (p *a258l2Probe) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+func (p *a258l2Probe) errors() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.errs...)
 }
 
 // namedNoticeMarker is fixed text of the named-approver notice; the tenant-written

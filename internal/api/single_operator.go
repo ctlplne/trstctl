@@ -37,12 +37,17 @@ type singleOperatorResponse struct {
 	SetBy      string `json:"set_by"`
 	SetAt      string `json:"set_at"`
 	Available  bool   `json:"available"`
-	Guidance   string `json:"guidance"`
+	// ZeroTrustApproval is true while this tenant runs zero-trust approval
+	// mode (its own approver key is pinned in the signer). The setting then
+	// cannot be turned on and gives no standing.
+	ZeroTrustApproval bool   `json:"zero_trust_approval"`
+	Guidance          string `json:"guidance"`
 }
 
 func (a *API) singleOperatorFrom(p store.SingleOperatorPolicy, found bool) singleOperatorResponse {
+	zeroTrust := a.store != nil && a.store.TenantApprovalPinned(p.TenantID)
 	out := singleOperatorResponse{Configured: found, Enabled: p.Enabled, SetBy: p.SetBy,
-		Available: !a.regulatedGovernance, Guidance: singleOperatorGuidance}
+		Available: !a.regulatedGovernance && !zeroTrust, ZeroTrustApproval: zeroTrust, Guidance: singleOperatorGuidance}
 	if !p.SetAt.IsZero() {
 		out.SetAt = p.SetAt.UTC().Format(time.RFC3339)
 	}
@@ -60,6 +65,7 @@ func (a *API) getSingleOperator(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	policy.TenantID = tenantID
 	a.writeJSON(w, http.StatusOK, a.singleOperatorFrom(policy, found))
 }
 
@@ -67,6 +73,9 @@ func (a *API) getSingleOperator(w http.ResponseWriter, r *http.Request) {
 func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		if err := a.refuseHostTokenOnClaimedTenant(ctx, tenantID, "whether the only operator may approve their own requests"); err != nil {
+			return 0, nil, err
+		}
 		var body singleOperatorBody
 		if err := decodeJSON(r, &body); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
@@ -76,6 +85,9 @@ func (a *API) putSingleOperator(w http.ResponseWriter, r *http.Request) {
 		}
 		if *body.Enabled && a.regulatedGovernance {
 			return 0, nil, errStatus(http.StatusConflict, "single-operator mode is not available: this deployment runs ca.governance_mode regulated, which requires distinct approvers")
+		}
+		if *body.Enabled && a.store.TenantApprovalPinned(tenantID) {
+			return 0, nil, errStatus(http.StatusConflict, "single-operator mode is not available: this tenant runs zero-trust approval mode (its own approver key is pinned in the signer), which requires its own approver's approval and cannot be combined with one operator approving their own requests")
 		}
 		set, err := a.orch.SetSingleOperator(ctx, tenantID, *body.Enabled, principalSubject(ctx))
 		if err != nil {

@@ -134,7 +134,7 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	for _, op := range ops {
 		mutations = append(mutations, DelegationMutation{
 			OperatorID: operatorID, CustomerID: customerID,
-			Operation: op, GrantedBy: strings.TrimSpace(*grantedBy), ExpiresAt: expiry,
+			Operation: op, GrantedBy: strings.TrimSpace(*grantedBy), Source: hostCommandDelegationSource, ExpiresAt: expiry,
 		})
 	}
 	bindingBytes, err := json.Marshal(struct {
@@ -157,7 +157,11 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	canonical, err := runtime.Mutations.Append(ctx, strings.TrimSpace(*idemKey), typ, customerID,
 		AuthorityEvent{Delegations: mutations, EffectiveAt: now,
 			Audit: AuditEvent{Type: typ, TenantID: customerID,
-				OperatorID: strings.TrimSpace(*grantedBy), Subject: "provider-grant", At: now}})
+				OperatorID: strings.TrimSpace(*grantedBy), Subject: "provider-grant",
+				// The -granted-by name is whatever the host user typed; the
+				// customer's history says plainly that this came from the host.
+				Reason: delegationReason(verb, ops, operatorID, strings.TrimSpace(*grantedBy), expiry, "from the deployment host's command line, outside the provider API"),
+				At:     now}})
 	if err != nil {
 		return fmt.Errorf("provider-grant: %w", err)
 	}

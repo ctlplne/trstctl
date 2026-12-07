@@ -23,6 +23,14 @@
   provider actions and provider reads of a tenant are recorded in the customer's
   history. Migration 0581. Provider tier: an offboard, PSA export or RMM enrollment
   against a tenant that has members now needs that tenant's permission first.
+- Tokens minted on the deployment host are marked: `origin: host_cli` in the token
+  list and in `api_token.created`, with whether the tenant already had a member. A
+  token minted with one inherits the mark. Once a tenant has a member, such a token
+  cannot change its provider permissions, single-operator mode or emergency-access
+  policy, or give its consent to emergency access (403). Provider delegation grants
+  and revokes say, in the customer's history, which operator, which operations and
+  who granted them. Single-operator mode is refused (409) for a tenant whose approver
+  key is pinned at the signer. Migration 0584.
 - Composite ML-DSA (RFC 10073) is the default hybrid: an ML-DSA key joined to an
   ECDSA or Ed25519 key, valid only if both signatures verify. Six combinations are
   built in and checked against the RFC's test vectors. `trstctl-cli certificates

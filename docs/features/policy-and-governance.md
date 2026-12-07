@@ -806,7 +806,11 @@ What it does not do:
 - PCAS recovery and VDEC destruction are approved by keys, not people, and
   accept a threshold of 1 by their own policy; this setting does not apply to them.
 - A managed-service provider cannot turn it on for a customer: changing it needs
-  the tenant's own administrator.
+  the tenant's own administrator, and a token minted on the deployment host is
+  refused once the tenant has a member.
+- It does not combine with tenant-held approver keys. A tenant whose approver key
+  is pinned at the signer gets a 409 when turning the mode on, and a
+  single-operator approval is refused for it.
 
 ### ABAC deny overlay
 

@@ -18,9 +18,15 @@ permissions:
   security-events: write
   actions: read
 
+# Pull requests cancel a superseded run of the same PR. Pushes to main never
+# cancel a run that has started: GitHub lets the running one finish and keeps only
+# the newest pending run, so a middle commit whose run is still pending when a newer
+# push arrives is replaced and gets no verdict, while the newest commit always gets
+# one and a started run is never thrown away.
+# The weekly schedule has its own group so it never replaces a push run.
 concurrency:
-  group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own
@@ -51,7 +57,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version-file: go.mod
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Initialize CodeQL

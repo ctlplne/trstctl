@@ -16,6 +16,12 @@ import (
 // rather than claiming a request came from a browser based on client input.
 const providerHTTPDelegationSource = "provider_api"
 
+// hostCommandDelegationSource marks a delegation written by the offline
+// `provider-grant` command on the deployment host. The customer's history
+// carries it, so a grant that did not come through the provider API reads as
+// such whatever name the command was given.
+const hostCommandDelegationSource = "host_cli"
+
 // ListOperatorAccess returns the full Provider authority inventory only to a
 // currently MFA-authenticated Provider admin. Ordinary delegated operators do
 // not get to enumerate their coworkers or other customers' historical grants.
@@ -133,10 +139,18 @@ func (s *Service) grantDelegationsFenced(
 			GrantedBy: actor.ID, Source: providerHTTPDelegationSource, ExpiresAt: expiresAt,
 		})
 	}
+	// The grant IS an event in the customer's own history: the event is the
+	// authority row, not a record beside it, so a grant whose record cannot be
+	// written does not exist. Its reason names the operator, the delegated
+	// operations (the customer sees them as roles) and who granted them.
+	reason := delegationReason("granted", operations, identity.ID, actor.ID, expiresAt, "")
+	if s.mutations == nil {
+		return OperatorAccess{}, fmt.Errorf("%w: a delegation cannot be recorded in the customer's history, so it is refused", ErrForbidden)
+	}
 	if _, err := s.emit(ctx, EventDelegationGranted, customerID, AuthorityEvent{
 		Delegations: delegations, EffectiveAt: now,
 		Audit: AuditEvent{Type: EventDelegationGranted, TenantID: customerID,
-			OperatorID: actor.ID, OperatorEmail: actor.Email, Subject: identity.ID, At: now},
+			OperatorID: actor.ID, OperatorEmail: actor.Email, Subject: identity.ID, Reason: reason, At: now},
 	}); err != nil {
 		return OperatorAccess{}, err
 	}
@@ -179,11 +193,14 @@ func (s *Service) RevokeDelegations(
 			OperatorID: identity.ID, CustomerID: customerID, Operation: operation, Source: providerHTTPDelegationSource,
 		})
 	}
+	if s.mutations == nil {
+		return OperatorAccess{}, fmt.Errorf("%w: a revocation cannot be recorded in the customer's history, so it is refused", ErrForbidden)
+	}
 	if _, err := s.emit(ctx, EventDelegationRevoked, customerID, AuthorityEvent{
 		Delegations: delegations, EffectiveAt: now,
 		Audit: AuditEvent{Type: EventDelegationRevoked, TenantID: customerID,
 			OperatorID: actor.ID, OperatorEmail: actor.Email, Subject: identity.ID,
-			Reason: strings.TrimSpace(reason), At: now},
+			Reason: delegationReason("revoked", operations, identity.ID, actor.ID, time.Time{}, reason), At: now},
 	}); err != nil {
 		return OperatorAccess{}, err
 	}
@@ -248,6 +265,23 @@ func (s *Service) setOperatorRoleFenced(ctx context.Context, actor Operator, ope
 		return OperatorAccess{}, err
 	}
 	return s.operatorAccess(ctx, identity.ID)
+}
+
+// delegationReason is the customer-readable account of a delegation change:
+// who changed whose access, to which operations, and until when.
+func delegationReason(verb string, operations []Operation, operatorID, actorID string, expiresAt time.Time, why string) string {
+	names := make([]string, 0, len(operations))
+	for _, operation := range operations {
+		names = append(names, string(operation))
+	}
+	out := fmt.Sprintf("%s %s on this tenant for operator %s, by %s", verb, strings.Join(names, ","), operatorID, actorID)
+	if !expiresAt.IsZero() {
+		out += "; expires " + expiresAt.UTC().Format(time.RFC3339)
+	}
+	if why = strings.TrimSpace(why); why != "" {
+		out += "; reason: " + why
+	}
+	return out
 }
 
 func delegationGrantPermission(operation Operation) (Permission, bool) {

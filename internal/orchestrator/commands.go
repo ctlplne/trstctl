@@ -28,6 +28,7 @@ import (
 	ephemerallib "trstctl.com/trstctl/internal/ephemeral"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/projections"
@@ -2758,8 +2759,14 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	id := uuid.NewString()
 	via, _ := ctx.Value(mintingCredentialKey{}).(string)
+	origin, claimed, err := o.apiTokenOrigin(ctx, tenantID, minter, via)
+	if err != nil {
+		secret.Wipe(raw)
+		return store.APITokenRecord{}, nil, err
+	}
 	payload, err := json.Marshal(projections.APITokenCreated{
 		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
+		Origin: origin, TenantClaimed: claimed,
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -2771,9 +2778,43 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 		return store.APITokenRecord{}, nil, err
 	}
 	return store.APITokenRecord{
-		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via,
+		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via, Origin: origin,
 		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
 	}, raw, nil
+}
+
+// apiTokenOrigin decides where a new token counts as minted from. The fixed
+// host-command actor is host_cli. A token minted with a host-origin credential
+// is host_cli too, so a host token cannot launder its origin by minting a
+// child through the API. claimed reports, for a host-origin token, whether the
+// tenant already had an active member: no member is the bootstrap case (the
+// first token of a tenant), a member means the token is a recovery or an
+// intrusion, and the tenant's history says which.
+func (o *Orchestrator) apiTokenOrigin(ctx context.Context, tenantID, minter, via string) (origin string, claimed bool, err error) {
+	origin = store.APITokenOriginAPI
+	switch {
+	case minter == eventspec.LocalTokenCreateActor:
+		origin = store.APITokenOriginHostCLI
+	case via != "" && o.store != nil:
+		parent, perr := o.store.GetAPIToken(ctx, tenantID, via)
+		switch {
+		case perr == nil:
+			if parent.EffectiveOrigin() == store.APITokenOriginHostCLI {
+				origin = store.APITokenOriginHostCLI
+			}
+		case store.IsNotFound(perr):
+			// A machine session or browser session id: not a token.
+		default:
+			return "", false, perr
+		}
+	}
+	if origin == store.APITokenOriginHostCLI && o.store != nil {
+		claimed, err = o.store.TenantClaimed(ctx, tenantID)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	return origin, claimed, nil
 }
 
 // RevokeAPIToken records explicit token retirement. An already-revoked token is

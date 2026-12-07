@@ -13,9 +13,14 @@ on:
 permissions:
   contents: read
 
+# Pull requests cancel a superseded run of the same PR. Pushes to main never
+# cancel a run that has started: GitHub lets the running one finish and keeps only
+# the newest pending run, so a middle commit whose run is still pending when a newer
+# push arrives is replaced and gets no verdict, while the newest commit always gets
+# one and a started run is never thrown away.
 concurrency:
   group: security-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GITLEAKS_VERSION: "v8.27.2"
@@ -43,8 +48,7 @@ jobs:
         env:
           GOTOOLCHAIN: local # see the note at the top of this workflow
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: "1.26.11" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
           cache: true
 
       - name: Prefetch dependencies (retries a transient module-proxy failure)

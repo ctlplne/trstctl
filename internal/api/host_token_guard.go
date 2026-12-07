@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package api
+
+import (
+	"context"
+	"net/http"
+)
+
+// refuseHostTokenOnClaimedTenant stops a token minted on the deployment host
+// (`trstctl token create`, or a token minted by one) from changing a setting
+// that belongs to the tenant's own people. Until the tenant has a member the
+// provider is still setting it up and the host token is the only credential
+// there is, so nothing is refused. From the tenant's first active member on,
+// these settings (what the provider may do, whether one operator approves
+// their own requests, and the customer's consent to provider emergency access)
+// answer only to a credential the tenant minted. what names the setting in the
+// refusal.
+func (a *API) refuseHostTokenOnClaimedTenant(ctx context.Context, tenantID, what string) error {
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil || !principal.HostOrigin {
+		return nil
+	}
+	claimed, err := a.store.TenantClaimed(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "this token was minted on the deployment host (origin host_cli), and this tenant now has members: "+
+		what+" can be changed only with a credential this tenant minted. Sign in as a tenant administrator, or have one create a token")
+}

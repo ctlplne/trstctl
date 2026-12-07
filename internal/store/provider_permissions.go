@@ -127,6 +127,14 @@ func (s *Store) tenantClaimed(ctx context.Context, tenantID string) (bool, error
 	return claimed, err
 }
 
+// TenantClaimed reports whether the tenant has at least one active member. It
+// is the line between a tenant a provider is still setting up and one its own
+// people now hold: the provider-permission defaults, the host-token limits and
+// the trust switches all turn on it.
+func (s *Store) TenantClaimed(ctx context.Context, tenantID string) (bool, error) {
+	return s.tenantClaimed(ctx, tenantID)
+}
+
 // EffectiveProviderPermissions resolves every class to allow or refuse. An
 // unclaimed tenant (no active member yet) allows everything so the provider
 // can set it up; a claimed tenant takes its explicit value for a class, else
