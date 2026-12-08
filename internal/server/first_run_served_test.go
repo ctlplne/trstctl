@@ -255,6 +255,14 @@ func TestFirstRunActsOnlyOnAnEmptyInstallWithoutIdentityProviderOrProviderTenant
 	if !FirstRunSettingsFromConfig(base()).Eligible {
 		t.Fatal("a default configuration is not eligible")
 	}
+	eligible := base()
+	eligible.Server.TLS.InternalStateFile = filepath.Join(t.TempDir(), "server.pem")
+	if settings := firstRunSettingsForRun(eligible); settings == nil || !settings.Eligible {
+		t.Fatal("dependency assembly lost first-run eligibility")
+	}
+	if _, err := os.Stat(eligible.Server.TLS.InternalStateFile); !os.IsNotExist(err) {
+		t.Fatalf("building first-run settings created or touched the HTTPS private key: %v", err)
+	}
 	for name, mutate := range map[string]func(*config.Config){
 		"off":      func(c *config.Config) { c.Setup.FirstRun = config.SetupFirstRunOff },
 		"oidc":     func(c *config.Config) { c.Auth.OIDC.Enabled = true },

@@ -183,6 +183,11 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				return err
 			}
 			deps.eventProtection = protection
+			// Starting the service may create its internal HTTPS identity. Simply
+			// building dependencies must never create a private key in the cwd.
+			if setup := deps.FirstRun; setup != nil && setup.Eligible && setup.TLSEnabled {
+				setup.Fingerprint, _ = ServerCertFingerprint(cfg.Server.TLS)
+			}
 			if archiveStore != nil {
 				deps.ArchiveObjectStore = archiveStore
 			}

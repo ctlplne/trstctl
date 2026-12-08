@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/supportbundle"
 )
 
@@ -139,6 +141,25 @@ func TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase(t *
 	base := "https://" + lab.addr
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 30 * time.Second, Transport: transport}
+	setupLink, err := firstrun.ReadLinkFile(linkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := setupLink.Fingerprint
+	setupLink.Wipe()
+	statusReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/setup/status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusResp, err := client.Do(statusReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = statusResp.Body.Close()
+	if statusResp.TLS == nil || len(statusResp.TLS.PeerCertificates) == 0 ||
+		crypto.SHA256Hex(statusResp.TLS.PeerCertificates[0].Raw) != fingerprint {
+		t.Fatal("setup link fingerprint differs from the certificate served over HTTPS")
+	}
 	post := func(path string, body map[string]string, extra map[string]string) (int, string) {
 		t.Helper()
 		raw, _ := json.Marshal(body)

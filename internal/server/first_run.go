@@ -506,19 +506,11 @@ func pemFingerprint(chain []byte) (string, error) {
 	return crypto.SHA256Hex(block.Bytes), nil
 }
 
-// firstRunSettingsForRun builds the settings Run hands to Build. The server
-// certificate is created here, before the listener, so the fingerprint printed
-// with the link is the one the listener serves. A failure leaves the
-// fingerprint out; the link still works and the file or terminal says so.
+// firstRunSettingsForRun derives first-run settings without opening key files.
 func firstRunSettingsForRun(cfg *config.Config) *FirstRunSettings {
 	if !cfg.Setup.FirstRunEnabled() {
 		return nil
 	}
 	s := FirstRunSettingsFromConfig(cfg)
-	if s.Eligible && s.TLSEnabled {
-		if fp, err := ServerCertFingerprint(cfg.Server.TLS); err == nil {
-			s.Fingerprint = fp
-		}
-	}
 	return &s
 }
