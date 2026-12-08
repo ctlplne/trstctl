@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"trstctl.com/trstctl/internal/objectstore"
 	"trstctl.com/trstctl/internal/objectstore/s3test"
 	"trstctl.com/trstctl/internal/store"
@@ -85,17 +83,14 @@ func (f *removalFailureRun) read(t *testing.T) (*removalFailure, *time.Time) {
 	return got.Failure, got.ExpiredAt
 }
 
-// retry makes the pending removal due and delivers it.
-func (f *removalFailureRun) retry(t *testing.T) {
+// attempt runs one removal, so each API observation sees one new result even
+// on runners where a full drain can last longer than a retry backoff.
+func (f *removalFailureRun) attempt(t *testing.T) {
 	t.Helper()
-	if err := f.r.h.store.WithTenant(t.Context(), f.r.h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `UPDATE outbox SET next_attempt_at = now() WHERE tenant_id = $1 AND destination = $2 AND status = 'pending'`,
-			f.r.h.tenant, store.ComplianceReportArtifactExpiryDestination)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	f.r.dueRemoval(t, f.run.ID)
+	if !f.r.dispatchRemoval(t) {
+		t.Fatal("the archive removal was not claimed")
 	}
-	f.r.drain(t)
 }
 
 // failed checks the run shows the reason and the row keeps only the class.
@@ -130,16 +125,16 @@ func TestServedReportRemovalFailureSaysWhyA206L1(t *testing.T) {
 		if n := f.r.expire(t, 25*time.Hour); n != 1 {
 			t.Fatalf("sweep queued %d", n)
 		}
-		f.r.drain(t)
+		f.attempt(t)
 		f.failed(t, "refused", "report_removal_refused", 1)
 
 		f.objects.refuse.Store(false)
 		f.objects.keep.Store(true)
-		f.retry(t)
+		f.attempt(t)
 		f.failed(t, "kept", "report_removal_kept", 2)
 
 		f.objects.keep.Store(false)
-		f.retry(t)
+		f.attempt(t)
 		if got, expired := f.read(t); got != nil || expired == nil {
 			t.Fatalf("after a confirmed removal the run reads failure %+v, expired %v", got, expired)
 		}
@@ -152,13 +147,13 @@ func TestServedReportRemovalFailureSaysWhyA206L1(t *testing.T) {
 		if n := f.r.expire(t, 25*time.Hour); n != 1 {
 			t.Fatalf("sweep queued %d", n)
 		}
-		f.r.drain(t)
+		f.attempt(t)
 		f.failed(t, "unconfirmed", "report_removal_unconfirmed", 1)
 		if _, found := f.srv.Object(f.run.ArtifactRef); found {
 			t.Fatal("the delete was applied, yet the report is still in the store")
 		}
 		f.objects.unreadable.Store(false)
-		f.retry(t)
+		f.attempt(t)
 		if got, expired := f.read(t); got != nil || expired == nil {
 			t.Fatalf("after a confirmed removal the run reads failure %+v, expired %v", got, expired)
 		}

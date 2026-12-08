@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/objectstore"
 	"trstctl.com/trstctl/internal/objectstore/s3test"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -168,6 +169,36 @@ func (r *a206Retention) expiryRows(t *testing.T, id string) []string {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+// dueRemoval advances just this run's queued retry. The destination circuit
+// has its own deadline and the production dispatcher still enforces it.
+func (r *a206Retention) dueRemoval(t *testing.T, id string) {
+	t.Helper()
+	err := r.h.store.WithTenant(t.Context(), r.h.tenant, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(t.Context(), `UPDATE outbox SET next_attempt_at = now()
+			WHERE tenant_id = $1 AND destination = $2 AND status = 'pending' AND idempotency_key LIKE $3`,
+			r.h.tenant, store.ComplianceReportArtifactExpiryDestination, "report-expiry:"+id+":%")
+		if err == nil && tag.RowsAffected() != 1 {
+			return fmt.Errorf("scheduled %d removals for run %s, want one", tag.RowsAffected(), id)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dispatchRemoval makes one production claim, so each observed failure or
+// recovery belongs to exactly one removal attempt.
+func (r *a206Retention) dispatchRemoval(t *testing.T) bool {
+	t.Helper()
+	scope := orchestrator.DestinationScope{IncludeDestinations: []string{store.ComplianceReportArtifactExpiryDestination}}
+	claimed, err := r.h.srv.outbox.DispatchOneScoped(t.Context(), r.h.srv.obHandler, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return claimed
 }
 
 // A206: with audit.report_retention, the sweep queues the removal of every
@@ -376,7 +407,14 @@ func TestServedReportRetentionNeverRecordsARemovalItCannotConfirm(t *testing.T) 
 	if n := r.expire(t, 25*time.Hour); n != 1 {
 		t.Fatalf("sweep queued %d", n)
 	}
-	r.drain(t)
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			r.dueRemoval(t, run.ID)
+		}
+		if !r.dispatchRemoval(t) {
+			t.Fatalf("removal attempt %d was not claimed", attempt)
+		}
+	}
 	if got := r.run(t, run.ID).Retention; got.ArtifactExpiredAt != nil {
 		t.Fatalf("an unconfirmed removal was recorded: %+v", got)
 	}
@@ -392,17 +430,24 @@ func TestServedReportRetentionNeverRecordsARemovalItCannotConfirm(t *testing.T) 
 	if len(rows) != 1 || !strings.Contains(rows[0], " pending report_removal_kept") {
 		t.Fatalf("removal rows = %q, want one retrying", rows)
 	}
+	var openUntil time.Time
+	for _, c := range r.h.srv.outbox.CircuitStates() {
+		if c.TenantID == r.h.tenant && c.Destination == store.ComplianceReportArtifactExpiryDestination &&
+			c.State == orchestrator.CircuitOpen && c.Failures == 3 {
+			openUntil = c.OpenUntil
+		}
+	}
+	if openUntil.IsZero() {
+		t.Fatal("three unconfirmed removals did not open the archive's retry circuit")
+	}
 	objects.keep.Store(false)
-	// A live worker may already own this pending retry. Let its claim settle
-	// before making the same row due now; otherwise its later failure finalize
-	// can move next_attempt_at forward after the manual update.
-	r.drain(t)
-	if err := r.h.store.WithTenant(t.Context(), r.h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `UPDATE outbox SET next_attempt_at = now() WHERE tenant_id = $1 AND destination = $2 AND status = 'pending'`,
-			r.h.tenant, store.ComplianceReportArtifactExpiryDestination)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	r.dueRemoval(t, run.ID)
+	// The archive is healthy and this row is due. The worker may send a
+	// recovery probe only after its separate destination cooldown expires.
+	select {
+	case <-time.After(time.Until(openUntil)):
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
 	}
 	r.drain(t)
 	if got := r.run(t, run.ID).Retention; got.ArtifactExpiredAt == nil {
@@ -410,6 +455,9 @@ func TestServedReportRetentionNeverRecordsARemovalItCannotConfirm(t *testing.T) 
 	}
 	if _, found := srv.Object(run.ArtifactRef); found {
 		t.Fatal("the object is still in the store")
+	}
+	if rows := r.expiryRows(t, run.ID); len(rows) != 1 || !strings.Contains(rows[0], " delivered") {
+		t.Fatalf("removal rows after recovery = %q, want one delivered", rows)
 	}
 }
 
