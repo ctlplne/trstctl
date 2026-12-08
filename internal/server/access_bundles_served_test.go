@@ -82,6 +82,27 @@ type a251Harness struct {
 	h *servedHarness
 }
 
+func TestServerTestResetClearsAccessBundleHistory(t *testing.T) {
+	t.Run("populate the previous fixture", func(t *testing.T) {
+		h := newOperatingServedHarness(t, config.Protocols{})
+		api := a251Harness{t: t, h: h}
+		admin := seedScopedTokenSubject(t, h.store, h.tenant, "bundle-admin", "access:write", "access:read", "certs:read")
+		machine := seedScopedTokenSubject(t, h.store, h.tenant, "ci:report", "access:bundle.run")
+		bundle := api.bundle(admin, "bundle", "reporting", "certs:read")
+		api.grant(admin, "grant", bundle, "machine", "ci:report")
+		api.run(machine, "run", map[string]any{"bundle_ids": []string{bundle}, "ttl_seconds": 600})
+	})
+	st := newServerTestStore(t)
+	var bundles, runs, activity int
+	err := st.SystemPool().QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM access_bundles WHERE tenant_id=$1),
+		(SELECT count(*) FROM access_bundle_runs WHERE tenant_id=$1),
+		(SELECT count(*) FROM access_bundle_activity WHERE tenant_id=$1)`, servedTestTenant).Scan(&bundles, &runs, &activity)
+	if err != nil || bundles != 0 || runs != 0 || activity != 0 {
+		t.Fatalf("shared fixture retained bundles=%d runs=%d activity=%d: %v", bundles, runs, activity, err)
+	}
+}
+
 func (x a251Harness) call(method, path, token, key string, body any, want int) []byte {
 	x.t.Helper()
 	code, out := doBearer(x.t, x.h.ts, method, path, token, key, body)
