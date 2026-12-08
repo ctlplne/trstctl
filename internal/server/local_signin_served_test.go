@@ -470,7 +470,15 @@ func TestServedLoginIsGenericDummyVerifiesAndBacksOffWithoutLock(t *testing.T) {
 	}
 	// Backoff 1, 2, 4, 8, 15 minutes: the right passphrase is refused during it
 	// (with the same body, through the stand-in) and accepted once it ends.
-	// One failure was already counted above.
+	// One failure was already counted above. The first store.LocalFreeFailures
+	// cost no wait (a typo must not make the owner wait), so count up to the
+	// last free one; the next failure starts the first backoff.
+	for k := 1; k < store.LocalFreeFailures; k++ {
+		st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+		generic(st, b)
+	}
+	st, b, _ = c.login(t, claimUser, otherPass, postOpts{})
+	generic(st, b)
 	wantBackoff := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute}
 	for i, d := range wantBackoff {
 		if i > 0 {

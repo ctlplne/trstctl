@@ -36,10 +36,17 @@ const (
 	LocalBackoffCap = 15 * time.Minute
 )
 
+// LocalFreeFailures is how many consecutive failed sign-ins for one account
+// cost nothing: a mistyped passphrase or two must not make its owner wait. The
+// per-network throttle still counts them.
+const LocalFreeFailures = 2
+
 // LocalAccountBackoff is the wait after the nth consecutive failed sign-in for
-// one account: 1, 2, 4 ... minutes, never more than LocalBackoffCap. It is a
-// delay, never a lock: the next attempt after it is judged on its own.
+// one account: none for the first LocalFreeFailures, then 1, 2, 4 ... minutes,
+// never more than LocalBackoffCap. It is a delay, never a lock: the next
+// attempt after it is judged on its own.
 func LocalAccountBackoff(failures int) time.Duration {
+	failures -= LocalFreeFailures
 	if failures < 1 {
 		return 0
 	}

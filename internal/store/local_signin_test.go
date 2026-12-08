@@ -14,7 +14,7 @@ import (
 )
 
 func TestLocalAccountBackoffScheduleIsADelayNeverALock(t *testing.T) {
-	want := []time.Duration{0, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute, 15 * time.Minute}
+	want := []time.Duration{0, 0, 0, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute, 15 * time.Minute}
 	for n, w := range want {
 		if got := store.LocalAccountBackoff(n); got != w {
 			t.Errorf("backoff(%d) = %s, want %s", n, got, w)
@@ -39,8 +39,9 @@ func TestLocalAccountFailuresBackOffAndClear(t *testing.T) {
 			t.Fatalf("failure %d blocks until %s, want %s", i, until, want)
 		}
 		got, err := s.LocalSigninBlockedUntil(ctx, tenantA, store.LocalScopeAccount, "acct", now)
-		if err != nil || !got.Equal(until) {
-			t.Fatalf("blocked until %s (%v), want %s", got, err, until)
+		// The first LocalFreeFailures cost no wait, so nothing is blocked yet.
+		if wantBlocked := store.LocalAccountBackoff(i) > 0; err != nil || (wantBlocked && !got.Equal(until)) || (!wantBlocked && !got.IsZero()) {
+			t.Fatalf("failure %d: blocked until %s (%v), want blocked=%t until %s", i, got, err, wantBlocked, until)
 		}
 	}
 	// The block ends by itself.
@@ -55,7 +56,8 @@ func TestLocalAccountFailuresBackOffAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	until, _ := s.NoteLocalAccountFailure(ctx, tenantA, "acct", now)
-	if !until.Equal(now.Add(time.Minute)) {
+	// A cleared counter starts again from its first failure, which is free.
+	if !until.Equal(now.Add(store.LocalAccountBackoff(1))) {
 		t.Fatalf("a cleared counter restarted at %s", until.Sub(now))
 	}
 }
